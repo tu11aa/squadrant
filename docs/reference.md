@@ -33,6 +33,7 @@ guided first run — come back here when you need the details.
   - [Runtime state (`~/.local/state/squadrant`, #983)](#runtime-state-localstatesquadrant-983)
 - [Dev daemon (`squadrant dev`)](#dev-daemon-squadrant-dev-1046)
 - [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150)
+- [Mailbox receipts](#mailbox-receipts-1177)
 - [Captain rollover](#captain-rollover-1010)
 - [Captain restart](#captain-restart-1137)
 - [Context meter & rollover suggestions](#context-meter--rollover-suggestions-1015)
@@ -387,6 +388,7 @@ The next step past lifecycle sources: use each agent's **native control API** as
 
 - **`controlChannel`** (per agent type: `off` / `shadow` / `on`) — both `claude` and `opencode` ship `on` by default: delivery verdicts for crew turns come from an agent receipt via `@squadrant/core`'s `control-channel.ts`, not pane-scraping. `claude` was cut over 2026-08-20; `opencode`'s native control API (`prompt_async` → 204, dead session → 404) was live-proven 2026-09-19 (single-crew send + cross-worktree no-misroute) and is now on by default too; `pi`/`gemini`/ACP agents don't fit this model and are out of scope. `off → shadow` needs a daemon bounce; `shadow → on` does not.
 - **`captainChannel`** (`off` / `shadow` / `on`, default `on` when unset — #887; existing captains must be relaunched to get the peer socket) — `on` routes captain-bound delivery over the native peer socket, bypassing the pane-defer machine entirely. `shadow` probes but never sends: it logs and discards the probe result, provides no liveness of its own, and falls back to pane delivery — which re-enters draft/ghost/modal/`no-box` deferral. Prefer `on`; `shadow` is a verification aid, not a safe fallback. (Crew wrapper/receipt text visible in `on` mode is a sender-identity artifact tracked separately in #711, not an inherent property of the channel.)
+- **"Handed" is not "seen" (#1177).** A channel accept or a typed pane only *hands* a message over; whether the captain session saw it is tracked per entry by the mailbox receipts below.
 - Implementation: `@squadrant/core/src/captain-channel.ts`, `control-channel.ts`, `lifecycle-source.ts`.
 - Design doc: [`specs/2026-08-13-agent-control-channel-design.md`](specs/2026-08-13-agent-control-channel-design.md). Diagram: [`diagrams/2026-08-13-agent-control-channel.html`](diagrams/2026-08-13-agent-control-channel.html).
 
@@ -1074,6 +1076,39 @@ The daemon can watch each **open project's** pull requests (authored by the `gh`
 - **One pending message per project.** The enqueued mailbox seq is stored as `pendingSeq` in the state file. While the captain delivery cursor has not acked it (captain mid-turn, compacting, or exited inside its workspace), a tick enqueues nothing and does not advance that project's state. Once it is delivered, the next tick sends everything since as ONE message.
 - **Daemon or captain down.** Nothing is polled while the daemon is off or the captain workspace is closed; changes made meanwhile are reported once, on the first poll after both are back (state is persisted per project in `<stateRoot>/github-reactor/<project>.json`).
 - **Scope.** Only projects whose captain is up are polled; `gh` failures (offline, no remote) and a missing project directory (`project path not found: <path>`) are logged and skipped per project. Code: `packages/cli/src/lib/github-reactor.ts`.
+
+## Mailbox receipts (#1177)
+
+The delivery cursor only says the daemon *handed* an entry to a transport. Receipts say how far each entry actually got. They live in a sidecar `inbox/<project>.receipts.jsonl` (append-only; `<project>.generation.json` holds the current captain generation), so the mailbox log itself is unchanged and **existing mailbox data reads as before** — an entry at or below the cursor with no receipt is a legacy, already-delivered entry. No migration, no message lost or repeated across the upgrade.
+
+**Stages only move forward:** `queued → handed → acked → replied | expired`. A late lower-stage line is ignored when the file is folded.
+
+| Stage | Meaning |
+|---|---|
+| `queued` | Above the delivery cursor, no receipt yet. |
+| `handed` | A transport took it (pane typed, peer socket, opencode HTTP). Not proof the captain saw it. |
+| `acked` | The captain session proved it saw it (below). |
+| `replied` | Reserved for "the captain answered it"; nothing writes it yet. |
+| `expired` | Dropped on purpose (stale-skipped, superseded by #890 coalescing) or given up on after `MAX_HANDOFFS` (5) handoffs with no ack. **A timeout never counts as delivered**: expiry can never overwrite `acked`, and `acked` never un-expires. |
+
+**What "ack" means, per path**
+
+| Captain | Path | Ack |
+|---|---|---|
+| claude | pane typed, or peer socket without a receipt | The captain's `UserPromptSubmit` hook: the prompt carries the entry's framed header line (`📨 … · seq: N`, start of a line only — a quoted body line cannot forge one). |
+| claude | peer socket with a receipt (`confirmed: true`) | At once. |
+| opencode | HTTP channel accept (204), or pane fallback | At once — the server's accept is the receipt, and a re-offer would only duplicate. |
+| any other agent (no hook) | pane | At once on the confirmed submit. |
+
+**Re-offer.** Each delivery pass looks at `handed` entries first. One not acked within `delivery.reofferAfterMs` (default 90000) is typed/sent again, in seq order, for pane and peer-socket deliveries alike; after 5 handoffs it becomes `expired` and a line is logged. Delivery is therefore **at-least-once**: if the captain saw an entry but its ack hook never fired, it sees it again rather than never.
+
+**Generation fencing.** Each captain session is a generation, keyed on the agent's **session id**, never on a cmux id: claude's `SessionStart` hook writes it (a `UserPromptSubmit` from a session never seen start also opens its generation); an opencode captain's generation is the session id in its launch record. A `handed` receipt remembers the generation it was handed under. When the generation changes, an entry that was handed to the old session and never acked is offered to the new one **immediately** (no timeout wait), and a late ack from the old session is refused. A message sent while the captain is down stays `queued` and is delivered once when it returns. This is what lets a captain-only restart (#1179) lose nothing.
+
+**Idempotency keys.** `squadrant runtime send --idempotency-key <k>` (and `appendCaptainMessage({ idempotencyKey })`) queues once however often it is retried; the first entry's seq is returned. `squadrant crew signal <state> --idempotency-key <k>` (MCP: `idempotency_key`) is applied once: the daemon records the last 16 keys per task (`TaskRecord.appliedKeys`) and a repeat returns the record unchanged, even while the first is still in flight; a CLI retry of a signal that already landed exits 0 instead of "already terminal". Without a key every call is its own event, as before.
+
+**Cursor per reader.** `readCursor`/`writeCursor` are keyed on a subscriber name; `readNewForReader` / `commitReaderCursor` are the reader API (forward-only). The captain delivery loop is the `captain` reader. Telegram and the dashboard do not read the mailbox today (they are pushed from daemon events / `mailboxStats`), so no reader beyond `captain` is wired yet.
+
+**Readers.** `readUndelivered` (the compact ledger, the MCP `check_inbox` tool) returns entries above the cursor **plus** `handed`-but-unacked ones. `runtime send`'s delivery wait still polls the cursor (handed), not the ack — it reports "delivered" once the daemon has handed the message over. Receipts below the cursor are dropped when the log rotates, so the fold stays small.
 
 ## Captain rollover (#1010)
 

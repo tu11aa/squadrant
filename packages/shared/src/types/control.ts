@@ -61,6 +61,8 @@ export interface TaskRecord {
   /** #1030: mailbox seq of the last word-for-word crew reply or BLOCKED question.
    *  A pointer for `squadrant crew msg`; the text itself lives only in the mailbox. */
   lastReplySeq?: number;
+  /** #1177: idempotency keys of the last events applied with one (bounded) — a retried signal with a seen key is a no-op. */
+  appliedKeys?: string[];
   /** Mailbox seq of this task's `task.dispatched` entry, which holds the full brief
    *  (`squadrant crew msg`). A pointer only, like lastReplySeq. */
   briefSeq?: number;

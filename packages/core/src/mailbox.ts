@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { boundForCaptain, type TaskRecord, type ControlEvent } from "@squadrant/shared";
+import { foldReceipts, compactReceipts } from "./receipts.js";
 
 export interface MailboxEntry {
   seq: number;
@@ -23,6 +24,8 @@ export interface MailboxEntry {
    *  delivers this verbatim and skips entries where it is null/empty.
    *  `null` on entries the daemon chose not to surface (and legacy records). */
   message?: string | null;
+  /** #1177: caller-supplied idempotency key — a retried append with the same key returns the first entry's seq. */
+  key?: string;
 }
 
 interface AppendOpts {
@@ -115,14 +118,19 @@ function appendEntry(
   stateRoot: string,
   project: string,
   build: (seq: number) => MailboxEntry,
+  key?: string,
 ): Promise<number> {
   return withProjectLock(project, async () => {
     const dir = inboxDir(stateRoot);
     await fs.mkdir(dir, { recursive: true });
     const file = logPath(stateRoot, project);
+    // #1177: a retried send with the same key is applied once — return the entry the first attempt wrote.
+    if (key) {
+      for await (const e of readFromCursor({ stateRoot, project, fromSeq: 0 })) if (e.key === key) return e.seq;
+    }
     const lastSeq = await readMaxSeq(stateRoot, project);
     const seq = lastSeq + 1;
-    const entry = build(seq);
+    const entry = key ? { ...build(seq), key } : build(seq);
     await fs.appendFile(file, JSON.stringify(entry) + "\n", { encoding: "utf-8" });
     return seq;
   });
@@ -175,6 +183,8 @@ export async function appendCaptainMessage(opts: {
   source: "telegram" | "daemon" | "cli";
   /** Sender shown in the delivery frame (thread:<id>, side:<name>, …); defaults to `source`. */
   from?: string;
+  /** #1177: a retried call with the same key appends once and returns the first seq. */
+  idempotencyKey?: string;
 }): Promise<number> {
   return appendEntry(opts.stateRoot, opts.project, (seq) => ({
     seq,
@@ -182,7 +192,7 @@ export async function appendCaptainMessage(opts: {
     kind: "captain.message",
     payload: { source: opts.source, ...(opts.from ? { from: opts.from } : {}) },
     message: opts.text,
-  }));
+  }), opts.idempotencyKey);
 }
 
 function cursorPath(stateRoot: string, project: string, subscriber: string): string {
@@ -323,12 +333,34 @@ export function fullEntryText(e: MailboxEntry): string {
   return (typeof own === "string" && own.trim() ? own : e.message ?? "").trim();
 }
 
-/** #1015: entries the captain subscriber has not yet acked — the durable backlog. */
+/**
+ * #1015: the captain's durable backlog — entries above its delivery cursor, plus (#1177) entries that were handed
+ * over but never acked: "sent" is not "seen".
+ */
 export async function readUndelivered(stateRoot: string, project: string): Promise<MailboxEntry[]> {
   const cursor = await readCursor({ stateRoot, project, subscriber: "captain" });
+  const after = cursor?.lastAckedSeq ?? 0;
+  const handed = new Set([...(await foldReceipts(stateRoot, project)).values()].filter((r) => r.stage === "handed").map((r) => r.seq));
+  const out: MailboxEntry[] = [];
+  for await (const e of readFromCursor({ stateRoot, project, fromSeq: 0 })) if (e.seq > after || handed.has(e.seq)) out.push(e);
+  return out;
+}
+
+/**
+ * #1177: one cursor per reader (captain delivery, telegram, dashboard, …) — `readCursor`/`writeCursor` already
+ * key on `subscriber`. These two helpers are the reader's whole API: what is new for me, and I have seen up to N.
+ * The cursor only moves forward, so a stale or duplicated commit can never rewind a reader.
+ */
+export async function readNewForReader(stateRoot: string, project: string, reader: string): Promise<MailboxEntry[]> {
+  const cursor = await readCursor({ stateRoot, project, subscriber: reader });
   const out: MailboxEntry[] = [];
   for await (const e of readFromCursor({ stateRoot, project, fromSeq: (cursor?.lastAckedSeq ?? 0) + 1 })) out.push(e);
   return out;
+}
+
+export async function commitReaderCursor(stateRoot: string, project: string, reader: string, seq: number): Promise<void> {
+  const cursor = await readCursor({ stateRoot, project, subscriber: reader });
+  if (seq > (cursor?.lastAckedSeq ?? 0)) await writeCursor({ stateRoot, project, subscriber: reader, lastAckedSeq: seq });
 }
 
 /** Read-only Tier 2 observability stats for one project's mailbox (#44 dashboard). */
@@ -428,6 +460,9 @@ export async function rotateIfNeeded(opts: RotateOpts): Promise<RotateResult> {
     await fs.rename(file, `${file}.1`);
     // create fresh empty current
     await fs.writeFile(file, "", { encoding: "utf-8" });
+    // #1177: settled receipts below the cursor read as legacy-acked; drop them so the fold stays small.
+    const cur = await readCursor({ stateRoot: opts.stateRoot, project: opts.project, subscriber: "captain" });
+    await compactReceipts(opts.stateRoot, opts.project, cur?.lastAckedSeq ?? 0).catch(() => {});
     return { rotated: true, from: file, to: `${file}.1` };
   });
 }

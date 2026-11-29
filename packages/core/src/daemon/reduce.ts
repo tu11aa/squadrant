@@ -350,7 +350,7 @@ function firePush(
 
 type Req =
   | { kind: "dispatch"; record: TaskRecord }
-  | { kind: "event"; project: string; event: ControlEvent }
+  | { kind: "event"; project: string; event: ControlEvent; idempotencyKey?: string }
   | { kind: "status"; project: string; id: string }
   | { kind: "list"; project: string }
   | { kind: "reply"; project: string; id: string; message: string }
@@ -415,6 +415,7 @@ export function createDaemon(deps: DaemonDeps) {
   // Shared event-application core (extracted from handle()'s "event" case) so
   // the #466 self-heal path below can stamp task.first-turn.confirmed through
   // the same reduce → store.put → firePush pipeline as a normal socket event.
+  const eventsInFlight = new Map<string, Promise<TaskRecord>>();
   async function applyEvent(project: string, event: ControlEvent): Promise<TaskRecord> {
     if (!KNOWN_EVENT_TYPES.has((event as any).type)) {
       throw new Error(`unknown event type '${(event as any).type}' — not a valid ControlEvent`);
@@ -571,9 +572,29 @@ export function createDaemon(deps: DaemonDeps) {
           if (!KNOWN_EVENT_TYPES.has((req.event as any).type)) {
             throw new Error(`unknown event type '${(req.event as any).type}' — not a valid ControlEvent`);
           }
-          const applied = await applyEvent(req.project, req.event);
-          try { deps.onEvent?.(applied, req.event); } catch { /* observer must never break event handling */ }
-          return applied;
+          // #1177: a retried event with the same idempotency key is applied once (also while the first is in flight).
+          const key = req.idempotencyKey;
+          const flightKey = key ? `${req.project}\0${(req.event as { id?: string }).id}\0${key}` : undefined;
+          if (key && flightKey) {
+            const seen = store.get(req.project, (req.event as { id: string }).id);
+            if (seen?.appliedKeys?.includes(key)) return seen;
+            const inFlight = eventsInFlight.get(flightKey);
+            if (inFlight) return inFlight;
+          }
+          const run = (async () => {
+            const applied = await applyEvent(req.project, req.event);
+            try { deps.onEvent?.(applied, req.event); } catch { /* observer must never break event handling */ }
+            if (!key) return applied;
+            const cur = store.get(req.project, applied.id) ?? applied;
+            const marked = { ...cur, appliedKeys: [...(cur.appliedKeys ?? []), key].slice(-16) };
+            store.put(marked);
+            return marked;
+          })();
+          if (flightKey) {
+            eventsInFlight.set(flightKey, run);
+            void run.then(() => eventsInFlight.delete(flightKey), () => eventsInFlight.delete(flightKey));
+          }
+          return run;
         }
         case "status": {
           const r = store.get(req.project, req.id);

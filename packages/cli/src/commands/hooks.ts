@@ -11,7 +11,7 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
+import { sendRequest, readUndelivered, setGeneration, ackReceipt, extractFramedSeqs, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
@@ -120,6 +120,27 @@ function recordCaptainSessionStart(payload: unknown): void {
   } catch {
     // Best-effort — a registry-write failure must never block the session.
   }
+}
+
+/**
+ * #1177: a captain session is a generation. SessionStart opens it; UserPromptSubmit acks every framed mailbox entry
+ * the prompt carries (typed or peer-delivered — both reach the session as a prompt). A prompt from a session we
+ * never saw start also opens its generation, so a missed SessionStart cannot leave acks fenced out. Best-effort.
+ */
+async function recordCaptainReceipts(sub: "session-start" | "prompt-submit", payload: unknown): Promise<void> {
+  try {
+    const p = payload as { session_id?: unknown; prompt?: unknown } | null;
+    const sessionId = typeof p?.session_id === "string" && p.session_id ? p.session_id : null;
+    if (!sessionId) return;
+    const config = loadConfig();
+    const project = resolveCurrentProject(config);
+    if (!project || !config.projects[project]) return;
+    const root = stateRoot();
+    await setGeneration(root, project, sessionId);
+    if (sub === "prompt-submit") {
+      for (const seq of extractFramedSeqs(p?.prompt)) await ackReceipt({ stateRoot: root, project, seq, gen: sessionId });
+    }
+  } catch { /* best-effort */ }
 }
 
 /** #1155: SessionEnd for a captain session — append an end marker so `handoff read` can report when it ended. Best-effort, never throws. */
@@ -338,6 +359,10 @@ export function hooksCommand(): Command {
       // side-effect-only — falls through to the same exit-0 hook contract.
       if (sub === "session-start" && process.env.SQUADRANT_ROLE === "captain") {
         recordCaptainSessionStart(payload);
+      }
+
+      if ((sub === "session-start" || sub === "prompt-submit") && process.env.SQUADRANT_ROLE === "captain") {
+        await recordCaptainReceipts(sub, payload);
       }
 
       if (sub === "session-end" && process.env.SQUADRANT_ROLE === "captain") {
