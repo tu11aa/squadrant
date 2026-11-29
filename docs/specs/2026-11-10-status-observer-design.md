@@ -222,16 +222,19 @@ Common contract per session, written to the status file:
 
 | Layer | Source |
 |---|---|
-| alive | cmux store pid. `~/.claude/sessions/<pid>.json` is an undocumented internal Claude file: use it as a best-effort, version-dependent hint for `alive` and busy/idle only, never as an error source. |
+| alive | pid + process start time (the floor, below). cmux state is not read (#1178). |
+| activity | `~/.claude/sessions/<pid>.json` (`status`, `waitingFor`, `sessionId`, `procStart`) is the **activity authority**, version-gated with a hook fallback. See "Session activity layer (#1178)". It is never an error source: errors still come from `StopFailure` / `Notification` hooks. |
 | reachable / errorClass | `StopFailure` hook: `error` (enum), **`error_details`**, **`last_assistant_message`**. Today only `error` is read (`packages/agents/src/interactive/claude.ts:630-640`, redaction at `:511-530`), so a DNS failure reaches the captain as plain `server_error`. Map `error` + `error_details` + the message text to `errorClass`: `ENOTFOUND` → `dns`, "went to sleep" → `sleep`, "offline"/`connection_failed` → `network`. `Notification` types `quota_auto_resume_*` → `usage_limit`. |
 | work | existing hook events (`squadrant hooks claude <sub>`, `packages/cli/src/commands/hooks.ts:45-70`) |
 | fallback | interactive probe pane scrape (`packages/core/src/daemon/interactive-probe.ts`). For **Claude crews**, the **error branch** only records evidence and never alerts. The approval/question → `task.blocked` branch and the error + `gone` → `task.failed` branch are unchanged. Non-Claude crews keep the scrape alert, now deduped by errorClass and subject to inhibition, until their adapter exists (designer's call). |
 
-**Captain sessions.** Today the hook handler exits for any session without `SQUADRANT_CREW_TASK_ID`
-(`packages/cli/src/commands/hooks.ts:355-358`), so a captain's `StopFailure` never reaches the daemon.
+**Captain sessions.** The crew event path still exits for any session without `SQUADRANT_CREW_TASK_ID`
+(`packages/cli/src/commands/hooks.ts`). Since #1178 a separate, earlier step reports a captain's
+`SessionStart` / `SessionEnd` / `StopFailure` / `PermissionRequest` (and `UserPromptSubmit` / `Stop`) to the
+daemon's activity tracker, so a captain's last error and `waiting` state are known.
 
 - **P1:** a captain's `reachable` comes from liveness only.
-- **P2:** add a captain hook path (`StopFailure` / `Notification` for captains).
+- **P2:** route a captain's `StopFailure` / `Notification` into incidents (the activity tracker already holds `lastError`).
 - **Captain-only faults** go to **Telegram only**, because the captain cannot be told about itself
   (designer's call).
 
@@ -247,6 +250,66 @@ Common contract per session, written to the status file:
   generic probe evidence. Their errors therefore mostly stay crew-only.
 - **Every adapter** declares which layers it provides, and squadrant fills the rest generically. Error
   strings live in the driver, not in core.
+
+### Session activity layer (#1178)
+
+Status of a session is **the agent's own report**, owned by squadrant. cmux stays the workspace/pane host
+behind the RuntimeDriver; no cmux state is read for status. This is the `activity` layer of the D2 contract
+(phase 1 of epic #1180; #1179 builds the captain-only restart on it).
+
+**Contract.** `activity: starting | busy | idle | waiting | ended | gone | unknown`, plus `waitingFor`
+(e.g. `permission prompt`), `backgroundWork`, `lastError`, and `source: session-file | hook | pid-floor | restored`
+(shown by `squadrant status`). Pure state in `packages/core/src/session-activity.ts` (`ActivityTracker`); one
+adapter per agent implements `SessionActivityAdapter` and feeds it `file` signals; squadrant hooks feed `hook`
+signals over the daemon socket (`session-activity`); the pid floor feeds `sweep()`.
+
+**Identity.** A session is `<agent>:<sessionId>` + pid + process start time, hosted by a **pane key** squadrant
+injects into the launch env (`SQUADRANT_PANE_KEY=captain:<project>`; crews are `crew:<taskId>`). Never a cmux
+workspace id or an inherited `CMUX_*` variable (workspace ids change on drag/restore).
+- A pane (re)binds **only** on `SessionStart` with `source` `startup | clear | resume`; `compact` is neither a
+  rebind nor activity.
+- A file reading with the **same pid and start time but a new `sessionId`** ends the old session (it is noted
+  in `recentlyEnded()`); the pane reads `starting` until the `SessionStart` hook binds the new one. A file never
+  rebinds a pane.
+- Discovery (a live captain no hook has reported, e.g. the daemon was upgraded under it) binds a pane only when
+  it has no live occupant.
+
+**Reducer.** The latest signal wins by its own timestamp; a file reading wins a tie; `starting`/`unknown` accept
+any reading. This is what clears the two blind spots: Esc-interrupt and a rejected permission prompt fire **no
+hook**, but Claude rewrites its session file, which carries a newer `statusUpdatedAt` than the hook that set the
+stuck state. `SIGKILL` fires no `SessionEnd`; the floor catches it.
+
+**Floor.** pid + process start time (`ps -o lstart=`, re-verified every 15 s; `kill(pid,0)` every pass). A dead
+pid, or the same pid with a different start time (reuse), ends the session: `ended` when a `SessionEnd` was seen,
+else `gone`. The floor never asserts `idle`.
+
+**Claude adapter.** `~/.claude/sessions/<pid>.json`. The format is undocumented, so a file is used only if
+`version >= 2.1.0`, `status` is one of `busy | shell | idle | waiting` (`shell` = busy with background work) and
+`sessionId`/`procStart` are present. Anything else (older Claude, an unknown status, sdk-cli with no `status`) is
+not used: activity falls back to hook reports, and the gate failure shows on the `claude-activity` source health.
+Without a file, a hook-only `busy` that has gone quiet for 30 min reads `unknown` (Esc-interrupt cannot be seen).
+Role recovery for discovery reads the process's real argv (the launch template), never a cmux store.
+
+**Restart rule.** After a daemon restart every session reads `unknown` (`source: restored`) until a fresh signal
+arrives. Only `waiting` (with its reason) and `lastError` are restored. Ended/gone sessions are dropped.
+
+**Captain liveness.** `LivenessRegistry` is fed from the tracker (`source: "agent"`); the cmux hook-sessions
+store is no longer read for liveness, `heal captain` or the captain-restart idle check. `SessionEnd` seen + pid
+gone ⇒ `stopped`; no `SessionEnd` + pid gone ⇒ `gone` (crash).
+
+**Hook hygiene** (`buildActivityHookSignal`, `packages/cli/src/commands/hooks.ts`): env-gated (`SQUADRANT_ROLE=captain`
+or the crew env pair), drops subagent events (`agent_id`), drops other agents that run Claude's hooks (Cursor /
+Copilot payload shapes, no `session_id`), report capped at 1.5 s, always exits 0.
+
+**Other agents: contract only.** Each declares which layers it provides; the rest is observed generically
+(pid + start time).
+
+| Agent | Activity source | `waiting` source | Status |
+|---|---|---|---|
+| Claude | `~/.claude/sessions/<pid>.json` + hooks | session file `waitingFor`, `PermissionRequest` hook | built (#1178) |
+| Codex | app-server `thread/status/changed` | thread status `waitingOnApproval` / `waitingOnUserInput` | contract only |
+| opencode | SSE `session.status` | `permission.asked`, `question.asked` | contract only |
+| Gemini | hooks + pid floor | hook payload | contract only |
 
 ### Alert rules
 
