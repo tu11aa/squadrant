@@ -107,6 +107,10 @@ export interface SessionActivityAdapter {
 export interface ActivitySink {
   applyHook(sig: HookSignal): void;
   applyFile(sig: FileSignal): FileResult;
+  /** Bind a live session no hook has reported yet to a pane with no live occupant. */
+  discover(d: { paneKey: string; agent: string; project: string; role: SessionRole; sig: FileSignal }): boolean;
+  /** One floor pass — see ActivityTracker.sweep. */
+  sweep(now: number, probe: (pid: number, procStart: string | null) => FloorVerdict): void;
 }
 
 export interface TrackerOpts {
