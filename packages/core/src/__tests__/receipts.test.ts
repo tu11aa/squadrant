@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  recordReceipt, foldReceipts, ackReceipt, setGeneration, readGeneration, offerVerdict, compactReceipts,
+  recordReceipt, foldReceipts, ackReceipt, setGeneration, setCaptainBusy, readGeneration, offerVerdict, compactReceipts,
   extractFramedSeqs, MAX_HANDOFFS, REOFFER_AFTER_MS, type Receipt,
 } from "../receipts.js";
 import { readUndelivered, writeCursor, appendCaptainMessage } from "../mailbox.js";
@@ -46,6 +46,11 @@ describe("a timeout never counts as delivered", () => {
     expect(offerVerdict(handed({ handoffs: MAX_HANDOFFS }), "g1", REOFFER_AFTER_MS * 10)).toBe("expire");
   });
 
+  it("never re-offers while the captain is mid-turn (the message waits in its input queue) — except when fenced", () => {
+    expect(offerVerdict(handed(), "g1", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("wait");
+    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("offer");
+  });
+
   it("queued/absent is offered; settled stages are done", () => {
     expect(offerVerdict(undefined, "g1", 0)).toBe("offer");
     expect(offerVerdict(handed({ stage: "acked" }), "g1", 1e12)).toBe("done");
@@ -80,6 +85,21 @@ describe("generation fencing", () => {
     await recordReceipt({ stateRoot, project: P, seq: 7, stage: "handed", gen: "s2" });
     expect(await ackReceipt({ stateRoot, project: P, seq: 7, gen: "s2" })).toBe(true);
     expect((await foldReceipts(stateRoot, P)).get(7)?.stage).toBe("acked");
+  });
+
+  it("busy marks only an existing generation, clears on idle, and a new session starts idle", async () => {
+    const stateRoot = root();
+    await setCaptainBusy(stateRoot, P, true);
+    expect(await readGeneration(stateRoot, P)).toBeNull(); // no session seen → nothing invented
+    await setGeneration(stateRoot, P, "s1");
+    await setCaptainBusy(stateRoot, P, true, 5000);
+    expect((await readGeneration(stateRoot, P))?.busyAt).toBe(5000);
+    await setCaptainBusy(stateRoot, P, false);
+    expect((await readGeneration(stateRoot, P))?.busyAt).toBeUndefined();
+    await setCaptainBusy(stateRoot, P, true, 6000);
+    await setGeneration(stateRoot, P, "s2");
+    expect((await readGeneration(stateRoot, P))).toMatchObject({ generation: "s2" });
+    expect((await readGeneration(stateRoot, P))?.busyAt).toBeUndefined();
   });
 
   it("ack is refused for an entry that was never handed over", async () => {

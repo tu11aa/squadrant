@@ -15,7 +15,7 @@ import { createDelivery } from "../daemon/delivery-loop.js";
 import { createStore } from "../store.js";
 import { LivenessRegistry } from "../daemon/liveness-registry.js";
 import { appendCaptainMessage, readUndelivered } from "../mailbox.js";
-import { foldReceipts, setGeneration, ackReceipt, MAX_HANDOFFS } from "../receipts.js";
+import { foldReceipts, setGeneration, setCaptainBusy, ackReceipt, MAX_HANDOFFS } from "../receipts.js";
 
 function setup(agent: string | undefined, reofferAfterMs: number) {
   const stateRoot = mkdtempSync(join(tmpdir(), "deliv-rcpt-"));
@@ -71,6 +71,19 @@ describe("delivery-loop receipts (#1177)", () => {
     for (let i = 0; i < MAX_HANDOFFS + 3; i++) await deliv.deliveryTick!();
     expect(sent).toHaveLength(MAX_HANDOFFS);
     expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("expired");
+  });
+
+  it("does not stack re-offers behind a long captain turn; re-offers once the turn ends", async () => {
+    const { stateRoot, sent, deliv } = setup("claude", 0);
+    await setGeneration(stateRoot, "p", "sess-1");
+    await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
+    await deliv.deliveryTick!();
+    await setCaptainBusy(stateRoot, "p", true); // UserPromptSubmit: a long turn is running
+    for (let i = 0; i < 4; i++) await deliv.deliveryTick!();
+    expect(sent).toEqual(["hi"]);
+    await setCaptainBusy(stateRoot, "p", false); // Stop — and the entry still was not acked
+    await deliv.deliveryTick!();
+    expect(sent).toEqual(["hi", "hi"]);
   });
 
   it("a non-claude captain (no UserPromptSubmit hook) is acked on a confirmed handoff", async () => {

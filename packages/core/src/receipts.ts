@@ -85,7 +85,15 @@ export async function foldReceipts(stateRoot: string, project: string): Promise<
   return out;
 }
 
-export interface Generation { generation: string; since: string }
+/** A captain turn that has been running longer than this is not treated as busy (a missed Stop must not wedge re-offers). */
+export const BUSY_CAP_MS = 30 * 60_000;
+
+export interface Generation {
+  generation: string;
+  since: string;
+  /** Set (ms) while the captain session is mid-turn: prompt submitted, Stop not yet seen. */
+  busyAt?: number;
+}
 
 export async function readGeneration(stateRoot: string, project: string): Promise<Generation | null> {
   try {
@@ -107,6 +115,21 @@ export async function setGeneration(stateRoot: string, project: string, generati
 }
 
 /**
+ * Mark the current captain session mid-turn (UserPromptSubmit) or idle (Stop). A message typed into a busy captain
+ * waits in its input queue until the turn ends, so an unacked entry must not be re-offered meanwhile — that would
+ * stack duplicates behind a long turn. Only touches an existing generation; the session id is never changed here.
+ */
+export async function setCaptainBusy(stateRoot: string, project: string, busy: boolean, now = Date.now()): Promise<void> {
+  const g = await readGeneration(stateRoot, project);
+  if (!g || (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 : g.busyAt === undefined)) return;
+  const next: Generation = { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}) };
+  const dest = generationPath(stateRoot, project);
+  const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(next), "utf-8");
+  await fs.rename(tmp, dest);
+}
+
+/**
  * Ack an entry for a generation. Refused (false) when the generation is not the current one — a message handed to
  * the old session must not be confirmed by a late hook from it — or when the entry was never handed under it.
  */
@@ -123,14 +146,15 @@ export type OfferVerdict = "offer" | "wait" | "expire" | "done";
 
 /**
  * What the delivery loop should do with a HANDED entry (queued entries are simply offered; terminal ones are done).
- * Fenced (handed under another generation) → offer again at once. Otherwise wait REOFFER_AFTER_MS, re-offer, and
+ * Fenced (handed under another generation) → offer again at once. Otherwise wait REOFFER_AFTER_MS (and while the
+ * captain is mid-turn), re-offer, and
  * after MAX_HANDOFFS give up as expired.
  */
-export function offerVerdict(r: Receipt | undefined, currentGen: string | null, now: number, reofferMs = REOFFER_AFTER_MS): OfferVerdict {
+export function offerVerdict(r: Receipt | undefined, currentGen: string | null, now: number, reofferMs = REOFFER_AFTER_MS, busy = false): OfferVerdict {
   if (!r || r.stage === "queued") return "offer";
   if (r.stage !== "handed") return "done";
   if (currentGen && r.gen && r.gen !== currentGen) return "offer";
-  if (now - (r.handedAt ?? 0) < reofferMs) return "wait";
+  if (busy || now - (r.handedAt ?? 0) < reofferMs) return "wait"; // mid-turn: the message sits in the input queue
   return r.handoffs >= MAX_HANDOFFS ? "expire" : "offer";
 }
 

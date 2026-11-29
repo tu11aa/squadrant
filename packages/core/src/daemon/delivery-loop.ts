@@ -1,7 +1,7 @@
 // src/control/daemon/delivery.ts
 // Mailbox notification + daemon-direct captain delivery loop (#332).
 import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
-import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, REOFFER_AFTER_MS } from "../receipts.js";
+import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, REOFFER_AFTER_MS, BUSY_CAP_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
@@ -592,7 +592,9 @@ export function createDelivery(
           const sid = readCaptainAddress(stateRoot, project)?.sessionId;
           if (sid) await setGeneration(stateRoot, project, sid);
         }
-        const gen = (await readGeneration(stateRoot, project))?.generation ?? null;
+        const genRec = await readGeneration(stateRoot, project);
+        const gen = genRec?.generation ?? null;
+        const captainBusy = genRec?.busyAt !== undefined && Date.now() - genRec.busyAt < BUSY_CAP_MS;
         const handoffReceipt = async (seq: number): Promise<void> => {
           await recordReceipt({ stateRoot, project, seq, stage: "handed", gen: gen ?? undefined });
           if (ackNow) await recordReceipt({ stateRoot, project, seq, stage: "acked", gen: gen ?? undefined });
@@ -603,7 +605,7 @@ export function createDelivery(
         const handed = [...(await foldReceipts(stateRoot, project)).values()].filter((r) => r.stage === "handed").sort((a, b) => a.seq - b.seq);
         for (const r of handed) {
           if (ctx.captainCompactHolds?.(project)) break;
-          const verdict = offerVerdict(r, gen, Date.now(), reofferMs);
+          const verdict = offerVerdict(r, gen, Date.now(), reofferMs, captainBusy);
           if (verdict === "wait") continue;
           const e = verdict === "expire" ? null : await readMailboxEntry(stateRoot, project, r.seq);
           const body = e ? deliverable(e) : null;
@@ -612,6 +614,11 @@ export function createDelivery(
             await recordReceipt({ stateRoot, project, seq: r.seq, stage: "expired" });
             continue;
           }
+          // Re-read just before typing: an ack (or a busy mark) may have landed since the pass began.
+          const nowRec = (await foldReceipts(stateRoot, project)).get(r.seq);
+          const g = await readGeneration(stateRoot, project);
+          const busyNow = g?.busyAt !== undefined && Date.now() - g.busyAt < BUSY_CAP_MS;
+          if (nowRec?.stage !== "handed" || offerVerdict(nowRec, g?.generation ?? null, Date.now(), reofferMs, busyNow) !== "offer") continue;
           const res = await d.deliver({ ...e, message: frameEntry(project, e, body) }, sendFn);
           if ("delivered" in res) {
             log(`delivery seq=${r.seq} kind=${e.kind} outcome=re-offered reason=${r.gen && gen && r.gen !== gen ? "new-generation" : "no-ack"} attempt=${r.handoffs + 1}`);
