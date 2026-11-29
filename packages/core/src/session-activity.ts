@@ -119,6 +119,8 @@ export interface TrackerOpts {
   writeFile?: (p: string, content: string) => void;
   /** Fallback mode (no usable status file): a `busy` older than this with no new signal reads `unknown`. */
   busyStaleMs?: number;
+  /** Called when the pid floor ends a session (SIGKILL / crash / pid reuse) — e.g. so a crew can be reaped. */
+  onGone?: (s: SessionActivity) => void;
 }
 
 export const DEFAULT_BUSY_STALE_MS = 30 * 60_000;
@@ -134,12 +136,15 @@ export class ActivityTracker implements ActivitySink {
   private readonly readFile: (p: string) => string | undefined;
   private readonly writeFile: (p: string, c: string) => void;
   private readonly busyStaleMs: number;
+  /** Set by the host after construction; see TrackerOpts.onGone. */
+  onGone?: (s: SessionActivity) => void;
 
   constructor(opts: TrackerOpts = {}) {
     this.path = opts.path;
     this.readFile = opts.readFile ?? ((p) => { try { return readFileSync(p, "utf-8"); } catch { return undefined; } });
     this.writeFile = opts.writeFile ?? ((p, c) => { writeFileSync(`${p}.tmp`, c); renameSync(`${p}.tmp`, p); });
     this.busyStaleMs = opts.busyStaleMs ?? DEFAULT_BUSY_STALE_MS;
+    this.onGone = opts.onGone;
   }
 
   // ── restart rule ──────────────────────────────────────────────────────────
@@ -179,6 +184,20 @@ export class ActivityTracker implements ActivitySink {
   get(paneKey: string): SessionActivity | undefined { return this.panes.get(paneKey); }
   all(): SessionActivity[] { return [...this.panes.values()]; }
   recentlyEnded(): readonly string[] { return this.endedKeys; }
+
+  /**
+   * Captain presence for the liveness registry, from the agent's own report. A cleanly ended session
+   * (SessionEnd seen) is omitted so the registry can mark it stopped once its pid is gone; a session
+   * killed without SessionEnd stays listed (pid dead) so the registry reads it as gone (crash).
+   */
+  livenessRecords(): Array<{ role: "captain"; project: string; pid: number | null; sessionId: string; present: true; source: "agent" }> {
+    const out = [];
+    for (const p of this.panes.values()) {
+      if (p.role !== "captain" || !p.sessionId || p.activity === "ended") continue;
+      out.push({ role: "captain" as const, project: p.project, pid: p.pid, sessionId: p.sessionId, present: true as const, source: "agent" as const });
+    }
+    return out;
+  }
 
   // ── hook signals ──────────────────────────────────────────────────────────
 
@@ -316,11 +335,13 @@ export class ActivityTracker implements ActivitySink {
     for (const p of this.panes.values()) {
       if (p.activity === "ended" || p.activity === "gone") continue;
       if (p.pid != null && probe(p.pid, p.procStart) !== "alive") {
-        this.panes.set(p.paneKey, {
+        const dead: SessionActivity = {
           ...p, activity: p.endSeen ? "ended" : "gone", waitingFor: undefined, backgroundWork: undefined,
           source: "pid-floor", at: now,
-        });
+        };
+        this.panes.set(p.paneKey, dead);
         changed = true;
+        try { this.onGone?.(dead); } catch { /* observer must never break the floor */ }
         continue;
       }
       if (p.activity === "busy" && p.source === "hook" && !this.fileDriven.has(p.paneKey) && now - p.at > this.busyStaleMs) {

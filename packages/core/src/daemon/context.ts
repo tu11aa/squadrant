@@ -18,6 +18,7 @@ import type { RouterService } from "../router/service.js";
 import type { AttachFrame } from "../protocol.js";
 import type { LifecycleSource } from "../lifecycle-source.js";
 import { LivenessRegistry } from "./liveness-registry.js";
+import { ActivityTracker } from "../session-activity.js";
 
 // ── Public injectable options (equivalent of old squadrantd.ts SquadrantdOpts) ───
 
@@ -138,6 +139,10 @@ export interface DaemonContext {
   activeHeadlessKills: Set<() => void>;
   /** Ground-truth captain liveness — persisted, survives daemon restart (§4.1/§5.3). */
   livenessRegistry: LivenessRegistry;
+  /** #1178: native per-session activity (agent self-report), keyed by squadrant pane key. */
+  activity: ActivityTracker;
+  /** #1178: health of the activity adapter (e.g. status file version-gated → hook fallback). Set by the host. */
+  activityHealth?: () => { active: boolean; error: string | null };
 
   // ── Late-bound: assigned by start.ts before any timer/server fires ──────────
 
@@ -250,6 +255,11 @@ export function buildContext(opts: SquadrantdOpts): DaemonContext {
       const r = new LivenessRegistry({ path: join(stateRoot, "liveness.json") });
       r.load();
       return r;
+    })(),
+    activity: (() => {
+      const a = new ActivityTracker({ path: join(stateRoot, "activity.json") });
+      a.load();
+      return a;
     })(),
     resendFirstTurn: opts.resendFirstTurn,
     // Late-bound — start.ts fills these before first use:

@@ -117,6 +117,23 @@ describe("launchOneWorkspace — captain marker (#636)", () => {
     );
   });
 
+  it("injects the squadrant pane key into a captain's env (#1178), never into other roles", async () => {
+    const runtime = makeRuntime();
+    await launchOneWorkspace({
+      workspaceName: "ws-captain", role: "captain", cwd: tmpDir, sessionsPath, templatesDir,
+      agentCmdFactory: () => "claude", runtime, paneKey: "captain:p",
+    });
+    expect(runtime.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ command: "SQUADRANT_PANE_KEY=captain:p SQUADRANT_ROLE=captain claude" }),
+    );
+    const other = makeRuntime();
+    await launchOneWorkspace({
+      workspaceName: "ws-command", role: "command", cwd: tmpDir, sessionsPath, templatesDir,
+      agentCmdFactory: () => "claude", runtime: other, paneKey: "captain:p",
+    });
+    expect(other.spawn).toHaveBeenCalledWith(expect.objectContaining({ command: "claude" }));
+  });
+
   it("does not add a role marker for role='command'", async () => {
     const runtime = makeRuntime();
     await launchOneWorkspace({

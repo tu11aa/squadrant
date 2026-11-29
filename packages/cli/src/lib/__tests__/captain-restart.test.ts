@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  acquireRestartLock, releaseRestartLock, readRestartLock, restartPaths, captainIdleVerdict, readCmuxHookStore,
-  surfaceHookState, surfaceUuidFromTree, runRestartHelper, startCaptainRestart, helperEnv, RESTART_IDLE_POLLS,
+  acquireRestartLock, releaseRestartLock, readRestartLock, restartPaths, captainIdleVerdict, lifecycleFromActivity, captainHookState,
+  runRestartHelper, startCaptainRestart, helperEnv, RESTART_IDLE_POLLS,
   type RestartHelperDeps,
 } from "../captain-restart.js";
 
@@ -59,25 +59,26 @@ describe("captainIdleVerdict", () => {
   });
 });
 
-describe("cmux hook store", () => {
-  it("maps the captain's surface to its active session and that session's lifecycle", () => {
-    fs.writeFileSync(path.join(dir, "claude-hook-sessions.json"), JSON.stringify({
-      activeSessionsBySurface: { "UUID-1": { sessionId: "s1" }, "UUID-2": { sessionId: "gone" } },
-      sessions: { s1: { agentLifecycle: "running" } },
-    }));
-    const store = readCmuxHookStore(dir);
-    expect(surfaceHookState(store, "UUID-1")).toEqual({ sessionId: "s1", lifecycle: "running" });
-    expect(surfaceHookState(store, "UUID-2")).toEqual({ sessionId: "gone" });
-    expect(surfaceHookState(store, "UUID-3")).toBeUndefined();
-    expect(readCmuxHookStore(path.join(dir, "missing"))).toBeNull();
-    expect(surfaceHookState(null, "UUID-1")).toBeUndefined();
+describe("native activity → idle verdict (#1178)", () => {
+  it("maps activity to the lifecycle words captainIdleVerdict understands, never idle for unknown/gone", () => {
+    expect(lifecycleFromActivity({ activity: "idle" })).toBe("idle");
+    expect(lifecycleFromActivity({ activity: "busy", backgroundWork: true })).toBe("backgroundWorkPending");
+    expect(lifecycleFromActivity({ activity: "busy" })).toBe("running");
+    expect(lifecycleFromActivity({ activity: "waiting" })).toBe("needsInput");
+    for (const a of ["unknown", "starting", "gone", "ended"]) {
+      expect(captainIdleVerdict({ lifecycle: lifecycleFromActivity({ activity: a }), screen: IDLE })).toMatchObject({ idle: false });
+    }
   });
 
-  it("resolves a surface ref to its UUID from cmux tree output", () => {
-    const tree = JSON.stringify({ windows: [{ workspaces: [{ panes: [{ surfaces: [{ ref: "surface:5", id: "UUID-5" }] }] }] }] });
-    expect(surfaceUuidFromTree(tree, "surface:5")).toBe("UUID-5");
-    expect(surfaceUuidFromTree(tree, "surface:6")).toBeUndefined();
-    expect(surfaceUuidFromTree("not json", "surface:5")).toBeUndefined();
+  it("picks the project's captain from the daemon reply, and nothing when absent", () => {
+    const reply = [
+      { role: "crew", project: "p", sessionId: "c", activity: "busy" },
+      { role: "captain", project: "q", sessionId: "x", activity: "busy" },
+      { role: "captain", project: "p", sessionId: "s1", activity: "idle" },
+    ];
+    expect(captainHookState(reply, "p")).toEqual({ sessionId: "s1", lifecycle: "idle" });
+    expect(captainHookState(reply, "z")).toBeUndefined();
+    expect(captainHookState("daemon down", "p")).toBeUndefined();
   });
 });
 

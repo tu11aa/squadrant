@@ -17,8 +17,8 @@ import { RuntimeRegistry, createCmuxDriver, cmuxLocal, createCmuxNotifier, Notif
 import { squadrantdCall } from "./crew-control.js";
 import { runPing, formatPingResult } from "./ping.js";
 import {
-  startCaptainRestart, runRestartHelper, releaseRestartLock, restartPaths, readCmuxHookStore, surfaceHookState,
-  surfaceUuidFromTree, type StartRestartResult,
+  startCaptainRestart, runRestartHelper, releaseRestartLock, restartPaths, captainHookState,
+  type StartRestartResult,
 } from "../lib/captain-restart.js";
 
 export async function runCaptainCompact(
@@ -114,11 +114,8 @@ captainCommand
         project,
         captainName,
         runtime,
-        hookState: async (pane) => {
-          const tree = cmuxLocal(["tree", "--workspace", pane.workspaceId, "--json", "--id-format", "both"]);
-          const uuid = surfaceUuidFromTree(tree, pane.surfaceId);
-          return uuid ? surfaceHookState(readCmuxHookStore(), uuid) : undefined;
-        },
+        // #1178: the daemon's native activity for this captain (agent self-report), not cmux's hook store.
+        hookState: async () => captainHookState(await squadrantdCall({ kind: "activity", project }), project),
         launchFresh: () => new Promise<number>((resolve) => {
           const c = spawn(process.execPath, [process.argv[1], "launch", project, "--fresh", "--headless"], { stdio: ["ignore", "inherit", "inherit"] });
           c.on("error", (e) => { log(`launch did not start: ${e.message}`); resolve(1); });

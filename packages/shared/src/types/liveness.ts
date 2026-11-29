@@ -24,4 +24,6 @@ export interface RuntimeLivenessRecord {
   sessionId: string;
   present: boolean;
   isRestorable?: boolean;
+  /** Who reported it; defaults to "runtime". The native activity tracker reports "agent" (#1178). */
+  source?: LivenessSource;
 }

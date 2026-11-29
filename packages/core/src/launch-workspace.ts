@@ -256,6 +256,9 @@ export interface LaunchOneOpts {
   onCreated?: (name: string) => void;
   /** #1104: see BootWorkspaceOpts.messagingSocketPath. */
   messagingSocketPath?: string;
+  /** #1178: squadrant's own pane key (`captain:<project>`), injected into the captain's env so its
+   *  hooks report activity against a key that survives cmux workspace drag/restore. */
+  paneKey?: string;
 }
 
 /**
@@ -288,7 +291,9 @@ export async function launchOneWorkspace(opts: LaunchOneOpts): Promise<void> {
   // this pane. ensureDaemon() requires this marker before it will mutate the
   // shared daemon's registration; every other role is deliberately unmarked.
   // #1046: an isolated config (dev daemon) also carries SQUADRANT_CONFIG.
-  const agentCmd = isolatedSessionEnvPrefix() + (opts.role === "captain" ? `SQUADRANT_ROLE=captain ${builtCmd}` : builtCmd);
+  const agentCmd = isolatedSessionEnvPrefix() + (opts.role === "captain"
+    ? `${opts.paneKey ? `SQUADRANT_PANE_KEY=${opts.paneKey} ` : ""}SQUADRANT_ROLE=captain ${builtCmd}`
+    : builtCmd);
   recordSession(opts.workspaceName, opts.role, {
     sessionsPath: opts.sessionsPath,
     legacySessionsPath: opts.legacySessionsPath,

@@ -44,6 +44,21 @@ export function createServer(
       if (msg.kind === "health") {
         return buildHealth(msg.project as string | undefined);
       }
+      // #1178: a squadrant hook reports a session's lifecycle (captains too) into the activity tracker.
+      if (msg.kind === "session-activity") {
+        ctx.activity.applyHook({ ...(msg.signal as object), kind: "hook" } as import("../session-activity.js").HookSignal);
+        return { ok: true };
+      }
+      // #1178: `squadrant status` — per-session activity + source (crew labels resolved from the store).
+      if (msg.kind === "activity") {
+        const only = msg.project as string | undefined;
+        return ctx.activity.all()
+          .filter((a) => !only || a.project === only)
+          .map((a) => ({
+            ...a,
+            label: a.role === "captain" ? "captain" : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
+          }));
+      }
       // #44 dashboard: read-only full system snapshot (Tier 0/1/2).
       if (msg.kind === "snapshot") {
         const now = Date.now();

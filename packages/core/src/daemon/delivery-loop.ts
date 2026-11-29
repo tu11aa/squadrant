@@ -214,7 +214,7 @@ export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
       project, role: "captain", pid: winner.pid, sessionId: winner.sessionId,
       startedAt: now, lastState: "start", lastSeenAt: now,
       pidAlive: winner.pid != null ? deps.isPidAlive(winner.pid) : true,
-      source: "runtime",
+      source: winner.source ?? "runtime",
     };
     // Preserve original startedAt if we already knew this captain (avoid churn):
     const prev = deps.registry.get(project);
@@ -418,7 +418,8 @@ export function createDelivery(
     // runtime snapshot + pid floor before this tick's per-project pass.
     await runLivenessTick({
       registry: livenessRegistry,
-      liveness: () => (cmux.liveness ? cmux.liveness() : Promise.resolve([])),
+      // #1178: captain liveness is the agent's own report (hooks + session file + pid floor), not a cmux store.
+      liveness: async () => ctx.activity.livenessRecords(),
       isPidAlive,
       now: () => Date.now(),
       log,
