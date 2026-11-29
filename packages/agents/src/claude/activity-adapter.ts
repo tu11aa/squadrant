@@ -83,13 +83,22 @@ export function roleFromArgv(argv: string): "captain" | "crew" | undefined {
 
 function psField(field: "lstart" | "command", pid: number): string | undefined {
   try {
-    const out = execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
+    // Claude writes `procStart` in UTC; `ps` prints lstart in local time unless told otherwise (found live in #1178:
+    // a +07:00 machine read every live captain as "reused"). TZ=UTC makes the two comparable.
+    const out = execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000, env: { ...process.env, TZ: "UTC" } }).trim();
     return out || undefined;
   } catch { return undefined; }
 }
 
 function pidExists(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/** Two `lstart`-style strings (both UTC) name the same process instance. Unparsable ⇒ "same": never invent a death. */
+export function sameProcessStart(a: string, b: string): boolean {
+  const ta = Date.parse(`${a} UTC`), tb = Date.parse(`${b} UTC`);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return true;
+  return Math.abs(ta - tb) <= 2000; // lstart has 1 s resolution; allow rounding between the two writers
 }
 
 /**
@@ -112,7 +121,7 @@ export function makeFloorProbe(
     const actual = startOf(pid);
     if (actual === undefined) return "alive"; // ps failed — don't invent a death
     verifiedAt.set(pid, t);
-    return normStart(actual) === procStart ? "alive" : "reused";
+    return sameProcessStart(normStart(actual), procStart) ? "alive" : "reused";
   };
 }
 

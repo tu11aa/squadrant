@@ -16,7 +16,7 @@ export * from "./headless-launcher.js";
 
 export { ClaudePeerRegistrySource } from "./claude/peer-registry-source.js";
 export type { ClaudePeerRegistrySourceDeps } from "./claude/peer-registry-source.js";
-export { ClaudeActivityAdapter, parseClaudeSessionFile, makeFloorProbe, roleFromArgv, readClaudeLiveness, MIN_SESSION_FILE_VERSION } from "./claude/activity-adapter.js";
+export { ClaudeActivityAdapter, parseClaudeSessionFile, makeFloorProbe, sameProcessStart, roleFromArgv, readClaudeLiveness, MIN_SESSION_FILE_VERSION } from "./claude/activity-adapter.js";
 export type { ClaudeActivityAdapterDeps, SessionFileParse } from "./claude/activity-adapter.js";
 export { ClaudePeerChannel } from "./claude/peer-channel.js";
 export type { ClaudePeerChannelDeps } from "./claude/peer-channel.js";

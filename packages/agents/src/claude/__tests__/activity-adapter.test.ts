@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { ActivityTracker } from "@squadrant/core";
 import {
-  parseClaudeSessionFile, makeFloorProbe, roleFromArgv, ClaudeActivityAdapter, readClaudeLiveness,
+  parseClaudeSessionFile, makeFloorProbe, sameProcessStart, roleFromArgv, ClaudeActivityAdapter, readClaudeLiveness,
 } from "../activity-adapter.js";
 
 const file = (o: Record<string, unknown> = {}) => JSON.stringify({
@@ -45,8 +45,15 @@ describe("makeFloorProbe — pid + start time", () => {
     expect(makeFloorProbe({ exists: () => false })(5, "T")).toBe("dead");
   });
   it("same start time → alive; different start time (pid reused) → reused", () => {
-    expect(makeFloorProbe({ exists: () => true, startOf: () => "T" })(5, "T")).toBe("alive");
-    expect(makeFloorProbe({ exists: () => true, startOf: () => "T2" })(5, "T")).toBe("reused");
+    const T = "Sun Nov 29 11:42:26 2026";
+    expect(makeFloorProbe({ exists: () => true, startOf: () => T })(5, T)).toBe("alive");
+    expect(makeFloorProbe({ exists: () => true, startOf: () => "Mon Nov 30 01:00:00 2026" })(5, T)).toBe("reused");
+  });
+  it("tolerates 1 s rounding between Claude's procStart and ps lstart (live bug: timezone)", () => {
+    expect(sameProcessStart("Sun Nov 29 11:42:26 2026", "Sun Nov 29 11:42:27 2026")).toBe(true);
+    // the +07:00 reading of the same instant is NOT the same instant — ps must be asked in UTC
+    expect(sameProcessStart("Sun Nov 29 11:42:26 2026", "Sun Nov 29 18:42:26 2026")).toBe(false);
+    expect(sameProcessStart("garbage", "Sun Nov 29 18:42:26 2026")).toBe(true);
   });
   it("a failing ps never invents a death", () => {
     expect(makeFloorProbe({ exists: () => true, startOf: () => undefined })(5, "T")).toBe("alive");
