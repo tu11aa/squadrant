@@ -45,6 +45,20 @@ const APPROVAL_TAIL = [
   "  accept edits on (shift+tab to cycle)                    ",
 ].join("\n");
 
+/** #1178: captain liveness is the agent's own report — seed the tracker's persisted identity (restored on boot). */
+function seedCaptain(stateRoot: string): void {
+  writeFileSync(join(stateRoot, "activity.json"), JSON.stringify([{
+    paneKey: "captain:p", agent: "claude", project: "p", role: "captain", sessionId: "s",
+    pid: 424242, procStart: null, activity: "idle", source: "hook", at: 1,
+  }]));
+}
+/** The captain's SessionEnd hook, as `squadrant hooks claude session-end` reports it. */
+async function endCaptain(sock: string): Promise<void> {
+  await sendRequest(sock, { kind: "session-activity", signal: {
+    paneKey: "captain:p", agent: "claude", project: "p", role: "captain", event: "SessionEnd", sessionId: "s", at: Date.now(),
+  } });
+}
+
 describe("squadrantd daemon-direct (#332)", () => {
   let stop: (() => void) | undefined;
   let dir: string;
@@ -319,11 +333,9 @@ describe("squadrantd daemon-direct (#332)", () => {
       readScreen: async () => null,
       isAvailable: async () => true,
       findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
-      liveness: async () => captainPresent
-        ? [{ role: "captain" as const, project: "p", pid: 424242, sessionId: "s", present: true }]
-        : [],
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
+    seedCaptain(stateRoot);
     const handle = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, daemonCmux: cmux, isPidAlive: () => captainPidAlive });
     stop = handle.stop;
 
@@ -336,6 +348,7 @@ describe("squadrantd daemon-direct (#332)", () => {
 
     if (handle.tickDelivery) await handle.tickDelivery(); // captain present → deliver, crew untouched
     captainPresent = false; // captain workspace closed — its surfaces (incl. the crew pane) tear down with it
+    await endCaptain(sock); // ...and its SessionEnd hook fired
     captainPidAlive = false; // ...and the process is confirmed dead (genuine close)
     if (handle.tickDelivery) await handle.tickDelivery(); // registry sees captain gone + pid dead + crew surface gone → reap
 
@@ -386,11 +399,9 @@ describe("squadrantd daemon-direct (#332)", () => {
       readScreen: async () => null,
       isAvailable: async () => true,
       findWorkspaceId: async () => "ws:1",
-      liveness: async () => captainPresent
-        ? [{ role: "captain" as const, project: "p", pid: 424242, sessionId: "s", present: true }]
-        : [],
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
+    seedCaptain(stateRoot);
     const handle = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, daemonCmux: cmux, isPidAlive: () => captainPidAlive });
     stop = handle.stop;
 
@@ -399,6 +410,7 @@ describe("squadrantd daemon-direct (#332)", () => {
     if (handle.tickDelivery) await handle.tickDelivery();
     captainPresent = false;
     captainPidAlive = false;
+    await endCaptain(sock);
     if (handle.tickDelivery) await handle.tickDelivery(); // captain reads as gone, but crew surface still alive
 
     const after = await sendRequest(sock, { kind: "status", project: "p", id: "orphan-2" }) as TaskRecord;
@@ -410,7 +422,7 @@ describe("squadrantd daemon-direct (#332)", () => {
   // role marker) but its pid is still very much alive. The crew must NOT be
   // reaped — absence-from-snapshot alone is no longer positive evidence of
   // death.
-  it("captain absent from snapshot but pid still alive → crew is NOT reaped, task stays 'working' (#565)", async () => {
+  it("captain session ended but pid still alive → crew is NOT reaped, task stays 'working' (#565)", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-dd-orphan-alive-"));
     const sock = join(dir, "c.sock");
     const stateRoot = join(dir, "state");
@@ -441,12 +453,9 @@ describe("squadrantd daemon-direct (#332)", () => {
       readScreen: async () => null,
       isAvailable: async () => true,
       findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
-      // Only the runtime snapshot glitches (goes empty) — the pid never dies.
-      liveness: async () => captainPresent
-        ? [{ role: "captain" as const, project: "p", pid: 424242, sessionId: "s", present: true }]
-        : [],
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
+    seedCaptain(stateRoot);
     const handle = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, daemonCmux: cmux, isPidAlive: () => true });
     stop = handle.stop;
 
@@ -456,7 +465,8 @@ describe("squadrantd daemon-direct (#332)", () => {
     expect(before.state).toBe("working");
 
     if (handle.tickDelivery) await handle.tickDelivery(); // captain present → deliver, crew untouched
-    captainPresent = false; // snapshot glitch: captain vanishes from the runtime read
+    captainPresent = false; // SessionEnd fired (e.g. /clear) but the process is still alive
+    await endCaptain(sock);
     if (handle.tickDelivery) await handle.tickDelivery(); // pid still alive → must NOT infer death
 
     const after = await sendRequest(sock, { kind: "status", project: "p", id: "orphan-1" }) as TaskRecord;

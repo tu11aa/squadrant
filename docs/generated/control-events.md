@@ -8,15 +8,15 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 | Variant | Producers | state-machine.ts | reduce.ts allowlist | telegram formatter |
 |---|---|---|---|---|
 | `task.started` | 10 | ✓ | ✓ | — |
-| `task.progress` | 12 | ✓ | ✓ | — |
+| `task.progress` | 11 | ✓ | ✓ | — |
 | ⚠ `heartbeat` | 0 (known zombie) | ✓ | ✓ | — |
-| `task.blocked` | 10 | ✓ | ✓ | ✓ |
+| `task.blocked` | 9 | ✓ | ✓ | ✓ |
 | `task.review` | 1 | ✓ | ✓ | ✓ |
 | `task.done` | 4 | ✓ | ✓ | ✓ |
 | `task.failed` | 8 | ✓ | ✓ | ✓ |
 | `task.session` | 1 | ✓ | ✓ | — |
 | `task.turn.started` | 1 | ✓ | ✓ | — |
-| `task.turn.completed` | 10 | ✓ | ✓ | — |
+| `task.turn.completed` | 9 | ✓ | ✓ | — |
 | `task.turn.failed` | 1 | ✓ | ✓ | — |
 | `task.delta` | 2 | ✓ | ✓ | — |
 | `task.input.requested` | 4 | ✓ | ✓ | ✓ |
@@ -53,11 +53,10 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:627
   - packages/agents/src/interactive/claude.ts:655
   - packages/agents/src/interactive/claude.ts:680
-  - packages/cli/src/commands/hooks.ts:51
-  - packages/cli/src/commands/hooks.ts:53
-  - packages/cli/src/squadrantd.ts:522
-  - packages/cli/src/squadrantd.ts:570
-  - packages/cli/src/squadrantd.ts:601
+  - packages/cli/src/commands/hooks.ts:52
+  - packages/cli/src/commands/hooks.ts:54
+  - packages/cli/src/squadrantd.ts:544
+  - packages/cli/src/squadrantd.ts:575
   - packages/core/src/daemon/reduce.ts:669
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:224
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:259
@@ -65,9 +64,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:621
   - packages/agents/src/interactive/claude.ts:649
   - packages/agents/src/interactive/claude.ts:665
-  - packages/cli/src/squadrantd.ts:525
-  - packages/cli/src/squadrantd.ts:573
-  - packages/cli/src/squadrantd.ts:604
+  - packages/cli/src/squadrantd.ts:547
+  - packages/cli/src/squadrantd.ts:578
   - packages/core/src/auto-gate.ts:100
   - packages/core/src/crew-signal.ts:66
   - packages/core/src/daemon/interactive-probe.ts:236
@@ -96,11 +94,10 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:42
   - packages/agents/src/interactive/claude.ts:632
   - packages/agents/src/opencode/sse-bridge.ts:242
-  - packages/cli/src/squadrantd.ts:520
-  - packages/cli/src/squadrantd.ts:568
-  - packages/cli/src/squadrantd.ts:599
+  - packages/cli/src/squadrantd.ts:542
+  - packages/cli/src/squadrantd.ts:573
   - packages/core/src/daemon/reduce.ts:792
-  - packages/core/src/daemon/start.ts:436
+  - packages/core/src/daemon/start.ts:439
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:245
 - `task.turn.failed`
@@ -140,16 +137,16 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-spawn.ts:1217
 - `task.first-turn.confirmed`
   - packages/agents/src/interactive/claude.ts:685
-  - packages/cli/src/commands/hooks.ts:57
+  - packages/cli/src/commands/hooks.ts:58
   - packages/core/src/crew-spawn.ts:761
   - packages/core/src/crew-spawn.ts:850
   - packages/core/src/daemon/reduce.ts:507
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
   - packages/agents/src/interactive/claude.ts:675
-  - packages/cli/src/squadrantd.ts:515
-  - packages/cli/src/squadrantd.ts:563
-  - packages/cli/src/squadrantd.ts:594
+  - packages/cli/src/squadrantd.ts:345
+  - packages/cli/src/squadrantd.ts:537
+  - packages/cli/src/squadrantd.ts:568
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
   - packages/cli/src/commands/crew-control.ts:128
@@ -164,12 +161,11 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 
 ## LifecycleSource implementations
 
-Registered in `packages/cli/src/squadrantd.ts` (`ctx.lifecycleSources`): **5**
+Registered in `packages/cli/src/squadrantd.ts` (`ctx.lifecycleSources`): **4**
 
 - `eventsSource`
-- `CmuxStoreSource`
 - `NativeHookSource`
 - `CodexAppServerSource`
 - `ClaudePeerRegistrySource`
 
-CLAUDE.md claims: **5** (matches ✓)
+CLAUDE.md claims: **5** (⚠ DRIFT — does not match)
