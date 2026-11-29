@@ -40,7 +40,7 @@ export function activityRow(r: ActivityRow, now: number): string {
     r.backgroundWork ? "background work" : "",
     r.lastError ? `last error: ${r.lastError}` : "",
   ].filter(Boolean).join(" · ");
-  return `  ${r.project.padEnd(18)} ${`${r.role}${r.role === "crew" ? `:${r.label}` : ""}`.padEnd(22)} ${act} ${`(${r.source})`.padEnd(14)} ${ageText(r.at, now)}${extra ? `  ${extra}` : ""}`;
+  return `  ${r.project.padEnd(18)} ${`${r.role}${r.role === "crew" ? `:${r.label}` : ""}`.padEnd(22)} ${act} ${`(${r.source})`.padEnd(14)} ${r.at > 0 ? ageText(r.at, now) : "—"}${extra ? `  ${extra}` : ""}`;
 }
 
 export function printActivity(rows: ActivityRow[] | null, now: number = Date.now()): void {

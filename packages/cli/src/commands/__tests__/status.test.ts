@@ -80,6 +80,9 @@ describe("activityRow (#1178)", () => {
     expect(row).toContain("5s ago");
     expect(row).toContain("waiting for permission prompt");
   });
+  it("shows no age for a restored session that has had no signal yet", () => {
+    expect(activityRow({ ...base, activity: "unknown", source: "restored", at: 0, waitingFor: undefined }, 1e12)).toContain("—");
+  });
   it("names a crew by its label and surfaces the fallback source and last error", () => {
     const row = activityRow({ ...base, role: "crew", label: "status-1178", activity: "idle", waitingFor: undefined, source: "hook", lastError: "529" }, 1000);
     expect(row).toContain("crew:status-1178");
