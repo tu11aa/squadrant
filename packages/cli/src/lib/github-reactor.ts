@@ -15,6 +15,21 @@ import type { SquadrantConfig } from "@squadrant/shared";
 const execFileP = promisify(execFile);
 
 export const DEFAULT_REACTOR_INTERVAL_MS = 120_000;
+/** Projects polled at once; each runs its own `gh` child processes, so keep it small. */
+export const REACTOR_CONCURRENCY = 4;
+
+/** Effective poll interval; the daemon re-reads it after every tick so a config change needs no restart. */
+export function reactorIntervalMs(config: SquadrantConfig): number {
+  return Math.max(30_000, config.githubReactor?.intervalMs ?? DEFAULT_REACTOR_INTERVAL_MS);
+}
+
+/** Run `fn` over `items` with at most `limit` in flight. `fn` must not throw. */
+async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++]);
+  }));
+}
 
 export interface PrSnapshot {
   number: number;
@@ -181,14 +196,14 @@ export async function runGithubReactorTick(opts: ReactorOpts): Promise<void> {
   let me: string | undefined;
   try { me = await api.viewer(); } catch (e) { log(`github-reactor: gh not usable: ${(e as Error).message}`); return; }
 
-  for (const [project, proj] of Object.entries(opts.config.projects)) {
+  const pollProject = async (project: string, proj: SquadrantConfig["projects"][string]): Promise<void> => {
     try {
-      if (!(await opts.isOpen(project))) continue;
+      if (!(await opts.isOpen(project))) return;
       if (!fs.existsSync(proj.path)) throw new Error(`project path not found: ${proj.path}`);
       const prev0 = readProjectState(opts.stateRoot, project);
       // At most one pending reactor message per project: wait until the captain took the last one,
       // then the next poll reports everything since in a single message.
-      if (prev0?.pendingSeq !== undefined && !(await opts.isDelivered(project, prev0.pendingSeq))) continue;
+      if (prev0?.pendingSeq !== undefined && !(await opts.isDelivered(project, prev0.pendingSeq))) return;
       const open = await api.listOpen(proj.path);
       const prev = prev0;
       if (!prev) {
@@ -197,7 +212,7 @@ export async function runGithubReactorTick(opts: ReactorOpts): Promise<void> {
         for (const p of open) prs[String(p.number)] = { title: p.title, url: p.url, mergeable: p.mergeable, seenComments: Object.keys(p.comments) };
         writeProjectState(opts.stateRoot, project, { initializedAt: now.toISOString(), prs });
         log(`github-reactor: ${project}: baseline of ${open.length} open PR(s) recorded`);
-        continue;
+        return;
       }
       const openNums = new Set(open.map((p) => String(p.number)));
       const finals: Record<string, PrFinal | undefined> = {};
@@ -212,5 +227,6 @@ export async function runGithubReactorTick(opts: ReactorOpts): Promise<void> {
     } catch (e) {
       log(`github-reactor: ${project}: ${(e as Error).message}`);
     }
-  }
+  };
+  await mapLimit(Object.entries(opts.config.projects), REACTOR_CONCURRENCY, ([project, proj]) => pollProject(project, proj));
 }
