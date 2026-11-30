@@ -1063,7 +1063,7 @@ Every notice points at `squadrant update`. A dev or linked checkout gets the sam
 
 ## GitHub reactor (opt-in)
 
-The daemon can watch each **open project's** pull requests (authored by the `gh` user, via `gh pr list --author @me` run in the project path) and tell that project's captain when one is **merged / closed**, gets **merge conflicts**, or gets **new comments** (issue comments, reviews, inline review comments; your own are skipped). Off by default. `enabled` is read every tick (toggling needs no restart); `intervalMs` (default 120000, minimum 30000) is read once at daemon start.
+The daemon can watch each **open project's** pull requests (authored by the `gh` user, via `gh pr list --author @me` run in the project path) and tell that project's captain when one is **merged / closed**, gets **merge conflicts**, or gets **new comments** (issue comments, reviews, inline review comments; your own are skipped). Off by default. `enabled` is read every tick (toggling needs no restart); `intervalMs` (default 120000, minimum 30000) is also re-read after every tick, so changing either needs no restart. Ticks never overlap (the next one is scheduled after the previous finishes), and up to 4 projects are polled in parallel; PRs within one project are still fetched sequentially.
 
 ```json
 { "githubReactor": { "enabled": true, "intervalMs": 120000 } }
