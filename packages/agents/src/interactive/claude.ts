@@ -388,6 +388,53 @@ export function decideAttributionTrailer(
   };
 }
 
+// Light mode (lid closed on battery): commands that spin the fans. Matched against the command with
+// quoted text removed, so `git commit -m "fix npm test"` passes. Best effort: a script that runs a build
+// inside is not seen. status.lidGuard.denyPatterns / allowPatterns extend and exempt.
+export const DEFAULT_HEAVY_PATTERNS: readonly string[] = [
+  String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:build|test|ci|e2e|typecheck)\b`,
+  // Bare tools only in command position (start, after ; & | ( , npx, exec), so \`rg tsc src\` passes.
+  String.raw`(?:^|[;&|(]|\bnpx|\bexec|\bdlx)\s*(?:\S*/)?(?:vitest|jest|pytest|playwright|cypress|tsc|xcodebuild|gradlew?|mvn)\b`,
+  String.raw`\bcargo\s+(?:build|test|check|clippy|bench)\b`,
+  String.raw`\bgo\s+(?:build|test)\b`,
+  String.raw`\bmake(?:\s|$)`,
+  String.raw`\bdocker(?:-compose)?\s+(?:build|compose\s+up|up)\b`,
+  String.raw`\bsquadrant\s+(?:verify|dev)\b`,
+];
+
+const stripQuoted = (s: string): string => s.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+
+function compileAll(patterns: readonly string[]): RegExp[] {
+  const out: RegExp[] = [];
+  for (const p of patterns) { try { out.push(new RegExp(p)); } catch { /* bad operator regex: skipped */ } }
+  return out;
+}
+
+/**
+ * Pure: in light mode, deny a Bash command that matches the heavy list (and no allow pattern).
+ * `light` comes from the status observer (readLightMode); false ⇒ always allow.
+ */
+export function decideHeavyCommand(
+  toolName: string,
+  toolInput: unknown,
+  light: boolean,
+  cfg?: { denyPatterns?: string[]; allowPatterns?: string[] },
+): MemoryWriteGuardResult {
+  if (!light || toolName !== "Bash") return { decision: "allow" };
+  const command = (toolInput as { command?: unknown } | null | undefined)?.command;
+  if (typeof command !== "string") return { decision: "allow" };
+  const bare = stripQuoted(command);
+  if (compileAll(cfg?.allowPatterns ?? []).some((re) => re.test(bare))) return { decision: "allow" };
+  const hit = compileAll([...DEFAULT_HEAVY_PATTERNS, ...(cfg?.denyPatterns ?? [])]).find((re) => re.test(bare));
+  if (!hit) return { decision: "allow" };
+  return {
+    decision: "deny",
+    reason:
+      "Light mode: the laptop lid is closed and it is on battery, so heavy commands (build, full tests, live checks) are paused to keep it cool. " +
+      "Keep coding or researching; commit and push so CI runs it, or retry when the lid opens or power returns.",
+  };
+}
+
 /**
  * True when ~/.claude/settings.json disables attribution:
  * `attribution.commit === ""` or legacy `includeCoAuthoredBy === false`.

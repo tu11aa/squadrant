@@ -29,7 +29,7 @@ import {
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
 import { SUSPENSION_TICK_MS } from "./suspensions.js";
-import { createStatusRuntime, feedEvent } from "./status-observer.js";
+import { createStatusRuntime, feedEvent, type StatusObserver } from "./status-observer.js";
 
 const CURSOR_SUBSCRIBER = "captain";
 const SNAPSHOT_LOG_WINDOW_MS = 60 * 60 * 1000;
@@ -44,6 +44,8 @@ export interface DaemonHandle {
    *  running-marker heartbeat (see exit-marker.ts). undefined when rotation
    *  is disabled (rotationIntervalMs <= 0). */
   tickRotation: (() => Promise<void>) | undefined;
+  /** The status observer (undefined when status.enabled=false); the host feeds it machine facts like light mode. */
+  observer: StatusObserver | undefined;
 }
 
 /** Wire all daemon/* factories, run boot recovery, start timers.
@@ -559,5 +561,6 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     tickDelivery: deliveryTick,
     tickProbe: probeTick,
     tickRotation: rotationTick,
+    observer,
   };
 }

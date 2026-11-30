@@ -262,6 +262,21 @@ export interface StatusConfig {
   postWakeGraceMs?: number;
   /** The machine incident closes after this long with no new suspension. Default 300000. */
   stableAwakeMs?: number;
+  /**
+   * Lid-closed "light mode": with the lid closed AND the machine on battery (a laptop in a bag), the daemon
+   * tells each open captain to avoid heavy work (builds, full tests, live checks) and a PreToolUse guard
+   * denies heavy Bash commands in Claude sessions. Coding and research keep running. Opt-in: enabled must be true.
+   * Read live every poll, so toggling needs no restart.
+   */
+  lidGuard?: {
+    enabled?: boolean;
+    /** Power poll interval. Default 20000, floor 5000. */
+    pollMs?: number;
+    /** Extra regexes (matched against the command with quoted text removed) added to the built-in heavy list. */
+    denyPatterns?: string[];
+    /** Regexes that exempt a command from the heavy list, e.g. "vitest run \\S+\\.test\\.ts". */
+    allowPatterns?: string[];
+  };
 }
 
 export interface SquadrantConfig {

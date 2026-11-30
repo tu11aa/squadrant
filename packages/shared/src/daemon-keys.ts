@@ -7,7 +7,11 @@ const DAEMON_CACHED_PREFIXES = [
   "status.", // #1112: observer + clock are built once at boot
 ];
 
+/** Read from loadConfig() on every poll, so they need no restart even though they sit under a cached prefix. */
+const DAEMON_LIVE_READ_PREFIXES = ["status.lidGuard"];
+
 export function isDaemonCachedKey(dottedKey: string): boolean {
+  if (DAEMON_LIVE_READ_PREFIXES.some((p) => dottedKey === p || dottedKey.startsWith(p + "."))) return false;
   return DAEMON_CACHED_PREFIXES.some((p) => dottedKey === p || dottedKey.startsWith(p));
 }
 

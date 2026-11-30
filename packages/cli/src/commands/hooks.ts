@@ -11,8 +11,8 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
-import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
+import { readLightMode, sendRequest, readUndelivered, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
+import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideHeavyCommand, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "../lib/handoff-facts.js";
@@ -260,6 +260,17 @@ export function attributionGuard(
   return decideAttributionTrailer("Bash", p.tool_input, readAttributionDisabled(home));
 }
 
+/** Light mode (lid closed on battery): decide a Bash call (captain or crew) against the heavy-command list. */
+export function heavyCommandGuard(
+  payload: unknown, root: string = stateRoot(), loadCfg: () => SquadrantConfig = loadConfig, now: number = Date.now(),
+): ReturnType<typeof decideHeavyCommand> {
+  const p = payload as { tool_name?: unknown; tool_input?: unknown } | undefined;
+  if (p?.tool_name !== "Bash" || !readLightMode(root, now)) return { decision: "allow" };
+  let lm: NonNullable<SquadrantConfig["status"]>["lidGuard"];
+  try { lm = loadCfg().status?.lidGuard; } catch { /* config unreadable: built-in list only */ }
+  return decideHeavyCommand("Bash", p.tool_input, true, lm);
+}
+
 function denyPreToolUse(reason: string | undefined): never {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
@@ -381,6 +392,15 @@ export function hooksCommand(): Command {
         if (attr.decision === "deny") {
           console.error(`[squadrant] denied AI attribution trailer: ${attr.reason}`);
           denyPreToolUse(attr.reason);
+        }
+      }
+
+      // Light mode: captain and crew alike, so it also runs before the crew-only gate.
+      if (sub === "pre-tool-use") {
+        const heavy = heavyCommandGuard(payload);
+        if (heavy.decision === "deny") {
+          console.error(`[squadrant] denied heavy command in light mode: ${heavy.reason}`);
+          denyPreToolUse(heavy.reason);
         }
       }
 
