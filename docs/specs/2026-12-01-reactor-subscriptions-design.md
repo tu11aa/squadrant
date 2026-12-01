@@ -17,13 +17,13 @@ A second intent: **how a source polls and what counts as a change will be user-d
 - Poll each watched repo at most once per tick, however many projects subscribe to it.
 - Isolation: delivery state, batching and receipt are per project. A project whose captain is down keeps its place and catches up later.
 - Receipt: a project's cursor advances only after the captain delivery cursor has acked the message carrying those events.
-- A source seam shaped like the future exec-runner protocol, with change detection owned entirely by the source.
+- Sources run out of process (child process per poll, stdin/stdout JSON, timeout). The daemon only runs the cheap queue and delivery, so a source can never slow or crash it. Change detection is owned entirely by the source.
 - Names and layout that a second source (ClickUp, Teams chat, …) can reuse without changing the schema.
 
 ## Non-goals (this change)
 
 - PR selection options (PRs tagging me, ready PRs, other people's PRs). Still `--author @me` only. Follow-up issue under #1171.
-- Exec runner for user scripts, webhook ingress, any non-GitHub source.
+- Registering user source commands in config (the runner exists, but only the built-in GitHub command is wired), webhook ingress, any non-GitHub source.
 - Untrusted-data framing (#1172). It lands on top of this, rendering from the event envelope.
 - `squadrant reactor status` (epic phase 4).
 
@@ -66,15 +66,29 @@ Per project (`~/.config/squadrant/projects/<name>.json`, the existing override l
 - A topic in `topics` but not in `live` is not polled, but its state is kept. So when a subscriber comes back, the source's diff covers the gap (today's behaviour: a captain outage loses nothing).
 - The watch list is computed, not stored as a source of truth.
 
-### 3. Source seam (in-process now, exec later)
+### 3. Sources run out of process
 
-```ts
-interface ReactorSource {
-  id: string; // "github"
-  poll(input: { topics: string[]; live: string[]; state: unknown }): Promise<{ events: SourceEvent[]; state: unknown }>;
-}
-```
-- `state` is **opaque** to squadrant. squadrant stores it (`<stateRoot>/reactor/sources/<id>.state.json`) and hands it back next poll. This mirrors the future exec protocol (stdin `{topics, live, state, config}` → stdout `{events, state}`), so a user script needs no storage of its own.
+The daemon keeps only the cheap, mailbox-owning part: watch lists, pool, cursors, receipt, captain message. **Every source poll runs in a child process**, so a slow, hung, memory-hungry or crashing source never slows or takes down the daemon. This is also the plugin boundary user scripts will use. The mailbox lock (`withProjectLock`) is in-process only, which is a second reason delivery stays in the daemon.
+
+**Protocol (one run = one child process):**
+- The daemon spawns the source's command. The built-in GitHub source is `process.execPath <dist dir>/reactor-github.js`, a bundled entry next to `squadrantd.js`.
+- **stdin:** `{ "source": "<id>", "topics": [...], "live": [...], "state": <opaque | null>, "config": {} }`
+- **stdout:** `{ "events": [ SourceEvent… ], "state": <opaque> }`
+- **stderr:** logged by the daemon, prefixed `reactor:<id>:`, capped at 2000 chars per run.
+- **Failure:** a non-zero exit, stdout that isn't JSON, a missing `events` array, any event missing a string `id`/`topic`/`summary`, or a timeout (**120 s**, then SIGKILL) means the run failed. The daemon logs it, queues nothing and leaves the state unchanged. The check is strict: one bad event fails the whole run, so a half-valid output never moves state forward.
+- Inside the daemon a source is the same object either way:
+  ```ts
+  interface ReactorSource {
+    id: string; label: string; // "github", "GitHub"
+    poll(input: { topics: string[]; live: string[]; state: unknown }): Promise<{ events: SourceEvent[]; state: unknown }>;
+  }
+  ```
+  `execSource(id, label, command, timeoutMs)` adapts a command to it. Tests inject in-process sources directly.
+- **`state` is opaque** to squadrant. squadrant stores it (`<stateRoot>/reactor/sources/<id>.state.json`) and passes it back on the next run, so a source script needs no storage of its own.
+- Sources run one child per source per tick, and ticks never overlap. If `live` is empty, the source is still run, with no network calls, so it can drop state for topics that left `topics`.
+- All daemon-side reactor file I/O (pool, state, cursors) uses `fs/promises`, so nothing blocks the daemon's event loop.
+
+**Contract for every source:**
 - **Change detection belongs to the source.** squadrant does not interpret transitions; it only dedupes by event `id`. The epic's queue-side "state events" idea is dropped in favour of this (see Epic impact).
 - The GitHub source is today's logic moved behind `poll`. Its state is `{ topics: { "<owner/repo>": ProjectState } }` (the existing `ProjectState` shape: `initializedAt` and `prs`; `pendingSeq` moves to the project side). Per **live** topic it runs `gh pr list -R <owner/repo> --author @me …`, the inline-comments API call and `gh pr view -R` for finals, then the existing pure `diffProject`. A topic seen for the first time is baselined silently. A topic that leaves `topics` (no enabled project subscribes to it any more) has its state removed by the source, so re-subscribing gives a fresh silent baseline. A topic that is only out of `live` keeps its state untouched.
 - A failing topic (gh error, repo gone) keeps its old state and yields no events. Other topics still proceed. A whole-source failure (gh unusable) logs and skips the tick for that source.
@@ -132,10 +146,13 @@ Once a file is imported, it is renamed to `<project>.json.migrated` (kept, not d
 
 ### 9. Where the code goes (Claude's call)
 
-Everything stays in `packages/cli/src/lib/reactor/` (`pool.ts`, `delivery.ts`, `sources/github.ts`, `tick.ts`), next to today's daemon wiring in `squadrantd.ts`. The pure parts (diff, collect/render, retention) have no I/O and are unit tested. Moving pool and delivery into `@squadrant/core` is deferred until the exec runner needs it.
+- Daemon side: `packages/cli/src/lib/reactor/` (`config.ts`, `pool.ts`, `delivery.ts`, `runner.ts` with `execSource`, `migrate.ts`, `tick.ts`), wired from `squadrantd.ts`.
+- GitHub source logic: `packages/cli/src/lib/reactor/sources/github.ts` (pure diff + `gh` calls + `poll`). Its process entry is `packages/cli/src/reactor-github.ts` (read stdin, `poll`, write stdout), added as a third `tsup` entry → `dist/reactor-github.js`.
+- Moving the queue into `@squadrant/core` is deferred until something outside the CLI host needs it.
 
 ## Verification
 
+- Runner: success, non-zero exit, non-JSON stdout, invalid event, timeout kill, and stderr capture, all against tiny `node -e` scripts. The bundled `dist/reactor-github.js` round-trips stdin to stdout after `pnpm build`.
 - Port the 14 existing `github-reactor.test.ts` cases onto the GitHub source and keep them green, which proves the detection rules are unchanged.
 - New unit tests: fan-out of one topic to two projects; one project's captain down while another receives, and its own-repo state survives the outage; re-enable after disable starts at head; re-subscribe after unsubscribe starts at head; conflict→fixed→conflict gives two distinct, re-poll-stable ids; migration retries after a transient resolve failure; receipt gating per project; new project and new subscription start at head; crash between pool append and state write gives no duplicate; retention by min-cursor and by age, with the expiry line; migration from v1 state (baseline kept, pending kept); legacy `githubReactor` config fallback.
 - Live check on an isolated dev daemon (never the production daemon): two projects, both subscribed to one test repo. Comment on a PR and see both captains get one message. Stop one captain, comment again, restart it, and see it catch up while the other was unaffected.
@@ -144,7 +161,7 @@ Everything stays in `packages/cli/src/lib/reactor/` (`pool.ts`, `delivery.ts`, `
 
 - `docs/reference.md`: rewrite the "GitHub reactor (opt-in)" section as "Reactor": config, subscriptions, pool and receipt semantics, migration note.
 - `docs/diagrams/`: update the architecture diagram if it shows the reactor.
-- **Handbook `docs/guides/reactor-sources.md` (new, in this change):** the mental model in plain words (source, topic, event, pool, cursor, receipt) with one picture of the flow; how a project subscribes; and a "how to add a new event source" checklist: what the source must do (poll the `live` topics, own its change detection, keep everything it needs in `state`, build ids from upstream data or stored state, return the envelope), what squadrant does for it (dedupe, pool, per-project delivery, receipt, retention), and what a source must never do (act on events, send to captains itself, keep its own files). For today the checklist says "implement `ReactorSource` and register it in code". When the exec runner lands (epic phase 2/5), the same page gains the stdin/stdout protocol and the contract test kit, and a portable skill (`plugin/skills/reactor-source/`) that walks a user through writing a source script on top of it.
+- **Handbook `docs/guides/reactor-sources.md` (new, in this change):** the mental model in plain words (source, topic, event, pool, cursor, receipt) with one picture of the flow; how a project subscribes; and a "how to add a new event source" checklist: what the source must do (poll the `live` topics, own its change detection, keep everything it needs in `state`, build ids from upstream data or stored state, return the envelope), what squadrant does for it (dedupe, pool, per-project delivery, receipt, retention), and what a source must never do (act on events, send to captains itself, keep its own files). The page documents the real stdin/stdout protocol (§3), because the built-in GitHub source already uses it. Today only built-in sources are registered, in code. When registering a user command in config lands (#1171), the page gains that config block and the contract test kit, along with a portable skill (`plugin/skills/reactor-source/`) that walks a user through writing a source script.
 
 ## Epic #1171 impact (to edit into the epic after approval)
 
@@ -155,5 +172,5 @@ Everything stays in `packages/cli/src/lib/reactor/` (`pool.ts`, `delivery.ts`, `
 5. **Runner protocol:** stdin gains `topics` (keep state for these), `live` (poll these now) and `state`, and the id rule (ids from upstream data or stored state, never poll time) becomes part of the contract. Stdout returns `state` in place of a separate cursor.
 6. **Polling gate:** a source runs only for topics with at least one live, enabled subscriber.
 7. **Observability (phase 4):** per project, lag per source and pending receipt age; per source, last poll and last error.
-8. **Phase 2** ("move GitHub onto the queue") is mostly done by this change. What remains is the exec runner.
+8. **Phase 2** is mostly delivered by this change: the queue, and the exec runner with GitHub as an out-of-process source. What remains is registering user commands from config (`reactor.sources.<id>.command`) and the contract test kit.
 9. **New follow-up issue:** GitHub source PR selection options (authored / review-requested / mentioned / ready / all), configured per subscription.
