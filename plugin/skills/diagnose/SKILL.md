@@ -31,9 +31,9 @@ Write a short stable **signature**: component + error class + first source frame
 ## 4. Duplicates
 
 ```bash
-gh issue search --repo tu11aa/squadrant --state all "<signature>"
-gh issue search --repo tu11aa/squadrant --state all "<error text>"
-gh issue search --repo tu11aa/squadrant --state all "<file or function from the top frame>"
+gh issue list --repo tu11aa/squadrant --state all --search "<signature>"
+gh issue list --repo tu11aa/squadrant --state all --search "<error text>"
+gh issue list --repo tu11aa/squadrant --state all --search "<file or function from the top frame>"
 ```
 
 - **Open duplicate:** do not file. Add a comment only if you bring new evidence (a new environment, a repro, the root cause); otherwise stay silent. Continue with that issue as the tracking issue.

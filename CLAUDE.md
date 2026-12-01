@@ -70,7 +70,7 @@ Every coding task in this repo (captain, crew, and direct edits) follows [`plugi
 **Captain** (interactive — can search, decide, and file): If you or a crew hit an error or behavior that looks like a defect in *squadrant itself* — a `squadrant`/`squadrantd` command throwing a stack trace through `dist/`/`packages/`, a daemon/socket crash (`ECONNREFUSED`/`EADDRINUSE`), an `ENOENT` or wrong path in a path squadrant computed, a state-machine invariant throw, or a lifecycle signal that should have fired and didn't — and it is **not** one of the noise cases below, then search `tu11aa/squadrant`:
 
 ```
-gh issue search --repo tu11aa/squadrant --state all "<short signature>"
+gh issue list --repo tu11aa/squadrant --state all --search "<short signature>"
 ```
 
 - **Already fixed** in a release newer than the running version? → tell the user to update (`npm i -g squadrant@latest`); don't file.
