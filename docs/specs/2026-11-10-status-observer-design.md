@@ -267,12 +267,19 @@ signals over the daemon socket (`session-activity`); the pid floor feeds `sweep(
 injects into the launch env (`SQUADRANT_PANE_KEY=captain:<project>`; crews are `crew:<taskId>`). Never a cmux
 workspace id or an inherited `CMUX_*` variable (workspace ids change on drag/restore).
 - A pane (re)binds **only** on `SessionStart` with `source` `startup | clear | resume`; `compact` is neither a
-  rebind nor activity.
+  rebind nor activity. `clear` keeps the pane's pid and start time (same process). `startup`/`resume` may be a
+  relaunch with a new pid, so the pane drops the old identity and adopts the new one from the session file;
+  otherwise a floor pass before the new file would mark the relaunched session `gone` (#1186 review).
+- A captain's hook names its project from `SQUADRANT_PANE_KEY`, else from its cwd, matched through symlinks
+  (`process.cwd()` and Claude's `cwd` are realpaths, e.g. `/private/var/...`; config may hold `/var/...`).
 - A file reading with the **same pid and start time but a new `sessionId`** ends the old session (it is noted
   in `recentlyEnded()`); the pane reads `starting` until the `SessionStart` hook binds the new one. A file never
   rebinds a pane.
-- Discovery (a live captain no hook has reported, e.g. the daemon was upgraded under it) binds a pane only when
-  it has no live occupant.
+- Discovery (a live captain or crew no hook has reported: the daemon was upgraded under it, or its
+  `SessionStart` report was dropped) binds a pane only when it has no live occupant. A captain is matched by
+  project path, a crew by its task's working dir (more than one match ⇒ nothing). The argv role check runs `ps`
+  once per process, not once per poll.
+- An older file reading never replaces a pane's known pid; it can only give a pane with no pid its process.
 
 **Reducer.** The latest signal wins by its own timestamp; a file reading wins a tie; `starting`/`unknown` accept
 any reading. This is what clears the two blind spots: Esc-interrupt and a rejected permission prompt fire **no
@@ -283,10 +290,20 @@ stuck state. `SIGKILL` fires no `SessionEnd`; the floor catches it.
 pid, or the same pid with a different start time (reuse), ends the session: `ended` when a `SessionEnd` was seen,
 else `gone`. The floor never asserts `idle`.
 
+A **crew** the floor ends is terminalized: the daemon emits `task.session.ended` with `source: "pid-floor"` and
+tells the captain (`CREW GONE <crew>: …`; `cancelled` itself pushes nothing). The reducer's surface guard
+(#227: a `task.session.ended` needs the cmux surface provably gone) does not apply to this source: a SIGKILLed
+crew's tab (the shell) stays open, and pid + start time is an authoritative death, unlike a hook or a scraped
+signal. cmux hibernation would make an idle dead pid ambiguous; it is off by design (#329), so this is a
+forward-compatibility note, not a live case.
+
 **Claude adapter.** `~/.claude/sessions/<pid>.json`. The format is undocumented, so a file is used only if
 `version >= 2.1.0`, `status` is one of `busy | shell | idle | waiting` (`shell` = busy with background work) and
 `sessionId`/`procStart` are present. Anything else (older Claude, an unknown status, sdk-cli with no `status`) is
 not used: activity falls back to hook reports, and the gate failure shows on the `claude-activity` source health.
+Its pid and `procStart` still arm the floor (`applyIdentity`), so a dead session in fallback mode reads `gone`,
+not its last hook state. Files that are not sessions (`kind: "daemon"`, e.g. squadrantd's own peer entry) are
+not gate failures, and a file whose pid is dead (`kill(pid,0)`) is skipped: it is a leftover that says nothing live.
 Without a file, a hook-only `busy` that has gone quiet for 30 min reads `unknown` (Esc-interrupt cannot be seen).
 Role recovery for discovery reads the process's real argv (the launch template), never a cmux store.
 
@@ -295,9 +312,13 @@ arrives. Only `waiting` (with its reason) and `lastError` are restored. Ended/go
 
 **Captain liveness.** `LivenessRegistry` is fed from the tracker (`source: "agent"`); the cmux hook-sessions
 store is no longer read for liveness, `heal captain` or the captain-restart idle check. `SessionEnd` seen + pid
-gone ⇒ `stopped`; no `SessionEnd` + pid gone ⇒ `gone` (crash).
+gone ⇒ `stopped`; no `SessionEnd` + pid gone ⇒ `gone` (crash). A record carries the floor's verdict
+(`pidAlive: false` for a `gone` session), which wins over a bare `kill(pid,0)`: a reused pid never reads alive.
+The captain-restart helper falls back to the pane check when the daemon errors or predates the `activity` request.
 
-**Hook hygiene** (`buildActivityHookSignal`, `packages/cli/src/commands/hooks.ts`): env-gated (`SQUADRANT_ROLE=captain`
+**Hook hygiene** (`buildActivityHookSignal`, `packages/cli/src/lib/session-activity-report.ts`, shared by
+`squadrant hooks claude <sub>` and the permission gate): `PermissionRequest` is owned by the gate (#782), which
+reports `waiting` only on ask/yield (the dialog stays up), never on allow/deny. Env-gated (`SQUADRANT_ROLE=captain`
 or the crew env pair), drops subagent events (`agent_id`), drops other agents that run Claude's hooks (Cursor /
 Copilot payload shapes, no `session_id`), report capped at 1.5 s, always exits 0.
 
@@ -306,7 +327,7 @@ Copilot payload shapes, no `session_id`), report capped at 1.5 s, always exits 0
 
 | Agent | Activity source | `waiting` source | Status |
 |---|---|---|---|
-| Claude | `~/.claude/sessions/<pid>.json` + hooks | session file `waitingFor`, `PermissionRequest` hook | built (#1178) |
+| Claude | `~/.claude/sessions/<pid>.json` + hooks | session file `waitingFor`, `PermissionRequest` (gate, ask/yield) | built (#1178) |
 | Codex | app-server `thread/status/changed` | thread status `waitingOnApproval` / `waitingOnUserInput` | contract only |
 | opencode | SSE `session.status` | `permission.asked`, `question.asked` | contract only |
 | Gemini | hooks + pid floor | hook payload | contract only |

@@ -24,9 +24,9 @@
 <p class="sub">#1178 · phase 1 of epic #1180 · the agent's own report is the status; cmux is only the pane host.</p>
 
 <div class="grid">
-  <div class="card"><h3 class="k1">hook</h3>squadrant hooks, captains too: <code>SessionStart(source)</code> binds the pane, <code>SessionEnd</code>, <code>StopFailure</code>, <code>PermissionRequest</code>, <code>UserPromptSubmit</code>, <code>Stop</code>. Env-gated; subagent and foreign-agent events dropped.</div>
-  <div class="card"><h3 class="k2">session file</h3><code>~/.claude/sessions/&lt;pid&gt;.json</code>: <code>status</code>, <code>waitingFor</code>, <code>sessionId</code>, <code>procStart</code>. Version-gated (≥ 2.1.0, known status) with hook fallback. Latest timestamp wins; clears Esc / rejected-prompt stuck states.</div>
-  <div class="card"><h3 class="k3">pid floor</h3>pid + process start time. Dead or reused pid → <code>ended</code> (SessionEnd seen) or <code>gone</code> (SIGKILL). Never <code>idle</code>.</div>
+  <div class="card"><h3 class="k1">hook</h3>squadrant hooks, captains too: <code>SessionStart(source)</code> binds the pane, <code>SessionEnd</code>, <code>StopFailure</code>, <code>PermissionRequest</code>, <code>UserPromptSubmit</code>, <code>Stop</code>. <code>PermissionRequest</code> comes from the permission gate, only when the dialog stays up. Env-gated; subagent and foreign-agent events dropped.</div>
+  <div class="card"><h3 class="k2">session file</h3><code>~/.claude/sessions/&lt;pid&gt;.json</code>: <code>status</code>, <code>waitingFor</code>, <code>sessionId</code>, <code>procStart</code>. Version-gated (≥ 2.1.0, known status) with hook fallback; in fallback its pid still arms the floor. Latest timestamp wins; clears Esc / rejected-prompt stuck states. Dead-pid leftovers are skipped.</div>
+  <div class="card"><h3 class="k3">pid floor</h3>pid + process start time. Dead or reused pid → <code>ended</code> (SessionEnd seen) or <code>gone</code> (SIGKILL). Never <code>idle</code>. A dead crew is cancelled and the captain told (<code>CREW GONE</code>), even with its tab still open.</div>
 </div>
 
 <h2>Try the reducer</h2>
@@ -55,7 +55,7 @@
 
 <h2>Rules</h2>
 <ul>
-  <li><b>Identity</b> = <code>&lt;agent&gt;:&lt;sessionId&gt;</code> + pid/start time + injected pane key. Rebind only on SessionStart <code>startup|clear|resume</code>. Same pid, new session id ends the old session.</li>
+  <li><b>Identity</b> = <code>&lt;agent&gt;:&lt;sessionId&gt;</code> + pid/start time + injected pane key. Rebind only on SessionStart <code>startup|clear|resume</code>; only <code>clear</code> keeps the pid (a relaunch takes its new pid from its file). Same pid, new session id ends the old session. A captain or crew no hook reported is discovered from its file.</li>
   <li><b>Restart</b>: everything reads <code>unknown</code> until a fresh signal; only <code>waiting</code> and the last error are restored.</li>
   <li><b>Liveness registry</b> is fed from this tracker (<code>source: "agent"</code>); the cmux hook store is not read.</li>
 </ul>
