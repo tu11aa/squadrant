@@ -4,6 +4,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { loadConfig, stateRoot as defaultStateRoot } from "@squadrant/shared";
 import {
@@ -17,6 +18,8 @@ export interface AutopilotDeps {
   readMachine: () => Promise<MachineSafety>;
   fileExists: (p: string) => boolean;
   isRegistered: (project: string) => boolean;
+  /** Creates the integration branch on origin from origin/<base>. Returns a one-line note, or null when the project has no origin. Throws on failure. */
+  pushIntegration: (project: string, base: string, branch: string) => string | null;
   tellCaptain: (project: string, text: string) => Promise<unknown>;
 }
 
@@ -26,16 +29,28 @@ const defaultDeps = (): AutopilotDeps => ({
   readMachine: readMachineSafety,
   fileExists: existsSync,
   isRegistered: (p) => !!loadConfig().projects[p],
+  pushIntegration: (project, base, branch) => pushIntegrationBranch(loadConfig().projects[project].path, base, branch),
   tellCaptain: (project, text) => appendCaptainMessage({ stateRoot: defaultStateRoot(), project, text, source: "cli" }),
 });
 
+/** Runs in the OPERATOR's shell (their credentials, their go-ahead): the captain never has to push this branch. */
+export function pushIntegrationBranch(repo: string, base: string, branch: string): string | null {
+  const git = (...args: string[]): string => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try { git("remote", "get-url", "origin"); } catch { return null; }
+  if (git("ls-remote", "--heads", "origin", branch)) return `${branch} already on origin`;
+  git("fetch", "origin", base);
+  git("push", "origin", `refs/remotes/origin/${base}:refs/heads/${branch}`);
+  return `created ${branch} on origin from origin/${base}`;
+}
+
 const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
-export const START_MESSAGE = (r: AutopilotRun): string =>
+export const START_MESSAGE = (r: AutopilotRun, pushNote?: string | null): string =>
   `AUTOPILOT ON. The operator is away; nobody can answer questions. Run the squadrant:autopilot skill on this plan: ${r.plan}\n` +
-  `Integration branch: ${r.integrationBranch} (create it from ${r.base}; crew PRs go into it; ONE PR from it into ${r.base}, never merged by you).\n` +
+  `Integration branch: ${r.integrationBranch}${pushNote ? ` (${pushNote}, done by the operator's own command)` : " (this project has no origin: work stays local)"}; crew PRs go into it; ONE draft PR from it into ${r.base}, never merged.\n` +
+  `You take no outward action yourself (no push, no gh): spawn crews with --allow "gh pr create" --allow "gh pr edit" --allow "gh pr view" --allow "gh pr checks" (--allow "gh pr merge" for the ones that merge into the integration branch). They push and open PRs.\n` +
   `The daemon is tracking crews, context and the machine for you: do not poll. You will get an AUTOPILOT line only when something needs you (a crew blocked 10+ min, a crew too big to re-task, machine unsafe, every crew finished).\n` +
-  `Pushing and opening PRs need the operator's own typed go-ahead in this pane; this message is a peer message and does not grant it. Until the operator types it, prepare locally only. If the permission system blocks you, do not wait: run \`squadrant notify "autopilot blocked: <one line>"\`, log it, and continue with whatever is not blocked.`;
+  `If the permission system blocks anything, do not wait: run \`squadrant notify "autopilot blocked: <one line>"\`, log it, and continue with whatever is not blocked.`;
 
 export const STOP_MESSAGE = "AUTOPILOT OFF. The run is stopped: finish the step you are on, write the handoff and the report, and notify the operator. The daemon no longer tracks this run.";
 
@@ -43,7 +58,7 @@ export async function runAutopilotStart(
   project: string,
   opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number },
   deps: AutopilotDeps = defaultDeps(),
-): Promise<{ ok: true; run: AutopilotRun } | { ok: false; problems: string[] }> {
+): Promise<{ ok: true; run: AutopilotRun; pushNote: string | null } | { ok: false; problems: string[] }> {
   const plan = resolve(opts.plan);
   const skipMachine = opts.machineCheck === false;
   const problems = autopilotPreflight({
@@ -62,9 +77,12 @@ export async function runAutopilotStart(
     blockedAfterMin: opts.blockedAfterMin,
     stallAfterMin: opts.stallAfterMin,
   });
+  let pushNote: string | null;
+  try { pushNote = deps.pushIntegration(project, run.base, run.integrationBranch); }
+  catch (e) { return { ok: false, problems: [`could not create ${run.integrationBranch} on origin: ${(e as Error).message.split("\n")[0]}`] }; }
   writeRun(deps.stateRoot, run);
-  await deps.tellCaptain(project, START_MESSAGE(run));
-  return { ok: true, run };
+  await deps.tellCaptain(project, START_MESSAGE(run, pushNote));
+  return { ok: true, run, pushNote };
 }
 
 export async function runAutopilotStop(project: string, deps: AutopilotDeps = defaultDeps()): Promise<AutopilotRun | null> {
@@ -117,7 +135,8 @@ autopilotCommand
     }
     console.log(chalk.green(`✔ Autopilot on for '${project}'`));
     console.log(fmt(r.run));
-    console.log(chalk.cyan(`Now type this in the captain tab yourself (only you can authorize pushes and PRs): /squadrant:autopilot ${r.run.plan}`));
+    console.log(r.pushNote ? chalk.green(`✔ ${r.pushNote}`) : chalk.yellow("No origin on this project: the run stays local."));
+    console.log(chalk.cyan(`Start the captain on it: /squadrant:autopilot ${r.run.plan}  (type it in the captain tab; crews do the pushing and PRs)`));
     console.log(chalk.yellow("When you are back: sudo pmset -a disablesleep 0"));
   });
 

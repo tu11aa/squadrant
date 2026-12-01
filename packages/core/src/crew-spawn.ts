@@ -145,6 +145,8 @@ export interface CrewSpawnInput {
    *  codex maps this to approvalPolicy='untrusted'; opencode maps it to a
    *  bash:"ask" per-crew config. Default (false) = fully autonomous. */
   approval?: boolean;
+  /** Extra Claude `permissions.allow` rules for this crew only (`--allow`; validated at the CLI edge). */
+  allow?: string[];
   /** Per-spawn model override — takes precedence over defaults.roles.crew.model. */
   model?: string;
   /** U2 backend override for this spawn — takes precedence over rule/role. */
@@ -190,7 +192,7 @@ export interface CrewSpawnDeps {
     roleInstructions?: string;
   }): Promise<TaskRecord>;
   /** CLI-edge: write squadrant hooks to <cwd>/.claude/settings.local.json (#134). */
-  writeSettingsLocal(projectCwd: string): void;
+  writeSettingsLocal(projectCwd: string, extraAllow?: readonly string[]): void;
   /** CLI-edge: write opencode permission config for an interactive crew. */
   writeOpencodeConfig(opts: { stateRoot: string; project: string; taskId: string; gateBash?: boolean; gateEdit?: boolean }): string;
   /** #772: CLI-edge — write a per-spawn `--settings` file carrying the router
@@ -664,7 +666,7 @@ export async function runCrewSpawn(
     // claude crews. If the write fails (rare OS error), fall back to scrape.
     let hooksInstalled = false;
     try {
-      deps.writeSettingsLocal(spawnCwd);
+      deps.writeSettingsLocal(spawnCwd, input.allow);
       hooksInstalled = true;
     } catch {
       // Hook file write failed — scrape confirmation remains as fallback.

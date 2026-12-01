@@ -13,6 +13,7 @@ const mk = (over: Partial<AutopilotDeps> = {}) => {
     readMachine: async () => ({ onAC: true, batteryPct: 90, sleepDisabled: true }),
     fileExists: () => true,
     isRegistered: () => true,
+    pushIntegration: () => "created autopilot/p-2026-12-01 on origin from origin/develop",
     tellCaptain: async (project, text) => { told.push({ project, text }); },
     ...over,
   };
@@ -27,8 +28,8 @@ describe("squadrant autopilot start/stop", () => {
     const run = readRun(deps.stateRoot, "p")!;
     expect(run).toMatchObject({ status: "active", base: "develop", integrationBranch: "autopilot/p-2026-12-01", plan: "/tmp/plan.md" });
     expect(told).toHaveLength(1);
-    expect(told[0].text).toBe(START_MESSAGE(run));
-    expect(told[0].text).toMatch(/never merged by you/);
+    expect(told[0].text).toBe(START_MESSAGE(run, "created autopilot/p-2026-12-01 on origin from origin/develop"));
+    expect(told[0].text).toMatch(/never merged/);
   });
   it("refuses and writes nothing when the machine is not ready", async () => {
     const { deps, told } = mk({ readMachine: async () => ({ onAC: false, batteryPct: 40, sleepDisabled: false }) });
@@ -37,6 +38,25 @@ describe("squadrant autopilot start/stop", () => {
     if (!r.ok) expect(r.problems.join(" ")).toMatch(/AC power[\s\S]*disablesleep/);
     expect(readRun(deps.stateRoot, "p")).toBeNull();
     expect(told).toEqual([]);
+  });
+  it("pushes the integration branch first (the operator's own command) and says so to the captain", async () => {
+    const calls: string[][] = [];
+    const { deps, told } = mk({ pushIntegration: (p, b, br) => { calls.push([p, b, br]); return "created x on origin"; } });
+    const r = await runAutopilotStart("p", { plan: "/x", base: "main" }, deps);
+    expect(r.ok && r.pushNote).toBe("created x on origin");
+    expect(calls).toEqual([["p", "main", "autopilot/p-2026-12-01"]]);
+    expect(told[0].text).toMatch(/created x on origin, done by the operator's own command/);
+  });
+  it("a project with no origin starts local, and a failing push refuses and writes nothing", async () => {
+    const local = mk({ pushIntegration: () => null });
+    expect((await runAutopilotStart("p", { plan: "/x" }, local.deps)).ok).toBe(true);
+    expect(local.told[0].text).toMatch(/no origin: work stays local/);
+    const bad = mk({ pushIntegration: () => { throw new Error("Permission denied (publickey).\nfatal: Could not read from remote"); } });
+    const r = await runAutopilotStart("p", { plan: "/x" }, bad.deps);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems[0]).toMatch(/could not create autopilot\/p-2026-12-01 on origin: Permission denied/);
+    expect(readRun(bad.deps.stateRoot, "p")).toBeNull();
+    expect(bad.told).toEqual([]);
   });
   it("--blocked-after-min is recorded on the run", async () => {
     const { deps } = mk();
@@ -47,7 +67,8 @@ describe("squadrant autopilot start/stop", () => {
     const { deps, told } = mk();
     await runAutopilotStart("p", { plan: "/x", stallAfterMin: 3 }, deps);
     expect(readRun(deps.stateRoot, "p")?.stallAfterMin).toBe(3);
-    expect(told[0].text).toMatch(/does not grant it[\s\S]*squadrant notify/);
+    expect(told[0].text).toMatch(/squadrant notify/);
+    expect(told[0].text).toMatch(/take no outward action[\s\S]*--allow "gh pr create"/);
   });
   it("--no-machine-check starts a daytime run on battery", async () => {
     const { deps } = mk({ readMachine: async () => { throw new Error("must not be read"); } });

@@ -130,12 +130,37 @@ export function healStaleCockpitRefs(raw: string): string {
  * `permissions.allow`, de-duplicating and preserving any existing entries and
  * sibling permission keys (deny/ask). Never mutates the input.
  */
-export function mergeCrewPermissions(settings: Record<string, unknown>): Record<string, unknown> {
+export function mergeCrewPermissions(settings: Record<string, unknown>, extraAllow: readonly string[] = []): Record<string, unknown> {
   const next = structuredClone(settings ?? {});
   const permissions = (next.permissions ??= {}) as { allow?: unknown };
   const existing = Array.isArray(permissions.allow) ? (permissions.allow as string[]) : [];
-  permissions.allow = [...new Set([...existing, ...CREW_PERMISSION_ALLOWLIST])];
+  permissions.allow = [...new Set([...existing, ...CREW_PERMISSION_ALLOWLIST, ...extraAllow])];
   return next;
+}
+
+/** Binaries a per-spawn `--allow` rule may never grant: they escalate, delete, fetch-and-run or open a shell. */
+const FORBIDDEN_ALLOW_BINARIES = new Set(["sudo", "su", "rm", "dd", "mkfs", "curl", "wget", "ssh", "scp", "eval", "exec", "bash", "sh", "zsh", "fish", "python", "python3", "perl", "ruby", "chmod", "chown", "kill", "pkill", "killall", "launchctl", "osascript", "open", "npm", "npx", "pnpm", "yarn", "node"]);
+
+/**
+ * Pure: validate per-spawn `--allow` rules for `squadrant crew spawn`. A rule is `Bash(<command prefix>)` or
+ * `Bash(<command prefix>:*)` with a binary AND a subcommand (so `gh pr create` is fine, `gh` or `*` is not), and
+ * never one of the escalating binaries above. A bare `gh pr create` is accepted as shorthand for `Bash(gh pr create:*)`.
+ */
+export function parseCrewAllowRules(rules: readonly string[]): { rules: string[]; problems: string[] } {
+  const out: string[] = [];
+  const problems: string[] = [];
+  for (const raw of rules) {
+    const r = raw.trim();
+    const m = /^Bash\((.+?)(?::\*)?\)$/.exec(r);
+    const prefix = (m ? m[1] : r).trim();
+    if (!prefix) { problems.push(`empty rule`); continue; }
+    if (/[*()|;&`$<>\n]/.test(prefix)) { problems.push(`'${raw}': no wildcards, pipes, substitutions or separators in the command prefix`); continue; }
+    const words = prefix.split(/\s+/);
+    if (words.length < 2) { problems.push(`'${raw}': name a subcommand too (e.g. 'gh pr create'), not just '${words[0]}'`); continue; }
+    if (FORBIDDEN_ALLOW_BINARIES.has(words[0])) { problems.push(`'${raw}': '${words[0]}' cannot be granted per spawn`); continue; }
+    out.push(`Bash(${words.join(" ")}:*)`);
+  }
+  return { rules: [...new Set(out)], problems };
 }
 
 /**
@@ -200,6 +225,8 @@ export function writeRouterSettings(o: {
 export function writePerCrewSettingsLocal(o: {
   projectCwd: string;
   hookCmd?: string;
+  /** Extra `permissions.allow` rules for this crew only (already validated by parseCrewAllowRules). */
+  extraAllow?: readonly string[];
 }): string {
   const dir = join(o.projectCwd, ".claude");
   mkdirSync(dir, { recursive: true });
@@ -215,7 +242,7 @@ export function writePerCrewSettingsLocal(o: {
     // File doesn't exist or isn't valid JSON — start fresh
   }
   const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook");
-  const merged = mergeCrewPermissions(withHooks);
+  const merged = mergeCrewPermissions(withHooks, o.extraAllow ?? []);
   writeFileSync(file, JSON.stringify(merged, null, 2));
   return file;
 }
