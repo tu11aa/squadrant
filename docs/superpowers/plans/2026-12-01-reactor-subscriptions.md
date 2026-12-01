@@ -189,11 +189,11 @@
   - isolation: `core`'s captain is down, `app` is up. `acme/core` is still polled (app is live) and app receives. Then core comes up and receives the same event once;
   - outage: only `app` subscribes to `acme/app`, and its captain is down for two ticks while a comment lands. Nothing is polled, then on the first tick after it comes up the comment is reported (state kept, not re-baselined);
   - same repo twice: projects `a` and `b` both resolve to `acme/app`. One `listOpen` per tick, and both get the event;
-  - crash: run a tick whose source-state write is skipped (inject a `sources` wrapper that throws after `poll` returns, so the pool was appended but state wasn't advanced). The next tick produces no duplicate captain line;
+  - crash: snapshot `sources/github.state.json`, run a tick that reports a new comment (pool appended, state written, captain message sent and acked), restore the snapshot (as if the state write never happened), run again → the pool has no second line for that id and no second captain message;
   - re-enable: project disabled for a tick (cursor file deleted) and re-enabled after new events → no backlog sent;
   - re-subscribe: `acme/core` removed from app's subscribe and added back after new core events → those events aren't sent to app.
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement `runReactorTick`. For the crash test, append to the pool before writing source state (spec §5). This is the only order that passes.
+- [ ] **Step 3:** Implement `runReactorTick`. Append to the pool before writing source state (spec §5).
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `feat(reactor): reactor tick — shared poll, fan-out, isolation`.
 
