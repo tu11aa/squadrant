@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendCaptainMessage } from "./mailbox.js";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
-import { TERMINAL_STATES, stateRoot } from "@squadrant/shared";
+import { TERMINAL_STATES, stateRoot, appliedKeyFor } from "@squadrant/shared";
 import { scanCitations, readBranchOnlyMessages, type CiteText } from "./knowledge/cite.js";
 import { applyEvidenceGate } from "./evidence-gate.js";
 import type { AuditSink } from "./knowledge/audit.js";
@@ -171,8 +171,8 @@ export async function runCrewSignal(
     await forward(undefined, `daemon unreachable: ${(e as Error).message}`);
     throw new Error(`${(e as Error).message} — your message was queued in the captain's mailbox and is delivered when the daemon is back.`);
   }
-  // #1177: this exact signal (same key) already landed — a retry is a no-op, not an "already terminal" refusal.
-  if (o.idempotencyKey && current?.appliedKeys?.includes(o.idempotencyKey)) return;
+  // #1177: this exact signal (same key, same signal) already landed — a retry is a no-op, not an "already terminal" refusal.
+  if (o.idempotencyKey && current?.appliedKeys?.includes(appliedKeyFor(`task.${signal}`, o.idempotencyKey))) return;
   if (current && TERMINAL_STATES.has(current.state)) {
     await forward(current.name, `task is already ${current.state} — the captain can reopen it with 'squadrant crew send'`);
     throw new Error(

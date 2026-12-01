@@ -124,9 +124,12 @@ function appendEntry(
     const dir = inboxDir(stateRoot);
     await fs.mkdir(dir, { recursive: true });
     const file = logPath(stateRoot, project);
-    // #1177: a retried send with the same key is applied once — return the entry the first attempt wrote.
+    // #1177: a retried send with the same key is applied once — return the entry the first attempt wrote. An entry
+    // that expired (gave up unseen) does not count: the retry is queued again rather than reported as delivered.
     if (key) {
-      for await (const e of readFromCursor({ stateRoot, project, fromSeq: 0 })) if (e.key === key) return e.seq;
+      let hit: number | undefined;
+      for await (const e of readFromCursor({ stateRoot, project, fromSeq: 0 })) if (e.key === key) hit = e.seq;
+      if (hit !== undefined && (await foldReceipts(stateRoot, project)).get(hit)?.stage !== "expired") return hit;
     }
     const lastSeq = await readMaxSeq(stateRoot, project);
     const seq = lastSeq + 1;

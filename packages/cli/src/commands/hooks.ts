@@ -11,7 +11,7 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, setGeneration, setCaptainBusy, ackReceipt, extractFramedSeqs, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
+import { sendRequest, readUndelivered, recordCaptainHook, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
@@ -122,26 +122,14 @@ function recordCaptainSessionStart(payload: unknown): void {
   }
 }
 
-/**
- * #1177: a captain session is a generation. SessionStart opens it; UserPromptSubmit acks every framed mailbox entry
- * the prompt carries (typed or peer-delivered — both reach the session as a prompt). A prompt from a session we
- * never saw start also opens its generation, so a missed SessionStart cannot leave acks fenced out. Best-effort.
- */
-async function recordCaptainReceipts(sub: "session-start" | "prompt-submit" | "stop" | "stop-failure", payload: unknown): Promise<void> {
+/** #1177: a captain session is a generation; its hooks drive the busy mark and the acks (`recordCaptainHook`). Best-effort. */
+const CAPTAIN_RECEIPT_SUBS: ReadonlySet<string> = new Set<CaptainHook>(["session-start", "prompt-submit", "pre-tool-use", "notification", "stop", "stop-failure"]);
+async function recordCaptainReceipts(sub: CaptainHook, payload: unknown): Promise<void> {
   try {
-    const p = payload as { session_id?: unknown; prompt?: unknown } | null;
-    const sessionId = typeof p?.session_id === "string" && p.session_id ? p.session_id : null;
-    if (!sessionId) return;
     const config = loadConfig();
     const project = resolveCurrentProject(config);
     if (!project || !config.projects[project]) return;
-    const root = stateRoot();
-    if (sub === "stop" || sub === "stop-failure") { await setCaptainBusy(root, project, false); return; }
-    await setGeneration(root, project, sessionId);
-    if (sub === "prompt-submit") await setCaptainBusy(root, project, true);
-    if (sub === "prompt-submit") {
-      for (const seq of extractFramedSeqs(p?.prompt)) await ackReceipt({ stateRoot: root, project, seq, gen: sessionId });
-    }
+    await recordCaptainHook({ stateRoot: stateRoot(), project, sub, payload });
   } catch { /* best-effort */ }
 }
 
@@ -363,8 +351,8 @@ export function hooksCommand(): Command {
         recordCaptainSessionStart(payload);
       }
 
-      if ((sub === "session-start" || sub === "prompt-submit" || sub === "stop" || sub === "stop-failure") && process.env.SQUADRANT_ROLE === "captain") {
-        await recordCaptainReceipts(sub, payload);
+      if (CAPTAIN_RECEIPT_SUBS.has(sub) && process.env.SQUADRANT_ROLE === "captain") {
+        await recordCaptainReceipts(sub as CaptainHook, payload);
       }
 
       if (sub === "session-end" && process.env.SQUADRANT_ROLE === "captain") {

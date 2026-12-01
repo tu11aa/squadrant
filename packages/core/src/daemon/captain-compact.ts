@@ -8,6 +8,7 @@ import type { PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { discoverCaptainSurface } from "./delivery-loop.js";
+import { readNewForReader } from "../mailbox.js";
 
 /** A live Claude Code turn shows a working spinner (token counter, "esc to interrupt",
  *  shell-wait hint, elapsed timer). Shared with the startup-surface classifier. */
@@ -19,6 +20,15 @@ export const COMPACT_TIMEOUT_MS = 10 * 60_000;
 /** #1015: how long after `/compact` is typed we keep holding delivery waiting for the
  *  SessionStart(source=compact) hook. If it never arrives the hold lapses on its own. */
 export const COMPACT_HOLD_MS = 3 * 60_000;
+/**
+ * #1015/#1177: the backlog a compact waits on — entries not yet handed to the captain. A handed-but-unacked entry
+ * does not hold the compact: it stays `handed` and is re-offered after the compact (#1026), so waiting on it would
+ * only stall the compact until it times out.
+ */
+export async function compactBacklogCount(stateRoot: string, project: string): Promise<number> {
+  return (await readNewForReader(stateRoot, project, "captain")).length;
+}
+
 /** Consecutive idle polls required before typing — rides out a flicker between tool calls. */
 const IDLE_POLLS = 2;
 

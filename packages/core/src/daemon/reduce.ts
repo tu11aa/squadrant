@@ -1,7 +1,7 @@
 // src/control/daemon.ts
 import type { Store } from "../store.js";
 import type { ControlEvent, TaskRecord, TaskState } from "@squadrant/shared";
-import { TERMINAL_STATES } from "@squadrant/shared";
+import { TERMINAL_STATES, appliedKeyFor } from "@squadrant/shared";
 import { reduce, isStickyAttention } from "../state-machine.js";
 import { evaluateStall, recoverStall } from "../watchdog.js";
 import { isAddressedTurnEnd } from "./captain-noise.js";
@@ -573,18 +573,21 @@ export function createDaemon(deps: DaemonDeps) {
             throw new Error(`unknown event type '${(req.event as any).type}' — not a valid ControlEvent`);
           }
           // #1177: a retried event with the same idempotency key is applied once (also while the first is in flight).
-          const key = req.idempotencyKey;
+          // Keys are scoped by event type, so a `blocked` and a `done` that share a key stay two signals.
+          const key = req.idempotencyKey ? appliedKeyFor(req.event.type, req.idempotencyKey) : undefined;
           const flightKey = key ? `${req.project}\0${(req.event as { id?: string }).id}\0${key}` : undefined;
+          const before = key ? store.get(req.project, (req.event as { id: string }).id) : undefined;
           if (key && flightKey) {
-            const seen = store.get(req.project, (req.event as { id: string }).id);
-            if (seen?.appliedKeys?.includes(key)) return seen;
+            if (before?.appliedKeys?.includes(key)) return before;
             const inFlight = eventsInFlight.get(flightKey);
             if (inFlight) return inFlight;
           }
           const run = (async () => {
             const applied = await applyEvent(req.project, req.event);
             try { deps.onEvent?.(applied, req.event); } catch { /* observer must never break event handling */ }
-            if (!key) return applied;
+            // Only an event that moved the task consumes its key. A no-op (a `done` that lost a race, an ignored
+            // session end) must stay retryable, or the retry is swallowed and CREW DONE is lost.
+            if (!key || applied.state === before?.state) return applied;
             const cur = store.get(req.project, applied.id) ?? applied;
             const marked = { ...cur, appliedKeys: [...(cur.appliedKeys ?? []), key].slice(-16) };
             store.put(marked);

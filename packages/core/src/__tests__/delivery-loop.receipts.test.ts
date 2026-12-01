@@ -15,9 +15,10 @@ import { createDelivery } from "../daemon/delivery-loop.js";
 import { createStore } from "../store.js";
 import { LivenessRegistry } from "../daemon/liveness-registry.js";
 import { appendCaptainMessage, readUndelivered } from "../mailbox.js";
-import { foldReceipts, setGeneration, setCaptainBusy, ackReceipt, MAX_HANDOFFS } from "../receipts.js";
+import { foldReceipts, setGeneration, setCaptainBusy, ackReceipt, extractFramedSeqs, MAX_HANDOFFS } from "../receipts.js";
+import { compactBacklogCount } from "../daemon/captain-compact.js";
 
-function setup(agent: string | undefined, reofferAfterMs: number) {
+function setup(agent: string | undefined, reofferAfterMs: number, extraCtx: Record<string, unknown> = {}, onSend?: (stateRoot: string, text: string) => Promise<void>) {
   const stateRoot = mkdtempSync(join(tmpdir(), "deliv-rcpt-"));
   loadConfigMock.mockReturnValue({ projects: { p: { captainName: "p-captain" } }, commandName: "cmd", delivery: { maxDeferDeliveries: 300, stableProbePolls: 999, reofferAfterMs } });
   const store = createStore(stateRoot);
@@ -28,9 +29,9 @@ function setup(agent: string | undefined, reofferAfterMs: number) {
     listSurfaces: async (ws: string) => [{ id: "s1", title: ws, command: "bash" }],
     findWorkspaceId: async (t: string) => t,
     readScreen: async () => "",
-    send: async (_s: any, text: string) => { sent.push(unframe(text)); },
+    send: async (_s: any, text: string) => { await onSend?.(stateRoot, text); sent.push(unframe(text)); },
   };
-  const ctx: any = { stateRoot, store, livenessRegistry: registry, log: () => {}, isPidAlive: () => true, opts: {}, ...(agent ? { captainAgentFor: () => agent } : {}) };
+  const ctx: any = { stateRoot, store, livenessRegistry: registry, log: () => {}, isPidAlive: () => true, opts: {}, ...(agent ? { captainAgentFor: () => agent } : {}), ...extraCtx };
   return { stateRoot, sent, deliv: createDelivery(ctx, cmux as any) };
 }
 
@@ -93,5 +94,55 @@ describe("delivery-loop receipts (#1177)", () => {
     await deliv.deliveryTick!();
     expect(sent).toEqual(["hi"]);
     expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("acked");
+  });
+
+  it("an ack that the captain's hook writes before the daemon records handed settles the entry: typed once (E1)", async () => {
+    // The UserPromptSubmit hook fires as soon as the typed prompt is submitted — inside cmux.send, before the daemon
+    // has confirmed the submit and written `handed`. That ack used to be refused, so the entry was re-typed.
+    const hookAcks = async (stateRoot: string, text: string) => {
+      for (const seq of extractFramedSeqs(text)) await ackReceipt({ stateRoot, project: "p", seq, gen: "sess-1" });
+    };
+    const { stateRoot, sent, deliv } = setup("claude", 0, {}, hookAcks);
+    await setGeneration(stateRoot, "p", "sess-1");
+    const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
+    for (let i = 0; i < 4; i++) await deliv.deliveryTick!();
+    expect(sent).toEqual(["hi"]);
+    expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("acked");
+  });
+
+  it("a held peer delivery (awaiting the recipient's approval) is never re-offered (R2)", async () => {
+    let peerSends = 0;
+    const claude = { name: "claude-peer", agent: "claude", send: async () => { peerSends++; return { status: "held", via: "claude-peer", reason: "awaiting approval" }; }, probe: async () => ({ status: "reachable", via: "claude-peer" }) };
+    const { stateRoot, sent, deliv } = setup("claude", 0, { captainChannels: { claude }, captainChannelMode: () => "on" });
+    const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
+    for (let i = 0; i < 4; i++) await deliv.deliveryTick!();
+    expect(peerSends).toBe(1);
+    expect(sent).toEqual([]); // never typed into the pane either
+    expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("acked");
+  });
+
+  it("the command workspace (no captain hook) is acked on handoff, not re-typed", async () => {
+    const { stateRoot, sent, deliv } = setup("claude", 0);
+    const seq = await appendCaptainMessage({ stateRoot, project: "cmd", text: "hi", source: "cli" });
+    for (let i = 0; i < 4; i++) await deliv.deliveryTick!();
+    expect(sent).toEqual(["hi"]);
+    expect((await foldReceipts(stateRoot, "cmd")).get(seq)?.stage).toBe("acked");
+  });
+
+  it("a handed-but-unacked entry does not hold a captain compact, and is re-offered after it (R3, #1026)", async () => {
+    let compacting = false;
+    const { stateRoot, sent, deliv } = setup("claude", 0, { captainCompactHolds: (p: string) => p === "p" && compacting });
+    await setGeneration(stateRoot, "p", "sess-1");
+    const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
+    await deliv.deliveryTick!(); // handed right at the compact boundary, never acked
+    expect(sent).toEqual(["hi"]);
+    expect((await readUndelivered(stateRoot, "p")).map((e) => e.seq)).toEqual([seq]); // still "not seen"…
+    expect(await compactBacklogCount(stateRoot, "p")).toBe(0); // …but it does not block the compact
+    compacting = true;
+    for (let i = 0; i < 3; i++) await deliv.deliveryTick!();
+    expect(sent).toEqual(["hi"]); // nothing typed over the compact
+    compacting = false;
+    await deliv.deliveryTick!();
+    expect(sent).toEqual(["hi", "hi"]); // re-offered after it
   });
 });

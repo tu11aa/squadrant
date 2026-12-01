@@ -54,11 +54,32 @@ const inbox = (stateRoot: string) => join(stateRoot, "inbox");
 const receiptsPath = (stateRoot: string, project: string) => join(inbox(stateRoot), `${project}.receipts.jsonl`);
 const generationPath = (stateRoot: string, project: string) => join(inbox(stateRoot), `${project}.generation.json`);
 
+/** A lock older than this is left over from a crashed writer and is taken over. */
+const LOCK_STALE_MS = 10_000;
+
+/**
+ * Cross-process lock on the receipts log (a mkdir lock: atomic on every platform). The daemon and the captain's
+ * hook processes both append, and compaction rewrites the file — an append landing between compaction's read and
+ * its rename would be lost (a lost ack re-offers a seen entry; a lost handed line reads as legacy-acked).
+ */
+async function withReceiptsLock<T>(stateRoot: string, project: string, fn: () => Promise<T>): Promise<T> {
+  await fs.mkdir(inbox(stateRoot), { recursive: true });
+  const lock = `${receiptsPath(stateRoot, project)}.lock`;
+  for (;;) {
+    try { await fs.mkdir(lock); break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const st = await fs.stat(lock).catch(() => null);
+      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) { await fs.rmdir(lock).catch(() => {}); continue; }
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  }
+  try { return await fn(); } finally { await fs.rmdir(lock).catch(() => {}); }
+}
+
 /** Append one receipt line. The caller decides the stage; `foldReceipts` enforces forward-only on read. */
 export async function recordReceipt(o: { stateRoot: string; project: string; seq: number; stage: Exclude<ReceiptStage, "queued">; gen?: string; now?: number }): Promise<void> {
-  await fs.mkdir(inbox(o.stateRoot), { recursive: true });
   const line: ReceiptLine = { seq: o.seq, stage: o.stage, ts: o.now ?? Date.now(), ...(o.gen ? { gen: o.gen } : {}) };
-  await fs.appendFile(receiptsPath(o.stateRoot, o.project), JSON.stringify(line) + "\n", "utf-8");
+  await withReceiptsLock(o.stateRoot, o.project, () => fs.appendFile(receiptsPath(o.stateRoot, o.project), JSON.stringify(line) + "\n", "utf-8"));
 }
 
 /** Fold the receipt log into one state per seq. Stages only move forward; a later, lower stage line is ignored. */
@@ -85,8 +106,12 @@ export async function foldReceipts(stateRoot: string, project: string): Promise<
   return out;
 }
 
-/** A captain turn that has been running longer than this is not treated as busy (a missed Stop must not wedge re-offers). */
-export const BUSY_CAP_MS = 30 * 60_000;
+/**
+ * A busy mark older than this is not treated as busy (a missed Stop must not wedge re-offers). The mark is refreshed
+ * by every tool call of the turn (PreToolUse), so this measures the time since the turn's last sign of life, not the
+ * turn's length.
+ */
+export const BUSY_CAP_MS = 10 * 60_000;
 
 export interface Generation {
   generation: string;
@@ -115,13 +140,15 @@ export async function setGeneration(stateRoot: string, project: string, generati
 }
 
 /**
- * Mark the current captain session mid-turn (UserPromptSubmit) or idle (Stop). A message typed into a busy captain
- * waits in its input queue until the turn ends, so an unacked entry must not be re-offered meanwhile — that would
- * stack duplicates behind a long turn. Only touches an existing generation; the session id is never changed here.
+ * Mark the current captain session mid-turn (UserPromptSubmit, refreshed by PreToolUse) or idle (Stop, SessionStart,
+ * the idle-prompt Notification). A message typed into a busy captain waits in its input queue until the turn ends, so
+ * an unacked entry must not be re-offered meanwhile — that would stack duplicates behind a long turn. Only touches an
+ * existing generation, and only for its own session when `sessionId` is given; the session id is never changed here.
  */
-export async function setCaptainBusy(stateRoot: string, project: string, busy: boolean, now = Date.now()): Promise<void> {
+export async function setCaptainBusy(stateRoot: string, project: string, busy: boolean, now = Date.now(), sessionId?: string): Promise<void> {
   const g = await readGeneration(stateRoot, project);
-  if (!g || (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 : g.busyAt === undefined)) return;
+  if (!g || (sessionId && g.generation !== sessionId)) return;
+  if (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 : g.busyAt === undefined) return;
   const next: Generation = { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}) };
   const dest = generationPath(stateRoot, project);
   const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
@@ -131,13 +158,16 @@ export async function setCaptainBusy(stateRoot: string, project: string, busy: b
 
 /**
  * Ack an entry for a generation. Refused (false) when the generation is not the current one — a message handed to
- * the old session must not be confirmed by a late hook from it — or when the entry was never handed under it.
+ * the old session must not be confirmed by a late hook from it — or when the entry is already settled.
+ * Accepted for an entry with no receipt yet: the hook's ack can land before the daemon writes `handed` (the daemon
+ * writes it only after the pane submit is confirmed), and a later handed line never regresses an ack. Accepted, too,
+ * for an entry handed under an older generation: the current session's prompt carried it, so it saw it.
  */
 export async function ackReceipt(o: { stateRoot: string; project: string; seq: number; gen: string; now?: number }): Promise<boolean> {
   const current = await readGeneration(o.stateRoot, o.project);
   if (current && current.generation !== o.gen) return false;
   const r = (await foldReceipts(o.stateRoot, o.project)).get(o.seq);
-  if (!r || r.stage !== "handed" || (r.gen && r.gen !== o.gen)) return false;
+  if (r && r.stage !== "handed") return false;
   await recordReceipt({ stateRoot: o.stateRoot, project: o.project, seq: o.seq, stage: "acked", gen: o.gen, now: o.now });
   return true;
 }
@@ -165,29 +195,104 @@ export async function unackedHandedSeqs(stateRoot: string, project: string): Pro
 
 /** Drop settled receipts at or below the delivery cursor — they read as acked/legacy anyway. Keeps the fold cheap. */
 export async function compactReceipts(stateRoot: string, project: string, cursorSeq: number): Promise<void> {
-  const folded = await foldReceipts(stateRoot, project);
-  const keep = [...folded.values()].filter((r) => r.stage === "handed" || r.seq > cursorSeq);
-  const dest = receiptsPath(stateRoot, project);
-  const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
-  const lines = keep.flatMap((r) => {
-    const out: ReceiptLine[] = [];
-    // Re-emit `handoffs` handed lines so the fold keeps the attempt count; the last one carries gen/time.
-    for (let i = 0; i < r.handoffs; i++) out.push({ seq: r.seq, stage: "handed", ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
-    if (r.stage !== "handed" && r.stage !== "queued") out.push({ seq: r.seq, stage: r.stage, ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
-    return out.map((l) => JSON.stringify(l));
+  await withReceiptsLock(stateRoot, project, async () => {
+    const folded = await foldReceipts(stateRoot, project);
+    const keep = [...folded.values()].filter((r) => r.stage === "handed" || r.seq > cursorSeq);
+    const dest = receiptsPath(stateRoot, project);
+    const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
+    const lines = keep.flatMap((r) => {
+      const out: ReceiptLine[] = [];
+      // Re-emit `handoffs` handed lines so the fold keeps the attempt count; the last one carries gen/time.
+      for (let i = 0; i < r.handoffs; i++) out.push({ seq: r.seq, stage: "handed", ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
+      if (r.stage !== "handed" && r.stage !== "queued") out.push({ seq: r.seq, stage: r.stage, ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
+      return out.map((l) => JSON.stringify(l));
+    });
+    await fs.writeFile(tmp, lines.length ? lines.join("\n") + "\n" : "", "utf-8");
+    await fs.rename(tmp, dest);
   });
-  await fs.writeFile(tmp, lines.length ? lines.join("\n") + "\n" : "", "utf-8");
-  await fs.rename(tmp, dest);
 }
 
 /**
  * The mailbox seqs a prompt carries: every delivered entry opens with a `📨 … · seq: N` header line (the sender
- * frame). Only a header at the start of a line counts — frames quote a body line that starts with the mark, so
- * message text cannot pose as one. Claude's UserPromptSubmit hook acks these.
+ * frame). Only a header at the start of a line counts (or right after a cross-session envelope tag that opens the
+ * line) — frames quote a body line that starts with the mark and escape envelope tags, so message text cannot pose
+ * as one. Claude's UserPromptSubmit hook acks these.
  */
 export function extractFramedSeqs(prompt: unknown): number[] {
   if (typeof prompt !== "string") return [];
   const out: number[] = [];
-  for (const m of prompt.matchAll(/(?:^|>)[ \t]*\u{1F4E8}[^\n]*?\bseq: (\d+)/gmu)) out.push(Number(m[1]));
+  for (const m of prompt.matchAll(/^(?:<cross-session-message\b[^>\n]*>)?[ \t]*\u{1F4E8}[^\n]*?\bseq: (\d+)/gmu)) out.push(Number(m[1]));
   return out;
+}
+
+/** How much of the transcript's end the Stop hook scans for mid-turn deliveries. */
+const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+
+/**
+ * Seqs framed in the mid-turn deliveries of a claude transcript's tail. A message that reaches a busy session (peer
+ * `queued`, or typed into the pane mid-turn) is attached to the running turn as a `queued_command` — it is never
+ * submitted as a prompt, so no UserPromptSubmit fires for it. The Stop hook acks these instead. Best-effort: an
+ * unreadable transcript or an unknown line shape yields nothing.
+ */
+export async function queuedFramedSeqs(transcriptPath: unknown): Promise<number[]> {
+  if (typeof transcriptPath !== "string" || !transcriptPath) return [];
+  let buf: string;
+  try {
+    const fh = await fs.open(transcriptPath, "r");
+    try {
+      const { size } = await fh.stat();
+      const start = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
+      const b = Buffer.alloc(size - start);
+      await fh.read(b, 0, b.length, start);
+      buf = b.toString("utf-8");
+    } finally { await fh.close(); }
+  } catch { return []; }
+  const out: number[] = [];
+  for (const raw of buf.split("\n")) {
+    if (!raw.includes('"queued_command"')) continue;
+    try {
+      const a = (JSON.parse(raw) as { attachment?: { type?: unknown; prompt?: unknown } }).attachment;
+      if (a?.type === "queued_command") out.push(...extractFramedSeqs(a.prompt));
+    } catch { /* a line cut by the tail window, or not JSON */ }
+  }
+  return out;
+}
+
+export type CaptainHook = "session-start" | "prompt-submit" | "pre-tool-use" | "notification" | "stop" | "stop-failure";
+
+/**
+ * One claude captain hook → generation, busy mark and acks (#1177). SessionStart opens the generation and starts it
+ * idle (a resumed session keeps its id, and Esc fires no Stop, so a stale busy mark must not survive a restart);
+ * UserPromptSubmit opens it too (a missed SessionStart cannot fence acks out), marks it busy and acks the prompt's
+ * frames; PreToolUse refreshes the busy mark; the idle-prompt Notification and Stop clear it — Stop after acking the
+ * turn's mid-turn deliveries. Busy changes only ever apply to the current generation's own session.
+ */
+export async function recordCaptainHook(o: { stateRoot: string; project: string; sub: CaptainHook; payload: unknown; now?: number }): Promise<void> {
+  const p = o.payload as { session_id?: unknown; prompt?: unknown; transcript_path?: unknown; notification_type?: unknown } | null;
+  const sid = typeof p?.session_id === "string" && p.session_id ? p.session_id : null;
+  if (!sid) return;
+  const { stateRoot, project } = o;
+  const now = o.now ?? Date.now();
+  switch (o.sub) {
+    case "session-start":
+      await setGeneration(stateRoot, project, sid);
+      await setCaptainBusy(stateRoot, project, false, now, sid);
+      return;
+    case "prompt-submit":
+      await setGeneration(stateRoot, project, sid);
+      await setCaptainBusy(stateRoot, project, true, now, sid);
+      for (const seq of extractFramedSeqs(p?.prompt)) await ackReceipt({ stateRoot, project, seq, gen: sid, now });
+      return;
+    case "pre-tool-use":
+      await setCaptainBusy(stateRoot, project, true, now, sid);
+      return;
+    case "notification":
+      if (p?.notification_type === "idle_prompt") await setCaptainBusy(stateRoot, project, false, now, sid);
+      return;
+    case "stop":
+    case "stop-failure":
+      for (const seq of await queuedFramedSeqs(p?.transcript_path)) await ackReceipt({ stateRoot, project, seq, gen: sid, now });
+      await setCaptainBusy(stateRoot, project, false, now, sid);
+      return;
+  }
 }

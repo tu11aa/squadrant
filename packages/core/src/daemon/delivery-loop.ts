@@ -57,13 +57,15 @@ export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number) => string>
 
 /**
  * #1177: does this handoff already count as an ack? claude acks through its UserPromptSubmit hook (the prompt
- * carries the entry's `seq:`), so only a peer-socket handoff with a receipt (`confirmed: true`) acks at once.
+ * carries the entry's `seq:`), so only a peer-socket handoff with a receipt (`confirmed: true`) acks at once —
+ * or a `held` one: the message sits at the recipient's approval prompt, where a human decides; re-offering it would
+ * only stack approval prompts (a held message must never be retried, control-channel.ts).
  * Every other agent has no such hook — the channel's own accept (opencode's HTTP 204) or the pane submit
  * confirmation is its ack. Legacy callers with no agent resolver keep the pre-receipt behaviour (acked).
  */
 export function ackedOnHandoff(agent: string | undefined, outcome?: DeliveryOutcome): boolean {
   if (agent !== "claude") return true;
-  return outcome?.status === "accepted" && outcome.confirmed === true;
+  return (outcome?.status === "accepted" && outcome.confirmed === true) || outcome?.status === "held";
 }
 
 /** Pure: find the captain surface by title in a surface list (#332). */
@@ -597,7 +599,8 @@ export function createDelivery(
         const captainBusy = genRec?.busyAt !== undefined && Date.now() - genRec.busyAt < BUSY_CAP_MS;
         const handoffReceipt = async (seq: number): Promise<void> => {
           await recordReceipt({ stateRoot, project, seq, stage: "handed", gen: gen ?? undefined });
-          if (ackNow) await recordReceipt({ stateRoot, project, seq, stage: "acked", gen: gen ?? undefined });
+          // The command workspace is no captain session: no captain hook acks it, so its handoff is its ack.
+          if (ackNow || project === cfg.commandName) await recordReceipt({ stateRoot, project, seq, stage: "acked", gen: gen ?? undefined });
         };
         // Re-offer entries that were handed over but never acked (fenced by a new generation, or past the timeout).
         // A timeout never counts as delivery: after MAX_HANDOFFS the entry expires instead.

@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendCaptainMessage, readNewForReader, commitReaderCursor, readFromCursor } from "../mailbox.js";
+import { recordReceipt } from "../receipts.js";
 
 const root = () => mkdtempSync(join(tmpdir(), "mbx-1177-"));
 const P = "p";
@@ -19,6 +20,16 @@ describe("idempotency keys", () => {
     const all: number[] = [];
     for await (const e of readFromCursor({ stateRoot, project: P, fromSeq: 0 })) all.push(e.seq);
     expect(all).toEqual([a, c]);
+  });
+
+  it("a retry after the first entry expired unseen is queued again, not reported as the expired seq", async () => {
+    const stateRoot = root();
+    const a = await appendCaptainMessage({ stateRoot, project: P, text: "hello", source: "cli", idempotencyKey: "k1" });
+    await recordReceipt({ stateRoot, project: P, seq: a, stage: "handed" });
+    await recordReceipt({ stateRoot, project: P, seq: a, stage: "expired" });
+    const b = await appendCaptainMessage({ stateRoot, project: P, text: "hello", source: "cli", idempotencyKey: "k1" });
+    expect(b).toBe(a + 1);
+    expect(await appendCaptainMessage({ stateRoot, project: P, text: "hello", source: "cli", idempotencyKey: "k1" })).toBe(b);
   });
 
   it("concurrent retries with one key still append once", async () => {
