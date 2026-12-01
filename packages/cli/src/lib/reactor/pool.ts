@@ -33,9 +33,24 @@ export async function readPool(stateRoot: string, source: string): Promise<PoolE
   return parse(await readRaw(poolPath(stateRoot, source)));
 }
 
+const metaPath = (stateRoot: string, source: string) =>
+  path.join(stateRoot, "reactor", "pools", `${source}.meta.json`);
+
+async function readMetaHead(stateRoot: string, source: string): Promise<number> {
+  try {
+    const meta = JSON.parse(await fs.readFile(metaPath(stateRoot, source), "utf8")) as { head?: number };
+    return typeof meta.head === "number" ? meta.head : 0;
+  } catch {
+    return 0;
+  }
+}
+
+const maxSeq = (events: PoolEvent[]) => events.reduce((max, e) => Math.max(max, e.seq), 0);
+
+/** Last assigned seq. The sidecar keeps it monotonic after compaction empties the pool. */
 export async function poolHead(stateRoot: string, source: string): Promise<number> {
-  const events = await readPool(stateRoot, source);
-  return events.reduce((max, e) => Math.max(max, e.seq), 0);
+  const [meta, events] = await Promise.all([readMetaHead(stateRoot, source), readPool(stateRoot, source)]);
+  return Math.max(meta, maxSeq(events));
 }
 
 export async function appendEvents(
@@ -45,15 +60,15 @@ export async function appendEvents(
   now: Date,
 ): Promise<PoolEvent[]> {
   const file = poolPath(stateRoot, source);
-  const raw = await readRaw(file);
+  let raw = await readRaw(file);
   if (raw && !raw.endsWith("\n")) {
     // Drop a torn trailing fragment so the next line is not fused onto it.
-    const keep = Buffer.byteLength(raw.slice(0, raw.lastIndexOf("\n") + 1));
-    await fs.truncate(file, keep);
+    raw = raw.slice(0, raw.lastIndexOf("\n") + 1);
+    await fs.truncate(file, Buffer.byteLength(raw));
   }
   const existing = parse(raw);
   const seen = new Set(existing.map((e) => e.id));
-  let seq = existing.reduce((max, e) => Math.max(max, e.seq), 0);
+  let seq = Math.max(await readMetaHead(stateRoot, source), maxSeq(existing));
   const added: PoolEvent[] = [];
   for (const e of events) {
     if (seen.has(e.id)) continue;
@@ -63,6 +78,9 @@ export async function appendEvents(
   if (added.length === 0) return added;
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.appendFile(file, added.map((e) => JSON.stringify(e) + "\n").join(""));
+  const meta = metaPath(stateRoot, source);
+  await fs.writeFile(`${meta}.tmp`, JSON.stringify({ head: seq }));
+  await fs.rename(`${meta}.tmp`, meta);
   return added;
 }
 

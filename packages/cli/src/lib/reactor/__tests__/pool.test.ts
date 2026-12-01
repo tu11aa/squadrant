@@ -40,6 +40,24 @@ describe("reactor pool", () => {
     expect(pool.map((e) => [e.seq, e.id])).toEqual([[1, "a"], [2, "b"], [3, "c"]]);
   });
 
+  it("keeps seq monotonic after compaction empties the pool", async () => {
+    await appendEvents(root, "github", [ev("a"), ev("b"), ev("c")], now);
+    expect(await compactPool(root, "github", 3, now)).toBe(3);
+    expect(await readPool(root, "github")).toEqual([]);
+    expect(await poolHead(root, "github")).toBe(3);
+    const out = await appendEvents(root, "github", [ev("d")], now);
+    expect(out[0].seq).toBe(4);
+  });
+
+  it("does not count a complete-JSON tail without newline for dedupe or seq", async () => {
+    await appendEvents(root, "github", [ev("a"), ev("b")], now);
+    const tail = JSON.stringify({ ...ev("t"), seq: 3, source: "github", at: now.toISOString() });
+    fs.appendFileSync(file(), tail);
+    const out = await appendEvents(root, "github", [ev("t")], now);
+    expect(out.map((e) => [e.seq, e.id])).toEqual([[3, "t"]]);
+    expect((await readPool(root, "github")).map((e) => e.id)).toEqual(["a", "b", "t"]);
+  });
+
   it("compacts by acked seq and age, keeping seqs", async () => {
     await appendEvents(root, "github", [ev("a"), ev("b")], now);
     expect(await compactPool(root, "github", 1, now)).toBe(1);
