@@ -70,13 +70,14 @@ Every coding task in this repo (captain, crew, and direct edits) follows [`plugi
 **Captain** (interactive — can search, decide, and file): If you or a crew hit an error or behavior that looks like a defect in *squadrant itself* — a `squadrant`/`squadrantd` command throwing a stack trace through `dist/`/`packages/`, a daemon/socket crash (`ECONNREFUSED`/`EADDRINUSE`), an `ENOENT` or wrong path in a path squadrant computed, a state-machine invariant throw, or a lifecycle signal that should have fired and didn't — and it is **not** one of the noise cases below, then search `tu11aa/squadrant`:
 
 ```
-gh issue search --repo tu11aa/squadrant --state all "<short signature>"
+gh issue list --repo tu11aa/squadrant --state all --search "<short signature>"
 ```
 
 - **Already fixed** in a release newer than the running version? → tell the user to update (`npm i -g squadrant@latest`); don't file.
 - **Open duplicate?** → don't file; optionally mention "+1, already tracked as #NNN."
 - **New?** → offer the user a one-line **y/n** to file (semi-auto — prompt, don't nag). On yes, file with title `[agent-report] <signature>`, label `bug`, and a body containing what happened, best-effort repro, environment (squadrant version + agent + version + OS + node), and a **redacted** error excerpt (banner + top few stack frames only — strip tokens like `ANTHROPIC_API_KEY`/`gh[pousr]_…`/Telegram `\d+:…`, and rewrite `/Users/<name>/…` → `~`).
 - If the fix looks small, offer to draft a **PR** instead of / in addition to the issue (see `CONTRIBUTING.md`).
+- **Unattended exception (autopilot, nobody to answer):** the `squadrant:diagnose` skill may file without the y/n, only after its duplicate and epic checks, with labels `bug` + `un-verified`, at most one new issue per signature and three per session. The noise list below still applies. Everything else (redaction, no company refs) is unchanged.
 
 **Never file** (noise — the failures you hit most are not squadrant defects):
 - transient model-infra: `API Error: 529`, `Overloaded`, `429`, `retrying 7/10`, `retries exhausted`

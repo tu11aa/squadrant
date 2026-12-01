@@ -1102,6 +1102,15 @@ squadrant crew approve <project> <crew> --base <branch>   # open a crew PR again
 - **Gap log and report** are local files under `~/squadrant/workspace/<project>/artifacts/autopilot/`. The report starts with the reminder to run `sudo pmset -a disablesleep 0`.
 - Not built yet: the daemon does not itself compact the captain (it needs a fresh handoff first, so the captain does it); the daemon escalates blocked crews as a message, not as a pane paste; only Claude captains run the skill today.
 
+## Self-diagnose (`squadrant:diagnose` skill)
+
+When squadrant itself misbehaves, the `squadrant:diagnose` skill runs the loop: rule out noise (529/429/network/config), collect redacted evidence (`squadrant doctor`, `heal status`, daemon log), write a signature, check whether a newer release already fixed it, search duplicate issues, find the owning epic, prove the root cause with a failing test, file the issue, fix it through a draft PR, verify, promote, confirm. Design: [docs/specs/2026-12-01-self-diagnose-design.md](specs/2026-12-01-self-diagnose-design.md).
+
+- **Issues.** Filed as `[agent-report] <signature>` with labels `bug` + `un-verified` (created on first use). Only a human removes `un-verified`. Interactive: operator confirms y/n. Unattended (autopilot): the skill files itself, one per signature, three per session.
+- **Verification by blast radius.** CLI-only change: `npm pack` tarball installed into an isolated prefix. Anything the daemon loads: a throwaway dev daemon (`squadrant dev up --from <worktree> --build`).
+- **Promotion** (global install of the tarball, then `squadrant heal daemon` for a daemon change) happens only after verification, and only when a run is blocked by the fault or the operator says yes. A rollback tarball of the running version is packed first.
+- Never: sudo, hand-editing `~/.claude/settings.json` or daemon state, merging, releasing.
+
 ## Captain rollover (#1010)
 
 `/squadrant:rollover` (alias `/squadrant:roll`) is a captain skill for Claude captains whose context is filling. In order, the captain writes a consolidated handoff (`write-handoff.sh`: current handoff read first, verified-done items dropped, duplicates merged, open items and decisions kept; `write-handoff.sh` warns on stderr if an existing `[thread <id>]` decision is missing from the new content), writes the daily log, runs `squadrant captain compact <project>` as its last action and ends the turn. The operator types it once.
