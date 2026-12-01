@@ -32,52 +32,66 @@ export async function runMigration(o: {
 
   for (const project of o.projects) {
     const file = path.join(dir, `${project}.json`);
-    let legacy: LegacyFile;
     try {
-      legacy = JSON.parse(await fs.readFile(file, "utf8")) as LegacyFile;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") o.log(`${project}: migration: ${msg(e)}`);
-      continue;
-    }
-    const topic = o.ownTopics[project];
-    if (topic === undefined) {
-      blocked.add(project);
-      continue;
-    }
-    if (topic !== null) {
-      if (!state) {
-        try {
-          state = JSON.parse(await fs.readFile(stateFile, "utf8")) as GithubState;
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-          state = { topics: {} };
+      let raw: string;
+      try {
+        raw = await fs.readFile(file, "utf8");
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw e;
+      }
+      let legacy: LegacyFile;
+      try {
+        legacy = JSON.parse(raw) as LegacyFile;
+      } catch {
+        // Nothing to recover: quarantine it so it is not retried (or logged) every tick.
+        await fs.rename(file, `${file.replace(/\.json$/, "")}.json.corrupt`);
+        o.log(`${project}: legacy github-reactor file is not valid JSON; moved to ${project}.json.corrupt`);
+        continue;
+      }
+      const topic = o.ownTopics[project];
+      if (topic === undefined) {
+        blocked.add(project);
+        continue;
+      }
+      if (topic !== null) {
+        if (!state) {
+          try {
+            state = JSON.parse(await fs.readFile(stateFile, "utf8")) as GithubState;
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+            state = { topics: {} };
+          }
+        }
+        const existing = state.topics[topic];
+        if (!existing || Date.parse(legacy.initializedAt) > Date.parse(existing.initializedAt)) {
+          state.topics[topic] = { initializedAt: legacy.initializedAt, prs: legacy.prs };
+          stateChanged = true;
+        }
+        if (!(await readCursorFile(o.stateRoot, project))) {
+          const head = await poolHead(o.stateRoot, "github");
+          await writeCursorFile(o.stateRoot, project, {
+            acked: { github: head },
+            since: { [`github:${topic}`]: head },
+            ...(legacy.pendingSeq !== undefined
+              ? { pending: { mailboxSeq: legacy.pendingSeq, upTo: { github: head } } }
+              : {}),
+          });
         }
       }
-      const existing = state.topics[topic];
-      if (!existing || Date.parse(legacy.initializedAt) > Date.parse(existing.initializedAt)) {
-        state.topics[topic] = { initializedAt: legacy.initializedAt, prs: legacy.prs };
-        stateChanged = true;
+      // The state must be on disk before the legacy file is renamed away.
+      if (stateChanged && state) {
+        await fs.mkdir(path.dirname(stateFile), { recursive: true });
+        await fs.writeFile(`${stateFile}.tmp`, JSON.stringify(state));
+        await fs.rename(`${stateFile}.tmp`, stateFile);
+        stateChanged = false;
       }
-      if (!(await readCursorFile(o.stateRoot, project))) {
-        const head = await poolHead(o.stateRoot, "github");
-        await writeCursorFile(o.stateRoot, project, {
-          acked: { github: head },
-          since: { [`github:${topic}`]: head },
-          ...(legacy.pendingSeq !== undefined
-            ? { pending: { mailboxSeq: legacy.pendingSeq, upTo: { github: head } } }
-            : {}),
-        });
-      }
+      await fs.rename(file, `${file}.migrated`);
+      o.log(`${project}: migrated v1 github-reactor state`);
+    } catch (e) {
+      o.log(`${project}: migration failed: ${msg(e)}`);
+      blocked.add(project);
     }
-    // The state must be on disk before the legacy file is renamed away.
-    if (stateChanged && state) {
-      await fs.mkdir(path.dirname(stateFile), { recursive: true });
-      await fs.writeFile(`${stateFile}.tmp`, JSON.stringify(state));
-      await fs.rename(`${stateFile}.tmp`, stateFile);
-      stateChanged = false;
-    }
-    await fs.rename(file, `${file}.migrated`);
-    o.log(`${project}: migrated v1 github-reactor state`);
   }
   return { blocked };
 }

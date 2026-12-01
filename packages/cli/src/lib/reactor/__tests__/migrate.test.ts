@@ -6,7 +6,7 @@ import { getDefaultConfig } from "@squadrant/shared";
 import { runMigration } from "../migrate.js";
 import { runReactorTick } from "../tick.js";
 import { createGithubSource, type GhApi, type PrSnapshot } from "../sources/github.js";
-import { readCursorFile } from "../delivery.js";
+import { readCursorFile, writeCursorFile } from "../delivery.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -50,7 +50,7 @@ describe("runMigration", () => {
     config.reactor = { enabled: true };
     const snap = (comments: PrSnapshot["comments"]): PrSnapshot => ({ number: 7, title: "t", url: "u7", mergeable: "MERGEABLE", comments });
     const cm = (author: string, body: string) => ({ author, kind: "comment" as const, body, url: "c" });
-    let open = [snap({ a: cm("bob", "old"), b: cm("amy", "new one") })];
+    const open = [snap({ a: cm("bob", "old"), b: cm("amy", "new one") })];
     const api: GhApi = {
       viewer: async () => "me",
       rateLimitReset: async () => new Date(0).toISOString(),
@@ -77,7 +77,6 @@ describe("runMigration", () => {
     await tick();
     expect(sent).toHaveLength(0); // receipt for seq 4 not confirmed yet
     delivered = true;
-    open = [snap({ a: cm("bob", "old"), b: cm("amy", "new one") })];
     await tick();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("new one");
@@ -113,8 +112,6 @@ describe("runMigration", () => {
 
   it("leaves an existing cursor alone", async () => {
     await legacy("p1", "2026-11-01T00:00:00.000Z", { pendingSeq: 4 });
-    await fs.mkdir(path.join(dir, "reactor", "cursors"), { recursive: true });
-    const { writeCursorFile } = await import("../delivery.js");
     await writeCursorFile(dir, "p1", { acked: {}, since: { "github:acme/app": 0 } });
     await run({ p1: "acme/app" });
     expect((await readCursorFile(dir, "p1"))?.pending).toBeUndefined();
@@ -125,5 +122,45 @@ describe("runMigration", () => {
     await legacy("gone", "2026-11-01T00:00:00.000Z");
     await run({ p1: "acme/app" }, ["p1"]);
     expect(await exists(legacyFile("gone"))).toBe(true);
+  });
+
+  it("isolates a failing project: the others migrate and it is blocked with its file in place", async () => {
+    await legacy("p1", "2026-11-01T00:00:00.000Z");
+    await legacy("p2", "2026-11-02T00:00:00.000Z");
+    await fs.mkdir(legacyFile("p1") + ".migrated"); // non-empty dir in the way of the rename
+    await fs.writeFile(path.join(legacyFile("p1") + ".migrated", "x"), "");
+    const logs: string[] = [];
+    const { blocked } = await runMigration({
+      stateRoot: dir,
+      ownTopics: { p1: "acme/app", p2: "acme/core" },
+      projects: ["p1", "p2"],
+      log: (m) => logs.push(m),
+    });
+    expect([...blocked]).toEqual(["p1"]);
+    expect(logs.some((l) => l.startsWith("p1: migration failed:"))).toBe(true);
+    expect(await exists(legacyFile("p1"))).toBe(true);
+    expect(await exists(legacyFile("p2") + ".migrated")).toBe(true);
+    expect(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics["acme/core"]).toBeDefined();
+  });
+
+  it("quarantines a corrupt legacy file without blocking", async () => {
+    await fs.mkdir(path.join(dir, "github-reactor"), { recursive: true });
+    await fs.writeFile(legacyFile("p1"), "{not json");
+    const logs: string[] = [];
+    const { blocked } = await runMigration({ stateRoot: dir, ownTopics: { p1: "acme/app" }, projects: ["p1"], log: (m) => logs.push(m) });
+    expect(blocked.size).toBe(0);
+    expect(await exists(legacyFile("p1"))).toBe(false);
+    expect(await exists(legacyFile("p1") + ".corrupt")).toBe(true);
+    expect(logs.filter((l) => l.includes("p1"))).toHaveLength(1);
+  });
+
+  it("keeps an existing source-state topic when it is newer than the legacy file", async () => {
+    await fs.mkdir(path.dirname(stateFile()), { recursive: true });
+    await fs.writeFile(stateFile(), JSON.stringify({ topics: { "acme/app": { initializedAt: "2026-11-10T00:00:00.000Z", prs: {} } } }));
+    await legacy("p1", "2026-11-01T00:00:00.000Z");
+    await run({ p1: "acme/app" });
+    const state = JSON.parse(await fs.readFile(stateFile(), "utf8"));
+    expect(state.topics["acme/app"].initializedAt).toBe("2026-11-10T00:00:00.000Z");
+    expect(await exists(legacyFile("p1") + ".migrated")).toBe(true);
   });
 });
