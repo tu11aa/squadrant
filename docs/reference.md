@@ -1080,6 +1080,24 @@ The daemon can watch each **open project's** pull requests (authored by the `gh`
 - **Daemon or captain down.** Nothing is polled while the daemon is off or the captain workspace is closed; changes made meanwhile are reported once, on the first poll after both are back (state is persisted per project in `<stateRoot>/github-reactor/<project>.json`).
 - **Scope.** Only projects whose captain is up are polled; `gh` failures (offline, no remote) and a missing project directory (`project path not found: <path>`) are logged and skipped per project. Code: `packages/cli/src/lib/github-reactor.ts`.
 
+## Autopilot (`squadrant autopilot`)
+
+The operator approves a plan and goes away (to sleep). The captain ships it with nobody to ask; the **daemon tracks the run** so the captain does not poll. Skill: `plugin/skills/autopilot/SKILL.md` (`/squadrant:autopilot`). Design: [docs/specs/2026-12-01-autopilot-design.md](specs/2026-12-01-autopilot-design.md).
+
+```bash
+squadrant autopilot start <project> --plan <file> [--base develop] [--branch <name>] [--no-machine-check]
+squadrant autopilot status [project]
+squadrant autopilot stop <project>
+squadrant crew approve <project> <crew> --base <branch>   # open a crew PR against the integration branch
+```
+
+- `start` refuses (and writes nothing) when the plan file or project is missing, a run is already active, the charger is not connected, or sleep is not disabled (`sudo pmset -a disablesleep 1`, which the operator must run: squadrant never runs sudo). `--no-machine-check` skips the last two for a daytime run. It records `<stateRoot>/autopilot/<project>.json` and queues an **AUTOPILOT ON** message to the captain (plan path, integration branch, "do not poll").
+- **Integration branch.** Default `autopilot/<project>-<date>`. Crew PRs are approved against it and may be merged into it by the captain; the captain opens **one draft PR** from it to `--base`. Autopilot never merges into the base branch, never releases.
+- **Daemon tracking** (every 60 s, each active run; messages go to the captain only on a change, each latched): a crew blocked 10+ min unanswered; a crew waiting in review at or above `contextBudget.crewSoft`; the machine unsafe (charger disconnected or battery under 20%: stop spawning) and safe again; every crew of the run finished. Crews created before `start` are ignored. A failed append is retried next tick (the run file is written only after the messages were appended).
+- **Context.** Thresholds are the operator's `defaults.contextBudget` (per-project override), never hardcoded in the skill. During a run the captain compacts itself and its crews at safe boundaries (the "never compact on your own" default is lifted for context hygiene only).
+- **Gap log and report** are local files under `~/squadrant/workspace/<project>/artifacts/autopilot/`. The report starts with the reminder to run `sudo pmset -a disablesleep 0`.
+- Not built yet: the daemon does not itself compact the captain (it needs a fresh handoff first, so the captain does it); the daemon escalates blocked crews as a message, not as a pane paste; only Claude captains run the skill today.
+
 ## Captain rollover (#1010)
 
 `/squadrant:rollover` (alias `/squadrant:roll`) is a captain skill for Claude captains whose context is filling. In order, the captain writes a consolidated handoff (`write-handoff.sh`: current handoff read first, verified-done items dropped, duplicates merged, open items and decisions kept; `write-handoff.sh` warns on stderr if an existing `[thread <id>]` decision is missing from the new content), writes the daily log, runs `squadrant captain compact <project>` as its last action and ends the turn. The operator types it once.
