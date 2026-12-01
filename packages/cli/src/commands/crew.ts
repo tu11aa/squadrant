@@ -16,6 +16,7 @@ import {
   runCrewList as coreRunCrewList,
   formatContext,
   meterTask,
+  readRun,
   runCrewAnswer as coreRunCrewAnswer,
   buildRouterCredentialsRequest,
   readMailboxEntry,
@@ -33,7 +34,7 @@ import { createCliReceiptListener } from "../lib/captain-channel-factory.js";
 import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
 import { requestCrewCompact, cancelCrewCompact, waitForCrewCompact } from "../lib/crew-compact.js";
-import { writePerCrewSettingsLocal, parseCrewAllowRules, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
+import { writePerCrewSettingsLocal, resolveCrewAllow, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
 
@@ -275,15 +276,8 @@ export async function buildCrewSpawnInput(
     throw new Error(`Invalid --backend '${rawBackend}'. Valid values: native, direct, proxy`);
   }
   const resolvedTask = await resolveTextInput({ positional: task, filePath: opts.taskFile, label: "task" });
-  let allow: string[] | undefined;
-  if (opts.allow?.length) {
-    // The rules go into <spawn cwd>/.claude/settings.local.json: in a crew's own worktree that is per crew, in a
-    // --shared spawn it is the project's root file, shared with every session and never cleaned up.
-    if (opts.shared) throw new Error("--allow cannot be combined with --shared: the rules would land in the project's shared settings");
-    const parsed = parseCrewAllowRules(opts.allow);
-    if (parsed.problems.length) throw new Error(`Invalid --allow:\n  - ${parsed.problems.join("\n  - ")}`);
-    allow = parsed.rules;
-  }
+  const run = readRun(stateRoot(), project);
+  const allow = resolveCrewAllow({ requested: opts.allow ?? [], shared: opts.shared, runActive: run?.status === "active", runAllow: run?.crewAllow });
   return {
     project,
     task: resolvedTask,

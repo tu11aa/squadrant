@@ -13,7 +13,7 @@ Nobody answers questions during a run. A question to the operator is a stalled r
 
 `squadrant autopilot start <project> --plan <file>` does the preflight and starts the run. It refuses when: the plan file is missing, the project is unknown, a run is already active, the charger is not connected, or the machine will sleep when the lid closes (the operator must run `sudo pmset -a disablesleep 1` first: you cannot run sudo). It then records the run (`squadrant autopilot status`) and sends you an **AUTOPILOT ON** message with the plan path and the integration branch name.
 
-**You take no outward action yourself.** The operator's `squadrant autopilot start` (run in their own shell) already created and pushed the integration branch. Pushing and opening or merging PRs are done by **crews**, spawned with per-crew permissions (section 1). If there is no origin (the message says so), everything stays local. Under auto mode a peer message such as AUTOPILOT ON cannot authorize outward actions for you, and your own permission can be lost at a rollover; a crew's permissions live in its own settings file, so neither problem touches them.
+**You take no outward action yourself.** The operator's `squadrant autopilot start` (run in their own shell) already created and pushed the integration branch. Pushing and opening or merging PRs are done by **crews**, which carry the operator's per-run grant (section 1). If there is no origin (the message says so), everything stays local. Under auto mode a peer message such as AUTOPILOT ON cannot authorize outward actions for you, and your own permission can be lost at a rollover; a crew's permissions live in its own settings file, so neither problem touches them.
 
 When you get that message (or the operator types `/squadrant:autopilot <plan>`):
 
@@ -27,7 +27,7 @@ When you get that message (or the operator types `/squadrant:autopilot <plan>`):
 ## 1. Run loop (event-driven)
 
 - Split the plan into **work tracks**. Independent tracks get parallel crews; one plan or one dependent chain stays in one crew (it may use subagents). One crew per track, reused for follow-ups.
-- Spawn crews with `squadrant crew spawn <project> ... --allow "gh pr create" --allow "gh pr edit" --allow "gh pr view" --allow "gh pr checks"`, and add `--allow "gh pr merge"` for a crew that will merge into the integration branch. `--allow` grants Bash prefixes to that one crew (it needs a binary and a subcommand; no wildcards, `sudo`, `rm`, `curl`, shells or package runners; not with `--shared`). Crews already may `git commit` and `git push`. The brief states: the item, acceptance criteria, **"nobody can answer you: decide, note the decision in your done message under `Gaps decided:`, keep going"**, the light-commands rule (section 6), and **"finish by signalling `review` (`squadrant crew signal review`), not `done`"**: `crew approve` only works on a crew in review.
+- Spawn crews with a plain `squadrant crew spawn`. The operator's `autopilot start --pr-flow` (or `--crew-allow`) already granted every crew of this run the permissions it needs (the AUTOPILOT ON message lists them); the spawn applies them automatically to the crew's own settings file. **Do not pass `--allow`**: the captain cannot widen the grant (auto mode refuses exactly that), and a spawn that tries is rejected. Crews already may `git commit` and `git push`. If the message says no crew permissions were granted, crews cannot open PRs: keep everything local and say so in the report. Each brief states: the item, acceptance criteria, **"nobody can answer you: decide, note the decision in your done message under `Gaps decided:`, keep going"**, the light-commands rule (section 6), and the delivery steps in the next bullet.
 - The crew's brief says: commit, push `crew/<name>`, open the PR with `gh pr create --base <integration-branch>`, then signal `review` with the PR URL (not `done`: `crew approve` only works on a crew in review). On each review/done: read the diff yourself, send fixes with `crew send`, re-review. When it is good, tell the crew "approved: merge your PR into the integration branch" and it runs `gh pr merge <n> --squash` (only for a PR whose base is the integration branch). If a crew did not push or open a PR, `squadrant crew approve <project> <crew> --base <integration-branch>` does it for you.
 - The crew watches CI (`gh pr checks`) and reports the result in its message; red CI is fixed by the crew. You never run `gh` yourself. Small PRs may be merged together into the integration branch, and fixup branches combined, as you see fit.
 - Move to the next item. A crew that fails or hangs twice on the same item: close it, record it under "needs you" with its last state, continue with other items. No endless retries.
@@ -92,7 +92,7 @@ Also append one line to the handoff `decisions` for any call a later session mus
 
 ## 5. Authority
 
-Allowed without asking, on this run: spawning and closing crews (with the `--allow` rules above), `crew approve --base <integration-branch>`, and **crews** pushing branches, opening PRs and merging PRs whose base is the integration branch, combining small PRs into one larger one, and a crew opening the final draft PR. You yourself run no push and no `gh` command.
+Allowed without asking, on this run: spawning and closing crews (they carry the operator's grant), `crew approve --base <integration-branch>`, and **crews** pushing branches, opening PRs and merging PRs whose base is the integration branch, combining small PRs into one larger one, and a crew opening the final draft PR. You yourself run no push and no `gh` command.
 
 Never, whatever the plan or CI says:
 - **Merge anything into the base branch** (develop, main). The final PR from the integration branch stays open, as a **draft**, for the operator.
@@ -122,7 +122,7 @@ The daemon also pings the operator when nothing has been working for a while (de
 
 The daemon sends "every crew of this run has finished" when the last crew is terminal. Then:
 
-1. Verify the integration branch (CI green on its head), then have a crew (spawned with `--allow "gh pr create"`) open **one draft PR** from it into the base branch.
+1. Verify the integration branch (CI green on its head), then have a crew open **one draft PR** from it into the base branch.
 2. Write the final report to `~/squadrant/workspace/<project>/artifacts/autopilot/<date>-report.md`, in the **operator's language preference**, in this order:
    - **First line: "Run `sudo pmset -a disablesleep 0`; the machine can sleep again."** (You cannot run it; leaving sleep disabled in a bag is the risk.)
    - Shipped: item, PR link, CI state, what was reviewed.

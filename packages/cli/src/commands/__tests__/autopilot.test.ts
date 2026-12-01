@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { readRun } from "@squadrant/core";
-import { runAutopilotStart, runAutopilotStop, START_MESSAGE, type AutopilotDeps } from "../autopilot.js";
+import { runAutopilotStart, runAutopilotStop, START_MESSAGE, PR_FLOW_RULES, type AutopilotDeps } from "../autopilot.js";
 
 const mk = (over: Partial<AutopilotDeps> = {}) => {
   const told: { project: string; text: string }[] = [];
@@ -58,6 +58,22 @@ describe("squadrant autopilot start/stop", () => {
     expect(readRun(bad.deps.stateRoot, "p")).toBeNull();
     expect(bad.told).toEqual([]);
   });
+  it("--pr-flow and --crew-allow record the operator's crew grant, and the captain is told not to pass --allow", async () => {
+    const { deps, told } = mk();
+    const r = await runAutopilotStart("p", { plan: "/x", prFlow: true, crewAllow: ["gh issue view"] }, deps);
+    expect(r.ok).toBe(true);
+    const run = readRun(deps.stateRoot, "p")!;
+    expect(run.crewAllow).toEqual([...PR_FLOW_RULES, "gh issue view"].map((x) => `Bash(${x}:*)`));
+    expect(told[0].text).toMatch(/granted every crew of this run: gh pr create, gh pr edit[\s\S]*do NOT pass --allow/);
+  });
+  it("a bad --crew-allow refuses the start and writes nothing", async () => {
+    const { deps, told } = mk();
+    const r = await runAutopilotStart("p", { plan: "/x", crewAllow: ["sudo rm x", "gh"] }, deps);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems.join(" ")).toMatch(/--crew-allow[\s\S]*sudo[\s\S]*--crew-allow/);
+    expect(readRun(deps.stateRoot, "p")).toBeNull();
+    expect(told).toEqual([]);
+  });
   it("--blocked-after-min is recorded on the run", async () => {
     const { deps } = mk();
     await runAutopilotStart("p", { plan: "/x", blockedAfterMin: 2 }, deps);
@@ -68,7 +84,7 @@ describe("squadrant autopilot start/stop", () => {
     await runAutopilotStart("p", { plan: "/x", stallAfterMin: 3 }, deps);
     expect(readRun(deps.stateRoot, "p")?.stallAfterMin).toBe(3);
     expect(told[0].text).toMatch(/squadrant notify/);
-    expect(told[0].text).toMatch(/take no outward action[\s\S]*--allow "gh pr create"/);
+    expect(told[0].text).toMatch(/take no outward action[\s\S]*No crew permissions were granted/);
   });
   it("--no-machine-check starts a daytime run on battery", async () => {
     const { deps } = mk({ readMachine: async () => { throw new Error("must not be read"); } });

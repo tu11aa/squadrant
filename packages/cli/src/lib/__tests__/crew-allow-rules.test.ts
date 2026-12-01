@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseCrewAllowRules, mergeCrewPermissions, CREW_PERMISSION_ALLOWLIST } from "../per-crew-settings.js";
+import { parseCrewAllowRules, mergeCrewPermissions, resolveCrewAllow, CREW_PERMISSION_ALLOWLIST } from "../per-crew-settings.js";
 
 describe("parseCrewAllowRules (--allow)", () => {
   it("accepts a command with a subcommand, bare or wrapped, and normalizes", () => {
@@ -37,5 +37,28 @@ describe("mergeCrewPermissions with extra rules", () => {
   });
   it("no extras = exactly the old behaviour", () => {
     expect((mergeCrewPermissions({}) as { permissions: { allow: string[] } }).permissions.allow).toEqual([...CREW_PERMISSION_ALLOWLIST]);
+  });
+});
+
+describe("resolveCrewAllow (who may grant a crew permissions)", () => {
+  const GRANT = ["Bash(gh pr create:*)", "Bash(gh pr merge:*)"];
+  it("outside a run: the caller's validated rules, none = undefined, --shared refused", () => {
+    expect(resolveCrewAllow({ requested: [], runActive: false })).toBeUndefined();
+    expect(resolveCrewAllow({ requested: ["gh pr create"], runActive: false })).toEqual(["Bash(gh pr create:*)"]);
+    expect(() => resolveCrewAllow({ requested: ["gh pr create"], shared: true, runActive: false })).toThrow(/--shared/);
+    expect(() => resolveCrewAllow({ requested: ["sudo ls"], runActive: false })).toThrow(/Invalid --allow/);
+  });
+  it("during a run: every crew gets exactly the operator's grant, with no flags at all", () => {
+    expect(resolveCrewAllow({ requested: [], runActive: true, runAllow: GRANT })).toEqual(GRANT);
+  });
+  it("during a run: the captain may name a subset but never widen it", () => {
+    expect(resolveCrewAllow({ requested: ["gh pr create"], runActive: true, runAllow: GRANT })).toEqual(GRANT);
+    expect(() => resolveCrewAllow({ requested: ["gh pr edit"], runActive: true, runAllow: GRANT })).toThrow(/set by the operator[\s\S]*gh pr edit/);
+    expect(() => resolveCrewAllow({ requested: ["gh pr create"], runActive: true, runAllow: [] })).toThrow(/Not granted/);
+  });
+  it("during a run with no grant: nothing is added; with a grant a --shared crew is refused", () => {
+    expect(resolveCrewAllow({ requested: [], runActive: true })).toBeUndefined();
+    expect(() => resolveCrewAllow({ requested: [], shared: true, runActive: true, runAllow: GRANT })).toThrow(/--shared/);
+    expect(resolveCrewAllow({ requested: [], shared: true, runActive: true })).toBeUndefined();
   });
 });

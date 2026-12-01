@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { loadConfig, stateRoot as defaultStateRoot } from "@squadrant/shared";
+import { parseCrewAllowRules } from "../lib/per-crew-settings.js";
 import {
   appendCaptainMessage, autopilotPreflight, newRun, readMachineSafety, readRun, writeRun,
   type AutopilotRun, type MachineSafety,
@@ -43,12 +44,15 @@ export function pushIntegrationBranch(repo: string, base: string, branch: string
   return `created ${branch} on origin from origin/${base}`;
 }
 
+/** `--pr-flow`: what a crew needs to open, watch and merge its PR (git push is already in every crew's allowlist). */
+export const PR_FLOW_RULES = ["gh pr create", "gh pr edit", "gh pr view", "gh pr checks", "gh pr merge"] as const;
+
 const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 export const START_MESSAGE = (r: AutopilotRun, pushNote?: string | null): string =>
   `AUTOPILOT ON. The operator is away; nobody can answer questions. Run the squadrant:autopilot skill on this plan: ${r.plan}\n` +
   `Integration branch: ${r.integrationBranch}${pushNote ? ` (${pushNote}, done by the operator's own command)` : " (this project has no origin: work stays local)"}; crew PRs go into it; ONE draft PR from it into ${r.base}, never merged.\n` +
-  `You take no outward action yourself (no push, no gh): spawn crews with --allow "gh pr create" --allow "gh pr edit" --allow "gh pr view" --allow "gh pr checks" (--allow "gh pr merge" for the ones that merge into the integration branch). They push and open PRs.\n` +
+  `You take no outward action yourself (no push, no gh). ${r.crewAllow?.length ? `The operator already granted every crew of this run: ${r.crewAllow.map((x) => x.replace(/^Bash\((.*):\*\)$/, "$1")).join(", ")}. \`squadrant crew spawn\` applies that automatically: do NOT pass --allow (you cannot widen it).` : "No crew permissions were granted for this run, so crews cannot open PRs: keep everything local."} Crews push their branches and open PRs.\n` +
   `The daemon is tracking crews, context and the machine for you: do not poll. You will get an AUTOPILOT line only when something needs you (a crew blocked 10+ min, a crew too big to re-task, machine unsafe, every crew finished).\n` +
   `If the permission system blocks anything, do not wait: run \`squadrant notify "autopilot blocked: <one line>"\`, log it, and continue with whatever is not blocked.`;
 
@@ -56,11 +60,13 @@ export const STOP_MESSAGE = "AUTOPILOT OFF. The run is stopped: finish the step 
 
 export async function runAutopilotStart(
   project: string,
-  opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number },
+  opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number; crewAllow?: string[]; prFlow?: boolean },
   deps: AutopilotDeps = defaultDeps(),
 ): Promise<{ ok: true; run: AutopilotRun; pushNote: string | null } | { ok: false; problems: string[] }> {
   const plan = resolve(opts.plan);
   const skipMachine = opts.machineCheck === false;
+  const parsedAllow = parseCrewAllowRules([...(opts.prFlow ? PR_FLOW_RULES : []), ...(opts.crewAllow ?? [])]);
+  if (parsedAllow.problems.length) return { ok: false, problems: parsedAllow.problems.map((p) => `--crew-allow ${p}`) };
   const problems = autopilotPreflight({
     planExists: deps.fileExists(plan),
     projectRegistered: deps.isRegistered(project),
@@ -76,6 +82,7 @@ export async function runAutopilotStart(
     machineCheck: !skipMachine,
     blockedAfterMin: opts.blockedAfterMin,
     stallAfterMin: opts.stallAfterMin,
+    crewAllow: parsedAllow.rules,
   });
   let pushNote: string | null;
   try { pushNote = deps.pushIntegration(project, run.base, run.integrationBranch); }
@@ -119,15 +126,17 @@ autopilotCommand
   .option("--branch <name>", "integration branch (default autopilot/<project>-<date>)")
   .option("--no-machine-check", "skip the charger / disablesleep checks (a daytime run)")
   .option("--blocked-after-min <n>", "minutes a crew may stay blocked before the captain is reminded (default 10)")
+  .option("--crew-allow <rule>", "Bash permission granted to EVERY crew of this run, e.g. 'gh pr create' (repeatable; validated like crew spawn --allow). The captain cannot widen it", (v: string, prev: string[] = []) => [...prev, v])
+  .option("--pr-flow", "shorthand for --crew-allow gh pr create/edit/view/checks/merge (crews open, watch and merge their own PRs)")
   .option("--stall-after-min <n>", "minutes with nobody working before YOU are pinged that the run looks stuck (default 15)")
-  .action(async (project: string, opts: { plan: string; base: string; branch?: string; machineCheck: boolean; blockedAfterMin?: string; stallAfterMin?: string }) => {
+  .action(async (project: string, opts: { plan: string; base: string; branch?: string; machineCheck: boolean; blockedAfterMin?: string; stallAfterMin?: string; crewAllow?: string[]; prFlow?: boolean }) => {
     const num = (flag: string, v?: string): number | undefined => {
       if (v === undefined) return undefined;
       const n = Number(v);
       if (!(n > 0)) { console.error(chalk.red(`${flag} must be a positive number`)); process.exit(1); }
       return n;
     };
-    const r = await runAutopilotStart(project, { ...opts, blockedAfterMin: num("--blocked-after-min", opts.blockedAfterMin), stallAfterMin: num("--stall-after-min", opts.stallAfterMin) });
+    const r = await runAutopilotStart(project, { ...opts, blockedAfterMin: num("--blocked-after-min", opts.blockedAfterMin), stallAfterMin: num("--stall-after-min", opts.stallAfterMin), crewAllow: opts.crewAllow, prFlow: opts.prFlow });
     if (!r.ok) {
       console.error(chalk.red("Autopilot not started:"));
       for (const p of r.problems) console.error(chalk.red(`  - ${p}`));

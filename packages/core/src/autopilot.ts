@@ -51,6 +51,11 @@ export interface AutopilotRun {
   blockedAfterMin?: number;
   /** Minutes with nobody working before the OPERATOR is pinged that the run looks stuck. Absent = 15. */
   stallAfterMin?: number;
+  /**
+   * Bash allow rules (validated `Bash(<prefix>:*)`) the OPERATOR granted every crew of this run, via
+   * `autopilot start --crew-allow`. `crew spawn` applies them automatically and the captain cannot widen them.
+   */
+  crewAllow?: string[];
   /** Latches so the captain hears each change once. */
   latch: {
     machineUnsafe?: boolean;
@@ -82,8 +87,8 @@ export function writeRun(stateRoot: string, run: AutopilotRun): void {
   renameSync(`${p}.tmp`, p);
 }
 
-export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number }): AutopilotRun {
-  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}), ...(o.blockedAfterMin ? { blockedAfterMin: o.blockedAfterMin } : {}), ...(o.stallAfterMin ? { stallAfterMin: o.stallAfterMin } : {}) };
+export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number; crewAllow?: string[] }): AutopilotRun {
+  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}), ...(o.blockedAfterMin ? { blockedAfterMin: o.blockedAfterMin } : {}), ...(o.stallAfterMin ? { stallAfterMin: o.stallAfterMin } : {}), ...(o.crewAllow?.length ? { crewAllow: o.crewAllow } : {}) };
 }
 
 export interface TrackedTask {

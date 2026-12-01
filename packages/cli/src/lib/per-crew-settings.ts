@@ -126,6 +126,32 @@ export function healStaleCockpitRefs(raw: string): string {
 }
 
 /**
+ * Pure: the `--allow` rules a spawn actually gets. Outside an autopilot run the caller's validated rules apply as
+ * given. During an ACTIVE run the permission envelope is the operator's (`autopilot start --crew-allow`): every
+ * crew gets it automatically, and the captain may not widen it (a captain granting its crews permissions is
+ * exactly what auto mode refuses, and rightly so).
+ */
+export function resolveCrewAllow(o: { requested: readonly string[]; shared?: boolean; runActive: boolean; runAllow?: readonly string[] }): string[] | undefined {
+  const requested = parseCrewAllowRules(o.requested);
+  if (requested.problems.length) throw new Error(`Invalid --allow:\n  - ${requested.problems.join("\n  - ")}`);
+  if (!o.runActive) {
+    if (!requested.rules.length) return undefined;
+    // The rules go into <spawn cwd>/.claude/settings.local.json: in a crew's own worktree that is per crew, in a
+    // --shared spawn it is the project's root file, shared with every session and never cleaned up.
+    if (o.shared) throw new Error("--allow cannot be combined with --shared: the rules would land in the project's shared settings");
+    return requested.rules;
+  }
+  const granted = new Set(o.runAllow ?? []);
+  const widening = requested.rules.filter((r) => !granted.has(r));
+  if (widening.length) {
+    throw new Error(`An autopilot run is active: crew permissions are set by the operator (autopilot start --crew-allow). Not granted for this run: ${widening.join(", ")}`);
+  }
+  if (!granted.size) return undefined;
+  if (o.shared) throw new Error("This run grants crew permissions, which cannot be applied to a --shared crew (its settings file is the project's shared one). Spawn it without --shared.");
+  return [...granted];
+}
+
+/**
  * Pure: merge the crew permission allowlist into a settings object's
  * `permissions.allow`, de-duplicating and preserving any existing entries and
  * sibling permission keys (deny/ask). Never mutates the input.
