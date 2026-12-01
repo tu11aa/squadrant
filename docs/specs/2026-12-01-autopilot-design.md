@@ -18,6 +18,8 @@ question, and the laptop is closed in a bag, so gaps must be decided, not asked,
 | 4 | Context: compaction at safe boundaries with the operator's own thresholds (his `captainSoft` is 250k), not a number baked into the skill. |
 | 5 | Blockers: the captain answers by control channel, falls back to pane keystrokes (`crew answer`, `runtime send`) when nothing is received. Safe option only. |
 | 6 | Gaps are decided (safest reversible option) and logged, and reported at the end. Unsafe items are parked under "needs you". |
+| 7 | A crew asking the operator to press OK is either taken over by a captain-spawned subagent, or accepted in the pane by the captain after a malicious-request check (accept only in-scope, local, reversible, self-originated requests; unsure = decline). |
+| 8 | A squadrant fault must not block the night: diagnose, heal, route around, fix only through a crew validated on a throwaway dev daemon; faults go in the report, issues are not filed overnight. |
 
 ## Design
 
