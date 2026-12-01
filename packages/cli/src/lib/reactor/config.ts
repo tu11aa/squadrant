@@ -14,19 +14,20 @@ export function reactorEnabledFor(config: SquadrantConfig, override: ProjectOver
 }
 
 /**
- * The reactor's read of projects/<name>.json: missing is {}, unparseable is "invalid" (the tick then keeps
- * the project's last-known state instead of reading it as an empty file). root defaults to ~/.config/squadrant.
+ * The reactor's read of projects/<name>.json: missing is {}; unreadable, unparseable or not a JSON object is
+ * "invalid" (the tick then keeps the project's last-known state instead of reading it as an empty file).
+ * root defaults to ~/.config/squadrant.
  */
 export async function loadReactorOverride(name: string, root?: string): Promise<ProjectOverrideConfig | "invalid"> {
   let text: string;
   try {
     text = await fs.readFile(root === undefined ? projectConfigPath(name) : projectConfigPath(name, root), "utf8");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw err;
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? {} : "invalid";
   }
   try {
-    return JSON.parse(text) as ProjectOverrideConfig;
+    const parsed: unknown = JSON.parse(text);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ProjectOverrideConfig) : "invalid";
   } catch {
     return "invalid";
   }

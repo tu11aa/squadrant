@@ -108,7 +108,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
       // An unparseable projects/<name>.json is not read as an empty file: that could turn the project off and
       // delete its cursor. The project is held as it was: last-known topics, cursor kept, no delivery this tick.
       const hold = override === "invalid";
-      if (hold) logOnce(name, `projects/${name}.json is not valid JSON; reactor keeps its last-known topics`);
+      if (hold) logOnce(name, `projects/${name}.json is unreadable or not a JSON object; reactor keeps its last-known topics`);
       else if (!reactorEnabledFor(o.config, override)) {
         await deleteCursorFile(o.stateRoot, name);
         continue;

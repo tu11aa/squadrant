@@ -379,7 +379,7 @@ describe("runReactorTick invalid project config", () => {
     expect(await readCursorFile(dir, "app")).toBeDefined();
     expect(Object.keys(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics).sort()).toEqual(["acme/app", "acme/core"]);
     expect(w.sent.app).toBeUndefined();
-    expect(w.logs.filter((m) => m === "app: projects/app.json is not valid JSON; reactor keeps its last-known topics")).toHaveLength(1);
+    expect(w.logs.filter((m) => m === "app: projects/app.json is unreadable or not a JSON object; reactor keeps its last-known topics")).toHaveLength(1);
     w.overrides.app = good;
     await w.run();
     expect(w.sent.app).toHaveLength(1);

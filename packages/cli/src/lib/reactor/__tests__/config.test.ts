@@ -59,4 +59,20 @@ describe("loadReactorOverride", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it("treats a non-object value or an unreadable file as invalid, never as {}", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "reactor-cfg-"));
+    try {
+      await fs.mkdir(path.join(root, "projects"));
+      for (const text of ["null", "[]", '"x"', "1", "true"]) {
+        await fs.writeFile(path.join(root, "projects", "p.json"), text);
+        expect(await loadReactorOverride("p", root)).toBe("invalid");
+      }
+      await fs.rm(path.join(root, "projects", "p.json"));
+      await fs.mkdir(path.join(root, "projects", "p.json")); // EISDIR: unreadable, not missing
+      expect(await loadReactorOverride("p", root)).toBe("invalid");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });
