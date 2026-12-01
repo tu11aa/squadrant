@@ -355,6 +355,7 @@ export const launchCommand = new Command("launch")
           templatesDir: TEMPLATES_DIR,
           // #1104: a fresh start waits for the old captain to release this socket before spawning.
           messagingSocketPath: captainSock,
+          paneKey: `captain:${projectName}`,
           agentCmdFactory: (forceFresh) => {
             if (captainChannelEnabled) {
               ensureSocksDir();

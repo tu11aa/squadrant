@@ -482,7 +482,7 @@ export interface NativeHookSourceOpts {
  *      claude hook fires; maps the sub-event to a LifecycleSnapshot and feeds
  *      it into deps.report().
  *
- * Unlike CmuxStoreSource (file-watcher), NativeHookSource is purely push-driven:
+ * Unlike a file-watcher source, NativeHookSource is purely push-driven:
  * every snapshot arrives via handleHook() from the daemon's 'squadrant hooks'
  * CLI subcommand. The snapshot() method serves the liveness floor from the cache.
  *

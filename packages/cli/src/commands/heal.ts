@@ -6,11 +6,10 @@
 // Subcommands:
 //   heal status   — dry-run: print unhealthy components + the exact heal command
 //   heal daemon   — restart squadrantd via the existing launchd kickstart path
-//   heal captain  — #699 escape hatch: re-adopt a RUNNING captain whose cmux
-//                   argv was truncated (see store-fingerprint.ts's argv fallback
-//                   for the primary, automatic fix — this is the manual hand-hold
-//                   for when that self-heal hasn't run yet, e.g. before an
-//                   upgrade lands on a still-running daemon).
+//   heal captain  — #699 escape hatch: re-adopt a RUNNING captain the daemon
+//                   can't classify. Resolves it from Claude's own session files +
+//                   the process table (#1178: no cmux store) — the manual hand-hold
+//                   for when the daemon's own discovery hasn't run yet.
 //
 // DEFERRED: heal crew <id> — re-attach a stuck crew task (overlaps #100, more
 // complex; explicitly out of MVP scope).
@@ -25,7 +24,7 @@ import { healCmdFor } from "@squadrant/core";
 import type { ComponentHealth, HealthState } from "@squadrant/core";
 import { reregisterDaemon, isDaemonSocketLive, defaultIsPidAlive, LivenessRegistry, LABEL, logRestartTrigger } from "@squadrant/core";
 import type { DaemonKickstartResult } from "@squadrant/core";
-import { readCmuxLiveness } from "@squadrant/workspaces";
+import { readClaudeLiveness } from "@squadrant/agents";
 
 // ── pure helpers (fully unit-testable, no I/O) ────────────────────────────────
 
@@ -397,8 +396,8 @@ export const healCommand = new Command("heal")
   .addCommand(
     new Command("captain")
       .description(
-        "#699 escape hatch: re-adopt a RUNNING captain the daemon can't classify (truncated cmux argv) " +
-        "without relaunching it — resolves the live captain from the cmux store + process table, corrects " +
+        "#699 escape hatch: re-adopt a RUNNING captain the daemon can't classify " +
+        "without relaunching it — resolves the live captain from its Claude session file + process table, corrects " +
         "the liveness registry, then reloads the daemon.",
       )
       .argument("[project]", "Project name to heal captain liveness for")
@@ -414,7 +413,7 @@ export const healCommand = new Command("heal")
         const registry = new LivenessRegistry({ path: join(stateRoot, "liveness.json") });
         registry.load();
         const code = await runHealCaptain(projects, {
-          liveness: readCmuxLiveness,
+          liveness: async () => readClaudeLiveness(config.projects),
           isPidAlive: defaultIsPidAlive,
           now: () => Date.now(),
           getEntry: (p) => registry.get(p),

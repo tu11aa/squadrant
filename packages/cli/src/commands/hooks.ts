@@ -21,6 +21,7 @@ import { compactHandoffContext, compactCoreContext, appendAdditionalContext, isC
 import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
 import { runGatePermissionRequest } from "./gate.js";
+import { reportSessionActivity } from "../lib/session-activity-report.js";
 
 const SOCK = DAEMON_SOCK_PATH;
 
@@ -320,6 +321,10 @@ export function hooksCommand(): Command {
         process.exit(0);
       }
 
+      // #1178: report the session's lifecycle (captains too) before any early exit below. PermissionRequest
+      // is reported by the gate, which knows whether the dialog actually stays up.
+      if (sub !== "permission-request") await reportSessionActivity(sub, payload);
+
       // #899: inject Rules KB context first, for every claude session (captain,
       // crew, plain). Await the write so a later process.exit can't truncate it.
       let rulesOut = await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project });
@@ -375,6 +380,7 @@ export function hooksCommand(): Command {
           sendEvent: async (project, ev) => {
             await sendToSock({ kind: "event", project, event: ev });
           },
+          reportWaiting: () => reportSessionActivity("permission-request", payload),
         });
         process.exit(0);
       }

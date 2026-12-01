@@ -221,15 +221,18 @@ export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
     arr.push(r);
   }
 
+  // A record that carries its own floor verdict (the activity tracker: pid + start time) wins over a bare
+  // kill(pid,0), which reads a reused pid as alive.
+  const alive = (r: RuntimeLivenessRecord): boolean => r.pidAlive ?? deps.isPidAlive(r.pid!);
   for (const [project, recs] of byProject) {
     seen.add(project);
     // Prefer pidAlive===true (or pid:null hibernated), then first in order.
-    const winner = recs.find(r => r.pid == null || deps.isPidAlive(r.pid)) ?? recs[0];
+    const winner = recs.find(r => r.pid == null || alive(r)) ?? recs[0];
     const entry: LivenessEntry = {
       project, role: "captain", pid: winner.pid, sessionId: winner.sessionId,
       startedAt: now, lastState: "start", lastSeenAt: now,
-      pidAlive: winner.pid != null ? deps.isPidAlive(winner.pid) : true,
-      source: "runtime",
+      pidAlive: winner.pid != null ? alive(winner) : true,
+      source: winner.source ?? "runtime",
     };
     // Preserve original startedAt if we already knew this captain (avoid churn):
     const prev = deps.registry.get(project);
@@ -239,7 +242,7 @@ export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
     // dead-but-still-listed captain re-logs its "gone" line every tick forever.
     const prevState = deriveCaptainState(prev);
     deps.registry.apply(entry);
-    if (winner.pid != null) deps.registry.setPidAlive(project, deps.isPidAlive(winner.pid), now);
+    if (winner.pid != null) deps.registry.setPidAlive(project, alive(winner), now);
     const updated = deps.registry.get(project);
     if (deriveCaptainState(updated) !== prevState) logEntry(deps.log, project, updated);
   }
@@ -433,7 +436,8 @@ export function createDelivery(
     // runtime snapshot + pid floor before this tick's per-project pass.
     await runLivenessTick({
       registry: livenessRegistry,
-      liveness: () => (cmux.liveness ? cmux.liveness() : Promise.resolve([])),
+      // #1178: captain liveness is the agent's own report (hooks + session file + pid floor), not a cmux store.
+      liveness: async () => ctx.activity.livenessRecords(),
       isPidAlive,
       now: () => Date.now(),
       log,

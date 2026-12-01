@@ -67,3 +67,4 @@ export * from "./opencode-session.js";
 export * from "./context-meter.js";
 export * from "./context-suggest.js";
 export * from "./knowledge/index.js";
+export * from "./session-activity.js";

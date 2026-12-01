@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  acquireRestartLock, releaseRestartLock, readRestartLock, restartPaths, captainIdleVerdict, readCmuxHookStore,
-  surfaceHookState, surfaceUuidFromTree, runRestartHelper, startCaptainRestart, helperEnv, RESTART_IDLE_POLLS,
+  acquireRestartLock, releaseRestartLock, readRestartLock, restartPaths, captainIdleVerdict, lifecycleFromActivity, captainHookState, daemonCaptainHookState,
+  runRestartHelper, startCaptainRestart, helperEnv, RESTART_IDLE_POLLS,
   type RestartHelperDeps,
 } from "../captain-restart.js";
 
@@ -59,25 +59,40 @@ describe("captainIdleVerdict", () => {
   });
 });
 
-describe("cmux hook store", () => {
-  it("maps the captain's surface to its active session and that session's lifecycle", () => {
-    fs.writeFileSync(path.join(dir, "claude-hook-sessions.json"), JSON.stringify({
-      activeSessionsBySurface: { "UUID-1": { sessionId: "s1" }, "UUID-2": { sessionId: "gone" } },
-      sessions: { s1: { agentLifecycle: "running" } },
-    }));
-    const store = readCmuxHookStore(dir);
-    expect(surfaceHookState(store, "UUID-1")).toEqual({ sessionId: "s1", lifecycle: "running" });
-    expect(surfaceHookState(store, "UUID-2")).toEqual({ sessionId: "gone" });
-    expect(surfaceHookState(store, "UUID-3")).toBeUndefined();
-    expect(readCmuxHookStore(path.join(dir, "missing"))).toBeNull();
-    expect(surfaceHookState(null, "UUID-1")).toBeUndefined();
+describe("native activity → idle verdict (#1178)", () => {
+  it("maps activity to the lifecycle words captainIdleVerdict understands, never idle for unknown/starting", () => {
+    expect(lifecycleFromActivity({ activity: "idle" })).toBe("idle");
+    expect(lifecycleFromActivity({ activity: "busy", backgroundWork: true })).toBe("backgroundWorkPending");
+    expect(lifecycleFromActivity({ activity: "busy" })).toBe("running");
+    expect(lifecycleFromActivity({ activity: "waiting" })).toBe("needsInput");
+    for (const a of ["unknown", "starting"]) {
+      expect(captainIdleVerdict({ lifecycle: lifecycleFromActivity({ activity: a }), screen: IDLE })).toMatchObject({ idle: false });
+    }
   });
 
-  it("resolves a surface ref to its UUID from cmux tree output", () => {
-    const tree = JSON.stringify({ windows: [{ workspaces: [{ panes: [{ surfaces: [{ ref: "surface:5", id: "UUID-5" }] }] }] }] });
-    expect(surfaceUuidFromTree(tree, "surface:5")).toBe("UUID-5");
-    expect(surfaceUuidFromTree(tree, "surface:6")).toBeUndefined();
-    expect(surfaceUuidFromTree("not json", "surface:5")).toBeUndefined();
+  it("a gone or ended captain has no turn to interrupt: safe to relaunch, whatever the pane shows", () => {
+    for (const a of ["gone", "ended"] as const) {
+      // after kill -9 the pane shows a shell, which the pane check alone would read as "no-box"
+      expect(captainIdleVerdict({ lifecycle: lifecycleFromActivity({ activity: a }), screen: "$ " })).toEqual({ idle: true, exited: a });
+    }
+  });
+
+  it("an older daemon (no `activity` request) or an unreachable one falls back to the pane check (#1186 F3)", async () => {
+    await expect(daemonCaptainHookState(async () => { throw new Error("unhandled request kind: activity"); }, "p")).resolves.toBeUndefined();
+    await expect(daemonCaptainHookState(async () => ({ error: "unhandled request kind: activity" }), "p")).resolves.toBeUndefined();
+    await expect(daemonCaptainHookState(async () => [{ role: "captain", project: "p", sessionId: "s1", activity: "idle" }], "p"))
+      .resolves.toEqual({ sessionId: "s1", lifecycle: "idle" });
+  });
+
+  it("picks the project's captain from the daemon reply, and nothing when absent", () => {
+    const reply = [
+      { role: "crew", project: "p", sessionId: "c", activity: "busy" },
+      { role: "captain", project: "q", sessionId: "x", activity: "busy" },
+      { role: "captain", project: "p", sessionId: "s1", activity: "idle" },
+    ];
+    expect(captainHookState(reply, "p")).toEqual({ sessionId: "s1", lifecycle: "idle" });
+    expect(captainHookState(reply, "z")).toBeUndefined();
+    expect(captainHookState("daemon down", "p")).toBeUndefined();
   });
 });
 
@@ -114,7 +129,17 @@ describe("runRestartHelper", () => {
     expect(deps.runtime.readPaneScreen).toHaveBeenCalledTimes(4 + RESTART_IDLE_POLLS);
   });
 
-  it("does not launch while the hook store says the turn is running", async () => {
+  it("relaunches a crashed (gone) captain at once, without the idle polls", async () => {
+    const lines: string[] = [];
+    const { deps, calls } = helperDeps(["$ "], { hookState: async () => ({ sessionId: "s1", lifecycle: "gone" }), log: (l) => lines.push(l) });
+    expect(await runRestartHelper(deps)).toBe("restarted");
+    expect(calls).toEqual(["launch"]);
+    expect(deps.runtime.readPaneScreen).toHaveBeenCalledTimes(1);
+    expect(lines).toContain("captain session s1 (native activity + pane)");
+    expect(lines).toContain("captain session gone: no turn to interrupt — running launch --fresh");
+  });
+
+  it("does not launch while the native activity says the turn is running", async () => {
     const { deps, calls } = helperDeps([IDLE], { hookState: async () => ({ sessionId: "s1", lifecycle: "running" }) });
     expect(await runRestartHelper(deps)).toBe("gave-up");
     expect(calls).toHaveLength(1);
