@@ -63,8 +63,12 @@ describe("diffPrs event ids", () => {
     expect(c.events[0]).toMatchObject({ id: "gh:acme/core#7:comment:b", topic: T, kind: "comment", subject: "PR #7", url: "c" });
     const m = diff(prev, [], { "7": { state: "MERGED" } });
     expect(m.events[0]).toMatchObject({ id: "gh:acme/core#7:merged", kind: "merged", subject: "PR #7", url: "u7" });
+    const mt = diff(prev, [], { "7": { state: "MERGED", at: "2026-12-01T01:00:00Z" } });
+    expect(mt.events[0].id).toBe("gh:acme/core#7:merged:2026-12-01T01:00:00Z");
     const x = diff(prev, [], { "7": { state: "CLOSED" } });
     expect(x.events[0]).toMatchObject({ id: "gh:acme/core#7:closed", kind: "closed" });
+    const xt = diff(prev, [], { "7": { state: "CLOSED", at: "2026-12-02T01:00:00Z" } });
+    expect(xt.events[0].id).toBe("gh:acme/core#7:closed:2026-12-02T01:00:00Z");
   });
   it("counts conflicts per PR and is stable across re-polls", () => {
     const a = diff(prev, [pr({ mergeable: "CONFLICTING" })], {});
@@ -74,8 +78,8 @@ describe("diffPrs event ids", () => {
     expect(b.events).toHaveLength(0);
     const c = diff(b.next, [pr({ mergeable: "CONFLICTING" })], {});
     expect(c.events[0].id).toBe("gh:acme/core#7:conflict:2");
-    expect(diff(prev, [pr({ mergeable: "CONFLICTING" })], {}).events.map((e) => e.id))
-      .toEqual(diff(prev, [pr({ mergeable: "CONFLICTING" })], {}).events.map((e) => e.id));
+    // crash re-poll: the advanced state was lost, so the same prev yields the same id
+    expect(diff(prev, [pr({ mergeable: "CONFLICTING" })], {}).events[0].id).toBe(a.events[0].id);
   });
 });
 
@@ -126,6 +130,17 @@ describe("createGithubSource.poll", () => {
     const b = await mk({ listOpen: limited, rateLimitReset: async () => { throw new Error("nope"); } })
       .source.poll({ topics: [T], live: [T], state: { topics: { [T]: tracked } } });
     expect(b.errors).toEqual([{ topic: T, message: "API rate limit exceeded", kind: "rate_limit" }]);
+  });
+  it("does not poll when viewer fails: no events, state kept (pruned), source-wide error", async () => {
+    const { source, calls } = mk({ viewer: async () => { throw new Error("auth required"); } });
+    const state: GithubState = { topics: { [T]: tracked, "acme/old": tracked } };
+    const r = await source.poll({ topics: [T], live: [T], state });
+    expect(calls.listOpen).toEqual([]);
+    expect(r.events).toEqual([]);
+    expect((r.state as GithubState).topics).toEqual({ [T]: tracked });
+    expect(r.errors).toEqual([{ message: "gh not usable: auth required" }]);
+    const rl = await mk({ viewer: async () => { throw new Error("API rate limit exceeded"); } }).source.poll({ topics: [T], live: [T], state });
+    expect(rl.errors).toEqual([{ message: "gh not usable: API rate limit exceeded", kind: "rate_limit", retryAfter: "2026-12-01T10:00:00.000Z" }]);
   });
   it("treats malformed state as empty", async () => {
     const { source } = mk();

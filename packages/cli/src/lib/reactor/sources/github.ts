@@ -68,13 +68,13 @@ export function diffPrs(
     if (!fin) { next.prs[num] = tracked; continue; } // can't tell yet — keep tracking
     if (fin.state === "MERGED") {
       events.push({
-        id: idOf(num, "merged"), topic, kind: "merged", subject: `PR #${num}`, url: tracked.url,
+        id: idOf(num, fin.at ? `merged:${fin.at}` : "merged"), topic, kind: "merged", subject: `PR #${num}`, url: tracked.url,
         summary: `✅ PR #${num} MERGED${fin.base ? ` into ${fin.base}` : ""}${fin.by ? ` by ${fin.by}` : ""}${fin.at ? ` at ${fin.at}` : ""} — ${tracked.title} (${tracked.url})`,
         ...(fin.at ? { occurredAt: fin.at } : {}),
       });
     } else {
       events.push({
-        id: idOf(num, "closed"), topic, kind: "closed", subject: `PR #${num}`, url: tracked.url,
+        id: idOf(num, fin.at ? `closed:${fin.at}` : "closed"), topic, kind: "closed", subject: `PR #${num}`, url: tracked.url,
         summary: `🚫 PR #${num} CLOSED without merge — ${tracked.title} (${tracked.url})`,
         ...(fin.at ? { occurredAt: fin.at } : {}),
       });
@@ -193,8 +193,24 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
       const liveTopics = live.filter((t) => topics.includes(t));
       if (liveTopics.length === 0) return { events, state: next };
 
-      let me: string | undefined;
-      try { me = await api.viewer(); } catch (e) { log(`github: viewer lookup failed: ${(e as Error).message}`); }
+      const toError = async (e: unknown, topic?: string): Promise<SourceError> => {
+        const message = e instanceof Error ? e.message : String(e);
+        const err: SourceError = topic ? { topic, message } : { message };
+        if (/rate limit/i.test(message)) {
+          err.kind = "rate_limit";
+          try { err.retryAfter = await api.rateLimitReset(); } catch { /* retryAfter stays omitted */ }
+        }
+        return err;
+      };
+
+      // Without the viewer login our own comments would be reported and marked seen for good: poll nothing.
+      let me: string;
+      try { me = await api.viewer(); } catch (e) {
+        const err = await toError(e);
+        err.message = `gh not usable: ${err.message}`;
+        log(`github: ${err.message}`);
+        return { events, state: { topics: { ...next.topics } }, errors: [err] };
+      }
 
       await mapLimit(liveTopics, REACTOR_CONCURRENCY, async (topic) => {
         try {
@@ -216,13 +232,7 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
           events.push(...r.events);
           next.topics[topic] = r.next;
         } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          const err: SourceError = { topic, message };
-          if (/rate limit/i.test(message)) {
-            err.kind = "rate_limit";
-            try { err.retryAfter = await api.rateLimitReset(); } catch { /* retryAfter stays omitted */ }
-          }
-          errors.push(err);
+          errors.push(await toError(e, topic));
         }
       });
       return { events, state: next, ...(errors.length ? { errors } : {}) };
