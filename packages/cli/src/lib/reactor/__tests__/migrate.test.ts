@@ -64,7 +64,7 @@ describe("runMigration", () => {
       runReactorTick({
         stateRoot: dir,
         config,
-        loadOverride: () => ({}),
+        loadOverride: async () => ({}),
         isOpen: async () => true,
         appendCaptainMessage: async (_p, text) => {
           sent.push(text);

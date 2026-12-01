@@ -12,7 +12,7 @@ import type { ReactorSource, SourceError } from "./types.js";
 export interface ReactorTickOpts {
   stateRoot: string;
   config: SquadrantConfig;
-  loadOverride: (project: string) => ProjectOverrideConfig;
+  loadOverride: (project: string) => Promise<ProjectOverrideConfig | "invalid">;
   isOpen: (project: string) => Promise<boolean>;
   appendCaptainMessage: (project: string, text: string) => Promise<number>;
   isDelivered: (project: string, seq: number) => Promise<boolean>;
@@ -36,6 +36,8 @@ interface Project {
   /** undefined: unresolved this tick; null: not a GitHub repo. */
   own: string | null | undefined;
   topicsBySource: Record<string, string[]>;
+  /** projects/<name>.json is invalid: keep its topics and cursor, deliver nothing this tick. */
+  hold?: boolean;
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -68,17 +70,29 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
   const logged = o.loggedLookupFailures ?? new Set<string>();
   const intervalMs = o.intervalMs ?? reactorIntervalMs(o.config);
 
+  const logOnce = (name: string, m: string) => {
+    if (logged.has(`${name}\0${m}`)) return;
+    logged.add(`${name}\0${m}`);
+    log(`${name}: ${m}`);
+  };
+
+  // The topics in a project's cursor (its since keys), for when its current topics can't be worked out.
+  const lastKnownTopics = async (name: string): Promise<Record<string, string[]>> => {
+    const since = Object.keys((await readCursorFile(o.stateRoot, name))?.since ?? {});
+    return Object.fromEntries(
+      o.sources.map((s) => [s.id, since.filter((k) => k.startsWith(`${s.id}:`)).map((k) => k.slice(s.id.length + 1))]),
+    );
+  };
+
   const ownTopic = async (name: string, cwd: string): Promise<string | null | undefined> => {
     if (cache.has(cwd)) return cache.get(cwd);
     try {
-      const topic = await repoOf(cwd);
+      // Topics are case-insensitive (GitHub repo names are).
+      const topic = (await repoOf(cwd)).toLowerCase();
       cache.set(cwd, topic);
       return topic;
     } catch (e) {
-      if (!logged.has(`${name}\0${msg(e)}`)) {
-        logged.add(`${name}\0${msg(e)}`);
-        log(`${name}: ${msg(e)}`);
-      }
+      logOnce(name, msg(e));
       if (NOT_GITHUB.test(msg(e))) {
         cache.set(cwd, null);
         return null;
@@ -90,8 +104,12 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
   const projects: Project[] = [];
   for (const [name, proj] of Object.entries(o.config.projects)) {
     try {
-      const override = o.loadOverride(name);
-      if (!reactorEnabledFor(o.config, override)) {
+      const override = await o.loadOverride(name);
+      // An unparseable projects/<name>.json is not read as an empty file: that could turn the project off and
+      // delete its cursor. The project is held as it was: last-known topics, cursor kept, no delivery this tick.
+      const hold = override === "invalid";
+      if (hold) logOnce(name, `projects/${name}.json is not valid JSON; reactor keeps its last-known topics`);
+      else if (!reactorEnabledFor(o.config, override)) {
         await deleteCursorFile(o.stateRoot, name);
         continue;
       }
@@ -101,20 +119,18 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
       });
       const own = await ownTopic(name, proj.path);
       const topicsBySource: Record<string, string[]> = {};
-      if (own !== undefined) {
+      if (!hold && own !== undefined) {
         for (const s of o.sources) topicsBySource[s.id] = projectTopics(s.id, own ?? undefined, override);
       } else {
-        // Lookup failed this tick: keep the last known topics so no state or since entry is dropped.
-        const since = Object.keys((await readCursorFile(o.stateRoot, name))?.since ?? {});
-        for (const s of o.sources) {
-          topicsBySource[s.id] = since.filter((k) => k.startsWith(`${s.id}:`)).map((k) => k.slice(s.id.length + 1));
-        }
+        // Lookup failed this tick (or the config is held): keep the last known topics so no state or since entry is dropped.
+        Object.assign(topicsBySource, await lastKnownTopics(name));
       }
-      projects.push({ name, override, up, own, topicsBySource });
+      projects.push({ name, override: hold ? {} : override, up, own, topicsBySource, ...(hold ? { hold } : {}) });
     } catch (e) {
       log(`${name}: ${msg(e)}`);
     }
   }
+
   if (projects.length === 0) return;
 
   let blocked = new Set<string>();
@@ -168,7 +184,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
 
   const labels = Object.fromEntries(o.sources.map((s) => [s.id, s.label]));
   for (const p of projects) {
-    if (!p.up || blocked.has(p.name)) continue;
+    if (!p.up || p.hold || blocked.has(p.name)) continue;
     try {
       const { expired } = await deliverProject({
         stateRoot: o.stateRoot,

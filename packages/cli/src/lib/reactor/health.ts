@@ -36,6 +36,13 @@ export async function writeHealth(stateRoot: string, source: string, h: SourceHe
   await fs.rename(`${file}.tmp`, file);
 }
 
+/** An error as a captain line shows it: its first non-empty line (skipping a "Command failed: …" line when more follows), at most 200 chars. */
+function brief(message: string): string {
+  const lines = message.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length > 1 && lines[0].startsWith("Command failed:")) lines.shift();
+  return (lines[0] ?? "").slice(0, 200);
+}
+
 const hhmm = (iso: string) => {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -89,14 +96,14 @@ export function updateHealth(
         h.since,
         err.kind === "rate_limit"
           ? `⚠️ ${ctx.label} reactor hit the ${ctx.label} API rate limit${err.retryAfter ? ` (resets ${hhmm(err.retryAfter)})` : ""}. It polls ${ctx.liveCount} repo(s) every ${Math.round(ctx.intervalMs / 1000)}s; to poll less, raise reactor.intervalMs in the squadrant config.`
-          : `⚠️ ${ctx.label} reactor cannot read ${name(topic)} since ${hhmm(h.since)}: ${err.message}. Its events are delayed until it recovers.`,
+          : `⚠️ ${ctx.label} reactor cannot read ${name(topic)} since ${hhmm(h.since)}: ${brief(err.message)}. Its events are delayed until it recovers.`,
       );
     }
     next.topics[topic] = h;
   }
 
-  // Only a run that reached its topics says anything about them.
-  if (!failed.has("*")) {
+  // Only a run that reached its topics says anything about them (with nothing live, nothing was proven).
+  if (!failed.has("*") && live.length > 0) {
     for (const topic of ["*", ...live]) {
       const old = next.topics[topic];
       if (!old || failed.has(topic)) continue;

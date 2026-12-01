@@ -29,7 +29,7 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, CmuxStoreSource, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, loadProjectOverride,
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir,
 } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
@@ -37,7 +37,7 @@ import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
-import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS } from "./lib/reactor/config.js";
+import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry } from "./lib/captain-channel-factory.js";
 
@@ -694,7 +694,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
           next = reactorIntervalMs(cfg);
           await runReactorTick({
             stateRoot, config: cfg, log, sources, ownTopicCache, loggedLookupFailures,
-            loadOverride: (p) => loadProjectOverride(p, isolatedConfigDir() ?? undefined),
+            loadOverride: (p) => loadReactorOverride(p, isolatedConfigDir() ?? undefined),
             isOpen: async (p) => !!(await registry.global(cfg).status(cfg.projects[p].captainName)),
             appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", from: "reactor" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,

@@ -123,8 +123,8 @@ export function diffPrs(
 // ── gh access (injectable for tests) ──────────────────────────────────────────
 export interface GhApi {
   viewer(): Promise<string>;
-  /** ISO time the API rate limit resets (later of graphql and core). */
-  rateLimitReset(): Promise<string>;
+  /** ISO time the exhausted API rate limit resets; undefined when none is exhausted (a secondary rate limit). */
+  rateLimitReset(): Promise<string | undefined>;
   repoOf(cwd: string): Promise<string>;
   listOpen(repo: string): Promise<PrSnapshot[]>;
   final(repo: string, num: number): Promise<PrFinal | undefined>;
@@ -135,11 +135,18 @@ async function gh(args: string[], cwd: string = process.cwd()): Promise<string> 
   return stdout;
 }
 
+type RateLimit = { resources: { graphql: { remaining: number; reset: number }; core: { remaining: number; reset: number } } };
+
+/** Pure: the reset of the exhausted resource (the later one if both are); undefined when neither is exhausted. */
+export function rateLimitResetOf(r: RateLimit): string | undefined {
+  const resets = [r.resources.graphql, r.resources.core].filter((x) => x.remaining === 0).map((x) => x.reset);
+  return resets.length ? new Date(Math.max(...resets) * 1000).toISOString() : undefined;
+}
+
 export const realGh: GhApi = {
   async viewer() { return (await gh(["api", "user", "--jq", ".login"])).trim(); },
   async rateLimitReset() {
-    const r = JSON.parse(await gh(["api", "rate_limit"])) as { resources: { graphql: { reset: number }; core: { reset: number } } };
-    return new Date(Math.max(r.resources.graphql.reset, r.resources.core.reset) * 1000).toISOString();
+    return rateLimitResetOf(JSON.parse(await gh(["api", "rate_limit"])) as RateLimit);
   },
   async repoOf(cwd) {
     try { await fs.access(cwd); } catch { throw new Error(`project path not found: ${cwd}`); }
@@ -198,7 +205,10 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
         const err: SourceError = topic ? { topic, message } : { message };
         if (/rate limit/i.test(message)) {
           err.kind = "rate_limit";
-          try { err.retryAfter = await api.rateLimitReset(); } catch { /* retryAfter stays omitted */ }
+          try {
+            const reset = await api.rateLimitReset();
+            if (reset) err.retryAfter = reset; // none: a secondary limit, retried next tick
+          } catch { /* retryAfter stays omitted */ }
         }
         return err;
       };

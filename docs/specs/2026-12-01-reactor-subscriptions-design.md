@@ -148,7 +148,7 @@ Once a file is imported, it is renamed to `<project>.json.migrated` (kept, not d
 
 A failing topic never blocks the others (§3), but a topic that **keeps** failing must not go quiet. A subscriber's captain would otherwise trust the silence, for example while waiting for a core PR to merge so it can bump a pin. So squadrant tells the subscribed captains.
 
-- **Where errors come from:** the source's `errors` (per topic, or source-wide without `topic`), plus any whole-run failure (crash, timeout, invalid output), which counts as a source-wide error. The GitHub source marks an error `kind: "rate_limit"` when `gh` reports a rate limit (primary or secondary). It then asks `gh api rate_limit` (which is not itself rate-limited) for the reset time and returns it as `retryAfter`.
+- **Where errors come from:** the source's `errors` (per topic, or source-wide without `topic`), plus any whole-run failure (crash, timeout, invalid output), which counts as a source-wide error. The GitHub source marks an error `kind: "rate_limit"` when `gh` reports a rate limit (primary or secondary). It then asks `gh api rate_limit` (which is not itself rate-limited) for the reset time of the exhausted resource (graphql or core) and returns it as `retryAfter`; a secondary rate limit exhausts neither, so it has no `retryAfter` and the source is retried next tick.
 - **Health file:** `<stateRoot>/reactor/sources/<id>.health.json` holds, per topic (and `*` for source-wide), `{ since, lastError, kind, alerted }`. A success clears that topic's entry; a source-wide success clears `*`.
 - **When the captain is told:**
   - **rate limit:** at once, on the first failure. The daemon does not run that source again until `retryAfter` (or the next tick, if there is none).

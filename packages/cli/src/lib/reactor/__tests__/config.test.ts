@@ -1,6 +1,9 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, it, expect } from "vitest";
 import type { SquadrantConfig } from "@squadrant/shared";
-import { reactorIntervalMs, reactorEnabledFor, projectTopics } from "../config.js";
+import { reactorIntervalMs, reactorEnabledFor, projectTopics, loadReactorOverride } from "../config.js";
 
 const cfg = (c: Record<string, unknown>) => c as unknown as SquadrantConfig;
 
@@ -29,4 +32,31 @@ describe("projectTopics", () => {
   it("works without an own topic", () =>
     expect(projectTopics("github", undefined, { reactor: { subscribe: { github: ["acme/core"] } } })).toEqual(["acme/core"]));
   it("does not prepend own topic for other sources", () => expect(projectTopics("clickup", "acme/app", o)).toEqual([]));
+  it("lowercases topics, so case variants are one topic", () =>
+    expect(projectTopics("github", "Acme/Core", { reactor: { subscribe: { github: ["acme/core", "ACME/App"] } } })).toEqual([
+      "acme/core",
+      "acme/app",
+    ]));
+  it("ignores a subscribe value that is not an array, and non-string entries", () => {
+    const bad = (v: unknown) => ({ reactor: { subscribe: { github: v } } }) as never;
+    expect(projectTopics("github", undefined, bad("acme/core"))).toEqual([]);
+    expect(projectTopics("github", undefined, bad({ x: "acme/core" }))).toEqual([]);
+    expect(projectTopics("github", "acme/app", bad([1, "acme/x", null]))).toEqual(["acme/app", "acme/x"]);
+  });
+});
+
+describe("loadReactorOverride", () => {
+  it("reads projects/<name>.json: missing is {}, unparseable is invalid", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "reactor-cfg-"));
+    try {
+      expect(await loadReactorOverride("p", root)).toEqual({});
+      await fs.mkdir(path.join(root, "projects"));
+      await fs.writeFile(path.join(root, "projects", "p.json"), '{ "reactor": { "enabled": true } }');
+      expect(await loadReactorOverride("p", root)).toEqual({ reactor: { enabled: true } });
+      await fs.writeFile(path.join(root, "projects", "p.json"), '{ "reactor": { "enabled": true }, }');
+      expect(await loadReactorOverride("p", root)).toBe("invalid");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

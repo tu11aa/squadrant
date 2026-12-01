@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { diffPrs, createGithubSource, REACTOR_CONCURRENCY, type GhApi, type PrSnapshot, type GithubState } from "../sources/github.js";
+import { diffPrs, createGithubSource, rateLimitResetOf, REACTOR_CONCURRENCY, type GhApi, type PrSnapshot, type GithubState } from "../sources/github.js";
 
 const pr = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({ number: 7, title: "t", url: "u7", mergeable: "MERGEABLE", comments: {}, ...over });
 const cm = (author: string, body = "hi") => ({ author, kind: "comment" as const, body, url: "c" });
@@ -83,6 +83,20 @@ describe("diffPrs event ids", () => {
   });
 });
 
+describe("rateLimitResetOf", () => {
+  const rl = (graphql: [number, number], core: [number, number]) => ({
+    resources: { graphql: { remaining: graphql[0], reset: graphql[1] }, core: { remaining: core[0], reset: core[1] } },
+  });
+  const iso = (s: number) => new Date(s * 1000).toISOString();
+  it("uses the reset of the exhausted resource", () => {
+    expect(rateLimitResetOf(rl([0, 1000], [4000, 2000]))).toBe(iso(1000));
+    expect(rateLimitResetOf(rl([4000, 3000], [0, 2000]))).toBe(iso(2000));
+  });
+  it("uses the later reset when both are exhausted", () => expect(rateLimitResetOf(rl([0, 1000], [0, 2000]))).toBe(iso(2000)));
+  it("is undefined when neither is exhausted (a secondary rate limit)", () =>
+    expect(rateLimitResetOf(rl([10, 1000], [10, 2000]))).toBeUndefined());
+});
+
 describe("createGithubSource.poll", () => {
   function mk(over: Partial<GhApi> = {}) {
     const calls = { viewer: 0, listOpen: [] as string[] };
@@ -130,6 +144,10 @@ describe("createGithubSource.poll", () => {
     const b = await mk({ listOpen: limited, rateLimitReset: async () => { throw new Error("nope"); } })
       .source.poll({ topics: [T], live: [T], state: { topics: { [T]: tracked } } });
     expect(b.errors).toEqual([{ topic: T, message: "API rate limit exceeded", kind: "rate_limit" }]);
+    // A secondary rate limit has no exhausted resource: no reset, so retryAfter is absent and the next tick retries.
+    const c = await mk({ listOpen: limited, rateLimitReset: async () => undefined })
+      .source.poll({ topics: [T], live: [T], state: { topics: { [T]: tracked } } });
+    expect(c.errors).toStrictEqual([{ topic: T, message: "API rate limit exceeded", kind: "rate_limit" }]);
   });
   it("does not poll when viewer fails: no events, state kept (pruned), source-wide error", async () => {
     const { source, calls } = mk({ viewer: async () => { throw new Error("auth required"); } });

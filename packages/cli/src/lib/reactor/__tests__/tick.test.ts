@@ -27,7 +27,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
     Object.keys(projects).map((p) => [p, { path: `/fake/${p}`, captainName: p, spokeVault: "", host: "" }]),
   );
   config.reactor = { enabled: true };
-  const overrides: Record<string, ProjectOverrideConfig> = {};
+  const overrides: Record<string, ProjectOverrideConfig | "invalid"> = {};
   for (const [p, v] of Object.entries(projects)) {
     if (v.subscribe) overrides[p] = { reactor: { subscribe: { github: v.subscribe } } };
   }
@@ -78,7 +78,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
       runReactorTick({
         stateRoot: dir,
         config,
-        loadOverride: (p) => overrides[p] ?? {},
+        loadOverride: async (p) => overrides[p] ?? {},
         isOpen: async (p) => up.has(p),
         appendCaptainMessage: async (p, text) => {
           (sent[p] ??= []).push(text);
@@ -345,6 +345,45 @@ describe("runReactorTick health", () => {
     await w.run();
     expect(w.calls.sort()).toEqual(["acme/app", "acme/core"]);
     for (const p of ["app", "core"]) expect(w.sent[p].join("\n").match(/reads its topics again/g)).toHaveLength(1);
+  });
+});
+
+describe("runReactorTick topic case", () => {
+  it("treats topics case-insensitively: own Acme/Core and a subscription to acme/core are one topic", async () => {
+    const w = world({ app: { repo: "Acme/Core", subscribe: ["acme/core"] } });
+    w.open["acme/core"] = [pr()];
+    await w.run();
+    expect(w.calls).toEqual(["acme/core"]);
+    w.open["acme/core"] = [pr({ comments: { x: cm("bob", "note") } })];
+    await w.run();
+    expect(w.calls).toEqual(["acme/core", "acme/core"]);
+    expect(Object.keys(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics)).toEqual(["acme/core"]);
+    expect(w.sent.app).toHaveLength(1);
+    expect(w.sent.app[0]).toContain("GitHub update for app:");
+  });
+});
+
+describe("runReactorTick invalid project config", () => {
+  it("keeps the project's last-known topics and cursor, holds delivery, and logs once", async () => {
+    const w = world({ app: { repo: "acme/app", subscribe: ["acme/core"] } });
+    w.config.reactor = { enabled: false };
+    w.overrides.app = { reactor: { enabled: true, subscribe: { github: ["acme/core"] } } };
+    w.open["acme/app"] = [pr()];
+    w.open["acme/core"] = [pr()];
+    await w.run();
+    const good = w.overrides.app;
+    w.overrides.app = "invalid";
+    w.open["acme/core"] = [pr({ comments: { x: cm("bob", "while broken") } })];
+    await w.run();
+    await w.run();
+    expect(await readCursorFile(dir, "app")).toBeDefined();
+    expect(Object.keys(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics).sort()).toEqual(["acme/app", "acme/core"]);
+    expect(w.sent.app).toBeUndefined();
+    expect(w.logs.filter((m) => m === "app: projects/app.json is not valid JSON; reactor keeps its last-known topics")).toHaveLength(1);
+    w.overrides.app = good;
+    await w.run();
+    expect(w.sent.app).toHaveLength(1);
+    expect(w.sent.app[0]).toContain("while broken");
   });
 });
 

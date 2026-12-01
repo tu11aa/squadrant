@@ -43,7 +43,7 @@ export default defineConfig({
   platform: "node",
   target: "node24",
   bundle: true,
-  splitting: false,        // keep two independent self-contained bundles
+  splitting: false,        // keep independent self-contained bundles
   sourcemap: true,
   clean: true,
   dts: false,              // bin/daemon don't ship types; faster build

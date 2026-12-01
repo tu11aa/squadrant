@@ -1,4 +1,5 @@
-import type { SquadrantConfig, ProjectOverrideConfig } from "@squadrant/shared";
+import * as fs from "node:fs/promises";
+import { projectConfigPath, type SquadrantConfig, type ProjectOverrideConfig } from "@squadrant/shared";
 
 export const DEFAULT_REACTOR_INTERVAL_MS = 120_000;
 const MIN_REACTOR_INTERVAL_MS = 30_000;
@@ -12,12 +13,33 @@ export function reactorEnabledFor(config: SquadrantConfig, override: ProjectOver
   return override.reactor?.enabled ?? config.reactor?.enabled ?? config.githubReactor?.enabled ?? false;
 }
 
-/** Own topic first (github only), then the project's subscriptions, deduped. */
+/**
+ * The reactor's read of projects/<name>.json: missing is {}, unparseable is "invalid" (the tick then keeps
+ * the project's last-known state instead of reading it as an empty file). root defaults to ~/.config/squadrant.
+ */
+export async function loadReactorOverride(name: string, root?: string): Promise<ProjectOverrideConfig | "invalid"> {
+  let text: string;
+  try {
+    text = await fs.readFile(root === undefined ? projectConfigPath(name) : projectConfigPath(name, root), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+  try {
+    return JSON.parse(text) as ProjectOverrideConfig;
+  } catch {
+    return "invalid";
+  }
+}
+
+/** Own topic first (github only), then the project's subscriptions (string entries only), lowercased and deduped. */
 export function projectTopics(
   sourceId: string,
   ownTopic: string | undefined,
   override: ProjectOverrideConfig,
 ): string[] {
   const own = sourceId === "github" && ownTopic ? [ownTopic] : [];
-  return [...new Set([...own, ...(override.reactor?.subscribe?.[sourceId] ?? [])])];
+  const sub: unknown = override.reactor?.subscribe?.[sourceId];
+  const subscribed = Array.isArray(sub) ? sub.filter((t): t is string => typeof t === "string") : [];
+  return [...new Set([...own, ...subscribed].map((t) => t.toLowerCase()))];
 }

@@ -95,6 +95,26 @@ describe("updateHealth", () => {
     expect(r.events[0].id).not.toBe(h.events[0].id);
   });
 
+  it("does not clear * or announce its recovery when nothing was polled", () => {
+    const prev: SourceHealth = { topics: { "*": { since: t0.toISOString(), lastError: "y", alerted: true } } };
+    const r = updateHealth(prev, T, [], [], undefined, at(1), ctx);
+    expect(r.events).toEqual([]);
+    expect(r.next.topics["*"]).toEqual(prev.topics["*"]);
+  });
+
+  it("shows only the first meaningful line of an error, without the Command failed line, capped at 200 chars", () => {
+    const line = (message: string) => {
+      const h = updateHealth(empty, T, T, [{ topic: "acme/core", message }], undefined, t0, ctx);
+      return updateHealth(h.next, T, T, [{ topic: "acme/core", message }], undefined, at(30), ctx).events[0].summary;
+    };
+    expect(line("Command failed: gh pr list -R acme/core --json number\nHTTP 502: Bad Gateway\n(details)")).toBe(
+      "⚠️ GitHub reactor cannot read acme/core since 15:20: HTTP 502: Bad Gateway. Its events are delayed until it recovers.",
+    );
+    expect(line("\n  boom  \nsecond")).toBe("⚠️ GitHub reactor cannot read acme/core since 15:20: boom. Its events are delayed until it recovers.");
+    expect(line("Command failed: gh exited 1")).toContain(": Command failed: gh exited 1. Its");
+    expect(line("x".repeat(300))).toContain(`: ${"x".repeat(200)}. Its`);
+  });
+
   it("drops entries for topics no longer wanted, keeping *", () => {
     const prev: SourceHealth = {
       topics: {

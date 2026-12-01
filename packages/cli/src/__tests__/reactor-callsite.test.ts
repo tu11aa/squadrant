@@ -12,7 +12,7 @@ const daemon = readFileSync(join(here, "..", "squadrantd.ts"), "utf-8");
 it("squadrantd.ts runs the reactor tick with the exec'd GitHub source", () => {
   expect(daemon).toMatch(/runReactorTick\(/);
   expect(daemon).toMatch(/execSource\("github", "GitHub", githubSourceCommand\(dirname\(SELF_PATH\)\)/);
-  expect(daemon).toMatch(/loadOverride: \(p\) => loadProjectOverride\(p, isolatedConfigDir\(\) \?\? undefined\)/);
+  expect(daemon).toMatch(/loadOverride: \(p\) => loadReactorOverride\(p, isolatedConfigDir\(\) \?\? undefined\)/);
 });
 
 it("reactor messages are tagged from: reactor so the delivery loop's stale skip exempts them", () => {
