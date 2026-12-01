@@ -88,7 +88,7 @@ const SEND_CONFIRM_POLL_MS = 500;
 export async function runRuntimeSend(
   arg1: string,
   arg2: string | undefined,
-  opts: { command?: boolean; from?: string },
+  opts: { command?: boolean; from?: string; idempotencyKey?: string },
   confirmOpts?: { timeoutMs?: number; pollMs?: number },
 ): Promise<"delivered" | "queued"> {
   const config = loadConfig();
@@ -116,7 +116,7 @@ export async function runRuntimeSend(
   // R1 (#1098): queue instead of losing the message when the daemon or the captain is down.
   if (await queueIfCaptainUnreachable(
     async () => { await requireDaemon(); await needRef(resolved); },
-    () => appendCaptainMessage({ stateRoot, project: finalProject, text: message, source: "cli", ...(from ? { from } : {}) }),
+    () => appendCaptainMessage({ stateRoot, project: finalProject, text: message, source: "cli", ...(from ? { from } : {}), ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) }),
   )) return "queued";
 
   // #566: never gate the send attempt itself on a liveness verdict — always
@@ -129,6 +129,7 @@ export async function runRuntimeSend(
     text: message,
     source: "cli",
     ...(from ? { from } : {}),
+    ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
   });
 
   const timeoutMs = confirmOpts?.timeoutMs ?? SEND_CONFIRM_TIMEOUT_MS;
@@ -155,7 +156,8 @@ runtimeCommand
   .argument("[arg2]", "Message (when target is a project). Omit when using --command.")
   .option("--command", "Target the command workspace")
   .option("--from <sender>", "Sender label shown to the captain, e.g. side:research-1 (default: from the session's role — crew:<project>/<name>, captain:<project>, … — else cli)")
-  .action(async (arg1: string, arg2: string | undefined, opts: { command?: boolean; from?: string }) => {
+  .option("--idempotency-key <k>", "A retry of this send with the same key is queued once (#1177)")
+  .action(async (arg1: string, arg2: string | undefined, opts: { command?: boolean; from?: string; idempotencyKey?: string }) => {
     try {
       const r = await runRuntimeSend(arg1, arg2, opts);
       console.log(r === "queued" ? chalk.yellow("✔ Queued (mailbox — not yet delivered)") : chalk.green("✔ Delivered (confirmed)"));
