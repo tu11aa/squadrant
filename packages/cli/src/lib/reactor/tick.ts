@@ -4,6 +4,7 @@ import type { ProjectOverrideConfig, SquadrantConfig } from "@squadrant/shared";
 import { projectTopics, reactorEnabledFor, reactorIntervalMs } from "./config.js";
 import { deleteCursorFile, deliverProject, readCursorFile } from "./delivery.js";
 import { readHealth, updateHealth, writeHealth } from "./health.js";
+import { runMigration } from "./migrate.js";
 import { appendEvents, compactPool } from "./pool.js";
 import { realGh } from "./sources/github.js";
 import type { ReactorSource, SourceError } from "./types.js";
@@ -35,16 +36,6 @@ interface Project {
   /** undefined: unresolved this tick; null: not a GitHub repo. */
   own: string | null | undefined;
   topicsBySource: Record<string, string[]>;
-}
-
-// Task 7 replaces this with the v1 migration (migrate.ts).
-async function runMigration(_o: {
-  stateRoot: string;
-  ownTopics: Record<string, string | null | undefined>;
-  projects: string[];
-  log: (m: string) => void;
-}): Promise<{ blocked: Set<string> }> {
-  return { blocked: new Set() };
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
