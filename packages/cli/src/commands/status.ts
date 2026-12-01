@@ -33,8 +33,8 @@ function colorActivity(a: SessionActivity["activity"]): string {
  * Pure. One line per tracked session: its activity and WHO said so (session-file / hook / pid-floor /
  * restored), so a stale or fallback reading is visible rather than passed off as ground truth.
  */
-export function activityRow(r: ActivityRow, now: number): string {
-  const act = r.activity.padEnd(8);
+export function activityRow(r: ActivityRow, now: number, paint: (activity: ActivityRow["activity"]) => string = (a) => a): string {
+  const act = paint(r.activity) + " ".repeat(Math.max(0, 8 - r.activity.length));
   const extra = [
     r.waitingFor ? `waiting for ${r.waitingFor}` : "",
     r.backgroundWork ? "background work" : "",
@@ -49,7 +49,7 @@ export function printActivity(rows: ActivityRow[] | null, now: number = Date.now
   if (rows.length === 0) { console.log(chalk.dim("  no tracked sessions yet\n")); return; }
   console.log(chalk.dim(`  ${"PROJECT".padEnd(18)} ${"SESSION".padEnd(22)} ${"ACTIVITY".padEnd(8)} ${"SOURCE".padEnd(14)} AGE`));
   for (const r of [...rows].sort((a, b) => a.project.localeCompare(b.project) || a.role.localeCompare(b.role))) {
-    console.log(activityRow({ ...r }, now).replace(r.activity.padEnd(8), colorActivity(r.activity) + " ".repeat(8 - r.activity.length)));
+    console.log(activityRow(r, now, colorActivity));
   }
   console.log("");
 }

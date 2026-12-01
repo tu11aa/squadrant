@@ -460,3 +460,25 @@ describe("gate status (#854)", () => {
   });
 });
 
+
+describe("runGatePermissionRequest — session activity (#1186 F4)", () => {
+  const run = async (over: Partial<Parameters<typeof runGatePermissionRequest>[0]>) => {
+    let reported = 0;
+    const { deps } = harness({ ...over, reportWaiting: async () => { reported++; } });
+    const res = await runGatePermissionRequest(deps);
+    return { decision: res.decision, reported };
+  };
+  it("reports waiting when the dialog stays up (ask / yield)", async () => {
+    expect(await run({ fetchImpl: fetchReply("ASK") })).toEqual({ decision: "ask", reported: 1 });
+    expect(await run({ env: { ...CREW_ENV, SQUADRANT_GATE: "off" } })).toEqual({ decision: "yield", reported: 1 });
+    expect(await run({ env: { SQUADRANT_ROLE: "captain", SQUADRANT_GATE: "on" }, fetchImpl: fetchReply("ASK") })).toEqual({ decision: "ask", reported: 1 });
+  });
+  it("reports nothing when the gate answered the prompt itself (allow / deny)", async () => {
+    expect(await run({ fetchImpl: fetchReply("ALLOW") })).toEqual({ decision: "allow", reported: 0 });
+    expect(await run({ fetchImpl: fetchReply("DENY") })).toEqual({ decision: "deny", reported: 0 });
+  });
+  it("a failing report never breaks the hook", async () => {
+    const { deps } = harness({ fetchImpl: fetchReply("ASK"), reportWaiting: async () => { throw new Error("daemon down"); } });
+    await expect(runGatePermissionRequest(deps)).resolves.toMatchObject({ decision: "ask" });
+  });
+});

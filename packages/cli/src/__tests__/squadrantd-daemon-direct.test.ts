@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, appendFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSquadrantd, discoverCaptainSurface } from "../squadrantd.js";
+import { startSquadrantd, discoverCaptainSurface, reapDeadCrew } from "../squadrantd.js";
 import { appendToMailbox, writeCursor, readCursor } from "@squadrant/core";
 import { STALE_THRESHOLD_MS } from "@squadrant/core";
 import { sendRequest } from "@squadrant/core";
@@ -734,5 +734,38 @@ describe("squadrantd daemon-direct (#332)", () => {
     // (the event type); reason is protocol/logging-only per state-machine.ts.
     const updated = await sendRequest(sock, { kind: "status", project: "p", id: "probe-1" }) as TaskRecord;
     expect(updated.state).toBe("blocked");
+  });
+});
+
+// #1186 F1: kill -9 on a crew leaves its cmux tab (the shell) open; only the pid floor knows it died.
+describe("reapDeadCrew (#1186 F1)", () => {
+  const gone = { paneKey: "crew:t1", agent: "claude", project: "p", role: "crew" as const, sessionId: "S1", pid: 7, procStart: "T", activity: "gone" as const, source: "pid-floor" as const, at: 5 };
+  const setup = (rec: TaskRecord) => {
+    const sent: ControlEvent[] = [];
+    const told: string[] = [];
+    return {
+      sent, told,
+      deps: {
+        list: () => [rec],
+        handle: async (req: { event: ControlEvent }) => { sent.push(req.event); return { ...rec, state: "cancelled" } as TaskRecord; },
+        notify: async (a: { message: string }) => { told.push(a.message); },
+      },
+    };
+  };
+
+  it("terminalizes the crew with an authoritative pid-floor session end and tells the captain", async () => {
+    const s = setup({ ...TASK, state: "awaiting-input" });
+    await reapDeadCrew(gone, s.deps);
+    expect(s.sent).toEqual([{ type: "task.session.ended", id: "t1", source: "pid-floor" }]);
+    expect(s.told).toHaveLength(1);
+    expect(s.told[0]).toMatch(/^CREW GONE .*test-crew/);
+  });
+
+  it("ignores captains and crews that are already terminal", async () => {
+    const s = setup({ ...TASK, state: "done" });
+    await reapDeadCrew(gone, s.deps);
+    await reapDeadCrew({ ...gone, role: "captain", paneKey: "captain:p" }, setup({ ...TASK, state: "working" }).deps);
+    expect(s.sent).toHaveLength(0);
+    expect(s.told).toHaveLength(0);
   });
 });

@@ -8,11 +8,12 @@
 // The file format is undocumented, so it is VERSION-GATED: a file from a Claude older than
 // MIN_SESSION_FILE_VERSION, with an unknown `status`, or with no `status` at all (sdk-cli) is
 // not used, and activity falls back to hook reports. Never guess `idle` from an unreadable file.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { projectForPath } from "@squadrant/core";
-import type { ActivitySink, FileSignal, FloorVerdict, SessionActivityAdapter } from "@squadrant/core";
+import type { ActivitySink, FileSignal, FloorVerdict, IdentitySignal, SessionActivityAdapter } from "@squadrant/core";
+import { resolveHome } from "@squadrant/shared";
 import type { RuntimeLivenessRecord } from "@squadrant/shared";
 import { CLAUDE_SESSIONS_DIR } from "./registry.js";
 
@@ -32,7 +33,25 @@ function versionAtLeast(v: string, min: string): boolean {
 
 export type SessionFileParse =
   | { ok: true; signal: FileSignal; cwd?: string }
-  | { ok: false; reason: string };
+  /** `identity`: the status can't be trusted, but the pid + start time still serve the floor (#1186 F5). */
+  | { ok: false; reason: string; identity?: IdentitySignal };
+
+/** Not a gate failure: a file in the sessions dir that is not a Claude session (e.g. squadrantd's own peer entry). */
+export const NOT_A_SESSION = "not a session";
+
+const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+
+/**
+ * The project a cwd belongs to, also when the two differ only by symlinks: Claude and `process.cwd()` report the
+ * realpath (macOS: `/private/var/...`) while config may hold `/var/...` (#1186 F0).
+ */
+export function projectForCwd(cwd: string, projects: Record<string, { path: string }>): string | null {
+  const direct = projectForPath(cwd, projects);
+  if (direct) return direct;
+  const real: Record<string, { path: string }> = {};
+  for (const [name, p] of Object.entries(projects)) real[name] = { path: safeRealpath(resolveHome(p.path)) };
+  return projectForPath(safeRealpath(cwd), real);
+}
 
 /**
  * Pure. Parse one session file's text into a FileSignal, or say why it can't be trusted. The pid
@@ -44,11 +63,15 @@ export function parseClaudeSessionFile(fileName: string, raw: string, now: numbe
   if (!m) return { ok: false, reason: "not a <pid>.json file" };
   let j: Record<string, unknown>;
   try { j = JSON.parse(raw) as Record<string, unknown>; } catch { return { ok: false, reason: "torn write" }; }
+  if (j.kind === "daemon" || j.kind === "daemon-worker") return { ok: false, reason: NOT_A_SESSION };
+  const identity = typeof j.sessionId === "string" && typeof j.procStart === "string"
+    ? { agent: "claude", sessionId: j.sessionId, pid: parseInt(m[1], 10), procStart: normStart(j.procStart) }
+    : undefined;
   const version = typeof j.version === "string" ? j.version : "";
   if (!version || !versionAtLeast(version, MIN_SESSION_FILE_VERSION)) {
-    return { ok: false, reason: `claude version ${version || "unknown"} below ${MIN_SESSION_FILE_VERSION}` };
+    return { ok: false, reason: `claude version ${version || "unknown"} below ${MIN_SESSION_FILE_VERSION}`, identity };
   }
-  if (typeof j.sessionId !== "string" || typeof j.procStart !== "string") return { ok: false, reason: "missing sessionId/procStart" };
+  if (!identity) return { ok: false, reason: "missing sessionId/procStart" };
   let activity: FileSignal["activity"];
   let backgroundWork: boolean | undefined;
   switch (j.status) {
@@ -56,7 +79,7 @@ export function parseClaudeSessionFile(fileName: string, raw: string, now: numbe
     case "shell": activity = "busy"; backgroundWork = true; break;
     case "idle": activity = "idle"; break;
     case "waiting": activity = "waiting"; break;
-    default: return { ok: false, reason: `unrecognised status ${JSON.stringify(j.status ?? null)}` };
+    default: return { ok: false, reason: `unrecognised status ${JSON.stringify(j.status ?? null)}`, identity };
   }
   return {
     ok: true,
@@ -64,7 +87,7 @@ export function parseClaudeSessionFile(fileName: string, raw: string, now: numbe
     signal: {
       kind: "file", agent: "claude",
       at: typeof j.statusUpdatedAt === "number" ? j.statusUpdatedAt : now,
-      sessionId: j.sessionId, pid: parseInt(m[1], 10), procStart: normStart(j.procStart),
+      sessionId: identity.sessionId, pid: identity.pid, procStart: identity.procStart,
       activity,
       waitingFor: activity === "waiting" && typeof j.waitingFor === "string" ? j.waitingFor : undefined,
       backgroundWork,
@@ -131,6 +154,8 @@ export interface ClaudeActivityAdapterDeps {
   readFile?: (name: string) => string;
   probe?: (pid: number, procStart: string | null) => FloorVerdict;
   argvOf?: (pid: number) => string | undefined;
+  /** Live interactive crews, to bind a crew no SessionStart reported (started before an upgrade, report dropped). */
+  crews?: () => Array<{ id: string; project: string; cwd?: string }>;
   now?: () => number;
   /** Poll interval ms; 0 disables the timer (tests drive `poll()`). */
   pollMs?: number;
@@ -143,6 +168,8 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
   private timer?: NodeJS.Timeout;
   private lastError: string | null = null;
   private gateReasons = new Map<string, string>();
+  /** `<pid>:<procStart>` → role from argv. A process's argv never changes, so ps runs once per process. */
+  private roles = new Map<string, "captain" | "crew" | undefined>();
   private readonly d: Required<Omit<ClaudeActivityAdapterDeps, "log">> & { log?: (m: string) => void };
 
   constructor(deps: ClaudeActivityAdapterDeps) {
@@ -152,6 +179,7 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
       readFile: deps.readFile ?? ((n) => readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8")),
       probe: deps.probe ?? makeFloorProbe(),
       argvOf: deps.argvOf ?? ((pid) => psField("command", pid)),
+      crews: deps.crews ?? (() => []),
       now: deps.now ?? Date.now,
       pollMs: deps.pollMs ?? 2000,
       log: deps.log,
@@ -185,36 +213,63 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
     try { files = this.d.readdir(); } catch (e) { this.lastError = (e as Error).message; sink.sweep(this.d.now(), this.d.probe); return; }
     this.lastError = null;
     const now = this.d.now();
-    const seen = new Set<string>();
+    const pids = new Set<number>();
     for (const f of files) {
       if (!/^\d+\.json$/.test(f)) continue;
       let raw: string;
       try { raw = this.d.readFile(f); } catch { continue; }
       const parsed = parseClaudeSessionFile(f, raw, now);
+      const pid = parseInt(f, 10);
+      pids.add(pid);
+      // A dead process's leftover file says nothing live, and must not lend its pid to a pane (cheap kill(pid,0)).
+      if (this.d.probe(pid, null) === "dead") continue;
       if (!parsed.ok) {
-        if (parsed.reason !== "torn write") this.gateReasons.set(f, parsed.reason);
+        if (parsed.reason !== "torn write" && parsed.reason !== NOT_A_SESSION) this.gateReasons.set(f, parsed.reason);
+        // Hook fallback keeps the floor: the pid + start time are still good when the status is not (#1186 F5).
+        if (parsed.identity) sink.applyIdentity(parsed.identity);
         continue;
       }
-      seen.add(f);
       this.gateReasons.delete(f);
-      if (sink.applyFile(parsed.signal) === "unbound") this.discoverCaptain(parsed.signal, parsed.cwd);
+      if (sink.applyFile(parsed.signal) === "unbound") this.discover(parsed.signal, parsed.cwd);
     }
     for (const f of [...this.gateReasons.keys()]) if (!files.includes(f)) this.gateReasons.delete(f);
+    for (const k of [...this.roles.keys()]) if (!pids.has(parseInt(k, 10))) this.roles.delete(k);
     sink.sweep(now, this.d.probe);
   }
 
-  /** A live captain no hook has reported yet (daemon upgraded under a running captain). */
-  private discoverCaptain(sig: FileSignal, cwd: string | undefined): void {
+  private roleOf(sig: FileSignal): "captain" | "crew" | undefined {
+    const k = `${sig.pid}:${sig.procStart}`;
+    if (!this.roles.has(k)) {
+      const argv = this.d.argvOf(sig.pid);
+      if (argv === undefined) return undefined; // ps failed — try again next poll
+      this.roles.set(k, roleFromArgv(argv));
+    }
+    return this.roles.get(k);
+  }
+
+  /**
+   * A live captain or crew no hook has reported yet (daemon upgraded under it, or its SessionStart report was
+   * dropped). A captain is matched by project path, a crew by its task's working dir (ambiguous ⇒ nothing).
+   */
+  private discover(sig: FileSignal, cwd: string | undefined): void {
     if (!cwd || !this.sink) return;
-    const project = projectForPath(cwd, this.d.projects());
-    if (!project) return;
-    const argv = this.d.argvOf(sig.pid);
-    if (!argv || roleFromArgv(argv) !== "captain") return;
+    const role = this.roleOf(sig);
+    if (!role) return;
+    let paneKey: string, project: string;
+    if (role === "captain") {
+      const p = projectForCwd(cwd, this.d.projects());
+      if (!p) return;
+      paneKey = `captain:${p}`; project = p;
+    } else {
+      const real = safeRealpath(cwd);
+      const hits = this.d.crews().filter((c) => c.cwd && (c.cwd === cwd || safeRealpath(c.cwd) === real));
+      if (hits.length !== 1) return;
+      paneKey = `crew:${hits[0].id}`; project = hits[0].project;
+    }
     if (this.d.probe(sig.pid, sig.procStart) !== "alive") return;
-    const ok = this.sink.discover({
-      paneKey: `captain:${project}`, agent: "claude", project, role: "captain", sig,
-    });
-    if (ok) this.d.log?.(`activity: discovered captain ${project} pid=${sig.pid}`);
+    if (this.sink.discover({ paneKey, agent: "claude", project, role, sig })) {
+      this.d.log?.(`activity: discovered ${role} ${paneKey} pid=${sig.pid}`);
+    }
   }
 }
 
@@ -243,7 +298,7 @@ export function readClaudeLiveness(
     if (typeof j.cwd !== "string" || typeof j.sessionId !== "string") continue;
     const pid = parseInt(f, 10);
     if (probe(pid, typeof j.procStart === "string" ? normStart(j.procStart) : null) !== "alive") continue;
-    const project = projectForPath(j.cwd, projects);
+    const project = projectForCwd(j.cwd, projects);
     const role = project ? roleFromArgv(argvOf(pid) ?? "") : undefined;
     if (!project || !role) continue;
     out.push({ role, project, pid, sessionId: j.sessionId, present: true });

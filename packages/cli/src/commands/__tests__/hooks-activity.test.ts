@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
-import { buildActivityHookSignal } from "../hooks.js";
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildActivityHookSignal, captainProjectForHook } from "../../lib/session-activity-report.js";
 
 const CAPTAIN_ENV = { SQUADRANT_ROLE: "captain" } as NodeJS.ProcessEnv;
 const CREW_ENV = { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p" } as NodeJS.ProcessEnv;
@@ -49,5 +52,25 @@ describe("buildActivityHookSignal — hook hygiene (#1178)", () => {
     expect(buildActivityHookSignal("session-end", payload({ reason: "logout" }), CAPTAIN_ENV, "p", 5)?.detail).toBe("logout");
     expect(buildActivityHookSignal("stop-failure", payload({ error: "overloaded" }), CAPTAIN_ENV, "p", 5)?.detail).toBe("overloaded");
     expect(buildActivityHookSignal("permission-request", payload({ tool_name: "Bash" }), CAPTAIN_ENV, "p", 5)?.detail).toBe("Bash");
+  });
+});
+
+describe("captainProjectForHook — F0 symlinked project paths (#1186 review)", () => {
+  let tmp: string | undefined;
+  afterEach(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); tmp = undefined; });
+
+  it("prefers the project named by the injected pane key", () => {
+    expect(captainProjectForHook({ SQUADRANT_PANE_KEY: "captain:p" }, "/somewhere/else", { p: { path: "/w/p" } })).toBe("p");
+  });
+
+  it("ignores a pane key for a project not in config and falls back to the cwd", () => {
+    expect(captainProjectForHook({ SQUADRANT_PANE_KEY: "captain:gone" }, "/w/p/sub", { p: { path: "/w/p" } })).toBe("p");
+  });
+
+  it("matches a cwd that is the realpath of a symlinked project path", () => {
+    tmp = mkdtempSync(join(tmpdir(), "hooks-f0-"));
+    mkdirSync(join(tmp, "real"));
+    symlinkSync(join(tmp, "real"), join(tmp, "link"));
+    expect(captainProjectForHook({}, realpathSync(join(tmp, "real")), { p: { path: join(tmp, "link") } })).toBe("p");
   });
 });

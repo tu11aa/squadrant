@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  acquireRestartLock, releaseRestartLock, readRestartLock, restartPaths, captainIdleVerdict, lifecycleFromActivity, captainHookState,
+  acquireRestartLock, releaseRestartLock, readRestartLock, restartPaths, captainIdleVerdict, lifecycleFromActivity, captainHookState, daemonCaptainHookState,
   runRestartHelper, startCaptainRestart, helperEnv, RESTART_IDLE_POLLS,
   type RestartHelperDeps,
 } from "../captain-restart.js";
@@ -68,6 +68,13 @@ describe("native activity → idle verdict (#1178)", () => {
     for (const a of ["unknown", "starting", "gone", "ended"]) {
       expect(captainIdleVerdict({ lifecycle: lifecycleFromActivity({ activity: a }), screen: IDLE })).toMatchObject({ idle: false });
     }
+  });
+
+  it("an older daemon (no `activity` request) or an unreachable one falls back to the pane check (#1186 F3)", async () => {
+    await expect(daemonCaptainHookState(async () => { throw new Error("unhandled request kind: activity"); }, "p")).resolves.toBeUndefined();
+    await expect(daemonCaptainHookState(async () => ({ error: "unhandled request kind: activity" }), "p")).resolves.toBeUndefined();
+    await expect(daemonCaptainHookState(async () => [{ role: "captain", project: "p", sessionId: "s1", activity: "idle" }], "p"))
+      .resolves.toEqual({ sessionId: "s1", lifecycle: "idle" });
   });
 
   it("picks the project's captain from the daemon reply, and nothing when absent", () => {

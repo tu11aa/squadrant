@@ -16,6 +16,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { sendRequest } from "@squadrant/core";
+import { reportSessionActivity } from "../lib/session-activity-report.js";
 import {
   GateDecisionCache,
   createSquadrantAutoGate,
@@ -64,6 +65,8 @@ export interface GateHookDeps {
   log?: (m: string) => void;
   /** Emits the #560 task.blocked event on the ask/yield path. */
   sendEvent?: (project: string, event: ControlEvent) => Promise<void>;
+  /** #1178: reports the session as `waiting` (a permission prompt) when the dialog stays up (ask/yield). */
+  reportWaiting?: () => Promise<void>;
   loadConfigFn?: () => SquadrantConfig;
   readIntent?: (transcriptPath: string | undefined) => string | null;
   /** Injectable for tests; defaults to the squadrant auto-gate host (P6-C). */
@@ -145,7 +148,9 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
   // package. The default (`router`) keeps the U7 path below byte-for-byte.
   const gate = config.defaults.gate;
   if (resolveGateMode(env, gate) === "on" && resolveGateEngine(env, gate) === "auto-gate") {
-    return runAutoGateClaudeHook({ deps, env, config, project, stdout, log });
+    const res = await runAutoGateClaudeHook({ deps, env, config, project, stdout, log });
+    if (res.decision === "ask") await reportWaiting(deps);
+    return res;
   }
 
   const cwd =
@@ -189,6 +194,7 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
   }
 
   // ask / yield: leave the normal dialog intact and preserve #560 signalling.
+  await reportWaiting(deps);
   if (taskId && project && deps.sendEvent) {
     const ev = mapClaudeHookToEvent("PermissionRequest", payload, taskId);
     if (ev) {
@@ -200,6 +206,11 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
     }
   }
   return evaluation;
+}
+
+/** Never throws: the activity report must not block or fail the hook. */
+async function reportWaiting(deps: GateHookDeps): Promise<void> {
+  try { await deps.reportWaiting?.(); } catch { /* best-effort */ }
 }
 
 const DEFAULT_EVENT = "permission-request";
@@ -345,6 +356,7 @@ export function gateCommand(): Command {
         sendEvent: async (project, ev) => {
           await sendRequest(SOCK, { kind: "event", project, event: ev });
         },
+        reportWaiting: () => reportSessionActivity("permission-request", payload),
       });
       process.exit(0);
     });

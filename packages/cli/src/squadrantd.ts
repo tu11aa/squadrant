@@ -22,8 +22,9 @@ import { createEventsSource } from "@squadrant/core";
 export type { SquadrantdOpts } from "@squadrant/core";
 export { defaultIsPidAlive } from "@squadrant/core";
 export { discoverCaptainSurface } from "@squadrant/core";
-import type { AttachFrame } from "@squadrant/core";
-import type { PaneRef } from "@squadrant/shared";
+import type { AttachFrame, SessionActivity } from "@squadrant/core";
+import { crewTag } from "@squadrant/core";
+import type { PaneRef, TaskRecord, ControlEvent } from "@squadrant/shared";
 import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerSource,
          ClaudePeerRegistrySource, ClaudeActivityAdapter, createOpencodeFactAdapter, syncShippedOpencodeSkills } from "@squadrant/agents";
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
@@ -334,15 +335,18 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   const claudePeerRegistrySource = new ClaudePeerRegistrySource({ log });
   // #1178: native session activity — Claude's own status file + pid floor feed ctx.activity; the
   // squadrant hooks (incl. captains') feed it over the `session-activity` request.
-  const claudeActivityAdapter = new ClaudeActivityAdapter({ projects: () => loadConfig().projects, log });
-  // A crew whose process died without SessionEnd (SIGKILL/crash) was previously caught by the cmux
-  // store source; the pid+start-time floor now reports it.
+  const claudeActivityAdapter = new ClaudeActivityAdapter({
+    projects: () => loadConfig().projects,
+    crews: () => store.listAll()
+      .filter((r) => r.mode === "interactive" && r.provider === "claude" && !TERMINAL_STATES.has(r.state))
+      .map((r) => ({ id: r.id, project: r.project, cwd: r.cwd })),
+    log,
+  });
+  // A crew whose process died (SIGKILL/crash, or exited) is reported by the pid+start-time floor.
   ctx.activityHealth = () => claudeActivityAdapter.health();
   ctx.activity.onGone = (s) => {
-    if (s.role !== "crew") return;
-    const taskId = s.paneKey.replace(/^crew:/, "");
-    const found = store.listAll().find((r) => r.id === taskId && !TERMINAL_STATES.has(r.state));
-    if (found) void ctx.d.handle({ kind: "event", project: found.project, event: { type: "task.session.ended", id: found.id } });
+    void reapDeadCrew(s, { list: () => store.listAll(), handle: (req) => ctx.d.handle(req), notify: (a) => ctx.notify(a) })
+      .catch((e: unknown) => log(`activity: reap of ${s.paneKey} failed: ${(e as Error).message}`));
   };
 
   // B4: register for per-source health aggregation in the snapshot. Registering
@@ -714,6 +718,33 @@ function logCrashMarker(kind: "uncaughtException" | "unhandledRejection", err: u
     uptimeMs: Math.round(process.uptime() * 1000),
     inFlightDelivery: null, // crash path has no access to the delivery loop's live state
   }, (m: string) => process.stderr.write(`[squadrantd] ${new Date().toISOString()} ${m}\n`));
+}
+
+/**
+ * #1186 F1: the pid floor saw a crew's process die. Its cmux tab (the shell) usually stays open, so the
+ * event carries `source: "pid-floor"` to pass the reducer's surface guard, and the captain is told —
+ * `cancelled` itself pushes nothing.
+ */
+export async function reapDeadCrew(
+  s: SessionActivity,
+  d: {
+    list: () => TaskRecord[];
+    handle: (req: { kind: "event"; project: string; event: ControlEvent }) => Promise<unknown>;
+    notify: (a: { project: string; message: string; record: TaskRecord; event: ControlEvent }) => Promise<void> | void;
+  },
+): Promise<void> {
+  if (s.role !== "crew") return;
+  const taskId = s.paneKey.replace(/^crew:/, "");
+  const found = d.list().find((r) => r.id === taskId && !TERMINAL_STATES.has(r.state));
+  if (!found) return;
+  const event: ControlEvent = { type: "task.session.ended", id: found.id, source: "pid-floor" };
+  const next = await d.handle({ kind: "event", project: found.project, event }) as TaskRecord | undefined;
+  if (next?.state !== "cancelled" || next.operatorHold) return;
+  const how = s.activity === "ended" ? "its session ended and the process exited" : "its process died without a SessionEnd (killed or crashed)";
+  await d.notify({
+    project: found.project, record: next, event,
+    message: `CREW GONE ${crewTag(next)}: ${how}, so the task was cancelled. Its tab may still be open; reopen or respawn it if the work should continue.`,
+  });
 }
 
 /**

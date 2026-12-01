@@ -85,6 +85,14 @@ export function lifecycleFromActivity(a: { activity: string; backgroundWork?: bo
   return a.activity; // starting | unknown | ended | gone — never idle
 }
 
+/**
+ * The captain's HookState from the daemon, or undefined (pane check only) when the daemon is unreachable or
+ * predates the `activity` request (it throws or answers an error object instead of an array).
+ */
+export async function daemonCaptainHookState(call: (req: unknown) => Promise<unknown>, project: string): Promise<HookState | undefined> {
+  try { return captainHookState(await call({ kind: "activity", project }), project); } catch { return undefined; }
+}
+
 /** Pure. The captain's HookState from the daemon's `activity` reply (undefined when it has no record). */
 export function captainHookState(reply: unknown, project: string): HookState | undefined {
   if (!Array.isArray(reply)) return undefined;

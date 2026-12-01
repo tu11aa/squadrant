@@ -15,13 +15,13 @@ import { sendRequest, readUndelivered, resolveCurrentProject, computeRulesInject
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
-import type { HookEvent, HookSignal } from "@squadrant/core";
 import type { CaptainSessionRecord } from "../lib/handoff-facts.js";
 import { appendCaptainSession, appendCaptainSessionEnd } from "../lib/captain-session-registry.js";
 import { compactHandoffContext, compactCoreContext, appendAdditionalContext, isCaptainCompactStart } from "../lib/compact-handoff.js";
 import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
 import { runGatePermissionRequest } from "./gate.js";
+import { reportSessionActivity } from "../lib/session-activity-report.js";
 
 const SOCK = DAEMON_SOCK_PATH;
 
@@ -71,68 +71,6 @@ export function mapHookSub(sub: string, payload: unknown, taskId: string): Contr
     default:
       return null;
   }
-}
-
-/** Hook sub-command → the activity event it reports (#1178). */
-const ACTIVITY_HOOK_EVENTS: Record<string, HookEvent> = {
-  "session-start": "SessionStart", "session-end": "SessionEnd", "stop-failure": "StopFailure",
-  "permission-request": "PermissionRequest", "prompt-submit": "UserPromptSubmit", stop: "Stop",
-};
-
-/** Cap on the whole activity report — a slow daemon must never hold a Claude hook open. */
-export const ACTIVITY_REPORT_BUDGET_MS = 1500;
-
-/**
- * Pure. #1178 hook hygiene for the native session-activity report. Returns the signal to send, or
- * null when this invocation must report nothing:
- *   - not a squadrant pane (env-gated: SQUADRANT_ROLE=captain, or the crew env pair);
- *   - a subagent's event (`agent_id` on the payload) — it is not the session's turn;
- *   - another agent running Claude's hooks (Cursor / Copilot payload shapes, or no `session_id`);
- *   - a sub-command that is not a session-activity event.
- * `captainProject` is resolved by the caller (cwd-based) because it needs config.
- */
-export function buildActivityHookSignal(
-  sub: string, payload: unknown, env: NodeJS.ProcessEnv, captainProject: string | null | undefined, now: number,
-): (Omit<HookSignal, "kind">) | null {
-  const event = ACTIVITY_HOOK_EVENTS[sub];
-  if (!event) return null;
-  if (typeof payload !== "object" || payload === null) return null;
-  const p = payload as Record<string, unknown>;
-  if (p.agent_id !== undefined) return null; // subagent
-  if (p.cursor_version !== undefined || p.conversation_id !== undefined || p.workspace_roots !== undefined) return null; // Cursor
-  if (typeof p.hook_event_name === "string" && p.hook_event_name !== event) return null; // Copilot / foreign naming
-  if (typeof p.session_id !== "string" || !p.session_id) return null;
-
-  const taskId = env.SQUADRANT_CREW_TASK_ID;
-  const crewProject = env.SQUADRANT_CREW_PROJECT;
-  let role: "captain" | "crew";
-  let project: string;
-  let paneKey: string;
-  if (taskId && crewProject) { role = "crew"; project = crewProject; paneKey = env.SQUADRANT_PANE_KEY || `crew:${taskId}`; }
-  else if (env.SQUADRANT_ROLE === "captain" && captainProject) { role = "captain"; project = captainProject; paneKey = env.SQUADRANT_PANE_KEY || `captain:${captainProject}`; }
-  else return null;
-
-  const detail =
-    event === "SessionEnd" ? (typeof p.reason === "string" ? p.reason : undefined) :
-    event === "StopFailure" ? (typeof p.error === "string" ? p.error : typeof p.error_details === "string" ? p.error_details : undefined) :
-    event === "PermissionRequest" ? (typeof p.tool_name === "string" ? p.tool_name : undefined) :
-    undefined;
-  return {
-    at: now, paneKey, agent: "claude", project, role, event, sessionId: p.session_id,
-    ...(typeof p.source === "string" ? { source: p.source } : {}),
-    ...(detail ? { detail } : {}),
-  };
-}
-
-/** Fire-and-forget (budgeted) report to the daemon. Never throws; a down daemon just means no report. */
-async function reportSessionActivity(sub: string, payload: unknown): Promise<void> {
-  try {
-    let captainProject: string | null | undefined;
-    if (process.env.SQUADRANT_ROLE === "captain" && !process.env.SQUADRANT_CREW_TASK_ID) captainProject = resolveCurrentProject(loadConfig());
-    const signal = buildActivityHookSignal(sub, payload, process.env, captainProject, Date.now());
-    if (!signal) return;
-    await withBudget(() => sendToSock({ kind: "session-activity", signal }), ACTIVITY_REPORT_BUDGET_MS);
-  } catch { /* hook contract: never block the session */ }
 }
 
 /**
@@ -372,8 +310,9 @@ export function hooksCommand(): Command {
         process.exit(0);
       }
 
-      // #1178: report the session's lifecycle (captains too) before any early exit below.
-      await reportSessionActivity(sub, payload);
+      // #1178: report the session's lifecycle (captains too) before any early exit below. PermissionRequest
+      // is reported by the gate, which knows whether the dialog actually stays up.
+      if (sub !== "permission-request") await reportSessionActivity(sub, payload);
 
       // #899: inject Rules KB context first, for every claude session (captain,
       // crew, plain). Await the write so a later process.exit can't truncate it.
@@ -426,6 +365,7 @@ export function hooksCommand(): Command {
           sendEvent: async (project, ev) => {
             await sendToSock({ kind: "event", project, event: ev });
           },
+          reportWaiting: () => reportSessionActivity("permission-request", payload),
         });
         process.exit(0);
       }

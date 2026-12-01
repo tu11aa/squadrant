@@ -80,6 +80,13 @@ describe("activityRow (#1178)", () => {
     expect(row).toContain("5s ago");
     expect(row).toContain("waiting for permission prompt");
   });
+  it("paints only the activity cell, never a project or label with the same word (#1186 review)", () => {
+    const row = activityRow({ ...base, project: "busy", activity: "busy", waitingFor: undefined }, 6000, (s) => `<${s}>`);
+    expect(row.startsWith("  busy ")).toBe(true);
+    expect(row).toContain("<busy>");
+    expect(row.split("<busy>")).toHaveLength(2);
+  });
+
   it("shows no age for a restored session that has had no signal yet", () => {
     expect(activityRow({ ...base, activity: "unknown", source: "restored", at: 0, waitingFor: undefined }, 1e12)).toContain("—");
   });

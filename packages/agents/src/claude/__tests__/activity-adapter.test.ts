@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ActivityTracker } from "@squadrant/core";
 import {
   parseClaudeSessionFile, makeFloorProbe, sameProcessStart, roleFromArgv, ClaudeActivityAdapter, readClaudeLiveness,
@@ -122,6 +125,85 @@ describe("ClaudeActivityAdapter.poll", () => {
     const { a } = mk({}, { readdir: () => { throw new Error("ENOENT"); } });
     expect(() => a.poll()).not.toThrow();
     expect(a.health().error).toBe("ENOENT");
+  });
+});
+
+describe("ClaudeActivityAdapter — #1186 review fixes", () => {
+  const CAPTAIN_ARGV = "claude --append-system-prompt-file /t/captain.claude.md";
+  const CREW_ARGV = "claude --append-system-prompt-file /t/crew.claude.md";
+  const mk = (files: Record<string, string>, over: Partial<ConstructorParameters<typeof ClaudeActivityAdapter>[0]> = {}) => {
+    const t = new ActivityTracker();
+    const a = new ClaudeActivityAdapter({
+      projects: () => ({ p: { path: "/w/p" } }), pollMs: 0, now: () => 1000,
+      readdir: () => Object.keys(files), readFile: (n) => files[n],
+      probe: () => "alive", argvOf: () => CAPTAIN_ARGV,
+      ...over,
+    });
+    a.start(t);
+    return { t, a };
+  };
+  const bindCaptain = (t: ActivityTracker, sessionId = "S1") => t.applyHook({
+    kind: "hook", at: 50, paneKey: "captain:p", agent: "claude", project: "p", role: "captain", event: "SessionStart", source: "startup", sessionId,
+  });
+
+  let tmp: string | undefined;
+  afterEach(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); tmp = undefined; });
+
+  it("F0: discovers a captain whose configured project path is a symlink of the session's real cwd", () => {
+    tmp = mkdtempSync(join(tmpdir(), "act-f0-"));
+    mkdirSync(join(tmp, "real"));
+    symlinkSync(join(tmp, "real"), join(tmp, "link"));
+    const { t, a } = mk({ "7.json": file({ cwd: realpathSync(join(tmp, "real")) }) }, { projects: () => ({ p: { path: join(tmp!, "link") } }) });
+    a.poll();
+    expect(t.get("captain:p")).toMatchObject({ project: "p", pid: 7 });
+  });
+
+  it("F5: a version-gated file still hands its pid to the floor (hook fallback keeps the floor)", () => {
+    let alive = true;
+    const { t, a } = mk({ "7.json": file({ version: "1.9.0" }) }, { probe: () => (alive ? "alive" : "dead") });
+    bindCaptain(t);
+    a.poll();
+    expect(t.get("captain:p")).toMatchObject({ activity: "starting", pid: 7 });
+    alive = false;
+    a.poll();
+    expect(t.get("captain:p")!.activity).toBe("gone");
+  });
+
+  it("F6: discovers a crew no SessionStart reported (started before the upgrade) by its worktree cwd", () => {
+    const crews = () => [{ id: "t1", project: "p", cwd: "/w/p/.worktrees/x" }, { id: "t2", project: "p", cwd: "/w/p/.worktrees/y" }];
+    const { t, a } = mk({ "7.json": file({ cwd: "/w/p/.worktrees/x" }) }, { argvOf: () => CREW_ARGV, crews });
+    a.poll();
+    expect(t.get("crew:t1")).toMatchObject({ role: "crew", project: "p", pid: 7, sessionId: "S1" });
+  });
+
+  it("F6: an ambiguous crew cwd binds nothing", () => {
+    const crews = () => [{ id: "t1", project: "p", cwd: "/w/p" }, { id: "t2", project: "p", cwd: "/w/p" }];
+    const { t, a } = mk({ "7.json": file() }, { argvOf: () => CREW_ARGV, crews });
+    a.poll();
+    expect(t.all()).toHaveLength(0);
+  });
+
+  it("skips a leftover file of a dead process, so it can't steal the pane's identity", () => {
+    const { t, a } = mk({
+      "7.json": file({ status: "idle", statusUpdatedAt: 100 }),
+      "8.json": file({ status: "busy", statusUpdatedAt: 200 }),
+    }, { probe: (pid) => (pid === 8 ? "dead" : "alive") });
+    bindCaptain(t);
+    a.poll();
+    expect(t.get("captain:p")).toMatchObject({ pid: 7, activity: "idle" });
+  });
+
+  it("the daemon's own peer file is not a session and never reads as hook fallback", () => {
+    const { a } = mk({ "9.json": JSON.stringify({ pid: 9, sessionId: "X", name: "squadrantd", kind: "daemon", peerProtocol: 1 }) });
+    a.poll();
+    expect(a.health().error).toBeNull();
+  });
+
+  it("asks ps for a process's role once per process, not every poll", () => {
+    let calls = 0;
+    const { a } = mk({ "7.json": file() }, { argvOf: () => { calls++; return "claude"; } });
+    a.poll(); a.poll(); a.poll();
+    expect(calls).toBe(1);
   });
 });
 
