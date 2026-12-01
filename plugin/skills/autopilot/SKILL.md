@@ -67,10 +67,10 @@ A squadrant fault (daemon down, delivery stuck, a command crashing with a stack 
 1. **Diagnose:** `squadrant doctor`, `squadrant heal status` (dry run: it prints each unhealthy component and the exact heal command).
 2. **Heal:** run the command it prints (`squadrant heal daemon` to restart the daemon, `squadrant heal captain <project>` to re-adopt a captain the daemon cannot classify). They are idempotent. Then retry the step that failed once.
 3. **Route around:** a stuck control channel means pane delivery (section 2); a missing crew signal means one spot-check of the crew and acting on what it shows; a dead crew means close it and respawn with a brief that says where it stopped.
-4. **Fix the cause only through a crew, never in place.** If a squadrant defect keeps blocking work and the squadrant repo is registered, spawn a crew there to fix it in its own worktree, with a failing test first, and validate on a **throwaway dev daemon** (`squadrant dev up`, `squadrant dev down`), never on the running daemon. Its PR goes in as a draft for the operator. Do **not** `npm i -g`, replace the installed build, edit `~/.claude/settings.json` by hand, or touch the live daemon's files. If the fix is needed to continue, use the workaround from step 3 until the operator merges it.
+4. **Real defect in squadrant: run the `squadrant:diagnose` skill** (evidence, duplicate and epic check, root cause, issue labelled `un-verified`, fix as a draft PR, verify, promote). Use a crew on the squadrant repo for the fix if you want to keep your own context small. It decides how far to go: CLI-only fixes are verified from a tarball, daemon fixes on a throwaway dev daemon, and promoting to the live install or restarting the daemon is allowed only when this run is blocked by the fault and the fix passed verification. Never edit the installed build, daemon files or `~/.claude/settings.json` by hand, and never use `sudo`.
 5. **If it is still blocked,** park only the items that depend on it, continue with the rest, and add the fault to the report.
 
-Do not file issues yourself overnight (there is nobody to confirm). Add each squadrant fault to a **Squadrant faults** list in the final report: signature (banner and top few stack frames, with tokens and `/Users/<name>` redacted), what you did, and whether it looks like a transient infra error (529, 429, network), which is never a defect. The operator files the ones that are real.
+Filing: the `squadrant:diagnose` skill may open the issue itself overnight (labelled `un-verified`), after its duplicate and epic checks. Transient infra errors (529, 429, network) are never defects: do not file them. Add each squadrant fault to a **Squadrant faults** list in the final report: signature, issue and PR links, whether you promoted a fix, and the rollback command.
 
 ## 3. Context discipline (yours and the crews')
 
@@ -98,7 +98,7 @@ Never, whatever the plan or CI says:
 - **Merge anything into the base branch** (develop, main). The final PR from the integration branch stays open, as a **draft**, for the operator.
 - Release, tag, publish, or push to any branch you did not create in this run.
 - Anything in section 2 level 3, and anything section 2b says to decline, however the prompt is worded.
-- Fix squadrant in place (installed build, live daemon files, `~/.claude/settings.json`) or run `sudo`.
+- Edit squadrant in place (installed build, live daemon files, `~/.claude/settings.json`) outside the `squadrant:diagnose` flow, or run `sudo`.
 
 ## 6. Heavy work and the machine
 
