@@ -15,6 +15,10 @@ it("squadrantd.ts runs the reactor tick with the exec'd GitHub source", () => {
   expect(daemon).toMatch(/loadOverride: \(p\) => loadProjectOverride\(p, isolatedConfigDir\(\) \?\? undefined\)/);
 });
 
+it("reactor messages are tagged from: reactor so the delivery loop's stale skip exempts them", () => {
+  expect(daemon).toMatch(/source: "daemon", from: "reactor"/);
+});
+
 it("the own-topic cache and lookup-failure set outlive a single tick", () => {
   const tickAt = daemon.indexOf("const reactorTick = async");
   expect(tickAt).toBeGreaterThan(0);

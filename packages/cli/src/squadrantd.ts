@@ -696,7 +696,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
             stateRoot, config: cfg, log, sources, ownTopicCache, loggedLookupFailures,
             loadOverride: (p) => loadProjectOverride(p, isolatedConfigDir() ?? undefined),
             isOpen: async (p) => !!(await registry.global(cfg).status(cfg.projects[p].captainName)),
-            appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon" }),
+            appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", from: "reactor" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
           });
         } catch (e) { log(`reactor tick failed: ${(e as Error).message}`); }
