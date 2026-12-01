@@ -37,12 +37,13 @@ export default defineConfig({
   entry: {
     index: "packages/cli/src/index.ts",            // -> dist/index.js  (cockpit bin)
     squadrantd: "packages/cli/src/squadrantd.ts", // -> dist/squadrantd.js (launchd daemon)
+    "reactor-github": "packages/cli/src/reactor-github.ts", // -> dist/reactor-github.js (reactor source process)
   },
   format: "esm",
   platform: "node",
   target: "node24",
   bundle: true,
-  splitting: false,        // keep two independent self-contained bundles
+  splitting: false,        // keep independent self-contained bundles
   sourcemap: true,
   clean: true,
   dts: false,              // bin/daemon don't ship types; faster build

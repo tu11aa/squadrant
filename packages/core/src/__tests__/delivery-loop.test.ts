@@ -78,6 +78,42 @@ describe("delivery-loop", () => {
     vi.useRealTimers();
   });
 
+  it("delivers a daemon captain.message from the reactor even when stale", async () => {
+    const stateRoot = freshState();
+    const store = createStore(stateRoot);
+    store.put({
+      id: "t1", project: "demo", provider: "claude", mode: "interactive",
+      state: "submitted", task: "t", createdAt: 1, lastHeartbeat: 1,
+      lastEvent: "", heartbeatBudgetMs: 1000, attempts: []
+    });
+    const livenessRegistry = new LivenessRegistry({ path: join(stateRoot, "live.json") });
+    livenessRegistry.apply({
+      project: "demo", role: "captain", pid: 123, sessionId: "s1",
+      startedAt: Date.now(), lastState: "start", lastSeenAt: Date.now(),
+      pidAlive: true, source: "runtime"
+    });
+    await appendCaptainMessage({ stateRoot, project: "demo", text: "reactor message", source: "daemon", from: "reactor" });
+    await appendCaptainMessage({ stateRoot, project: "demo", text: "plain daemon message", source: "daemon" });
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + STALE_THRESHOLD_MS + 1000);
+    const sent: string[] = [];
+    const logs: string[] = [];
+    const cmux = {
+      listSurfaces: async () => [{ id: "s1", title: "demo-captain", command: "bash" }],
+      findWorkspaceId: async () => "w1",
+      readScreen: async () => "demo-captain> ",
+      send: async (_s: any, text: string) => { sent.push(unframe(text)); }
+    };
+    const deliv = createDelivery({
+      stateRoot, store, livenessRegistry, log: (m: string) => { logs.push(m); }, isPidAlive: () => true, opts: {}
+    } as any, cmux as any);
+    await deliv.deliveryTick!();
+    expect(sent).toContain("reactor message");
+    expect(sent).not.toContain("plain daemon message");
+    expect(logs.some((l) => l.includes("outcome=stale-exempt-deliver"))).toBe(true);
+    vi.useRealTimers();
+  });
+
   it("drains and delivers entries under cfg.commandName", async () => {
     const stateRoot = freshState();
     const store = createStore(stateRoot);

@@ -653,8 +653,11 @@ export function createDelivery(
             // undelivered CREW DONE must reach the captain even after a daemon
             // restart >5min after enqueue. Non-terminal backlog suppression stays.
             if (!TERMINAL_KINDS.has(entry.kind)) {
-              // #531: exempt non-daemon captain.message (human/cli) from stale-skip
-              const isExemptMessage = entry.kind === "captain.message" && entry.payload?.source !== "daemon";
+              // #531: exempt non-daemon captain.message (human/cli) from stale-skip.
+              // Reactor messages are exempt too: their receipt is the cursor passing the seq,
+              // so a silent skip would lose the events.
+              const isExemptMessage = entry.kind === "captain.message"
+                && (entry.payload?.source !== "daemon" || entry.payload?.from === "reactor");
               if (!isExemptMessage) {
                 log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=stale-skipped`);
                 await recordReceipt({ stateRoot, project, seq: entry.seq, stage: "expired" });
