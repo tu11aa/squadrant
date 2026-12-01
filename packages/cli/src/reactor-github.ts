@@ -8,10 +8,13 @@ async function main(): Promise<void> {
   process.stdout.write(JSON.stringify(result));
 }
 
+// Set exitCode and let the process end naturally so piped stdout drains fully.
 main().then(
-  () => process.exit(0),
+  () => {
+    process.exitCode = 0;
+  },
   (err) => {
     process.stderr.write(String(err instanceof Error ? err.message : err) + "\n");
-    process.exit(1);
+    process.exitCode = 1;
   },
 );

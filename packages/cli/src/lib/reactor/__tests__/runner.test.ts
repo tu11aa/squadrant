@@ -49,6 +49,14 @@ describe("execSource", () => {
     expect(() => process.kill(pid, 0)).toThrow();
   });
 
+  it("reads a large (>200 KB) result whole when the child ends naturally", async () => {
+    const r = await src(`
+      const big = JSON.stringify({events:[{id:"a",topic:"t",summary:"x".repeat(300000)}],state:{}});
+      process.stdout.write(big);
+      process.exitCode = 0;`).poll(input);
+    expect(r.events[0].summary.length).toBe(300000);
+  });
+
   it("logs stderr with the source prefix", async () => {
     const logs: string[] = [];
     await src('console.error("boom");process.stdout.write(JSON.stringify({events:[],state:1}))', { log: (m) => logs.push(m) }).poll(input);
