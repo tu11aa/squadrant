@@ -1,0 +1,17 @@
+import { createGithubSource, realGh } from "./lib/reactor/sources/github.js";
+
+async function main(): Promise<void> {
+  let raw = "";
+  for await (const chunk of process.stdin) raw += chunk;
+  const input = JSON.parse(raw) as { topics: string[]; live: string[]; state: unknown };
+  const result = await createGithubSource(realGh, (m) => process.stderr.write(m + "\n")).poll(input);
+  process.stdout.write(JSON.stringify(result));
+}
+
+main().then(
+  () => process.exit(0),
+  (err) => {
+    process.stderr.write(String(err instanceof Error ? err.message : err) + "\n");
+    process.exit(1);
+  },
+);
