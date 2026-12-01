@@ -666,7 +666,8 @@ export async function runCrewSpawn(
     // claude crews. If the write fails (rare OS error), fall back to scrape.
     let hooksInstalled = false;
     try {
-      deps.writeSettingsLocal(spawnCwd, input.allow);
+      if (input.allow?.length) deps.writeSettingsLocal(spawnCwd, input.allow);
+      else deps.writeSettingsLocal(spawnCwd);
       hooksInstalled = true;
     } catch {
       // Hook file write failed — scrape confirmation remains as fallback.
