@@ -28,6 +28,8 @@ export interface ProjectOverrideConfig {
   contextBudget?: Partial<ContextBudget>;
   /** #1136: per-project override of defaults.verifyGate. */
   verifyGate?: VerifyGatePolicy;
+  /** Reactor subscriptions: per-project enable and extra topics per source id. */
+  reactor?: { enabled?: boolean; subscribe?: Record<string, string[]> };
 }
 
 function defaultRoot(): string {
