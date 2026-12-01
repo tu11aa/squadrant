@@ -3,6 +3,7 @@ import { LivenessRegistry } from "../liveness-registry.js";
 import { runLivenessTick } from "../delivery-loop.js";
 import { deriveCaptainState } from "../../liveness.js";
 import type { RuntimeLivenessRecord } from "@squadrant/shared";
+import { ActivityTracker } from "../../session-activity.js";
 
 const memReg = () => new LivenessRegistry({ path: "/x/l.json", readFile: () => undefined, writeFile: () => {} });
 
@@ -203,5 +204,51 @@ describe("runLivenessTick", () => {
     });
     expect(reg.get("p")?.pidAlive).toBe(false);
     expect(deriveCaptainState(reg.get("p"))).toBe("gone");
+  });
+});
+
+// #1178: captain liveness is the agent's own report (hooks + session file + pid floor) — no cmux store.
+describe("runLivenessTick fed by the native activity tracker (#1178)", () => {
+  const hook = (event: "SessionStart" | "SessionEnd", at: number) => ({
+    kind: "hook" as const, at, paneKey: "captain:p", agent: "claude", project: "p", role: "captain" as const,
+    event, sessionId: "S1", ...(event === "SessionStart" ? { source: "startup" } : {}),
+  });
+  const file = { kind: "file" as const, at: 60, agent: "claude", sessionId: "S1", pid: 10, procStart: "T", activity: "idle" as const };
+  const run = (t: ActivityTracker, reg: LivenessRegistry, pidAlive: boolean) =>
+    runLivenessTick({ registry: reg, liveness: async () => t.livenessRecords(), isPidAlive: () => pidAlive, now: () => 5_000 });
+
+  it("registers the captain with source agent", async () => {
+    const t = new ActivityTracker(); const reg = memReg();
+    t.applyHook(hook("SessionStart", 50)); t.applyFile(file);
+    await run(t, reg, true);
+    expect(reg.get("p")).toMatchObject({ source: "agent", pid: 10, sessionId: "S1", pidAlive: true });
+    expect(deriveCaptainState(reg.get("p"))).toBe("alive");
+  });
+
+  it("SIGKILL (no SessionEnd): pid floor says gone → registry reads gone, not stopped", async () => {
+    const t = new ActivityTracker(); const reg = memReg();
+    t.applyHook(hook("SessionStart", 50)); t.applyFile(file);
+    await run(t, reg, true);
+    t.sweep(100, () => "dead");
+    await run(t, reg, false);
+    expect(deriveCaptainState(reg.get("p"))).toBe("gone");
+  });
+
+  it("the record's own floor verdict beats a bare kill(pid,0): a reused pid reads gone (#1186 review)", async () => {
+    const reg = memReg();
+    const rec = (pidAlive?: boolean): RuntimeLivenessRecord => ({ role: "captain", project: "p", pid: 10, sessionId: "S1", present: true, source: "agent", ...(pidAlive === undefined ? {} : { pidAlive }) });
+    await runLivenessTick({ registry: reg, liveness: async () => [rec()], isPidAlive: () => true, now: () => 5_000 });
+    expect(deriveCaptainState(reg.get("p"))).toBe("alive");
+    await runLivenessTick({ registry: reg, liveness: async () => [rec(false)], isPidAlive: () => true, now: () => 6_000 });
+    expect(deriveCaptainState(reg.get("p"))).toBe("gone");
+  });
+
+  it("clean close (SessionEnd, then the pid exits) reads stopped", async () => {
+    const t = new ActivityTracker(); const reg = memReg();
+    t.applyHook(hook("SessionStart", 50)); t.applyFile(file);
+    await run(t, reg, true);
+    t.applyHook(hook("SessionEnd", 90));
+    await run(t, reg, false);
+    expect(deriveCaptainState(reg.get("p"))).toBe("stopped");
   });
 });

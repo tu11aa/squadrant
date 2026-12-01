@@ -1,7 +1,7 @@
 // src/control/daemon.ts
 import type { Store } from "../store.js";
 import type { ControlEvent, TaskRecord, TaskState } from "@squadrant/shared";
-import { TERMINAL_STATES } from "@squadrant/shared";
+import { TERMINAL_STATES, appliedKeyFor } from "@squadrant/shared";
 import { reduce, isStickyAttention } from "../state-machine.js";
 import { evaluateStall, recoverStall } from "../watchdog.js";
 import { isAddressedTurnEnd } from "./captain-noise.js";
@@ -350,7 +350,7 @@ function firePush(
 
 type Req =
   | { kind: "dispatch"; record: TaskRecord }
-  | { kind: "event"; project: string; event: ControlEvent }
+  | { kind: "event"; project: string; event: ControlEvent; idempotencyKey?: string }
   | { kind: "status"; project: string; id: string }
   | { kind: "list"; project: string }
   | { kind: "reply"; project: string; id: string; message: string }
@@ -415,6 +415,7 @@ export function createDaemon(deps: DaemonDeps) {
   // Shared event-application core (extracted from handle()'s "event" case) so
   // the #466 self-heal path below can stamp task.first-turn.confirmed through
   // the same reduce → store.put → firePush pipeline as a normal socket event.
+  const eventsInFlight = new Map<string, Promise<TaskRecord>>();
   async function applyEvent(project: string, event: ControlEvent): Promise<TaskRecord> {
     if (!KNOWN_EVENT_TYPES.has((event as any).type)) {
       throw new Error(`unknown event type '${(event as any).type}' — not a valid ControlEvent`);
@@ -429,7 +430,10 @@ export function createDaemon(deps: DaemonDeps) {
     // The reply stamp is applied by whichever event finally DECIDES delivery: the
     // text-carrying one, or any turn-end of a provider with no text source.
     if (event.type === "task.turn.completed" && replyPending.has(event.id) && !textLessRace && (hasText || !TEXT_SOURCE_PROVIDERS.has(cur.provider))) event = { ...event, reply: true };
-    if (event.type === "task.session.ended" && !TERMINAL_STATES.has(cur.state)) {
+    // A pid-floor end is authoritative (pid + start time confirmed the process dead): the cmux tab (the shell)
+    // outlives a SIGKILLed crew, so the surface check would keep it forever. Every other source must still
+    // prove the surface gone.
+    if (event.type === "task.session.ended" && event.source !== "pid-floor" && !TERMINAL_STATES.has(cur.state)) {
       const liveness = deps.isSurfaceAlive ? await deps.isSurfaceAlive(cur) : "unknown";
       if (liveness !== "gone") return cur; // alive/unknown: no-op, keep current state
     }
@@ -571,9 +575,32 @@ export function createDaemon(deps: DaemonDeps) {
           if (!KNOWN_EVENT_TYPES.has((req.event as any).type)) {
             throw new Error(`unknown event type '${(req.event as any).type}' — not a valid ControlEvent`);
           }
-          const applied = await applyEvent(req.project, req.event);
-          try { deps.onEvent?.(applied, req.event); } catch { /* observer must never break event handling */ }
-          return applied;
+          // #1177: a retried event with the same idempotency key is applied once (also while the first is in flight).
+          // Keys are scoped by event type, so a `blocked` and a `done` that share a key stay two signals.
+          const key = req.idempotencyKey ? appliedKeyFor(req.event.type, req.idempotencyKey) : undefined;
+          const flightKey = key ? `${req.project}\0${(req.event as { id?: string }).id}\0${key}` : undefined;
+          const before = key ? store.get(req.project, (req.event as { id: string }).id) : undefined;
+          if (key && flightKey) {
+            if (before?.appliedKeys?.includes(key)) return before;
+            const inFlight = eventsInFlight.get(flightKey);
+            if (inFlight) return inFlight;
+          }
+          const run = (async () => {
+            const applied = await applyEvent(req.project, req.event);
+            try { deps.onEvent?.(applied, req.event); } catch { /* observer must never break event handling */ }
+            // Only an event that moved the task consumes its key. A no-op (a `done` that lost a race, an ignored
+            // session end) must stay retryable, or the retry is swallowed and CREW DONE is lost.
+            if (!key || applied.state === before?.state) return applied;
+            const cur = store.get(req.project, applied.id) ?? applied;
+            const marked = { ...cur, appliedKeys: [...(cur.appliedKeys ?? []), key].slice(-16) };
+            store.put(marked);
+            return marked;
+          })();
+          if (flightKey) {
+            eventsInFlight.set(flightKey, run);
+            void run.then(() => eventsInFlight.delete(flightKey), () => eventsInFlight.delete(flightKey));
+          }
+          return run;
         }
         case "status": {
           const r = store.get(req.project, req.id);

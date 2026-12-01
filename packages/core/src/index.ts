@@ -1,6 +1,7 @@
 // @squadrant/core — driver-agnostic daemon / control-plane core.
 export * from "./daemon/reduce.js";
 export * from "./mailbox.js";
+export * from "./receipts.js";
 export * from "./squadrant-message.js";
 export * from "./protocol.js";
 export * from "./state-machine.js";
@@ -66,3 +67,4 @@ export * from "./opencode-session.js";
 export * from "./context-meter.js";
 export * from "./context-suggest.js";
 export * from "./knowledge/index.js";
+export * from "./session-activity.js";

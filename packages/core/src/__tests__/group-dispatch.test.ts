@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -352,6 +352,25 @@ describe("projectForPath (#1018)", () => {
 
   it("matches the exact path", () => {
     expect(projectForPath("/work/app", { app })).toBe("app");
+  });
+
+  it("resolveCurrentProject matches through a symlinked project path (#1186 F0)", () => {
+    // process.cwd() is the realpath (macOS: /private/var/...) while config may hold the symlinked path.
+    const tmp = mkdtempSync(join(tmpdir(), "pfp-"));
+    try {
+      mkdirSync(join(tmp, "real", "sub"), { recursive: true });
+      symlinkSync(join(tmp, "real"), join(tmp, "link"));
+      const spy = vi.spyOn(process, "cwd").mockReturnValue(realpathSync(join(tmp, "real", "sub")));
+      try {
+        expect(resolveCurrentProject({ projects: { p: { path: join(tmp, "link") } } } as any)).toBe("p");
+      } finally {
+        spy.mockRestore();
+      }
+      // and the other way round: cwd under the link, config holds the real path
+      expect(projectForPath(join(tmp, "link", "sub"), { p: { path: realpathSync(join(tmp, "real")) } })).toBe("p");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("resolveCurrentProject uses process.cwd()", () => {

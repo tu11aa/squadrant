@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { captainIndicator, formatProjectRow } from "../status.js";
+import { captainIndicator, formatProjectRow, activityRow, type ActivityRow } from "../status.js";
 
 // #538: default `squadrant status` used to derive the ●/○ indicator from
 // status.md's `captain_session` frontmatter, which nothing in the codebase
@@ -65,5 +65,35 @@ describe("formatProjectRow (#549, #630)", () => {
   it("renders the unknown-liveness glyph when the daemon has no entry", () => {
     const row = formatProjectRow("p", "p-captain", undefined);
     expect(row).toContain("?");
+  });
+});
+
+describe("activityRow (#1178)", () => {
+  const base: ActivityRow = {
+    paneKey: "captain:p", agent: "claude", project: "p", role: "captain", label: "captain", sessionId: "S1",
+    pid: 1, procStart: "T", activity: "waiting", waitingFor: "permission prompt", source: "session-file", at: 1000,
+  };
+  it("shows activity, its source, age and what it is waiting for", () => {
+    const row = activityRow(base, 6000);
+    expect(row).toContain("waiting");
+    expect(row).toContain("(session-file)");
+    expect(row).toContain("5s ago");
+    expect(row).toContain("waiting for permission prompt");
+  });
+  it("paints only the activity cell, never a project or label with the same word (#1186 review)", () => {
+    const row = activityRow({ ...base, project: "busy", activity: "busy", waitingFor: undefined }, 6000, (s) => `<${s}>`);
+    expect(row.startsWith("  busy ")).toBe(true);
+    expect(row).toContain("<busy>");
+    expect(row.split("<busy>")).toHaveLength(2);
+  });
+
+  it("shows no age for a restored session that has had no signal yet", () => {
+    expect(activityRow({ ...base, activity: "unknown", source: "restored", at: 0, waitingFor: undefined }, 1e12)).toContain("—");
+  });
+  it("names a crew by its label and surfaces the fallback source and last error", () => {
+    const row = activityRow({ ...base, role: "crew", label: "status-1178", activity: "idle", waitingFor: undefined, source: "hook", lastError: "529" }, 1000);
+    expect(row).toContain("crew:status-1178");
+    expect(row).toContain("(hook)");
+    expect(row).toContain("last error: 529");
   });
 });

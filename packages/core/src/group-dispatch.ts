@@ -4,6 +4,7 @@
 // CLI-edge concerns (shelling out to `squadrant launch`) are injected via bootCaptain.
 
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { sep } from "node:path";
@@ -18,8 +19,21 @@ export const GROUP_DISPATCH_WARMUP_TIMEOUT_MS = 120_000;
 export const GROUP_DISPATCH_WARMUP_POLL_MS = 1_000;
 
 /** Project whose path contains `cwd` on a directory boundary; the longest path
- *  wins so a nested project beats its parent and `app-core` never matches `app` (#1018). */
+ *  wins so a nested project beats its parent and `app-core` never matches `app` (#1018).
+ *  A plain match first; failing that, the same match on the realpaths of both sides, because a
+ *  process's cwd is its realpath (macOS: `/private/var/...`) while config may hold a symlinked
+ *  path (`/var/...`) (#1186 F0). */
 export function projectForPath(cwd: string, projects: Record<string, { path: string }>): string | null {
+  const direct = matchProjectPath(cwd, projects);
+  if (direct) return direct;
+  const real: Record<string, { path: string }> = {};
+  for (const [name, p] of Object.entries(projects)) real[name] = { path: safeRealpath(resolveHome(p.path)) };
+  return matchProjectPath(safeRealpath(cwd), real);
+}
+
+const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+
+function matchProjectPath(cwd: string, projects: Record<string, { path: string }>): string | null {
   const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, "") : p);
   const target = trim(cwd);
   let best: string | null = null;

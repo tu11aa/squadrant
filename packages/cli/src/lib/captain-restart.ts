@@ -8,17 +8,16 @@
 // and exits. No daemon code is involved, so any running daemon version works.
 //
 // Idle = BOTH of, for RESTART_IDLE_POLLS consecutive polls:
-//  - cmux's hook store (~/.cmuxterm/claude-hook-sessions.json, written by cmux's
-//    own Claude hooks) reports the turn of the session active on the captain's
-//    surface as over: agentLifecycle "idle" (Stop fired) or "backgroundWorkPending"
-//    — not "running" or "needsInput" (a permission/question prompt). Keyed by the
-//    surface (activeSessionsBySurface), so it follows the live session.
+//  - the daemon's native session activity (#1178: the agent's own report, keyed by the
+//    captain's pane key) says the turn is over: `idle`, or `busy` with only background
+//    work — not `busy`, `waiting` (a permission/question prompt) or `unknown`.
 //  - the captain pane reads idle the same way `captain compact` checks it: no
 //    working spinner, no option modal, an empty input box (a draft is someone
 //    typing; closing would throw it away).
-// A surface with no hook-store record falls back to the pane check alone.
+// A captain the daemon has no activity for falls back to the pane check alone.
+// A captain whose session is `gone` (crashed, killed) or `ended` is relaunched at once: there is no
+// turn to interrupt, and its pane (a shell now) would never pass the pane check.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn as nodeSpawn } from "node:child_process";
 import { CC_WORKING_RE, discoverCaptainSurface } from "@squadrant/core";
@@ -80,42 +79,34 @@ export function releaseRestartLock(lockPath: string, pid: number): void {
 
 export interface HookState { sessionId: string; lifecycle?: string }
 
-/** Pure. The session cmux has active on a surface (by surface UUID) and its agentLifecycle. */
-export function surfaceHookState(store: unknown, surfaceUuid: string): HookState | undefined {
-  const s = store as {
-    activeSessionsBySurface?: Record<string, { sessionId?: unknown }>;
-    sessions?: Record<string, { agentLifecycle?: unknown }>;
-  } | null;
-  const sessionId = s?.activeSessionsBySurface?.[surfaceUuid]?.sessionId;
-  if (typeof sessionId !== "string") return undefined;
-  const lifecycle = s?.sessions?.[sessionId]?.agentLifecycle;
-  return { sessionId, ...(typeof lifecycle === "string" ? { lifecycle } : {}) };
+/** Pure. A session's activity as the lifecycle word captainIdleVerdict understands. */
+export function lifecycleFromActivity(a: { activity: string; backgroundWork?: boolean }): string {
+  if (a.activity === "idle") return "idle";
+  if (a.activity === "busy") return a.backgroundWork ? "backgroundWorkPending" : "running";
+  if (a.activity === "waiting") return "needsInput";
+  return a.activity; // starting | unknown | ended | gone — never idle
 }
 
-export function readCmuxHookStore(
-  stateDir: string = process.env.CMUX_AGENT_HOOK_STATE_DIR ?? path.join(os.homedir(), ".cmuxterm"),
-): unknown {
-  try { return JSON.parse(fs.readFileSync(path.join(stateDir, "claude-hook-sessions.json"), "utf-8")); } catch { return null; }
+/**
+ * The captain's HookState from the daemon, or undefined (pane check only) when the daemon is unreachable or
+ * predates the `activity` request (it throws or answers an error object instead of an array).
+ */
+export async function daemonCaptainHookState(call: (req: unknown) => Promise<unknown>, project: string): Promise<HookState | undefined> {
+  try { return captainHookState(await call({ kind: "activity", project }), project); } catch { return undefined; }
 }
 
-/** Pure. A surface ref's UUID from `cmux tree --json --id-format both` output. */
-export function surfaceUuidFromTree(treeJson: string, surfaceRef: string): string | undefined {
-  try {
-    const tree = JSON.parse(treeJson) as {
-      windows?: Array<{ workspaces?: Array<{ panes?: Array<{ surfaces?: Array<{ ref?: string; id?: string }> }> }> }>;
-    };
-    return tree.windows
-      ?.flatMap((w) => w.workspaces ?? [])
-      .flatMap((w) => w.panes ?? [])
-      .flatMap((p) => p.surfaces ?? [])
-      .find((s) => s.ref === surfaceRef)?.id;
-  } catch { return undefined; }
+/** Pure. The captain's HookState from the daemon's `activity` reply (undefined when it has no record). */
+export function captainHookState(reply: unknown, project: string): HookState | undefined {
+  if (!Array.isArray(reply)) return undefined;
+  const c = reply.find((r) => r?.role === "captain" && r?.project === project && typeof r?.sessionId === "string");
+  return c ? { sessionId: c.sessionId, lifecycle: lifecycleFromActivity(c) } : undefined;
 }
 
-export type IdleVerdict = { idle: true } | { idle: false; reason: string };
+export type IdleVerdict = { idle: true; exited?: "gone" | "ended" } | { idle: false; reason: string };
 
 /** Pure. `inputState` is cmux >= 0.65's surface.input_state (undefined when unavailable). */
 export function captainIdleVerdict(o: { lifecycle?: string; screen: string | null; inputState?: string }): IdleVerdict {
+  if (o.lifecycle === "gone" || o.lifecycle === "ended") return { idle: true, exited: o.lifecycle };
   if (o.lifecycle !== undefined && o.lifecycle !== "idle" && o.lifecycle !== "backgroundWorkPending") {
     return { idle: false, reason: `hook:${o.lifecycle}` };
   }
@@ -138,7 +129,7 @@ export interface RestartHelperDeps {
   project: string;
   captainName: string;
   runtime: Pick<RuntimeDriver, "status" | "listSurfaces" | "readPaneScreen" | "inputState">;
-  /** cmux hook-store state of the session on the captain's pane; undefined when there is none. */
+  /** The daemon's native activity for the captain (#1178); undefined when there is none (pane check only). */
   hookState: (pane: PaneRef) => Promise<HookState | undefined>;
   /** Runs `launch <project> --fresh --headless`; resolves its exit code. */
   launchFresh: () => Promise<number>;
@@ -165,14 +156,16 @@ export async function runRestartHelper(d: RestartHelperDeps): Promise<RestartOut
   let idlePolls = 0;
   let lastReason = "";
   let lastSession: string | undefined | null = null;
+  let exited: "gone" | "ended" | undefined;
   for (;;) {
     const verdict = await pollOnce(d, (s) => {
       if (s?.sessionId === lastSession) return;
       lastSession = s?.sessionId;
-      d.log(s ? `captain session ${s.sessionId} (hook store + pane)` : "no hook-store record for the captain pane — pane check only");
+      d.log(s ? `captain session ${s.sessionId} (native activity + pane)` : "no native activity for the captain — pane check only");
     }).catch((e: unknown): IdleVerdict => ({ idle: false, reason: `error: ${(e as Error).message}` }));
     if (verdict.idle) {
-      if (++idlePolls >= RESTART_IDLE_POLLS) break;
+      exited = verdict.exited;
+      if (exited || ++idlePolls >= RESTART_IDLE_POLLS) break;
     } else {
       idlePolls = 0;
       if (verdict.reason !== lastReason) d.log(`not idle: ${verdict.reason}`);
@@ -188,7 +181,7 @@ export async function runRestartHelper(d: RestartHelperDeps): Promise<RestartOut
     await sleep(d.pollMs ?? RESTART_POLL_MS);
   }
 
-  d.log("captain idle — running launch --fresh");
+  d.log(exited ? `captain session ${exited}: no turn to interrupt — running launch --fresh` : "captain idle — running launch --fresh");
   const code = await d.launchFresh();
   if (code !== 0) {
     const text = `captain restart ${d.project}: \`squadrant launch ${d.project} --fresh\` exited ${code} — check the restart log and relaunch by hand.`;

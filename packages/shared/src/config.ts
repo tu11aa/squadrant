@@ -300,6 +300,8 @@ export interface SquadrantConfig {
     maxDeferDeliveries?: number;
     /** Consecutive stable-content polls before probing early to avoid a stall (#302). Default: 3 (~3s). */
     stableProbePolls?: number;
+    /** #1177: re-offer a handed-but-unacked captain message after this many ms. Default: 90000. */
+    reofferAfterMs?: number;
   };
   defaults: {
     maxCrew: number;

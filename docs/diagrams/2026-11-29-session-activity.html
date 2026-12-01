@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native session activity — #1178 · squadrant</title>
+<style>
+  :root{--bg:#0b0e14;--panel:#121722;--line:#222c3d;--fg:#e6edf7;--dim:#8b9bb4;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--acc2:#bc8cff;--mono:ui-monospace,Menlo,monospace}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,Segoe UI,sans-serif;padding:40px 24px 80px}
+  .wrap{max-width:1100px;margin:0 auto}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;border-left:3px solid var(--acc);padding-left:10px}
+  .sub{color:var(--dim)}code{font-family:var(--mono);background:#161d2b;padding:2px 6px;border-radius:4px;color:var(--acc2);font-size:.9em}
+  .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}@media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}.card h3{margin:0 0 6px;font-size:14px;color:var(--acc)}
+  button{background:#161d2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;margin:3px;cursor:pointer;font:13px var(--mono)}
+  button:hover{border-color:var(--acc)}button.hook{border-left:3px solid var(--acc2)}button.file{border-left:3px solid var(--ok)}button.floor{border-left:3px solid var(--bad)}
+  #state{font:700 34px var(--mono);margin:6px 0}#meta{color:var(--dim);font:13px var(--mono);min-height:20px}
+  #log{font:12px/1.5 var(--mono);color:var(--dim);max-height:240px;overflow:auto;background:#0e131c;border-radius:8px;padding:10px;margin-top:10px}
+  .busy{color:var(--acc)}.idle{color:var(--ok)}.waiting{color:var(--warn)}.gone{color:var(--bad)}.ended{color:#d070d0}.unknown,.starting{color:var(--dim)}
+  .legend span{display:inline-block;margin-right:14px;font-size:13px}.k1{color:var(--acc2)}.k2{color:var(--ok)}.k3{color:var(--bad)}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Native session activity</h1>
+<p class="sub">#1178 · phase 1 of epic #1180 · the agent's own report is the status; cmux is only the pane host.</p>
+
+<div class="grid">
+  <div class="card"><h3 class="k1">hook</h3>squadrant hooks, captains too: <code>SessionStart(source)</code> binds the pane, <code>SessionEnd</code>, <code>StopFailure</code>, <code>PermissionRequest</code>, <code>UserPromptSubmit</code>, <code>Stop</code>. <code>PermissionRequest</code> comes from the permission gate, only when the dialog stays up. Env-gated; subagent and foreign-agent events dropped.</div>
+  <div class="card"><h3 class="k2">session file</h3><code>~/.claude/sessions/&lt;pid&gt;.json</code>: <code>status</code>, <code>waitingFor</code>, <code>sessionId</code>, <code>procStart</code>. Version-gated (≥ 2.1.0, known status) with hook fallback; in fallback its pid still arms the floor. Latest timestamp wins; clears Esc / rejected-prompt stuck states. Dead-pid leftovers are skipped.</div>
+  <div class="card"><h3 class="k3">pid floor</h3>pid + process start time. Dead or reused pid → <code>ended</code> (SessionEnd seen) or <code>gone</code> (SIGKILL). Never <code>idle</code>. A dead crew is cancelled and the captain told (<code>CREW GONE</code>), even with its tab still open.</div>
+</div>
+
+<h2>Try the reducer</h2>
+<p class="sub">Same rules as <code>ActivityTracker</code>. Timestamps advance with each click; the latest signal wins, a file reading wins a tie.</p>
+<div class="card">
+  <div id="state" class="unknown">unknown</div><div id="meta"></div>
+  <div class="legend"><span class="k1">■ hook</span><span class="k2">■ session file</span><span class="k3">■ floor</span></div>
+  <div>
+    <button class="hook" data-s="hook:SessionStart:startup">SessionStart startup</button>
+    <button class="hook" data-s="hook:SessionStart:clear">SessionStart clear (new session)</button>
+    <button class="hook" data-s="hook:UserPromptSubmit">UserPromptSubmit</button>
+    <button class="hook" data-s="hook:PermissionRequest">PermissionRequest</button>
+    <button class="hook" data-s="hook:Stop">Stop</button>
+    <button class="hook" data-s="hook:SessionEnd">SessionEnd</button>
+    <br>
+    <button class="file" data-s="file:busy">file: busy</button>
+    <button class="file" data-s="file:idle">file: idle (Esc / rejected prompt)</button>
+    <button class="file" data-s="file:waiting">file: waiting</button>
+    <button class="floor" data-s="floor:dead">kill -9 (pid dead)</button>
+    <button class="floor" data-s="floor:reused">pid reused</button>
+    <button data-s="restart">daemon restart</button>
+    <button data-s="reset">reset</button>
+  </div>
+  <div id="log"></div>
+</div>
+
+<h2>Rules</h2>
+<ul>
+  <li><b>Identity</b> = <code>&lt;agent&gt;:&lt;sessionId&gt;</code> + pid/start time + injected pane key. Rebind only on SessionStart <code>startup|clear|resume</code>; only <code>clear</code> keeps the pid (a relaunch takes its new pid from its file). Same pid, new session id ends the old session. A captain or crew no hook reported is discovered from its file.</li>
+  <li><b>Restart</b>: everything reads <code>unknown</code> until a fresh signal; only <code>waiting</code> and the last error are restored.</li>
+  <li><b>Liveness registry</b> is fed from this tracker (<code>source: "agent"</code>); the cmux hook store is not read.</li>
+</ul>
+</div>
+<script>
+let t=0, S;
+const reset=()=>{t=0;S={sid:null,act:'unknown',src:'—',at:0,pid:null,gen:0,endSeen:false,err:null};log('— reset —')};
+const logEl=document.getElementById('log');
+function log(m){logEl.textContent+=m+'\n';logEl.scrollTop=1e9}
+function show(){const e=document.getElementById('state');e.textContent=S.act;e.className=S.act;
+  document.getElementById('meta').textContent=`session ${S.sid||'(unbound)'} · source ${S.src} · at t=${S.at}`+(S.err?` · lastError ${S.err}`:'')}
+function apply(sig){
+  t++;const [kind,a,b]=sig.split(':');
+  if(sig==='reset'){reset();show();return}
+  if(sig==='restart'){S={...S,act:S.act==='waiting'?'waiting':'unknown',src:'restored',at:0};log('daemon restart → '+S.act+' (restored)');show();return}
+  if(kind==='hook'){
+    if(a==='SessionStart'){if(!['startup','clear','resume'].includes(b)){log('ignored (not a rebind)');return}
+      if(S.sid&&b==='clear')log(`session ended: claude:${S.sid}`);
+      S={...S,sid:b==='clear'?'S'+(++S.gen+1):(S.sid||'S1'),act:'starting',src:'hook',at:t,endSeen:false};log(`hook SessionStart(${b}) → bound ${S.sid}`);show();return}
+    if(!S.sid||['ended','gone'].includes(S.act)){log('ignored (no live session)');return}
+    const m={UserPromptSubmit:'busy',Stop:'idle',PermissionRequest:'waiting',SessionEnd:'ended'};
+    S={...S,act:m[a],src:'hook',at:t,endSeen:a==='SessionEnd'||S.endSeen};log(`hook ${a} → ${S.act}`);show();return}
+  if(kind==='file'){
+    if(!S.sid||['ended','gone'].includes(S.act)){log('file ignored (no live session)');return}
+    S={...S,act:a,src:'session-file',at:t};log(`file status=${a} → ${a}`);show();return}
+  if(kind==='floor'){
+    if(['ended','gone'].includes(S.act)){return}
+    S={...S,act:S.endSeen?'ended':'gone',src:'pid-floor',at:t};log(`floor: ${a} → ${S.act} (never idle)`);show()}
+}
+document.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>apply(b.dataset.s));
+reset();show();
+</script>
+</body></html>

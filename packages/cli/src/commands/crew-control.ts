@@ -467,7 +467,8 @@ export function addControlPlaneCrewCommands(crew: Command): void {
     .option("--error <e>", "Error message (failed)")
     .option("--task-id <id>", "Explicit task id (codex; overrides SQUADRANT_CREW_TASK_ID env)")
     .option("--project <p>", "Explicit project (codex; overrides SQUADRANT_CREW_PROJECT env)")
-    .action(async (state: string, opts: { message?: string; question?: string; error?: string; taskId?: string; project?: string }) => {
+    .option("--idempotency-key <k>", "A retry of this signal with the same key is applied once (#1177)")
+    .action(async (state: string, opts: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string }) => {
       if (state !== "done" && state !== "blocked" && state !== "failed" && state !== "review") {
         process.stderr.write(`unknown signal '${state}' (expected: done|blocked|failed|review)\n`);
         process.exit(2);
@@ -479,6 +480,7 @@ export function addControlPlaneCrewCommands(crew: Command): void {
           ...(opts.error !== undefined ? { error: opts.error } : {}),
           ...(opts.taskId !== undefined ? { taskId: opts.taskId } : {}),
           ...(opts.project !== undefined ? { project: opts.project } : {}),
+          ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
         }, { call: squadrantdCall });
         process.stdout.write(`${line}\n`);
         process.exit(0);

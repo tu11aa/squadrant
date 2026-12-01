@@ -22,11 +22,12 @@ import { createEventsSource } from "@squadrant/core";
 export type { SquadrantdOpts } from "@squadrant/core";
 export { defaultIsPidAlive } from "@squadrant/core";
 export { discoverCaptainSurface } from "@squadrant/core";
-import type { AttachFrame } from "@squadrant/core";
-import type { PaneRef } from "@squadrant/shared";
+import type { AttachFrame, SessionActivity } from "@squadrant/core";
+import { crewTag } from "@squadrant/core";
+import type { PaneRef, TaskRecord, ControlEvent } from "@squadrant/shared";
 import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerSource,
-         ClaudePeerRegistrySource, createOpencodeFactAdapter, syncShippedOpencodeSkills } from "@squadrant/agents";
-import { CmuxEventsBridge, DaemonCmux, CmuxStoreSource, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
+         ClaudePeerRegistrySource, ClaudeActivityAdapter, createOpencodeFactAdapter, syncShippedOpencodeSkills } from "@squadrant/agents";
+import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir,
@@ -312,7 +313,6 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     log,
   });
 
-  const cmuxStoreSource = new CmuxStoreSource({ log });
   // #615: opt-in env overlay — defaults.claudeEnv deep-merges into ~/.claude/settings.json
   // 'env' (e.g. AFK timeouts). Absent ⇒ installClaudeHooks writes nothing to env.
   const nativeHookSource = new NativeHookSource({
@@ -335,13 +335,28 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // #667 slice 1: claude's own session registry (~/.claude/sessions/<pid>.json).
   // Polled, but origin:"agent" — see the note in registry.ts on why.
   const claudePeerRegistrySource = new ClaudePeerRegistrySource({ log });
+  // #1178: native session activity — Claude's own status file + pid floor feed ctx.activity; the
+  // squadrant hooks (incl. captains') feed it over the `session-activity` request.
+  const claudeActivityAdapter = new ClaudeActivityAdapter({
+    projects: () => loadConfig().projects,
+    crews: () => store.listAll()
+      .filter((r) => r.mode === "interactive" && r.provider === "claude" && !TERMINAL_STATES.has(r.state))
+      .map((r) => ({ id: r.id, project: r.project, cwd: r.cwd })),
+    log,
+  });
+  // A crew whose process died (SIGKILL/crash, or exited) is reported by the pid+start-time floor.
+  ctx.activityHealth = () => claudeActivityAdapter.health();
+  ctx.activity.onGone = (s) => {
+    void reapDeadCrew(s, { list: () => store.listAll(), handle: (req) => ctx.d.handle(req), notify: (a) => ctx.notify(a) })
+      .catch((e: unknown) => log(`activity: reap of ${s.paneKey} failed: ${(e as Error).message}`));
+  };
 
   // B4: register for per-source health aggregation in the snapshot. Registering
   // is inert (no I/O) — only start() below (VITEST-guarded) actually runs a
   // source, so health() correctly reports inactive until then.
   ctx.lifecycleSources = [
     eventsSource,
-    cmuxStoreSource, nativeHookSource, codexAppServerSource,
+    nativeHookSource, codexAppServerSource,
     claudePeerRegistrySource,
   ];
 
@@ -493,45 +508,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     catch (e) { log(`events source start failed: ${(e as Error).message}`); }
   };
 
-  // A1: start cmux store-file backup lifecycle source alongside CmuxEventsBridge (B1).
-  // startDaemon() guarantees ctx.d is set before returning. Skipped under vitest
-  // (mirrors the B1 guard in start.ts — real fs.watch would touch disk in tests).
+  // A1 (cmux store-file lifecycle source) was removed in #1178: session status is the agent's own report.
   if (!process.env.VITEST) {
-    const prevSnaps = new Map<string, LifecycleSnapshot>();
-    const storeDeps: LifecycleSourceDeps = {
-      resolve: (hint) => {
-        if (!hint.cwd && hint.pid == null) return undefined;
-        return store.listAll().find(
-          (r) => r.mode === "interactive" && !TERMINAL_STATES.has(r.state) &&
-            (r.cwd === hint.cwd || (hint.pid != null && r.pid === hint.pid)),
-        );
-      },
-      report: (snap) => {
-        const found = store.listAll().find((r) => r.id === snap.taskId);
-        if (!found) return;
-        const prev = prevSnaps.get(snap.taskId);
-        const newState = reduceLifecycle(prev, snap);
-        const changed = !prev || newState !== prev.state;
-        prevSnaps.set(snap.taskId, snap);
-        if (!snap.alive) {
-          void ctx.d.handle({ kind: "event", project: found.project, event: { type: "task.session.ended", id: snap.taskId } });
-          return;
-        }
-        if (!changed) return;
-        if (newState === "idle") {
-          void ctx.d.handle({ kind: "event", project: found.project, event: { type: "task.turn.completed", id: snap.taskId, turnId: "cmux-store" } });
-        } else if (newState === "running") {
-          void ctx.d.handle({ kind: "event", project: found.project, event: { type: "task.progress", id: snap.taskId } });
-        } else if (newState === "needsInput") {
-          const question = snap.detail?.note ?? snap.detail?.reason ?? "crew awaiting input";
-          void ctx.d.handle({ kind: "event", project: found.project, event: { type: "task.blocked", id: snap.taskId, reason: "needsInput", question } });
-        }
-      },
-      log,
-    };
-    try { cmuxStoreSource.start(storeDeps); }
-    catch (e) { log(`cmux store source start failed: ${(e as Error).message}`); }
-
     // C1: start native hook source (primary LifecycleSource C). Installs squadrant-
     // owned hooks into ~/.claude/settings.json (idempotent, namespaced per D4).
     try { nativeHookSource.install(); }
@@ -628,6 +606,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     try { claudePeerRegistrySource.start(claudeSourceDeps); }
     catch (e) { log(`claude peer registry source start failed: ${(e as Error).message}`); }
 
+    try { claudeActivityAdapter.start(ctx.activity); }
+    catch (e) { log(`claude activity adapter start failed: ${(e as Error).message}`); }
+
     startEventsLifecycleSource();
   }
 
@@ -713,10 +694,10 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
 
   const origStop = h.stop.bind(h);
   h.stop = async (reason?: string) => {
-    try { cmuxStoreSource.stop(); } catch { /* best-effort */ }
     try { nativeHookSource.stop(); } catch { /* best-effort */ }
     try { codexAppServerSource.stop(); } catch { /* best-effort */ }
     try { claudePeerRegistrySource.stop(); } catch { /* best-effort */ }
+    try { claudeActivityAdapter.stop(); } catch { /* best-effort */ }
     try { eventsSource.stop(); } catch { /* best-effort */ }
     return origStop(reason);
   };
@@ -746,6 +727,33 @@ function logCrashMarker(kind: "uncaughtException" | "unhandledRejection", err: u
     uptimeMs: Math.round(process.uptime() * 1000),
     inFlightDelivery: null, // crash path has no access to the delivery loop's live state
   }, (m: string) => process.stderr.write(`[squadrantd] ${new Date().toISOString()} ${m}\n`));
+}
+
+/**
+ * #1186 F1: the pid floor saw a crew's process die. Its cmux tab (the shell) usually stays open, so the
+ * event carries `source: "pid-floor"` to pass the reducer's surface guard, and the captain is told —
+ * `cancelled` itself pushes nothing.
+ */
+export async function reapDeadCrew(
+  s: SessionActivity,
+  d: {
+    list: () => TaskRecord[];
+    handle: (req: { kind: "event"; project: string; event: ControlEvent }) => Promise<unknown>;
+    notify: (a: { project: string; message: string; record: TaskRecord; event: ControlEvent }) => Promise<void> | void;
+  },
+): Promise<void> {
+  if (s.role !== "crew") return;
+  const taskId = s.paneKey.replace(/^crew:/, "");
+  const found = d.list().find((r) => r.id === taskId && !TERMINAL_STATES.has(r.state));
+  if (!found) return;
+  const event: ControlEvent = { type: "task.session.ended", id: found.id, source: "pid-floor" };
+  const next = await d.handle({ kind: "event", project: found.project, event }) as TaskRecord | undefined;
+  if (next?.state !== "cancelled" || next.operatorHold) return;
+  const how = s.activity === "ended" ? "its session ended and the process exited" : "its process died without a SessionEnd (killed or crashed)";
+  await d.notify({
+    project: found.project, record: next, event,
+    message: `CREW GONE ${crewTag(next)}: ${how}, so the task was cancelled. Its tab may still be open; reopen or respawn it if the work should continue.`,
+  });
 }
 
 /**
