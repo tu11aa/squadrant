@@ -36,6 +36,11 @@ describe("evaluateAutopilot", () => {
     expect(b.messages).toHaveLength(1);
     expect(b.messages[0]).toMatch(/safe again/);
   });
+  it("a daytime run (machineCheck false) never nags about charger or battery", () => {
+    const day = newRun({ project: "p", plan: "/plan.md", integrationBranch: "autopilot/p", base: "develop", now: T0, machineCheck: false });
+    expect(ev(day, [], T0, { onAC: false, batteryPct: 10, sleepDisabled: false }).messages).toEqual([]);
+    expect(ev(run(), [], T0, { onAC: false, batteryPct: 10, sleepDisabled: false }).messages).toHaveLength(1);
+  });
   it("low battery counts as unsafe", () => {
     expect(ev(run(), [], T0, { ...OK, batteryPct: 15 }).messages[0]).toMatch(/battery low/);
   });
@@ -69,6 +74,11 @@ describe("evaluateAutopilot", () => {
     expect(a.messages).toHaveLength(1);
     expect(a.messages[0]).toMatch(/do not merge/);
     expect(ev(a.run, [task({ id: "x", state: "done" })], T0 + 10).messages).toEqual([]);
+  });
+  it("completion with a failed crew says so and names it", () => {
+    const m = ev(run(), [task({ id: "x", name: "crew-1", state: "failed" }), task({ id: "y", state: "done" })], T0 + 9).messages[0];
+    expect(m).toMatch(/1 failed \(crew-1\)/);
+    expect(m).toMatch(/Re-task or park/);
   });
   it("a new live crew re-arms the completion message", () => {
     const a = ev(run(), [task({ id: "x", state: "done" })], T0 + 9);

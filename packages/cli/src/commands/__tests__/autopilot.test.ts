@@ -41,6 +41,7 @@ describe("squadrant autopilot start/stop", () => {
   it("--no-machine-check starts a daytime run on battery", async () => {
     const { deps } = mk({ readMachine: async () => { throw new Error("must not be read"); } });
     expect((await runAutopilotStart("p", { plan: "/tmp/plan.md", machineCheck: false }, deps)).ok).toBe(true);
+    expect(readRun(deps.stateRoot, "p")?.machineCheck).toBe(false);
   });
   it("refuses an unknown project, a missing plan, and a second active run", async () => {
     expect((await runAutopilotStart("p", { plan: "/x" }, mk({ isRegistered: () => false }).deps)).ok).toBe(false);

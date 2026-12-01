@@ -45,6 +45,8 @@ export interface AutopilotRun {
   startedAt: number;
   status: "active" | "stopped";
   stoppedAt?: number;
+  /** false for a daytime run (start --no-machine-check): charger and battery are not the captain's concern. Absent = true. */
+  machineCheck?: boolean;
   /** Latches so the captain hears each change once. */
   latch: {
     machineUnsafe?: boolean;
@@ -74,8 +76,8 @@ export function writeRun(stateRoot: string, run: AutopilotRun): void {
   renameSync(`${p}.tmp`, p);
 }
 
-export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number }): AutopilotRun {
-  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {} };
+export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean }): AutopilotRun {
+  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}) };
 }
 
 export interface TrackedTask {
@@ -114,7 +116,7 @@ export function evaluateAutopilot(i: EvaluateInput): EvaluateResult {
   if (run.status !== "active") return { run, messages };
 
   // machine
-  const unsafe = i.machine.onAC === false || (i.machine.batteryPct !== null && i.machine.batteryPct < minBattery);
+  const unsafe = run.machineCheck !== false && (i.machine.onAC === false || (i.machine.batteryPct !== null && i.machine.batteryPct < minBattery));
   if (unsafe && !run.latch.machineUnsafe) {
     run.latch.machineUnsafe = true;
     messages.push(`AUTOPILOT: machine unsafe (${i.machine.onAC === false ? "charger disconnected" : "battery low"}, ${i.machine.batteryPct ?? "?"}%). Do not spawn new crews. Let running crews finish their step, write the handoff and the report, then notify the operator.`);
@@ -151,7 +153,13 @@ export function evaluateAutopilot(i: EvaluateInput): EvaluateResult {
 
   // everything finished
   if (mine.length > 0 && live.length === 0) {
-    if (!run.latch.allDone) { run.latch.allDone = true; messages.push("AUTOPILOT: every crew of this run has finished. Verify the integration branch, open the one PR into the base branch (do not merge it), write the report and notify the operator."); }
+    if (!run.latch.allDone) {
+      run.latch.allDone = true;
+      const failed = mine.filter((t) => t.state === "failed");
+      messages.push(failed.length
+        ? `AUTOPILOT: every crew of this run has finished, but ${failed.length} failed (${failed.map(label).join(", ")}). Re-task or park those items first (see the gap rules), then verify the integration branch, open the one PR into the base branch (do not merge it), write the report and notify the operator.`
+        : "AUTOPILOT: every crew of this run has finished. Verify the integration branch, open the one PR into the base branch (do not merge it), write the report and notify the operator.");
+    }
   } else if (live.length > 0) run.latch.allDone = false;
 
   const counts: Record<string, number> = {};

@@ -57,6 +57,7 @@ export async function runAutopilotStart(
   const run = newRun({
     project, plan, base: opts.base ?? "develop", now: deps.now(),
     integrationBranch: opts.branch ?? `autopilot/${slug(project)}-${date}`,
+    machineCheck: !skipMachine,
   });
   writeRun(deps.stateRoot, run);
   await deps.tellCaptain(project, START_MESSAGE(run));
