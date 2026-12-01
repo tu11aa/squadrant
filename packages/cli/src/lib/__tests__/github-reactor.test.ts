@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getDefaultConfig } from "@squadrant/shared";
-import { diffProject, runGithubReactorTick, readProjectState, type GhApi, type PrSnapshot } from "../github-reactor.js";
+import { diffProject, runGithubReactorTick, readProjectState, reactorIntervalMs, REACTOR_CONCURRENCY, type GhApi, type PrSnapshot } from "../github-reactor.js";
 
 let dir: string;
 beforeEach(() => { logs.length = 0; dir = fs.mkdtempSync(path.join(os.tmpdir(), "gh-reactor-")); });
@@ -139,5 +139,36 @@ describe("runGithubReactorTick", () => {
     expect(readProjectState(dir, "p1")!.prs["7"].seenComments).toEqual([]);
     await t.run();
     expect(t.sent).toHaveLength(1);
+  });
+});
+
+describe("reactorIntervalMs", () => {
+  it("defaults to 120s, honours config, floors at 30s", () => {
+    const c = getDefaultConfig();
+    expect(reactorIntervalMs(c)).toBe(120_000);
+    c.githubReactor = { enabled: true, intervalMs: 300_000 };
+    expect(reactorIntervalMs(c)).toBe(300_000);
+    c.githubReactor = { enabled: true, intervalMs: 1000 };
+    expect(reactorIntervalMs(c)).toBe(30_000);
+  });
+});
+
+describe("runGithubReactorTick concurrency", () => {
+  it("polls projects in parallel, bounded by REACTOR_CONCURRENCY, and one failure does not stop the rest", async () => {
+    const config = getDefaultConfig();
+    const names = Array.from({ length: REACTOR_CONCURRENCY + 3 }, (_, i) => `p${i}`);
+    config.projects = Object.fromEntries(names.map((n) => [n, { path: n === "p0" ? "/nonexistent-reactor-path" : dir, captainName: n, spokeVault: "", host: "" }]));
+    config.githubReactor = { enabled: true };
+    let inFlight = 0, peak = 0, calls = 0;
+    const api: GhApi = {
+      viewer: async () => "me",
+      listOpen: async () => { calls++; inFlight++; peak = Math.max(peak, inFlight); await new Promise((r) => setTimeout(r, 20)); inFlight--; return []; },
+      final: async () => undefined,
+    };
+    await runGithubReactorTick({ stateRoot: dir, config, api, isOpen: async () => true, appendCaptainMessage: async () => 1, isDelivered: async () => true, log: (m) => logs.push(m) });
+    expect(calls).toBe(names.length - 1); // p0 failed on its missing path, others still polled
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(REACTOR_CONCURRENCY);
+    expect(logs.some((m) => /p0.*path not found/.test(m))).toBe(true);
   });
 });
