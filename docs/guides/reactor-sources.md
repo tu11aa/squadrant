@@ -53,25 +53,31 @@ One run is one child process. The daemon spawns the source's command, writes one
 **stdin**
 
 ```json
-{ "source": "github", "topics": ["acme/app", "acme/core"], "live": ["acme/app"], "state": null, "config": {} }
+{ "source": "github", "topics": ["acme/app", "acme/core", "acme/lib"], "live": ["acme/app", "acme/core"],
+  "state": { "topics": { "acme/app": { "initializedAt": "2026-11-28T07:00:00Z", "prs": {} },
+                         "acme/core": { "initializedAt": "2026-11-30T07:00:00Z", "prs": {} },
+                         "acme/lib": { "initializedAt": "2026-11-29T07:00:00Z", "prs": {} } } },
+  "config": {} }
 ```
 
-- `state` is whatever the source returned last time, or `null` on the first run. squadrant stores it in `<stateRoot>/reactor/sources/<source>.state.json` and never looks inside it.
+- `state` is whatever the source returned last time (shortened here: real GitHub state lists the tracked PRs), or `null` on the first run. squadrant stores it in `<stateRoot>/reactor/sources/<source>.state.json` and never looks inside it.
 - `config` is empty today.
-- The source is run every tick even when `live` is empty, so it can drop state for topics that left `topics`. It should make no network calls then.
+- The source is run every tick, even when `live` is empty, while any project has the reactor on and the source is not paused by a rate limit, so it can drop state for topics that left `topics`. It should make no network calls then.
 
 **stdout**
 
 ```json
 {
   "events": [
-    { "id": "gh:acme/core#88:comment:IC_kw123", "topic": "acme/core", "kind": "comment", "subject": "PR #88",
-      "summary": "💬 PR #88 new review (APPROVED) from @alice: \"looks good\" (https://github.com/acme/core/pull/88)",
-      "url": "https://github.com/acme/core/pull/88", "occurredAt": "2026-12-01T08:00:00Z" }
+    { "id": "gh:acme/app#88:comment:PRR_kw123", "topic": "acme/app", "kind": "comment", "subject": "PR #88",
+      "summary": "💬 PR #88 new review (APPROVED) from @alice: \"looks good\" (https://github.com/acme/app/pull/88)",
+      "url": "https://github.com/acme/app/pull/88" }
   ],
-  "state": { "topics": { "acme/core": { "initializedAt": "2026-12-01T07:00:00Z", "prs": {} } } },
+  "state": { "topics": { "acme/app": { "initializedAt": "2026-11-28T07:00:00Z", "prs": {} },
+                         "acme/core": { "initializedAt": "2026-11-30T07:00:00Z", "prs": {} },
+                         "acme/lib": { "initializedAt": "2026-11-29T07:00:00Z", "prs": {} } } },
   "errors": [
-    { "topic": "acme/app", "message": "HTTP 502" },
+    { "topic": "acme/core", "message": "HTTP 502" },
     { "message": "API rate limit exceeded", "kind": "rate_limit", "retryAfter": "2026-12-01T09:05:00Z" }
   ]
 }
