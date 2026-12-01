@@ -1,0 +1,245 @@
+# Reactor Subscriptions Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Projects subscribe to other repos' GitHub PR events. Each repo is polled once per tick into a shared per-source pool, and every project reads that pool through its own cursor, with a delivery receipt.
+
+**Architecture:** `packages/cli/src/lib/reactor/` replaces `github-reactor.ts`. The GitHub source keeps today's change detection behind `ReactorSource.poll({topics, live, state})`. `pool.ts` owns the append-only JSONL pool. `delivery.ts` owns per-project cursors, the receipt and rendering. `tick.ts` orchestrates, and `migrate.ts` imports v1 state.
+
+**Tech Stack:** TypeScript (ESM), Node fs, `gh` CLI via `execFile`, vitest.
+
+**Spec:** `docs/specs/2026-12-01-reactor-subscriptions-design.md`
+
+## Global Constraints
+
+- Every tick never throws. A failure in one source, topic or project is logged and never affects another.
+- Config is re-read every tick; no restart is needed. Interval: `config.reactor.intervalMs ?? config.githubReactor.intervalMs ?? 120000`, minimum 30000.
+- Effective enable: `override.reactor.enabled ?? config.reactor.enabled ?? config.githubReactor.enabled ?? false`.
+- GitHub topic = `owner/repo` (`nameWithOwner`). PR selection stays `--author @me`.
+- Event id rule: derived from upstream data or stored source state, never poll time. Ids: `gh:<topic>#<n>:comment:<commentKey>`, `gh:<topic>#<n>:merged`, `gh:<topic>#<n>:closed`, `gh:<topic>#<n>:conflict:<k>` (`k` = per-PR conflict counter in source state).
+- Retention: 7 days (`POOL_MAX_AGE_MS = 7 * 24 * 3600 * 1000`), measured on the pool's own `at` stamp.
+- State paths under `<stateRoot>/reactor/`: `pools/<source>.jsonl`, `sources/<source>.state.json`, `projects/<project>.json`. Whole-file writes use tmp + rename.
+- Test command: `pnpm vitest run packages/cli/src/lib/reactor` (repo-wide `pnpm test` before the final commit). Lint: `pnpm lint`.
+- Public repo: no company or private repo names in code, tests, docs or commits. Use `acme/app`, `acme/core`.
+- Do not touch CHANGELOG.md.
+
+## Review Focus
+
+1. **A project's own repo with no other subscriber, while its captain is down:** the repo leaves `live` but stays in `topics`. State is kept, and events during the outage arrive when the captain is back. Test in Task 3 and Task 5.
+2. **Two projects pointing at the same repo** (e.g. two checkouts): one topic, one poll, one baseline, and both projects get the event. Test in Task 5.
+3. **A crash between pool append and source-state write:** a re-poll yields the same ids, and the pool dedupe drops them, so there is no second captain message. Test in Task 5.
+4. **A torn last line in a pool file** (crash mid-append): reads skip it, and the next append doesn't fuse onto it. Test in Task 2.
+5. **Dev daemon with an isolated config:** subscriptions are read from the isolated config dir, not `~/.config/squadrant/projects`. Wiring in Task 7; proven by the live check in Task 8.
+
+---
+
+## File structure
+
+| File | Responsibility |
+|---|---|
+| `packages/shared/src/config.ts` (modify) | `reactor?: { enabled?: boolean; intervalMs?: number }` on `SquadrantConfig` |
+| `packages/shared/src/project-config.ts` (modify) | `reactor?: { enabled?: boolean; subscribe?: Record<string, string[]> }` on `ProjectOverrideConfig` |
+| `packages/cli/src/lib/reactor/types.ts` | `SourceEvent`, `PoolEvent`, `ReactorSource`, `ProjectCursor` |
+| `packages/cli/src/lib/reactor/config.ts` | enable/interval resolution, per-project topic lists |
+| `packages/cli/src/lib/reactor/pool.ts` | JSONL pool: read, append with dedupe, head, compact |
+| `packages/cli/src/lib/reactor/sources/github.ts` | `GhApi`, `realGh`, `diffPrs`, `createGithubSource` |
+| `packages/cli/src/lib/reactor/delivery.ts` | project cursor I/O, receipt, collect, render |
+| `packages/cli/src/lib/reactor/migrate.ts` | v1 `github-reactor/<project>.json` import |
+| `packages/cli/src/lib/reactor/tick.ts` | `runReactorTick`: the whole pass |
+| `packages/cli/src/lib/reactor/__tests__/*.test.ts` | one test file per module above |
+| `packages/cli/src/squadrantd.ts` (modify) | wiring swap |
+| `packages/cli/src/lib/github-reactor.ts` + its test (delete) | replaced, tests ported |
+| `docs/reference.md` (modify), `docs/guides/reactor-sources.md` (create) | docs + handbook |
+
+---
+
+### Task 1: Config types and resolution
+
+**Files:**
+- Modify: `packages/shared/src/config.ts:284` (next to `githubReactor`, which stays, marked legacy in its doc comment)
+- Modify: `packages/shared/src/project-config.ts:20-33`
+- Create: `packages/cli/src/lib/reactor/types.ts`, `packages/cli/src/lib/reactor/config.ts`
+- Test: `packages/cli/src/lib/reactor/__tests__/config.test.ts`
+
+**Interfaces:**
+- Produces (`types.ts`):
+  ```ts
+  export interface SourceEvent { id: string; topic: string; kind: string; summary: string; subject?: string; url?: string; occurredAt?: string }
+  export interface PoolEvent extends SourceEvent { seq: number; source: string; at: string /* ISO, stamped on append */ }
+  export interface ReactorSource { id: string; label: string /* "GitHub" */; poll(input: { topics: string[]; live: string[]; state: unknown }): Promise<{ events: SourceEvent[]; state: unknown }> }
+  export interface ProjectCursor { acked: Record<string, number>; since: Record<string, number> /* key "<source>:<topic>" */; pending?: { mailboxSeq: number; upTo: Record<string, number> } }
+  ```
+- Produces (`config.ts`):
+  - `DEFAULT_REACTOR_INTERVAL_MS = 120_000`
+  - `reactorIntervalMs(config: SquadrantConfig): number`
+  - `reactorEnabledFor(config: SquadrantConfig, override: ProjectOverrideConfig): boolean`
+  - `projectTopics(sourceId: string, ownTopic: string | undefined, override: ProjectOverrideConfig): string[]`: own topic first (github only), then `override.reactor.subscribe[sourceId]`, deduped.
+
+- [ ] **Step 1: Write the failing tests** in `config.test.ts`:
+  - `reactorIntervalMs`: default 120000; `reactor.intervalMs: 300000` → 300000; legacy `githubReactor.intervalMs: 300000` → 300000 when `reactor` is absent; 1000 → 30000.
+  - `reactorEnabledFor`: all absent → false; `githubReactor.enabled: true` → true; `reactor.enabled: true` + override `{reactor:{enabled:false}}` → false; `reactor.enabled` absent + override `enabled: true` → true.
+  - `projectTopics("github", "acme/app", {reactor:{subscribe:{github:["acme/core","acme/app"]}}})` → `["acme/app","acme/core"]`; own `undefined` → `["acme/core"]`; `projectTopics("clickup", "acme/app", …)` with no clickup subscriptions → `[]`.
+- [ ] **Step 2:** `pnpm vitest run packages/cli/src/lib/reactor/__tests__/config.test.ts` → FAIL (module not found).
+- [ ] **Step 3:** Add the two config fields and implement `types.ts` and `config.ts`. The own topic is prepended only for `sourceId === "github"`.
+- [ ] **Step 4:** Re-run → PASS. `pnpm lint` → clean.
+- [ ] **Step 5:** Commit `feat(reactor): per-project reactor config and subscription topics`.
+
+### Task 2: Pool
+
+**Files:**
+- Create: `packages/cli/src/lib/reactor/pool.ts`
+- Test: `packages/cli/src/lib/reactor/__tests__/pool.test.ts`
+
+**Interfaces:**
+- Consumes: `SourceEvent`, `PoolEvent` (Task 1).
+- Produces:
+  - `readPool(stateRoot: string, source: string): PoolEvent[]`: skips unparsable lines.
+  - `poolHead(stateRoot: string, source: string): number`: last seq, 0 if empty or missing.
+  - `appendEvents(stateRoot: string, source: string, events: SourceEvent[], now: Date): PoolEvent[]`: returns the appended events (ids already in the pool, or repeated within the batch, are skipped). Seqs continue from the head.
+  - `compactPool(stateRoot: string, source: string, keepAfterSeq: number, now: Date, maxAgeMs?: number): number`: drops `seq <= keepAfterSeq` and `at` older than `maxAgeMs` (default `POOL_MAX_AGE_MS`). Returns the dropped count and rewrites only if > 0. A rewrite keeps the original seqs, so they are never renumbered.
+  - `POOL_MAX_AGE_MS`
+
+- [ ] **Step 1: Write the failing tests:**
+  - appending 2 events to an empty pool gives seqs 1 and 2 with `source` and `at` set, and `poolHead` = 2;
+  - appending a batch whose ids repeat an existing id (and repeat within the batch) appends only the new ones, and the returned length matches;
+  - a file ending in a torn line (`'{"seq":3,"id":'`, no newline): `readPool` returns the 2 good events, and the next append writes a valid line 3 that `readPool` returns (the torn fragment is not fused onto it);
+  - `compactPool(…, 1, now)` drops seq 1 and keeps seq 2, and `poolHead` is still 2; an event with `at` 8 days old is dropped even above `keepAfterSeq`; with nothing to drop the file's mtime is unchanged.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Append: before writing, if the file is non-empty and doesn't end in `\n`, truncate it back to after the last `\n`. Then `fs.appendFileSync` the new lines. Compact uses tmp + rename.
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(reactor): append-only per-source event pool with id dedupe and retention`.
+
+### Task 3: GitHub source
+
+**Files:**
+- Create: `packages/cli/src/lib/reactor/sources/github.ts` (move `PrSnapshot`, `CommentInfo`, `TrackedPr`, `PrFinal`, `gh()`, `mapLimit`, `REACTOR_CONCURRENCY = 4` from `github-reactor.ts`)
+- Test: `packages/cli/src/lib/reactor/__tests__/github-source.test.ts` (port the `diffProject` and `diffProject review lines` cases from `packages/cli/src/lib/__tests__/github-reactor.test.ts`)
+
+**Interfaces:**
+- Consumes: `ReactorSource`, `SourceEvent` (Task 1).
+- Produces:
+  - `TrackedPr` gains `conflicts?: number`.
+  - `interface TopicState { initializedAt: string; prs: Record<string, TrackedPr> }`, `interface GithubState { topics: Record<string, TopicState> }`
+  - `diffPrs(topic: string, prev: TopicState, open: PrSnapshot[], finals: Record<string, PrFinal | undefined>, me?: string): { events: SourceEvent[]; next: TopicState }`: today's `diffProject` rules unchanged, and each event's `summary` is today's line text verbatim.
+  - `interface GhApi { viewer(): Promise<string>; repoOf(cwd: string): Promise<string>; listOpen(repo: string): Promise<PrSnapshot[]>; final(repo: string, num: number): Promise<PrFinal | undefined> }` and `realGh: GhApi` (`gh pr list -R <repo> --author @me …`, `gh api repos/<repo>/pulls/<n>/comments --paginate --slurp`, `gh pr view <n> -R <repo> …`, `repoOf` = `gh repo view --json nameWithOwner -q .nameWithOwner` run in `cwd`, which throws `project path not found: <cwd>` when the path is missing).
+  - `createGithubSource(api?: GhApi, log?: (m: string) => void): ReactorSource` (`id: "github"`, `label: "GitHub"`).
+
+- [ ] **Step 1: Write the failing tests:**
+  - the ported diff cases, asserting `events.map(e => e.summary)` where they asserted `lines`;
+  - ids: a new comment `b` on PR 7 of `acme/core` gives `gh:acme/core#7:comment:b`; merged gives `gh:acme/core#7:merged`; MERGEABLE→CONFLICTING gives `…#7:conflict:1` and `next.prs["7"].conflicts === 1`; then CONFLICTING→MERGEABLE→CONFLICTING gives `…#7:conflict:2`; diffing the same `prev` twice gives identical ids (re-poll stability);
+  - `poll`: a topic first in `live` is baselined silently (no events, state has it); a topic in `topics` but not in `live` causes no `listOpen` call and its state is unchanged; a topic absent from `topics` is removed from state; `listOpen` throwing for one topic keeps that topic's old state and logs, while another topic still yields its events; `viewer` is not called when `live` is empty; at most `REACTOR_CONCURRENCY` `listOpen` calls are in flight.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. `poll` parses `state` as `GithubState` (anything else → `{ topics: {} }`), polls `live` topics through `mapLimit`, and returns the next state. Finals are fetched only for tracked PRs missing from the open list (today's rule).
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(reactor): GitHub source behind ReactorSource with stable event ids`.
+
+### Task 4: Delivery
+
+**Files:**
+- Create: `packages/cli/src/lib/reactor/delivery.ts`
+- Test: `packages/cli/src/lib/reactor/__tests__/delivery.test.ts`
+
+**Interfaces:**
+- Consumes: `ProjectCursor`, `PoolEvent`, `ReactorSource` (Task 1); `readPool`, `poolHead` (Task 2).
+- Produces:
+  - `readCursorFile(stateRoot, project): ProjectCursor | undefined`, `writeCursorFile(stateRoot, project, c)`, `deleteCursorFile(stateRoot, project)`
+  - `syncSubscriptions(c: ProjectCursor | undefined, topicsBySource: Record<string, string[]>, heads: Record<string, number>): ProjectCursor`: a missing cursor gets `acked = heads`; every `<source>:<topic>` key without a `since` entry gets `since = heads[source]`; `since` keys no longer subscribed are deleted.
+  - `collect(c: ProjectCursor, topicsBySource: Record<string, string[]>, pools: Record<string, PoolEvent[]>): { events: PoolEvent[]; upTo: Record<string, number>; expired: Record<string, number> }`: picks events with `seq > acked[source]`, a subscribed topic and `seq > since[key]`. `upTo` = last seq per pool, or `acked` if the pool is empty. `expired[source] = max(0, firstSeq - acked - 1)` when the first retained seq is past `acked + 1`.
+  - `renderMessage(project: string, ownTopics: Record<string, string | undefined>, labels: Record<string, string>, events: PoolEvent[], expired: Record<string, number>): string`: groups by source+topic, own topic first. The own topic's header is `${label} update for ${project}:` (exactly today's `GitHub update for <project>:`). Others use `${label} update from ${topic}:`. Each line is the event's `summary`. A first line `(up to N ${label} events expired before delivery)` is added only when `expired[source] > 0`.
+  - `deliverProject(o: { stateRoot; project; topicsBySource; ownTopics; labels; isDelivered(project, seq): Promise<boolean>; appendCaptainMessage(project, text): Promise<number> }): Promise<void>`: receipt → collect → send per spec §6. It writes `pending` only after `appendCaptainMessage` resolves; if there are no events, `acked = upTo`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `syncSubscriptions(undefined, {github:["acme/app"]}, {github:5})` → `{acked:{github:5}, since:{"github:acme/app":5}}`; adding `acme/core` later with head 9 sets `since["github:acme/core"]=9` and leaves the app key alone; removing it deletes the key;
+  - `collect` skips other topics, `seq <= acked` and `seq <= since`; `expired` = 3 when `acked=2` and the first pool seq is 6;
+  - `renderMessage` with only own-topic events starts with `GitHub update for app:`; mixed events put `GitHub update from acme/core:` after the own section;
+  - `deliverProject`: an undelivered pending → no send, cursor unchanged; a delivered pending → `acked = upTo`, `pending` cleared, and new events sent as ONE message with a new `pending`; `appendCaptainMessage` throwing → cursor file unchanged.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(reactor): per-project cursors, receipt and batched captain message`.
+
+### Task 5: Tick
+
+**Files:**
+- Create: `packages/cli/src/lib/reactor/tick.ts`
+- Test: `packages/cli/src/lib/reactor/__tests__/tick.test.ts` (port the `runGithubReactorTick` cases from the old test file, with an in-memory `GhApi` keyed by repo)
+
+**Interfaces:**
+- Consumes: Tasks 1–4.
+- Produces:
+  ```ts
+  export interface ReactorTickOpts {
+    stateRoot: string; config: SquadrantConfig;
+    loadOverride: (project: string) => ProjectOverrideConfig;
+    isOpen: (project: string) => Promise<boolean>;
+    appendCaptainMessage: (project: string, text: string) => Promise<number>;
+    isDelivered: (project: string, seq: number) => Promise<boolean>;
+    sources?: ReactorSource[];             // default [createGithubSource(api, log)]
+    api?: GhApi;                           // used for the default source and own-topic lookup
+    ownTopicCache?: Map<string, string | null>; // project path → nameWithOwner; the daemon keeps one across ticks
+    log?: (m: string) => void; now?: () => Date;
+  }
+  export function runReactorTick(o: ReactorTickOpts): Promise<void>;
+  ```
+  Order: per project, resolve enable (disabled → `deleteCursorFile`), up-ness and own topic (a lookup failure logs `<project>: <message>` once per cache miss and caches `null` only for a "not a GitHub repo" result, never for a missing path or a gh outage) → `runMigration` (Task 6; a no-op stub until then) → per source: `topics` = union over enabled projects, `live` = union over enabled and up projects, then `poll` → `appendEvents` → write source state → per enabled and up project: `syncSubscriptions` + `deliverProject` → per source: `compactPool` with `min(acked[source])` over enabled projects that have any topic for that source. Each stage is wrapped per unit.
+
+- [ ] **Step 1: Write the failing tests:**
+  - ported: disabled by default (no files created); first tick is a silent baseline, then changes are reported; one pending message per project, then one combined message (the exact assertions from the old test); state not advanced when the captain message fails; missing project path logged as `project path not found:`;
+  - fan-out: `app` (own `acme/app`, subscribes `acme/core`) and `core` (own `acme/core`). A new comment on `acme/core` reaches both captains in one tick, `listOpen("acme/core")` is called once, and app's message contains `GitHub update from acme/core:`;
+  - isolation: `core`'s captain is down, `app` is up. `acme/core` is still polled (app is live) and app receives. Then core comes up and receives the same event once;
+  - outage: only `app` subscribes to `acme/app`, and its captain is down for two ticks while a comment lands. Nothing is polled, then on the first tick after it comes up the comment is reported (state kept, not re-baselined);
+  - same repo twice: projects `a` and `b` both resolve to `acme/app`. One `listOpen` per tick, and both get the event;
+  - crash: run a tick whose source-state write is skipped (inject a `sources` wrapper that throws after `poll` returns, so the pool was appended but state wasn't advanced). The next tick produces no duplicate captain line;
+  - re-enable: project disabled for a tick (cursor file deleted) and re-enabled after new events → no backlog sent;
+  - re-subscribe: `acme/core` removed from app's subscribe and added back after new core events → those events aren't sent to app.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement `runReactorTick`. For the crash test, append to the pool before writing source state (spec §5). This is the only order that passes.
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(reactor): reactor tick — shared poll, fan-out, isolation`.
+
+### Task 6: v1 migration
+
+**Files:**
+- Create: `packages/cli/src/lib/reactor/migrate.ts`; modify `tick.ts` to call it
+- Test: `packages/cli/src/lib/reactor/__tests__/migrate.test.ts`
+
+**Interfaces:**
+- Consumes: `GithubState`, `TopicState` (Task 3); cursor I/O (Task 4).
+- Produces: `runMigration(o: { stateRoot: string; ownTopics: Record<string, string | undefined /* unresolved */ | null /* no GitHub */>; projects: string[]; log }): { blocked: Set<string> }`. It reads `<stateRoot>/github-reactor/*.json` for projects in config. For a resolved project it imports `{initializedAt, prs}` into `sources/github.state.json` `topics[topic]` (on a collision the newer `initializedAt` wins), creates the project cursor with `acked`/`since` at the pool head plus `pending = { mailboxSeq: pendingSeq, upTo: { github: head } }` when `pendingSeq` is set, and renames the file to `<project>.json.migrated`. Unresolved projects stay and go into `blocked`, and `tick` skips delivery for them. A `null` (no GitHub) project's file is renamed with nothing imported. Projects not in config are untouched.
+
+- [ ] **Step 1: Write the failing tests:**
+  - a legacy file with PR 7 having seen comment `a` and `pendingSeq: 4`: after migration the source state has `topics["acme/app"].prs["7"].seenComments == ["a"]`, the cursor has `pending.mailboxSeq == 4`, the file is renamed, and a following tick with comment `a` + `b` sends only `b` (after the receipt);
+  - unresolved own topic: the file stays, the project is in `blocked`, and on the next run (resolved) it migrates;
+  - two legacy files on the same repo: the newer `initializedAt` wins;
+  - a legacy file for a project not in config: untouched.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement and call it from `runReactorTick` before the sources poll.
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(reactor): migrate v1 github-reactor state without re-baselining`.
+
+### Task 7: Daemon wiring, removal, docs, handbook
+
+**Files:**
+- Modify: `packages/cli/src/squadrantd.ts:39` (import) and `:676-705` (the reactor block)
+- Delete: `packages/cli/src/lib/github-reactor.ts`, `packages/cli/src/lib/__tests__/github-reactor.test.ts`
+- Modify: `docs/reference.md` section "GitHub reactor (opt-in)" (line ~1069)
+- Create: `docs/guides/reactor-sources.md`
+
+**Interfaces:**
+- Consumes: `runReactorTick`, `reactorIntervalMs`, `DEFAULT_REACTOR_INTERVAL_MS`.
+
+- [ ] **Step 1:** In `squadrantd.ts`, call `runReactorTick` with the same `isOpen`/`appendCaptainMessage`/`isDelivered` closures, plus `loadOverride: (p) => loadProjectOverride(p, isolatedConfigDir() ?? undefined)` and one `ownTopicCache` created outside `reactorTick`. Delete the old module and test. `rg -n "github-reactor" packages` → no hits.
+- [ ] **Step 2:** `pnpm lint && pnpm test` → green, apart from the known relay-proxy baseline (3 fails).
+- [ ] **Step 3:** Rewrite the reference section as "Reactor (opt-in)". Cover: the config (global + `projects/<name>.json` with `subscribe`), legacy `githubReactor` still read, topics, live vs kept topics, the pool and the 7-day retention, per-project receipt and the one-pending rule, captain down vs. reactor off, the migration note, the state paths, and the existing GitHub rules (baseline, conflict transition, own comments, inline-only review), kept verbatim where unchanged. Link the handbook.
+- [ ] **Step 4:** Write `docs/guides/reactor-sources.md` per spec §Docs: the mental model (source, topic, event, pool, cursor, receipt) with a text flow diagram; how a project subscribes; and a "how to add a source" checklist (must / squadrant does / must never). Add a closing section, "Today: implement `ReactorSource` in `packages/cli/src/lib/reactor/sources/` and add it to the default `sources` list in `tick.ts`; user scripts arrive with the exec runner (#1171)".
+- [ ] **Step 5:** Commit `feat(reactor): wire subscriptions reactor into the daemon; docs and source handbook`.
+
+### Task 8: Live check on a dev daemon
+
+No code. Never `npm i -g` and never restart the production daemon.
+
+- [ ] **Step 1:** `pnpm build` in the worktree, then `eval "$(node dist/index.js dev up)"` (see `docs/reference.md` → Dev daemon). In the isolated config, register two throwaway projects, `appA` and `appB`, with separate clones of the private test repo `tu11aa/autopilot-trial-tmp`. Set `reactor.enabled: true` and `intervalMs: 30000`. Give appB `projects/appB.json` with `subscribe.github: ["tu11aa/autopilot-trial-tmp"]`; it shares the same repo as its own topic, which also exercises Review Focus 2. Launch both captains and open a PR authored by the gh user.
+- [ ] **Step 2:** Comment on the PR. Expected: within ~60s each captain shows exactly one `GitHub update` message containing the comment, and `<stateRoot>/reactor/pools/github.jsonl` has one line for it.
+- [ ] **Step 3:** Close appB's captain and comment again. Expected: appA gets it, appB doesn't. Relaunch appB. Expected: appB gets it once on the next tick.
+- [ ] **Step 4:** Copy a v1 `github-reactor/<project>.json` into the dev state before `dev up` (from a run of the develop build). Expected: it is renamed `.migrated`, and there is no message for pre-existing comments.
+- [ ] **Step 5:** `squadrant dev down`. Write the results (commands, observed messages, pool lines) to `docs/testing/2026-12-01-reactor-subscriptions-live-check.md` and commit it.
