@@ -1061,19 +1061,50 @@ Every notice points at `squadrant update`. A dev or linked checkout gets the sam
 
 `--check` only reports current, latest, level, reason and minSafe. `--dry-run` prints the commands without running them (the refusals still apply).
 
-## GitHub reactor (opt-in)
+## Reactor (opt-in)
 
-The daemon can watch each **open project's** pull requests (authored by the `gh` user, via `gh pr list --author @me` run in the project path) and tell that project's captain when one is **merged / closed**, gets **merge conflicts**, or gets **new comments** (issue comments, reviews, inline review comments; your own are skipped). Off by default. `enabled` is read every tick (toggling needs no restart); `intervalMs` (default 120000, minimum 30000) is also re-read after every tick, so changing either needs no restart. Ticks never overlap (the next one is scheduled after the previous finishes), and up to 4 projects are polled in parallel; PRs within one project are still fetched sequentially.
+The daemon can watch pull requests and tell captains when one is **merged / closed**, gets **merge conflicts**, or gets **new comments** (issue comments, reviews, inline review comments; your own are skipped). Each project turns it on for itself and can also **subscribe to other repos**, so an app project hears about PRs in the core repo it pins. Every watched repo is polled once per tick, however many projects subscribe to it. Off by default. GitHub is the only source today; how a source works, and how to add one, is in the [reactor sources handbook](guides/reactor-sources.md).
+
+**Config.** Global, in `~/.config/squadrant/config.json`:
 
 ```json
-{ "githubReactor": { "enabled": true, "intervalMs": 120000 } }
+{ "reactor": { "enabled": true, "intervalMs": 120000 } }
 ```
 
-- **Initial state.** The first tick for a project records a baseline in `<stateRoot>/github-reactor/<project>.json` (per PR: last known mergeable state + every existing comment id) and notifies nothing. A PR first seen later is adopted silently the same way. Only later differences are reported.
-- **Exactly-once.** State advances only after the captain message is enqueued (mailbox, `source: daemon`), so a failed send retries next tick. `UNKNOWN` mergeability is ignored until GitHub computes it; a conflict is reported once, only on a known `MERGEABLE` → `CONFLICTING` transition; a PR already conflicting when first seen (or whose state was still `UNKNOWN`) is not reported. A merged or closed PR is reported once and then removed from tracking. A review with only inline comments yields the inline lines, not an extra empty `COMMENTED` review line (`APPROVED`, `CHANGES_REQUESTED` and reviews with a body are still reported).
-- **One pending message per project.** The enqueued mailbox seq is stored as `pendingSeq` in the state file. While the captain delivery cursor has not acked it (captain mid-turn, compacting, or exited inside its workspace), a tick enqueues nothing and does not advance that project's state. Once it is delivered, the next tick sends everything since as ONE message.
-- **Daemon or captain down.** Nothing is polled while the daemon is off or the captain workspace is closed; changes made meanwhile are reported once, on the first poll after both are back (state is persisted per project in `<stateRoot>/github-reactor/<project>.json`).
-- **Scope.** Only projects whose captain is up are polled; `gh` failures (offline, no remote) and a missing project directory (`project path not found: <path>`) are logged and skipped per project. Code: `packages/cli/src/lib/github-reactor.ts`.
+Per project, in `~/.config/squadrant/projects/<name>.json`:
+
+```json
+{ "reactor": { "enabled": true, "subscribe": { "github": ["acme/core"] } } }
+```
+
+- A project is on when `projects/<name>.json` `reactor.enabled` says so; otherwise the global `reactor.enabled` decides; otherwise it is off.
+- `intervalMs` is global only: default 120000, minimum 30000.
+- The legacy `{ "githubReactor": { "enabled": true, "intervalMs": 120000 } }` block is still read when `reactor` is absent, so existing configs keep working unchanged.
+- Config is re-read every tick (`intervalMs` after every tick), so changing any of it needs no restart. Ticks never overlap: the next one is scheduled after the previous finishes.
+
+**Topics.** A topic is what a source watches; for `github` it is a repo, `owner/repo`. A project's own repo (`gh repo view --json nameWithOwner` in the project path, cached for the daemon run) is always subscribed; `subscribe.github` lists the extra repos only. A project without a GitHub remote has no own topic (logged once), and its subscriptions still work. In each repo the reactor watches the PRs authored by the `gh` user (`gh pr list -R <owner/repo> --author @me`). Up to 4 repos are polled in parallel; PRs within one repo are still fetched sequentially.
+
+**Live and kept topics.** Each tick, a topic is **kept** while any enabled project subscribes to it, whether or not its captain is up, and **live** while at least one of those projects has its captain up. Only live topics are polled. A kept topic that is not live is not polled but keeps its state, so when a subscriber comes back the next poll covers the gap. A topic that no enabled project subscribes to any more is dropped, and subscribing to it again starts with a fresh silent baseline.
+
+**GitHub rules.**
+
+- **Initial state.** The first poll of a repo records a baseline (per PR: last known mergeable state + every existing comment id) and notifies nothing. A PR first seen later is adopted silently the same way. Only later differences are reported.
+- **Detection.** `UNKNOWN` mergeability is ignored until GitHub computes it; a conflict is reported once, only on a known `MERGEABLE` → `CONFLICTING` transition; a PR already conflicting when first seen (or whose state was still `UNKNOWN`) is not reported. A merged or closed PR is reported once and then removed from tracking. A review with only inline comments yields the inline lines, not an extra empty `COMMENTED` review line (`APPROVED`, `CHANGES_REQUESTED` and reviews with a body are still reported).
+- **Failures.** A `gh` failure for one repo (offline, repo gone) keeps that repo's old state and is logged; the other repos still proceed. If the `gh` user can't be read, nothing is polled that tick. A missing project directory (`project path not found: <path>`) is logged and skipped per project.
+
+**Pool.** Every event goes once into a shared, append-only pool per source, `<stateRoot>/reactor/pools/<source>.jsonl`, with a per-source `seq`. Each event has a stable id built from GitHub data (`gh:<owner/repo>#<n>:comment:<id>`, `…:merged:<at>`, `…:closed:<at>`, `…:conflict:<k>`); an event whose id is already in the pool is dropped, so a re-poll after a crash never duplicates. Events are removed once every subscribing project has acked them, and any event older than **7 days** is removed regardless.
+
+**Delivery and receipt.** Each project reads the pool through its own cursor, `<stateRoot>/reactor/projects/<project>.json`. Per tick, for every enabled project whose captain is up, the daemon sends ONE captain message (mailbox, `source: daemon`) with the new events of the topics it subscribes to, grouped by repo with the project's own repo first. A project that turns on, or adds a subscription, starts at the current pool head: no backlog. If a lagging project's unread events expired, its next message starts with one line saying how many.
+
+- **One pending message per project.** The enqueued mailbox seq is stored as `pending` in the project's cursor file. While the captain delivery cursor has not acked it (captain mid-turn, compacting, or exited inside its workspace), a tick enqueues nothing for that project and does not advance its cursor. Once it is delivered, the next tick sends everything since as ONE message. The receipt means the message reached the captain pane, not that the captain acted on it.
+- **Isolation.** Every step is per project. One project's missing path, closed captain or mailbox error never delays another project's events.
+- **Captain down is not reactor off.** A closed or crashed captain workspace is a pause: the project keeps its place and catches up when the captain is back (within the 7 days). Nothing is polled while the daemon is off; changes made meanwhile are reported once, on the first poll after it is back. Setting `reactor.enabled: false` for a project makes it forget its place (its cursor file is deleted); turning it on again starts at the head, like a first enable.
+
+**Source health.** A repo that keeps failing does not go quiet. After it has failed continuously for 30 minutes, every subscribed captain gets one line (`⚠️ GitHub reactor cannot read acme/core since 15:20: <error>. Its events are delayed until it recovers.`), and one recovery line when it reads again. A GitHub API rate limit is announced at once, with its reset time, and the source is not run again before that reset. These lines travel as ordinary pool events, so the same delivery and receipt rules apply.
+
+**Migration from v1.** On upgrade, each `<stateRoot>/github-reactor/<project>.json` from the previous version is imported: its baseline becomes that repo's GitHub source state and a pending message stays pending, so nothing is replayed and nothing is lost. The file is then renamed `<project>.json.migrated`. A file whose repo can't be resolved yet (gh offline, path missing) stays and is retried every tick; that project gets no reactor messages until then. A file that isn't valid JSON is renamed `<project>.json.corrupt`.
+
+**State** (under `<stateRoot>/reactor/`): `pools/<source>.jsonl` (the events), `sources/<source>.state.json` (the source's own state, e.g. the GitHub baselines), `sources/<source>.health.json` (failing topics), `projects/<project>.json` (the project's cursor and pending message). Code: `packages/cli/src/lib/reactor/`; the GitHub source runs as a child process, `dist/reactor-github.js`.
 
 ## Captain rollover (#1010)
 

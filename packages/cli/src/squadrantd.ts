@@ -29,14 +29,16 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, CmuxStoreSource, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir,
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, loadProjectOverride,
 } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
 import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
-import { runGithubReactorTick, reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS } from "./lib/github-reactor.js";
+import { runReactorTick } from "./lib/reactor/tick.js";
+import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS } from "./lib/reactor/config.js";
+import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry } from "./lib/captain-channel-factory.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -673,7 +675,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     }
   }
 
-  // GitHub reactor (opt-in): own setup so a failure in the restart-broadcast block above can't
+  // Reactor (opt-in): own setup so a failure in the restart-broadcast block above can't
   // stop it. The loop always runs; each tick re-reads config and no-ops when off, and the next tick is scheduled
   // from the current intervalMs, so neither enabled nor intervalMs needs a restart. Ticks never overlap.
   if (!process.env.VITEST) {
@@ -681,18 +683,23 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       const registry = new RuntimeRegistry({ cmux: createCmuxDriver() });
       let reactorStopped = false;
       let reactorTimer: ReturnType<typeof setTimeout> | undefined;
+      // Kept across ticks: own-repo lookups are cached per daemon run, and a failure is logged once.
+      const ownTopicCache = new Map<string, string | null>();
+      const loggedLookupFailures = new Set<string>();
+      const sources = [execSource("github", "GitHub", githubSourceCommand(dirname(SELF_PATH)), { log })];
       const reactorTick = async () => {
         let next = DEFAULT_REACTOR_INTERVAL_MS;
         try {
           const cfg = loadConfig();
           next = reactorIntervalMs(cfg);
-          await runGithubReactorTick({
-            stateRoot, config: cfg, log,
+          await runReactorTick({
+            stateRoot, config: cfg, log, sources, ownTopicCache, loggedLookupFailures,
+            loadOverride: (p) => loadProjectOverride(p, isolatedConfigDir() ?? undefined),
             isOpen: async (p) => !!(await registry.global(cfg).status(cfg.projects[p].captainName)),
             appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
           });
-        } catch (e) { log(`github-reactor tick failed: ${(e as Error).message}`); }
+        } catch (e) { log(`reactor tick failed: ${(e as Error).message}`); }
         if (!reactorStopped) { reactorTimer = setTimeout(() => void reactorTick(), next); reactorTimer.unref(); }
       };
       reactorTimer = setTimeout(() => void reactorTick(), reactorIntervalMs(loadConfig()));
@@ -700,7 +707,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       const stopWithReactor = h.stop.bind(h);
       h.stop = async (reason?: string) => { reactorStopped = true; clearTimeout(reactorTimer); return stopWithReactor(reason); };
     } catch (e) {
-      log(`github-reactor setup failed: ${(e as Error).message}`);
+      log(`reactor setup failed: ${(e as Error).message}`);
     }
   }
 

@@ -55,9 +55,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:680
   - packages/cli/src/commands/hooks.ts:51
   - packages/cli/src/commands/hooks.ts:53
-  - packages/cli/src/squadrantd.ts:522
-  - packages/cli/src/squadrantd.ts:570
-  - packages/cli/src/squadrantd.ts:601
+  - packages/cli/src/squadrantd.ts:524
+  - packages/cli/src/squadrantd.ts:572
+  - packages/cli/src/squadrantd.ts:603
   - packages/core/src/daemon/reduce.ts:669
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:224
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:259
@@ -65,9 +65,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:621
   - packages/agents/src/interactive/claude.ts:649
   - packages/agents/src/interactive/claude.ts:665
-  - packages/cli/src/squadrantd.ts:525
-  - packages/cli/src/squadrantd.ts:573
-  - packages/cli/src/squadrantd.ts:604
+  - packages/cli/src/squadrantd.ts:527
+  - packages/cli/src/squadrantd.ts:575
+  - packages/cli/src/squadrantd.ts:606
   - packages/core/src/auto-gate.ts:100
   - packages/core/src/crew-signal.ts:66
   - packages/core/src/daemon/interactive-probe.ts:236
@@ -96,9 +96,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:42
   - packages/agents/src/interactive/claude.ts:632
   - packages/agents/src/opencode/sse-bridge.ts:242
-  - packages/cli/src/squadrantd.ts:520
-  - packages/cli/src/squadrantd.ts:568
-  - packages/cli/src/squadrantd.ts:599
+  - packages/cli/src/squadrantd.ts:522
+  - packages/cli/src/squadrantd.ts:570
+  - packages/cli/src/squadrantd.ts:601
   - packages/core/src/daemon/reduce.ts:792
   - packages/core/src/daemon/start.ts:436
   - packages/core/src/events/to-control-event.ts:24
@@ -147,9 +147,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
   - packages/agents/src/interactive/claude.ts:675
-  - packages/cli/src/squadrantd.ts:515
-  - packages/cli/src/squadrantd.ts:563
-  - packages/cli/src/squadrantd.ts:594
+  - packages/cli/src/squadrantd.ts:517
+  - packages/cli/src/squadrantd.ts:565
+  - packages/cli/src/squadrantd.ts:596
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
   - packages/cli/src/commands/crew-control.ts:128
