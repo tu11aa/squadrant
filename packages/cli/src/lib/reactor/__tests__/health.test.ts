@@ -5,15 +5,16 @@ const ctx = { source: "github", label: "GitHub", intervalMs: 120_000, liveCount:
 const t0 = new Date(2026, 11, 1, 15, 20); // local 15:20
 const at = (min: number) => new Date(t0.getTime() + min * 60_000);
 const empty: SourceHealth = { topics: {} };
+const T = ["acme/core"];
 const boom = [{ topic: "acme/core", message: "boom" }];
 
 describe("updateHealth", () => {
   it("announces a topic that keeps failing after 30 minutes, once, then its recovery", () => {
-    let h = updateHealth(empty, ["acme/core"], boom, undefined, t0, ctx);
+    let h = updateHealth(empty, T, ["acme/core"], boom, undefined, t0, ctx);
     expect(h.events).toEqual([]);
-    h = updateHealth(h.next, ["acme/core"], boom, undefined, at(29), ctx);
+    h = updateHealth(h.next, T, ["acme/core"], boom, undefined, at(29), ctx);
     expect(h.events).toEqual([]);
-    h = updateHealth(h.next, ["acme/core"], boom, undefined, at(30), ctx);
+    h = updateHealth(h.next, T, ["acme/core"], boom, undefined, at(30), ctx);
     expect(h.events).toEqual([
       {
         id: `reactor:github:acme/core:down:${t0.toISOString()}`,
@@ -22,9 +23,9 @@ describe("updateHealth", () => {
         summary: "⚠️ GitHub reactor cannot read acme/core since 15:20: boom. Its events are delayed until it recovers.",
       },
     ]);
-    h = updateHealth(h.next, ["acme/core"], boom, undefined, at(31), ctx);
+    h = updateHealth(h.next, T, ["acme/core"], boom, undefined, at(31), ctx);
     expect(h.events).toEqual([]);
-    h = updateHealth(h.next, ["acme/core"], [], undefined, at(32), ctx);
+    h = updateHealth(h.next, T, ["acme/core"], [], undefined, at(32), ctx);
     expect(h.events).toEqual([
       {
         id: `reactor:github:acme/core:up:${t0.toISOString()}`,
@@ -37,20 +38,20 @@ describe("updateHealth", () => {
   });
 
   it("clears an unannounced failure silently on success", () => {
-    const h = updateHealth(empty, ["acme/core"], boom, undefined, t0, ctx);
-    const r = updateHealth(h.next, ["acme/core"], [], undefined, at(5), ctx);
+    const h = updateHealth(empty, T, ["acme/core"], boom, undefined, t0, ctx);
+    const r = updateHealth(h.next, T, ["acme/core"], [], undefined, at(5), ctx);
     expect(r.events).toEqual([]);
     expect(r.next.topics).toEqual({});
   });
 
   it("keeps the entry of a topic that was not polled", () => {
-    const h = updateHealth(empty, ["acme/core"], boom, undefined, t0, ctx);
-    expect(updateHealth(h.next, [], [], undefined, at(5), ctx).next.topics["acme/core"]).toBeDefined();
+    const h = updateHealth(empty, T, ["acme/core"], boom, undefined, t0, ctx);
+    expect(updateHealth(h.next, T, [], [], undefined, at(5), ctx).next.topics["acme/core"]).toBeDefined();
   });
 
   it("announces a rate limit at once and pauses until the reset", () => {
     const reset = new Date(2026, 11, 1, 16, 5).toISOString();
-    const r = updateHealth(empty, ["acme/core"], [{ message: "API rate limit exceeded", kind: "rate_limit", retryAfter: reset }], undefined, t0, ctx);
+    const r = updateHealth(empty, T, ["acme/core"], [{ message: "API rate limit exceeded", kind: "rate_limit", retryAfter: reset }], undefined, t0, ctx);
     expect(r.events.map((e) => [e.id, e.topic, e.summary])).toEqual([
       [
         `reactor:github:*:down:${t0.toISOString()}`,
@@ -63,15 +64,44 @@ describe("updateHealth", () => {
   });
 
   it("records a whole-run failure under *", () => {
-    const r = updateHealth(empty, ["acme/core"], [], "reactor:github: exit 1", t0, ctx);
+    const r = updateHealth(empty, T, ["acme/core"], [], "reactor:github: exit 1", t0, ctx);
     expect(r.next.topics["*"]).toMatchObject({ since: t0.toISOString(), lastError: "reactor:github: exit 1", alerted: false });
     expect(r.events).toEqual([]);
   });
 
   it("does not clear live topics while the whole source fails", () => {
-    const h = updateHealth(empty, ["acme/core"], boom, undefined, t0, ctx);
-    const r = updateHealth(h.next, ["acme/core"], [], "reactor:github: exit 1", at(5), ctx);
+    const h = updateHealth(empty, T, ["acme/core"], boom, undefined, t0, ctx);
+    const r = updateHealth(h.next, T, ["acme/core"], [], "reactor:github: exit 1", at(5), ctx);
     expect(r.next.topics["acme/core"]).toBeDefined();
-    expect(updateHealth(r.next, ["acme/core"], [], undefined, at(6), ctx).next.topics).toEqual({});
+    expect(updateHealth(r.next, T, ["acme/core"], [], undefined, at(6), ctx).next.topics).toEqual({});
+  });
+
+  it("folds every rate limit into *, so subscribers get one line", () => {
+    const rl = (topic: string) => ({ topic, message: "API rate limit exceeded", kind: "rate_limit" as const });
+    const r = updateHealth(empty, ["acme/app", "acme/core"], ["acme/app", "acme/core"], [rl("acme/app"), rl("acme/core")], undefined, t0, ctx);
+    expect(r.events.map((e) => e.topic)).toEqual(["*"]);
+    expect(Object.keys(r.next.topics)).toEqual(["*"]);
+    const up = updateHealth(r.next, T, T, [], undefined, at(5), ctx);
+    expect(up.events.map((e) => [e.topic, e.summary])).toEqual([["*", "✅ GitHub reactor reads its topics again (was failing since 15:20)."]]);
+  });
+
+  it("announces a rate limit at once even after an announced ordinary outage", () => {
+    let h = updateHealth(empty, T, T, [{ message: "gh not usable: boom" }], undefined, t0, ctx);
+    h = updateHealth(h.next, T, T, [{ message: "gh not usable: boom" }], undefined, at(30), ctx);
+    expect(h.events).toHaveLength(1);
+    const r = updateHealth(h.next, T, T, [{ message: "API rate limit exceeded", kind: "rate_limit" }], undefined, at(31), ctx);
+    expect(r.events).toHaveLength(1);
+    expect(r.events[0].summary).toMatch(/hit the GitHub API rate limit\. It polls/);
+    expect(r.events[0].id).not.toBe(h.events[0].id);
+  });
+
+  it("drops entries for topics no longer wanted, keeping *", () => {
+    const prev: SourceHealth = {
+      topics: {
+        "acme/old": { since: t0.toISOString(), lastError: "x", alerted: false },
+        "*": { since: t0.toISOString(), lastError: "y", alerted: false },
+      },
+    };
+    expect(Object.keys(updateHealth(prev, T, [], [{ message: "y" }], undefined, at(1), ctx).next.topics)).toEqual(["*"]);
   });
 });

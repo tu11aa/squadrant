@@ -37,7 +37,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
   const calls: string[] = [];
   const api: GhApi = {
     viewer: async () => "me",
-    rateLimitReset: async () => new Date(0).toISOString(),
+    rateLimitReset: async () => w.reset,
     repoOf: async () => {
       throw new Error("unused");
     },
@@ -50,6 +50,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
     final: async (repo, num) => finals[`${repo}#${num}`],
   };
   const repoOf = async (cwd: string) => {
+    if (w.repoError) throw new Error(w.repoError);
     const repo = projects[cwd.slice("/fake/".length)].repo;
     if (!repo) throw new Error("no git remotes found");
     return repo;
@@ -68,6 +69,9 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
     up,
     logs,
     delivered: true,
+    reset: new Date(0).toISOString(),
+    repoError: undefined as string | undefined,
+    lookupLogged: new Set<string>(),
     clock: new Date(2026, 11, 1, 9, 0),
     cache: new Map<string, string | null>(),
     run: (extra: Partial<ReactorTickOpts> = {}) =>
@@ -84,6 +88,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
         sources: [createGithubSource(api)],
         repoOf,
         ownTopicCache: w.cache,
+        loggedLookupFailures: w.lookupLogged,
         log: (m) => logs.push(m),
         now: () => w.clock,
         ...extra,
@@ -175,7 +180,8 @@ describe("runReactorTick (ported)", () => {
   it("logs a missing project path instead of spawning gh", async () => {
     const w = world({ p1: {} });
     await w.run({ repoOf: undefined });
-    expect(w.logs.join("\n")).toMatch(/p1: project path not found: /);
+    await w.run({ repoOf: undefined });
+    expect(w.logs.filter((m) => /^p1: project path not found: /.test(m))).toHaveLength(1);
     expect(w.logs.join("\n")).not.toMatch(/ENOENT/);
   });
 });
@@ -318,5 +324,66 @@ describe("runReactorTick health", () => {
     w.clock = new Date(t0 + 42 * 60_000);
     await w.run();
     expect(w.sent.app.join("\n").match(/reads acme\/core again/g)).toHaveLength(1);
+  });
+  it("pauses a rate-limited source until the reset and tells every subscriber once", async () => {
+    const w = world({ app: { repo: "acme/app" }, core: { repo: "acme/core" } });
+    const t0 = w.clock.getTime();
+    w.open["acme/app"] = [pr()];
+    w.open["acme/core"] = [pr()];
+    await w.run();
+    w.failing.set("acme/app", "API rate limit exceeded");
+    w.reset = new Date(t0 + 10 * 60_000).toISOString();
+    w.clock = new Date(t0 + 2 * 60_000);
+    await w.run();
+    for (const p of ["app", "core"]) expect(w.sent[p].join("\n").match(/hit the GitHub API rate limit/g)).toHaveLength(1);
+    w.calls.length = 0;
+    w.clock = new Date(t0 + 5 * 60_000);
+    await w.run();
+    expect(w.calls).toEqual([]);
+    w.failing.delete("acme/app");
+    w.clock = new Date(t0 + 11 * 60_000);
+    await w.run();
+    expect(w.calls.sort()).toEqual(["acme/app", "acme/core"]);
+    for (const p of ["app", "core"]) expect(w.sent[p].join("\n").match(/reads its topics again/g)).toHaveLength(1);
+  });
+});
+
+describe("runReactorTick lookup failures", () => {
+  it("keeps a project's last known topics while its own-topic lookup fails", async () => {
+    const w = world({ app: { repo: "acme/app" } });
+    w.open["acme/app"] = [pr()];
+    await w.run();
+    const initializedAt = JSON.parse(await fs.readFile(stateFile(), "utf8")).topics["acme/app"].initializedAt;
+    w.cache.clear();
+    w.repoError = "gh: connection refused";
+    w.open["acme/app"] = [pr({ comments: { x: cm("bob", "during outage") } })];
+    await w.run();
+    expect(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics["acme/app"].initializedAt).toBe(initializedAt);
+    w.repoError = undefined;
+    await w.run();
+    await w.run();
+    expect(w.sent.app).toHaveLength(1);
+    expect(w.sent.app[0]).toContain("during outage");
+    expect(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics["acme/app"].initializedAt).toBe(initializedAt);
+  });
+
+  it("treats an isOpen failure as captain down, keeping the project's topics", async () => {
+    const w = world({ app: { repo: "acme/app" }, core: { repo: "acme/core" } });
+    w.open["acme/core"] = [pr()];
+    await w.run();
+    w.open["acme/core"] = [pr({ comments: { x: cm("bob", "core note") } })];
+    w.calls.length = 0;
+    await w.run({
+      isOpen: async (p) => {
+        if (p === "core") throw new Error("socket closed");
+        return true;
+      },
+    });
+    expect(w.calls).not.toContain("acme/core");
+    expect(JSON.parse(await fs.readFile(stateFile(), "utf8")).topics["acme/core"]).toBeDefined();
+    await w.run();
+    await w.run();
+    expect(w.sent.core).toHaveLength(1);
+    expect(w.sent.core[0]).toContain("core note");
   });
 });

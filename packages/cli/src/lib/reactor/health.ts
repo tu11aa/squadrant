@@ -44,33 +44,42 @@ const hhmm = (iso: string) => {
 /** Pure: fold one run's errors into the health record and return the captain-facing health events. */
 export function updateHealth(
   prev: SourceHealth,
+  topics: string[],
   live: string[],
   errors: SourceError[],
   runFailed: string | undefined,
   now: Date,
   ctx: { source: string; label: string; intervalMs: number; liveCount: number },
 ): { next: SourceHealth; events: SourceEvent[] } {
-  const next: SourceHealth = { topics: { ...prev.topics } };
+  const wanted = new Set(["*", ...topics]);
+  const next: SourceHealth = {
+    topics: Object.fromEntries(Object.entries(prev.topics).filter(([topic]) => wanted.has(topic))),
+  };
   const events: SourceEvent[] = [];
   const name = (topic: string) => (topic === "*" ? "its topics" : topic);
   const event = (topic: string, state: "down" | "up", since: string, summary: string) =>
     events.push({ id: `reactor:${ctx.source}:${topic}:${state}:${since}`, topic, kind: "reactor.health", summary });
 
+  // A rate limit is per account: fold it into "*" so a subscriber hears it once.
   const failed = new Map<string, SourceError>();
-  for (const e of errors) failed.set(e.topic ?? "*", e);
+  for (const e of errors) {
+    const key = e.kind === "rate_limit" ? "*" : (e.topic ?? "*");
+    if (!failed.has(key) || e.kind === "rate_limit") failed.set(key, e);
+    if (e.kind === "rate_limit" && e.retryAfter && (!next.pausedUntil || e.retryAfter > next.pausedUntil)) {
+      next.pausedUntil = e.retryAfter;
+    }
+  }
   if (runFailed !== undefined) failed.set("*", { message: runFailed });
 
   for (const [topic, err] of failed) {
-    const old = next.topics[topic];
+    // Turning into a rate limit is a new outage: announced at once, with its own id.
+    const old = err.kind === "rate_limit" && next.topics[topic]?.kind !== "rate_limit" ? undefined : next.topics[topic];
     const h: TopicHealth = {
       since: old?.since ?? now.toISOString(),
       lastError: err.message,
       ...(err.kind ? { kind: err.kind } : {}),
       alerted: old?.alerted ?? false,
     };
-    if (err.kind === "rate_limit" && err.retryAfter) {
-      if (!next.pausedUntil || err.retryAfter > next.pausedUntil) next.pausedUntil = err.retryAfter;
-    }
     const due = err.kind === "rate_limit" || now.getTime() - Date.parse(h.since) >= HEALTH_ALERT_AFTER_MS;
     if (!h.alerted && due) {
       h.alerted = true;

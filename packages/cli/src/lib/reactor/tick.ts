@@ -22,6 +22,8 @@ export interface ReactorTickOpts {
   intervalMs?: number;
   /** Project path → nameWithOwner (null: not a GitHub repo). The daemon keeps one across ticks. */
   ownTopicCache?: Map<string, string | null>;
+  /** "<project>\0<message>" of lookup failures already logged. The daemon keeps one across ticks. */
+  loggedLookupFailures?: Set<string>;
   log?: (m: string) => void;
   now?: () => Date;
 }
@@ -32,6 +34,7 @@ interface Project {
   up: boolean;
   /** undefined: unresolved this tick; null: not a GitHub repo. */
   own: string | null | undefined;
+  topicsBySource: Record<string, string[]>;
 }
 
 // Task 7 replaces this with the v1 migration (migrate.ts).
@@ -71,6 +74,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
   const now = (o.now ?? (() => new Date()))();
   const repoOf = o.repoOf ?? realGh.repoOf;
   const cache = o.ownTopicCache ?? new Map<string, string | null>();
+  const logged = o.loggedLookupFailures ?? new Set<string>();
   const intervalMs = o.intervalMs ?? reactorIntervalMs(o.config);
 
   const ownTopic = async (name: string, cwd: string): Promise<string | null | undefined> => {
@@ -80,7 +84,10 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
       cache.set(cwd, topic);
       return topic;
     } catch (e) {
-      log(`${name}: ${msg(e)}`);
+      if (!logged.has(`${name}\0${msg(e)}`)) {
+        logged.add(`${name}\0${msg(e)}`);
+        log(`${name}: ${msg(e)}`);
+      }
       if (NOT_GITHUB.test(msg(e))) {
         cache.set(cwd, null);
         return null;
@@ -97,7 +104,22 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
         await deleteCursorFile(o.stateRoot, name);
         continue;
       }
-      projects.push({ name, override, up: await o.isOpen(name), own: await ownTopic(name, proj.path) });
+      const up = await o.isOpen(name).catch((e: unknown) => {
+        log(`${name}: ${msg(e)}`);
+        return false;
+      });
+      const own = await ownTopic(name, proj.path);
+      const topicsBySource: Record<string, string[]> = {};
+      if (own !== undefined) {
+        for (const s of o.sources) topicsBySource[s.id] = projectTopics(s.id, own ?? undefined, override);
+      } else {
+        // Lookup failed this tick: keep the last known topics so no state or since entry is dropped.
+        const since = Object.keys((await readCursorFile(o.stateRoot, name))?.since ?? {});
+        for (const s of o.sources) {
+          topicsBySource[s.id] = since.filter((k) => k.startsWith(`${s.id}:`)).map((k) => k.slice(s.id.length + 1));
+        }
+      }
+      projects.push({ name, override, up, own, topicsBySource });
     } catch (e) {
       log(`${name}: ${msg(e)}`);
     }
@@ -118,7 +140,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
     log(`migration: ${msg(e)}`);
   }
 
-  const topicsOf = (p: Project, source: string) => projectTopics(source, p.own ?? undefined, p.override);
+  const topicsOf = (p: Project, source: string) => p.topicsBySource[source] ?? [];
 
   for (const s of o.sources) {
     try {
@@ -139,7 +161,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
         runFailed = msg(e);
         log(`reactor:${s.id}: ${runFailed}`);
       }
-      const h = updateHealth(health, live, errors, runFailed, now, {
+      const h = updateHealth(health, topics, live, errors, runFailed, now, {
         source: s.id,
         label: s.label,
         intervalMs,
@@ -160,7 +182,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
       const { expired } = await deliverProject({
         stateRoot: o.stateRoot,
         project: p.name,
-        topicsBySource: Object.fromEntries(o.sources.map((s) => [s.id, topicsOf(p, s.id)])),
+        topicsBySource: p.topicsBySource,
         ownTopics: Object.fromEntries(o.sources.map((s) => [s.id, s.id === "github" ? (p.own ?? undefined) : undefined])),
         labels,
         isDelivered: o.isDelivered,
