@@ -3,9 +3,8 @@
 // #1178: a squadrant hook reports its session's lifecycle (captains too) into the daemon's activity tracker.
 // Shared by `squadrant hooks claude <sub>` and the PermissionRequest gate (`squadrant gate claude
 // permission-request`, #782), which owns that event; kept out of hooks.ts because hooks.ts imports gate.ts.
-import { sendRequest, withBudget } from "@squadrant/core";
+import { sendRequest, withBudget, projectForPath } from "@squadrant/core";
 import type { HookEvent, HookSignal } from "@squadrant/core";
-import { projectForCwd } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH } from "@squadrant/shared";
 
 /** Hook sub-command → the activity event it reports (#1178). */
@@ -69,7 +68,7 @@ export function captainProjectForHook(
 ): string | null {
   const fromKey = /^captain:(.+)$/.exec(env.SQUADRANT_PANE_KEY ?? "")?.[1];
   if (fromKey && projects[fromKey]) return fromKey;
-  return projectForCwd(cwd, projects);
+  return projectForPath(cwd, projects);
 }
 
 /** Fire-and-forget (budgeted) report to the daemon. Never throws; a down daemon just means no report. */

@@ -272,6 +272,8 @@ workspace id or an inherited `CMUX_*` variable (workspace ids change on drag/res
   otherwise a floor pass before the new file would mark the relaunched session `gone` (#1186 review).
 - A captain's hook names its project from `SQUADRANT_PANE_KEY`, else from its cwd, matched through symlinks
   (`process.cwd()` and Claude's `cwd` are realpaths, e.g. `/private/var/...`; config may hold `/var/...`).
+  The symlink-aware match lives in core's `projectForPath`, so `resolveCurrentProject` and every other hook
+  that resolves its project from the cwd (captain receipts, session end) gets it too.
 - A file reading with the **same pid and start time but a new `sessionId`** ends the old session (it is noted
   in `recentlyEnded()`); the pane reads `starting` until the `SessionStart` hook binds the new one. A file never
   rebinds a pane.

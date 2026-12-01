@@ -13,7 +13,6 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { projectForPath } from "@squadrant/core";
 import type { ActivitySink, FileSignal, FloorVerdict, IdentitySignal, SessionActivityAdapter } from "@squadrant/core";
-import { resolveHome } from "@squadrant/shared";
 import type { RuntimeLivenessRecord } from "@squadrant/shared";
 import { CLAUDE_SESSIONS_DIR } from "./registry.js";
 
@@ -41,17 +40,6 @@ export const NOT_A_SESSION = "not a session";
 
 const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
 
-/**
- * The project a cwd belongs to, also when the two differ only by symlinks: Claude and `process.cwd()` report the
- * realpath (macOS: `/private/var/...`) while config may hold `/var/...` (#1186 F0).
- */
-export function projectForCwd(cwd: string, projects: Record<string, { path: string }>): string | null {
-  const direct = projectForPath(cwd, projects);
-  if (direct) return direct;
-  const real: Record<string, { path: string }> = {};
-  for (const [name, p] of Object.entries(projects)) real[name] = { path: safeRealpath(resolveHome(p.path)) };
-  return projectForPath(safeRealpath(cwd), real);
-}
 
 /**
  * Pure. Parse one session file's text into a FileSignal, or say why it can't be trusted. The pid
@@ -257,7 +245,7 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
     if (!role) return;
     let paneKey: string, project: string;
     if (role === "captain") {
-      const p = projectForCwd(cwd, this.d.projects());
+      const p = projectForPath(cwd, this.d.projects());
       if (!p) return;
       paneKey = `captain:${p}`; project = p;
     } else {
@@ -298,7 +286,7 @@ export function readClaudeLiveness(
     if (typeof j.cwd !== "string" || typeof j.sessionId !== "string") continue;
     const pid = parseInt(f, 10);
     if (probe(pid, typeof j.procStart === "string" ? normStart(j.procStart) : null) !== "alive") continue;
-    const project = projectForCwd(j.cwd, projects);
+    const project = projectForPath(j.cwd, projects);
     const role = project ? roleFromArgv(argvOf(pid) ?? "") : undefined;
     if (!project || !role) continue;
     out.push({ role, project, pid, sessionId: j.sessionId, present: true });
