@@ -73,7 +73,7 @@ The daemon keeps only the cheap, mailbox-owning part: watch lists, pool, cursors
 **Protocol (one run = one child process):**
 - The daemon spawns the source's command. The built-in GitHub source is `process.execPath <dist dir>/reactor-github.js`, a bundled entry next to `squadrantd.js`.
 - **stdin:** `{ "source": "<id>", "topics": [...], "live": [...], "state": <opaque | null>, "config": {} }`
-- **stdout:** `{ "events": [ SourceEvent… ], "state": <opaque> }`
+- **stdout:** `{ "events": [ SourceEvent… ], "state": <opaque>, "errors": [ { "topic"?: "<topic>", "message": "…", "kind"?: "rate_limit", "retryAfter"?: "<ISO>" } ] }`. `errors` is optional. An entry without `topic` means the whole source (e.g. a per-account rate limit). See §10.
 - **stderr:** logged by the daemon, prefixed `reactor:<id>:`, capped at 2000 chars per run.
 - **Failure:** a non-zero exit, stdout that isn't JSON, a missing `events` array, any event missing a string `id`/`topic`/`summary`, or a timeout (**120 s**, then SIGKILL) means the run failed. The daemon logs it, queues nothing and leaves the state unchanged. The check is strict: one bad event fails the whole run, so a half-valid output never moves state forward.
 - Inside the daemon a source is the same object either way:
@@ -144,6 +144,23 @@ Migration runs **per legacy file**, on every tick while any `<stateRoot>/github-
 - create every project file with `acked` at pool head (0).
 Once a file is imported, it is renamed to `<project>.json.migrated` (kept, not deleted). A file whose `owner/repo` can't be resolved this tick (gh offline, auth expired, path missing) stays as it is and is retried next tick, logged once per daemon run. Its project is not delivered to until then, so a temporary failure never throws away the baseline or the pending receipt. A file for a project no longer in config is left alone. If two legacy files map to the same repo, the newer `initializedAt` wins.
 
+### 10. Source health and rate limits
+
+A failing topic never blocks the others (§3), but a topic that **keeps** failing must not go quiet. A subscriber's captain would otherwise trust the silence, for example while waiting for a core PR to merge so it can bump a pin. So squadrant tells the subscribed captains.
+
+- **Where errors come from:** the source's `errors` (per topic, or source-wide without `topic`), plus any whole-run failure (crash, timeout, invalid output), which counts as a source-wide error. The GitHub source marks an error `kind: "rate_limit"` when `gh` reports a rate limit (primary or secondary). It then asks `gh api rate_limit` (which is not itself rate-limited) for the reset time and returns it as `retryAfter`.
+- **Health file:** `<stateRoot>/reactor/sources/<id>.health.json` holds, per topic (and `*` for source-wide), `{ since, lastError, kind, alerted }`. A success clears that topic's entry; a source-wide success clears `*`.
+- **When the captain is told:**
+  - **rate limit:** at once, on the first failure. The daemon does not run that source again until `retryAfter` (or the next tick, if there is none).
+  - **anything else:** after the topic has failed continuously for **30 minutes**.
+  - Each outage is announced only once. When the topic recovers after an announced outage, the captain gets one recovery line.
+- **How it reaches the captain:** as an ordinary pool event, so delivery, batching, the receipt and retention all apply unchanged. Its `kind` is `reactor.health`, and its ids come from stored state (`reactor:<source>:<topic>:down:<since>` / `…:up:<since>`), following the id rule. A source-wide event has `topic: "*"` and goes to every project subscribed to any topic of that source.
+- **Message text (inform only, the operator decides):**
+  - down: `⚠️ GitHub reactor cannot read acme/core since 15:20: <error>. Its events are delayed until it recovers.`
+  - rate limit: `⚠️ GitHub reactor hit the GitHub API rate limit (resets 16:05). It polls 3 repo(s) every 120s; to poll less, raise reactor.intervalMs in the squadrant config.`
+  - recovery: `✅ GitHub reactor reads acme/core again (was failing since 15:20).`
+- Operator notifications (cmux/Telegram) are not used for this: the captain message is the channel.
+
 ### 9. Where the code goes (Claude's call)
 
 - Daemon side: `packages/cli/src/lib/reactor/` (`config.ts`, `pool.ts`, `delivery.ts`, `runner.ts` with `execSource`, `migrate.ts`, `tick.ts`), wired from `squadrantd.ts`.
@@ -152,6 +169,7 @@ Once a file is imported, it is renamed to `<project>.json.migrated` (kept, not d
 
 ## Verification
 
+- Health: a topic failing under 30 min is not announced, and at 30 min it is announced once to each subscriber; recovery is announced once; a rate limit is announced at once and the source is not run again before `retryAfter`; a source-wide event reaches every subscriber of that source; whole-run failures count as source-wide.
 - Runner: success, non-zero exit, non-JSON stdout, invalid event, timeout kill, and stderr capture, all against tiny `node -e` scripts. The bundled `dist/reactor-github.js` round-trips stdin to stdout after `pnpm build`.
 - Port the 14 existing `github-reactor.test.ts` cases onto the GitHub source and keep them green, which proves the detection rules are unchanged.
 - New unit tests: fan-out of one topic to two projects; one project's captain down while another receives, and its own-repo state survives the outage; re-enable after disable starts at head; re-subscribe after unsubscribe starts at head; conflict→fixed→conflict gives two distinct, re-poll-stable ids; migration retries after a transient resolve failure; receipt gating per project; new project and new subscription start at head; crash between pool append and state write gives no duplicate; retention by min-cursor and by age, with the expiry line; migration from v1 state (baseline kept, pending kept); legacy `githubReactor` config fallback.

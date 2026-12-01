@@ -19,6 +19,7 @@
 - Event id rule: derived from upstream data or stored source state, never poll time. Ids: `gh:<topic>#<n>:comment:<commentKey>`, `gh:<topic>#<n>:merged`, `gh:<topic>#<n>:closed`, `gh:<topic>#<n>:conflict:<k>` (`k` = per-PR conflict counter in source state).
 - Daemon-side reactor file I/O uses `fs/promises` only (no `*Sync` calls in `pool.ts`, `delivery.ts`, `migrate.ts`, `tick.ts`).
 - Runner: 120 s timeout then SIGKILL; stderr logged as `reactor:<id>: …`, capped at 2000 chars per run; strict output validation (any invalid event fails the run, state unchanged).
+- Health: `HEALTH_ALERT_AFTER_MS = 30 * 60 * 1000`; a rate limit is announced at once; health events have `kind: "reactor.health"`, ids `reactor:<source>:<topic>:down:<since>` / `…:up:<since>`, and `topic: "*"` for source-wide. Exact message text: spec §10.
 - Retention: 7 days (`POOL_MAX_AGE_MS = 7 * 24 * 3600 * 1000`), measured on the pool's own `at` stamp.
 - State paths under `<stateRoot>/reactor/`: `pools/<source>.jsonl`, `sources/<source>.state.json`, `projects/<project>.json`. Whole-file writes use tmp + rename.
 - Test command: `pnpm vitest run packages/cli/src/lib/reactor` (repo-wide `pnpm test` before the final commit). Lint: `pnpm lint`.
@@ -45,6 +46,7 @@
 | `packages/cli/src/lib/reactor/config.ts` | enable/interval resolution, per-project topic lists |
 | `packages/cli/src/lib/reactor/pool.ts` | JSONL pool: read, append with dedupe, head, compact |
 | `packages/cli/src/lib/reactor/sources/github.ts` | `GhApi`, `realGh`, `diffPrs`, `createGithubSource` |
+| `packages/cli/src/lib/reactor/health.ts` | per-topic failure tracking → health events |
 | `packages/cli/src/lib/reactor/runner.ts` | `execSource`: child-process source adapter + output validation |
 | `packages/cli/src/reactor-github.ts` + `tsup.config.ts` (modify) | process entry → `dist/reactor-github.js` |
 | `packages/cli/src/lib/reactor/delivery.ts` | project cursor I/O, receipt, collect, render |
@@ -70,7 +72,8 @@
   ```ts
   export interface SourceEvent { id: string; topic: string; kind: string; summary: string; subject?: string; url?: string; occurredAt?: string }
   export interface PoolEvent extends SourceEvent { seq: number; source: string; at: string /* ISO, stamped on append */ }
-  export interface ReactorSource { id: string; label: string /* "GitHub" */; poll(input: { topics: string[]; live: string[]; state: unknown }): Promise<{ events: SourceEvent[]; state: unknown }> }
+  export interface SourceError { topic?: string; message: string; kind?: "rate_limit"; retryAfter?: string }
+  export interface ReactorSource { id: string; label: string /* "GitHub" */; poll(input: { topics: string[]; live: string[]; state: unknown }): Promise<{ events: SourceEvent[]; state: unknown; errors?: SourceError[] }> }
   export interface ProjectCursor { acked: Record<string, number>; since: Record<string, number> /* key "<source>:<topic>" */; pending?: { mailboxSeq: number; upTo: Record<string, number> } }
   ```
 - Produces (`config.ts`):
@@ -125,13 +128,13 @@
   - `TrackedPr` gains `conflicts?: number`.
   - `interface TopicState { initializedAt: string; prs: Record<string, TrackedPr> }`, `interface GithubState { topics: Record<string, TopicState> }`
   - `diffPrs(topic: string, prev: TopicState, open: PrSnapshot[], finals: Record<string, PrFinal | undefined>, me?: string): { events: SourceEvent[]; next: TopicState }`: today's `diffProject` rules unchanged, and each event's `summary` is today's line text verbatim.
-  - `interface GhApi { viewer(): Promise<string>; repoOf(cwd: string): Promise<string>; listOpen(repo: string): Promise<PrSnapshot[]>; final(repo: string, num: number): Promise<PrFinal | undefined> }` and `realGh: GhApi` (`gh pr list -R <repo> --author @me …`, `gh api repos/<repo>/pulls/<n>/comments --paginate --slurp`, `gh pr view <n> -R <repo> …`, `repoOf` = `gh repo view --json nameWithOwner -q .nameWithOwner` run in `cwd`, which throws `project path not found: <cwd>` when the path is missing).
+  - `interface GhApi { viewer(): Promise<string>; rateLimitReset(): Promise<string /* ISO, max of graphql and core reset */>; repoOf(cwd: string): Promise<string>; listOpen(repo: string): Promise<PrSnapshot[]>; final(repo: string, num: number): Promise<PrFinal | undefined> }` and `realGh: GhApi` (`gh pr list -R <repo> --author @me …`, `gh api repos/<repo>/pulls/<n>/comments --paginate --slurp`, `gh pr view <n> -R <repo> …`, `repoOf` = `gh repo view --json nameWithOwner -q .nameWithOwner` run in `cwd`, which throws `project path not found: <cwd>` when the path is missing).
   - `createGithubSource(api?: GhApi, log?: (m: string) => void): ReactorSource` (`id: "github"`, `label: "GitHub"`).
 
 - [ ] **Step 1: Write the failing tests:**
   - the ported diff cases, asserting `events.map(e => e.summary)` where they asserted `lines`;
   - ids: a new comment `b` on PR 7 of `acme/core` gives `gh:acme/core#7:comment:b`; merged gives `gh:acme/core#7:merged`; MERGEABLE→CONFLICTING gives `…#7:conflict:1` and `next.prs["7"].conflicts === 1`; then CONFLICTING→MERGEABLE→CONFLICTING gives `…#7:conflict:2`; diffing the same `prev` twice gives identical ids (re-poll stability);
-  - `poll`: a topic first in `live` is baselined silently (no events, state has it); a topic in `topics` but not in `live` causes no `listOpen` call and its state is unchanged; a topic absent from `topics` is removed from state; `listOpen` throwing for one topic keeps that topic's old state and logs, while another topic still yields its events; `viewer` is not called when `live` is empty; at most `REACTOR_CONCURRENCY` `listOpen` calls are in flight.
+  - `poll`: a topic first in `live` is baselined silently (no events, state has it); a topic in `topics` but not in `live` causes no `listOpen` call and its state is unchanged; a topic absent from `topics` is removed from state; `listOpen` throwing for one topic keeps that topic's old state and returns `errors: [{topic, message}]`, while another topic still yields its events; a throw whose message matches `/rate limit/i` gives `kind: "rate_limit"` with `retryAfter` from `api.rateLimitReset()` (if that throws, `retryAfter` is omitted); `viewer` is not called when `live` is empty; at most `REACTOR_CONCURRENCY` `listOpen` calls are in flight.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement. `poll` parses `state` as `GithubState` (anything else → `{ topics: {} }`), polls `live` topics through `mapLimit`, and returns the next state. Finals are fetched only for tracked PRs missing from the open list (today's rule).
 - [ ] **Step 4:** Run → PASS.
@@ -147,7 +150,7 @@
 **Interfaces:**
 - Consumes: `ReactorSource`, `SourceEvent` (Task 1); `createGithubSource` (Task 3).
 - Produces:
-  - `execSource(id: string, label: string, command: string[], opts?: { timeoutMs?: number /* 120_000 */; log?: (m: string) => void }): ReactorSource`. `poll` spawns `command`, writes `JSON.stringify({ source: id, topics, live, state, config: {} })` to stdin, and resolves `{events, state}`. It **rejects** on a non-zero exit, a signal, non-JSON stdout, a missing `events` array, any event without string `id`/`topic`/`summary`, or a timeout (SIGKILL). stderr goes to `log` as `reactor:<id>: <text>`, capped at 2000 chars.
+  - `execSource(id: string, label: string, command: string[], opts?: { timeoutMs?: number /* 120_000 */; log?: (m: string) => void }): ReactorSource`. `poll` spawns `command`, writes `JSON.stringify({ source: id, topics, live, state, config: {} })` to stdin, and resolves `{events, state}`. It **rejects** on a non-zero exit, a signal, non-JSON stdout, a missing `events` array, any event without string `id`/`topic`/`summary`, an `errors` value that is present but not an array of `{message: string}`, or a timeout (SIGKILL). stderr goes to `log` as `reactor:<id>: <text>`, capped at 2000 chars.
   - `packages/cli/src/reactor-github.ts`: reads all of stdin, `createGithubSource(realGh, (m) => process.stderr.write(m + "\n")).poll(input)`, writes the JSON result to stdout, and exits 0; it exits 1 on any throw.
   - `githubSourceCommand(distDir: string): string[]` in `runner.ts` → `[process.execPath, path.join(distDir, "reactor-github.js")]`.
 
@@ -174,8 +177,8 @@
 - Produces:
   - `readCursorFile(stateRoot, project): Promise<ProjectCursor | undefined>`, `writeCursorFile(stateRoot, project, c): Promise<void>`, `deleteCursorFile(stateRoot, project): Promise<void>`
   - `syncSubscriptions(c: ProjectCursor | undefined, topicsBySource: Record<string, string[]>, heads: Record<string, number>): ProjectCursor`: a missing cursor gets `acked = heads`; every `<source>:<topic>` key without a `since` entry gets `since = heads[source]`; `since` keys no longer subscribed are deleted.
-  - `collect(c: ProjectCursor, topicsBySource: Record<string, string[]>, pools: Record<string, PoolEvent[]>): { events: PoolEvent[]; upTo: Record<string, number>; expired: Record<string, number> }`: picks events with `seq > acked[source]`, a subscribed topic and `seq > since[key]`. `upTo` = last seq per pool, or `acked` if the pool is empty. `expired[source] = max(0, firstSeq - acked - 1)` when the first retained seq is past `acked + 1`.
-  - `renderMessage(project: string, ownTopics: Record<string, string | undefined>, labels: Record<string, string>, events: PoolEvent[], expired: Record<string, number>): string`: groups by source+topic, own topic first. The own topic's header is `${label} update for ${project}:` (exactly today's `GitHub update for <project>:`). Others use `${label} update from ${topic}:`. Each line is the event's `summary`. A first line `(up to N ${label} events expired before delivery)` is added only when `expired[source] > 0`.
+  - `collect(c: ProjectCursor, topicsBySource: Record<string, string[]>, pools: Record<string, PoolEvent[]>): { events: PoolEvent[]; upTo: Record<string, number>; expired: Record<string, number> }`: picks events with `seq > acked[source]`, a subscribed topic (or `topic === "*"` when the project has any topic for that source) and `seq > since[key]` (`*` events check only `acked`). `upTo` = last seq per pool, or `acked` if the pool is empty. `expired[source] = max(0, firstSeq - acked - 1)` when the first retained seq is past `acked + 1`.
+  - `renderMessage(project: string, ownTopics: Record<string, string | undefined>, labels: Record<string, string>, events: PoolEvent[], expired: Record<string, number>): string`: groups by source+topic, own topic first. The own topic's header is `${label} update for ${project}:` (exactly today's `GitHub update for <project>:`). Others use `${label} update from ${topic}:`. Each line is the event's `summary`. `*` events go first, under the header `${label} reactor:`. A first line `(up to N ${label} events expired before delivery)` is added only when `expired[source] > 0`.
   - `deliverProject(o: { stateRoot; project; topicsBySource; ownTopics; labels; isDelivered(project, seq): Promise<boolean>; appendCaptainMessage(project, text): Promise<number> }): Promise<void>`: receipt → collect → send per spec §6. It writes `pending` only after `appendCaptainMessage` resolves; if there are no events, `acked = upTo`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -206,12 +209,13 @@
     isDelivered: (project: string, seq: number) => Promise<boolean>;
     sources: ReactorSource[];              // daemon: [execSource("github", "GitHub", githubSourceCommand(distDir), { log })]; tests: [createGithubSource(fakeApi)]
     repoOf?: (cwd: string) => Promise<string>; // own-topic lookup, default realGh.repoOf
+    intervalMs?: number;                   // for the rate-limit text; default reactorIntervalMs(config)
     ownTopicCache?: Map<string, string | null>; // project path → nameWithOwner; the daemon keeps one across ticks
     log?: (m: string) => void; now?: () => Date;
   }
   export function runReactorTick(o: ReactorTickOpts): Promise<void>;
   ```
-  Order: per project, resolve enable (disabled → `deleteCursorFile`), up-ness and own topic (a lookup failure logs `<project>: <message>` once per cache miss and caches `null` only for a "not a GitHub repo" result, never for a missing path or a gh outage) → `runMigration` (Task 7; a no-op stub until then) → per source: `topics` = union over enabled projects, `live` = union over enabled and up projects, then `poll` → `appendEvents` → write source state → per enabled and up project: `syncSubscriptions` + `deliverProject` → per source: `compactPool` with `min(acked[source])` over enabled projects that have any topic for that source. Each stage is wrapped per unit.
+  Order: per project, resolve enable (disabled → `deleteCursorFile`), up-ness and own topic (a lookup failure logs `<project>: <message>` once per cache miss and caches `null` only for a "not a GitHub repo" result, never for a missing path or a gh outage) → `runMigration` (Task 7; a no-op stub until then) → per source (skipped while `health.pausedUntil > now`): `topics` = union over enabled projects, `live` = union over enabled and up projects, then `poll` → `appendEvents` → write source state → `updateHealth` (exported pure function `updateHealth(prev: SourceHealth, live: string[], errors: SourceError[], runFailed: string | undefined, now: Date, ctx: { label: string; intervalMs: number; liveCount: number }): { next: SourceHealth; events: SourceEvent[] }` in `packages/cli/src/lib/reactor/health.ts`, file `sources/<id>.health.json`) → `appendEvents(health events)` → per enabled and up project: `syncSubscriptions` + `deliverProject` → per source: `compactPool` with `min(acked[source])` over enabled projects that have any topic for that source. Each stage is wrapped per unit.
 
 - [ ] **Step 1: Write the failing tests:**
   - ported: disabled by default (no files created); first tick is a silent baseline, then changes are reported; one pending message per project, then one combined message (the exact assertions from the old test); state not advanced when the captain message fails; missing project path logged as `project path not found:`;
@@ -222,6 +226,8 @@
   - crash: snapshot `sources/github.state.json`, run a tick that reports a new comment (pool appended, state written, captain message sent and acked), restore the snapshot (as if the state write never happened), run again → the pool has no second line for that id and no second captain message;
   - re-enable: project disabled for a tick (cursor file deleted) and re-enabled after new events → no backlog sent;
   - re-subscribe: `acme/core` removed from app's subscribe and added back after new core events → those events aren't sent to app.
+  - health (`health.test.ts`, pure `updateHealth`): an error at t0 and again at t0+29min → no event; at t0+30min → one `down` event with the spec §10 text; at t0+31min → none; a success → one `up` event; a rate limit → a `down` event at once with `reactor.intervalMs` and the reset time in the text, and `pausedUntil = retryAfter`; a whole-run failure → a `*` entry;
+  - health end-to-end in `tick.test.ts`: `app` subscribes to `acme/core`, whose `listOpen` throws for 30 simulated minutes (`now` injected) → app gets exactly one `GitHub reactor`/`cannot read acme/core` message, while `acme/app` events still arrive meanwhile.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement `runReactorTick`. Append to the pool before writing source state (spec §5).
 - [ ] **Step 4:** Run → PASS.
