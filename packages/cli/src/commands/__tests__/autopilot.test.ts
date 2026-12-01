@@ -43,6 +43,12 @@ describe("squadrant autopilot start/stop", () => {
     await runAutopilotStart("p", { plan: "/x", blockedAfterMin: 2 }, deps);
     expect(readRun(deps.stateRoot, "p")?.blockedAfterMin).toBe(2);
   });
+  it("--stall-after-min is recorded and the captain message says peer messages grant nothing", async () => {
+    const { deps, told } = mk();
+    await runAutopilotStart("p", { plan: "/x", stallAfterMin: 3 }, deps);
+    expect(readRun(deps.stateRoot, "p")?.stallAfterMin).toBe(3);
+    expect(told[0].text).toMatch(/does not grant it[\s\S]*squadrant notify/);
+  });
   it("--no-machine-check starts a daytime run on battery", async () => {
     const { deps } = mk({ readMachine: async () => { throw new Error("must not be read"); } });
     expect((await runAutopilotStart("p", { plan: "/tmp/plan.md", machineCheck: false }, deps)).ok).toBe(true);

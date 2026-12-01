@@ -94,6 +94,37 @@ describe("evaluateAutopilot", () => {
     const c = ev(b.run, [task({ id: "x", state: "done" }), task({ id: "z", state: "done" })], T0 + 11);
     expect(c.messages).toHaveLength(1);
   });
+  describe("stall ping to the operator", () => {
+    const stallRun = () => newRun({ project: "p", plan: "/plan.md", integrationBranch: "a/p", base: "develop", now: T0, stallAfterMin: 5 });
+    const MIN = 60_000;
+    it("pings once when nothing has worked for the stall window, with no crews at all", () => {
+      const a = ev(stallRun(), [], T0 + 4 * MIN);
+      expect(a.operatorMessages).toEqual([]);
+      const b = ev(a.run, [], T0 + 6 * MIN);
+      expect(b.operatorMessages).toHaveLength(1);
+      expect(b.operatorMessages[0]).toMatch(/may be stuck[\s\S]*no crew running/);
+      expect(ev(b.run, [], T0 + 30 * MIN).operatorMessages).toEqual([]);
+      expect(b.messages).toEqual([]);
+    });
+    it("counts a crew waiting for the captain as stuck, and names it", () => {
+      const waiting = task({ id: "w", name: "crew-1", state: "blocked", lastActivityAt: T0 });
+      const m = ev(stallRun(), [waiting], T0 + 6 * MIN).operatorMessages[0];
+      expect(m).toMatch(/crew-1:blocked/);
+    });
+    it("a working crew keeps it quiet, and work resuming re-arms the ping", () => {
+      const working = task({ id: "x", state: "working", lastActivityAt: T0 + 1 });
+      expect(ev(stallRun(), [working], T0 + 60 * MIN).operatorMessages).toEqual([]);
+      const stalled = ev(stallRun(), [], T0 + 6 * MIN);
+      const resumed = ev(stalled.run, [working], T0 + 7 * MIN);
+      expect(resumed.run.latch.stalled).toBe(false);
+      expect(ev(resumed.run, [], T0 + 7 * MIN + 6 * MIN + 1).operatorMessages).toHaveLength(1);
+    });
+    it("recent activity (even from a finished crew) postpones it; a finished run never pings", () => {
+      const doneRecently = task({ id: "d", state: "done", lastActivityAt: T0 + 4 * MIN });
+      expect(ev(stallRun(), [doneRecently, task({ id: "y", state: "blocked", lastActivityAt: T0 + 4 * MIN })], T0 + 8 * MIN).operatorMessages).toEqual([]);
+      expect(ev(stallRun(), [doneRecently], T0 + 60 * MIN).operatorMessages).toEqual([]);
+    });
+  });
   it("does nothing for a stopped run and never mutates the input", () => {
     const stopped = { ...run(), status: "stopped" as const };
     expect(ev(stopped, [task({ id: "b", state: "blocked" })], T0 + 99_999_999).messages).toEqual([]);

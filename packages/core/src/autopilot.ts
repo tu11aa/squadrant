@@ -49,6 +49,8 @@ export interface AutopilotRun {
   machineCheck?: boolean;
   /** Minutes a crew may stay blocked before the captain is reminded. Absent = 10. */
   blockedAfterMin?: number;
+  /** Minutes with nobody working before the OPERATOR is pinged that the run looks stuck. Absent = 15. */
+  stallAfterMin?: number;
   /** Latches so the captain hears each change once. */
   latch: {
     machineUnsafe?: boolean;
@@ -57,6 +59,8 @@ export interface AutopilotRun {
     /** crew task ids already told to compact. */
     compact?: string[];
     allDone?: boolean;
+    /** The operator was already pinged about the current stall. */
+    stalled?: boolean;
   };
   lastDigest?: { at: number; counts: Record<string, number>; machine: MachineSafety };
 }
@@ -78,8 +82,8 @@ export function writeRun(stateRoot: string, run: AutopilotRun): void {
   renameSync(`${p}.tmp`, p);
 }
 
-export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean; blockedAfterMin?: number }): AutopilotRun {
-  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}), ...(o.blockedAfterMin ? { blockedAfterMin: o.blockedAfterMin } : {}) };
+export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number }): AutopilotRun {
+  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}), ...(o.blockedAfterMin ? { blockedAfterMin: o.blockedAfterMin } : {}), ...(o.stallAfterMin ? { stallAfterMin: o.stallAfterMin } : {}) };
 }
 
 export interface TrackedTask {
@@ -88,6 +92,8 @@ export interface TrackedTask {
   state: TaskState;
   question?: string;
   createdAt: number;
+  /** last event time (heartbeat). Falls back to createdAt. */
+  lastActivityAt?: number;
   /** live context tokens, null when unknown. */
   ctxTokens: number | null;
 }
@@ -104,7 +110,8 @@ export interface EvaluateInput {
   minBattery?: number;
 }
 
-export interface EvaluateResult { run: AutopilotRun; messages: string[] }
+/** `messages` go to the captain; `operatorMessages` go to the operator (squadrant notify). */
+export interface EvaluateResult { run: AutopilotRun; messages: string[]; operatorMessages: string[] }
 
 const label = (t: TrackedTask): string => t.name ?? t.id.slice(0, 8);
 const k = (n: number): string => `${Math.round(n / 1000)}k`;
@@ -113,9 +120,10 @@ const k = (n: number): string => `${Math.round(n / 1000)}k`;
 export function evaluateAutopilot(i: EvaluateInput): EvaluateResult {
   const run: AutopilotRun = { ...i.run, latch: { ...i.run.latch } };
   const messages: string[] = [];
+  const operatorMessages: string[] = [];
   const blockedAfter = i.blockedAfterMs ?? (run.blockedAfterMin ?? 10) * 60_000;
   const minBattery = i.minBattery ?? 20;
-  if (run.status !== "active") return { run, messages };
+  if (run.status !== "active") return { run, messages, operatorMessages };
 
   // machine
   const unsafe = run.machineCheck !== false && (i.machine.onAC === false || (i.machine.batteryPct !== null && i.machine.batteryPct < minBattery));
@@ -164,10 +172,23 @@ export function evaluateAutopilot(i: EvaluateInput): EvaluateResult {
     }
   } else if (live.length > 0) run.latch.allDone = false;
 
+  // nobody working for a long time while the run is not finished: the captain is probably stuck (permission block,
+  // an unanswered decision). Ping the operator once; re-arm when work resumes.
+  const busy = live.some((t) => t.state === "submitted" || t.state === "working");
+  const lastActivity = Math.max(run.startedAt, ...mine.map((t) => t.lastActivityAt ?? t.createdAt));
+  const stallMs = (run.stallAfterMin ?? 15) * 60_000;
+  const finished = mine.length > 0 && live.length === 0;
+  if (busy || finished) run.latch.stalled = false;
+  else if (!run.latch.stalled && i.now - lastActivity >= stallMs) {
+    run.latch.stalled = true;
+    const waiting = live.length ? `${live.length} crew(s) waiting (${live.map((t) => `${label(t)}:${t.state}`).join(", ")})` : "no crew running";
+    operatorMessages.push(`AUTOPILOT may be stuck on '${run.project}': nothing has been working for ${Math.round((i.now - lastActivity) / 60_000)} min (${waiting}). The captain may be waiting on a permission or a decision. Look at its tab.`);
+  }
+
   const counts: Record<string, number> = {};
   for (const t of mine) counts[t.state] = (counts[t.state] ?? 0) + 1;
   run.lastDigest = { at: i.now, counts, machine: i.machine };
-  return { run, messages };
+  return { run, messages, operatorMessages };
 }
 
 export interface PreflightInput {

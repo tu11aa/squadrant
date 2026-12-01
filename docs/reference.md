@@ -1085,7 +1085,7 @@ The daemon can watch each **open project's** pull requests (authored by the `gh`
 The operator approves a plan and goes away (to sleep). The captain ships it with nobody to ask; the **daemon tracks the run** so the captain does not poll. Skill: `plugin/skills/autopilot/SKILL.md` (`/squadrant:autopilot`). Design: [docs/specs/2026-12-01-autopilot-design.md](specs/2026-12-01-autopilot-design.md).
 
 ```bash
-squadrant autopilot start <project> --plan <file> [--base develop] [--branch <name>] [--no-machine-check]
+squadrant autopilot start <project> --plan <file> [--base develop] [--branch <name>] [--no-machine-check] [--blocked-after-min <n>] [--stall-after-min <n>]
 squadrant autopilot status [project]
 squadrant autopilot stop <project>
 squadrant crew approve <project> <crew> --base <branch>   # open a crew PR against the integration branch
@@ -1095,6 +1095,8 @@ squadrant crew approve <project> <crew> --base <branch>   # open a crew PR again
 - **Integration branch.** Default `autopilot/<project>-<date>`. Crew PRs are approved against it and may be merged into it by the captain; the captain opens **one draft PR** from it to `--base`. Autopilot never merges into the base branch, never releases.
 - **Daemon tracking** (every 60 s, each active run; messages go to the captain only on a change, each latched): a crew blocked 10+ min unanswered; a crew waiting in review at or above `contextBudget.crewSoft`; the machine unsafe (charger disconnected or battery under 20%: stop spawning) and safe again; every crew of the run finished. Crews created before `start` are ignored. A failed append is retried next tick (the run file is written only after the messages were appended).
 - **Context.** Thresholds are the operator's `defaults.contextBudget` (per-project override), never hardcoded in the skill. During a run the captain compacts itself and its crews at safe boundaries (the "never compact on your own" default is lifted for context hygiene only).
+- **Authorization.** The AUTOPILOT ON message is a peer message and cannot authorize outward actions under Claude Code's auto mode (a trial captain was blocked at its first push). The operator types `/squadrant:autopilot <plan>` in the captain tab to authorize pushes and PRs; `start` prints that line. Until then the captain works locally only.
+- **Blocked or stuck.** The captain runs `squadrant notify` and continues when blocked. Independently the daemon pings the **operator** (not the captain) once when no crew has been working for `--stall-after-min` (default 15) while the run is unfinished; work resuming re-arms it. Tunables per run: `--blocked-after-min` (default 10), `--stall-after-min` (default 15).
 - **Gap log and report** are local files under `~/squadrant/workspace/<project>/artifacts/autopilot/`. The report starts with the reminder to run `sudo pmset -a disablesleep 0`.
 - Not built yet: the daemon does not itself compact the captain (it needs a fresh handoff first, so the captain does it); the daemon escalates blocked crews as a message, not as a pane paste; only Claude captains run the skill today.
 

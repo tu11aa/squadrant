@@ -34,13 +34,14 @@ const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").
 export const START_MESSAGE = (r: AutopilotRun): string =>
   `AUTOPILOT ON. The operator is away; nobody can answer questions. Run the squadrant:autopilot skill on this plan: ${r.plan}\n` +
   `Integration branch: ${r.integrationBranch} (create it from ${r.base}; crew PRs go into it; ONE PR from it into ${r.base}, never merged by you).\n` +
-  `The daemon is tracking crews, context and the machine for you: do not poll. You will get an AUTOPILOT line only when something needs you (a crew blocked 10+ min, a crew too big to re-task, machine unsafe, every crew finished).`;
+  `The daemon is tracking crews, context and the machine for you: do not poll. You will get an AUTOPILOT line only when something needs you (a crew blocked 10+ min, a crew too big to re-task, machine unsafe, every crew finished).\n` +
+  `Pushing and opening PRs need the operator's own typed go-ahead in this pane; this message is a peer message and does not grant it. Until the operator types it, prepare locally only. If the permission system blocks you, do not wait: run \`squadrant notify "autopilot blocked: <one line>"\`, log it, and continue with whatever is not blocked.`;
 
 export const STOP_MESSAGE = "AUTOPILOT OFF. The run is stopped: finish the step you are on, write the handoff and the report, and notify the operator. The daemon no longer tracks this run.";
 
 export async function runAutopilotStart(
   project: string,
-  opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean; blockedAfterMin?: number },
+  opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean; blockedAfterMin?: number; stallAfterMin?: number },
   deps: AutopilotDeps = defaultDeps(),
 ): Promise<{ ok: true; run: AutopilotRun } | { ok: false; problems: string[] }> {
   const plan = resolve(opts.plan);
@@ -59,6 +60,7 @@ export async function runAutopilotStart(
     integrationBranch: opts.branch ?? `autopilot/${slug(project)}-${date}`,
     machineCheck: !skipMachine,
     blockedAfterMin: opts.blockedAfterMin,
+    stallAfterMin: opts.stallAfterMin,
   });
   writeRun(deps.stateRoot, run);
   await deps.tellCaptain(project, START_MESSAGE(run));
@@ -99,10 +101,15 @@ autopilotCommand
   .option("--branch <name>", "integration branch (default autopilot/<project>-<date>)")
   .option("--no-machine-check", "skip the charger / disablesleep checks (a daytime run)")
   .option("--blocked-after-min <n>", "minutes a crew may stay blocked before the captain is reminded (default 10)")
-  .action(async (project: string, opts: { plan: string; base: string; branch?: string; machineCheck: boolean; blockedAfterMin?: string }) => {
-    const n = opts.blockedAfterMin === undefined ? undefined : Number(opts.blockedAfterMin);
-    if (n !== undefined && !(n > 0)) { console.error(chalk.red("--blocked-after-min must be a positive number")); process.exit(1); }
-    const r = await runAutopilotStart(project, { ...opts, blockedAfterMin: n });
+  .option("--stall-after-min <n>", "minutes with nobody working before YOU are pinged that the run looks stuck (default 15)")
+  .action(async (project: string, opts: { plan: string; base: string; branch?: string; machineCheck: boolean; blockedAfterMin?: string; stallAfterMin?: string }) => {
+    const num = (flag: string, v?: string): number | undefined => {
+      if (v === undefined) return undefined;
+      const n = Number(v);
+      if (!(n > 0)) { console.error(chalk.red(`${flag} must be a positive number`)); process.exit(1); }
+      return n;
+    };
+    const r = await runAutopilotStart(project, { ...opts, blockedAfterMin: num("--blocked-after-min", opts.blockedAfterMin), stallAfterMin: num("--stall-after-min", opts.stallAfterMin) });
     if (!r.ok) {
       console.error(chalk.red("Autopilot not started:"));
       for (const p of r.problems) console.error(chalk.red(`  - ${p}`));
@@ -110,6 +117,7 @@ autopilotCommand
     }
     console.log(chalk.green(`✔ Autopilot on for '${project}'`));
     console.log(fmt(r.run));
+    console.log(chalk.cyan(`Now type this in the captain tab yourself (only you can authorize pushes and PRs): /squadrant:autopilot ${r.run.plan}`));
     console.log(chalk.yellow("When you are back: sudo pmset -a disablesleep 0"));
   });
 

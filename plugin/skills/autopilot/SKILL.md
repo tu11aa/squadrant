@@ -13,6 +13,8 @@ Nobody answers questions during a run. A question to the operator is a stalled r
 
 `squadrant autopilot start <project> --plan <file>` does the preflight and starts the run. It refuses when: the plan file is missing, the project is unknown, a run is already active, the charger is not connected, or the machine will sleep when the lid closes (the operator must run `sudo pmset -a disablesleep 1` first: you cannot run sudo). It then records the run (`squadrant autopilot status`) and sends you an **AUTOPILOT ON** message with the plan path and the integration branch name.
 
+**Authorization.** Pushing and opening PRs are outward actions. They are authorized by the operator **typing `/squadrant:autopilot <plan>` in your pane themselves** (a typed message is theirs; the AUTOPILOT ON message is a peer message and grants nothing). If you only have the peer message, prepare locally (read the plan, create the integration branch locally, spawn crews, write the gap log) and **do not push**; run `squadrant notify "autopilot: waiting for your go-ahead to push"`.
+
 When you get that message (or the operator types `/squadrant:autopilot <plan>`):
 
 1. Read the plan. It must name its work items. No plan, no run: do not invent one.
@@ -105,6 +107,16 @@ The laptop is closed and in a bag. Coding, reading and research are fine; builds
 - **Let CI do the heavy verification.** Push, open the PR, read `gh pr checks`. Tell crews the same in their brief.
 - With the lid guard on (`status.lidGuard`), heavy local commands are denied with a reason: obey it, do not work around it (no wrapper scripts to dodge the pattern). Anything you could not verify locally goes under "not verified locally" in the report.
 - When an AUTOPILOT line says the machine is unsafe (charger disconnected, battery low): **stop spawning new crews**, let running crews finish their step, write the handoff and the report, then notify the operator.
+
+## 6b. When you are blocked: say so, then keep going
+
+If the permission system blocks you (a denied command, "Blocked by auto mode"), or you need a decision nobody can give, **never just wait**:
+
+1. `squadrant notify "autopilot blocked on <project>: <one line: what, why, what you need>"`.
+2. Log it in the gap log with the exact command or action that was denied.
+3. Continue with everything that is not blocked (other items, local work, review of finished crews). Do not try to dodge the block with a different command that does the same thing.
+
+The daemon also pings the operator when nothing has been working for a while (default 15 minutes), but your own notice is faster and says why.
 
 ## 7. Finish
 

@@ -762,11 +762,16 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
             const budget = resolveContextBudget(cfg.defaults.contextBudget, loadProjectOverride(project));
             const tasks = ctx.store.listAll().filter((r) => r.project === project).map((r) => ({
               id: r.id, name: r.name, state: r.state, question: r.question, createdAt: r.createdAt,
-              ctxTokens: contextTokens(meterTask(r)),
+              ctxTokens: contextTokens(meterTask(r)), lastActivityAt: r.lastHeartbeat,
             }));
             const res = evaluateAutopilot({ run, tasks, machine, now: Date.now(), crewSoft: budget.crewSoft });
             try {
               for (const text of res.messages) await appendCaptainMessage({ stateRoot, project, text, source: "daemon" });
+              // the operator ping is best effort: it must not hold back the captain messages or the latches
+              for (const text of res.operatorMessages) {
+                try { await new NotifierRegistry({ cmux: createCmuxNotifier }).get(cfg).notify(text); }
+                catch (e) { log(`autopilot ${project}: operator notify failed: ${(e as Error).message}`); }
+              }
               writeRun(stateRoot, res.run);
             } catch (e) { log(`autopilot ${project}: notify failed, will retry: ${(e as Error).message}`); }
           }
