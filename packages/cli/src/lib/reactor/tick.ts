@@ -1,0 +1,191 @@
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import type { ProjectOverrideConfig, SquadrantConfig } from "@squadrant/shared";
+import { projectTopics, reactorEnabledFor, reactorIntervalMs } from "./config.js";
+import { deleteCursorFile, deliverProject, readCursorFile } from "./delivery.js";
+import { readHealth, updateHealth, writeHealth } from "./health.js";
+import { appendEvents, compactPool } from "./pool.js";
+import { realGh } from "./sources/github.js";
+import type { ReactorSource, SourceError } from "./types.js";
+
+export interface ReactorTickOpts {
+  stateRoot: string;
+  config: SquadrantConfig;
+  loadOverride: (project: string) => ProjectOverrideConfig;
+  isOpen: (project: string) => Promise<boolean>;
+  appendCaptainMessage: (project: string, text: string) => Promise<number>;
+  isDelivered: (project: string, seq: number) => Promise<boolean>;
+  sources: ReactorSource[];
+  /** Own-topic lookup; default realGh.repoOf. */
+  repoOf?: (cwd: string) => Promise<string>;
+  /** For the rate-limit text; default reactorIntervalMs(config). */
+  intervalMs?: number;
+  /** Project path → nameWithOwner (null: not a GitHub repo). The daemon keeps one across ticks. */
+  ownTopicCache?: Map<string, string | null>;
+  log?: (m: string) => void;
+  now?: () => Date;
+}
+
+interface Project {
+  name: string;
+  override: ProjectOverrideConfig;
+  up: boolean;
+  /** undefined: unresolved this tick; null: not a GitHub repo. */
+  own: string | null | undefined;
+}
+
+// Task 7 replaces this with the v1 migration (migrate.ts).
+async function runMigration(_o: {
+  stateRoot: string;
+  ownTopics: Record<string, string | null | undefined>;
+  projects: string[];
+  log: (m: string) => void;
+}): Promise<{ blocked: Set<string> }> {
+  return { blocked: new Set() };
+}
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const NOT_GITHUB = /no git remotes|not a git repository|none of the git remotes/i;
+const statePath = (stateRoot: string, source: string) =>
+  path.join(stateRoot, "reactor", "sources", `${source}.state.json`);
+
+async function readSourceState(stateRoot: string, source: string): Promise<unknown> {
+  try {
+    return JSON.parse(await fs.readFile(statePath(stateRoot, source), "utf8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+async function writeSourceState(stateRoot: string, source: string, state: unknown): Promise<void> {
+  const file = statePath(stateRoot, source);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(`${file}.tmp`, JSON.stringify(state));
+  await fs.rename(`${file}.tmp`, file);
+}
+
+/** One reactor pass: poll every source once, then deliver per project. Never throws. */
+export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
+  const log = o.log ?? (() => {});
+  const now = (o.now ?? (() => new Date()))();
+  const repoOf = o.repoOf ?? realGh.repoOf;
+  const cache = o.ownTopicCache ?? new Map<string, string | null>();
+  const intervalMs = o.intervalMs ?? reactorIntervalMs(o.config);
+
+  const ownTopic = async (name: string, cwd: string): Promise<string | null | undefined> => {
+    if (cache.has(cwd)) return cache.get(cwd);
+    try {
+      const topic = await repoOf(cwd);
+      cache.set(cwd, topic);
+      return topic;
+    } catch (e) {
+      log(`${name}: ${msg(e)}`);
+      if (NOT_GITHUB.test(msg(e))) {
+        cache.set(cwd, null);
+        return null;
+      }
+      return undefined;
+    }
+  };
+
+  const projects: Project[] = [];
+  for (const [name, proj] of Object.entries(o.config.projects)) {
+    try {
+      const override = o.loadOverride(name);
+      if (!reactorEnabledFor(o.config, override)) {
+        await deleteCursorFile(o.stateRoot, name);
+        continue;
+      }
+      projects.push({ name, override, up: await o.isOpen(name), own: await ownTopic(name, proj.path) });
+    } catch (e) {
+      log(`${name}: ${msg(e)}`);
+    }
+  }
+  if (projects.length === 0) return;
+
+  let blocked = new Set<string>();
+  try {
+    blocked = (
+      await runMigration({
+        stateRoot: o.stateRoot,
+        ownTopics: Object.fromEntries(projects.map((p) => [p.name, p.own])),
+        projects: projects.map((p) => p.name),
+        log,
+      })
+    ).blocked;
+  } catch (e) {
+    log(`migration: ${msg(e)}`);
+  }
+
+  const topicsOf = (p: Project, source: string) => projectTopics(source, p.own ?? undefined, p.override);
+
+  for (const s of o.sources) {
+    try {
+      const health = await readHealth(o.stateRoot, s.id);
+      if (health.pausedUntil && Date.parse(health.pausedUntil) > now.getTime()) continue;
+      const topics = [...new Set(projects.flatMap((p) => topicsOf(p, s.id)))];
+      const live = [...new Set(projects.filter((p) => p.up).flatMap((p) => topicsOf(p, s.id)))];
+      let errors: SourceError[] = [];
+      let runFailed: string | undefined;
+      try {
+        const r = await s.poll({ topics, live, state: await readSourceState(o.stateRoot, s.id) });
+        // Pool first, then state: a crash in between re-emits the same ids, which the pool dedupes.
+        await appendEvents(o.stateRoot, s.id, r.events, now);
+        await writeSourceState(o.stateRoot, s.id, r.state);
+        errors = r.errors ?? [];
+        for (const e of errors) log(`reactor:${s.id}: ${e.topic ? `${e.topic}: ` : ""}${e.message}`);
+      } catch (e) {
+        runFailed = msg(e);
+        log(`reactor:${s.id}: ${runFailed}`);
+      }
+      const h = updateHealth(health, live, errors, runFailed, now, {
+        source: s.id,
+        label: s.label,
+        intervalMs,
+        liveCount: live.length,
+      });
+      // Events before the health file: their ids come from it, so a crash in between re-emits the same ids.
+      await appendEvents(o.stateRoot, s.id, h.events, now);
+      await writeHealth(o.stateRoot, s.id, h.next);
+    } catch (e) {
+      log(`reactor:${s.id}: ${msg(e)}`);
+    }
+  }
+
+  const labels = Object.fromEntries(o.sources.map((s) => [s.id, s.label]));
+  for (const p of projects) {
+    if (!p.up || blocked.has(p.name)) continue;
+    try {
+      const { expired } = await deliverProject({
+        stateRoot: o.stateRoot,
+        project: p.name,
+        topicsBySource: Object.fromEntries(o.sources.map((s) => [s.id, topicsOf(p, s.id)])),
+        ownTopics: Object.fromEntries(o.sources.map((s) => [s.id, s.id === "github" ? (p.own ?? undefined) : undefined])),
+        labels,
+        isDelivered: o.isDelivered,
+        appendCaptainMessage: o.appendCaptainMessage,
+      });
+      for (const [source, n] of Object.entries(expired)) {
+        if (n > 0) log(`${p.name}: up to ${n} ${labels[source] ?? source} events expired before delivery`);
+      }
+    } catch (e) {
+      log(`${p.name}: ${msg(e)}`);
+    }
+  }
+
+  for (const s of o.sources) {
+    try {
+      let keepAfter: number | undefined;
+      for (const p of projects) {
+        if (topicsOf(p, s.id).length === 0) continue;
+        const c = await readCursorFile(o.stateRoot, p.name);
+        if (!c) continue;
+        keepAfter = Math.min(keepAfter ?? Infinity, c.acked[s.id] ?? 0);
+      }
+      if (keepAfter !== undefined) await compactPool(o.stateRoot, s.id, keepAfter, now);
+    } catch (e) {
+      log(`reactor:${s.id}: ${msg(e)}`);
+    }
+  }
+}
