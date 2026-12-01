@@ -18,6 +18,7 @@ export * from "./daemon/liveness-registry.js";
 export * from "./daemon/attach.js";
 export * from "./daemon/start.js";
 export * from "./daemon/power-mode.js";
+export * from "./autopilot.js";
 export * from "./daemon/delivery-loop.js";
 export * from "./daemon/captain-compact.js";
 export * from "./daemon/crew-compact.js";

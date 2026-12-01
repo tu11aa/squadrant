@@ -19,13 +19,13 @@ export function parsePowerState(ioregOut: string, pmsetOut: string): PowerState 
   return { lidClosed: lid === "Yes", onBattery: src === "Battery Power" };
 }
 
-const run = (cmd: string, args: string[]): Promise<string> =>
+export const runTool = (cmd: string, args: string[]): Promise<string> =>
   new Promise((resolve) => execFile(cmd, args, { timeout: 2000, encoding: "utf8" }, (_e, out) => resolve(out ?? "")));
 
 /** Reads lid + power source with the stock macOS tools (~0.3s together). */
 export async function readPowerState(): Promise<PowerState | null> {
   if (process.platform !== "darwin") return null;
-  const [io, pm] = await Promise.all([run("ioreg", ["-r", "-k", "AppleClamshellState", "-d", "4"]), run("pmset", ["-g", "batt"])]);
+  const [io, pm] = await Promise.all([runTool("ioreg", ["-r", "-k", "AppleClamshellState", "-d", "4"]), runTool("pmset", ["-g", "batt"])]);
   return parsePowerState(io, pm);
 }
 

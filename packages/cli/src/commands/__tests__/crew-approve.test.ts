@@ -93,6 +93,16 @@ describe("runCrewApprove (#599)", () => {
     );
   });
 
+  it("--base opens the PR against the given branch (autopilot integration branch)", async () => {
+    const call = vi.fn()
+      .mockResolvedValueOnce([{ id: "t1", name: "fix-579", state: "review", cwd: "/repo/.worktrees/brove-fix-579", task: "x", createdAt: 1 }])
+      .mockResolvedValueOnce(undefined);
+    const createPr = vi.fn().mockReturnValue("https://github.com/x/y/pull/7");
+    const { runCrewApprove } = await import("../crew-control.js");
+    await runCrewApprove("brove", "fix-579", { call, pushBranch: vi.fn(), createPr, getCommitSubject: vi.fn().mockReturnValue("") }, { base: "autopilot/brove-2026-12-01" });
+    expect(createPr).toHaveBeenCalledWith("/repo/.worktrees/brove-fix-579", expect.objectContaining({ base: "autopilot/brove-2026-12-01" }));
+  });
+
   it("pushes the branch, opens the PR, then emits task.done with source:'approve' to terminalize (#605)", async () => {
     const call = vi.fn()
       .mockResolvedValueOnce([

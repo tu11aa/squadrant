@@ -249,6 +249,8 @@ export async function runCrewApprove(
     createPr?: (cwd: string, o: { base: string; branch: string; title: string; body: string }) => string;
     getCommitSubject?: (cwd: string) => string;
   },
+  /** `base`: open the PR against this branch instead of the project's worktree base (autopilot integration branch). */
+  opts: { base?: string } = {},
 ): Promise<string> {
   const config = loadConfig();
   const proj = config.projects[project];
@@ -264,7 +266,7 @@ export async function runCrewApprove(
   }
 
   const cwd = task.cwd ?? proj.path;
-  const base = resolveWorktreeBase(proj.path);
+  const base = opts.base ?? resolveWorktreeBase(proj.path);
   const branch = crewBranch(crew);
   // The PR body falls back to the whole brief; the record only holds its title.
   const body = (task.reviewNote ?? (await readTaskBrief(stateRoot(), task)).text ?? "").trim();
@@ -494,9 +496,10 @@ export function addControlPlaneCrewCommands(crew: Command): void {
   crew
     .command("approve <project> <crew>")
     .description("Approve a crew's reviewed work: push crew/<name> + open a PR, then terminalize DONE (#599)")
-    .action(async (project: string, crewName: string) => {
+    .option("--base <branch>", "open the PR against this branch (autopilot: the integration branch) instead of the default base")
+    .action(async (project: string, crewName: string, o: { base?: string }) => {
       try {
-        const prUrl = await runCrewApprove(project, crewName, { call: squadrantdCall });
+        const prUrl = await runCrewApprove(project, crewName, { call: squadrantdCall }, { base: o.base });
         process.stdout.write(`✔ Approved ${crewBranch(crewName)} — pushed + PR opened: ${prUrl}\n`);
       } catch (e) {
         process.stderr.write(`${(e as Error).message}\n`);

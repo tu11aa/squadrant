@@ -16,6 +16,7 @@ import {
   runCrewList as coreRunCrewList,
   formatContext,
   meterTask,
+  readRun,
   runCrewAnswer as coreRunCrewAnswer,
   buildRouterCredentialsRequest,
   readMailboxEntry,
@@ -33,7 +34,7 @@ import { createCliReceiptListener } from "../lib/captain-channel-factory.js";
 import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
 import { requestCrewCompact, cancelCrewCompact, waitForCrewCompact } from "../lib/crew-compact.js";
-import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
+import { writePerCrewSettingsLocal, resolveCrewAllow, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
 
@@ -96,7 +97,7 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
       const req = buildDispatchRequest(o);
       return (await squadrantdCall(req)) as TaskRecord;
     },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeSettingsLocal: (cwd, allow) => writePerCrewSettingsLocal({ projectCwd: cwd, extraAllow: allow }),
     writeOpencodeConfig: writePerCrewOpencodeConfig,
     writeRouterSettings,
     sendFirstTurn: (pane, firstTurn, preLaunchScreen, opts) =>
@@ -256,7 +257,7 @@ export async function runCrewAnswer(
 
 /** CLI-flag shape of `crew spawn`, shared with the MCP `crew_spawn` tool. */
 export interface CrewSpawnOpts {
-  name?: string; direction?: PanePlacement; agent?: string; approval?: boolean; shared?: boolean;
+  name?: string; direction?: PanePlacement; agent?: string; approval?: boolean; shared?: boolean; allow?: string[];
   taskFile?: string; model?: string; thinking?: string; backend?: string;
 }
 
@@ -275,6 +276,8 @@ export async function buildCrewSpawnInput(
     throw new Error(`Invalid --backend '${rawBackend}'. Valid values: native, direct, proxy`);
   }
   const resolvedTask = await resolveTextInput({ positional: task, filePath: opts.taskFile, label: "task" });
+  const run = readRun(stateRoot(), project);
+  const allow = resolveCrewAllow({ requested: opts.allow ?? [], shared: opts.shared, runActive: run?.status === "active", runAllow: run?.crewAllow });
   return {
     project,
     task: resolvedTask,
@@ -286,6 +289,7 @@ export async function buildCrewSpawnInput(
     // opencode consumes the `approval` flag (→ bash:"ask" per-crew config).
     ...(opts.approval ? { approvalPolicy: "untrusted", approval: true } : {}),
     ...(opts.shared ? { shared: true } : {}),
+    ...(allow ? { allow } : {}),
     ...(opts.model ? { model: opts.model } : {}),
     ...(thinking ? { thinking } : {}),
     backend: rawBackend as BackendMode | undefined,
@@ -386,6 +390,7 @@ crewCommand
   .option("--direction <dir>", "Placement: tab (default) or split direction (right|left|up|down)", "tab")
   .option("--agent <name>", "Agent CLI to use (claude|codex|gemini|opencode)", "claude")
   .option("--approval", "gate risky tools so the captain approves them (codex: approvalPolicy='untrusted'; opencode: bash:'ask')", false)
+  .option("--allow <rule>", "extra Bash permission for THIS crew only, e.g. 'gh pr create' (repeatable; needs a binary and a subcommand; no sudo/rm/curl/shells/package runners; not with --shared)", (v: string, prev: string[] = []) => [...prev, v])
   .option("--shared", "run the crew in the root checkout instead of an isolated worktree (for small/one-off tasks)", false)
   .option("--task-file <path>", "Read task prompt from file instead of positional arg ('-' for stdin)")
   .option("--model <alias>", "Override crew model for this spawn (e.g. sonnet, opus); takes precedence over config defaults.roles.crew.model")

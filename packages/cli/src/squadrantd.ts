@@ -11,7 +11,7 @@ import { startDaemon } from "@squadrant/core";
 import { shellQuote } from "@squadrant/core";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { captainTranscriptPath } from "./lib/captain-context.js";
-import { createLightModeWatcher, lightFromSnapshot, LIGHT_MESSAGE, NORMAL_MESSAGE, appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, writeExitMarker, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
+import { evaluateAutopilot, readRun, writeRun, readMachineSafety, meterTask, contextTokens, createLightModeWatcher, lightFromSnapshot, LIGHT_MESSAGE, NORMAL_MESSAGE, appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, writeExitMarker, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
 import { reduceLifecycle } from "@squadrant/core";
 import type { TelegramBridge } from "@squadrant/core";
 import type { LifecycleSnapshot, LifecycleSourceDeps } from "@squadrant/core";
@@ -28,7 +28,7 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
          ClaudePeerRegistrySource, createOpencodeFactAdapter, syncShippedOpencodeSkills } from "@squadrant/agents";
 import { CmuxEventsBridge, DaemonCmux, CmuxStoreSource, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
-  loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
+  loadConfig, loadProjectOverride, resolveContextBudget, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir,
 } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
@@ -742,6 +742,48 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       h.stop = async (reason?: string) => { lightStopped = true; clearTimeout(lightTimer); return stopWithLight(reason); };
     } catch (e) {
       log(`light-mode setup failed: ${(e as Error).message}`);
+    }
+  }
+
+  // Autopilot (squadrant autopilot start): the daemon tracks each active run and tells the captain only on a
+  // change, so the captain does not poll. The run record (with its latches) is written only after every message
+  // was appended, so a failed append is retried next tick.
+  if (!process.env.VITEST) {
+    try {
+      let apStopped = false;
+      let apTimer: ReturnType<typeof setTimeout> | undefined;
+      const apTick = async () => {
+        try {
+          const cfg = loadConfig();
+          const machine = await readMachineSafety();
+          for (const project of Object.keys(cfg.projects)) {
+            const run = readRun(stateRoot, project);
+            if (!run || run.status !== "active") continue;
+            const budget = resolveContextBudget(cfg.defaults.contextBudget, loadProjectOverride(project));
+            const tasks = ctx.store.listAll().filter((r) => r.project === project).map((r) => ({
+              id: r.id, name: r.name, state: r.state, question: r.question, createdAt: r.createdAt,
+              ctxTokens: contextTokens(meterTask(r)), lastActivityAt: r.lastHeartbeat,
+            }));
+            const res = evaluateAutopilot({ run, tasks, machine, now: Date.now(), crewSoft: budget.crewSoft });
+            try {
+              for (const text of res.messages) await appendCaptainMessage({ stateRoot, project, text, source: "daemon" });
+              // the operator ping is best effort: it must not hold back the captain messages or the latches
+              for (const text of res.operatorMessages) {
+                try { await new NotifierRegistry({ cmux: createCmuxNotifier }).get(cfg).notify(text); }
+                catch (e) { log(`autopilot ${project}: operator notify failed: ${(e as Error).message}`); }
+              }
+              writeRun(stateRoot, res.run);
+            } catch (e) { log(`autopilot ${project}: notify failed, will retry: ${(e as Error).message}`); }
+          }
+        } catch (e) { log(`autopilot tick failed: ${(e as Error).message}`); }
+        if (!apStopped) { apTimer = setTimeout(() => void apTick(), 60_000); apTimer.unref(); }
+      };
+      apTimer = setTimeout(() => void apTick(), 15_000);
+      apTimer.unref();
+      const stopWithAp = h.stop.bind(h);
+      h.stop = async (reason?: string) => { apStopped = true; clearTimeout(apTimer); return stopWithAp(reason); };
+    } catch (e) {
+      log(`autopilot setup failed: ${(e as Error).message}`);
     }
   }
 
