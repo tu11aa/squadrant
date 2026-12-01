@@ -67,6 +67,7 @@ const MACHINE = "machine";
 const NETWORK = "network";
 const DAEMON = "squadrant:daemon";
 const MACHINE_KEY = "machine:asleep";
+const POWER_KEY = "machine:light-mode";
 const NETWORK_KEY = "network:unreachable";
 
 export const sessionSubject = (project: string, id: string): string => `session:${project}/${id}`;
@@ -86,6 +87,8 @@ export interface StatusObserver {
   tick(r: TickResult): void;
   /** A suspension learned outside a tick (boot gap that the OS confirms as sleep). */
   noteSuspension(s: Suspension): void;
+  /** Lid-closed-on-battery light mode (condition machine.PowerMode, False while light). Idempotent. */
+  setPowerMode(light: boolean, message: string): void;
   /** Live crew sessions; drops conditions for sessions that are gone. */
   syncSessions(live: { project: string; id: string }[]): void;
   sessionError(project: string, id: string, cls: string, source: string, text: string): void;
@@ -275,6 +278,7 @@ export function createStatusObserver(opts: StatusObserverOpts): StatusObserver {
       if (!conds.has(ck(subject, type))) conds.set(ck(subject, type), { subject, type, status, reason, message, lastTransitionTime: t, lastProbeAt: t, evidence: [] });
     };
     put(MACHINE, "Awake", "True", "NoSuspension", "no suspension seen");
+    put(MACHINE, "PowerMode", "True", "Normal", "full power mode");
     put(NETWORK, "Reachable", "True", "NoErrorsReported", "no network errors reported by sessions");
     put(DAEMON, "Healthy", "True", "Ticking", "daemon ticking");
   }
@@ -336,6 +340,17 @@ export function createStatusObserver(opts: StatusObserverOpts): StatusObserver {
     noteSuspension(s) {
       if (s.kind !== "sleep") return;
       onSuspension(s.from, s.to);
+      flush();
+    },
+    setPowerMode(light, message) {
+      const open_ = open.has(POWER_KEY);
+      if (light) {
+        if (!open_) openIncident({ key: POWER_KEY, subject: MACHINE, condition: "PowerMode", openedAt: now(), reason: "LidClosedOnBattery", message, evidence: [] });
+        setCond(MACHINE, "PowerMode", "False", "LidClosedOnBattery", message, { evidence: [] });
+      } else {
+        if (open_) closeIncident(POWER_KEY, "LidOpenOrCharging", message);
+        setCond(MACHINE, "PowerMode", "True", "Normal", message, { evidence: [] });
+      }
       flush();
     },
     syncSessions(live) {

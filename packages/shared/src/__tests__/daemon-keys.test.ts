@@ -18,6 +18,10 @@ describe("isDaemonCachedKey", () => {
     }
   });
 
+  it("status.lidGuard is read live: no daemon restart", () => {
+    for (const k of ["status.lidGuard", "status.lidGuard.enabled", "status.lidGuard.allowPatterns"]) expect(isDaemonCachedKey(k), k).toBe(false);
+  });
+
   it("treats defaults.router as daemon-cached (config set restarts the daemon)", () => {
     expect(isDaemonCachedKey("defaults.router")).toBe(true);
     expect(isDaemonCachedKey("defaults.router.baseUrl")).toBe(true);

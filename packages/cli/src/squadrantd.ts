@@ -11,7 +11,7 @@ import { startDaemon } from "@squadrant/core";
 import { shellQuote } from "@squadrant/core";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { captainTranscriptPath } from "./lib/captain-context.js";
-import { appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, writeExitMarker, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
+import { createLightModeWatcher, lightFromSnapshot, LIGHT_MESSAGE, NORMAL_MESSAGE, appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, writeExitMarker, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
 import { reduceLifecycle } from "@squadrant/core";
 import type { TelegramBridge } from "@squadrant/core";
 import type { LifecycleSnapshot, LifecycleSourceDeps } from "@squadrant/core";
@@ -701,6 +701,47 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       h.stop = async (reason?: string) => { reactorStopped = true; clearTimeout(reactorTimer); return stopWithReactor(reason); };
     } catch (e) {
       log(`github-reactor setup failed: ${(e as Error).message}`);
+    }
+  }
+
+  // Lid-closed light mode (opt-in, status.lidGuard.enabled): the watcher records machine.PowerMode in the
+  // status observer and tells each open captain once per change. Config is re-read every poll.
+  if (!process.env.VITEST && h.observer) {
+    try {
+      const observer = h.observer;
+      const registry = new RuntimeRegistry({ cmux: createCmuxDriver() });
+      let lightStopped = false;
+      let lightTimer: ReturnType<typeof setTimeout> | undefined;
+      const watcher = createLightModeWatcher({
+        observer,
+        log,
+        initialLight: lightFromSnapshot(observer.snapshot()),
+        onChange: async (light) => {
+          const cfg = loadConfig();
+          const driver = registry.global(cfg);
+          for (const project of Object.keys(cfg.projects)) {
+            try {
+              if (!(await driver.status(cfg.projects[project].captainName))) continue;
+              await appendCaptainMessage({ stateRoot, project, text: light ? LIGHT_MESSAGE : NORMAL_MESSAGE, source: "daemon" });
+            } catch (e) { log(`light-mode notify ${project} failed: ${(e as Error).message}`); }
+          }
+        },
+      });
+      const lightTick = async () => {
+        let next = 20_000;
+        try {
+          const lm = loadConfig().status?.lidGuard;
+          next = Math.max(5_000, lm?.pollMs ?? next);
+          await watcher.tick(lm?.enabled === true);
+        } catch (e) { log(`light-mode tick failed: ${(e as Error).message}`); }
+        if (!lightStopped) { lightTimer = setTimeout(() => void lightTick(), next); lightTimer.unref(); }
+      };
+      lightTimer = setTimeout(() => void lightTick(), 5_000);
+      lightTimer.unref();
+      const stopWithLight = h.stop.bind(h);
+      h.stop = async (reason?: string) => { lightStopped = true; clearTimeout(lightTimer); return stopWithLight(reason); };
+    } catch (e) {
+      log(`light-mode setup failed: ${(e as Error).message}`);
     }
   }
 

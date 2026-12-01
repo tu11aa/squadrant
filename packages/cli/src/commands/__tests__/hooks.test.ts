@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 process.env.SQUADRANT_AUDIT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "audit-hooks-")); // never write the real audit log
 import { getDefaultConfig, type SquadrantConfig } from "@squadrant/shared";
-import { mapHookSub, buildCaptainSessionRecord, rulesHookOutput, profileHookOutput, preToolUseGuard, attributionGuard, PROFILE_HOOK_SUB, CAPTAIN_CORE_HOOK_SUB, captainCoreHookOutput } from "../hooks.js";
+import { mapHookSub, buildCaptainSessionRecord, rulesHookOutput, profileHookOutput, preToolUseGuard, attributionGuard, heavyCommandGuard, PROFILE_HOOK_SUB, CAPTAIN_CORE_HOOK_SUB, captainCoreHookOutput } from "../hooks.js";
 import { serializeTrait } from "@squadrant/core";
 
 // #560: the "ask-question" sub fires from NativeHookSource's global
@@ -334,5 +334,39 @@ describe("captainCoreHookOutput (#1109)", () => {
     expect(captainCoreHookOutput({ source: "compact" }, { ...cap, SQUADRANT_CREW_TASK_ID: "t" }, "demo", core)).toBe("");
     expect(captainCoreHookOutput({ source: "startup" }, cap, "demo", core)).toBe("");
     expect(captainCoreHookOutput({ source: "compact" }, {}, "demo", core)).toBe("");
+  });
+});
+
+describe("heavyCommandGuard (lid-closed light mode)", () => {
+  const mkRoot = (light: boolean, updatedAt: number) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "lm-"));
+    fs.mkdirSync(path.join(root, "status"));
+    fs.writeFileSync(path.join(root, "status", "current.json"), JSON.stringify({
+      schema: 1, updatedAt, daemon: {}, suspensions: [], incidents: [],
+      conditions: [{ subject: "machine", type: "PowerMode", status: light ? "False" : "True", reason: "x", message: "x" }],
+    }));
+    return root;
+  };
+  const NOW = 5_000_000;
+  const heavy = { tool_name: "Bash", tool_input: { command: "npm run build" } };
+  const cfg = () => getDefaultConfig();
+
+  it("denies a heavy Bash command while light mode is on", () => {
+    expect(heavyCommandGuard(heavy, mkRoot(true, NOW), cfg, NOW).decision).toBe("deny");
+  });
+  it("allows it when the machine is in normal mode", () => {
+    expect(heavyCommandGuard(heavy, mkRoot(false, NOW), cfg, NOW).decision).toBe("allow");
+  });
+  it("fails open when the status file is stale or missing", () => {
+    expect(heavyCommandGuard(heavy, mkRoot(true, NOW - 10 * 60_000), cfg, NOW).decision).toBe("allow");
+    expect(heavyCommandGuard(heavy, path.join(os.tmpdir(), "no-such-root"), cfg, NOW).decision).toBe("allow");
+  });
+  it("lets light commands through even in light mode", () => {
+    expect(heavyCommandGuard({ tool_name: "Bash", tool_input: { command: "git status" } }, mkRoot(true, NOW), cfg, NOW).decision).toBe("allow");
+    expect(heavyCommandGuard({ tool_name: "Edit", tool_input: {} }, mkRoot(true, NOW), cfg, NOW).decision).toBe("allow");
+  });
+  it("honours status.lidGuard.allowPatterns from config", () => {
+    const c = () => ({ ...getDefaultConfig(), status: { lidGuard: { allowPatterns: ["npm run build"] } } }) as SquadrantConfig;
+    expect(heavyCommandGuard(heavy, mkRoot(true, NOW), c, NOW).decision).toBe("allow");
   });
 });
