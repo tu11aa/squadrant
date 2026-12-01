@@ -10,11 +10,11 @@ import { createProbes, buildSurfaceProbe } from "./probes.js";
 import { createDelivery } from "./delivery-loop.js";
 import { deliverToCaptain } from "../captain-channel.js";
 import { frameMessage } from "../squadrant-message.js";
-import { createCaptainCompact, COMPACT_RESUME_TEXT } from "./captain-compact.js";
+import { createCaptainCompact, compactBacklogCount, COMPACT_RESUME_TEXT } from "./captain-compact.js";
 import { createCrewCompact } from "./crew-compact.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
-import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
+import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
@@ -414,7 +414,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       cmux: daemonCmux,
       log,
       injectedSurfaces: ctx.opts.captainSurfaces,
-      undeliveredCount: async (project) => (await readUndelivered(stateRoot, project)).length,
+      undeliveredCount: (project) => compactBacklogCount(stateRoot, project),
       deliveryBusy: (project) => ctx.deliveryBusy?.(project) ?? false,
       // #1038: straight over the peer channel (not the mailbox — the compact hold gates that, and a
       // pane fallback would type over the compact). Claude Code queues it until the compact ends.

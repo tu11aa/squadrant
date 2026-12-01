@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendCaptainMessage } from "./mailbox.js";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
-import { TERMINAL_STATES, stateRoot } from "@squadrant/shared";
+import { TERMINAL_STATES, stateRoot, appliedKeyFor } from "@squadrant/shared";
 import { scanCitations, readBranchOnlyMessages, type CiteText } from "./knowledge/cite.js";
 import { applyEvidenceGate } from "./evidence-gate.js";
 import type { AuditSink } from "./knowledge/audit.js";
@@ -45,8 +45,10 @@ export function buildSignalRequest(
     project?: string;
     /** Injectable for tests; defaults to writing under stateRoot()/_results. */
     writeResult?: (id: string, payload: string) => string;
+    /** #1177: a retried signal with the same key is applied once. */
+    idempotencyKey?: string;
   },
-): { kind: "event"; project: string; event: ControlEvent } {
+): { kind: "event"; project: string; event: ControlEvent; idempotencyKey?: string } {
   const taskId = o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID;
   const project = o.project ?? process.env.SQUADRANT_CREW_PROJECT;
   if (!taskId)
@@ -71,7 +73,7 @@ export function buildSignalRequest(
   } else {
     event = { type: "task.failed", id: taskId, error: o.error ?? "crew signaled failed" };
   }
-  return { kind: "event", project, event };
+  return { kind: "event", project, event, ...(o.idempotencyKey ? { idempotencyKey: o.idempotencyKey } : {}) };
 }
 
 /** Default writer used by the `signal done` subcommand. Tests inject their own. */
@@ -135,6 +137,7 @@ export async function runCrewSignal(
     taskId?: string;
     project?: string;
     writeResult?: (id: string, payload: string) => string;
+    idempotencyKey?: string;
   },
   deps: { call: (req: unknown) => Promise<unknown> },
 ): Promise<void> {
@@ -168,6 +171,8 @@ export async function runCrewSignal(
     await forward(undefined, `daemon unreachable: ${(e as Error).message}`);
     throw new Error(`${(e as Error).message} — your message was queued in the captain's mailbox and is delivered when the daemon is back.`);
   }
+  // #1177: this exact signal (same key, same signal) already landed — a retry is a no-op, not an "already terminal" refusal.
+  if (o.idempotencyKey && current?.appliedKeys?.includes(appliedKeyFor(`task.${signal}`, o.idempotencyKey))) return;
   if (current && TERMINAL_STATES.has(current.state)) {
     await forward(current.name, `task is already ${current.state} — the captain can reopen it with 'squadrant crew send'`);
     throw new Error(
@@ -244,7 +249,7 @@ export function signalConfirmation(signal: string, project: string, taskId: stri
 /** One full signal: emit via `runCrewSignal`, scan citations (#901), return the #1039 confirmation line. */
 export async function performCrewSignal(
   signal: CrewSignalState,
-  o: { message?: string; question?: string; error?: string; taskId?: string; project?: string },
+  o: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string },
   deps: { call: (req: unknown) => Promise<unknown> },
 ): Promise<string> {
   // #1136: done/review need green verify evidence for HEAD (policy off|warn|refuse). Refusal happens before any

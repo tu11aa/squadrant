@@ -61,6 +61,8 @@ export interface TaskRecord {
   /** #1030: mailbox seq of the last word-for-word crew reply or BLOCKED question.
    *  A pointer for `squadrant crew msg`; the text itself lives only in the mailbox. */
   lastReplySeq?: number;
+  /** #1177: idempotency keys (`appliedKeyFor`) of the last events that moved the task (bounded) — a retried signal with a seen key is a no-op. */
+  appliedKeys?: string[];
   /** Mailbox seq of this task's `task.dispatched` entry, which holds the full brief
    *  (`squadrant crew msg`). A pointer only, like lastReplySeq. */
   briefSeq?: number;
@@ -242,3 +244,8 @@ export const TERMINAL_STATES: ReadonlySet<TaskState> = new Set([
   "failed",
   "cancelled",
 ]);
+
+/** #1177: an idempotency key as `TaskRecord.appliedKeys` holds it — scoped by event type, so one key on two signals stays two. */
+export function appliedKeyFor(eventType: string, key: string): string {
+  return `${eventType}:${key}`;
+}

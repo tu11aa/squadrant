@@ -11,7 +11,7 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
+import { sendRequest, readUndelivered, recordCaptainHook, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
@@ -120,6 +120,17 @@ function recordCaptainSessionStart(payload: unknown): void {
   } catch {
     // Best-effort — a registry-write failure must never block the session.
   }
+}
+
+/** #1177: a captain session is a generation; its hooks drive the busy mark and the acks (`recordCaptainHook`). Best-effort. */
+const CAPTAIN_RECEIPT_SUBS: ReadonlySet<string> = new Set<CaptainHook>(["session-start", "prompt-submit", "pre-tool-use", "notification", "stop", "stop-failure"]);
+async function recordCaptainReceipts(sub: CaptainHook, payload: unknown): Promise<void> {
+  try {
+    const config = loadConfig();
+    const project = resolveCurrentProject(config);
+    if (!project || !config.projects[project]) return;
+    await recordCaptainHook({ stateRoot: stateRoot(), project, sub, payload });
+  } catch { /* best-effort */ }
 }
 
 /** #1155: SessionEnd for a captain session — append an end marker so `handoff read` can report when it ended. Best-effort, never throws. */
@@ -338,6 +349,10 @@ export function hooksCommand(): Command {
       // side-effect-only — falls through to the same exit-0 hook contract.
       if (sub === "session-start" && process.env.SQUADRANT_ROLE === "captain") {
         recordCaptainSessionStart(payload);
+      }
+
+      if (CAPTAIN_RECEIPT_SUBS.has(sub) && process.env.SQUADRANT_ROLE === "captain") {
+        await recordCaptainReceipts(sub as CaptainHook, payload);
       }
 
       if (sub === "session-end" && process.env.SQUADRANT_ROLE === "captain") {
