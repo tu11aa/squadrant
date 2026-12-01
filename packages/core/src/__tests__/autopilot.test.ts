@@ -54,6 +54,14 @@ describe("evaluateAutopilot", () => {
     expect(b.messages[0]).toContain("which db?");
     expect(ev(b.run, [blocked], T0 + 60_000 + 20 * 60_000).messages).toEqual([]);
   });
+  it("blockedAfterMin on the run shortens or lengthens the reminder", () => {
+    const quick = newRun({ project: "p", plan: "/plan.md", integrationBranch: "a/p", base: "develop", now: T0, blockedAfterMin: 1 });
+    const blocked = task({ id: "b", state: "blocked" });
+    const a = ev(quick, [blocked], T0 + 1000);
+    expect(ev(a.run, [blocked], T0 + 1000 + 61_000).messages).toHaveLength(1);
+    const a2 = ev(run(), [blocked], T0 + 1000);
+    expect(ev(a2.run, [blocked], T0 + 1000 + 61_000).messages).toEqual([]);
+  });
   it("forgets a crew that stopped being blocked", () => {
     const a = ev(run(), [task({ id: "b", state: "blocked" })], T0);
     const b = ev(a.run, [task({ id: "b", state: "working" })], T0 + 1);

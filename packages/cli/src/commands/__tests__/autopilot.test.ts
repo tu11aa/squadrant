@@ -38,6 +38,11 @@ describe("squadrant autopilot start/stop", () => {
     expect(readRun(deps.stateRoot, "p")).toBeNull();
     expect(told).toEqual([]);
   });
+  it("--blocked-after-min is recorded on the run", async () => {
+    const { deps } = mk();
+    await runAutopilotStart("p", { plan: "/x", blockedAfterMin: 2 }, deps);
+    expect(readRun(deps.stateRoot, "p")?.blockedAfterMin).toBe(2);
+  });
   it("--no-machine-check starts a daytime run on battery", async () => {
     const { deps } = mk({ readMachine: async () => { throw new Error("must not be read"); } });
     expect((await runAutopilotStart("p", { plan: "/tmp/plan.md", machineCheck: false }, deps)).ok).toBe(true);

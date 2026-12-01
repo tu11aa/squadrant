@@ -47,6 +47,8 @@ export interface AutopilotRun {
   stoppedAt?: number;
   /** false for a daytime run (start --no-machine-check): charger and battery are not the captain's concern. Absent = true. */
   machineCheck?: boolean;
+  /** Minutes a crew may stay blocked before the captain is reminded. Absent = 10. */
+  blockedAfterMin?: number;
   /** Latches so the captain hears each change once. */
   latch: {
     machineUnsafe?: boolean;
@@ -76,8 +78,8 @@ export function writeRun(stateRoot: string, run: AutopilotRun): void {
   renameSync(`${p}.tmp`, p);
 }
 
-export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean }): AutopilotRun {
-  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}) };
+export function newRun(o: { project: string; plan: string; integrationBranch: string; base: string; now: number; machineCheck?: boolean; blockedAfterMin?: number }): AutopilotRun {
+  return { schema: 1, project: o.project, plan: o.plan, integrationBranch: o.integrationBranch, base: o.base, startedAt: o.now, status: "active", latch: {}, ...(o.machineCheck === false ? { machineCheck: false } : {}), ...(o.blockedAfterMin ? { blockedAfterMin: o.blockedAfterMin } : {}) };
 }
 
 export interface TrackedTask {
@@ -111,7 +113,7 @@ const k = (n: number): string => `${Math.round(n / 1000)}k`;
 export function evaluateAutopilot(i: EvaluateInput): EvaluateResult {
   const run: AutopilotRun = { ...i.run, latch: { ...i.run.latch } };
   const messages: string[] = [];
-  const blockedAfter = i.blockedAfterMs ?? 10 * 60_000;
+  const blockedAfter = i.blockedAfterMs ?? (run.blockedAfterMin ?? 10) * 60_000;
   const minBattery = i.minBattery ?? 20;
   if (run.status !== "active") return { run, messages };
 

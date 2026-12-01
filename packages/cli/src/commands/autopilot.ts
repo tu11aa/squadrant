@@ -40,7 +40,7 @@ export const STOP_MESSAGE = "AUTOPILOT OFF. The run is stopped: finish the step 
 
 export async function runAutopilotStart(
   project: string,
-  opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean },
+  opts: { plan: string; base?: string; branch?: string; machineCheck?: boolean; blockedAfterMin?: number },
   deps: AutopilotDeps = defaultDeps(),
 ): Promise<{ ok: true; run: AutopilotRun } | { ok: false; problems: string[] }> {
   const plan = resolve(opts.plan);
@@ -58,6 +58,7 @@ export async function runAutopilotStart(
     project, plan, base: opts.base ?? "develop", now: deps.now(),
     integrationBranch: opts.branch ?? `autopilot/${slug(project)}-${date}`,
     machineCheck: !skipMachine,
+    blockedAfterMin: opts.blockedAfterMin,
   });
   writeRun(deps.stateRoot, run);
   await deps.tellCaptain(project, START_MESSAGE(run));
@@ -97,8 +98,11 @@ autopilotCommand
   .option("--base <branch>", "branch the final PR targets (never merged by autopilot)", "develop")
   .option("--branch <name>", "integration branch (default autopilot/<project>-<date>)")
   .option("--no-machine-check", "skip the charger / disablesleep checks (a daytime run)")
-  .action(async (project: string, opts: { plan: string; base: string; branch?: string; machineCheck: boolean }) => {
-    const r = await runAutopilotStart(project, opts);
+  .option("--blocked-after-min <n>", "minutes a crew may stay blocked before the captain is reminded (default 10)")
+  .action(async (project: string, opts: { plan: string; base: string; branch?: string; machineCheck: boolean; blockedAfterMin?: string }) => {
+    const n = opts.blockedAfterMin === undefined ? undefined : Number(opts.blockedAfterMin);
+    if (n !== undefined && !(n > 0)) { console.error(chalk.red("--blocked-after-min must be a positive number")); process.exit(1); }
+    const r = await runAutopilotStart(project, { ...opts, blockedAfterMin: n });
     if (!r.ok) {
       console.error(chalk.red("Autopilot not started:"));
       for (const p of r.problems) console.error(chalk.red(`  - ${p}`));
