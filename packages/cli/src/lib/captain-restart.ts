@@ -15,6 +15,8 @@
 //    working spinner, no option modal, an empty input box (a draft is someone
 //    typing; closing would throw it away).
 // A captain the daemon has no activity for falls back to the pane check alone.
+// A captain whose session is `gone` (crashed, killed) or `ended` is relaunched at once: there is no
+// turn to interrupt, and its pane (a shell now) would never pass the pane check.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn as nodeSpawn } from "node:child_process";
@@ -100,10 +102,11 @@ export function captainHookState(reply: unknown, project: string): HookState | u
   return c ? { sessionId: c.sessionId, lifecycle: lifecycleFromActivity(c) } : undefined;
 }
 
-export type IdleVerdict = { idle: true } | { idle: false; reason: string };
+export type IdleVerdict = { idle: true; exited?: "gone" | "ended" } | { idle: false; reason: string };
 
 /** Pure. `inputState` is cmux >= 0.65's surface.input_state (undefined when unavailable). */
 export function captainIdleVerdict(o: { lifecycle?: string; screen: string | null; inputState?: string }): IdleVerdict {
+  if (o.lifecycle === "gone" || o.lifecycle === "ended") return { idle: true, exited: o.lifecycle };
   if (o.lifecycle !== undefined && o.lifecycle !== "idle" && o.lifecycle !== "backgroundWorkPending") {
     return { idle: false, reason: `hook:${o.lifecycle}` };
   }
@@ -126,7 +129,7 @@ export interface RestartHelperDeps {
   project: string;
   captainName: string;
   runtime: Pick<RuntimeDriver, "status" | "listSurfaces" | "readPaneScreen" | "inputState">;
-  /** cmux hook-store state of the session on the captain's pane; undefined when there is none. */
+  /** The daemon's native activity for the captain (#1178); undefined when there is none (pane check only). */
   hookState: (pane: PaneRef) => Promise<HookState | undefined>;
   /** Runs `launch <project> --fresh --headless`; resolves its exit code. */
   launchFresh: () => Promise<number>;
@@ -153,14 +156,16 @@ export async function runRestartHelper(d: RestartHelperDeps): Promise<RestartOut
   let idlePolls = 0;
   let lastReason = "";
   let lastSession: string | undefined | null = null;
+  let exited: "gone" | "ended" | undefined;
   for (;;) {
     const verdict = await pollOnce(d, (s) => {
       if (s?.sessionId === lastSession) return;
       lastSession = s?.sessionId;
-      d.log(s ? `captain session ${s.sessionId} (hook store + pane)` : "no hook-store record for the captain pane — pane check only");
+      d.log(s ? `captain session ${s.sessionId} (native activity + pane)` : "no native activity for the captain — pane check only");
     }).catch((e: unknown): IdleVerdict => ({ idle: false, reason: `error: ${(e as Error).message}` }));
     if (verdict.idle) {
-      if (++idlePolls >= RESTART_IDLE_POLLS) break;
+      exited = verdict.exited;
+      if (exited || ++idlePolls >= RESTART_IDLE_POLLS) break;
     } else {
       idlePolls = 0;
       if (verdict.reason !== lastReason) d.log(`not idle: ${verdict.reason}`);
@@ -176,7 +181,7 @@ export async function runRestartHelper(d: RestartHelperDeps): Promise<RestartOut
     await sleep(d.pollMs ?? RESTART_POLL_MS);
   }
 
-  d.log("captain idle — running launch --fresh");
+  d.log(exited ? `captain session ${exited}: no turn to interrupt — running launch --fresh` : "captain idle — running launch --fresh");
   const code = await d.launchFresh();
   if (code !== 0) {
     const text = `captain restart ${d.project}: \`squadrant launch ${d.project} --fresh\` exited ${code} — check the restart log and relaunch by hand.`;

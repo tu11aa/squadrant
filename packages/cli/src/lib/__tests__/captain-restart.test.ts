@@ -60,13 +60,20 @@ describe("captainIdleVerdict", () => {
 });
 
 describe("native activity → idle verdict (#1178)", () => {
-  it("maps activity to the lifecycle words captainIdleVerdict understands, never idle for unknown/gone", () => {
+  it("maps activity to the lifecycle words captainIdleVerdict understands, never idle for unknown/starting", () => {
     expect(lifecycleFromActivity({ activity: "idle" })).toBe("idle");
     expect(lifecycleFromActivity({ activity: "busy", backgroundWork: true })).toBe("backgroundWorkPending");
     expect(lifecycleFromActivity({ activity: "busy" })).toBe("running");
     expect(lifecycleFromActivity({ activity: "waiting" })).toBe("needsInput");
-    for (const a of ["unknown", "starting", "gone", "ended"]) {
+    for (const a of ["unknown", "starting"]) {
       expect(captainIdleVerdict({ lifecycle: lifecycleFromActivity({ activity: a }), screen: IDLE })).toMatchObject({ idle: false });
+    }
+  });
+
+  it("a gone or ended captain has no turn to interrupt: safe to relaunch, whatever the pane shows", () => {
+    for (const a of ["gone", "ended"] as const) {
+      // after kill -9 the pane shows a shell, which the pane check alone would read as "no-box"
+      expect(captainIdleVerdict({ lifecycle: lifecycleFromActivity({ activity: a }), screen: "$ " })).toEqual({ idle: true, exited: a });
     }
   });
 
@@ -122,7 +129,17 @@ describe("runRestartHelper", () => {
     expect(deps.runtime.readPaneScreen).toHaveBeenCalledTimes(4 + RESTART_IDLE_POLLS);
   });
 
-  it("does not launch while the hook store says the turn is running", async () => {
+  it("relaunches a crashed (gone) captain at once, without the idle polls", async () => {
+    const lines: string[] = [];
+    const { deps, calls } = helperDeps(["$ "], { hookState: async () => ({ sessionId: "s1", lifecycle: "gone" }), log: (l) => lines.push(l) });
+    expect(await runRestartHelper(deps)).toBe("restarted");
+    expect(calls).toEqual(["launch"]);
+    expect(deps.runtime.readPaneScreen).toHaveBeenCalledTimes(1);
+    expect(lines).toContain("captain session s1 (native activity + pane)");
+    expect(lines).toContain("captain session gone: no turn to interrupt — running launch --fresh");
+  });
+
+  it("does not launch while the native activity says the turn is running", async () => {
     const { deps, calls } = helperDeps([IDLE], { hookState: async () => ({ sessionId: "s1", lifecycle: "running" }) });
     expect(await runRestartHelper(deps)).toBe("gave-up");
     expect(calls).toHaveLength(1);
