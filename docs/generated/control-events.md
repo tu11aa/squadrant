@@ -146,7 +146,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:675
   - packages/cli/src/squadrantd.ts:541
   - packages/cli/src/squadrantd.ts:572
-  - packages/cli/src/squadrantd.ts:740
+  - packages/cli/src/squadrantd.ts:742
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
   - packages/cli/src/commands/crew-control.ts:128
