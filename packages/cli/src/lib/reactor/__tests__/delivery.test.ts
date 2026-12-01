@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   collect,
+  deleteCursorFile,
   deliverProject,
   readCursorFile,
   renderMessage,
@@ -30,6 +31,7 @@ describe("syncSubscriptions", () => {
     expect(c).toEqual({ acked: { github: 5 }, since: { "github:acme/app": 5 } });
     const c2 = syncSubscriptions(c, { github: ["acme/app", "acme/core"] }, { github: 9 });
     expect(c2.since).toEqual({ "github:acme/app": 5, "github:acme/core": 9 });
+    expect(syncSubscriptions({ acked: {}, since: {} }, { github: ["acme/app"] }, { github: 9 }).acked).toEqual({ github: 9 });
     const c3 = syncSubscriptions(c2, { github: ["acme/app"] }, { github: 9 });
     expect(c3.since).toEqual({ "github:acme/app": 5 });
   });
@@ -120,13 +122,13 @@ describe("deliverProject", () => {
     await add("acme/app", "a");
     await add("acme/app", "b");
     const r = run({ isDelivered: async () => false });
-    await r.go();
+    expect(await r.go()).toEqual({ sent: true, expired: {} });
     expect(r.sent).toHaveLength(1);
     const after = await readCursorFile(root, "app");
     expect(after?.pending).toEqual({ mailboxSeq: 7, upTo: { github: 2 } });
     await add("acme/app", "c");
     const r2 = run({ isDelivered: async () => false });
-    await r2.go();
+    expect(await r2.go()).toEqual({ sent: false, expired: {} });
     expect(r2.sent).toEqual([]);
     expect(await readCursorFile(root, "app")).toEqual(after);
   });
@@ -167,8 +169,23 @@ describe("deliverProject", () => {
     expect(await readCursorFile(root, "app")).toEqual(before);
   });
 
+  it("does not replay * events for a source new to an existing cursor", async () => {
+    await writeCursorFile(root, "app", { acked: {}, since: {} });
+    await appendEvents(root, "github", [
+      ...[1, 2, 3, 4].map((n) => ({ id: "x" + n, topic: "acme/app", kind: "k", summary: "x" })),
+      { id: "h", topic: "*", kind: "reactor.health", summary: "down" },
+    ], new Date());
+    const r = run();
+    expect(await r.go()).toEqual({ sent: false, expired: {} });
+    expect(r.sent).toEqual([]);
+    expect((await readCursorFile(root, "app"))?.acked).toEqual({ github: 5 });
+  });
+
   it("write/read/delete round trip", async () => {
     await writeCursorFile(root, "p", { acked: {}, since: {} });
     expect(await readCursorFile(root, "p")).toEqual({ acked: {}, since: {} });
+    await deleteCursorFile(root, "p");
+    expect(await readCursorFile(root, "p")).toBeUndefined();
+    await expect(deleteCursorFile(root, "p")).resolves.toBeUndefined();
   });
 });

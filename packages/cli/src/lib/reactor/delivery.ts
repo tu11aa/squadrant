@@ -32,7 +32,7 @@ export function syncSubscriptions(
   heads: Record<string, number>,
 ): ProjectCursor {
   const next: ProjectCursor = {
-    acked: c ? { ...c.acked } : { ...heads },
+    acked: { ...heads, ...(c?.acked ?? {}) },
     since: { ...(c?.since ?? {}) },
     ...(c?.pending ? { pending: c.pending } : {}),
   };
@@ -107,9 +107,11 @@ export async function deliverProject(o: {
   labels: Record<string, string>;
   isDelivered(project: string, seq: number): Promise<boolean>;
   appendCaptainMessage(project: string, text: string): Promise<number>;
-}): Promise<void> {
+}): Promise<{ sent: boolean; expired: Record<string, number> }> {
   const existing = await readCursorFile(o.stateRoot, o.project);
-  if (existing?.pending && !(await o.isDelivered(o.project, existing.pending.mailboxSeq))) return;
+  if (existing?.pending && !(await o.isDelivered(o.project, existing.pending.mailboxSeq))) {
+    return { sent: false, expired: {} };
+  }
 
   const pools: Record<string, PoolEvent[]> = {};
   const heads: Record<string, number> = {};
@@ -126,11 +128,12 @@ export async function deliverProject(o: {
   const { events, expired } = collect(cursor, o.topicsBySource, pools);
   if (events.length === 0) {
     await writeCursorFile(o.stateRoot, o.project, { acked: { ...cursor.acked, ...heads }, since: cursor.since });
-    return;
+    return { sent: false, expired };
   }
   const mailboxSeq = await o.appendCaptainMessage(
     o.project,
     renderMessage(o.project, o.ownTopics, o.labels, events, expired),
   );
   await writeCursorFile(o.stateRoot, o.project, { ...cursor, pending: { mailboxSeq, upTo: heads } });
+  return { sent: true, expired };
 }
