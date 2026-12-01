@@ -227,7 +227,8 @@ export type ControlEvent =
   // session must NOT resume 'working' (nothing heartbeats → false CREW STALLED
   // ~budget later). Terminalizes the record to the absorbing 'cancelled' state.
   // Silent (not in ATTENTION_STATES), like task.cancelled.
-  | { type: "task.session.ended"; id: string }
+  /** `source: "pid-floor"`: the process is confirmed dead by pid + start time (authoritative; #1186). */
+  | { type: "task.session.ended"; id: string; source?: "pid-floor" }
   // #649: the operator has taken over / handed back this crew's tab. Neither
   // event mutates `state`, so both are valid on a terminal record — that is the
   // whole point (see TaskRecord.operatorHold).

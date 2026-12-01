@@ -429,7 +429,10 @@ export function createDaemon(deps: DaemonDeps) {
     // The reply stamp is applied by whichever event finally DECIDES delivery: the
     // text-carrying one, or any turn-end of a provider with no text source.
     if (event.type === "task.turn.completed" && replyPending.has(event.id) && !textLessRace && (hasText || !TEXT_SOURCE_PROVIDERS.has(cur.provider))) event = { ...event, reply: true };
-    if (event.type === "task.session.ended" && !TERMINAL_STATES.has(cur.state)) {
+    // A pid-floor end is authoritative (pid + start time confirmed the process dead): the cmux tab (the shell)
+    // outlives a SIGKILLed crew, so the surface check would keep it forever. Every other source must still
+    // prove the surface gone.
+    if (event.type === "task.session.ended" && event.source !== "pid-floor" && !TERMINAL_STATES.has(cur.state)) {
       const liveness = deps.isSurfaceAlive ? await deps.isSurfaceAlive(cur) : "unknown";
       if (liveness !== "gone") return cur; // alive/unknown: no-op, keep current state
     }

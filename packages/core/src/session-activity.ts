@@ -103,10 +103,15 @@ export interface SessionActivityAdapter {
   health?(): { active: boolean; error: string | null };
 }
 
+/** A process identity from a status file whose `status` can't be trusted (version-gated): enough for the floor. */
+export interface IdentitySignal { agent: string; sessionId: string; pid: number; procStart: string }
+
 /** What an adapter reports into. The tracker implements it. */
 export interface ActivitySink {
   applyHook(sig: HookSignal): void;
   applyFile(sig: FileSignal): FileResult;
+  /** Hook-fallback mode: arm the floor for a pane bound to this session without touching its activity. */
+  applyIdentity(sig: IdentitySignal): void;
   /** Bind a live session no hook has reported yet to a pane with no live occupant. */
   discover(d: { paneKey: string; agent: string; project: string; role: SessionRole; sig: FileSignal }): boolean;
   /** One floor pass — see ActivityTracker.sweep. */
@@ -190,11 +195,15 @@ export class ActivityTracker implements ActivitySink {
    * (SessionEnd seen) is omitted so the registry can mark it stopped once its pid is gone; a session
    * killed without SessionEnd stays listed (pid dead) so the registry reads it as gone (crash).
    */
-  livenessRecords(): Array<{ role: "captain"; project: string; pid: number | null; sessionId: string; present: true; source: "agent" }> {
+  livenessRecords(): Array<{ role: "captain"; project: string; pid: number | null; sessionId: string; present: true; source: "agent"; pidAlive?: false }> {
     const out = [];
     for (const p of this.panes.values()) {
       if (p.role !== "captain" || !p.sessionId || p.activity === "ended") continue;
-      out.push({ role: "captain" as const, project: p.project, pid: p.pid, sessionId: p.sessionId, present: true as const, source: "agent" as const });
+      out.push({
+        role: "captain" as const, project: p.project, pid: p.pid, sessionId: p.sessionId, present: true as const, source: "agent" as const,
+        // The floor already decided (pid + start time): a reused pid is alive to kill(pid,0) but not this session.
+        ...(p.activity === "gone" ? { pidAlive: false as const } : {}),
+      });
     }
     return out;
   }
@@ -232,11 +241,13 @@ export class ActivityTracker implements ActivitySink {
     if (prev?.sessionId && prev.sessionId !== sig.sessionId) this.noteEnded(prev);
     const sameSession = prev?.sessionId === sig.sessionId;
     this.fileDriven.delete(sig.paneKey);
+    // Only /clear is guaranteed to be the same process. startup/resume may be a relaunch with a new pid, and
+    // carrying the old one would let the floor mark the new session gone before its file names the new pid.
+    const sameProcess = sig.source === "clear";
     this.panes.set(sig.paneKey, {
       paneKey: sig.paneKey, agent: sig.agent, project: sig.project, role: sig.role,
       sessionId: sig.sessionId,
-      // A new session id in the same process keeps the pid identity; the file re-confirms it.
-      pid: prev?.pid ?? null, procStart: prev?.procStart ?? null,
+      pid: sameProcess ? prev?.pid ?? null : null, procStart: sameProcess ? prev?.procStart ?? null : null,
       activity: "starting", source: "hook", at: sig.at,
       lastError: sameSession ? prev?.lastError : undefined,
     });
@@ -278,17 +289,29 @@ export class ActivityTracker implements ActivitySink {
     this.fileDriven.add(pane.paneKey);
     // `starting`/`unknown` hold no real reading yet, so any file reading (however old) replaces them.
     if (sig.at < pane.at && pane.activity !== "starting" && pane.activity !== "unknown") {
-      if (pane.pid !== sig.pid || pane.procStart !== sig.procStart) { this.panes.set(pane.paneKey, { ...pane, ...identity }); this.persist(); }
+      // An older reading may still give a pane with no pid its process, but never replaces a known one:
+      // it can be a dead process's leftover file for the same session.
+      if (pane.pid == null) { this.panes.set(pane.paneKey, { ...pane, ...identity }); this.persist(); }
       return "ignored"; // an older reading than the hook that set the state
     }
-    this.panes.set(pane.paneKey, {
+    const next: SessionActivity = {
       ...pane, ...identity,
       activity: sig.activity, waitingFor: sig.activity === "waiting" ? sig.waitingFor : undefined,
       backgroundWork: sig.backgroundWork || undefined,
       source: "session-file", at: sig.at,
-    });
-    this.persist();
+    };
+    // The adapter re-reads every file each poll: an unchanged reading must not rewrite activity.json.
+    const same = (["pid", "procStart", "activity", "waitingFor", "backgroundWork", "source", "at"] as const).every((k) => next[k] === pane[k]);
+    if (!same) { this.panes.set(pane.paneKey, next); this.persist(); }
     return "applied";
+  }
+
+  applyIdentity(sig: IdentitySignal): void {
+    const pane = this.findBySession({ agent: sig.agent, sessionId: sig.sessionId });
+    if (!pane || pane.activity === "ended" || pane.activity === "gone") return;
+    if (pane.pid === sig.pid && pane.procStart === sig.procStart) return;
+    this.panes.set(pane.paneKey, { ...pane, pid: sig.pid, procStart: sig.procStart });
+    this.persist();
   }
 
   private findByProcess(sig: FileSignal): SessionActivity | undefined {
@@ -297,7 +320,7 @@ export class ActivityTracker implements ActivitySink {
     }
     return undefined;
   }
-  private findBySession(sig: FileSignal): SessionActivity | undefined {
+  private findBySession(sig: Pick<FileSignal, "agent" | "sessionId">): SessionActivity | undefined {
     for (const p of this.panes.values()) {
       if (p.agent === sig.agent && p.sessionId === sig.sessionId) return p;
     }

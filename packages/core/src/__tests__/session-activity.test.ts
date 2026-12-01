@@ -205,6 +205,75 @@ describe("ActivityTracker — pid floor", () => {
   });
 });
 
+describe("ActivityTracker — #1186 review fixes", () => {
+  it("F2: a relaunch (SessionStart startup/resume) never inherits the old pid, so a sweep before the new file can't mark it gone", () => {
+    for (const source of ["startup", "resume"]) {
+      const t = new ActivityTracker();
+      start(t);
+      t.applyFile(file({ at: 60 })); // old process: pid 10
+      t.applyHook(hook({ event: "SessionStart", source, sessionId: "S2", at: 70 })); // new process
+      expect(t.get(PANE)!.pid).toBeNull();
+      t.sweep(80, (pid) => (pid === 10 ? "dead" : "alive")); // the old pid is dead
+      expect(t.get(PANE)!.activity).toBe("starting");
+      t.applyFile(file({ sessionId: "S2", pid: 20, procStart: "T1", at: 90, activity: "idle" }));
+      expect(t.get(PANE)).toMatchObject({ activity: "idle", pid: 20, procStart: "T1", sessionId: "S2" });
+    }
+  });
+
+  it("F2: /clear (same process) keeps the pid, so the floor still covers the new session", () => {
+    const t = new ActivityTracker();
+    start(t);
+    t.applyFile(file({ at: 60 }));
+    t.applyHook(hook({ event: "SessionStart", source: "clear", sessionId: "S2", at: 70 }));
+    expect(t.get(PANE)).toMatchObject({ pid: 10, procStart: "T0" });
+  });
+
+  it("an older reading (a dead process's leftover file) never overwrites a known process identity", () => {
+    const t = new ActivityTracker();
+    start(t, { source: "resume" });
+    t.applyFile(file({ pid: 20, procStart: "T1", at: 90, activity: "busy" }));
+    t.applyHook(hook({ event: "PermissionRequest", at: 100 }));
+    expect(t.applyFile(file({ pid: 10, procStart: "T0", at: 50 }))).toBe("ignored");
+    expect(t.get(PANE)).toMatchObject({ pid: 20, procStart: "T1", activity: "waiting" });
+  });
+
+  it("an unchanged re-reading does not rewrite activity.json", () => {
+    let writes = 0;
+    const t = new ActivityTracker({ path: "/x", readFile: () => undefined, writeFile: () => { writes++; } });
+    start(t);
+    t.applyFile(file({ at: 60 }));
+    const before = writes;
+    t.applyFile(file({ at: 60 }));
+    t.applyFile(file({ at: 60 }));
+    expect(writes).toBe(before);
+  });
+
+  it("F5: identity from a file whose status can't be trusted still arms the floor", () => {
+    const t = new ActivityTracker();
+    start(t);
+    t.applyHook(hook({ event: "Stop", at: 60 }));
+    t.applyIdentity({ agent: "claude", sessionId: "S1", pid: 10, procStart: "T0" });
+    expect(t.get(PANE)).toMatchObject({ activity: "idle", source: "hook", pid: 10, procStart: "T0" });
+    t.sweep(100, () => "dead");
+    expect(t.get(PANE)!.activity).toBe("gone");
+  });
+
+  it("F5: identity for a session no pane is bound to binds nothing", () => {
+    const t = new ActivityTracker();
+    t.applyIdentity({ agent: "claude", sessionId: "S1", pid: 10, procStart: "T0" });
+    expect(t.all()).toHaveLength(0);
+  });
+
+  it("liveness records carry the floor's verdict, so a reused pid never reads alive", () => {
+    const t = new ActivityTracker();
+    start(t);
+    t.applyFile(file({ at: 60 }));
+    expect(t.livenessRecords()[0].pidAlive).toBeUndefined();
+    t.sweep(100, () => "reused");
+    expect(t.livenessRecords()[0]).toMatchObject({ pid: 10, pidAlive: false });
+  });
+});
+
 describe("ActivityTracker — daemon restart", () => {
   const roundTrip = (setup: (t: ActivityTracker) => void) => {
     let disk = "";

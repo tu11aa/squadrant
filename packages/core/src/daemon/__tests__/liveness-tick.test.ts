@@ -234,6 +234,15 @@ describe("runLivenessTick fed by the native activity tracker (#1178)", () => {
     expect(deriveCaptainState(reg.get("p"))).toBe("gone");
   });
 
+  it("the record's own floor verdict beats a bare kill(pid,0): a reused pid reads gone (#1186 review)", async () => {
+    const reg = memReg();
+    const rec = (pidAlive?: boolean): RuntimeLivenessRecord => ({ role: "captain", project: "p", pid: 10, sessionId: "S1", present: true, source: "agent", ...(pidAlive === undefined ? {} : { pidAlive }) });
+    await runLivenessTick({ registry: reg, liveness: async () => [rec()], isPidAlive: () => true, now: () => 5_000 });
+    expect(deriveCaptainState(reg.get("p"))).toBe("alive");
+    await runLivenessTick({ registry: reg, liveness: async () => [rec(false)], isPidAlive: () => true, now: () => 6_000 });
+    expect(deriveCaptainState(reg.get("p"))).toBe("gone");
+  });
+
   it("clean close (SessionEnd, then the pid exits) reads stopped", async () => {
     const t = new ActivityTracker(); const reg = memReg();
     t.applyHook(hook("SessionStart", 50)); t.applyFile(file);

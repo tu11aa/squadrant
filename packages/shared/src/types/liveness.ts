@@ -26,4 +26,6 @@ export interface RuntimeLivenessRecord {
   isRestorable?: boolean;
   /** Who reported it; defaults to "runtime". The native activity tracker reports "agent" (#1178). */
   source?: LivenessSource;
+  /** The reporter's own pid floor verdict (pid + start time, reuse-safe); when set it overrides a bare kill(pid,0). */
+  pidAlive?: boolean;
 }
