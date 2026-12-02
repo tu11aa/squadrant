@@ -96,4 +96,10 @@ describe("activityRow (#1178)", () => {
     expect(row).toContain("(hook)");
     expect(row).toContain("last error: 529");
   });
+  it("#1179: shows a captain restart in progress, and restart-failed with its reason", () => {
+    const ok = activityRow({ ...base, activity: "ended", waitingFor: undefined, restart: { mode: "quick", phase: "relaunching", since: 1 } }, 1000);
+    expect(ok).toContain("restarting (quick, relaunching)");
+    const bad = activityRow({ ...base, activity: "ended", waitingFor: undefined, restart: { mode: "quick", phase: "failed", since: 1, error: "no new captain session within 120s of the launch" } }, 1000);
+    expect(bad).toContain("restart-failed: no new captain session within 120s");
+  });
 });

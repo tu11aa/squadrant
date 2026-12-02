@@ -313,10 +313,23 @@ Role recovery for discovery reads the process's real argv (the launch template),
 arrives. Only `waiting` (with its reason) and `lastError` are restored. Ended/gone sessions are dropped.
 
 **Captain liveness.** `LivenessRegistry` is fed from the tracker (`source: "agent"`); the cmux hook-sessions
-store is no longer read for liveness, `heal captain` or the captain-restart idle check. `SessionEnd` seen + pid
+store is no longer read for liveness, `heal captain` or the captain idle check. `SessionEnd` seen + pid
 gone ⇒ `stopped`; no `SessionEnd` + pid gone ⇒ `gone` (crash). A record carries the floor's verdict
 (`pidAlive: false` for a `gone` session), which wins over a bare `kill(pid,0)`: a reused pid never reads alive.
-The captain-restart helper falls back to the pane check when the daemon errors or predates the `activity` request.
+
+**Captain-only restart (#1179, phase 2 of epic #1180).** `squadrant captain restart` is a daemon operation built on
+this layer. It shares one idle check with captain compact (`daemon/captain-idle.ts`: the tracked session's activity
+first, `idle` or background-only `busy`; no report or `unknown` ⇒ the pane spinner check alone) and one delivery
+hold that records its reason (`daemon/captain-hold.ts`: `compact` lapses after 3 min, `restart` never lapses).
+Quick mode stops the session through a per-agent stop adapter (Claude `/exit`; SIGTERM only while pid + start time
+still name the tracked session), treats the session as over when its activity reads `ended`/`gone`, the pane
+rebinds or the floor finds the process gone, waits for its peer socket to be released, types the launch line from
+`launch --print-command` into the same shell, and lifts the hold once the tracker holds a **new session id** for
+`captain:<project>` whose peer socket is live. A captain the tracker holds no session for, or an agent without a stop
+adapter, falls back to the whole-workspace restart. Failure keeps the hold and surfaces `restart-failed` on the
+captain's row of the `activity` reply (`squadrant status`). The same tracked identity resolves the captain's peer
+socket when it is not at the derived path (a captain not started by `squadrant launch`): only the tracked session's
+own socket, proven by session id + pid + start time. Details: [reference](../reference.md#captain-restart-1137-1179).
 
 **Hook hygiene** (`buildActivityHookSignal`, `packages/cli/src/lib/session-activity-report.ts`, shared by
 `squadrant hooks claude <sub>` and the permission gate): `PermissionRequest` is owned by the gate (#782), which

@@ -8,7 +8,7 @@ import path from "node:path";
 import os from "node:os";
 import net from "node:net";
 import type { RuntimeDriver } from "@squadrant/shared";
-import { bootWorkspace, launchOneWorkspace } from "../launch-workspace.js";
+import { bootWorkspace, launchOneWorkspace, captainLaunchLine, parseLaunchLine, LAUNCH_LINE_MARKER } from "../launch-workspace.js";
 import { saveSessions, computeTemplateHash } from "../session-freshness.js";
 
 let tmpDir: string;
@@ -47,6 +47,26 @@ function makeRuntime(): RuntimeDriver {
     spawnInjector: vi.fn(),
   } as unknown as RuntimeDriver;
 }
+
+describe("captainLaunchLine (#1179)", () => {
+  it("is the same command a spawn would run (captain env prefix included), after a cd, and records the session — nothing is spawned", () => {
+    const runtime = makeRuntime();
+    const agentCmdFactory = vi.fn().mockReturnValue("claude --append-system-prompt-file x");
+    const line = captainLaunchLine({
+      workspaceName: "ws-r", role: "captain", cwd: "/p/it's", forceFreshOverride: true, sessionsPath, templatesDir,
+      agentCmdFactory, runtime, paneKey: "captain:demo",
+    });
+    expect(agentCmdFactory).toHaveBeenCalledWith(true);
+    expect(line).toMatch(/^cd '\/p\/it'\\''s' && /);
+    expect(line).toContain("SQUADRANT_PANE_KEY=captain:demo SQUADRANT_ROLE=captain claude --append-system-prompt-file x");
+    expect(runtime.spawn).not.toHaveBeenCalled();
+    expect(JSON.parse(fs.readFileSync(sessionsPath, "utf-8")).workspaces["ws-r"]).toBeDefined();
+  });
+  it("parseLaunchLine finds the marked line among other launch output", () => {
+    expect(parseLaunchLine(`Launching captain workspace for 'demo'\n  ↻ starting fresh\n${LAUNCH_LINE_MARKER}cd '/p' && claude\n`)).toBe("cd '/p' && claude");
+    expect(parseLaunchLine("✘ Failed: nope\n")).toBeUndefined();
+  });
+});
 
 describe("launchOneWorkspace --keep (#534)", () => {
   it("resumes (no forceFresh) when keepOverride overrides a 'new day' reason", async () => {

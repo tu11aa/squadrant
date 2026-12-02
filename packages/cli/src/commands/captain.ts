@@ -5,21 +5,16 @@
 // Returns immediately; the daemon owns the wait and the pane typing (see
 // core/daemon/captain-compact.ts).
 //
-// `squadrant captain restart <project>` (#1137) restarts the captain into a fresh
-// session. A detached helper (lib/captain-restart.ts) waits for the captain to go
-// idle, then runs `launch --fresh`; no daemon code is involved.
+// `squadrant captain restart <project> [--fresh]` (#1137, #1179) asks the daemon to
+// restart the captain. Quick (default) relaunches only the agent inside its own
+// surface; --fresh closes the whole captain workspace and runs `launch --fresh`.
+// Returns immediately; the daemon owns the hold, the wait and the relaunch (see
+// core/daemon/captain-restart.ts).
 import { Command, Option } from "commander";
 import chalk from "chalk";
-import { spawn } from "node:child_process";
-import { loadConfig, stateRoot as defaultStateRoot } from "@squadrant/shared";
-import { readCaptainAddress } from "@squadrant/core";
-import { RuntimeRegistry, createCmuxDriver, cmuxLocal, createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
+import { loadConfig } from "@squadrant/shared";
+import type { RestartRequestResult } from "@squadrant/core";
 import { squadrantdCall } from "./crew-control.js";
-import { runPing, formatPingResult } from "./ping.js";
-import {
-  startCaptainRestart, runRestartHelper, releaseRestartLock, restartPaths, daemonCaptainHookState,
-  type StartRestartResult,
-} from "../lib/captain-restart.js";
 
 export async function runCaptainCompact(
   project: string,
@@ -41,29 +36,26 @@ function parseTimeoutMs(v: string | undefined): number | undefined {
   return n;
 }
 
-/** #1137: validate, then spawn the detached restart helper. Claude captains only. */
-export function runCaptainRestart(project: string, opts: { focus?: boolean; timeoutMs?: string }): StartRestartResult {
-  const config = loadConfig();
-  if (!config.projects[project]) {
+/** #1179: queue a captain restart on the daemon (quick by default, `fresh` = whole workspace). */
+export async function runCaptainRestart(
+  project: string,
+  opts: { fresh?: boolean; focus?: boolean; timeoutMs?: string },
+  call: (req: unknown) => Promise<unknown> = squadrantdCall,
+): Promise<RestartRequestResult> {
+  if (!loadConfig().projects[project]) {
     throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
   }
-  const stateRoot = defaultStateRoot();
-  const agent = readCaptainAddress(stateRoot, project)?.agent ?? config.defaults.roles?.captain?.agent ?? "claude";
-  if (agent !== "claude") {
-    throw new Error(
-      `captain restart supports Claude captains only — '${project}' runs ${agent}. The idle check reads Claude Code's hook state and pane; ` +
-        `for ${agent}, end the turn and run 'squadrant launch ${project} --fresh' from another terminal.`,
-    );
-  }
-  return startCaptainRestart({
-    project, stateRoot, cliPath: process.argv[1], focus: opts.focus, timeoutMs: parseTimeoutMs(opts.timeoutMs),
-  });
+  return (await call({
+    kind: "captain-restart", project, fresh: !!opts.fresh, focus: !!opts.focus, timeoutMs: parseTimeoutMs(opts.timeoutMs),
+  })) as RestartRequestResult;
 }
 
-export function restartResultLine(project: string, r: StartRestartResult): string {
-  return r.status === "started"
-    ? `✔ Restart queued for '${project}' — helper pid ${r.pid} relaunches the captain fresh once its turn ends. Log: ${r.log}`
-    : `⏸ A restart for '${project}' is already pending (helper pid ${r.holder.pid}, since ${r.holder.startedAt}) — not queued again. Log: ${r.holder.log}`;
+export function restartResultLine(project: string, r: RestartRequestResult): string {
+  if (r.status === "pending") return `⏸ A ${r.mode} restart for '${project}' is already in progress (${r.phase}) — not queued again.`;
+  const what = r.mode === "quick"
+    ? "the daemon relaunches only the captain in its own tab once its turn ends; crews and other tabs keep running"
+    : "the daemon closes the captain workspace and launches it fresh once its turn ends";
+  return `✔ Restart (${r.mode}) queued for '${project}' — delivery to the captain is held; ${what}.${r.note ? ` (${r.note})` : ""}`;
 }
 
 export const captainCommand = new Command("captain").description("Captain session controls (#1010, #1137)");
@@ -84,61 +76,16 @@ captainCommand
 
 captainCommand
   .command("restart <project>")
-  .description("Restart the project's Claude captain into a fresh session once its turn ends (detached helper; returns immediately)")
-  .option("--focus", "switch to the new captain workspace once it is up")
+  .description("Restart the project's captain once its turn ends: quick (default) relaunches only the agent in its own tab; --fresh relaunches the whole workspace (returns immediately)")
+  .option("--fresh", "close the whole captain workspace and launch it fresh (today's #1137 behaviour)")
+  .option("--focus", "switch to the captain workspace once the new session is up")
   .addOption(new Option("--timeout-ms <ms>", "give up if the captain is not idle within this time (default 10 min)").hideHelp())
-  .action((project: string, opts: { focus?: boolean; timeoutMs?: string }) => {
+  .action(async (project: string, opts: { fresh?: boolean; focus?: boolean; timeoutMs?: string }) => {
     try {
-      const r = runCaptainRestart(project, opts);
-      console.log(r.status === "started" ? chalk.green(restartResultLine(project, r)) : chalk.yellow(restartResultLine(project, r)));
+      const r = await runCaptainRestart(project, opts);
+      console.log(r.status === "queued" ? chalk.green(restartResultLine(project, r)) : chalk.yellow(restartResultLine(project, r)));
     } catch (e) {
       console.error(chalk.red(`✖ ${(e as Error).message}`));
       process.exit(1);
     }
-  });
-
-// The detached helper itself — started by `captain restart`, never by hand.
-captainCommand
-  .command("restart-run <project>", { hidden: true })
-  .option("--focus")
-  .option("--timeout-ms <ms>")
-  .action(async (project: string, opts: { focus?: boolean; timeoutMs?: string }) => {
-    const { lock } = restartPaths(defaultStateRoot(), project);
-    const log = (line: string) => console.log(`[${new Date().toISOString()}] ${line}`);
-    let ok = false;
-    try {
-      const config = loadConfig();
-      const captainName = config.projects[project]?.captainName ?? `${project}-captain`;
-      const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
-      const outcome = await runRestartHelper({
-        project,
-        captainName,
-        runtime,
-        // #1178: the daemon's native activity for this captain (agent self-report), not cmux's hook store.
-        // An older daemon (no `activity` request) or an unreachable one falls back to the pane check.
-        hookState: () => daemonCaptainHookState(squadrantdCall, project),
-        launchFresh: () => new Promise<number>((resolve) => {
-          const c = spawn(process.execPath, [process.argv[1], "launch", project, "--fresh", "--headless"], { stdio: ["ignore", "inherit", "inherit"] });
-          c.on("error", (e) => { log(`launch did not start: ${e.message}`); resolve(1); });
-          c.on("exit", (code) => resolve(code ?? 1));
-        }),
-        focus: opts.focus ? (id) => { cmuxLocal(["select-workspace", "--workspace", id]); } : undefined,
-        notify: async (text) => {
-          await new NotifierRegistry({ cmux: createCmuxNotifier }).get(config).notify(text)
-            .catch((e: unknown) => log(`operator notice failed: ${(e as Error).message}`));
-          await runPing(project, text, "cli:captain-restart")
-            .then((o) => log(formatPingResult(project, o)))
-            .catch((e: unknown) => log(`captain notice failed: ${(e as Error).message}`));
-        },
-        log,
-        timeoutMs: parseTimeoutMs(opts.timeoutMs),
-      });
-      log(`done: ${outcome}`);
-      ok = outcome === "restarted";
-    } catch (e) {
-      log(`failed: ${(e as Error).message}`);
-    } finally {
-      releaseRestartLock(lock, process.pid);
-    }
-    process.exit(ok ? 0 : 1);
   });

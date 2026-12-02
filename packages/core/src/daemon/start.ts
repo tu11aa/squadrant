@@ -11,6 +11,9 @@ import { createDelivery } from "./delivery-loop.js";
 import { deliverToCaptain } from "../captain-channel.js";
 import { frameMessage } from "../squadrant-message.js";
 import { createCaptainCompact, compactBacklogCount, COMPACT_RESUME_TEXT } from "./captain-compact.js";
+import { createCaptainHold } from "./captain-hold.js";
+import { createCaptainRestart } from "./captain-restart.js";
+import { readCaptainAddress } from "../captain-record.js";
 import { createCrewCompact } from "./crew-compact.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
@@ -413,9 +416,14 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   let compactTimer: NodeJS.Timeout | undefined;
   if (daemonCmux) {
+    // #1179: one delivery hold, shared by compact and restart.
+    const captainHold = createCaptainHold();
+    const captainActivity = (project: string) => ctx.activity.get(`captain:${project}`);
     const compact = createCaptainCompact({
       cmux: daemonCmux,
       log,
+      hold: captainHold,
+      activity: captainActivity,
       injectedSurfaces: ctx.opts.captainSurfaces,
       undeliveredCount: (project) => compactBacklogCount(stateRoot, project),
       deliveryBusy: (project) => ctx.deliveryBusy?.(project) ?? false,
@@ -429,8 +437,29 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       },
     });
     ctx.requestCaptainCompact = compact.request;
-    ctx.captainCompactHolds = compact.holdsDelivery;
+    ctx.captainDeliveryHeld = captainHold.held;
+    ctx.captainHoldReason = captainHold.reason;
     ctx.captainCompactDone = compact.compactDone;
+    const captainAgent = (project: string) =>
+      ctx.captainAgentFor?.(project) ?? readCaptainAddress(stateRoot, project)?.agent ?? loadConfig().defaults.roles?.captain?.agent;
+    const restart = createCaptainRestart({
+      cmux: daemonCmux,
+      log,
+      hold: captainHold,
+      resolveSurface: compact.resolveSurface,
+      activity: captainActivity,
+      agentFor: captainAgent,
+      signal: (pid) => { process.kill(pid, "SIGTERM"); },
+      channelExpected: (project) => (captainAgent(project) ?? "claude") === "claude" && (ctx.captainChannelMode?.() ?? "off") !== "off",
+      host: () => ctx.captainRestartHost,
+      deliveryBusy: (project) => ctx.deliveryBusy?.(project) ?? false,
+      notify: async (project, text) => {
+        await Promise.resolve(ctx.notifyFault(project, text));
+        ctx.telegramBridge?.pushRaw(project, text);
+      },
+    });
+    ctx.requestCaptainRestart = restart.request;
+    ctx.captainRestartState = restart.state;
     const crewCompact = createCrewCompact({
       cmux: daemonCmux,
       log,
@@ -445,7 +474,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     ctx.crewCompactBegin = crewCompact.compactBegin;
     ctx.crewCompactDone = crewCompact.compactDone;
     if (opts.sweepMs && opts.sweepMs > 0) {
-      compactTimer = setInterval(() => { void compact.tick(); void crewCompact.tick(); }, 1000);
+      compactTimer = setInterval(() => { void compact.tick(); void crewCompact.tick(); void restart.tick(); }, 1000);
       compactTimer.unref?.();
     }
   }

@@ -40,7 +40,8 @@ import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
-import { buildCaptainChannelsWithRetry } from "./lib/captain-channel-factory.js";
+import { buildCaptainChannelsWithRetry, resolveCaptainSocket } from "./lib/captain-channel-factory.js";
+import { buildCaptainRestartHost } from "./lib/captain-restart-host.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 // Bundled CLI bin sits next to this daemon entry (dist/index.js · dist/squadrantd.js).
@@ -367,6 +368,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   const tgCfg = loadConfig().telegram;
   ctx.telegramBridge = opts.telegramBridge
     ?? (tgCfg && !process.env.VITEST ? buildTelegramBridge(tgCfg, stateRoot, log, (project, text) =>
+      // #1179: during a captain restart the message goes through the mailbox (handled:false), which the hold
+      // keeps for the new session — a direct send could land in the session that is about to exit.
+      ctx.captainHoldReason?.(project) === "restart" ? Promise.resolve({ handled: false }) :
       import("@squadrant/core").then((core) => core.deliverToCaptain(project, text, {
         channel: ctx.captainChannel,
         mode: ctx.captainChannelMode?.() ?? "off",
@@ -395,7 +399,11 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     ?? (opts.makeDaemonCmux ?? (() => new DaemonCmux(createCmuxDriver())))();
 
   // ── #667 slice 4: captain channel ─────────────────────────────────────────
+  // #1179: the claude captain's peer socket — the derived path, else the socket of the session the
+  // activity tracker holds for this captain (a captain not started by `squadrant launch`).
+  const captainSocketFor = (project: string) => resolveCaptainSocket(project, { tracked: (p) => ctx.activity.get(`captain:${p}`) });
   if (!process.env.VITEST) {
+    ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfig().defaults);
     // Build ONLY when the operator has opted in. This used to run unconditionally,
     // so an off-by-default feature bound a socket at every boot — and on 2026-08-19
@@ -411,6 +419,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       void buildCaptainChannelsWithRetry({
         stateRoot: ctx.stateRoot,
         configAgent: loadConfig().defaults.roles?.captain?.agent,
+        socketFor: captainSocketFor,
         log,
       })
         .then(({ channels, agentFor }) => {

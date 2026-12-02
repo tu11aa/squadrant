@@ -3,7 +3,7 @@
 // Thin wrapper: parse args → construct CLI-edge deps → call launchOneWorkspace → format.
 // Workspace-boot orchestration lives in @squadrant/core (launch-workspace.ts, #367).
 
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { execSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,11 +21,11 @@ import {
   isInsideCmux, cmuxLocal, classifyStartupSurface, classifyOpencodeStartupSurface, getFreePort,
 } from "@squadrant/workspaces";
 import {
-  launchOneWorkspace, loadSessions, ensureSocksDir, captainSocketPath,
+  launchOneWorkspace, captainLaunchLine, LAUNCH_LINE_MARKER, loadSessions, ensureSocksDir, captainSocketPath,
   readCaptainAddress, writeCaptainAddress, realpathOrSelf, resolveAndPersistOpencodeCaptain,
   discoverLiveOpencodeServer, prepareCaptainRoute, renderEnvAssignments, roleEnvPrefix,
   decideOpencodeGateWrap, buildOpencodeGateRunCommand, shellQuote,
-  type CaptainAddress, type CaptainRouteSetup,
+  type CaptainAddress, type CaptainRouteSetup, type LaunchOneOpts,
 } from "@squadrant/core";
 import { selectCaptainsInteractive } from "./launch-interactive.js";
 import type { CaptainEntry } from "./launch-interactive.js";
@@ -171,7 +171,13 @@ export const launchCommand = new Command("launch")
   .option("--model <name>", "Override captain model for this launch; takes precedence over defaults.roles.captain.model")
   .option("--thinking <level>", `Override captain thinking level for this launch (${THINKING_LEVELS.join("|")}) → claude --effort; takes precedence over defaults.roles.captain.thinking`)
   .option("--backend <mode>", "Override captain backend for this launch (native|direct|proxy); takes precedence over defaults.roles.captain.backend")
-  .action(async (project: string | undefined, opts: { fresh?: boolean; keep?: boolean; all?: boolean; headless?: boolean; agent?: string; model?: string; thinking?: string; backend?: string }) => {
+  // #1179: `captain restart` (quick) types this line into the shell the old captain left behind.
+  .addOption(new Option("--print-command", "Print the captain's launch line instead of spawning a workspace (claude captains; used by the daemon's captain restart)").hideHelp())
+  .action(async (project: string | undefined, opts: { fresh?: boolean; keep?: boolean; all?: boolean; headless?: boolean; agent?: string; model?: string; thinking?: string; backend?: string; printCommand?: boolean }) => {
+    if (opts.printCommand && (!project || opts.all)) {
+      console.error(chalk.red("\n  ✘ --print-command needs exactly one project\n"));
+      process.exit(1);
+    }
     if (opts.fresh && opts.keep) {
       console.error(chalk.red("\n  ✘ --fresh and --keep are mutually exclusive\n"));
       process.exit(1);
@@ -244,7 +250,13 @@ export const launchCommand = new Command("launch")
         return;
       }
 
-      ensureCmuxReady(!!opts.headless);
+      // --print-command spawns nothing, so it needs no cmux app either.
+      ensureCmuxReady(!!opts.headless || !!opts.printCommand);
+      if (opts.printCommand && (role !== "captain" || agentName !== "claude")) {
+        console.error(chalk.red(`\n  ✘ --print-command supports claude captains only ('${workspaceName}' runs ${agentName})\n`));
+        hadFailure = true;
+        return;
+      }
 
       let initialPrompt: string | undefined;
       if (role === "captain") {
@@ -344,7 +356,7 @@ export const launchCommand = new Command("launch")
       try {
         const captainChannelEnabled = shouldWireCaptainChannel(agentName, config);
         const captainSock = resolveCaptainSocketPath(captainChannelEnabled, projectName, workspaceName);
-        await launchOneWorkspace({
+        const launchOpts: LaunchOneOpts = {
           workspaceName,
           role,
           cwd,
@@ -476,7 +488,16 @@ export const launchCommand = new Command("launch")
               });
             }
           },
-        });
+        };
+        if (opts.printCommand) {
+          // #1179: the same command, typed by the daemon into the captain's own shell. Mark the launch the
+          // way onCreated does for a spawned claude captain.
+          const line = captainLaunchLine(launchOpts);
+          if (projectName) writeCaptainAddress(stateRoot, projectName, { agent: agentName, directory: realpathOrSelf(cwd), launchedAt });
+          console.log(`${LAUNCH_LINE_MARKER}${line}`);
+        } else {
+          await launchOneWorkspace(launchOpts);
+        }
       } catch (err) {
         console.error(chalk.red(`  ✘ Failed: ${(err as Error).message}`));
         hadFailure = true;
