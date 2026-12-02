@@ -4,10 +4,42 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { ClaudePeerChannel } from "@squadrant/agents";
-import { captainSessionIdFor, buildCaptainChannelWithRetry } from "../captain-channel-factory.js";
+import { captainSessionIdFor, buildCaptainChannelWithRetry, resolveCaptainSocket } from "../captain-channel-factory.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("resolveCaptainSocket (#1179)", () => {
+  const DIR = "/tmp/cc-socks";
+  const DERIVED = `${DIR}/squadrant-captain-demo.sock`;
+  const START = "Mon Dec  1 10:00:00 2026";
+  const tracked = { sessionId: "S-attached", pid: 42, procStart: "Mon Dec 1 10:00:00 2026" };
+  const attached = { pid: 42, sessionId: "S-attached", procStart: START, messagingSocketPath: "/tmp/claude-bg/peer-42.sock" };
+  const alive = () => true;
+
+  it("derived path present (a live session claims it) → the derived path", () => {
+    const sessions = () => [{ pid: 7, sessionId: "S-launched", procStart: START, messagingSocketPath: DERIVED }, attached];
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions, pidAlive: alive, tracked: () => tracked })).toBe(DERIVED);
+  });
+
+  it("derived path missing → the socket of the session the tracker holds for the captain (same session id + process start)", () => {
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions: () => [attached], pidAlive: alive, tracked: () => tracked })).toBe(attached.messagingSocketPath);
+  });
+
+  it("derived path claimed only by a dead pid counts as missing", () => {
+    const sessions = () => [{ pid: 7, sessionId: "S-old", messagingSocketPath: DERIVED }, attached];
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions, pidAlive: (p) => p !== 7, tracked: () => tracked })).toBe(attached.messagingSocketPath);
+  });
+
+  it("an untracked session's socket is never used (#675): no tracked captain, another session id, or a reused pid → derived", () => {
+    const other = { pid: 99, sessionId: "S-stranger", procStart: START, messagingSocketPath: "/tmp/stranger.sock" };
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions: () => [other], pidAlive: alive, tracked: () => undefined })).toBe(DERIVED);
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions: () => [{ ...attached, sessionId: "S-other" }], pidAlive: alive, tracked: () => tracked })).toBe(DERIVED);
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions: () => [{ ...attached, procStart: "Tue Dec  2 11:00:00 2026" }], pidAlive: alive, tracked: () => tracked })).toBe(DERIVED);
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions: () => [attached], pidAlive: () => false, tracked: () => tracked })).toBe(DERIVED);
+    expect(resolveCaptainSocket("demo", { socksDir: DIR, sessions: () => [attached], pidAlive: alive, tracked: () => ({ ...tracked, procStart: null }) })).toBe(DERIVED);
+  });
 });
 
 describe("captainSessionIdFor", () => {

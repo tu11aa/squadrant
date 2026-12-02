@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, appendFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSquadrantd, discoverCaptainSurface } from "../squadrantd.js";
+import { startSquadrantd, discoverCaptainSurface, reapDeadCrew } from "../squadrantd.js";
 import { appendToMailbox, writeCursor, readCursor } from "@squadrant/core";
 import { STALE_THRESHOLD_MS } from "@squadrant/core";
 import { sendRequest } from "@squadrant/core";
@@ -44,6 +44,20 @@ const APPROVAL_TAIL = [
   "╰──────────────────────────────────────────────────────╯",
   "  accept edits on (shift+tab to cycle)                    ",
 ].join("\n");
+
+/** #1178: captain liveness is the agent's own report — seed the tracker's persisted identity (restored on boot). */
+function seedCaptain(stateRoot: string): void {
+  writeFileSync(join(stateRoot, "activity.json"), JSON.stringify([{
+    paneKey: "captain:p", agent: "claude", project: "p", role: "captain", sessionId: "s",
+    pid: 424242, procStart: null, activity: "idle", source: "hook", at: 1,
+  }]));
+}
+/** The captain's SessionEnd hook, as `squadrant hooks claude session-end` reports it. */
+async function endCaptain(sock: string): Promise<void> {
+  await sendRequest(sock, { kind: "session-activity", signal: {
+    paneKey: "captain:p", agent: "claude", project: "p", role: "captain", event: "SessionEnd", sessionId: "s", at: Date.now(),
+  } });
+}
 
 describe("squadrantd daemon-direct (#332)", () => {
   let stop: (() => void) | undefined;
@@ -319,11 +333,9 @@ describe("squadrantd daemon-direct (#332)", () => {
       readScreen: async () => null,
       isAvailable: async () => true,
       findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
-      liveness: async () => captainPresent
-        ? [{ role: "captain" as const, project: "p", pid: 424242, sessionId: "s", present: true }]
-        : [],
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
+    seedCaptain(stateRoot);
     const handle = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, daemonCmux: cmux, isPidAlive: () => captainPidAlive });
     stop = handle.stop;
 
@@ -336,6 +348,7 @@ describe("squadrantd daemon-direct (#332)", () => {
 
     if (handle.tickDelivery) await handle.tickDelivery(); // captain present → deliver, crew untouched
     captainPresent = false; // captain workspace closed — its surfaces (incl. the crew pane) tear down with it
+    await endCaptain(sock); // ...and its SessionEnd hook fired
     captainPidAlive = false; // ...and the process is confirmed dead (genuine close)
     if (handle.tickDelivery) await handle.tickDelivery(); // registry sees captain gone + pid dead + crew surface gone → reap
 
@@ -386,11 +399,9 @@ describe("squadrantd daemon-direct (#332)", () => {
       readScreen: async () => null,
       isAvailable: async () => true,
       findWorkspaceId: async () => "ws:1",
-      liveness: async () => captainPresent
-        ? [{ role: "captain" as const, project: "p", pid: 424242, sessionId: "s", present: true }]
-        : [],
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
+    seedCaptain(stateRoot);
     const handle = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, daemonCmux: cmux, isPidAlive: () => captainPidAlive });
     stop = handle.stop;
 
@@ -399,6 +410,7 @@ describe("squadrantd daemon-direct (#332)", () => {
     if (handle.tickDelivery) await handle.tickDelivery();
     captainPresent = false;
     captainPidAlive = false;
+    await endCaptain(sock);
     if (handle.tickDelivery) await handle.tickDelivery(); // captain reads as gone, but crew surface still alive
 
     const after = await sendRequest(sock, { kind: "status", project: "p", id: "orphan-2" }) as TaskRecord;
@@ -410,7 +422,7 @@ describe("squadrantd daemon-direct (#332)", () => {
   // role marker) but its pid is still very much alive. The crew must NOT be
   // reaped — absence-from-snapshot alone is no longer positive evidence of
   // death.
-  it("captain absent from snapshot but pid still alive → crew is NOT reaped, task stays 'working' (#565)", async () => {
+  it("captain session ended but pid still alive → crew is NOT reaped, task stays 'working' (#565)", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-dd-orphan-alive-"));
     const sock = join(dir, "c.sock");
     const stateRoot = join(dir, "state");
@@ -441,12 +453,9 @@ describe("squadrantd daemon-direct (#332)", () => {
       readScreen: async () => null,
       isAvailable: async () => true,
       findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
-      // Only the runtime snapshot glitches (goes empty) — the pid never dies.
-      liveness: async () => captainPresent
-        ? [{ role: "captain" as const, project: "p", pid: 424242, sessionId: "s", present: true }]
-        : [],
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
+    seedCaptain(stateRoot);
     const handle = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, daemonCmux: cmux, isPidAlive: () => true });
     stop = handle.stop;
 
@@ -456,7 +465,8 @@ describe("squadrantd daemon-direct (#332)", () => {
     expect(before.state).toBe("working");
 
     if (handle.tickDelivery) await handle.tickDelivery(); // captain present → deliver, crew untouched
-    captainPresent = false; // snapshot glitch: captain vanishes from the runtime read
+    captainPresent = false; // SessionEnd fired (e.g. /clear) but the process is still alive
+    await endCaptain(sock);
     if (handle.tickDelivery) await handle.tickDelivery(); // pid still alive → must NOT infer death
 
     const after = await sendRequest(sock, { kind: "status", project: "p", id: "orphan-1" }) as TaskRecord;
@@ -724,5 +734,38 @@ describe("squadrantd daemon-direct (#332)", () => {
     // (the event type); reason is protocol/logging-only per state-machine.ts.
     const updated = await sendRequest(sock, { kind: "status", project: "p", id: "probe-1" }) as TaskRecord;
     expect(updated.state).toBe("blocked");
+  });
+});
+
+// #1186 F1: kill -9 on a crew leaves its cmux tab (the shell) open; only the pid floor knows it died.
+describe("reapDeadCrew (#1186 F1)", () => {
+  const gone = { paneKey: "crew:t1", agent: "claude", project: "p", role: "crew" as const, sessionId: "S1", pid: 7, procStart: "T", activity: "gone" as const, source: "pid-floor" as const, at: 5 };
+  const setup = (rec: TaskRecord) => {
+    const sent: ControlEvent[] = [];
+    const told: string[] = [];
+    return {
+      sent, told,
+      deps: {
+        list: () => [rec],
+        handle: async (req: { event: ControlEvent }) => { sent.push(req.event); return { ...rec, state: "cancelled" } as TaskRecord; },
+        notify: async (a: { message: string }) => { told.push(a.message); },
+      },
+    };
+  };
+
+  it("terminalizes the crew with an authoritative pid-floor session end and tells the captain", async () => {
+    const s = setup({ ...TASK, state: "awaiting-input" });
+    await reapDeadCrew(gone, s.deps);
+    expect(s.sent).toEqual([{ type: "task.session.ended", id: "t1", source: "pid-floor" }]);
+    expect(s.told).toHaveLength(1);
+    expect(s.told[0]).toMatch(/^CREW GONE .*test-crew/);
+  });
+
+  it("ignores captains and crews that are already terminal", async () => {
+    const s = setup({ ...TASK, state: "done" });
+    await reapDeadCrew(gone, s.deps);
+    await reapDeadCrew({ ...gone, role: "captain", paneKey: "captain:p" }, setup({ ...TASK, state: "working" }).deps);
+    expect(s.sent).toHaveLength(0);
+    expect(s.told).toHaveLength(0);
   });
 });

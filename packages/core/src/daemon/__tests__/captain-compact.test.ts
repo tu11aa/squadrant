@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createCaptainCompact, DEFAULT_COMPACT_FOCUS } from "../captain-compact.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
+import { createCaptainHold } from "../captain-hold.js";
 
 const SURFACE = { workspaceId: "w", surfaceId: "s", title: "demo-captain" };
 const BUSY = "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)\n╭──╮\n│ > │\n╰──╯";
@@ -11,6 +12,7 @@ const IDLE = "╭──╮\n│ > │\n╰──╯\n  ⏵⏵ accept edits on";
 function harness(opts: {
   screens: string[]; send?: () => Promise<void>; timeoutMs?: number;
   undelivered?: () => number; busy?: (project: string) => boolean; holdMs?: number; onSend?: () => void; resume?: (p: string) => Promise<void>;
+  hold?: ReturnType<typeof createCaptainHold>; activity?: () => { activity: "busy" | "idle" } | undefined;
 }) {
   let t = 1000;
   const logs: string[] = [];
@@ -27,11 +29,36 @@ function harness(opts: {
     injectedSurfaces: { demo: SURFACE }, captainTitle: () => "demo-captain",
     undeliveredCount: opts.undelivered ? async () => opts.undelivered!() : undefined,
     deliveryBusy: opts.busy, holdMs: opts.holdMs, resume: opts.resume,
+    hold: opts.hold, activity: opts.activity as never,
   });
   return { c, send, logs, advance: (ms: number) => { t += ms; } };
 }
 
 describe("captain compact", () => {
+  it("#1179: shares the restart hold — never types /compact while a restart owns the captain", async () => {
+    const hold = createCaptainHold();
+    hold.set("demo", "restart");
+    const h = harness({ screens: [IDLE], hold });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick(); await h.c.tick();
+    expect(h.send).not.toHaveBeenCalled();
+    hold.release("demo", "restart");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    h.c.compactDone("demo");
+  });
+
+  it("#1179: the shared idle check reads native activity — a busy report holds the compact though the pane looks idle", async () => {
+    let busy = true;
+    const h = harness({ screens: [IDLE], activity: () => ({ activity: busy ? "busy" : "idle" }) });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).not.toHaveBeenCalled();
+    busy = false;
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
   it("never types while the captain's turn is in flight; types once idle", async () => {
     const h = harness({ screens: [BUSY, BUSY, IDLE] });
     h.c.request("demo");

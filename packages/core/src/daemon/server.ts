@@ -44,6 +44,35 @@ export function createServer(
       if (msg.kind === "health") {
         return buildHealth(msg.project as string | undefined);
       }
+      // #1178: a squadrant hook reports a session's lifecycle (captains too) into the activity tracker.
+      if (msg.kind === "session-activity") {
+        ctx.activity.applyHook({ ...(msg.signal as object), kind: "hook" } as import("../session-activity.js").HookSignal);
+        return { ok: true };
+      }
+      // #1178: `squadrant status` — per-session activity + source (crew labels resolved from the store).
+      if (msg.kind === "activity") {
+        const only = msg.project as string | undefined;
+        return ctx.activity.all()
+          .filter((a) => !only || a.project === only)
+          .map((a) => {
+            // #1179: a captain restart in progress (or failed) rides on the captain's row.
+            const restart = a.role === "captain" ? ctx.captainRestartState?.(a.project) : undefined;
+            return {
+              ...a,
+              label: a.role === "captain" ? "captain" : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
+              ...(restart ? { restart } : {}),
+            };
+          });
+      }
+      // #1179: why captain delivery is held — senders that bypass the mailbox (ping, Telegram) queue during a restart.
+      if (msg.kind === "captain-hold") {
+        return { reason: ctx.captainHoldReason?.(msg.project as string) ?? null };
+      }
+      // #1179: queue a captain restart (quick in-surface, or --fresh whole-workspace); the daemon owns the wait.
+      if (msg.kind === "captain-restart") {
+        if (!ctx.requestCaptainRestart) throw new Error("captain restart needs the cmux runtime — the daemon has no pane driver");
+        return ctx.requestCaptainRestart(msg.project as string, { fresh: !!msg.fresh, focus: !!msg.focus, timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : undefined });
+      }
       // #44 dashboard: read-only full system snapshot (Tier 0/1/2).
       if (msg.kind === "snapshot") {
         const now = Date.now();

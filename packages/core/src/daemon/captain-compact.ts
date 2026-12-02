@@ -8,10 +8,12 @@ import type { PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { discoverCaptainSurface } from "./delivery-loop.js";
+import { readNewForReader } from "../mailbox.js";
+import type { SessionActivity } from "../session-activity.js";
+import { captainIdleVerdict, CAPTAIN_IDLE_POLLS, CC_WORKING_RE } from "./captain-idle.js";
+import { createCaptainHold, type CaptainHold } from "./captain-hold.js";
 
-/** A live Claude Code turn shows a working spinner (token counter, "esc to interrupt",
- *  shell-wait hint, elapsed timer). Shared with the startup-surface classifier. */
-export const CC_WORKING_RE = /↓\s*[\d.]+\s*k?\s*tokens?\b|esc to interrupt|\bshell still running\b|·\s*\d+\s*shell\b|\(\d+m?\s*\d*s\b/i;
+export { CC_WORKING_RE };
 
 export const DEFAULT_COMPACT_FOCUS =
   "Keep the active task, open PRs/crews and decisions; the full state is in the handoff";
@@ -19,8 +21,14 @@ export const COMPACT_TIMEOUT_MS = 10 * 60_000;
 /** #1015: how long after `/compact` is typed we keep holding delivery waiting for the
  *  SessionStart(source=compact) hook. If it never arrives the hold lapses on its own. */
 export const COMPACT_HOLD_MS = 3 * 60_000;
-/** Consecutive idle polls required before typing — rides out a flicker between tool calls. */
-const IDLE_POLLS = 2;
+/**
+ * #1015/#1177: the backlog a compact waits on — entries not yet handed to the captain. A handed-but-unacked entry
+ * does not hold the compact: it stays `handed` and is re-offered after the compact (#1026), so waiting on it would
+ * only stall the compact until it times out.
+ */
+export async function compactBacklogCount(stateRoot: string, project: string): Promise<number> {
+  return (await readNewForReader(stateRoot, project, "captain")).length;
+}
 
 interface Pending { focus: string; deadline: number; idlePolls: number; lastReason?: string }
 
@@ -43,6 +51,10 @@ export interface CaptainCompactDeps {
    *  channel (Claude Code holds it until the compact ends) — `/compact` is a local command, so
    *  nothing else starts a turn afterwards. Absent ⇒ no resume message. */
   resume?: (project: string) => Promise<void>;
+  /** #1179: the delivery hold shared with captain restart. Absent ⇒ a private one (tests). */
+  hold?: CaptainHold;
+  /** #1179: the captain's tracked session (#1178 native activity) for the shared idle check. Absent ⇒ pane check only. */
+  activity?: (project: string) => SessionActivity | undefined;
 }
 
 /** #1038: the captain message that starts the post-compact turn. */
@@ -54,9 +66,9 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
   const timeoutMs = deps.timeoutMs ?? COMPACT_TIMEOUT_MS;
   const holdMs = deps.holdMs ?? COMPACT_HOLD_MS;
   const pending = new Map<string, Pending>();
-  /** #1015: projects whose delivery is frozen — from the moment the idle check passes until
-   *  the post-compact SessionStart hook (or `until`) ends the window. */
-  const holds = new Map<string, { until: number }>();
+  /** #1015: delivery is frozen from the moment the idle check passes until the post-compact
+   *  SessionStart hook (or the lapse) ends the window. #1179: one hold, shared with restart. */
+  const holds = deps.hold ?? createCaptainHold({ now });
 
   const titleFor = (project: string): string => {
     if (deps.captainTitle) return deps.captainTitle(project);
@@ -80,17 +92,15 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
 
   /** #1015: delivery must not type or send for this project while this is true. */
   function holdsDelivery(project: string): boolean {
-    const h = holds.get(project);
-    if (!h) return false;
-    if (now() <= h.until) return true;
-    holds.delete(project);
-    log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
-    return false;
+    return holds.held(project);
   }
+  const holdCompact = (project: string) => holds.set(project, "compact", now() + holdMs, () =>
+    log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`));
+  const dropCompact = (project: string) => { holds.release(project, "compact"); };
 
   /** #1015: SessionStart(source=compact) arrived for this captain — the window is over. */
   function compactDone(project: string): void {
-    if (holds.delete(project)) log(`captain-compact ${project}: compact finished — delivery resumed`);
+    if (holds.release(project, "compact")) log(`captain-compact ${project}: compact finished — delivery resumed`);
   }
 
   async function tryOne(project: string, p: Pending): Promise<void> {
@@ -99,15 +109,17 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       log(`captain-compact ${project}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for an idle captain (last: ${p.lastReason ?? "busy"}) — not compacted`);
       return;
     }
+    // #1179: a restart owns the captain — never type /compact into it (or into the shell it leaves behind).
+    if (holds.reason(project) === "restart") { p.idlePolls = 0; p.lastReason = "restart"; return; }
     const surface = await resolveSurface(project);
     if (!surface) { p.lastReason = "no-surface"; return; }
-    const screen = await cmux.readPaneScreen(surface);
-    if (screen == null || CC_WORKING_RE.test(screen)) {
+    const verdict = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
+    if (!verdict.idle || verdict.exited) {
       p.idlePolls = 0;
-      p.lastReason = screen == null ? "unreadable" : "turn-in-flight";
+      p.lastReason = verdict.idle ? `session-${verdict.exited}` : verdict.reason;
       return;
     }
-    if (++p.idlePolls < IDLE_POLLS) return;
+    if (++p.idlePolls < CAPTAIN_IDLE_POLLS) return;
     // #1015: never let a message be in flight across the compact. Wait for the durable
     // backlog to drain (delivery is still running), then freeze delivery synchronously —
     // no await between the final check and setting the hold — and re-verify.
@@ -116,17 +128,17 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       p.lastReason = "undelivered-mail";
       return;
     }
-    holds.set(project, { until: now() + holdMs });
+    holdCompact(project);
     if (deps.deliveryBusy?.(project)) {
       // #1034: keep idlePolls — the captain is idle; retry on the next tick.
-      holds.delete(project);
+      dropCompact(project);
       p.lastReason = "delivery-in-flight";
       return;
     }
     try {
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude" });
     } catch (e) {
-      holds.delete(project);
+      dropCompact(project);
       // #1087: Enter never confirmed — not "sent"; stay pending (the draft guard holds retries off).
       if (e instanceof SubmitUnconfirmed) {
         log(`captain-compact ${project}: /compact submit unconfirmed — still pending`);
@@ -140,7 +152,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       return;
     }
     // Restart the window from the actual send; the hold persists until compactDone.
-    holds.set(project, { until: now() + holdMs });
+    holdCompact(project);
     pending.delete(project);
     log(`captain-compact ${project}: /compact sent`);
     // Only compacts squadrant queued reach here; a hand-typed /compact never does.
@@ -161,5 +173,5 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     } finally { ticking = false; }
   }
 
-  return { request, tick, holdsDelivery, compactDone, pendingCount: () => pending.size };
+  return { request, tick, holdsDelivery, compactDone, resolveSurface, pendingCount: () => pending.size };
 }

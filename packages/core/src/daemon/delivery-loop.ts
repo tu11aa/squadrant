@@ -1,6 +1,7 @@
 // src/control/daemon/delivery.ts
 // Mailbox notification + daemon-direct captain delivery loop (#332).
-import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, type MailboxEntry } from "../mailbox.js";
+import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
+import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, REOFFER_AFTER_MS, BUSY_CAP_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
@@ -13,6 +14,7 @@ import { deliverToCaptain } from "../captain-channel.js";
 import { frameEntry } from "../squadrant-message.js";
 import { readCaptainAddress, writeCaptainAddress, type CaptainAddress } from "../captain-record.js";
 import { listSessions, newestSessionInDirectory, discoverLiveOpencodeServer } from "../opencode-session.js";
+import type { DeliveryOutcome } from "../control-channel.js";
 import type { TaskRecord, ControlEvent, RuntimeLivenessRecord, LivenessEntry } from "@squadrant/shared";
 import type { PaneRef } from "@squadrant/shared";
 import type { Store } from "../store.js";
@@ -52,6 +54,19 @@ export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number) => string>
   unknown: (n) =>
     `⚠️ DELIVERY STUCK: pending notification(s) have been blocked for ${n}+ retries. This keeps retrying safely and will deliver automatically once the blocker clears.`,
 };
+
+/**
+ * #1177: does this handoff already count as an ack? claude acks through its UserPromptSubmit hook (the prompt
+ * carries the entry's `seq:`), so only a peer-socket handoff with a receipt (`confirmed: true`) acks at once —
+ * or a `held` one: the message sits at the recipient's approval prompt, where a human decides; re-offering it would
+ * only stack approval prompts (a held message must never be retried, control-channel.ts).
+ * Every other agent has no such hook — the channel's own accept (opencode's HTTP 204) or the pane submit
+ * confirmation is its ack. Legacy callers with no agent resolver keep the pre-receipt behaviour (acked).
+ */
+export function ackedOnHandoff(agent: string | undefined, outcome?: DeliveryOutcome): boolean {
+  if (agent !== "claude") return true;
+  return (outcome?.status === "accepted" && outcome.confirmed === true) || outcome?.status === "held";
+}
 
 /** Pure: find the captain surface by title in a surface list (#332). */
 export function discoverCaptainSurface(surfaces: PaneRef[], captainTitle: string): PaneRef | null {
@@ -206,15 +221,18 @@ export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
     arr.push(r);
   }
 
+  // A record that carries its own floor verdict (the activity tracker: pid + start time) wins over a bare
+  // kill(pid,0), which reads a reused pid as alive.
+  const alive = (r: RuntimeLivenessRecord): boolean => r.pidAlive ?? deps.isPidAlive(r.pid!);
   for (const [project, recs] of byProject) {
     seen.add(project);
     // Prefer pidAlive===true (or pid:null hibernated), then first in order.
-    const winner = recs.find(r => r.pid == null || deps.isPidAlive(r.pid)) ?? recs[0];
+    const winner = recs.find(r => r.pid == null || alive(r)) ?? recs[0];
     const entry: LivenessEntry = {
       project, role: "captain", pid: winner.pid, sessionId: winner.sessionId,
       startedAt: now, lastState: "start", lastSeenAt: now,
-      pidAlive: winner.pid != null ? deps.isPidAlive(winner.pid) : true,
-      source: "runtime",
+      pidAlive: winner.pid != null ? alive(winner) : true,
+      source: winner.source ?? "runtime",
     };
     // Preserve original startedAt if we already knew this captain (avoid churn):
     const prev = deps.registry.get(project);
@@ -224,7 +242,7 @@ export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
     // dead-but-still-listed captain re-logs its "gone" line every tick forever.
     const prevState = deriveCaptainState(prev);
     deps.registry.apply(entry);
-    if (winner.pid != null) deps.registry.setPidAlive(project, deps.isPidAlive(winner.pid), now);
+    if (winner.pid != null) deps.registry.setPidAlive(project, alive(winner), now);
     const updated = deps.registry.get(project);
     if (deriveCaptainState(updated) !== prevState) logEntry(deps.log, project, updated);
   }
@@ -418,7 +436,8 @@ export function createDelivery(
     // runtime snapshot + pid floor before this tick's per-project pass.
     await runLivenessTick({
       registry: livenessRegistry,
-      liveness: () => (cmux.liveness ? cmux.liveness() : Promise.resolve([])),
+      // #1178: captain liveness is the agent's own report (hooks + session file + pid floor), not a cmux store.
+      liveness: async () => ctx.activity.livenessRecords(),
       isPidAlive,
       now: () => Date.now(),
       log,
@@ -452,7 +471,7 @@ export function createDelivery(
         if (backoff && Date.now() < backoff.nextAttemptAt) continue;
         // #1015: a captain /compact is armed or running — type nothing. Entries stay on the
         // durable mailbox, the cursor does not move, and they deliver in order afterwards.
-        if (ctx.captainCompactHolds?.(project)) continue;
+        if (ctx.captainDeliveryHeld?.(project)) continue;
 
         const projCfg = cfg.projects?.[project];
         const captainTitle = project === cfg.commandName
@@ -483,6 +502,136 @@ export function createDelivery(
           });
           deliveries.set(project, d);
         }
+        // One handoff to the captain, shared by the first offer and by re-offers (#1177).
+        let ackNow = false;
+        const sendFn = async (text: string, sendOpts?: { probe?: boolean }): Promise<void> => {
+          ackNow = false;
+          const agent = ctx.captainAgentFor?.(project);
+          // #786: with no agent resolver, fall back to the legacy single channel —
+          // byte-for-byte the pre-#786 behaviour (existing tests rely on it).
+          const picked = ctx.captainAgentFor
+            ? (agent ? ctx.captainChannels?.[agent] : undefined)
+            : ctx.captainChannel;
+          const mode = ctx.captainChannelMode?.() ?? "off";
+
+          if (picked) {
+            // #667 slice 4: try the native channel first. A throw here must never
+            // break delivery — fall through to the pane, which is the behaviour that
+            // predates this slice.
+            try {
+              const r = await deliverToCaptain(project, text, { channel: picked, mode, log });
+              if (r.handled) { ackNow = ackedOnHandoff(agent, r.outcome); return; }
+            } catch (e) {
+              log(`captain-channel ${project}: threw, falling back to pane — ${(e as Error).message}`);
+            }
+            // Addressable but the channel reports gone/unsupported / is off.
+            if (agent === "opencode" && mode !== "off") {
+              // #786/#797: the record's port and/or session id can go stale
+              // (captain relaunched, or opencode restarted on a different
+              // port). Re-resolve the address, then retry ONCE against it.
+              // If nothing can be re-resolved, fall through to the pane
+              // rather than a permanent no-channel defer (#797).
+              const healed = await healStaleOpencodeAddress(stateRoot, project, log, "re-resolved opencode address");
+              if (healed) {
+                // Retry with the refreshed address — the channel re-reads the
+                // captain record, so this dials the new port/session.
+                try {
+                  const retry = await deliverToCaptain(project, text, { channel: picked, mode, log });
+                  if (retry.handled) { ackNow = ackedOnHandoff(agent, retry.outcome); return; }
+                } catch (e) {
+                  log(`captain-channel ${project}: retry after re-resolve threw — ${(e as Error).message}`);
+                }
+                log(`captain-channel ${project}: re-resolved address still unreachable — falling back to pane`);
+              } else {
+                // Nothing left to try over the channel — scrape the pane instead
+                // of declaring the captain permanently undeliverable (#797).
+                log(`captain-channel ${project}: no live opencode server — falling back to pane`);
+              }
+            }
+            // claude with a channel: fall through to the pane, unchanged.
+          } else if (ctx.captainAgentFor && (agent === "claude" || agent === "opencode")) {
+            // #786: the daemon knows the agent, and it needs a channel it does not
+            // have. Never guess at a pane.
+            if (mode !== "off") throw new DeferDelivery(null, "no-channel");
+          }
+
+          // #786: carry the captain's agent into the pane path so it picks the
+          // right input-box grammar — the opencode gate vs the claude parser.
+          // Absent/other → the claude parser, byte-for-byte unchanged.
+          const paneOpts = { ...sendOpts, agent };
+
+          try {
+            await cmux.send(surface!, text, paneOpts);
+            ackNow = ackedOnHandoff(agent);
+            return;
+          } catch (e) {
+            // #713: probe-failed (#714) means the cmux invocation itself failed
+            // — most likely a stale surface ref after a captain restart. The
+            // resolved surface is never re-resolved otherwise, so a dead ref
+            // would defer forever (the ~4h 2026-08-22 jam). Re-resolve once via
+            // the same discovery path and retry against the new surface. Only
+            // probe-failed triggers this: no-box/modal/draft mean the surface
+            // is alive and the pane is merely busy — re-resolving those would
+            // churn. Guarded against looping: no new surface (none found, or
+            // the SAME one that just failed) defers normally.
+            if (e instanceof SubmitUnconfirmed) log(`delivery project=${project}: submit unconfirmed — entry not acked, retries next poll`);
+            if (!(e instanceof DeferDelivery) || e.reason !== "probe-failed") throw e;
+            const next = await resolveCaptainSurface();
+            const same = next !== null
+              && next.workspaceId === surface!.workspaceId
+              && next.surfaceId === surface!.surfaceId;
+            if (!next || same) {
+              log(`delivery project=${project}: probe-failed but surface re-resolution found ${next ? "the same dead surface" : "no captain surface"} — deferring`);
+              throw e;
+            }
+            log(`delivery project=${project}: probe-failed on ${surface!.workspaceId}/${surface!.surfaceId} — re-resolved to ${next.workspaceId}/${next.surfaceId}, retrying`);
+            surface = next;
+            await cmux.send(next, text, paneOpts);
+            ackNow = ackedOnHandoff(agent);
+            return;
+          }
+        };
+
+        // #1177: generation = the captain's current session id. claude's SessionStart hook writes it; an opencode
+        // captain's launch record carries it. A handed-but-unacked entry from an older generation is offered again.
+        if (ctx.captainAgentFor?.(project) === "opencode") {
+          const sid = readCaptainAddress(stateRoot, project)?.sessionId;
+          if (sid) await setGeneration(stateRoot, project, sid);
+        }
+        const genRec = await readGeneration(stateRoot, project);
+        const gen = genRec?.generation ?? null;
+        const captainBusy = genRec?.busyAt !== undefined && Date.now() - genRec.busyAt < BUSY_CAP_MS;
+        const handoffReceipt = async (seq: number): Promise<void> => {
+          await recordReceipt({ stateRoot, project, seq, stage: "handed", gen: gen ?? undefined });
+          // The command workspace is no captain session: no captain hook acks it, so its handoff is its ack.
+          if (ackNow || project === cfg.commandName) await recordReceipt({ stateRoot, project, seq, stage: "acked", gen: gen ?? undefined });
+        };
+        // Re-offer entries that were handed over but never acked (fenced by a new generation, or past the timeout).
+        // A timeout never counts as delivery: after MAX_HANDOFFS the entry expires instead.
+        const reofferMs = cfg.delivery?.reofferAfterMs ?? REOFFER_AFTER_MS;
+        const handed = [...(await foldReceipts(stateRoot, project)).values()].filter((r) => r.stage === "handed").sort((a, b) => a.seq - b.seq);
+        for (const r of handed) {
+          if (ctx.captainDeliveryHeld?.(project)) break;
+          const verdict = offerVerdict(r, gen, Date.now(), reofferMs, captainBusy);
+          if (verdict === "wait") continue;
+          const e = verdict === "expire" ? null : await readMailboxEntry(stateRoot, project, r.seq);
+          const body = e ? deliverable(e) : null;
+          if (!e || body === null) {
+            log(`delivery seq=${r.seq} outcome=expired reason=${verdict === "expire" ? "no-ack-after-max-handoffs" : "entry-unavailable"}`);
+            await recordReceipt({ stateRoot, project, seq: r.seq, stage: "expired" });
+            continue;
+          }
+          // Re-read just before typing: an ack (or a busy mark) may have landed since the pass began.
+          const nowRec = (await foldReceipts(stateRoot, project)).get(r.seq);
+          const g = await readGeneration(stateRoot, project);
+          const busyNow = g?.busyAt !== undefined && Date.now() - g.busyAt < BUSY_CAP_MS;
+          if (nowRec?.stage !== "handed" || offerVerdict(nowRec, g?.generation ?? null, Date.now(), reofferMs, busyNow) !== "offer") continue;
+          const res = await d.deliver({ ...e, message: frameEntry(project, e, body) }, sendFn);
+          if ("delivered" in res) {
+            log(`delivery seq=${r.seq} kind=${e.kind} outcome=re-offered reason=${r.gen && gen && r.gen !== gen ? "new-generation" : "no-ack"} attempt=${r.handoffs + 1}`);
+            await handoffReceipt(r.seq);
+          } else break;
+        }
         // #890: read the whole pending backlog first so each entry can be judged
         // against what is queued behind it and the task's current state —
         // a recovered captain gets the current truth, not a chronological flood.
@@ -494,7 +643,7 @@ export function createDelivery(
         });
         for (const [i, entry] of pending.entries()) {
           // #1015: the hold can land mid-pass (between entries) — stop before typing the next one.
-          if (ctx.captainCompactHolds?.(project)) break;
+          if (ctx.captainDeliveryHeld?.(project)) break;
           // #332 storm BUG 3: silently ack entries that pre-date this daemon
           // session by more than STALE_THRESHOLD_MS.
           // #890: stale-* outcomes are logged once per seq, not on every retry.
@@ -504,10 +653,14 @@ export function createDelivery(
             // undelivered CREW DONE must reach the captain even after a daemon
             // restart >5min after enqueue. Non-terminal backlog suppression stays.
             if (!TERMINAL_KINDS.has(entry.kind)) {
-              // #531: exempt non-daemon captain.message (human/cli) from stale-skip
-              const isExemptMessage = entry.kind === "captain.message" && entry.payload?.source !== "daemon";
+              // #531: exempt non-daemon captain.message (human/cli) from stale-skip.
+              // Reactor messages are exempt too: their receipt is the cursor passing the seq,
+              // so a silent skip would lose the events.
+              const isExemptMessage = entry.kind === "captain.message"
+                && (entry.payload?.source !== "daemon" || entry.payload?.from === "reactor");
               if (!isExemptMessage) {
                 log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=stale-skipped`);
+                await recordReceipt({ stateRoot, project, seq: entry.seq, stage: "expired" });
                 await writeCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER, lastAckedSeq: entry.seq });
                 continue;
               }
@@ -522,6 +675,7 @@ export function createDelivery(
           const decision = decisions[i];
           if (decision.action === "skip") {
             log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=coalesced reason=${decision.reason}`);
+            await recordReceipt({ stateRoot, project, seq: entry.seq, stage: "expired" });
             await writeCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER, lastAckedSeq: entry.seq });
             continue;
           }
@@ -529,90 +683,10 @@ export function createDelivery(
           // opencode, pane fallback). The mailbox keeps the bare text, so a retry re-frames.
           const body = deliverable(decision.entry);
           const framedEntry = body === null ? decision.entry : { ...decision.entry, message: frameEntry(project, decision.entry, body) };
-          const result = await d.deliver(framedEntry, async (text, sendOpts) => {
-            const agent = ctx.captainAgentFor?.(project);
-            // #786: with no agent resolver, fall back to the legacy single channel —
-            // byte-for-byte the pre-#786 behaviour (existing tests rely on it).
-            const picked = ctx.captainAgentFor
-              ? (agent ? ctx.captainChannels?.[agent] : undefined)
-              : ctx.captainChannel;
-            const mode = ctx.captainChannelMode?.() ?? "off";
-
-            if (picked) {
-              // #667 slice 4: try the native channel first. A throw here must never
-              // break delivery — fall through to the pane, which is the behaviour that
-              // predates this slice.
-              try {
-                const r = await deliverToCaptain(project, text, { channel: picked, mode, log });
-                if (r.handled) return;
-              } catch (e) {
-                log(`captain-channel ${project}: threw, falling back to pane — ${(e as Error).message}`);
-              }
-              // Addressable but the channel reports gone/unsupported / is off.
-              if (agent === "opencode" && mode !== "off") {
-                // #786/#797: the record's port and/or session id can go stale
-                // (captain relaunched, or opencode restarted on a different
-                // port). Re-resolve the address, then retry ONCE against it.
-                // If nothing can be re-resolved, fall through to the pane
-                // rather than a permanent no-channel defer (#797).
-                const healed = await healStaleOpencodeAddress(stateRoot, project, log, "re-resolved opencode address");
-                if (healed) {
-                  // Retry with the refreshed address — the channel re-reads the
-                  // captain record, so this dials the new port/session.
-                  try {
-                    const retry = await deliverToCaptain(project, text, { channel: picked, mode, log });
-                    if (retry.handled) return;
-                  } catch (e) {
-                    log(`captain-channel ${project}: retry after re-resolve threw — ${(e as Error).message}`);
-                  }
-                  log(`captain-channel ${project}: re-resolved address still unreachable — falling back to pane`);
-                } else {
-                  // Nothing left to try over the channel — scrape the pane instead
-                  // of declaring the captain permanently undeliverable (#797).
-                  log(`captain-channel ${project}: no live opencode server — falling back to pane`);
-                }
-              }
-              // claude with a channel: fall through to the pane, unchanged.
-            } else if (ctx.captainAgentFor && (agent === "claude" || agent === "opencode")) {
-              // #786: the daemon knows the agent, and it needs a channel it does not
-              // have. Never guess at a pane.
-              if (mode !== "off") throw new DeferDelivery(null, "no-channel");
-            }
-
-            // #786: carry the captain's agent into the pane path so it picks the
-            // right input-box grammar — the opencode gate vs the claude parser.
-            // Absent/other → the claude parser, byte-for-byte unchanged.
-            const paneOpts = { ...sendOpts, agent };
-
-            try {
-              return await cmux.send(surface!, text, paneOpts);
-            } catch (e) {
-              // #713: probe-failed (#714) means the cmux invocation itself failed
-              // — most likely a stale surface ref after a captain restart. The
-              // resolved surface is never re-resolved otherwise, so a dead ref
-              // would defer forever (the ~4h 2026-08-22 jam). Re-resolve once via
-              // the same discovery path and retry against the new surface. Only
-              // probe-failed triggers this: no-box/modal/draft mean the surface
-              // is alive and the pane is merely busy — re-resolving those would
-              // churn. Guarded against looping: no new surface (none found, or
-              // the SAME one that just failed) defers normally.
-              if (e instanceof SubmitUnconfirmed) log(`delivery project=${project}: submit unconfirmed — entry not acked, retries next poll`);
-              if (!(e instanceof DeferDelivery) || e.reason !== "probe-failed") throw e;
-              const next = await resolveCaptainSurface();
-              const same = next !== null
-                && next.workspaceId === surface!.workspaceId
-                && next.surfaceId === surface!.surfaceId;
-              if (!next || same) {
-                log(`delivery project=${project}: probe-failed but surface re-resolution found ${next ? "the same dead surface" : "no captain surface"} — deferring`);
-                throw e;
-              }
-              log(`delivery project=${project}: probe-failed on ${surface!.workspaceId}/${surface!.surfaceId} — re-resolved to ${next.workspaceId}/${next.surfaceId}, retrying`);
-              surface = next;
-              return cmux.send(next, text, paneOpts);
-            }
-          });
+          const result = await d.deliver(framedEntry, sendFn);
           if ("delivered" in result) {
             log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=delivered`);
+            if (body !== null) await handoffReceipt(entry.seq); // nothing to show ⇒ nothing to receipt
             await writeCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER, lastAckedSeq: entry.seq });
             lastDeferred.delete(project);
             projectBackoff.delete(project);

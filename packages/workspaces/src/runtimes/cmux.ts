@@ -1014,6 +1014,26 @@ export function createCmuxDriver(): RuntimeDriver {
       }
     },
 
+    // #1179: the pane's ids as cmux itself sets them in a new terminal's env
+    // (workspace UUID for CMUX_WORKSPACE_ID/CMUX_TAB_ID, surface UUID for
+    // CMUX_SURFACE_ID/CMUX_PANEL_ID), resolved from refs through the live tree.
+    async paneEnv(pane: PaneRef): Promise<Record<string, string> | undefined> {
+      try {
+        const tree = JSON.parse(await cmux(["tree", "--workspace", pane.workspaceId, "--json", "--id-format", "both"])) as {
+          windows?: Array<{ workspaces?: Array<{ ref?: string; id?: string; panes?: Array<{ surfaces?: Array<{ ref?: string; id?: string }> }> }> }>;
+        };
+        for (const ws of tree.windows?.flatMap((w) => w.workspaces ?? []) ?? []) {
+          if (ws.ref !== pane.workspaceId || !ws.id) continue;
+          const sf = (ws.panes ?? []).flatMap((p) => p.surfaces ?? []).find((s) => s.ref === pane.surfaceId);
+          if (!sf?.id) return undefined;
+          return { CMUX_WORKSPACE_ID: ws.id, CMUX_TAB_ID: ws.id, CMUX_SURFACE_ID: sf.id, CMUX_PANEL_ID: sf.id };
+        }
+        return undefined;
+      } catch {
+        return undefined;
+      }
+    },
+
     async sendToSurface(surface: PaneRef, text: string, opts?: { probe?: boolean; agent?: string }): Promise<void> {
       const ws = surface.workspaceId;
       const sf = surface.surfaceId;

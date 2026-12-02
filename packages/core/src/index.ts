@@ -1,6 +1,7 @@
 // @squadrant/core — driver-agnostic daemon / control-plane core.
 export * from "./daemon/reduce.js";
 export * from "./mailbox.js";
+export * from "./receipts.js";
 export * from "./squadrant-message.js";
 export * from "./protocol.js";
 export * from "./state-machine.js";
@@ -19,6 +20,8 @@ export * from "./daemon/attach.js";
 export * from "./daemon/start.js";
 export * from "./daemon/delivery-loop.js";
 export * from "./daemon/captain-compact.js";
+export * from "./daemon/captain-hold.js";
+export * from "./daemon/captain-restart.js";
 export * from "./daemon/crew-compact.js";
 export * from "./daemon/exit-marker.js";
 export * from "./daemon/interactive-probe.js";
@@ -66,3 +69,4 @@ export * from "./opencode-session.js";
 export * from "./context-meter.js";
 export * from "./context-suggest.js";
 export * from "./knowledge/index.js";
+export * from "./session-activity.js";

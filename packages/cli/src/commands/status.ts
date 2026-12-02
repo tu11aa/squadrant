@@ -3,7 +3,58 @@ import chalk from "chalk";
 import { loadConfig, cachedMinSafeWarning } from "@squadrant/shared";
 import { installedVersion } from "./update.js";
 import { queryHealth, printServiceHealth } from "./health-view.js";
-import type { ComponentHealth } from "@squadrant/core";
+import { sendRequest, ageText } from "@squadrant/core";
+import type { ComponentHealth, SessionActivity, RestartState } from "@squadrant/core";
+import { SOCK } from "./health-view.js";
+
+/** A tracked session as the daemon's `activity` reply carries it (crew names resolved daemon-side). */
+export type ActivityRow = SessionActivity & { label: string; restart?: RestartState };
+
+/** Daemon `activity` reply, or null when the daemon is unreachable (never kickstarts it). */
+export async function queryActivity(): Promise<ActivityRow[] | null> {
+  try {
+    const reply = await sendRequest(SOCK, { kind: "activity" });
+    return Array.isArray(reply) ? (reply as ActivityRow[]) : [];
+  } catch { return null; }
+}
+
+function colorActivity(a: SessionActivity["activity"]): string {
+  switch (a) {
+    case "busy": return chalk.cyan(a);
+    case "idle": return chalk.green(a);
+    case "waiting": return chalk.yellow(a);
+    case "gone": return chalk.red(a);
+    case "ended": return chalk.magenta(a);
+    default: return chalk.dim(a); // starting | unknown
+  }
+}
+
+/**
+ * Pure. One line per tracked session: its activity and WHO said so (session-file / hook / pid-floor /
+ * restored), so a stale or fallback reading is visible rather than passed off as ground truth.
+ */
+export function activityRow(r: ActivityRow, now: number, paint: (activity: ActivityRow["activity"]) => string = (a) => a): string {
+  const act = paint(r.activity) + " ".repeat(Math.max(0, 8 - r.activity.length));
+  const extra = [
+    // #1179: a captain restart in progress, or one that failed (delivery stays held until it is re-run).
+    r.restart ? (r.restart.phase === "failed" ? `restart-failed: ${r.restart.error ?? "unknown"}` : `restarting (${r.restart.mode}, ${r.restart.phase})`) : "",
+    r.waitingFor ? `waiting for ${r.waitingFor}` : "",
+    r.backgroundWork ? "background work" : "",
+    r.lastError ? `last error: ${r.lastError}` : "",
+  ].filter(Boolean).join(" · ");
+  return `  ${r.project.padEnd(18)} ${`${r.role}${r.role === "crew" ? `:${r.label}` : ""}`.padEnd(22)} ${act} ${`(${r.source})`.padEnd(14)} ${r.at > 0 ? ageText(r.at, now) : "—"}${extra ? `  ${extra}` : ""}`;
+}
+
+export function printActivity(rows: ActivityRow[] | null, now: number = Date.now()): void {
+  console.log(chalk.bold("Session activity\n"));
+  if (rows === null) { console.log(chalk.dim("  daemon unreachable — activity unknown\n")); return; }
+  if (rows.length === 0) { console.log(chalk.dim("  no tracked sessions yet\n")); return; }
+  console.log(chalk.dim(`  ${"PROJECT".padEnd(18)} ${"SESSION".padEnd(22)} ${"ACTIVITY".padEnd(8)} ${"SOURCE".padEnd(14)} AGE`));
+  for (const r of [...rows].sort((a, b) => a.project.localeCompare(b.project) || a.role.localeCompare(b.role))) {
+    console.log(activityRow(r, now, colorActivity));
+  }
+  console.log("");
+}
 
 /**
  * Pure. Render the captain liveness indicator from the daemon's registry-derived
@@ -82,6 +133,9 @@ export const statusCommand = new Command("status")
     for (const row of projectStatusRows(config, health)) console.log(row);
 
     console.log(chalk.dim("\n  Task/crew counts: no data source yet — see squadrant/squadrant#630\n"));
+
+    // #1178: native activity (the agent's own report) per session, with its source.
+    printActivity(await queryActivity());
 
     // #77: --detailed adds the live service-health view (relay/captain/crew/
     // command per-component last-seen + state) queried from the daemon.

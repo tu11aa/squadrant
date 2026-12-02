@@ -131,6 +131,12 @@ export interface RuntimeDriver {
   // means safe to deliver with no probe; "draft"/"dialog" mean defer.
   inputState?(pane: PaneRef): Promise<PaneInputState | undefined>;
 
+  // #1179: the env a process started in this pane should carry to name it
+  // (cmux: CMUX_WORKSPACE_ID/CMUX_TAB_ID/CMUX_SURFACE_ID/CMUX_PANEL_ID), read
+  // fresh from the live tree — a shell's own copies go stale after a workspace
+  // drag. Optional; undefined when the pane can't be resolved.
+  paneEnv?(pane: PaneRef): Promise<Record<string, string> | undefined>;
+
   // Render a review diff of a branch/worktree in the runtime's native diff
   // surface (#596). cmux: `cmux diff --branch --base <base> --cwd <cwd>
   // --workspace <id> [--layout ...]` — renders in a browser split, no

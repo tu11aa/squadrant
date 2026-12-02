@@ -553,6 +553,14 @@ describe("daemon handler", () => {
     expect(store.get("p", "s227c")?.state).toBe("cancelled");
   });
 
+  it("event: task.session.ended from the pid floor terminalizes even with the cmux tab alive (#1186 F1)", async () => {
+    const store = createStore(dir);
+    store.put(rec("s227e", { mode: "interactive", name: "crew-1", state: "awaiting-input" }));
+    const d = createDaemon({ store, now: () => 1000, isSurfaceAlive: async () => "alive" });
+    const r = await d.handle({ kind: "event", project: "p", event: { type: "task.session.ended", id: "s227e", source: "pid-floor" } });
+    expect((r as TaskRecord).state).toBe("cancelled");
+  });
+
   it("event: task.session.ended on an already-terminal task is a no-op regardless of liveness (#227)", async () => {
     const store = createStore(dir);
     store.put(rec("s227d", { state: "done", resultRef: "/r" }));

@@ -35,10 +35,12 @@ vi.mock("@squadrant/shared", async (importOriginal) => ({
 
 const appendCaptainMessage = vi.hoisted(() => vi.fn());
 const deliverToCaptain = vi.hoisted(() => vi.fn().mockResolvedValue({ handled: false }));
+const sendRequest = vi.hoisted(() => vi.fn().mockResolvedValue({ reason: null }));
 vi.mock("@squadrant/core", async (importOriginal) => ({
   ...((await importOriginal()) as any),
   appendCaptainMessage,
   deliverToCaptain,
+  sendRequest,
 }));
 
 const requireDaemon = vi.hoisted(() => vi.fn());
@@ -186,6 +188,17 @@ describe("runPing", () => {
         source: "cli",
       })
     );
+  });
+
+  it("#1179: during a captain restart the message goes to the mailbox, never straight to the session about to exit", async () => {
+    status.mockResolvedValue({ id: "ws-1", name: "⚓ A-captain", status: "running" });
+    resolveCaptainChannelMode.mockReturnValue("on");
+    sendRequest.mockResolvedValueOnce({ reason: "restart" });
+    const outcome = await runPing("projA", "hello");
+    expect(sendRequest).toHaveBeenCalledWith(expect.any(String), { kind: "captain-hold", project: "projA" }, 2000);
+    expect(deliverToCaptain).not.toHaveBeenCalled();
+    expect(appendCaptainMessage).toHaveBeenCalledWith(expect.objectContaining({ project: "projA", text: "hello" }));
+    expect(outcome).toBeUndefined();
   });
 
   it("#786: with the channel on, ping sends through the AGENT-selected channel", async () => {

@@ -13,6 +13,7 @@ export interface CrewSignalTool {
 const IDS = {
   task_id: "Explicit task id. Omit under a crew spawn: it is read from SQUADRANT_CREW_TASK_ID.",
   project: "Explicit project. Omit under a crew spawn: it is read from SQUADRANT_CREW_PROJECT.",
+  idempotency_key: "Optional. A retry of the same signal with the same key is applied once.",
 };
 
 export const CREW_SIGNAL_TOOLS: CrewSignalTool[] = [
@@ -63,6 +64,7 @@ export async function callCrewSignalTool(
     ...(str("error") !== undefined ? { error: str("error")! } : {}),
     ...(str("task_id") !== undefined ? { taskId: str("task_id")! } : {}),
     ...(str("project") !== undefined ? { project: str("project")! } : {}),
+    ...(str("idempotency_key") !== undefined ? { idempotencyKey: str("idempotency_key")! } : {}),
   };
   try {
     return { text: await performCrewSignal(tool.state, o, deps), isError: false };

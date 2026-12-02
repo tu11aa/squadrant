@@ -18,6 +18,7 @@ import type { RouterService } from "../router/service.js";
 import type { AttachFrame } from "../protocol.js";
 import type { LifecycleSource } from "../lifecycle-source.js";
 import { LivenessRegistry } from "./liveness-registry.js";
+import { ActivityTracker } from "../session-activity.js";
 
 // ── Public injectable options (equivalent of old squadrantd.ts SquadrantdOpts) ───
 
@@ -138,6 +139,10 @@ export interface DaemonContext {
   activeHeadlessKills: Set<() => void>;
   /** Ground-truth captain liveness — persisted, survives daemon restart (§4.1/§5.3). */
   livenessRegistry: LivenessRegistry;
+  /** #1178: native per-session activity (agent self-report), keyed by squadrant pane key. */
+  activity: ActivityTracker;
+  /** #1178: health of the activity adapter (e.g. status file version-gated → hook fallback). Set by the host. */
+  activityHealth?: () => { active: boolean; error: string | null };
 
   // ── Late-bound: assigned by start.ts before any timer/server fires ──────────
 
@@ -181,11 +186,19 @@ export interface DaemonContext {
   captainAgentFor?: (project: string) => string | undefined;
   /** #1010: queue a /compact for a project's captain (set by start.ts; absent without a cmux surface driver). */
   requestCaptainCompact?: (project: string, focus?: string) => { queued: true };
-  /** #1015: true while a captain compact is armed/running for the project — the delivery loop
-   *  must not type or send, and must not advance the cursor (set by start.ts). */
-  captainCompactHolds?: (project: string) => boolean;
+  /** #1015/#1179: true while the captain's delivery is held (a compact armed/running, or a restart) — the
+   *  delivery loop must not type or send, and must not advance the cursor (set by start.ts). */
+  captainDeliveryHeld?: (project: string) => boolean;
   /** #1015: the SessionStart(source=compact) hook arrived — end the delivery hold. */
   captainCompactDone?: (project: string) => void;
+  /** #1179: queue a captain restart (set by start.ts; absent without a cmux surface driver). */
+  requestCaptainRestart?: (project: string, o: { fresh?: boolean; focus?: boolean; timeoutMs?: number }) => import("./captain-restart.js").RestartRequestResult;
+  /** #1179: why the captain's delivery is held ("compact" | "restart"), or undefined. */
+  captainHoldReason?: (project: string) => import("./captain-hold.js").CaptainHoldReason | undefined;
+  /** #1179: the project's restart in progress (or failed), for `squadrant status`. */
+  captainRestartState?: (project: string) => import("./captain-restart.js").RestartState | undefined;
+  /** #1179: CLI-edge operations for captain restart (launch line, shell typing, CMUX ids, peer socket); set by the host. */
+  captainRestartHost?: import("./captain-restart.js").CaptainRestartHost;
   /** #1051: queue a /compact for a crew (set by start.ts; absent without a cmux surface driver). Rejects with a clear message when the crew cannot be compacted. */
   requestCrewCompact?: (project: string, crew: string, keep?: string) => Promise<{ queued: true; agent: string; joined: boolean }>;
   /** #1051: true while a crew compact is queued or running — `crew send` waits for it to clear. */
@@ -250,6 +263,11 @@ export function buildContext(opts: SquadrantdOpts): DaemonContext {
       const r = new LivenessRegistry({ path: join(stateRoot, "liveness.json") });
       r.load();
       return r;
+    })(),
+    activity: (() => {
+      const a = new ActivityTracker({ path: join(stateRoot, "activity.json") });
+      a.load();
+      return a;
     })(),
     resendFirstTurn: opts.resendFirstTurn,
     // Late-bound — start.ts fills these before first use:
