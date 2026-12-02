@@ -55,6 +55,17 @@ describe("buildActivityHookSignal — hook hygiene (#1178)", () => {
   });
 });
 
+describe("captainProjectForHook — child claude (#1199)", () => {
+  it("a child claude of the captain resolves no captain project, so it reports nothing and cannot rebind the captain pane", () => {
+    const projects = { p: { path: "/w/p" } };
+    const env = { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p" } as NodeJS.ProcessEnv;
+    expect(captainProjectForHook(env, "/w/p", projects, false)).toBe("p");
+    const project = captainProjectForHook(env, "/w/p", projects, true);
+    expect(project).toBeNull();
+    expect(buildActivityHookSignal("session-start", payload({ source: "startup" }), env, project, 5)).toBeNull();
+  });
+});
+
 describe("captainProjectForHook — F0 symlinked project paths (#1186 review)", () => {
   let tmp: string | undefined;
   afterEach(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); tmp = undefined; });
