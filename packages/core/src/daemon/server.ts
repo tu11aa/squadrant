@@ -64,6 +64,10 @@ export function createServer(
             };
           });
       }
+      // #1179: why captain delivery is held — senders that bypass the mailbox (ping, Telegram) queue during a restart.
+      if (msg.kind === "captain-hold") {
+        return { reason: ctx.captainHoldReason?.(msg.project as string) ?? null };
+      }
       // #1179: queue a captain restart (quick in-surface, or --fresh whole-workspace); the daemon owns the wait.
       if (msg.kind === "captain-restart") {
         if (!ctx.requestCaptainRestart) throw new Error("captain restart needs the cmux runtime — the daemon has no pane driver");

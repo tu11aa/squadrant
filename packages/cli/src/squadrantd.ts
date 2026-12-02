@@ -368,6 +368,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   const tgCfg = loadConfig().telegram;
   ctx.telegramBridge = opts.telegramBridge
     ?? (tgCfg && !process.env.VITEST ? buildTelegramBridge(tgCfg, stateRoot, log, (project, text) =>
+      // #1179: during a captain restart the message goes through the mailbox (handled:false), which the hold
+      // keeps for the new session — a direct send could land in the session that is about to exit.
+      ctx.captainHoldReason?.(project) === "restart" ? Promise.resolve({ handled: false }) :
       import("@squadrant/core").then((core) => core.deliverToCaptain(project, text, {
         channel: ctx.captainChannel,
         mode: ctx.captainChannelMode?.() ?? "off",

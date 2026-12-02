@@ -438,6 +438,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     });
     ctx.requestCaptainCompact = compact.request;
     ctx.captainDeliveryHeld = captainHold.held;
+    ctx.captainHoldReason = captainHold.reason;
     ctx.captainCompactDone = compact.compactDone;
     const captainAgent = (project: string) =>
       ctx.captainAgentFor?.(project) ?? readCaptainAddress(stateRoot, project)?.agent ?? loadConfig().defaults.roles?.captain?.agent;

@@ -193,6 +193,8 @@ export interface DaemonContext {
   captainCompactDone?: (project: string) => void;
   /** #1179: queue a captain restart (set by start.ts; absent without a cmux surface driver). */
   requestCaptainRestart?: (project: string, o: { fresh?: boolean; focus?: boolean; timeoutMs?: number }) => import("./captain-restart.js").RestartRequestResult;
+  /** #1179: why the captain's delivery is held ("compact" | "restart"), or undefined. */
+  captainHoldReason?: (project: string) => import("./captain-hold.js").CaptainHoldReason | undefined;
   /** #1179: the project's restart in progress (or failed), for `squadrant status`. */
   captainRestartState?: (project: string) => import("./captain-restart.js").RestartState | undefined;
   /** #1179: CLI-edge operations for captain restart (launch line, shell typing, CMUX ids, peer socket); set by the host. */

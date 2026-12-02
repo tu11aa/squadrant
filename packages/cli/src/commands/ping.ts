@@ -6,13 +6,18 @@
 
 import { Command } from "commander";
 import chalk from "chalk";
-import { loadConfig, resolveCaptainChannelMode, stateRoot as defaultStateRoot } from "@squadrant/shared";
+import { loadConfig, resolveCaptainChannelMode, stateRoot as defaultStateRoot, DAEMON_SOCK_PATH } from "@squadrant/shared";
 import { currentSenderLabel } from "../lib/sender-label.js";
-import { appendCaptainMessage, deliverToCaptain, frameMessage, isValidSender, type DeliveryOutcome, describeOutcome, type ControlChannel } from "@squadrant/core";
+import { appendCaptainMessage, deliverToCaptain, frameMessage, isValidSender, sendRequest, type DeliveryOutcome, describeOutcome, type ControlChannel } from "@squadrant/core";
 import { buildRegistry, resolveTarget, needRef } from "./runtime.js";
 import { queueIfCaptainUnreachable } from "../lib/queue-if-unreachable.js";
 import { requireDaemon } from "../lib/require-daemon.js";
 import { buildCaptainChannels } from "../lib/captain-channel-factory.js";
+
+/** #1179: true while a captain restart holds the project's delivery (false when the daemon can't say). */
+export async function captainRestarting(project: string, call: (req: unknown) => Promise<unknown> = (req) => sendRequest(DAEMON_SOCK_PATH, req, 2000)): Promise<boolean> {
+  try { return ((await call({ kind: "captain-hold", project })) as { reason?: unknown } | null)?.reason === "restart"; } catch { return false; }
+}
 
 /** Pure so it is testable without a socket. */
 export function formatPingResult(project: string, outcome?: DeliveryOutcome): string {
@@ -46,6 +51,12 @@ export async function runPing(project: string, message: string, fromOpt?: string
     async () => { await requireDaemon(); await needRef(resolved); },
     () => appendCaptainMessage({ stateRoot, project, text: message, source: "cli", from }),
   )) return undefined;
+  // #1179: during a restart a direct send could reach the session that is about to exit. The mailbox
+  // keeps it under the hold and delivers it to the new session.
+  if (await captainRestarting(project)) {
+    await appendCaptainMessage({ stateRoot, project, text: message, source: "cli", from });
+    return undefined;
+  }
 
   const mode = resolveCaptainChannelMode(config.defaults);
   // #786: route by the captain's agent (launch record, else config) so an
