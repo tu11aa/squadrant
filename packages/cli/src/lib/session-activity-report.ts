@@ -6,6 +6,7 @@
 import { sendRequest, withBudget, projectForPath } from "@squadrant/core";
 import type { HookEvent, HookSignal } from "@squadrant/core";
 import { loadConfig, DAEMON_SOCK_PATH } from "@squadrant/shared";
+import { thisHookIsChildClaude } from "./captain-own-session.js";
 
 /** Hook sub-command → the activity event it reports (#1178). */
 const ACTIVITY_HOOK_EVENTS: Record<string, HookEvent> = {
@@ -64,8 +65,9 @@ export function buildActivityHookSignal(
  * `process.cwd()` is the realpath, e.g. `/private/var/...`, while config may hold `/var/...`).
  */
 export function captainProjectForHook(
-  env: NodeJS.ProcessEnv, cwd: string, projects: Record<string, { path: string }>,
+  env: NodeJS.ProcessEnv, cwd: string, projects: Record<string, { path: string }>, isChildSession = false,
 ): string | null {
+  if (isChildSession) return null; // #1199: a child `claude` inherits the captain env; it must not rebind the captain pane
   const fromKey = /^captain:(.+)$/.exec(env.SQUADRANT_PANE_KEY ?? "")?.[1];
   if (fromKey && projects[fromKey]) return fromKey;
   return projectForPath(cwd, projects);
@@ -76,7 +78,7 @@ export async function reportSessionActivity(sub: string, payload: unknown): Prom
   try {
     let captainProject: string | null | undefined;
     if (process.env.SQUADRANT_ROLE === "captain" && !process.env.SQUADRANT_CREW_TASK_ID) {
-      captainProject = captainProjectForHook(process.env, process.cwd(), loadConfig().projects);
+      captainProject = captainProjectForHook(process.env, process.cwd(), loadConfig().projects, thisHookIsChildClaude());
     }
     const signal = buildActivityHookSignal(sub, payload, process.env, captainProject, Date.now());
     if (!signal) return;
