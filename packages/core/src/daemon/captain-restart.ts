@@ -166,12 +166,20 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     return { sessionId: a?.sessionId ?? null, pid: a?.pid ?? null, procStart: a?.procStart ?? null, socket: deps.host()?.captainSocket(project) };
   }
 
-  /** The old session is over: its tracked record says so, the pane rebound, or its process is gone (floor). */
+  /** The old session's process is still running (pid floor). Unknown pid → false. */
+  function oldAlive(old: OldSession): boolean {
+    return old.pid != null && deps.host()!.processAlive(old.pid, old.procStart);
+  }
+
+  /** The old session is over. With a known pid only the process ending counts: `/clear` (or a stray hook
+   *  rebind) gives a live process a new session id, and SessionEnd fires before the process exits — typing
+   *  the launch line then would land in a live agent's input box. Without a pid: its tracked record says
+   *  so, or the pane rebound. */
   function oldEnded(project: string, old: OldSession): boolean {
+    if (old.pid != null) return !oldAlive(old);
     const a = deps.activity(project);
     if (a && old.sessionId && a.sessionId !== old.sessionId) return true;
-    if (over(a)) return true;
-    return old.pid != null && !deps.host()!.processAlive(old.pid, old.procStart);
+    return over(a);
   }
 
   async function waitIdle(project: string, job: Job): Promise<void> {
@@ -185,9 +193,10 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       return;
     }
     // A re-run (or a captain that crashed meanwhile) whose old session is already over: nothing to stop.
+    // Through `stopping`, which still waits for the old peer socket to be released.
     if (job.mode === "quick" && job.old && oldEnded(project, job.old)) {
       log(`captain-restart ${project}: old session already over — skipping the stop step`);
-      toPhase(job, "relaunching");
+      toPhase(job, "stopping");
       return;
     }
     const surface = await deps.resolveSurface(project);
@@ -209,7 +218,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     if (job.mode === "fresh") { await relaunchFresh(project, job); return; }
     if (verdict.exited) {
       log(`captain-restart ${project}: captain session ${verdict.exited} — nothing to stop`);
-      toPhase(job, "relaunching");
+      toPhase(job, "stopping"); // waits for its process to end and its socket to be released
       return;
     }
     const adapter = CAPTAIN_STOP_ADAPTERS[deps.agentFor(project) ?? "claude"];
@@ -280,6 +289,14 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       const exports = env && Object.keys(env).length > 0
         ? `export ${Object.entries(env).map(([k, v]) => `${k}=${shellQuote(v)}`).join(" ")}; `
         : "";
+      // Last check before typing: the old process must be gone, or the line lands in a live agent's input
+      // box. Back to the idle wait, which stops it again through the stop adapter and the send guard.
+      if (job.old && oldAlive(job.old)) {
+        log(`captain-restart ${project}: old captain pid ${job.old.pid} is still alive — not typing the launch command; stopping it again`);
+        Object.assign(job, { idlePolls: 0, idleDeadline: now() + t.idle, exitSentAt: undefined, signalledAt: undefined, endedAt: undefined });
+        toPhase(job, "waiting-idle");
+        return;
+      }
       try { await host.typeLine(surface, exports + line); } catch (e) { await fail(project, job, `typing the launch command failed: ${(e as Error).message}`); return; }
       job.launchedAt = now();
       log(`captain-restart ${project}: launch command typed into ${surface.workspaceId}/${surface.surfaceId}`);

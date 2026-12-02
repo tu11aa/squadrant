@@ -173,8 +173,8 @@ describe("captain restart (#1179)", () => {
     expect(h.notices[0]).toMatch(/failed.*stay held/);
 
     expect(h.r.request("demo").status).toBe("queued");
-    await h.ticks(1); // old session already over → straight to relaunch
-    await h.ticks(1);
+    await h.ticks(1); // old session already over → no stop command
+    await h.ticks(2); // socket released → relaunch
     expect(h.sent).toEqual(["/exit"]); // not sent a second time
     expect(h.typed).toHaveLength(2);
     newUp(h);
@@ -198,9 +198,51 @@ describe("captain restart (#1179)", () => {
     h.alive.delete(100);
     h.live.delete(OLD_SOCK);
     h.r.request("demo");
-    await h.ticks(2);
+    await h.ticks(3);
     expect(h.sent).toEqual([]);
     expect(h.typed).toHaveLength(1);
+  });
+
+  it("re-run after /clear (same pid, new session id) never types the launch line while that pid is alive", async () => {
+    const h = harness();
+    h.r.request("demo");
+    await h.ticks(2); // /exit sent to session "old"
+    h.advance(21_000);
+    await h.ticks(1); // SIGTERM
+    h.advance(11_000);
+    await h.ticks(1); // still alive → failed
+    expect(h.r.state("demo")?.phase).toBe("failed");
+
+    h.set(session({ sessionId: "cleared", activity: "idle" })); // /clear: pid 100 lives on under a new id
+    h.r.request("demo");
+    await h.ticks(4);
+    expect(h.typed).toEqual([]);
+    expect(h.sent).toEqual(["/exit", "/exit"]); // stopped again, through the idle check and send guard
+    expect(h.r.state("demo")?.phase).toBe("stopping");
+    await h.ticks(3);
+    expect(h.typed).toEqual([]);
+
+    h.set(session({ sessionId: "cleared", activity: "ended", endSeen: true }));
+    await h.ticks(2);
+    expect(h.typed).toEqual([]); // SessionEnd alone is not enough: the pid is still alive
+    h.alive.delete(100);
+    h.live.delete(OLD_SOCK);
+    await h.ticks(2);
+    expect(h.typed).toHaveLength(1);
+  });
+
+  it("the old pid alive at the last check before typing → nothing typed, back to stopping it", async () => {
+    const h = harness();
+    h.r.request("demo");
+    await h.ticks(2);
+    exitOld(h);
+    await h.ticks(1); // → relaunching
+    expect(h.r.state("demo")?.phase).toBe("relaunching");
+    h.alive.add(100); // the probe was wrong: the process is still there
+    await h.ticks(1);
+    expect(h.typed).toEqual([]);
+    expect(h.r.state("demo")?.phase).toBe("waiting-idle");
+    expect(h.logs.some((l) => l.includes("pid 100 is still alive"))).toBe(true);
   });
 
   it("gives up when the captain never goes idle: nothing restarted, hold lifted, operator told", async () => {
