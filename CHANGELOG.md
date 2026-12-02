@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-02
+
+Sessions you can trust. squadrant now reads each session's state from the agent's own report instead of cmux, every captain message carries a delivery receipt, a captain restart relaunches only the captain and leaves crews and side sessions running, and projects can subscribe to other repos' PR events. PRs #1185, #1186, #1188, #1198, #1203, #1204.
+
+**Upgrade:** run `squadrant update`, then relaunch every captain once (`/squadrant:restart`, which is now the quick in-tab restart). The relaunch gives each captain its pane identity (`SQUADRANT_PANE_KEY`); captains you do not relaunch keep working and are found from their Claude session file.
+
+### Added
+
+- **Native session status.** Each session's state (`starting`, `busy`, `idle`, `waiting`, `ended`, `gone`, `unknown`) comes from the agent's own report. For Claude that is `~/.claude/sessions/<pid>.json`, with hooks as fallback, and a pid + process start-time floor, so a dead or reused pid never reads alive. Captains report through their hooks too, and the permission gate reports `waiting`. The cmux hook store is no longer read for liveness. `squadrant status` prints a **Session activity** table (activity, source, age). After a daemon restart everything reads `unknown` until a fresh signal (#1178, #1186).
+- **Mailbox delivery receipts.** Every captain message moves through `queued → handed → acked` (forward only; `expired` after 5 unacked handoffs, never over `acked`). The ack comes from the captain's own hook seeing the message header, or from the peer-socket receipt. A handed but unacked message is offered again after 90 s, but not while the captain is mid-turn. Deliveries are fenced by the captain's session id, so messages handed to a session that went away are offered to the new one. Idempotency keys on `runtime send` and `crew signal` (and the MCP tools) make retries safe. Receipts live in a sidecar file; the mailbox log is unchanged (#1177, #1185).
+- **Captain-only restart.** `squadrant captain restart` and `/squadrant:restart` now default to a quick restart run by the daemon: delivery is held at once, the captain is stopped when idle (`/exit`, then SIGTERM), and the launch command is typed into the same tab once the old process and its peer socket are gone. Crews, side sessions and other tabs keep running, and messages sent meanwhile arrive once, to the new session. `--fresh` keeps the old whole-workspace relaunch. A failed restart keeps messages held, shows `restart-failed` in `squadrant status` and tells the operator; running it again skips the stop step (#1179, #1203).
+- **Reactor subscriptions.** A project can subscribe to other repos' GitHub PR events (`projects/<name>.json → reactor.subscribe.github`). Each repo is polled once per tick into a shared event pool; each project has its own cursor and delivery receipt and catches up after its captain was down. The GitHub source runs out of process over a stdin/stdout JSON protocol, the boundary for user-written sources later. A failing or rate-limited repo is announced once and never blocks the others. v1 reactor state is migrated without a re-baseline. Guide: `docs/guides/reactor-sources.md` (#1171, #1198).
+
+### Changed
+
+- **A crew whose process dies is cancelled.** A crew killed, crashed or `/exit`ed while its tab stays open now ends as `cancelled`, and the captain gets `CREW GONE`. Before, it stayed non-terminal forever (#1186).
+- **Compact waits for the agent's own report.** A queued `/compact` waits while the captain reports `busy` or `waiting`, even when the pane looks idle, and is never typed into the shell of a captain that has `ended`. Compact and restart share one idle check and one delivery hold (#1203).
+- **Messages during a restart queue.** `squadrant ping` and Telegram messages go to the mailbox while a captain restart is in progress, instead of straight to the old session (#1203).
+- **Reactor polls in parallel.** The GitHub reactor polls projects concurrently, and a changed `intervalMs` applies without a daemon restart (#1188).
+
+### Fixed
+
+- **Captains on a non-default socket.** A captain started outside `squadrant launch` (for example a re-attached background session) used to get every message by pane fallback. Delivery now uses the peer socket of the session the daemon tracks for that captain (same session id and process), and never writes to any other socket (#1179, #1203).
+- **A child `claude` no longer takes over the captain.** A `claude -p` run from the captain's Bash inherits the captain's environment; its hooks no longer move the delivery generation, the busy mark or acks, or rebind the captain in the session tracker (#1199, #1204).
+- **Projects under a symlinked path** (for example `$TMPDIR` on macOS) are found by every hook that resolves the project from the working directory (#1186).
+- **Reactor messages survive a daemon restart.** A reactor message still pending across a restart was acked without being delivered; reactor messages are now exempt from the 5-minute stale skip (#1198).
+- **No lost message at a compact boundary.** A message handed to the captain right as it compacted is offered again after the compact (#1026, #1185).
+
 ## [0.39.0] - 2026-11-27
 
 Verification and awareness. `squadrant verify` gives a local, SHA-keyed green gate that crews must pass before signaling done, captains read the handoff through one reader that says whether it is still fresh, and an opt-in GitHub reactor tells captains when their PRs merge, conflict or get comments. PRs #1156, #1158–#1166, #1170, #1174.
