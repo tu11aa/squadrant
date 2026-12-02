@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Captain-only restart — #1179 · squadrant</title>
+<style>
+  :root{--bg:#0b0e14;--panel:#121722;--line:#222c3d;--fg:#e6edf7;--dim:#8b9bb4;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--acc2:#bc8cff;--mono:ui-monospace,Menlo,monospace}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,Segoe UI,sans-serif;padding:40px 24px 80px}
+  .wrap{max-width:1100px;margin:0 auto}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;border-left:3px solid var(--acc);padding-left:10px}
+  .sub{color:var(--dim)}code{font-family:var(--mono);background:#161d2b;padding:2px 6px;border-radius:4px;color:var(--acc2);font-size:.9em}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  button{background:#161d2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;margin:3px;cursor:pointer;font:13px var(--mono)}
+  button:hover,button.on{border-color:var(--acc)}button:disabled{opacity:.4;cursor:default}
+  .lanes{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}@media(max-width:860px){.lanes{grid-template-columns:1fr 1fr}}
+  .lane{background:#0e131c;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:96px}.lane h3{margin:0 0 6px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+  .val{font:600 15px var(--mono)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.acc{color:var(--acc)}.dim{color:var(--dim)}
+  #step{font:600 16px var(--mono);margin:10px 0 2px}#why{color:var(--dim);min-height:48px}
+  table{border-collapse:collapse;width:100%;margin-top:8px}td,th{border:1px solid var(--line);padding:7px 10px;text-align:left;font-size:14px}th{color:var(--dim);font-weight:600}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Captain-only restart</h1>
+<p class="sub">#1179 · phase 2 of epic #1180 · the daemon relaunches only the captain's agent inside its own tab; crews and side tabs keep running. Text reference: <a href="../reference.md#captain-restart-1137-1179" style="color:var(--acc)">reference.md § Captain restart</a>.</p>
+
+<h2>Flow player</h2>
+<div class="card">
+  <div>
+    Mode: <button id="mQuick" class="on">quick (default)</button><button id="mFresh">--fresh</button>
+    &nbsp; Outcome: <button id="oOk" class="on">new session comes up</button><button id="oFail">launch fails</button>
+  </div>
+  <div style="margin-top:8px"><button id="prev">◀ back</button><button id="next">next ▶</button><button id="reset">reset</button></div>
+  <div id="step"></div><div id="why"></div>
+  <div class="lanes">
+    <div class="lane"><h3>delivery hold</h3><div id="lHold" class="val"></div></div>
+    <div class="lane"><h3>captain tab</h3><div id="lTab" class="val"></div></div>
+    <div class="lane"><h3>squadrant status</h3><div id="lStatus" class="val"></div></div>
+    <div class="lane"><h3>crew + side tabs</h3><div id="lCrew" class="val"></div></div>
+  </div>
+</div>
+
+<h2>Compact vs restart: one idle check, one hold</h2>
+<table>
+<tr><th></th><th>Compact (unchanged)</th><th>Restart</th></tr>
+<tr><td>Action</td><td>types <code>/compact</code>, the same session continues</td><td>ends the session, starts a new one</td></tr>
+<tr><td>Hold starts</td><td>at idle, once the mailbox has drained</td><td>as soon as the restart is requested</td></tr>
+<tr><td>Hold lifted by</td><td><code>SessionStart(compact)</code></td><td>new session up (new id, peer socket live)</td></tr>
+<tr><td>Never comes back</td><td>hold lapses after 3 min</td><td>hold stays; <code>restart-failed</code>; operator told</td></tr>
+</table>
+
+<script>
+const Q=[
+ {s:'request',w:'squadrant captain restart <project> → daemon. The hold is set at once; ping and Telegram write to the mailbox while it holds.',h:['held (restart)','warn'],t:['captain session (turn running)','acc'],st:['busy · restarting (quick, waiting-idle)','warn'],c:['running','ok']},
+ {s:'wait for idle',w:'Shared idle check, 2 polls: native activity idle (or background-only busy), no spinner in the pane. Gives up after 10 min: hold lifted, nothing stopped.',h:['held (restart)','warn'],t:['captain session (idle)','ok'],st:['idle · restarting (quick, waiting-idle)','warn'],c:['running','ok']},
+ {s:'stop: /exit',w:'Stop adapter (Claude: /exit) behind the pane send guard. 20 s without an end → SIGTERM, only while pid + start time still name the session.',h:['held (restart)','warn'],t:['/exit typed','acc'],st:['idle · restarting (quick, stopping)','warn'],c:['running','ok']},
+ {s:'ended + socket released',w:'SessionEnd / pid floor → ended. Then wait until the old peer socket refuses connections (Claude refuses a live socket path).',h:['held (restart)','warn'],t:['bare login shell','dim'],st:['ended · restarting (quick, relaunching)','warn'],c:['running','ok']},
+ {s:'type the launch line',w:'launch --fresh --print-command builds the one launch line; the daemon types export CMUX_*=<live ids>; cd <dir> && <command> into the same shell.',h:['held (restart)','warn'],t:['shell → claude starting','acc'],st:['starting · restarting (quick, relaunching)','warn'],c:['running','ok']},
+ {s:'new session up',w:'Tracker holds a new session id for captain:<project> and its peer socket accepts. Hold lifted: queued entries deliver in order; the old session\'s unacked entries are re-offered once (generation fencing).',h:['released','ok'],t:['new captain session','ok'],st:['busy (startup) → idle','ok'],c:['running','ok']},
+];
+const FAIL={s:'restart-failed',w:'No new session within 2 min (or the launch line could not be built). The hold stays — the tab is a bare shell. Operator told (notifier + Telegram). Re-run after the fix: the stop step is skipped.',h:['held (restart) — never lapses','bad'],t:['bare login shell','dim'],st:['ended · restart-failed: <reason>','bad'],c:['running','ok']};
+const F=[
+ Q[0],Q[1],
+ {s:'launch --fresh --headless',w:'Same hold and idle check, then the whole captain workspace is closed and launched again (the #1137 behaviour). Also the fallback for an agent with no stop adapter.',h:['held (restart)','warn'],t:['workspace closed → new workspace','acc'],st:['starting · restarting (fresh, relaunching)','warn'],c:['closed with the workspace','bad']},
+ {s:'new session up',w:'New session id (and live socket) → hold lifted.',h:['released','ok'],t:['new captain session (new workspace)','ok'],st:['busy (startup) → idle','ok'],c:['closed with the workspace','bad']},
+];
+let mode='quick',fail=false,i=0;
+const steps=()=>{const b=mode==='quick'?Q:F;return fail?[...b.slice(0,b.length-1),FAIL]:b};
+function put(id,[v,c]){const e=document.getElementById(id);e.textContent=v;e.className='val '+c}
+function show(){const S=steps();i=Math.max(0,Math.min(i,S.length-1));const x=S[i];
+ document.getElementById('step').textContent=(i+1)+'/'+S.length+' · '+x.s;document.getElementById('why').textContent=x.w;
+ put('lHold',x.h);put('lTab',x.t);put('lStatus',x.st);put('lCrew',x.c);
+ document.getElementById('prev').disabled=i===0;document.getElementById('next').disabled=i===S.length-1;}
+function tog(a,b,on){document.getElementById(a).classList.toggle('on',on);document.getElementById(b).classList.toggle('on',!on)}
+document.getElementById('mQuick').onclick=()=>{mode='quick';tog('mQuick','mFresh',true);i=0;show()};
+document.getElementById('mFresh').onclick=()=>{mode='fresh';tog('mQuick','mFresh',false);i=0;show()};
+document.getElementById('oOk').onclick=()=>{fail=false;tog('oOk','oFail',true);show()};
+document.getElementById('oFail').onclick=()=>{fail=true;tog('oOk','oFail',false);show()};
+document.getElementById('next').onclick=()=>{i++;show()};document.getElementById('prev').onclick=()=>{i--;show()};
+document.getElementById('reset').onclick=()=>{i=0;show()};
+show();
+</script>
+</div></body></html>

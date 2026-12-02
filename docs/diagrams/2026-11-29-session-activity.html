@@ -21,7 +21,7 @@
 </head>
 <body><div class="wrap">
 <h1>Native session activity</h1>
-<p class="sub">#1178 · phase 1 of epic #1180 · the agent's own report is the status; cmux is only the pane host.</p>
+<p class="sub">#1178 · phase 1 of epic #1180 · the agent's own report is the status; cmux is only the pane host. Phase 2, the captain-only restart built on it: <a href="2026-12-02-captain-restart.html" style="color:var(--acc)">captain restart flow</a>.</p>
 
 <div class="grid">
   <div class="card"><h3 class="k1">hook</h3>squadrant hooks, captains too: <code>SessionStart(source)</code> binds the pane, <code>SessionEnd</code>, <code>StopFailure</code>, <code>PermissionRequest</code>, <code>UserPromptSubmit</code>, <code>Stop</code>. <code>PermissionRequest</code> comes from the permission gate, only when the dialog stays up. Env-gated; subagent and foreign-agent events dropped.</div>

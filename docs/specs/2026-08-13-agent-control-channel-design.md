@@ -175,7 +175,23 @@ idle check (after the mailbox has drained) until the `SessionStart(source=compac
 back, bounded at 3 minutes. Held entries keep their place on the durable mailbox and deliver in
 order afterwards. See [`reference.md` § Captain rollover](../reference.md#captain-rollover-1010).
 
+**Restart hold (#1179).** `captain restart` uses the same hold (one hold, which records its reason), set
+the moment the restart is requested and lifted only once the new session is up (new session id, peer socket
+live); it never lapses, so a failed relaunch never has messages typed into the bare shell. Senders that skip
+the mailbox (`squadrant ping`, Telegram inbound) ask the daemon (`captain-hold`) and append to the mailbox
+while a restart holds, so nothing is accepted by the session about to exit. Entries the old session was handed
+but never acked are re-offered once to the new one through the receipt generation (#1177). See
+[`reference.md` § Captain restart](../reference.md#captain-restart-1137-1179).
+
 **Addressing is predetermined on both sides — no discovery, no race.**
+
+> **#1179 amendment — a captain not at the derived path.** A captain started outside `squadrant launch`
+> (e.g. a background session re-attached with `claude attach`) listens on a socket of its own, and every
+> captain message fell back to the pane. When no live session claims the derived path, the daemon now uses
+> the socket named in the session file of the session its activity tracker (#1178) holds for
+> `captain:<project>`, only when that file carries the same session id and the same process instance (pid +
+> start time). The #675 boundary is unchanged: besides the derived path, the only socket ever written to is
+> that tracked captain's; a socket some other session advertises is never used.
 
 - **claude:** launch captains with `--messaging-socket-path /tmp/cc-socks/squadrant-<taskId>.sock`
   and `CLAUDE_CODE_HARBOR_KITE=1`. The daemon knows the address *before the process
