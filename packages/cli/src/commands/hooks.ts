@@ -22,7 +22,7 @@ import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
 import { runGatePermissionRequest } from "./gate.js";
 import { reportSessionActivity } from "../lib/session-activity-report.js";
-import { isChildClaudeHook } from "../lib/captain-own-session.js";
+import { thisHookIsChildClaude } from "../lib/captain-own-session.js";
 
 const SOCK = DAEMON_SOCK_PATH;
 
@@ -129,7 +129,7 @@ const CAPTAIN_RECEIPT_SUBS: ReadonlySet<string> = new Set<CaptainHook>(["session
 async function recordCaptainReceipts(sub: CaptainHook, payload: unknown): Promise<void> {
   try {
     // #1199: a child `claude` of the captain inherits its env; only the captain's own process may move the generation.
-    if (isChildClaudeHook(process.ppid)) return;
+    if (thisHookIsChildClaude()) return;
     const config = loadConfig();
     const project = resolveCurrentProject(config);
     if (!project || !config.projects[project]) return;

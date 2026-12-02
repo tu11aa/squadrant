@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { isChildClaudeHook, isClaudeCommand, type ProcInfo } from "../captain-own-session.js";
 
 const reader = (chain: ProcInfo[]) => (pid: number) => chain.find((p) => p.pid === pid);
+const NOPE = () => undefined;
 const hook: ProcInfo = { pid: 10, ppid: 9, command: "node /x/squadrant hooks claude session-start" };
 const sh = (pid: number, ppid: number): ProcInfo => ({ pid, ppid, command: "/bin/sh -c squadrant hooks claude session-start" });
 
@@ -31,7 +32,7 @@ describe("isChildClaudeHook (#1199)", () => {
     expect(isChildClaudeHook(10, reader(chain))).toBe(false);
   });
   it("an unreadable chain fails open (the real captain is never locked out)", () => {
-    expect(isChildClaudeHook(10, () => undefined)).toBe(false);
+    expect(isChildClaudeHook(10, NOPE)).toBe(false);
     const cut: ProcInfo[] = [hook, { pid: 9, ppid: 8, command: "claude" }]; // pid 8 unreadable
     expect(isChildClaudeHook(10, reader(cut))).toBe(false);
   });
