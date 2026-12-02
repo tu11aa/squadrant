@@ -7,6 +7,7 @@ import { isolatedSessionEnvPrefix } from "@squadrant/shared";
 import { shouldStartFresh, recordSession } from "./session-freshness.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { isDaemonSocketLive } from "./protocol.js";
+import { shellQuote } from "./crew-protocol.js";
 
 // ─── deliverStartupPrompt ────────────────────────────────────────────────────
 
@@ -268,7 +269,11 @@ export interface LaunchOneOpts {
  * Mirrors the old launchOne inner function with driver construction and
  * chalk output extracted to injectable callbacks.
  */
-export async function launchOneWorkspace(opts: LaunchOneOpts): Promise<void> {
+/**
+ * The fresh-session decision + the full agent command line (env prefixes included) + recordSession.
+ * Shared by launchOneWorkspace (spawn a workspace) and captainLaunchLine (#1179: type it into a shell).
+ */
+function prepareLaunch(opts: LaunchOneOpts): { agentCmd: string; forceFresh: boolean } {
   let forceFresh = !!opts.forceFreshOverride;
   if (!forceFresh) {
     const auto = shouldStartFresh(opts.workspaceName, opts.role, {
@@ -299,6 +304,30 @@ export async function launchOneWorkspace(opts: LaunchOneOpts): Promise<void> {
     legacySessionsPath: opts.legacySessionsPath,
     templatesDir: opts.templatesDir,
   });
+  return { agentCmd, forceFresh };
+}
+
+/**
+ * #1179: the line a captain restart types into the shell its agent left behind — the same command
+ * launchOneWorkspace would spawn, preceded by a `cd` to the captain's directory. Long lines go through a
+ * file (boundedLaunchLine), exactly as a spawn does.
+ */
+/** `launch --print-command` prints the line after this marker (other launch output may share stdout). */
+export const LAUNCH_LINE_MARKER = "squadrant-launch-line: ";
+
+/** Pure. The launch line from `launch --print-command` output, or undefined. */
+export function parseLaunchLine(stdout: string): string | undefined {
+  const l = stdout.split("\n").find((s) => s.startsWith(LAUNCH_LINE_MARKER));
+  return l ? l.slice(LAUNCH_LINE_MARKER.length) : undefined;
+}
+
+export function captainLaunchLine(opts: LaunchOneOpts): string {
+  const { agentCmd } = prepareLaunch(opts);
+  return `cd ${shellQuote(opts.cwd)} && ${boundedLaunchLine(agentCmd)}`;
+}
+
+export async function launchOneWorkspace(opts: LaunchOneOpts): Promise<void> {
+  const { agentCmd, forceFresh } = prepareLaunch(opts);
 
   await bootWorkspace({
     runtime: opts.runtime,

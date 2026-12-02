@@ -1,0 +1,244 @@
+// #1179: captain restart — quick (same surface) and fresh, one delivery hold, failure keeps the hold.
+import { describe, it, expect, vi } from "vitest";
+import { createCaptainRestart, type CaptainRestartHost } from "../captain-restart.js";
+import { createCaptainHold } from "../captain-hold.js";
+import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
+import type { DaemonSurfaceDriver } from "../../interfaces.js";
+import type { SessionActivity } from "../../session-activity.js";
+
+const SURFACE = { workspaceId: "workspace:1", surfaceId: "surface:2", title: "demo-captain" };
+const BUSY = "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)\n╭──╮\n│ > │\n╰──╯";
+const IDLE = "╭──╮\n│ > │\n╰──╯\n  ⏵⏵ accept edits on";
+const OLD_SOCK = "/tmp/cc-socks/squadrant-captain-demo.sock";
+
+function session(over: Partial<SessionActivity> = {}): SessionActivity {
+  return {
+    paneKey: "captain:demo", agent: "claude", project: "demo", role: "captain",
+    sessionId: "old", pid: 100, procStart: "Mon Dec  1 10:00:00 2026", activity: "idle", source: "session-file", at: 1, ...over,
+  };
+}
+
+function harness(o: { agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
+  let t = 1_000;
+  const logs: string[] = [];
+  const notices: string[] = [];
+  const screens = [...(o.screens ?? [IDLE])];
+  let act: SessionActivity | undefined = session();
+  const alive = new Set<number>([100]);
+  const live = new Set<string>([OLD_SOCK]);
+  const sent: string[] = [];
+  const typed: string[] = [];
+  const signals: number[] = [];
+  const cmux = {
+    readPaneScreen: async () => (screens.length > 1 ? screens.shift()! : screens[0]),
+    send: vi.fn(async (_s: unknown, text: string) => { sent.push(text); await o.send?.(text); }),
+  } as unknown as DaemonSurfaceDriver;
+  const host: CaptainRestartHost = {
+    launchLine: o.launchLine ?? (async () => "cd '/p' && SQUADRANT_ROLE=captain claude --fresh"),
+    typeLine: async (_s, line) => { typed.push(line); },
+    paneEnv: async () => ({ CMUX_WORKSPACE_ID: "WS-UUID", CMUX_SURFACE_ID: "SF-UUID" }),
+    launchFresh: vi.fn(async () => {}),
+    captainSocket: () => OLD_SOCK,
+    socketLive: async (p) => live.has(p),
+    processAlive: (pid) => alive.has(pid),
+    focus: vi.fn(),
+  };
+  const hold = createCaptainHold({ now: () => t });
+  const r = createCaptainRestart({
+    cmux, log: (l) => logs.push(l), hold,
+    resolveSurface: async () => SURFACE,
+    activity: () => act,
+    agentFor: () => o.agent ?? "claude",
+    signal: (pid) => { signals.push(pid); },
+    channelExpected: () => o.channel ?? true,
+    host: () => host,
+    notify: async (_p, text) => { notices.push(text); },
+    now: () => t,
+  });
+  return {
+    r, hold, host, logs, notices, sent, typed, signals, alive, live,
+    set: (a: SessionActivity | undefined) => { act = a; },
+    advance: (ms: number) => { t += ms; },
+    ticks: async (n: number) => { for (let i = 0; i < n; i++) await r.tick(); },
+  };
+}
+
+/** Old session ends (/exit → SessionEnd, process gone, socket released). */
+function exitOld(h: ReturnType<typeof harness>) {
+  h.set(session({ activity: "ended", endSeen: true }));
+  h.alive.delete(100);
+  h.live.delete(OLD_SOCK);
+}
+/** New session comes up in the same pane (SessionStart startup → file → idle; socket live). */
+function newUp(h: ReturnType<typeof harness>) {
+  h.set(session({ sessionId: "new", pid: 200, activity: "idle" }));
+  h.live.add(OLD_SOCK);
+}
+
+describe("captain restart (#1179)", () => {
+  it("quick: holds delivery at once, waits for idle, /exit, waits for the end + socket release, types the launch line, lifts once the new session is up", async () => {
+    const h = harness({ screens: [BUSY, BUSY, IDLE] });
+    expect(h.r.request("demo")).toEqual({ status: "queued", mode: "quick" });
+    expect(h.hold.held("demo")).toBe(true); // held before anything else happens
+
+    await h.ticks(2); // busy
+    expect(h.sent).toEqual([]);
+    await h.ticks(2); // idle x2 → /exit
+    expect(h.sent).toEqual(["/exit"]);
+    expect(h.r.state("demo")?.phase).toBe("stopping");
+
+    await h.ticks(1); // not ended yet
+    expect(h.typed).toEqual([]);
+    h.set(session({ activity: "ended", endSeen: true }));
+    h.alive.delete(100);
+    await h.ticks(1); // ended, but the socket still accepts
+    expect(h.r.state("demo")?.phase).toBe("stopping");
+    h.live.delete(OLD_SOCK);
+    await h.ticks(1); // released → relaunching
+    await h.ticks(1); // types the line
+    expect(h.typed).toEqual(["export CMUX_WORKSPACE_ID='WS-UUID' CMUX_SURFACE_ID='SF-UUID'; cd '/p' && SQUADRANT_ROLE=captain claude --fresh"]);
+    expect(h.hold.held("demo")).toBe(true);
+
+    h.set(session({ sessionId: "new", pid: 200, activity: "starting", procStart: null }));
+    await h.ticks(1); // new session, socket not live yet
+    expect(h.hold.held("demo")).toBe(true);
+    h.live.add(OLD_SOCK);
+    await h.ticks(1);
+    expect(h.hold.held("demo")).toBe(false);
+    expect(h.r.state("demo")).toBeUndefined();
+    expect(h.notices).toEqual([]);
+  });
+
+  it("a second request while one is in progress is not queued again", async () => {
+    const h = harness({ screens: [BUSY] });
+    h.r.request("demo");
+    expect(h.r.request("demo")).toEqual({ status: "pending", mode: "quick", phase: "waiting-idle" });
+  });
+
+  it("the send guard (draft / open prompt) defers /exit — nothing is stopped until the box is clear", async () => {
+    let calls = 0;
+    const h = harness({ send: async () => { if (++calls === 1) throw new DeferDelivery(null, "draft"); } });
+    h.r.request("demo");
+    await h.ticks(2);
+    expect(h.r.state("demo")?.phase).toBe("waiting-idle");
+    await h.ticks(2);
+    expect(h.r.state("demo")?.phase).toBe("stopping");
+  });
+
+  it("an unconfirmed /exit submit still moves on to the stop wait (SIGTERM covers it if it did not land)", async () => {
+    const h = harness({ send: async () => { throw new SubmitUnconfirmed(); } });
+    h.r.request("demo");
+    await h.ticks(2);
+    expect(h.r.state("demo")?.phase).toBe("stopping");
+    expect(h.sent).toEqual(["/exit"]);
+  });
+
+  it("native activity says busy (a turn the pane hides) → not idle", async () => {
+    const h = harness({ screens: [IDLE] });
+    h.set(session({ activity: "busy" }));
+    h.r.request("demo");
+    await h.ticks(4);
+    expect(h.sent).toEqual([]);
+    h.set(session({ activity: "busy", backgroundWork: true })); // a background shell only: the turn is over
+    await h.ticks(2);
+    expect(h.sent).toEqual(["/exit"]);
+  });
+
+  it("falls back to SIGTERM on the verified pid when /exit does not end the session", async () => {
+    const h = harness();
+    h.r.request("demo");
+    await h.ticks(2);
+    h.advance(21_000);
+    await h.ticks(1);
+    expect(h.signals).toEqual([100]);
+    exitOld(h);
+    await h.ticks(2);
+    expect(h.typed).toHaveLength(1);
+  });
+
+  it("failure: the launch never brings a new session up → restart-failed, hold stays, operator told; a re-run skips the stop step", async () => {
+    const h = harness();
+    h.r.request("demo");
+    await h.ticks(2);
+    exitOld(h);
+    await h.ticks(2);
+    expect(h.typed).toHaveLength(1);
+    h.advance(121_000);
+    await h.ticks(1);
+    expect(h.r.state("demo")).toMatchObject({ phase: "failed", error: expect.stringContaining("no new captain session") });
+    expect(h.hold.held("demo")).toBe(true);
+    h.advance(24 * 3600_000);
+    expect(h.hold.held("demo")).toBe(true); // never lapses
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]).toMatch(/failed.*stay held/);
+
+    expect(h.r.request("demo").status).toBe("queued");
+    await h.ticks(1); // old session already over → straight to relaunch
+    await h.ticks(1);
+    expect(h.sent).toEqual(["/exit"]); // not sent a second time
+    expect(h.typed).toHaveLength(2);
+    newUp(h);
+    await h.ticks(1);
+    expect(h.hold.held("demo")).toBe(false);
+  });
+
+  it("failure: building the launch line fails → restart-failed, hold stays", async () => {
+    const h = harness({ launchLine: async () => { throw new Error("boom"); } });
+    h.r.request("demo");
+    await h.ticks(2);
+    exitOld(h);
+    await h.ticks(2);
+    expect(h.r.state("demo")).toMatchObject({ phase: "failed", error: expect.stringContaining("boom") });
+    expect(h.hold.held("demo")).toBe(true);
+  });
+
+  it("a captain that already exited (crash) is relaunched without a stop step", async () => {
+    const h = harness();
+    h.set(session({ activity: "gone" }));
+    h.alive.delete(100);
+    h.live.delete(OLD_SOCK);
+    h.r.request("demo");
+    await h.ticks(2);
+    expect(h.sent).toEqual([]);
+    expect(h.typed).toHaveLength(1);
+  });
+
+  it("gives up when the captain never goes idle: nothing restarted, hold lifted, operator told", async () => {
+    const h = harness({ screens: [BUSY] });
+    h.r.request("demo", { timeoutMs: 60_000 });
+    await h.ticks(1);
+    h.advance(61_000);
+    await h.ticks(1);
+    expect(h.r.state("demo")).toBeUndefined();
+    expect(h.hold.held("demo")).toBe(false);
+    expect(h.notices[0]).toMatch(/gave up/);
+  });
+
+  it("--fresh: runs launch --fresh under the same hold, lifts once the new session is up", async () => {
+    const h = harness();
+    expect(h.r.request("demo", { fresh: true })).toEqual({ status: "queued", mode: "fresh" });
+    await h.ticks(2);
+    expect(h.host.launchFresh).toHaveBeenCalledWith("demo");
+    expect(h.sent).toEqual([]);
+    expect(h.hold.held("demo")).toBe(true);
+    newUp(h);
+    await h.ticks(1);
+    expect(h.hold.held("demo")).toBe(false);
+  });
+
+  it("an agent with no stop adapter falls back to fresh, with a log line", async () => {
+    const h = harness({ agent: "opencode" });
+    const res = h.r.request("demo");
+    expect(res).toMatchObject({ status: "queued", mode: "fresh" });
+    expect(h.logs.some((l) => l.includes("no stop adapter for opencode"))).toBe(true);
+    await h.ticks(3);
+    expect(h.host.launchFresh).toHaveBeenCalled();
+    expect(h.hold.held("demo")).toBe(false); // no native activity for opencode: up once launch succeeded
+  });
+
+  it("no tracked captain session → fresh fallback", () => {
+    const h = harness();
+    h.set(undefined);
+    expect(h.r.request("demo")).toMatchObject({ mode: "fresh" });
+  });
+});

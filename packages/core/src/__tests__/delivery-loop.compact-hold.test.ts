@@ -40,7 +40,7 @@ describe("delivery-loop compact hold (#1015)", () => {
       send: async (_s: any, text: string) => { sent.push(unframe(text)); },
     };
     let held = true;
-    const ctx: any = { stateRoot, store, livenessRegistry: registry, log: () => {}, isPidAlive: () => true, opts: {}, captainCompactHolds: () => held };
+    const ctx: any = { stateRoot, store, livenessRegistry: registry, log: () => {}, isPidAlive: () => true, opts: {}, captainDeliveryHeld: () => held };
     const deliv = createDelivery(ctx, cmux as any);
 
     await deliv.deliveryTick!();

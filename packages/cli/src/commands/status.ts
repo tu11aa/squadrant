@@ -4,11 +4,11 @@ import { loadConfig, cachedMinSafeWarning } from "@squadrant/shared";
 import { installedVersion } from "./update.js";
 import { queryHealth, printServiceHealth } from "./health-view.js";
 import { sendRequest, ageText } from "@squadrant/core";
-import type { ComponentHealth, SessionActivity } from "@squadrant/core";
+import type { ComponentHealth, SessionActivity, RestartState } from "@squadrant/core";
 import { SOCK } from "./health-view.js";
 
 /** A tracked session as the daemon's `activity` reply carries it (crew names resolved daemon-side). */
-export type ActivityRow = SessionActivity & { label: string };
+export type ActivityRow = SessionActivity & { label: string; restart?: RestartState };
 
 /** Daemon `activity` reply, or null when the daemon is unreachable (never kickstarts it). */
 export async function queryActivity(): Promise<ActivityRow[] | null> {
@@ -36,6 +36,8 @@ function colorActivity(a: SessionActivity["activity"]): string {
 export function activityRow(r: ActivityRow, now: number, paint: (activity: ActivityRow["activity"]) => string = (a) => a): string {
   const act = paint(r.activity) + " ".repeat(Math.max(0, 8 - r.activity.length));
   const extra = [
+    // #1179: a captain restart in progress, or one that failed (delivery stays held until it is re-run).
+    r.restart ? (r.restart.phase === "failed" ? `restart-failed: ${r.restart.error ?? "unknown"}` : `restarting (${r.restart.mode}, ${r.restart.phase})`) : "",
     r.waitingFor ? `waiting for ${r.waitingFor}` : "",
     r.backgroundWork ? "background work" : "",
     r.lastError ? `last error: ${r.lastError}` : "",

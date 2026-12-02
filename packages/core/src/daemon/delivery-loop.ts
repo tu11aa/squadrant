@@ -471,7 +471,7 @@ export function createDelivery(
         if (backoff && Date.now() < backoff.nextAttemptAt) continue;
         // #1015: a captain /compact is armed or running — type nothing. Entries stay on the
         // durable mailbox, the cursor does not move, and they deliver in order afterwards.
-        if (ctx.captainCompactHolds?.(project)) continue;
+        if (ctx.captainDeliveryHeld?.(project)) continue;
 
         const projCfg = cfg.projects?.[project];
         const captainTitle = project === cfg.commandName
@@ -611,7 +611,7 @@ export function createDelivery(
         const reofferMs = cfg.delivery?.reofferAfterMs ?? REOFFER_AFTER_MS;
         const handed = [...(await foldReceipts(stateRoot, project)).values()].filter((r) => r.stage === "handed").sort((a, b) => a.seq - b.seq);
         for (const r of handed) {
-          if (ctx.captainCompactHolds?.(project)) break;
+          if (ctx.captainDeliveryHeld?.(project)) break;
           const verdict = offerVerdict(r, gen, Date.now(), reofferMs, captainBusy);
           if (verdict === "wait") continue;
           const e = verdict === "expire" ? null : await readMailboxEntry(stateRoot, project, r.seq);
@@ -643,7 +643,7 @@ export function createDelivery(
         });
         for (const [i, entry] of pending.entries()) {
           // #1015: the hold can land mid-pass (between entries) — stop before typing the next one.
-          if (ctx.captainCompactHolds?.(project)) break;
+          if (ctx.captainDeliveryHeld?.(project)) break;
           // #332 storm BUG 3: silently ack entries that pre-date this daemon
           // session by more than STALE_THRESHOLD_MS.
           // #890: stale-* outcomes are logged once per seq, not on every retry.

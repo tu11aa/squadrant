@@ -12,7 +12,7 @@ import fs from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import chalk from "chalk";
-import { ClaudePeerChannel, ClaudeReceiptListener, writeLine, readClaudeStatusBySocketPath, CLAUDE_SESSIONS_DIR, OpencodeHttpChannel } from "@squadrant/agents";
+import { ClaudePeerChannel, ClaudeReceiptListener, writeLine, readClaudeStatusBySocketPath, CLAUDE_SESSIONS_DIR, OpencodeHttpChannel, parseRegistryDir, sameProcessStart } from "@squadrant/agents";
 import { captainSocketPath, CC_SOCKS_DIR, ensureSocksDir, readCaptainAddress } from "@squadrant/core";
 import type { ControlChannel } from "@squadrant/core";
 
@@ -146,21 +146,68 @@ export function createCliReceiptListener(opts: { pid?: number; dir?: string } = 
  * session_id is sent, and the guard is skipped for that send rather than
  * throwing.
  */
-export function captainSessionIdFor(taskId: string): string | undefined {
-  return readClaudeStatusBySocketPath(captainSocketPath(taskId))?.sessionId;
+export function captainSessionIdFor(taskId: string, socketFor: (project: string) => string = captainSocketPath): string | undefined {
+  return readClaudeStatusBySocketPath(socketFor(taskId))?.sessionId;
 }
 
-export async function buildCaptainChannel(): Promise<ClaudePeerChannel> {
+/** The captain session the daemon's activity tracker holds for a project (#1178): identity + pid floor. */
+export interface TrackedCaptain { sessionId: string | null; pid: number | null; procStart: string | null }
+
+export interface CaptainSocketDeps {
+  /** The tracker's captain session for the project, or undefined. */
+  tracked: (project: string) => TrackedCaptain | undefined;
+  /** Raw `~/.claude/sessions/*.json` entries (pid from the filename). */
+  sessions?: () => Array<{ pid: number; sessionId?: string; procStart?: string; messagingSocketPath?: string }>;
+  pidAlive?: (pid: number) => boolean;
+  socksDir?: string;
+}
+
+const pidExists = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+};
+const readSessions = () => {
+  try {
+    return parseRegistryDir(fs.readdirSync(CLAUDE_SESSIONS_DIR), (n) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8"));
+  } catch { return []; }
+};
+
+/**
+ * #1179 socket resolve: the peer socket to reach a project's captain.
+ *
+ * The derived path (`squadrant-captain-<project>.sock`, what `squadrant launch` passes) when a live
+ * session claims it. A captain started another way (e.g. a background session re-attached with
+ * `claude attach`) has its own socket, and every captain message fell back to the pane. Then: the
+ * socket of the session the activity tracker holds for `captain:<project>` — only when its session
+ * file names the same session id and the same process instance (pid + start time). #675 boundary:
+ * the only socket ever returned besides the derived one is that tracked captain's; a socket some other
+ * session on the machine advertises is never written to. Nothing proven ⇒ the derived path (the send
+ * then reports gone and falls back to the pane, as before).
+ */
+export function resolveCaptainSocket(project: string, deps: CaptainSocketDeps): string {
+  const derived = captainSocketPath(project, deps.socksDir);
+  const sessions = (deps.sessions ?? readSessions)();
+  const alive = deps.pidAlive ?? pidExists;
+  if (sessions.some((s) => s.messagingSocketPath === derived && alive(s.pid))) return derived;
+  const t = deps.tracked(project);
+  if (!t?.sessionId || t.pid == null || !t.procStart) return derived;
+  const own = sessions.find((s) => s.pid === t.pid);
+  if (!own || own.sessionId !== t.sessionId || typeof own.procStart !== "string" || !own.messagingSocketPath) return derived;
+  if (!sameProcessStart(own.procStart.trim().replace(/\s+/g, " "), t.procStart) || !alive(own.pid)) return derived;
+  return own.messagingSocketPath;
+}
+
+export async function buildCaptainChannel(opts: { socketFor?: (project: string) => string } = {}): Promise<ClaudePeerChannel> {
   const receipts = await sharedReceiptListener();
+  const socketFor = opts.socketFor ?? captainSocketPath;
   return new ClaudePeerChannel({
     // The port's taskId IS the project name for captains.
-    socketPathFor: (taskId) => captainSocketPath(taskId),
-    sessionIdFor: captainSessionIdFor,
+    socketPathFor: (taskId) => socketFor(taskId),
+    sessionIdFor: (taskId) => captainSessionIdFor(taskId, socketFor),
     // Captains are identified in the registry by their cwd (the project path).
     // Resolve by the socket path squadrant chose at launch, NOT by cwd: a captain
     // in /tmp/x registers cwd "/private/tmp/x" on macOS, so cwd matching silently
     // missed and every captain ping reported accepted-unconfirmed.
-    statusFor: (taskId) => readClaudeStatusBySocketPath(captainSocketPath(taskId)),
+    statusFor: (taskId) => readClaudeStatusBySocketPath(socketFor(taskId)),
     wire: (p, e) => writeLine(p, e, { connect: (path) => netConnect(path) }),
     receipts,
     newMsgId: () => randomUUID(),
@@ -181,8 +228,10 @@ export interface CaptainChannelRetryOpts {
 export async function buildCaptainChannels(opts: {
   stateRoot: string;
   configAgent?: string;
+  /** #1179: resolve the claude captain's socket through the tracked session (see resolveCaptainSocket). */
+  socketFor?: (project: string) => string;
 }): Promise<{ channels: Record<string, ControlChannel>; agentFor: (project: string) => string | undefined }> {
-  const claude = await buildCaptainChannel();
+  const claude = await buildCaptainChannel({ socketFor: opts.socketFor });
   const opencode = new OpencodeHttpChannel({
     portFor: (project) => readCaptainAddress(opts.stateRoot, project)?.port,
     sessionFor: (project) => readCaptainAddress(opts.stateRoot, project)?.sessionId,
@@ -240,10 +289,10 @@ export function buildCaptainChannelWithRetry(opts: CaptainChannelRetryOpts = {})
 /** #786: the agent-aware variant — claude + opencode channels from the record,
  *  plus an agent resolver. Same #712 retry policy. */
 export function buildCaptainChannelsWithRetry(
-  opts: CaptainChannelRetryOpts & { stateRoot: string; configAgent?: string },
+  opts: CaptainChannelRetryOpts & { stateRoot: string; configAgent?: string; socketFor?: (project: string) => string },
 ): Promise<{ channels: Record<string, ControlChannel>; agentFor: (project: string) => string | undefined }> {
   return retryForever(
-    () => buildCaptainChannels({ stateRoot: opts.stateRoot, configAgent: opts.configAgent }),
+    () => buildCaptainChannels({ stateRoot: opts.stateRoot, configAgent: opts.configAgent, socketFor: opts.socketFor }),
     opts,
   );
 }

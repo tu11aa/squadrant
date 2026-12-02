@@ -17,6 +17,7 @@ import { LivenessRegistry } from "../daemon/liveness-registry.js";
 import { appendCaptainMessage, readUndelivered } from "../mailbox.js";
 import { foldReceipts, setGeneration, setCaptainBusy, ackReceipt, extractFramedSeqs, MAX_HANDOFFS } from "../receipts.js";
 import { compactBacklogCount } from "../daemon/captain-compact.js";
+import { createCaptainHold } from "../daemon/captain-hold.js";
 
 function setup(agent: string | undefined, reofferAfterMs: number, extraCtx: Record<string, unknown> = {}, onSend?: (stateRoot: string, text: string) => Promise<void>) {
   const stateRoot = mkdtempSync(join(tmpdir(), "deliv-rcpt-"));
@@ -129,9 +130,32 @@ describe("delivery-loop receipts (#1177)", () => {
     expect((await foldReceipts(stateRoot, "cmd")).get(seq)?.stage).toBe("acked");
   });
 
+  it("#1179 restart: nothing is typed while held; after the new session is up, the old captain's unacked entry and a message sent during the restart each arrive exactly once", async () => {
+    const hold = createCaptainHold();
+    const { stateRoot, sent, deliv } = setup("claude", 999_999, { captainDeliveryHeld: hold.held });
+    await setGeneration(stateRoot, "p", "old");
+    const before = await appendCaptainMessage({ stateRoot, project: "p", text: "before", source: "cli" });
+    await deliv.deliveryTick!();
+    expect(sent).toEqual(["before"]); // handed to the old captain, never acked
+    hold.set("p", "restart"); // restart requested
+    const during = await appendCaptainMessage({ stateRoot, project: "p", text: "during", source: "cli" });
+    await deliv.deliveryTick!();
+    await setGeneration(stateRoot, "p", "new"); // new session's SessionStart, hold still on
+    await deliv.deliveryTick!();
+    expect(sent).toEqual(["before"]);
+    hold.release("p", "restart"); // new session up
+    await deliv.deliveryTick!();
+    expect(sent).toEqual(["before", "before", "during"]);
+    expect(await ackReceipt({ stateRoot, project: "p", seq: before, gen: "new" })).toBe(true);
+    expect(await ackReceipt({ stateRoot, project: "p", seq: during, gen: "new" })).toBe(true);
+    await deliv.deliveryTick!();
+    expect(sent).toEqual(["before", "before", "during"]);
+    expect(await readUndelivered(stateRoot, "p")).toEqual([]);
+  });
+
   it("a handed-but-unacked entry does not hold a captain compact, and is re-offered after it (R3, #1026)", async () => {
     let compacting = false;
-    const { stateRoot, sent, deliv } = setup("claude", 0, { captainCompactHolds: (p: string) => p === "p" && compacting });
+    const { stateRoot, sent, deliv } = setup("claude", 0, { captainDeliveryHeld: (p: string) => p === "p" && compacting });
     await setGeneration(stateRoot, "p", "sess-1");
     const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
     await deliv.deliveryTick!(); // handed right at the compact boundary, never acked

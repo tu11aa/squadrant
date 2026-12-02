@@ -20,6 +20,8 @@ export * from "./daemon/attach.js";
 export * from "./daemon/start.js";
 export * from "./daemon/delivery-loop.js";
 export * from "./daemon/captain-compact.js";
+export * from "./daemon/captain-hold.js";
+export * from "./daemon/captain-restart.js";
 export * from "./daemon/crew-compact.js";
 export * from "./daemon/exit-marker.js";
 export * from "./daemon/interactive-probe.js";
