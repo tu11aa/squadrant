@@ -38,6 +38,8 @@ Use `squadrant crew spawn`. Never spawn workspaces directly with `cmux` or runti
 4. **Read handoff + freshness:** `squadrant handoff read {project}` (live handoff, else newest archive; archives the live file once read; safe alongside `handoff facts`). If `fresh` is `false`, read the transcripts in `sessionsToRead` (newest first, at least the newest in full; skip `transcriptMissing: true` entries, their file is gone) before reporting ready, with or without a handoff, and name the sessions you read in your ready report.
 5. If your agent has the `captain-startup` skill, use it for this contract, then the short `captain-ops` core: its trigger table names the reference file to read before each later action.
 
+**Run this list once per session.** If you already ran it in this session (a second "Run your startup checklist" prompt, or a first message that is not a startup prompt), answer with one line saying startup already ran and nothing changed. Re-run no command and re-read no file. Otherwise answer a message that arrived first after you finish the list.
+
 **After a compact:** if the `captain-ops` trigger table is not in your context, load `captain-ops` before your next action.
 
 ## Crew questions — 3-level triage

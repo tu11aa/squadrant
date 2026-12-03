@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  startupHold, STARTUP_HOLD_MS,
   recordReceipt, foldReceipts, ackReceipt, setGeneration, setCaptainBusy, readGeneration, offerVerdict, compactReceipts,
   extractFramedSeqs, recordCaptainHook, MAX_HANDOFFS, REOFFER_AFTER_MS, BUSY_CAP_MS, type Receipt,
 } from "../receipts.js";
@@ -47,9 +48,11 @@ describe("a timeout never counts as delivered", () => {
     expect(offerVerdict(handed({ handoffs: MAX_HANDOFFS }), "g1", REOFFER_AFTER_MS * 10)).toBe("expire");
   });
 
-  it("never re-offers while the captain is mid-turn (the message waits in its input queue) — except when fenced", () => {
+  it("never re-offers while the captain is mid-turn (the message waits in its input queue) — fenced or not", () => {
     expect(offerVerdict(handed(), "g1", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("wait");
-    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("offer");
+    // #1209: a handoff that beat the new session's SessionStart carries the old generation but sits in the new session's queue.
+    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("wait");
+    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, false)).toBe("offer");
   });
 
   it("queued/absent is offered; settled stages are done", () => {
@@ -119,6 +122,57 @@ describe("generation fencing", () => {
     await recordReceipt({ stateRoot, project: P, seq: 3, stage: "expired" });
     expect(await ackReceipt({ stateRoot, project: P, seq: 3, gen: "s1" })).toBe(false);
     expect((await foldReceipts(stateRoot, P)).get(3)?.stage).toBe("expired");
+  });
+});
+
+describe("startup hold (#1209): the launch prompt is the captain's first turn", () => {
+  const start = (stateRoot: string, source: string, sid = "s1", now = 1000) =>
+    recordCaptainHook({ stateRoot, project: P, sub: "session-start", payload: { session_id: sid, source }, now });
+
+  it("a startup or resumed session is held until its first Stop; compact and clear are not", async () => {
+    for (const source of ["startup", "resume"]) {
+      const stateRoot = root();
+      await start(stateRoot, source);
+      expect(startupHold(await readGeneration(stateRoot, P), 1000)).toBe("held");
+      await recordCaptainHook({ stateRoot, project: P, sub: "prompt-submit", payload: { session_id: "s1", prompt: "go" }, now: 1100 });
+      expect(startupHold(await readGeneration(stateRoot, P), 1100)).toBe("held"); // busy does not end it
+      await recordCaptainHook({ stateRoot, project: P, sub: "stop", payload: { session_id: "s1" }, now: 1200 });
+      expect(startupHold(await readGeneration(stateRoot, P), 1200)).toBe("none");
+    }
+    for (const source of ["compact", "clear"]) {
+      const stateRoot = root();
+      await start(stateRoot, source);
+      expect(startupHold(await readGeneration(stateRoot, P), 1000)).toBe("none");
+    }
+  });
+
+  it("the idle prompt and a failed turn also end it; another session's Stop does not", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "startup");
+    await recordCaptainHook({ stateRoot, project: P, sub: "stop", payload: { session_id: "other" }, now: 1100 });
+    expect(startupHold(await readGeneration(stateRoot, P), 1100)).toBe("held");
+    await recordCaptainHook({ stateRoot, project: P, sub: "stop-failure", payload: { session_id: "s1" }, now: 1200 });
+    expect(startupHold(await readGeneration(stateRoot, P), 1200)).toBe("none");
+    await start(stateRoot, "startup", "s2", 2000);
+    await recordCaptainHook({ stateRoot, project: P, sub: "notification", payload: { session_id: "s2", notification_type: "idle_prompt" }, now: 2100 });
+    expect(startupHold(await readGeneration(stateRoot, P), 2100)).toBe("none");
+  });
+
+  it("is bounded: past STARTUP_HOLD_MS it reads lapsed, so a first turn that never ends cannot block delivery", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "startup");
+    const g = await readGeneration(stateRoot, P);
+    expect(startupHold(g, 1000 + STARTUP_HOLD_MS - 1)).toBe("held");
+    expect(startupHold(g, 1000 + STARTUP_HOLD_MS)).toBe("lapsed");
+  });
+
+  it("a new session replaces the old session's hold", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "startup", "s1");
+    await start(stateRoot, "startup", "s2", 5000);
+    const g = await readGeneration(stateRoot, P);
+    expect(g?.generation).toBe("s2");
+    expect(g?.startupAt).toBe(5000);
   });
 });
 

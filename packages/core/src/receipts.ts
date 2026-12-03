@@ -118,6 +118,20 @@ export interface Generation {
   since: string;
   /** Set (ms) while the captain session is mid-turn: prompt submitted, Stop not yet seen. */
   busyAt?: number;
+  /**
+   * #1209: set (ms) when the session starts (SessionStart startup|resume), cleared when its first turn ends. The launch
+   * prompt is that first turn: nothing may be delivered ahead of it, or startup runs twice.
+   */
+  startupAt?: number;
+}
+
+/** #1209: the longest the first turn may hold captain delivery. Past it the backlog goes out anyway (logged by the loop). */
+export const STARTUP_HOLD_MS = 5 * 60_000;
+
+/** #1209: is the session still in its startup turn (held), and is that hold past its bound (lapsed)? */
+export function startupHold(g: Generation | null, now: number): "held" | "lapsed" | "none" {
+  if (g?.startupAt === undefined) return "none";
+  return now - g.startupAt < STARTUP_HOLD_MS ? "held" : "lapsed";
 }
 
 export async function readGeneration(stateRoot: string, project: string): Promise<Generation | null> {
@@ -149,11 +163,22 @@ export async function setCaptainBusy(stateRoot: string, project: string, busy: b
   const g = await readGeneration(stateRoot, project);
   if (!g || (sessionId && g.generation !== sessionId)) return;
   if (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 : g.busyAt === undefined) return;
-  const next: Generation = { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}) };
+  await writeGeneration(stateRoot, project, { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}), ...(g.startupAt !== undefined ? { startupAt: g.startupAt } : {}) });
+}
+
+async function writeGeneration(stateRoot: string, project: string, next: Generation): Promise<void> {
   const dest = generationPath(stateRoot, project);
   const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(next), "utf-8");
   await fs.rename(tmp, dest);
+}
+
+/** #1209: open (`on`) or close the session's startup hold. Only for the current generation's own session. */
+export async function setCaptainStartup(stateRoot: string, project: string, on: boolean, now: number, sessionId: string): Promise<void> {
+  const g = await readGeneration(stateRoot, project);
+  if (!g || g.generation !== sessionId || (on ? false : g.startupAt === undefined)) return;
+  const { startupAt: _drop, ...rest } = g;
+  await writeGeneration(stateRoot, project, on ? { ...rest, startupAt: now } : rest);
 }
 
 /**
@@ -183,7 +208,10 @@ export type OfferVerdict = "offer" | "wait" | "expire" | "done";
 export function offerVerdict(r: Receipt | undefined, currentGen: string | null, now: number, reofferMs = REOFFER_AFTER_MS, busy = false): OfferVerdict {
   if (!r || r.stage === "queued") return "offer";
   if (r.stage !== "handed") return "done";
-  if (currentGen && r.gen && r.gen !== currentGen) return "offer";
+  // #1209: a fenced entry waits while the current session is mid-turn too. Its handoff may have beaten the session's own
+  // SessionStart hook (so it carries the previous generation) and sit in this session's input queue — the turn's Stop acks
+  // it from the transcript, and a re-offer now would deliver it twice. Never a drop: once the turn ends it is offered.
+  if (currentGen && r.gen && r.gen !== currentGen) return busy ? "wait" : "offer";
   if (busy || now - (r.handedAt ?? 0) < reofferMs) return "wait"; // mid-turn: the message sits in the input queue
   return r.handoffs >= MAX_HANDOFFS ? "expire" : "offer";
 }
@@ -268,7 +296,7 @@ export type CaptainHook = "session-start" | "prompt-submit" | "pre-tool-use" | "
  * turn's mid-turn deliveries. Busy changes only ever apply to the current generation's own session.
  */
 export async function recordCaptainHook(o: { stateRoot: string; project: string; sub: CaptainHook; payload: unknown; now?: number }): Promise<void> {
-  const p = o.payload as { session_id?: unknown; prompt?: unknown; transcript_path?: unknown; notification_type?: unknown } | null;
+  const p = o.payload as { session_id?: unknown; prompt?: unknown; transcript_path?: unknown; notification_type?: unknown; source?: unknown } | null;
   const sid = typeof p?.session_id === "string" && p.session_id ? p.session_id : null;
   if (!sid) return;
   const { stateRoot, project } = o;
@@ -277,6 +305,8 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
     case "session-start":
       await setGeneration(stateRoot, project, sid);
       await setCaptainBusy(stateRoot, project, false, now, sid);
+      // #1209: a fresh or resumed session runs its launch prompt as its first turn; compact/clear start no new startup.
+      if (p?.source === "startup" || p?.source === "resume") await setCaptainStartup(stateRoot, project, true, now, sid);
       return;
     case "prompt-submit":
       await setGeneration(stateRoot, project, sid);
@@ -287,12 +317,16 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
       await setCaptainBusy(stateRoot, project, true, now, sid);
       return;
     case "notification":
-      if (p?.notification_type === "idle_prompt") await setCaptainBusy(stateRoot, project, false, now, sid);
+      if (p?.notification_type === "idle_prompt") {
+        await setCaptainBusy(stateRoot, project, false, now, sid);
+        await setCaptainStartup(stateRoot, project, false, now, sid);
+      }
       return;
     case "stop":
     case "stop-failure":
       for (const seq of await queuedFramedSeqs(p?.transcript_path)) await ackReceipt({ stateRoot, project, seq, gen: sid, now });
       await setCaptainBusy(stateRoot, project, false, now, sid);
+      await setCaptainStartup(stateRoot, project, false, now, sid);
       return;
   }
 }
