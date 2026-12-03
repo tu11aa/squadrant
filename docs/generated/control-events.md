@@ -124,7 +124,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/reduce.ts:832
   - packages/core/src/daemon/reduce.ts:849
 - `task.quiet`
-  - packages/core/src/daemon/delivery-loop.ts:324
+  - packages/core/src/daemon/delivery-loop.ts:325
   - packages/core/src/daemon/reduce.ts:887
 - `task.warn`
   - packages/core/src/daemon/interactive-probe.ts:217
