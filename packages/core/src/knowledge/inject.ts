@@ -246,6 +246,11 @@ export function preToolText(payload: unknown): string | null {
   return typeof text === "string" && text.trim() ? text.slice(0, MAX_COMMAND_CHARS) : null;
 }
 
+/** Single-word curated keywords too common in commands to hint alone; they only add to a head/phrase match. */
+export const GENERIC_COMMAND_KEYWORDS: ReadonlySet<string> = new Set(
+  ["status", "link", "list", "view", "show", "run", "test", "build", "check", "log", "diff", "get", "set", "info", "help"],
+);
+
 const wordsRe = (p: string) => new RegExp(`(^|[^a-z0-9])${escapeRe(p).replace(/\\s+/g, " ")}(s|es)?($|[^a-z0-9])`);
 
 /** Per command segment (split on && ; | newline): the leading 2- and 3-word phrases, e.g. `gh pr`, `gh pr edit`. */
@@ -279,9 +284,12 @@ export function matchCommandRules<T extends Matchable & { modality?: string }>(r
     if (rule.status !== "active" || (rule.modality !== "must" && rule.modality !== "must-not")) continue;
     let score = 0;
     let matched = 0;
+    let generic = 0;
     for (const p of new Set([...(rule.triggers?.keywords ?? []), ...(rule.triggers?.expanded ?? [])].map((k) => k.toLowerCase().trim()))) {
       if (p.length < 3) continue;
-      if (wordsRe(p).test(hay)) { matched++; score += p.includes(" ") ? 6 : 3; }
+      if (!wordsRe(p).test(hay)) continue;
+      if (!p.includes(" ") && GENERIC_COMMAND_KEYWORDS.has(p)) generic += 3;
+      else { matched++; score += p.includes(" ") ? 6 : 3; }
     }
     const curated = matched > 0;
     const idText = rule.id.toLowerCase().replace(/[-._]+/g, " ");
@@ -296,6 +304,7 @@ export function matchCommandRules<T extends Matchable & { modality?: string }>(r
     for (const { re } of flags) flagScore = Math.max(flagScore, re.test(head) ? 2 : re.test(body) ? 1 : 0);
     score += best + flagScore;
     if (best + flagScore > 0) matched++;
+    if (matched) score += generic;
     if (matched) hits.push({ rule, score, matched, curated });
   }
   const mod = (r: Matchable & { modality?: string }) => (r.modality === "must-not" ? 0 : 1);

@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { getDefaultConfig, type SquadrantConfig } from "@squadrant/shared";
 import {
-  appendAudit, computeRulesInjection, cleanPromptQuery, isSystemPrompt, formatSessionContext, matchCommandRules, readSessionScores, injectStateDir, kbRulesDir,
+  appendAudit, computeRulesInjection, cleanPromptQuery, isSystemPrompt, formatSessionContext, matchCommandRules, GENERIC_COMMAND_KEYWORDS, readSessionScores, injectStateDir, kbRulesDir,
   pruneSeenRules, recordSeenRules, readSeenRules, resolveInjectProject, withBudget, type RulesInjectInput,
 } from "../knowledge/index.js";
 
@@ -290,6 +290,15 @@ describe("computeRulesInjection — PreToolUse hints (#1208)", () => {
       vi.setSystemTime(new Date("2026-01-01T00:31:00Z"));
       expect(computeRulesInjection(bash("gh stack view", "pt6"))).toContain("git.stacked-prs-gh-stack");
     } finally { vi.useRealTimers(); }
+  });
+  it("a lone generic keyword does not hint, but adds to a real match", () => {
+    const rules = [
+      { id: "x.lonely", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["status", "link"] } },
+      { id: "x.gh-stack-rule", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["link"] } },
+    ];
+    expect(matchCommandRules(rules as never, "git status")).toEqual([]);
+    expect(matchCommandRules(rules as never, "gh stack link 2 1").map((h) => [h.rule.id, h.score])).toEqual([["x.gh-stack-rule", 8]]);
+    expect(GENERIC_COMMAND_KEYWORDS.has("status")).toBe(true);
   });
   it("only active must/must-not rules are hinted", () => {
     expect(computeRulesInjection(bash("write a function"))).toBeNull(); // style.prefer-short is 'should'
