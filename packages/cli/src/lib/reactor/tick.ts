@@ -4,7 +4,7 @@ import type { ProjectOverrideConfig, SquadrantConfig } from "@squadrant/shared";
 import { projectTopics, reactorEnabledFor, reactorIntervalMs } from "./config.js";
 import { deleteCursorFile, deliverProject, readCursorFile } from "./delivery.js";
 import { isOnline, measureSpan, type SpanClock } from "@squadrant/core";
-import { markOffline, offlineRecoveryEvent, readHealth, updateHealth, writeHealth } from "./health.js";
+import { markOffline, offlineRecoveryEvent, restartClocks, readHealth, updateHealth, writeHealth } from "./health.js";
 import { runMigration } from "./migrate.js";
 import { appendEvents, compactPool } from "./pool.js";
 import { realGh } from "./sources/github.js";
@@ -30,6 +30,8 @@ export interface ReactorTickOpts {
   now?: () => Date;
   /** Sleep detector clock (wall vs monotonic); default real. */
   spanClock?: SpanClock;
+  /** Last wake time (epoch ms) for the just-woke check, read only after a failed or overlong poll; default sysctl kern.waketime on darwin. */
+  wakeMs?: () => Promise<number | undefined>;
   /** Network check run only after a failed poll; default a DNS lookup of api.github.com. */
   isOnline?: () => Promise<boolean>;
 }
@@ -166,10 +168,15 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
       // (no events, no state, no health) so the next tick re-reads from the same cursors.
       const span = await measureSpan(
         async () => s.poll({ topics, live, state: await readSourceState(o.stateRoot, s.id) }),
-        o.spanClock,
+        {
+          clock: o.spanClock,
+          wakeMs: o.wakeMs,
+          failed: (r) => (r.errors ?? []).some((e) => e.kind !== "rate_limit"),
+        },
       );
       if (span.slept) {
-        log(`reactor:${s.id}: machine slept during the poll; result discarded, retrying next tick`);
+        log(`reactor:${s.id}: machine slept or just woke during the poll; result discarded, retrying next tick`);
+        await writeHealth(o.stateRoot, s.id, { ...health, interrupted: true });
         continue;
       }
       try {
@@ -191,7 +198,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
         await writeHealth(o.stateRoot, s.id, markOffline(health, now, intervalMs));
         continue;
       }
-      const h = updateHealth(health, topics, live, errors, runFailed, now, {
+      const h = updateHealth(restartClocks(health, now), topics, live, errors, runFailed, now, {
         source: s.id,
         label: s.label,
         intervalMs,

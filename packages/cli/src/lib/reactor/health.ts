@@ -21,6 +21,8 @@ export interface SourceHealth {
   pausedUntil?: string;
   /** The machine had no network (DNS for the source failed) since this time; `attempts` failed polls so far. Not a reactor failure: never alerted while it lasts. */
   offline?: { since: string; attempts: number };
+  /** A sleep, wake or outage cut the last run short: when the source is reachable again, an unannounced failure's 30-minute clock restarts, so that time never counts toward it. */
+  interrupted?: boolean;
 }
 
 const healthPath = (stateRoot: string, source: string) =>
@@ -55,8 +57,20 @@ export function markOffline(prev: SourceHealth, now: Date, intervalMs: number): 
   const wait = Math.min(intervalMs * 2 ** attempts, OFFLINE_BACKOFF_MAX_MS);
   return {
     topics: prev.topics,
+    interrupted: true,
     offline: { since: prev.offline?.since ?? now.toISOString(), attempts },
     pausedUntil: new Date(now.getTime() + wait).toISOString(),
+  };
+}
+
+/** Pure: after an interruption, restart the 30-minute clock of every failure not yet announced (an announced one keeps its `since`: its recovery line is keyed on it). */
+export function restartClocks(prev: SourceHealth, now: Date): SourceHealth {
+  if (!prev.interrupted) return prev;
+  return {
+    ...prev,
+    topics: Object.fromEntries(
+      Object.entries(prev.topics).map(([k, t]) => [k, t.alerted ? t : { ...t, since: now.toISOString() }]),
+    ),
   };
 }
 

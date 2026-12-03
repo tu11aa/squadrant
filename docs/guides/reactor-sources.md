@@ -119,7 +119,7 @@ The lines read like this:
 - `⚠️ GitHub reactor hit the GitHub API rate limit (resets 16:05). It polls 3 repo(s) every 120s; to poll less, raise reactor.intervalMs in the squadrant config.`
 - `✅ GitHub reactor reads acme/core again (was failing since 15:20).`
 
-The runner keeps the machine's environment out of this: a poll that spanned a sleep is discarded and retried, and a failed poll with DNS down is "offline" (backoff, no alert, at most one "Machine offline" line on recovery after 2 hours or more). Sources do not need to handle either. See [docs/reference.md](../reference.md#reactor-opt-in).
+The runner keeps the machine's environment out of this: a failed poll right after a wake is discarded and retried, and a failed poll with no TCP route to api.github.com is "offline" (backoff, no alert, at most one "Machine offline" line on recovery after 2 hours or more). Sources do not need to handle either. See [docs/reference.md](../reference.md#reactor-opt-in).
 
 They go through the pool as ordinary events (`kind: "reactor.health"`, ids `reactor:<source>:<topic>:down:<since>` / `…:up:<since>`), so delivery, batching, the receipt and retention apply to them too. A source-wide line has `topic: "*"` and goes to every project subscribed to any topic of that source.
 

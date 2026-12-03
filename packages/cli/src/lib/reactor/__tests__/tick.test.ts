@@ -95,6 +95,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
         loggedLookupFailures: w.lookupLogged,
         log: (m) => logs.push(m),
         now: () => w.clock,
+        wakeMs: async () => undefined,
         ...extra,
       }),
   };
@@ -453,10 +454,10 @@ describe("runReactorTick environment (sleep / offline)", () => {
     w.clock = new Date(t0 + 2 * 60_000);
     // the wall clock jumps 1h inside the poll while the monotonic clock barely moves
     await w.run({ spanClock: clock, sources: [{ ...createGithubSource(), poll: async () => { wall += 3_600_000; mono += 5_000; throw new Error("reactor:github: timeout after 120000ms"); } }] });
-    expect(w.logs.join("\n")).toMatch(/machine slept during the poll/);
+    expect(w.logs.join("\n")).toMatch(/slept or just woke/);
     expect(all(w)).not.toMatch(/cannot read|timeout/);
     expect(await fs.readFile(stateFile(), "utf8")).toBe(before);
-    expect(await fs.readFile(healthFile(), "utf8")).toBe(healthBefore);
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8"))).toEqual({ ...JSON.parse(healthBefore), interrupted: true });
     // next tick, no sleep: the event is still found (nothing was dropped)
     w.clock = new Date(t0 + 4 * 60_000);
     await w.run();
@@ -541,5 +542,49 @@ describe("runReactorTick environment (sleep / offline)", () => {
     w.clock = new Date(w.clock.getTime() + 20 * 60_000);
     await w.run();
     expect(all(w)).toContain("missed?");
+  });
+  it("a failure just after a (dark) wake is discarded, not alerted, and does not count toward the 30-minute clock", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "Command failed: gh api user --jq .login";
+    // real failures from t0+2 to t0+20 (network up): the clock starts
+    for (let min = 2; min <= 20; min += 2) {
+      w.clock = new Date(t0 + min * 60_000);
+      await w.run({ isOnline: async () => true });
+    }
+    // a DarkWake at t0+22: wake time is the poll's own moment, so the failure is discarded
+    w.clock = new Date(t0 + 22 * 60_000);
+    const wall = () => w.clock.getTime();
+    await w.run({ isOnline: async () => true, spanClock: { wall, mono: wall }, wakeMs: async () => wall() - 5000 });
+    expect(w.logs.join("\n")).toMatch(/slept or just woke/);
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8")).interrupted).toBe(true);
+    // 25 minutes of failures later the clock (restarted at t0+24) has not reached 30 min yet
+    for (let min = 24; min <= 48; min += 2) {
+      w.clock = new Date(t0 + min * 60_000);
+      await w.run({ isOnline: async () => true });
+    }
+    expect(all(w)).toBe("");
+    // and it does alert once 30 min have passed since the restart
+    w.clock = new Date(t0 + 56 * 60_000);
+    await w.run({ isOnline: async () => true });
+    expect(all(w)).toMatch(/cannot read its topics since/);
+  });
+
+  it("offline time does not count toward a real failure's clock", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "gh: authentication required";
+    w.clock = new Date(t0 + 2 * 60_000);
+    await w.run({ isOnline: async () => true });
+    w.viewerError = "Command failed: gh api user --jq .login";
+    w.clock = new Date(t0 + 20 * 60_000);
+    await w.run({ isOnline: async () => false }); // offline from here
+    w.clock = new Date(t0 + 50 * 60_000);
+    w.viewerError = "gh: authentication required";
+    await w.run({ isOnline: async () => true }); // back, still failing: clock restarts here, no alert yet
+    expect(all(w)).toBe("");
+    w.clock = new Date(t0 + 82 * 60_000);
+    await w.run({ isOnline: async () => true });
+    expect(all(w)).toMatch(/cannot read its topics since/);
   });
 });
