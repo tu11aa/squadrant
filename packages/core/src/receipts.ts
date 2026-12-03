@@ -123,6 +123,11 @@ export interface Generation {
    * prompt is that first turn: nothing may be delivered ahead of it, or startup runs twice.
    */
   startupAt?: number;
+  /**
+   * #1209: set (ms) at every SessionStart of the current session, a resumed one included (which keeps its id and
+   * `since`). A live peer socket created after it belongs to a session that has not reported SessionStart yet.
+   */
+  startedAt?: number;
 }
 
 /** #1209: the longest the first turn may hold captain delivery. Past it the backlog goes out anyway (logged by the loop). */
@@ -163,7 +168,7 @@ export async function setCaptainBusy(stateRoot: string, project: string, busy: b
   const g = await readGeneration(stateRoot, project);
   if (!g || (sessionId && g.generation !== sessionId)) return;
   if (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 : g.busyAt === undefined) return;
-  await writeGeneration(stateRoot, project, { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}), ...(g.startupAt !== undefined ? { startupAt: g.startupAt } : {}) });
+  await writeGeneration(stateRoot, project, { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}), ...(g.startupAt !== undefined ? { startupAt: g.startupAt } : {}), ...(g.startedAt !== undefined ? { startedAt: g.startedAt } : {}) });
 }
 
 async function writeGeneration(stateRoot: string, project: string, next: Generation): Promise<void> {
@@ -171,6 +176,13 @@ async function writeGeneration(stateRoot: string, project: string, next: Generat
   const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(next), "utf-8");
   await fs.rename(tmp, dest);
+}
+
+/** #1209: stamp the current session's SessionStart. Only for the current generation's own session. */
+export async function setCaptainStarted(stateRoot: string, project: string, now: number, sessionId: string): Promise<void> {
+  const g = await readGeneration(stateRoot, project);
+  if (!g || g.generation !== sessionId) return;
+  await writeGeneration(stateRoot, project, { ...g, startedAt: now });
 }
 
 /** #1209: open (`on`) or close the session's startup hold. Only for the current generation's own session. */
@@ -305,6 +317,7 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
     case "session-start":
       await setGeneration(stateRoot, project, sid);
       await setCaptainBusy(stateRoot, project, false, now, sid);
+      await setCaptainStarted(stateRoot, project, now, sid);
       // #1209: a fresh or resumed session runs its launch prompt as its first turn; compact/clear start no new startup.
       if (p?.source === "startup" || p?.source === "resume") await setCaptainStartup(stateRoot, project, true, now, sid);
       return;

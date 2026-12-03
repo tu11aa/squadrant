@@ -166,6 +166,14 @@ describe("startup hold (#1209): the launch prompt is the captain's first turn", 
     expect(startupHold(g, 1000 + STARTUP_HOLD_MS)).toBe("lapsed");
   });
 
+  it("every SessionStart stamps startedAt, a resumed session included; busy marks keep it", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "resume", "s1", 1000);
+    await start(stateRoot, "resume", "s1", 7000);
+    await setCaptainBusy(stateRoot, P, true, 7100, "s1");
+    expect((await readGeneration(stateRoot, P))?.startedAt).toBe(7000);
+  });
+
   it("a new session replaces the old session's hold", async () => {
     const stateRoot = root();
     await start(stateRoot, "startup", "s1");

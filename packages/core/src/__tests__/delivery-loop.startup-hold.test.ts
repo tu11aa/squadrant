@@ -2,7 +2,7 @@
 // (SessionStart seen, first Stop not yet), the wait is bounded, and nothing is dropped.
 import { unframe } from "./unframe.js";
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -88,22 +88,67 @@ describe("delivery-loop startup hold (#1209)", () => {
     expect(other.sent).toEqual(["first", "second"]);
   });
 
-  it("holds while the old session is gone and the new one has a live socket but no SessionStart yet, bounded", async () => {
-    let live = false;
-    const { sent, logs, ctx, deliv } = await setup({
-      activity: { get: () => ({ activity: "gone" }) },
-      captainRestartHost: { captainSocket: () => "/tmp/x.sock", socketLive: async () => live },
-    });
-    // socket not up yet: the normal path (nothing to hold behind)
-    live = true;
-    await deliv.deliveryTick!();
-    expect(sent).toEqual([]);
-    expect(logs.some((l) => l.includes("socket is up but its session has not started"))).toBe(true);
+  describe("a live socket whose session has not reported SessionStart", () => {
+    const withSocket = async (opts: { startedAfterSocket?: boolean | "none" }) => {
+      const sockDir = mkdtempSync(join(tmpdir(), "deliv-sock-"));
+      const sockPath = join(sockDir, "captain.sock");
+      writeFileSync(sockPath, ""); // stands in for the socket: only its creation time is read
+      const born = statSync(sockPath).birthtimeMs;
+      const r = await setup({
+        // no activity entry at all: first launch, or a daemon restart that rebuilt nothing
+        activity: { get: () => undefined },
+        captainRestartHost: { captainSocket: () => sockPath, socketLive: async () => true },
+      });
+      if (opts.startedAfterSocket !== "none") {
+        await recordCaptainHook({
+          stateRoot: r.stateRoot, project: "p", sub: "session-start", payload: { session_id: "s1", source: "compact" },
+          now: born + (opts.startedAfterSocket ? 5000 : -5000),
+        });
+      }
+      return r;
+    };
 
-    const realNow = Date.now;
-    Date.now = () => realNow() + SESSION_START_GRACE_MS + 1000;
-    try { await deliv.deliveryTick!(); } finally { Date.now = realNow; }
-    expect(sent).toEqual(["first", "second"]);
-    expect(ctx).toBeDefined();
+    it("first launch (no generation, no activity): held, then bounded", async () => {
+      const { sent, logs, deliv } = await withSocket({ startedAfterSocket: "none" });
+      await deliv.deliveryTick!();
+      expect(sent).toEqual([]);
+      expect(logs.some((l) => l.includes("has not reported SessionStart"))).toBe(true);
+
+      const realNow = Date.now;
+      Date.now = () => realNow() + SESSION_START_GRACE_MS + 1000;
+      try { await deliv.deliveryTick!(); } finally { Date.now = realNow; }
+      expect(sent).toEqual(["first", "second"]);
+      expect(logs.some((l) => l.includes("with no SessionStart — delivering"))).toBe(true);
+    });
+
+    it("a socket newer than the recorded SessionStart (new or resumed session, hooks still running): held", async () => {
+      const { sent, deliv } = await withSocket({ startedAfterSocket: false });
+      await deliv.deliveryTick!();
+      expect(sent).toEqual([]);
+    });
+
+    it("daemon restart with an empty activity map, healthy captain (SessionStart recorded after its socket): never held", async () => {
+      const { sent, deliv } = await withSocket({ startedAfterSocket: true });
+      await deliv.deliveryTick!();
+      expect(sent).toEqual(["first", "second"]);
+    });
+
+    it("a socket path that cannot be derived (the command workspace) is not an error and holds nothing", async () => {
+      const { sent, logs, deliv } = await setup({
+        captainRestartHost: { captainSocket: () => { throw new Error("project name is not a safe socket filename"); }, socketLive: async () => true },
+      });
+      await deliv.deliveryTick!();
+      expect(sent).toEqual(["first", "second"]);
+      expect(logs.some((l) => l.includes("unhandled error"))).toBe(false);
+    });
+
+    it("lifts as soon as the SessionStart arrives", async () => {
+      const { stateRoot, sent, deliv } = await withSocket({ startedAfterSocket: "none" });
+      await deliv.deliveryTick!();
+      expect(sent).toEqual([]);
+      await recordCaptainHook({ stateRoot, project: "p", sub: "session-start", payload: { session_id: "s1", source: "compact" }, now: Date.now() + 1000 });
+      await deliv.deliveryTick!();
+      expect(sent).toEqual(["first", "second"]);
+    });
   });
 });

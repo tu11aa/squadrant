@@ -1,6 +1,7 @@
 // src/control/daemon/delivery.ts
 // Mailbox notification + daemon-direct captain delivery loop (#332).
 import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
+import { statSync } from "node:fs";
 import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, REOFFER_AFTER_MS, BUSY_CAP_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
@@ -445,15 +446,24 @@ export function createDelivery(
   const captainStartingUp = async (project: string): Promise<boolean> => {
     if (ctx.captainAgentFor?.(project) !== "claude") return false;
     const now = Date.now();
-    const act = ctx.activity?.get(`captain:${project}`);
-    if (act && (act.activity === "gone" || act.activity === "ended")) {
-      const host = ctx.captainRestartHost;
-      const sock = host?.captainSocket(project);
-      if (host && sock && await host.socketLive(sock)) {
+    // (a) A live captain peer socket whose session has not reported SessionStart for the current generation: no
+    // generation yet (first launch), or the socket was created after the last recorded SessionStart (a new or resumed
+    // session whose hooks are still running). Independent of any earlier session or tracker state, so it also holds
+    // right after a daemon restart.
+    const host = ctx.captainRestartHost;
+    let sock: string | undefined;
+    // The command workspace is no captain (its name is no socket filename): nothing to gate there.
+    try { sock = project === cfg.commandName ? undefined : host?.captainSocket(project); } catch { sock = undefined; }
+    if (host && sock && await host.socketLive(sock)) {
+      const g = await readGeneration(stateRoot, project);
+      let born: number | undefined;
+      try { born = statSync(sock).birthtimeMs; } catch { /* unreadable: treat the socket as established */ }
+      const started = g ? (g.startedAt ?? Date.parse(g.since)) : undefined;
+      if (!g || (born !== undefined && Number.isFinite(started) && born > started!)) {
         const since = sessionWaitSince.get(project) ?? now;
         sessionWaitSince.set(project, since);
         if (now - since < SESSION_START_GRACE_MS) {
-          logGateOnce(project, "await-session", `delivery project=${project}: held — captain socket is up but its session has not started`);
+          logGateOnce(project, "await-session", `delivery project=${project}: held — captain socket is up but its session has not reported SessionStart`);
           return true;
         }
         logGateOnce(project, "await-session-lapsed", `delivery project=${project}: captain socket up ${Math.round((now - since) / 1000)}s with no SessionStart — delivering`);
