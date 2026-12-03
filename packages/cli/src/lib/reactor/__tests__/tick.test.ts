@@ -36,7 +36,10 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
   const failing = new Map<string, string>();
   const calls: string[] = [];
   const api: GhApi = {
-    viewer: async () => "me",
+    viewer: async () => {
+      if (w.viewerError) throw new Error(w.viewerError);
+      return "me";
+    },
     rateLimitReset: async () => w.reset,
     repoOf: async () => {
       throw new Error("unused");
@@ -71,6 +74,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
     delivered: true,
     reset: new Date(0).toISOString(),
     repoError: undefined as string | undefined,
+    viewerError: undefined as string | undefined,
     lookupLogged: new Set<string>(),
     clock: new Date(2026, 11, 1, 9, 0),
     cache: new Map<string, string | null>(),
@@ -91,6 +95,7 @@ function world(projects: Record<string, { repo?: string; subscribe?: string[] }>
         loggedLookupFailures: w.lookupLogged,
         log: (m) => logs.push(m),
         now: () => w.clock,
+        wakeMs: async () => undefined,
         ...extra,
       }),
   };
@@ -424,5 +429,162 @@ describe("runReactorTick lookup failures", () => {
     await w.run();
     expect(w.sent.core).toHaveLength(1);
     expect(w.sent.core[0]).toContain("core note");
+  });
+});
+
+describe("runReactorTick environment (sleep / offline)", () => {
+  const seed = async () => {
+    const w = world({ app: { repo: "acme/app" } });
+    w.open["acme/app"] = [pr()];
+    await w.run(); // baseline
+    return w;
+  };
+  const all = (w: ReturnType<typeof world>) => (w.sent.app ?? []).join("\n");
+  const healthFile = () => path.join(dir, "reactor", "sources", "github.health.json");
+
+  it("a poll spanning a sleep is discarded: no alert, no state move, retried next tick", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    const before = await fs.readFile(stateFile(), "utf8");
+    const healthBefore = await fs.readFile(healthFile(), "utf8");
+    w.open["acme/app"] = [pr({ comments: { x: cm("bob", "after sleep") } })];
+    let wall = 0;
+    let mono = 0;
+    const clock = { wall: () => wall, mono: () => mono };
+    w.clock = new Date(t0 + 2 * 60_000);
+    // the wall clock jumps 1h inside the poll while the monotonic clock barely moves
+    await w.run({ spanClock: clock, sources: [{ ...createGithubSource(), poll: async () => { wall += 3_600_000; mono += 5_000; throw new Error("reactor:github: timeout after 120000ms"); } }] });
+    expect(w.logs.join("\n")).toMatch(/slept or just woke/);
+    expect(all(w)).not.toMatch(/cannot read|timeout/);
+    expect(await fs.readFile(stateFile(), "utf8")).toBe(before);
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8"))).toEqual({ ...JSON.parse(healthBefore), interrupted: true });
+    // next tick, no sleep: the event is still found (nothing was dropped)
+    w.clock = new Date(t0 + 4 * 60_000);
+    await w.run();
+    expect(all(w)).toContain("after sleep");
+  });
+
+  it("a failure with DNS down: no alert, one log line, backoff retry, silent recovery", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "Command failed: gh api user --jq .login";
+    w.clock = new Date(t0 + 2 * 60_000);
+    await w.run({ isOnline: async () => false });
+    const h1 = JSON.parse(await fs.readFile(healthFile(), "utf8"));
+    expect(h1.offline).toMatchObject({ attempts: 1 });
+    expect(Date.parse(h1.pausedUntil) - w.clock.getTime()).toBe(240_000);
+    // paused: no poll at all during the backoff
+    w.calls.length = 0;
+    w.clock = new Date(t0 + 4 * 60_000);
+    await w.run({ isOnline: async () => false });
+    expect(w.calls).toEqual([]);
+    // after the backoff, still offline: one more attempt, longer wait, still a single log line
+    w.clock = new Date(t0 + 7 * 60_000);
+    await w.run({ isOnline: async () => false });
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8")).offline.attempts).toBe(2);
+    expect(w.logs.filter((l) => /machine offline/.test(l))).toHaveLength(1);
+    // back online
+    w.viewerError = undefined;
+    w.clock = new Date(t0 + 20 * 60_000);
+    await w.run();
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8")).offline).toBeUndefined();
+    expect(all(w)).not.toMatch(/GitHub reactor|offline|gh not usable/);
+  });
+
+  it("a long outage gives one 'machine offline' line on recovery", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "Command failed: gh api user --jq .login";
+    for (let min = 2; min <= 3 * 60; min += 12) {
+      w.clock = new Date(t0 + min * 60_000);
+      await w.run({ isOnline: async () => false });
+    }
+    expect(all(w)).toBe("");
+    w.viewerError = undefined;
+    w.clock = new Date(t0 + 3 * 60 * 60_000 + 15 * 60_000);
+    await w.run();
+    await w.run();
+    expect(all(w).match(/Machine offline from/g)).toHaveLength(1);
+    expect(all(w)).not.toMatch(/gh not usable/);
+  });
+
+  it("auth failure with the network up still alerts with its real cause", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "gh: authentication required";
+    for (let min = 2; min <= 40; min += 2) {
+      w.clock = new Date(t0 + min * 60_000);
+      await w.run({ isOnline: async () => true });
+    }
+    expect(all(w)).toMatch(/cannot read its topics since \d\d:\d\d: gh not usable: gh: authentication required/);
+    expect(existsSync(healthFile())).toBe(true);
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8")).offline).toBeUndefined();
+  });
+
+  it("rate limit never triggers the network check and still alerts at once", async () => {
+    const w = await seed();
+    w.failing.set("acme/app", "API rate limit exceeded");
+    w.reset = new Date(w.clock.getTime() + 600_000).toISOString();
+    w.clock = new Date(w.clock.getTime() + 120_000);
+    await w.run({ isOnline: async () => { throw new Error("must not be called"); } });
+    expect(all(w)).toMatch(/hit the GitHub API rate limit/);
+  });
+
+  it("the cursor does not move on a failed poll while offline", async () => {
+    const w = await seed();
+    const before = await fs.readFile(stateFile(), "utf8");
+    w.failing.set("acme/app", "dial tcp: lookup api.github.com: no such host");
+    w.open["acme/app"] = [pr({ comments: { x: cm("bob", "missed?") } })];
+    w.clock = new Date(w.clock.getTime() + 120_000);
+    await w.run({ isOnline: async () => false });
+    expect(await fs.readFile(stateFile(), "utf8")).toBe(before);
+    w.failing.clear();
+    w.clock = new Date(w.clock.getTime() + 20 * 60_000);
+    await w.run();
+    expect(all(w)).toContain("missed?");
+  });
+  it("a failure just after a (dark) wake is discarded, not alerted, and does not count toward the 30-minute clock", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "Command failed: gh api user --jq .login";
+    // real failures from t0+2 to t0+20 (network up): the clock starts
+    for (let min = 2; min <= 20; min += 2) {
+      w.clock = new Date(t0 + min * 60_000);
+      await w.run({ isOnline: async () => true });
+    }
+    // a DarkWake at t0+22: wake time is the poll's own moment, so the failure is discarded
+    w.clock = new Date(t0 + 22 * 60_000);
+    const wall = () => w.clock.getTime();
+    await w.run({ isOnline: async () => true, spanClock: { wall, mono: wall }, wakeMs: async () => wall() - 5000 });
+    expect(w.logs.join("\n")).toMatch(/slept or just woke/);
+    expect(JSON.parse(await fs.readFile(healthFile(), "utf8")).interrupted).toBe(true);
+    // 25 minutes of failures later the clock (restarted at t0+24) has not reached 30 min yet
+    for (let min = 24; min <= 48; min += 2) {
+      w.clock = new Date(t0 + min * 60_000);
+      await w.run({ isOnline: async () => true });
+    }
+    expect(all(w)).toBe("");
+    // and it does alert once 30 min have passed since the restart
+    w.clock = new Date(t0 + 56 * 60_000);
+    await w.run({ isOnline: async () => true });
+    expect(all(w)).toMatch(/cannot read its topics since/);
+  });
+
+  it("offline time does not count toward a real failure's clock", async () => {
+    const w = await seed();
+    const t0 = w.clock.getTime();
+    w.viewerError = "gh: authentication required";
+    w.clock = new Date(t0 + 2 * 60_000);
+    await w.run({ isOnline: async () => true });
+    w.viewerError = "Command failed: gh api user --jq .login";
+    w.clock = new Date(t0 + 20 * 60_000);
+    await w.run({ isOnline: async () => false }); // offline from here
+    w.clock = new Date(t0 + 50 * 60_000);
+    w.viewerError = "gh: authentication required";
+    await w.run({ isOnline: async () => true }); // back, still failing: clock restarts here, no alert yet
+    expect(all(w)).toBe("");
+    w.clock = new Date(t0 + 82 * 60_000);
+    await w.run({ isOnline: async () => true });
+    expect(all(w)).toMatch(/cannot read its topics since/);
   });
 });
