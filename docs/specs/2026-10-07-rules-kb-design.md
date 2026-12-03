@@ -259,7 +259,7 @@ Unanswered items stay `proposed` and never go live by default.
 
 | Agent | Prompt | After a read | Session | Ships |
 |---|---|---|---|---|
-| claude | `UserPromptSubmit` | `PostToolUse`(Read). New: PostToolUse is currently excluded at `native-hook-source.ts:18` and must be added | `SessionStart` (one-line KB summary) | first (hooks managed via #615) |
+| claude | `UserPromptSubmit` (+ `PreToolUse` command hints, #1208: `matchCommandRules` in core, thin Claude adapter) | `PostToolUse`(Read). New: PostToolUse is currently excluded at `native-hook-source.ts:18` and must be added | `SessionStart` (one-line KB summary) | first (hooks managed via #615) |
 | codex | `UserPromptSubmit` | `PostToolUse` | `SessionStart` | after a live check |
 | gemini | `BeforeAgent` | `AfterTool` | `SessionStart` | after a live check |
 | opencode | `chat.message` plugin | `tool.execute.after` plugin | plugin init | after a live check (the APIs are experimental) |

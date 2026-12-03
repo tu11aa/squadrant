@@ -166,6 +166,21 @@ describe("rulesHookOutput (#899)", () => {
     expect(await read(path.join(projDir, "contracts", "A.sol"), "Edit", "r3")).toBe("");
     expect(mapHookSub("post-tool-use", {}, "t")).toBeNull();
   });
+  it("PreToolUse(Bash) → hint for a matching command as PreToolUse additionalContext, never a deny (#1208)", async () => {
+    const d = path.join(root, "kb", "saitex", "shared", "rules", "git");
+    fs.writeFileSync(path.join(d, "git.gh-stack.md"),
+      "---\nid: git.gh-stack\ndomain: coding\nmodality: must\nstatus: active\nsources:\n  - { ref: r, sha: s, quote: q }\n"
+      + "triggers:\n  keywords: [gh stack]\n---\nBase stacks on develop.\n");
+    const pre = (payload: object) => rulesHookOutput("pre-tool-use", payload, opts());
+    const out = JSON.parse(await pre({ session_id: "p1", tool_name: "Bash", tool_input: { command: "gh stack link 2 1" } }));
+    expect(out.hookSpecificOutput.hookEventName).toBe("PreToolUse");
+    expect(out.hookSpecificOutput.additionalContext).toContain("git.gh-stack");
+    expect(out.hookSpecificOutput.permissionDecision).toBeUndefined();
+    expect(await pre({ session_id: "p2", tool_name: "Bash", tool_input: { command: "ls" } })).toBe("");
+    expect(await pre({ session_id: "p3", tool_name: "Edit", tool_input: { file_path: "gh stack" } })).toBe("");
+    expect(await rulesHookOutput("pre-tool-use", { tool_name: "Bash", tool_input: { command: "gh stack" } },
+      opts({ loadCfg: () => { throw new Error("bad config"); } }))).toBe("");
+  });
   it("no subscription, env off, other subs → empty", async () => {
     expect(await rulesHookOutput("session-start", {}, opts({ loadCfg: () => cfg() }))).toBe("");
     expect(await rulesHookOutput("session-start", {}, opts({ env: { SQUADRANT_RULES_INJECT: "0" } }))).toBe("");
