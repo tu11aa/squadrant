@@ -1,7 +1,8 @@
 // src/control/daemon/delivery.ts
 // Mailbox notification + daemon-direct captain delivery loop (#332).
 import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
-import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, REOFFER_AFTER_MS, BUSY_CAP_MS } from "../receipts.js";
+import { statSync } from "node:fs";
+import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, REOFFER_AFTER_MS, BUSY_CAP_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
@@ -23,6 +24,13 @@ import type { DaemonContext } from "./context.js";
 import type { LivenessRegistry } from "./liveness-registry.js";
 
 const CURSOR_SUBSCRIBER = "captain";
+
+/**
+ * #1209: how long a captain whose old session is gone may have a live peer socket and still no SessionStart before the
+ * backlog goes out anyway. Claude binds the socket before its SessionStart hooks finish (they can take seconds), and
+ * the launch prompt is the first turn only if nothing is delivered in that gap.
+ */
+export const SESSION_START_GRACE_MS = 30_000;
 
 // Must-deliver event kinds that bypass the stale-skip path (#474 D1).
 // Includes terminal transitions (done/failed/cancelled), task.blocked, task.timeout (a silent
@@ -422,6 +430,59 @@ export function createDelivery(
   // #890: last seq per project whose stale-* outcome was logged — a deferred
   // stale head used to re-log on every retry (~1/s), flooding the log for hours.
   const lastStaleLogged = new Map<string, number>();
+  // #1209: first-turn gate state, per project — what was last logged, and when a live socket first lacked a session.
+  const startupGateLogged = new Map<string, string>();
+  const sessionWaitSince = new Map<string, number>();
+  const logGateOnce = (project: string, state: string, line: string): void => {
+    if (startupGateLogged.get(project) === state) return;
+    startupGateLogged.set(project, state);
+    log(line);
+  };
+  /**
+   * #1209: true while the captain's launch prompt must be its first turn. Two parts, both bounded and never dropping:
+   * (1) the old session is gone and the new one has opened its peer socket but not yet reported SessionStart, and
+   * (2) the new session is in its startup turn (SessionStart seen, first Stop not yet). The entries stay on the mailbox.
+   */
+  const captainStartingUp = async (project: string): Promise<boolean> => {
+    if (ctx.captainAgentFor?.(project) !== "claude") return false;
+    const now = Date.now();
+    // (a) A live captain peer socket whose session has not reported SessionStart for the current generation: no
+    // generation yet (first launch), or the socket was created after the last recorded SessionStart (a new or resumed
+    // session whose hooks are still running). Independent of any earlier session or tracker state, so it also holds
+    // right after a daemon restart.
+    const host = ctx.captainRestartHost;
+    let sock: string | undefined;
+    // The command workspace is no captain (its name is no socket filename): nothing to gate there.
+    try { sock = project === cfg.commandName ? undefined : host?.captainSocket(project); } catch { sock = undefined; }
+    if (host && sock && await host.socketLive(sock)) {
+      const g = await readGeneration(stateRoot, project);
+      let born: number | undefined;
+      try { born = statSync(sock).birthtimeMs; } catch { /* unreadable: treat the socket as established */ }
+      const started = g ? (g.startedAt ?? Date.parse(g.since)) : undefined;
+      if (!g || (born !== undefined && Number.isFinite(started) && born > started!)) {
+        const since = sessionWaitSince.get(project) ?? now;
+        sessionWaitSince.set(project, since);
+        if (now - since < SESSION_START_GRACE_MS) {
+          logGateOnce(project, "await-session", `delivery project=${project}: held — captain socket is up but its session has not reported SessionStart`);
+          return true;
+        }
+        logGateOnce(project, "await-session-lapsed", `delivery project=${project}: captain socket up ${Math.round((now - since) / 1000)}s with no SessionStart — delivering`);
+        return false;
+      }
+    }
+    sessionWaitSince.delete(project);
+    const hold = startupHold(await readGeneration(stateRoot, project), now);
+    if (hold === "held") {
+      logGateOnce(project, "startup", `delivery project=${project}: held until the captain's first turn (its launch prompt) ends`);
+      return true;
+    }
+    if (hold === "lapsed") {
+      logGateOnce(project, "startup-lapsed", `delivery project=${project}: first turn did not end within ${STARTUP_HOLD_MS / 1000}s — delivering`);
+      return false;
+    }
+    startupGateLogged.delete(project);
+    return false;
+  };
 
   // Re-entrancy guard: each tick does multiple slow cmux subprocess calls and
   // can exceed the 1s interval.
@@ -472,6 +533,8 @@ export function createDelivery(
         // #1015: a captain /compact is armed or running — type nothing. Entries stay on the
         // durable mailbox, the cursor does not move, and they deliver in order afterwards.
         if (ctx.captainDeliveryHeld?.(project)) continue;
+        // #1209: the launch prompt is the captain's first turn — hold the backlog behind it.
+        if (await captainStartingUp(project)) continue;
 
         const projCfg = cfg.projects?.[project];
         const captainTitle = project === cfg.commandName
