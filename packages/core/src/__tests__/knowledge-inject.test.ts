@@ -80,7 +80,12 @@ describe("computeRulesInjection — SessionStart", () => {
       { id: "a.three", modality: "must-not", status: "active", statement: "Three.", layer: "kb:saitex" },
     ] as never, 2);
     expect(ids).toEqual(["a.three", "a.one"]);
-    expect(text).toContain("+1 more: squadrant rules list --brief");
+    expect(text).toContain("Only 2 of 3 MUST/MUST-NOT rules are shown");
+    expect(text).toContain("1 more are NOT in your context");
+    expect(text).toContain("Search rules before git/PR/DB actions: squadrant rules search <keywords>");
+  });
+  it("no overflow warning when every rule fits", () => {
+    expect(computeRulesInjection(input({}))!).not.toContain("NOT in your context");
   });
   describe("score ordering (#1114)", () => {
     const r = (id: string, modality = "must", extra = {}) => ({ id, modality, status: "active", statement: `${id}.`, layer: "kb:saitex", ...extra });
@@ -218,6 +223,40 @@ describe("computeRulesInjection — false positives (flooros captain feedback)",
     fs.writeFileSync(brief, "## Objective\nCreate a new branch and commit the fix.\n");
     const text = prompt(`Full task is at ${brief} — cat it and follow it exactly. --- COMPLETION PROTOCOL (required): run squadrant crew signal done`, "fp7");
     expect(text).toContain("git.branch-naming");
+  });
+});
+
+describe("computeRulesInjection — PreToolUse hints (#1208)", () => {
+  const bash = (command: string, session = "pt1") =>
+    input({ event: "pre-tool", payload: { session_id: session, tool_name: "Bash", tool_input: { command } } });
+  beforeEach(() => {
+    put("git.stacked-prs-gh-stack", "must", "Stack PRs with gh stack, based on develop.", ["gh stack", "stacked prs"]);
+  });
+  it("a Bash command naming a trigger phrase gets the rule as a command block", () => {
+    const text = computeRulesInjection(bash("gh stack link 2 1"))!;
+    expect(text).toContain('<squadrant-project-rules match="command">');
+    expect(text).toContain("MUST git.stacked-prs-gh-stack:");
+    expect(text).not.toContain("git.branch-naming");
+  });
+  it("a crew send message is matched too; other tools are not", () => {
+    const send = input({ event: "pre-tool", payload: { session_id: "pt2", tool_name: "mcp__squadrant__crew_send", tool_input: { message: "use gh stack here" } } });
+    expect(computeRulesInjection(send)).toContain("git.stacked-prs-gh-stack");
+    const read = input({ event: "pre-tool", payload: { session_id: "pt3", tool_name: "Read", tool_input: { file_path: "gh stack" } } });
+    expect(computeRulesInjection(read)).toBeNull();
+  });
+  it("a non-matching command adds nothing", () => {
+    expect(computeRulesInjection(bash("ls -la"))).toBeNull();
+  });
+  it("does not repeat a rule already shown in the session", () => {
+    expect(computeRulesInjection(bash("gh stack view"))).toContain("git.stacked-prs-gh-stack");
+    expect(computeRulesInjection(bash("gh stack view"))).toBeNull();
+  });
+  it("only active must/must-not rules are hinted", () => {
+    expect(computeRulesInjection(bash("write a function"))).toBeNull(); // style.prefer-short is 'should'
+  });
+  it("an unreadable KB never throws", () => {
+    fs.rmSync(path.join(root, "kb"), { recursive: true, force: true });
+    expect(() => computeRulesInjection(bash("gh stack link 2 1", "pt9"))).not.toThrow();
   });
 });
 

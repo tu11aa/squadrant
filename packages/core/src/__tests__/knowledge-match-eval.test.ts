@@ -138,7 +138,7 @@ describe("budget, once per session, overflow", () => {
     const { ids: shown, hiddenIds, text } = formatSessionContext(["biz"], rules as never);
     expect(shown.length).toBeLessThan(20);
     expect(shown.length + hiddenIds.length).toBe(20);
-    expect(text).toContain(`+${hiddenIds.length} more`);
+    expect(text).toContain(`${hiddenIds.length} more are NOT in your context`);
   });
   it("audits read injections with trigger 'tool'", () => {
     read("contracts/A.sol");

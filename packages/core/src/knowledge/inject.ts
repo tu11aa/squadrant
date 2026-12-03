@@ -110,7 +110,10 @@ export function formatSessionContext(
     PRECEDENCE_LINE,
     ...shown.map(line),
   ];
-  if (hard.length > shown.length) lines.push(`+${hard.length - shown.length} more: squadrant rules list --brief`);
+  if (hard.length > shown.length) {
+    lines.push(`⚠ Only ${shown.length} of ${hard.length} MUST/MUST-NOT rules are shown above; ${hard.length - shown.length} more are NOT in your context. `
+      + "Search rules before git/PR/DB actions: squadrant rules search <keywords> (full list: squadrant rules list --brief).");
+  }
   if (index.length) {
     lines.push("Other knowledge for this project (one line each; full text: `squadrant knowledge show <id>`):", ...listed.map(line));
     if (index.length > listed.length) lines.push(`+${index.length - listed.length} more: squadrant knowledge list`);
@@ -218,16 +221,51 @@ function promptText(prompt: string): string {
 }
 
 export function formatPromptContext(
-  hits: SearchHit<Injectable>[], match: "prompt" | "read" = "prompt", overflowIds: string[] = [], showCmd = "squadrant rules show",
+  hits: SearchHit<Injectable>[], match: "prompt" | "read" | "command" = "prompt", overflowIds: string[] = [], showCmd = "squadrant rules show",
 ): string {
   return [
     `<squadrant-project-rules match="${match}">`,
-    `Rules that may apply to this ${match === "read" ? "file" : "prompt"}. ${DATA_NOTE}`,
+    `Rules that may apply to this ${match === "read" ? "file" : match === "command" ? "command" : "prompt"}. ${DATA_NOTE}`,
     ...hits.map((h) => line(h.rule)),
     ...(overflowIds.length ? [`+${overflowIds.length} more: ${showCmd} ${overflowIds.join(" ")}`] : []),
     CITE_NOTE,
     "</squadrant-project-rules>",
   ].join("\n");
+}
+
+const SEND_TOOL_RE = /^mcp__squadrant__crew_send$/;
+const MAX_COMMAND_CHARS = 4000;
+
+/** The text a pre-tool payload will act on: a shell tool's command, or a crew send's message. Null for any other tool. */
+export function preToolText(payload: unknown): string | null {
+  const q = (typeof payload === "object" && payload !== null ? payload : {}) as { tool_name?: unknown; tool_input?: unknown };
+  const tool = typeof q.tool_name === "string" ? q.tool_name : "";
+  const input = (typeof q.tool_input === "object" && q.tool_input !== null ? q.tool_input : {}) as Record<string, unknown>;
+  const raw = SHELL_TOOLS.has(tool.toLowerCase()) ? (input.command ?? input.cmd) : SEND_TOOL_RE.test(tool) ? input.message : undefined;
+  const text = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string").join(" ") : raw;
+  return typeof text === "string" && text.trim() ? text.slice(0, MAX_COMMAND_CHARS) : null;
+}
+
+/**
+ * Active must/must-not rules whose curated trigger phrase (keyword/expanded, e.g. "gh stack", "force") appears as whole
+ * words in `text`. Multi-word phrases outrank single words; must-not before must. No model, no search index: one pass.
+ */
+export function matchCommandRules<T extends Matchable & { modality?: string }>(rules: T[], text: string): SearchHit<T>[] {
+  const hay = text.toLowerCase().replace(/\s+/g, " ");
+  const hits: SearchHit<T>[] = [];
+  for (const rule of rules) {
+    if (rule.status !== "active" || (rule.modality !== "must" && rule.modality !== "must-not")) continue;
+    let score = 0;
+    let matched = 0;
+    for (const p of new Set([...(rule.triggers?.keywords ?? []), ...(rule.triggers?.expanded ?? [])].map((k) => k.toLowerCase().trim()))) {
+      if (p.length < 3) continue;
+      const re = new RegExp(`(^|[^a-z0-9])${escapeRe(p).replace(/\s+/g, " ")}(s|es)?($|[^a-z0-9])`);
+      if (re.test(hay)) { matched++; score += p.includes(" ") ? 6 : 3; }
+    }
+    if (matched) hits.push({ rule, score, matched, curated: true });
+  }
+  const mod = (r: Matchable & { modality?: string }) => (r.modality === "must-not" ? 0 : 1);
+  return hits.sort((a, b) => b.score - a.score || mod(a.rule) - mod(b.rule) || a.rule.id.localeCompare(b.rule.id));
 }
 
 const READ_TOOLS = new Set(["read", "read_file", "readfile", "view"]);
@@ -322,7 +360,7 @@ export async function withBudget<T>(fn: () => T | Promise<T>, budgetMs = INJECT_
 
 // ── hook entry point ────────────────────────────────────────────────
 
-export type RulesInjectEvent = "session-start" | "prompt-submit" | "post-read";
+export type RulesInjectEvent = "session-start" | "prompt-submit" | "post-read" | "pre-tool";
 
 export interface RulesInjectInput {
   event: RulesInjectEvent;
@@ -395,6 +433,14 @@ export function computeRulesInjection(i: RulesInjectInput): string | null {
     return text;
   }
 
+  if (i.event === "pre-tool") {
+    const text = preToolText(p);
+    if (!text) return null;
+    const hits = matchCommandRules(resolveProjectRules(i.cfg, project).rules, text);
+    const seenNow = sessionId ? readSeenRules(i.stateRoot, sessionId) : new Set<string>();
+    return deliver(i, project, sessionId, "tool", "command", hits, seenNow, []);
+  }
+
   // Rules keep their Phase 1 loader; other opted-in domains come from the read set (ids are globally unique, D4).
   const match = i.domains?.match ?? ["rules"];
   const rules: Injectable[] = [
@@ -431,7 +477,7 @@ function liveItems(i: RulesInjectInput, project: string, domains: KbDomain[]): K
 
 /** Drop seen rules, apply the injection budget, audit, record, format. Null when nothing is left to show. */
 function deliver(
-  i: RulesInjectInput, project: string, sessionId: string | null, trigger: "prompt" | "tool", match: "prompt" | "read",
+  i: RulesInjectInput, project: string, sessionId: string | null, trigger: "prompt" | "tool", match: "prompt" | "read" | "command",
   candidates: SearchHit<Injectable>[], seen: ReadonlySet<string>, belowBar: SearchHit<Injectable>[],
 ): string | null {
   const fresh = candidates.filter((h) => !seen.has(h.rule.id));

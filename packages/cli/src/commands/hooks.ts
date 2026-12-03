@@ -11,7 +11,7 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, recordCaptainHook, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
+import { sendRequest, readUndelivered, recordCaptainHook, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, preToolText, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
@@ -167,7 +167,7 @@ export async function compactLedgerContext(project: string): Promise<string> {
   }
 }
 
-type RulesSub = { event: "session-start" | "prompt-submit" | "post-read"; hookEventName: string };
+type RulesSub = { event: "session-start" | "prompt-submit" | "post-read" | "pre-tool"; hookEventName: string };
 
 /** Per agent: hook sub-command → rules event and the hookEventName the agent expects back. */
 const RULES_HOOK_SUBS: Record<string, Record<string, RulesSub>> = {
@@ -175,6 +175,8 @@ const RULES_HOOK_SUBS: Record<string, Record<string, RulesSub>> = {
     "session-start": { event: "session-start", hookEventName: "SessionStart" },
     "prompt-submit": { event: "prompt-submit", hookEventName: "UserPromptSubmit" },
     "post-tool-use": { event: "post-read", hookEventName: "PostToolUse" },
+    // #1208: hints for a Bash command / crew send; never a deny (the guards below own those).
+    "pre-tool-use": { event: "pre-tool", hookEventName: "PreToolUse" },
   },
   codex: {
     "session-start": { event: "session-start", hookEventName: "SessionStart" },
@@ -213,6 +215,8 @@ export async function rulesHookOutput(
   const map = RULES_HOOK_SUBS[agent]?.[sub];
   if (!map) return "";
   if (opts.env.SQUADRANT_RULES_INJECT === "0") return "";
+  // Runs on every tool call: skip the config load unless this is a command the hints can match.
+  if (map.event === "pre-tool" && !preToolText(payload)) return "";
   const ctx = await withBudget(() => computeRulesInjection({
     event: map.event, payload, env: opts.env, cwd: opts.cwd, project: opts.project, agent,
     cfg: (opts.loadCfg ?? loadConfig)(),
@@ -350,7 +354,8 @@ export function hooksCommand(): Command {
           }
         } catch { /* best-effort */ }
       }
-      if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
+      // A PreToolUse hint is written only after the deny guards below pass: stdout must stay one JSON object.
+      if (rulesOut && sub !== "pre-tool-use") await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
 
       // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env
       // vars, so they'd otherwise no-op below without this. Best-effort,
@@ -408,10 +413,13 @@ export function hooksCommand(): Command {
         }
       }
 
+      const flushHints = async () => {
+        if (sub === "pre-tool-use" && rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
+      };
       const taskId = process.env.SQUADRANT_CREW_TASK_ID;
       const project = process.env.SQUADRANT_CREW_PROJECT;
       // Not a crew session — no-op (hook fires for all claude processes).
-      if (!taskId || !project) { process.exit(0); }
+      if (!taskId || !project) { await flushHints(); process.exit(0); }
 
       // #556: the broad ("" matcher) pre-tool-use hook fires for every tool
       // call, including Write/Edit/MultiEdit/NotebookEdit/Bash — the only
@@ -432,6 +440,7 @@ export function hooksCommand(): Command {
           process.exit(0);
         }
       }
+      await flushHints();
 
       // #1089: a manual /compact fires no UserPromptSubmit and no Stop; PreCompact marks it for the
       // daemon so the SessionStart(compact) that follows can close the turn. Auto-compacts are skipped.
