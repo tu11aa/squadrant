@@ -246,12 +246,34 @@ export function preToolText(payload: unknown): string | null {
   return typeof text === "string" && text.trim() ? text.slice(0, MAX_COMMAND_CHARS) : null;
 }
 
+const wordsRe = (p: string) => new RegExp(`(^|[^a-z0-9])${escapeRe(p).replace(/\\s+/g, " ")}(s|es)?($|[^a-z0-9])`);
+
+/** Per command segment (split on && ; | newline): the leading 2- and 3-word phrases, e.g. `gh pr`, `gh pr edit`. */
+export function commandHeads(text: string): string[] {
+  const heads = new Set<string>();
+  for (const seg of text.toLowerCase().split(/&&|\|\||[;|\n]/)) {
+    const words = seg.trim().split(/\s+/).filter((w) => w && !/^\w+=/.test(w));
+    const plain: string[] = [];
+    for (const w of words) { if (w.startsWith("-") || !/^[a-z][a-z0-9_.-]*$/.test(w)) break; plain.push(w); if (plain.length === 3) break; }
+    for (let n = 2; n <= plain.length; n++) heads.add(plain.slice(0, n).join(" "));
+  }
+  return [...heads];
+}
+
+/** Literal `--flag` tokens in the text. */
+const commandFlags = (text: string): string[] => [...new Set(text.toLowerCase().match(/(?<![\w-])--[a-z][a-z0-9-]*/g) ?? [])];
+
 /**
- * Active must/must-not rules whose curated trigger phrase (keyword/expanded, e.g. "gh stack", "force") appears as whole
- * words in `text`. Multi-word phrases outrank single words; must-not before must. No model, no search index: one pass.
+ * Active must/must-not rules that fit a command, scored: a curated trigger phrase (keyword/expanded, whole words) is
+ * 6 for several words and 3 for one; the command's head phrase (`gh stack`, `gh pr edit`, per segment split on
+ * && ; | newline) found in the rule's id (-/. as spaces) or statement is 5 (6 for three words), in its body 1; a
+ * `--flag` the rule names literally adds 2 (statement) or 1 (body). So rules with no keywords still fire, and a lone
+ * generic keyword (`status`) ranks below a head-phrase match. Ties: must-not, then id.
  */
 export function matchCommandRules<T extends Matchable & { modality?: string }>(rules: T[], text: string): SearchHit<T>[] {
   const hay = text.toLowerCase().replace(/\s+/g, " ");
+  const heads = commandHeads(text).map((h) => ({ h, re: wordsRe(h), n: h.split(" ").length }));
+  const flags = commandFlags(text).map((f) => ({ f, re: new RegExp(`(^|[^\\w-])${escapeRe(f)}($|[^\\w-])`) }));
   const hits: SearchHit<T>[] = [];
   for (const rule of rules) {
     if (rule.status !== "active" || (rule.modality !== "must" && rule.modality !== "must-not")) continue;
@@ -259,10 +281,22 @@ export function matchCommandRules<T extends Matchable & { modality?: string }>(r
     let matched = 0;
     for (const p of new Set([...(rule.triggers?.keywords ?? []), ...(rule.triggers?.expanded ?? [])].map((k) => k.toLowerCase().trim()))) {
       if (p.length < 3) continue;
-      const re = new RegExp(`(^|[^a-z0-9])${escapeRe(p).replace(/\s+/g, " ")}(s|es)?($|[^a-z0-9])`);
-      if (re.test(hay)) { matched++; score += p.includes(" ") ? 6 : 3; }
+      if (wordsRe(p).test(hay)) { matched++; score += p.includes(" ") ? 6 : 3; }
     }
-    if (matched) hits.push({ rule, score, matched, curated: true });
+    const curated = matched > 0;
+    const idText = rule.id.toLowerCase().replace(/[-._]+/g, " ");
+    const head = itemHeadline(rule).toLowerCase();
+    const body = rule.body.toLowerCase();
+    let best = 0;
+    for (const { re, n } of heads) {
+      if (re.test(idText) || re.test(head)) best = Math.max(best, n >= 3 ? 6 : 5);
+      else if (re.test(body)) best = Math.max(best, 1);
+    }
+    let flagScore = 0;
+    for (const { re } of flags) flagScore = Math.max(flagScore, re.test(head) ? 2 : re.test(body) ? 1 : 0);
+    score += best + flagScore;
+    if (best + flagScore > 0) matched++;
+    if (matched) hits.push({ rule, score, matched, curated });
   }
   const mod = (r: Matchable & { modality?: string }) => (r.modality === "must-not" ? 0 : 1);
   return hits.sort((a, b) => b.score - a.score || mod(a.rule) - mod(b.rule) || a.rule.id.localeCompare(b.rule.id));
@@ -333,6 +367,17 @@ export function recordSeenRules(stateRoot: string, sessionId: string, ids: strin
 }
 
 /** Delete session files untouched for a week. Cheap: one readdir + stat per file. */
+/** Tool-time hints dedup per (rule, command head) with a TTL, apart from the session/prompt seen set: a rule shown at session start must still be hinted when the command comes up, and a /compact (SessionStart source=compact) clears it. */
+export const TOOL_HINT_TTL_MS = 30 * 60 * 1000;
+const toolHintFile = (stateRoot: string, sessionId: string) => sessionFile(stateRoot, sessionId).replace(/\.json$/, ".tool.json");
+
+function readToolHints(stateRoot: string, sessionId: string, now: number): Record<string, number> {
+  try {
+    const o = JSON.parse(fs.readFileSync(toolHintFile(stateRoot, sessionId), "utf8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(o).filter((e): e is [string, number] => typeof e[1] === "number" && now - e[1] < TOOL_HINT_TTL_MS));
+  } catch { return {}; }
+}
+
 export function pruneSeenRules(stateRoot: string, now = Date.now()): void {
   const dir = injectStateDir(stateRoot);
   let names: string[];
@@ -421,6 +466,8 @@ export function computeRulesInjection(i: RulesInjectInput): string | null {
   const sessionId = typeof p.session_id === "string" && p.session_id ? p.session_id : null;
 
   if (i.event === "session-start") {
+    // A compact wipes what the tool-time hints put in context: let them fire again.
+    if (sessionId && (p as { source?: unknown }).source === "compact") { try { fs.unlinkSync(toolHintFile(i.stateRoot, sessionId)); } catch { /* none */ } }
     const rules = resolveProjectRules(i.cfg, project).rules;
     const index = liveItems(i, project, (i.domains?.index ?? []).filter((d) => d !== "rules" && d !== "profile"));
     const { text, ids, hiddenIds } = formatSessionContext(kbs, rules, SESSION_RULE_CAP, index, readSessionScores(i.cfg, kbs));
@@ -437,8 +484,17 @@ export function computeRulesInjection(i: RulesInjectInput): string | null {
     const text = preToolText(p);
     if (!text) return null;
     const hits = matchCommandRules(resolveProjectRules(i.cfg, project).rules, text);
-    const seenNow = sessionId ? readSeenRules(i.stateRoot, sessionId) : new Set<string>();
-    return deliver(i, project, sessionId, "tool", "command", hits, seenNow, []);
+    const now = Date.now();
+    const head = commandHeads(text)[0] ?? "";
+    const key = (id: string) => `${id}|${head}`;
+    const shownBefore = sessionId ? readToolHints(i.stateRoot, sessionId, now) : {};
+    const seenNow = new Set(hits.map((h) => h.rule.id).filter((id) => key(id) in shownBefore));
+    return deliver(i, project, sessionId, "tool", "command", hits, seenNow, [], (ids) => {
+      if (!sessionId) return;
+      const next = { ...shownBefore, ...Object.fromEntries(ids.map((id) => [key(id), now])) };
+      fs.mkdirSync(injectStateDir(i.stateRoot), { recursive: true });
+      fs.writeFileSync(toolHintFile(i.stateRoot, sessionId), JSON.stringify(next));
+    });
   }
 
   // Rules keep their Phase 1 loader; other opted-in domains come from the read set (ids are globally unique, D4).
@@ -479,6 +535,7 @@ function liveItems(i: RulesInjectInput, project: string, domains: KbDomain[]): K
 function deliver(
   i: RulesInjectInput, project: string, sessionId: string | null, trigger: "prompt" | "tool", match: "prompt" | "read" | "command",
   candidates: SearchHit<Injectable>[], seen: ReadonlySet<string>, belowBar: SearchHit<Injectable>[],
+  record?: (ids: string[]) => void,
 ): string | null {
   const fresh = candidates.filter((h) => !seen.has(h.rule.id));
   const { shown, overflow } = applyBudget(fresh, (r) => line(r).length);
@@ -488,7 +545,8 @@ function deliver(
       .map((h) => ({ rule: h.rule, event: "item.suppressed" as const, score: h.score })),
   ]);
   if (!shown.length) return null;
-  if (sessionId) recordSeenRules(i.stateRoot, sessionId, shown.map((h) => h.rule.id));
+  if (record) record(shown.map((h) => h.rule.id));
+  else if (sessionId) recordSeenRules(i.stateRoot, sessionId, shown.map((h) => h.rule.id));
   const showCmd = overflow.every((h) => isRule(h.rule)) ? "squadrant rules show" : "squadrant knowledge show";
   return formatPromptContext(shown, match, overflow.map((h) => h.rule.id), showCmd);
 }

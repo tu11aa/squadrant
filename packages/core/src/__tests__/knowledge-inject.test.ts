@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { getDefaultConfig, type SquadrantConfig } from "@squadrant/shared";
 import {
-  appendAudit, computeRulesInjection, cleanPromptQuery, isSystemPrompt, formatSessionContext, readSessionScores, injectStateDir, kbRulesDir,
+  appendAudit, computeRulesInjection, cleanPromptQuery, isSystemPrompt, formatSessionContext, matchCommandRules, readSessionScores, injectStateDir, kbRulesDir,
   pruneSeenRules, recordSeenRules, readSeenRules, resolveInjectProject, withBudget, type RulesInjectInput,
 } from "../knowledge/index.js";
 
@@ -247,9 +247,49 @@ describe("computeRulesInjection — PreToolUse hints (#1208)", () => {
   it("a non-matching command adds nothing", () => {
     expect(computeRulesInjection(bash("ls -la"))).toBeNull();
   });
-  it("does not repeat a rule already shown in the session", () => {
+  it("does not repeat the same rule for the same command head", () => {
     expect(computeRulesInjection(bash("gh stack view"))).toContain("git.stacked-prs-gh-stack");
     expect(computeRulesInjection(bash("gh stack view"))).toBeNull();
+  });
+  it("rules without keywords match by the command head in id/statement, and by a flag they name", () => {
+    const bare = (id: string, statement: string) => {
+      const dir = path.join(kbRulesDir(cfg(), "saitex"), "coding");
+      fs.writeFileSync(path.join(dir, `${id}.md`), `---\nid: ${id}\ndomain: coding\nmodality: must\nstatus: active\nsources:\n  - { ref: r, sha: s, quote: q }\n---\n${statement}\n`);
+    };
+    bare("tool.alpha-stack-base", "Always create alpha stack branches from the trunk.");
+    bare("tool.retarget-pr", "When you run beta pr edit never pass --rebase-onto.");
+    const t = (c: string, s: string) => computeRulesInjection(bash(c, s)) ?? "";
+    expect(t("alpha stack link 2 1", "b1")).toContain("tool.alpha-stack-base");
+    expect(t("cd x && alpha stack submit", "b2")).toContain("tool.alpha-stack-base");
+    expect(t("beta pr edit 5 --rebase-onto feat/x", "b3")).toContain("tool.retarget-pr");
+    expect(t("beta pr view 5", "b4")).not.toContain("tool.alpha-stack-base");
+  });
+  it("a keyword-less rule ranks below a curated hit", () => {
+    const rules = [
+      { id: "x.bare-gh-stack", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex" },
+      { id: "x.curated", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["gh stack"] } },
+    ];
+    expect(matchCommandRules(rules as never, "gh stack link").map((h) => h.rule.id)).toEqual(["x.curated", "x.bare-gh-stack"]);
+    // a head phrase in the id outranks a lone generic keyword
+    const generic = { id: "x.generic", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["stack"] } };
+    expect(matchCommandRules([generic, rules[0]] as never, "gh stack link").map((h) => h.rule.id)).toEqual(["x.bare-gh-stack", "x.generic"]);
+  });
+  it("tool hints ignore the session-start seen set, dedup per (rule, command head), and a compact clears them", () => {
+    computeRulesInjection(input({ payload: { session_id: "pt5" } })); // session start shows the MUST rules
+    expect(computeRulesInjection(bash("git push --force origin x", "pt5"))).toContain("git.no-force-push");
+    expect(computeRulesInjection(bash("git push --force origin y", "pt5"))).toBeNull(); // same head
+    expect(computeRulesInjection(bash("git push -f && git pull --force", "pt5"))).toBeNull(); // same first head
+    computeRulesInjection(input({ payload: { session_id: "pt5", source: "compact" } }));
+    expect(computeRulesInjection(bash("git push --force origin x", "pt5"))).toContain("git.no-force-push");
+  });
+  it("a hint older than the TTL fires again", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      expect(computeRulesInjection(bash("gh stack view", "pt6"))).toContain("git.stacked-prs-gh-stack");
+      vi.setSystemTime(new Date("2026-01-01T00:31:00Z"));
+      expect(computeRulesInjection(bash("gh stack view", "pt6"))).toContain("git.stacked-prs-gh-stack");
+    } finally { vi.useRealTimers(); }
   });
   it("only active must/must-not rules are hinted", () => {
     expect(computeRulesInjection(bash("write a function"))).toBeNull(); // style.prefer-short is 'should'
