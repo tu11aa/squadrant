@@ -56,4 +56,37 @@ describe("write-handoff.sh thread-decision safety net", () => {
     expect(r.stderr).toContain("[thread t9] from archive");
     expect(r.stderr).not.toContain("[thread old]");
   });
+
+  // #1207: a [thread] line moved to decision-log.md is retired, not dropped.
+  it("is silent for a [thread] decision moved verbatim to artifacts/decision-log.md", () => {
+    run({ decisions: ["[thread t1] moved", "[thread t2] deleted"] });
+    fs.mkdirSync(path.join(ws, "proj", "artifacts"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "proj", "artifacts", "decision-log.md"), "- 2026-12-05 (handoff) [thread t1] moved\n");
+    const r = run({ decisions: [] });
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toContain("[thread t1]");
+    expect(r.stderr).toContain("[thread t2] deleted");
+  });
+});
+
+describe("write-handoff.sh size budget (#1207)", () => {
+  let ws: string;
+  beforeEach(() => { ws = fs.mkdtempSync(path.join(os.tmpdir(), "squadrant-wh-")); });
+  afterEach(() => fs.rmSync(ws, { recursive: true, force: true }));
+  const run = (content: object) =>
+    spawnSync("bash", [SCRIPT, "proj", JSON.stringify(content)], { env: { ...process.env, SQUADRANT_WORKSPACE_DIR: ws }, encoding: "utf-8" });
+
+  it("warns naming the largest section but still writes (exit 0)", () => {
+    const content = { currentState: "s", nextSteps: ["a"], decisions: Array.from({ length: 60 }, (_, i) => `decision ${i} ` + "d".repeat(150)) };
+    const r = run(content);
+    expect(r.status).toBe(0);
+    expect(r.stderr).toMatch(/WARNING: handoff is \d+ chars, over the 6000-char budget; largest section: decisions/);
+    expect(JSON.parse(fs.readFileSync(path.join(ws, "proj", "handoff.json"), "utf-8")).session).toEqual(content);
+  });
+
+  it("is silent for a small handoff", () => {
+    const r = run({ currentState: "s", nextSteps: ["a"], decisions: ["d"] });
+    expect(r.status).toBe(0);
+    expect(r.stderr).toBe("");
+  });
 });

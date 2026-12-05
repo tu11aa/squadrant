@@ -24,18 +24,57 @@ export function compactHandoffContext(
   env: NodeJS.ProcessEnv,
   project: string | null | undefined,
   workspaceDir: (project: string) => string = workspacePath,
+  budget: number = HANDOFF_BUDGET,
 ): string {
   if (!isCaptainCompactStart(payload, env, project) || !project) return "";
   const dir = workspaceDir(project);
   let handoff: string | null = null;
+  let file = path.join(dir, "handoff.json");
   try {
-    handoff = fs.readFileSync(path.join(dir, "handoff.json"), "utf-8");
+    handoff = fs.readFileSync(file, "utf-8");
   } catch {
     const archived = readNewestArchivedHandoff(dir, Date.now(), false);
-    if (archived) handoff = JSON.stringify(archived.content, null, 2);
+    if (archived) {
+      handoff = JSON.stringify(archived.content, null, 2);
+      file = archived.path;
+    }
   }
   if (!handoff) return "";
-  return `${COMPACT_NOTE}\n\n<handoff project="${project}">\n${handoff.trim()}\n</handoff>`;
+  const full = `${COMPACT_NOTE}\n\n<handoff project="${project}">\n${handoff.trim()}\n</handoff>`;
+  return full.length <= budget ? full : boundedHandoff(handoff, project, file, budget);
+}
+
+/**
+ * #1207: Claude Code replaces an additionalContext string over ~10k chars with a ~2 KB
+ * <persisted-output> preview (measured on 2.1.337: 9,000 chars arrive whole, 11,000 do not).
+ * The handoff shares its string with the rules block and the crew ledger, so it gets 6k.
+ */
+export const HANDOFF_BUDGET = 6000;
+const STATE_CAP = 1500;
+const STEP_CAP = 400;
+
+const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const asText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v ?? ""));
+
+/** Over budget: currentState + as many nextSteps as fit + the file path to read for the rest. */
+function boundedHandoff(raw: string, project: string, file: string, budget: number): string {
+  let session: Record<string, unknown> = {};
+  try {
+    const o = JSON.parse(raw);
+    session = (o?.session ?? o) as Record<string, unknown>;
+  } catch { /* unparsable: path only */ }
+  const steps = Array.isArray(session.nextSteps) ? session.nextSteps.map(asText) : [];
+  const head = `Context was just compacted. Your handoff (${raw.length} chars) is over the ${budget}-char injection budget, so only currentState and the first nextSteps are below. Read ${file} for the rest (decisions, openBranches, blockedItems, remaining nextSteps) before acting on them; continue from nextSteps.\n\n<handoff project="${project}" path="${file}" partial="true">\ncurrentState: ${clip(asText(session.currentState), STATE_CAP)}\nnextSteps:`;
+  const tail = (left: number) => (left ? `\n(${left} more nextSteps in the file)` : "") + "\n</handoff>";
+  let body = head;
+  let shown = 0;
+  for (const step of steps) {
+    const line = `\n- ${clip(step, STEP_CAP)}`;
+    if ((body + line + tail(steps.length - shown - 1)).length > budget) break;
+    body += line;
+    shown++;
+  }
+  return body + tail(steps.length - shown);
 }
 
 /**
