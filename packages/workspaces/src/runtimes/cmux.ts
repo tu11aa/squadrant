@@ -95,6 +95,7 @@ function cmuxStdin(args: string[], input: string): Promise<string> {
 // docs/specs/2026-10-08-cmux-0.65.0-compat-study.md (B1/B2).
 // Only a parsed version is cached; an unreadable one answers false (no
 // --force — never typed into a 0.64 draft) and is retried on the next call.
+// 0.65.0 also added `cmux paste` (bracketed paste), which pasteToPane gates on this too (#1124).
 let inputGuardsCache: boolean | undefined;
 export async function cmuxHasInputGuards(): Promise<boolean> {
   if (inputGuardsCache !== undefined) return inputGuardsCache;
@@ -942,17 +943,26 @@ export function createCmuxDriver(): RuntimeDriver {
       }
     },
 
+    // Shell command lines (crew/side launch, attach) stay typed: a shell's paste hooks
+    // (zsh bracketed-paste-magic / url-quote-magic) can rewrite pasted text (#1124).
     async sendToPane(pane: PaneRef, message: string): Promise<void> {
-      await this.pasteToPane(pane, message);
+      await cmux(["send", "--workspace", pane.workspaceId, "--surface", pane.surfaceId, sanitizeForCmuxSend(message)]);
       await this.sendKeyToPane(pane, "Enter");
     },
 
     // cmux >= 0.65 refuses send/send-key into an open agent dialog or over a
     // draft unless a leading --force is given (B2). Only `crew answer` forces,
     // and only where cmux understands the flag (0.64 would type it as text).
+    // #1124: on cmux >= 0.65 this is a real bracketed paste, text unchanged (newlines kept). Typed as
+    // keystrokes, a long message reached Claude Code as an unbracketed burst it split into guessed
+    // paste chunks mid-word — and an idle crew once got it with the middle chunk gone. 0.64 has no
+    // `paste` verb, so it keeps the flattened keystroke send.
     async pasteToPane(pane: PaneRef, text: string, opts?: PaneInputOptions): Promise<void> {
-      const force = opts?.force && (await cmuxHasInputGuards()) ? ["--force"] : [];
-      await cmux(["send", ...force, "--workspace", pane.workspaceId, "--surface", pane.surfaceId, sanitizeForCmuxSend(text)]);
+      const v065 = await cmuxHasInputGuards();
+      const force = opts?.force && v065 ? ["--force"] : [];
+      const target = ["--workspace", pane.workspaceId, "--surface", pane.surfaceId];
+      if (v065) await cmux(["paste", ...force, ...target, "--", text]);
+      else await cmux(["send", ...force, ...target, sanitizeForCmuxSend(text)]);
     },
 
     async sendKeyToPane(pane: PaneRef, key: string, opts?: PaneInputOptions): Promise<void> {
