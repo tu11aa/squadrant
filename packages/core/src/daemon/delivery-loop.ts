@@ -389,6 +389,7 @@ export function createDelivery(
   }
 
   const cmux = daemonCmux;
+  // Read once at boot: delivery.* is listed in DAEMON_CACHED_PREFIXES, so `config set` restarts the daemon (#1224).
   const cfg = loadConfig();
   const deliveries = new Map<string, CaptainDelivery>();
   const deliveryStats = (project: string): CaptainDeliveryStats | undefined => {
