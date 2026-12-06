@@ -91,7 +91,8 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
   // From ANY state (done/failed/stalled/awaiting-input/working) → working.
   // Clears question and error so the revived task looks fresh.
   if (ev.type === "task.reopened") {
-    return { ...rec, state: "working", question: undefined, error: undefined, lastHeartbeat: now, lastEvent: ev.type, workingStretchStartedAt: now };
+    // #1226: a reopen is a new turn — drop a tool window the terminal turn left stale.
+    return { ...rec, state: "working", question: undefined, error: undefined, pendingTool: undefined, pendingMonitor: undefined, lastHeartbeat: now, lastEvent: ev.type, workingStretchStartedAt: now };
   }
 
   if (ev.type === "crew.takeover.started") {
@@ -164,7 +165,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       // no-op so the FIRST (explicit) question wins and no duplicate CREW
       // BLOCKED fires. Terminal states are already absorbed above.
       if (rec.state === "blocked") return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
-      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined };
+      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission };
     case "task.review":
       // #599: review-gate checkpoint. Not terminal — `crew send` (feedback)
       // or `crew approve` (task.done) are the only ways out.
@@ -211,6 +212,18 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       // the exact same turn-boundary transition as task.turn.completed below;
       // only the notify message (reduce.ts formatMessage) differs.
     case "task.turn.completed":
+      // #1226: idle_prompt = the input box is idle with nothing pending, so no tool is in
+      // flight and no permission prompt is open. A deny or Esc fires no PostToolUse/Stop, so
+      // this is the turn-end for them: it clears a stale pendingTool and a permission-raised
+      // `blocked`. A question-block and review stay sticky; a pendingMonitor keeps its veto;
+      // it never moves a task to working (#1173).
+      if (ev.type === "task.turn.completed" && ev.idlePrompt) {
+        if (rec.state === "blocked" && rec.blockedOnPermission) {
+          return { ...stampAttempt(base, {}, now), state: "awaiting-input", question: undefined, blockedOnPermission: undefined, pendingTool: undefined };
+        }
+        if (isStickyAttention(rec.state) || rec.pendingMonitor) return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
+        return { ...stampAttempt(base, {}, now), state: "awaiting-input", pendingTool: undefined };
+      }
       // Anti-#2576 invariant: TurnCompleted is liveness, NEVER completion. Spec §4.8.
       // A turn ending while blocked must NOT unblock — only the captain's answer
       // (task.started via `crew send`) clears blocked. Mirrors task.progress: the
@@ -241,7 +254,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       return stampAttempt(base, {}, now);  // heartbeat-only
     case "task.input.requested":
     case "task.approval.requested":
-      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined };
+      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined };
     case "task.reattached":
       return stampAttempt(base, {}, now);
     case "task.first-turn.confirmed":
