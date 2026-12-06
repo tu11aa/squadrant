@@ -189,6 +189,50 @@ describe("state-machine reduce", () => {
     expect(next).toBe(done); // same reference — no-op
   });
 
+  describe("idle_prompt turn-end (#1226)", () => {
+    const idle = { type: "task.turn.completed", id: "t1", turnId: "idle-prompt", idlePrompt: true } as const;
+    const perm = { type: "task.blocked", id: "t1", reason: "perm", question: "needs permission", permission: true } as const;
+
+    it("clears a stale pendingTool that vetoes a plain turn-end (denied/cancelled tool)", () => {
+      const w = rec({ state: "working", pendingTool: { name: "Bash", since: 1 } });
+      const plain = reduce(w, { type: "task.turn.completed", id: "t1", turnId: "x" }, 2000);
+      expect(plain.state).toBe("working"); // #492 veto still holds for a Stop
+      const next = reduce(w, idle, 2000);
+      expect(next.state).toBe("awaiting-input");
+      expect(next.pendingTool).toBeUndefined();
+    });
+
+    it("clears a permission-raised block, and only that", () => {
+      const b = reduce(rec({ state: "working" }), perm, 1000);
+      expect(b.state).toBe("blocked");
+      const next = reduce(b, idle, 2000);
+      expect(next.state).toBe("awaiting-input");
+      expect(next.question).toBeUndefined();
+      expect(next.blockedOnPermission).toBeUndefined();
+    });
+
+    it("keeps a question-block and review sticky", () => {
+      const q = reduce(rec({ state: "working" }), { type: "task.blocked", id: "t1", reason: "q", question: "which?" }, 1000);
+      expect(reduce(q, idle, 2000).state).toBe("blocked");
+      expect(reduce(rec({ state: "review" }), idle, 2000).state).toBe("review");
+      const input = reduce(reduce(rec({ state: "working" }), perm, 1000), { type: "task.input.requested", id: "t1", requestId: 1, question: "pick" }, 1500);
+      expect(reduce(input, idle, 2000).state).toBe("blocked");
+    });
+
+    it("never moves an idle task to working, and keeps the pendingMonitor veto", () => {
+      expect(reduce(rec({ state: "awaiting-input" }), idle, 2000).state).toBe("awaiting-input");
+      const m = reduce(rec({ state: "working", pendingMonitor: { since: 1 } }), idle, 2000);
+      expect(m.state).toBe("working");
+    });
+  });
+
+  it("task.reopened drops a stale pendingTool/pendingMonitor (#1226)", () => {
+    const d = rec({ state: "done", pendingTool: { name: "Bash", since: 1 }, pendingMonitor: { since: 1 } });
+    const next = reduce(d, { type: "task.reopened", id: "t1" }, 7000);
+    expect(next.pendingTool).toBeUndefined();
+    expect(next.pendingMonitor).toBeUndefined();
+  });
+
   it("task.reopened revives done → working, clears question and error", () => {
     const d = rec({ state: "done", resultRef: "/r", question: "old question", error: undefined });
     const next = reduce(d, { type: "task.reopened", id: "t1" }, 7000);

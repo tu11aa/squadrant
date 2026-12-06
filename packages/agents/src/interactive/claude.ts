@@ -439,7 +439,7 @@ function logStopPermissionMode(payload: unknown, taskId: string): void {
  */
 export function classifyNotification(
   payload: unknown,
-): { kind: "blocked" | "input-requested" | "progress" | "ignore"; question?: string } {
+): { kind: "blocked" | "input-requested" | "progress" | "idle" | "ignore"; question?: string } {
   const p = payload as { message?: unknown; notification_type?: unknown } | null | undefined;
   const msg = typeof p?.message === "string" ? p.message : "";
   const notificationType = typeof p?.notification_type === "string" ? p.notification_type : null;
@@ -450,8 +450,14 @@ export function classifyNotification(
   if (notificationType === "agent_needs_input") {
     return { kind: "input-requested", question: msg || "crew needs input" };
   }
+  if (notificationType === "idle_prompt") {
+    // #1226: the input box has been idle ~60s with nothing pending — the only turn-end signal a
+    // denied or Esc-cancelled tool call produces (neither fires PostToolUse nor Stop). Mapped to a
+    // turn-end (never task.progress: #1173), see the Notification case below.
+    return { kind: "idle" };
+  }
   if (notificationType != null) {
-    // idle_prompt, quota_auto_resume_*, auth_success, agent_completed,
+    // quota_auto_resume_*, auth_success, agent_completed,
     // elicitation_*, push_notification, computer_use_* — not a permission or
     // input request, so no event (#1173). Mapping these to task.progress made
     // the reducer resume an idle (awaiting-input) crew to working ~60s after
@@ -562,7 +568,9 @@ export function redactApiError(error: unknown): string {
  * the same prompt, but the state-machine idempotency (already-blocked → no-op,
  * from #176) deduplicates. All other notification_type values (idle_prompt,
  * quota_auto_resume_*, etc.) → null, no event (#1173: task.progress would
- * resume an idle crew to working). Payloads missing notification_type entirely
+ * resume an idle crew to working). idle_prompt (#1226) maps to a task.turn.completed
+ * with idlePrompt:true — the turn-end for a denied/Esc-cancelled tool call, which
+ * fires neither PostToolUse nor Stop — never to task.progress. Payloads missing notification_type entirely
  * (older clients, falls back to the isPermissionNotification substring test) →
  * task.progress. Missing/non-string message → task.progress (never throws, hook
  * must exit 0).
@@ -646,7 +654,12 @@ export function mapClaudeHookToEvent(
     case "Notification": {
       const cls = classifyNotification(payload);
       if (cls.kind === "blocked") {
-        return { type: "task.blocked", id: taskId, reason: "crew awaiting permission (notification hook)", question: cls.question! };
+        return { type: "task.blocked", id: taskId, reason: "crew awaiting permission (notification hook)", question: cls.question!, permission: true };
+      }
+      if (cls.kind === "idle") {
+        // Background tasks/crons still running (#762): the crew is waiting on them, not idle.
+        if (hasActiveBackgroundWork(payload)) return null;
+        return { type: "task.turn.completed", id: taskId, turnId: "idle-prompt", idlePrompt: true };
       }
       if (cls.kind === "input-requested") {
         return { type: "task.input.requested", id: taskId, requestId: nextHookRequestId++, question: cls.question! };
@@ -666,6 +679,7 @@ export function mapClaudeHookToEvent(
         id: taskId,
         reason: "crew awaiting permission (permission-request hook)",
         question: formatPermissionRequestQuestion(payload),
+        permission: true,
       };
     case "SessionEnd":
       // #139: the session is GONE. NOT liveness — mapping this to task.progress

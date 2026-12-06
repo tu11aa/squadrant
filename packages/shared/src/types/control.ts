@@ -128,6 +128,9 @@ export interface TaskRecord {
    *  turn.started/input-approval-requested), or by the watchdog once it has been
    *  outstanding past MONITOR_STALL_BUDGET_MS (treated as abandoned). */
   pendingMonitor?: { since: number };
+  /** #1226: the current `blocked` came from a permission prompt (not a crew question), so an
+   *  idle_prompt (denied/cancelled prompt, crew idle at its input) may clear it. */
+  blockedOnPermission?: true;
   /** #466: epoch ms when the spawn path positively confirmed the first turn was
    *  delivered (paste rendered in the box → box emptied = submitted). Unset means
    *  either the crew was spawned before this field existed, OR delivery was never
@@ -149,7 +152,9 @@ export type ControlEvent =
   | { type: "task.started"; id: string; pid?: number; sessionId?: string }
   | { type: "task.progress"; id: string; note?: string; tool?: string }
   | { type: "heartbeat"; id: string }
-  | { type: "task.blocked"; id: string; reason: string; question: string }
+  // #1226: `permission` marks a block raised by a permission prompt (PermissionRequest /
+  // permission Notification), the only block an idle prompt may later clear.
+  | { type: "task.blocked"; id: string; reason: string; question: string; permission?: true }
   // #599: explicit review-gate checkpoint — parallel to task.blocked/task.done
   // but NOT terminal. Emitted by `squadrant crew signal review` once the crew
   // has committed to crew/<name> and wants the captain to inspect the diff
@@ -169,7 +174,9 @@ export type ControlEvent =
   // when the agent's turn-end payload carries one. Core classifies it.
   // `reply` is stamped by the daemon (never an agent): this is the first turn-end
   // after a captain message to the crew, i.e. the answer to the captain.
-  | { type: "task.turn.completed"; id: string; turnId: string; lastMessage?: string; reply?: boolean }
+  // #1226: `idlePrompt` = Claude's idle_prompt Notification (the input box sat idle ~60s with
+  // nothing pending). A deny or Esc fires no Stop, so this is the only turn-end such a turn gets.
+  | { type: "task.turn.completed"; id: string; turnId: string; lastMessage?: string; reply?: boolean; idlePrompt?: true }
   // #763: a crew's turn died on an API error (e.g. 529/overload) — Claude's
   // StopFailure hook. Anti-#2576: NOT task.failed — a hook may never
   // terminalize a task. Structurally identical to task.turn.completed (same
