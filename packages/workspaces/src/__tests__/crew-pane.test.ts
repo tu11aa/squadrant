@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { sendFirstTurnWhenReady, confirmedSendToPane, resendCrewFirstTurn, paneHasOpenModal } from "../crew-pane.js";
+import { sendFirstTurnWhenReady, confirmedSendToPane, resendCrewFirstTurn, paneHasOpenModal, readModalOptions } from "../crew-pane.js";
 import type { PaneRef, WorkspaceRef } from "@squadrant/shared";
 
 // Realistic Claude-Code-style screen: the live input box is the region between the
@@ -491,6 +491,54 @@ describe("confirmedSendToPane — modal-aware crew send (#516)", () => {
 // run BEFORE its daemon-state emit block, so a modal-blocked send never flips
 // task state either. paneHasOpenModal is that precheck — a single read, no
 // pane touch — reusing the same hasModalOptionList detection as the guard above.
+// #1223: Claude Code 2.1.337 draws a rule between "4. Type something." and
+// "5. Chat about this", and the session-named input-box rule under the footer
+// (captured live from a dev-daemon crew). The last two rules then bound only
+// "5. Chat about this", and crew answer could not see options 1-4.
+const MODAL_SCREEN_NAMED = `…transcript…
+${HR}
+ ☐ Colour
+
+Which colour should the banner use?
+
+❯ 1. Red
+     Use red for the banner.
+  2. Blue
+     Use blue for the banner.
+  3. Green
+     Use green for the banner.
+  4. Type something.
+${HR}
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+${"─".repeat(40)} squadrant-crew-devtest-probe ─`;
+
+describe("readModalOptions (#1223)", () => {
+  const pane: PaneRef = { workspaceId: "w:1", surfaceId: "s:1" };
+  const read = (screen: string) => readModalOptions({ readPaneScreen: vi.fn().mockResolvedValue(screen) }, pane);
+
+  it("reads every option when the footer sits under a session-named rule", async () => {
+    const modal = await read(MODAL_SCREEN_NAMED);
+    expect(modal?.axis).toBe("vertical");
+    expect(modal?.options.map((o) => `${o.index}. ${o.label}`)).toEqual([
+      "1. Red", "2. Blue", "3. Green", "4. Type something.", "5. Chat about this",
+    ]);
+    expect(modal?.options.find((o) => o.highlighted)?.index).toBe(1);
+  });
+
+  it("keeps the older frame (no rule under the footer) unchanged", async () => {
+    const modal = await read(MODAL_SCREEN);
+    expect(modal?.options.map((o) => o.index)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("does not pull a numbered list from the transcript above the modal", async () => {
+    const screen = MODAL_SCREEN_NAMED.replace("…transcript…", `${HR}\n  1. step one\n  2. step two\n`);
+    const modal = await read(screen);
+    expect(modal?.options.map((o) => o.index)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
 describe("paneHasOpenModal (#516)", () => {
   it("returns true when the pane shows an open selection modal", async () => {
     const readPaneScreen = vi.fn().mockResolvedValue(MODAL_SCREEN);

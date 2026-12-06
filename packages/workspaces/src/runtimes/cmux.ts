@@ -372,11 +372,28 @@ export function parseModalOptions(screen: string): ModalOption[] | null {
   }
   if (topHR === -1) return null;
   const OPTION_RE = /^\s*(❯)?\s*(\d+)\.\s*(.*?)\s*$/;
-  const options: ModalOption[] = [];
-  for (const line of lines.slice(topHR + 1, bottomHR)) {
-    const m = line.match(OPTION_RE);
-    if (!m) continue;
-    options.push({ index: Number(m[2]), label: m[3], highlighted: m[1] === "❯" });
+  const parseRegion = (from: number, to: number): ModalOption[] => {
+    const out: ModalOption[] = [];
+    for (const line of lines.slice(from + 1, to)) {
+      const m = line.match(OPTION_RE);
+      if (m) out.push({ index: Number(m[2]), label: m[3], highlighted: m[1] === "❯" });
+    }
+    return out;
+  };
+  const options = parseRegion(topHR, bottomHR);
+  // #1223: Claude Code 2.1.337 also draws a rule between "N. Type something." and
+  // "N+1. Chat about this", and its session-named input-box rule under the footer,
+  // so the last two rules bound only the trailing row. Take the region above too
+  // when its numbering runs straight into this one (a transcript list never does).
+  if (options.length > 0) {
+    let aboveHR = -1;
+    for (let i = topHR - 1; i >= 0; i--) {
+      if (HR_RE.test(lines[i])) { aboveHR = i; break; }
+    }
+    const above = aboveHR === -1 ? [] : parseRegion(aboveHR, topHR);
+    if (above.length > 0 && above[0].index === 1 && above[above.length - 1].index === options[0].index - 1) {
+      options.unshift(...above);
+    }
   }
   return options.length > 0 ? options : null;
 }

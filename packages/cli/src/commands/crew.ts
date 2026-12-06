@@ -490,7 +490,7 @@ crewCommand
   .argument("<name>", "Crew name")
   .argument("<option>", "1-based option index, or an exact/prefix match of the option's text")
   .option("--expect <text>", "Refuse unless the resolved option's label contains this text (guards against option order shifting)")
-  .option("--text <answer>", "For a free-text option (e.g. 'Type something.'): select it, then type this answer and submit")
+  .option("--text <answer>", "Free-text answer: on the 'Type something.' row it is typed into the field and submitted; on any other row it is sent after the row is selected")
   .action(async (project: string, name: string, option: string, opts: { expect?: string; text?: string }) => {
     try {
       const { selected, closed } = await runCrewAnswer(project, name, option, opts);
