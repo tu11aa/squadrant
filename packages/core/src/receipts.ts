@@ -99,6 +99,9 @@ export async function foldReceipts(stateRoot: string, project: string): Promise<
       out.set(l.seq, { ...cur, stage: "handed", gen: l.gen, handedAt: l.ts, handoffs: cur.handoffs + 1 });
     } else if (l.stage === "expired" && RANK[cur.stage] >= RANK.acked) {
       continue; // expiry is a failure outcome — it can never overwrite a delivery
+    } else if (l.stage === "acked" && cur.stage === "expired") {
+      // #1218: an ack proves the session saw it — a delivered entry is never left recorded as expired.
+      out.set(l.seq, { ...cur, stage: "acked", ...(l.gen && !cur.gen ? { gen: l.gen } : {}) });
     } else if (RANK[l.stage] > RANK[cur.stage]) {
       out.set(l.seq, { ...cur, stage: l.stage, ...(l.gen && !cur.gen ? { gen: l.gen } : {}) });
     }
@@ -109,7 +112,8 @@ export async function foldReceipts(stateRoot: string, project: string): Promise<
 /**
  * A busy mark older than this is not treated as busy (a missed Stop must not wedge re-offers). The mark is refreshed
  * by every tool call of the turn (PreToolUse), so this measures the time since the turn's last sign of life, not the
- * turn's length.
+ * turn's length. An open question or permission prompt (`promptAt`) is not capped: it makes no tool calls while it
+ * waits for the human (#1218).
  */
 export const BUSY_CAP_MS = 10 * 60_000;
 
@@ -118,6 +122,11 @@ export interface Generation {
   since: string;
   /** Set (ms) while the captain session is mid-turn: prompt submitted, Stop not yet seen. */
   busyAt?: number;
+  /**
+   * #1218: set (ms) while the turn waits on an open AskUserQuestion or permission dialog. Busy for as long as it is set,
+   * past BUSY_CAP_MS: the next tool call, Stop, SessionStart or the idle-prompt Notification clears it.
+   */
+  promptAt?: number;
   /**
    * #1209: set (ms) when the session starts (SessionStart startup|resume), cleared when its first turn ends. The launch
    * prompt is that first turn: nothing may be delivered ahead of it, or startup runs twice.
@@ -163,12 +172,20 @@ export async function setGeneration(stateRoot: string, project: string, generati
  * the idle-prompt Notification). A message typed into a busy captain waits in its input queue until the turn ends, so
  * an unacked entry must not be re-offered meanwhile — that would stack duplicates behind a long turn. Only touches an
  * existing generation, and only for its own session when `sessionId` is given; the session id is never changed here.
+ * `prompt` (busy only) opens (true) or closes (false) the open-prompt mark; undefined keeps it. Idle clears both.
  */
-export async function setCaptainBusy(stateRoot: string, project: string, busy: boolean, now = Date.now(), sessionId?: string): Promise<void> {
+export async function setCaptainBusy(stateRoot: string, project: string, busy: boolean, now = Date.now(), sessionId?: string, prompt?: boolean): Promise<void> {
   const g = await readGeneration(stateRoot, project);
   if (!g || (sessionId && g.generation !== sessionId)) return;
-  if (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 : g.busyAt === undefined) return;
-  await writeGeneration(stateRoot, project, { generation: g.generation, since: g.since, ...(busy ? { busyAt: now } : {}), ...(g.startupAt !== undefined ? { startupAt: g.startupAt } : {}), ...(g.startedAt !== undefined ? { startedAt: g.startedAt } : {}) });
+  const promptOpen = busy && (prompt ?? g.promptAt !== undefined);
+  if (busy ? g.busyAt !== undefined && now - g.busyAt < 1000 && promptOpen === (g.promptAt !== undefined) : g.busyAt === undefined && g.promptAt === undefined) return;
+  const { busyAt: _b, promptAt: _p, ...rest } = g;
+  await writeGeneration(stateRoot, project, { ...rest, ...(busy ? { busyAt: now } : {}), ...(promptOpen ? { promptAt: g.promptAt ?? now } : {}) });
+}
+
+/** Is the captain session mid-turn? A busy mark counts for `capMs`; an open prompt counts for as long as it is open (#1218). */
+export function captainBusy(g: Generation | null, now: number, capMs = BUSY_CAP_MS): boolean {
+  return g?.promptAt !== undefined || (g?.busyAt !== undefined && now - g.busyAt < capMs);
 }
 
 async function writeGeneration(stateRoot: string, project: string, next: Generation): Promise<void> {
@@ -198,13 +215,14 @@ export async function setCaptainStartup(stateRoot: string, project: string, on: 
  * the old session must not be confirmed by a late hook from it — or when the entry is already settled.
  * Accepted for an entry with no receipt yet: the hook's ack can land before the daemon writes `handed` (the daemon
  * writes it only after the pane submit is confirmed), and a later handed line never regresses an ack. Accepted, too,
- * for an entry handed under an older generation: the current session's prompt carried it, so it saw it.
+ * for an entry handed under an older generation: the current session's prompt carried it, so it saw it. And for an
+ * expired entry (#1218): it was delivered after all, so it must not stay recorded as expired.
  */
 export async function ackReceipt(o: { stateRoot: string; project: string; seq: number; gen: string; now?: number }): Promise<boolean> {
   const current = await readGeneration(o.stateRoot, o.project);
   if (current && current.generation !== o.gen) return false;
   const r = (await foldReceipts(o.stateRoot, o.project)).get(o.seq);
-  if (r && r.stage !== "handed") return false;
+  if (r && r.stage !== "handed" && r.stage !== "expired") return false;
   await recordReceipt({ stateRoot: o.stateRoot, project: o.project, seq: o.seq, stage: "acked", gen: o.gen, now: o.now });
   return true;
 }
@@ -298,7 +316,7 @@ export async function queuedFramedSeqs(transcriptPath: unknown): Promise<number[
   return out;
 }
 
-export type CaptainHook = "session-start" | "prompt-submit" | "pre-tool-use" | "notification" | "stop" | "stop-failure";
+export type CaptainHook = "session-start" | "prompt-submit" | "pre-tool-use" | "permission-request" | "notification" | "stop" | "stop-failure";
 
 /**
  * One claude captain hook → generation, busy mark and acks (#1177). SessionStart opens the generation and starts it
@@ -306,9 +324,11 @@ export type CaptainHook = "session-start" | "prompt-submit" | "pre-tool-use" | "
  * UserPromptSubmit opens it too (a missed SessionStart cannot fence acks out), marks it busy and acks the prompt's
  * frames; PreToolUse refreshes the busy mark; the idle-prompt Notification and Stop clear it — Stop after acking the
  * turn's mid-turn deliveries. Busy changes only ever apply to the current generation's own session.
+ * #1218: an AskUserQuestion call (PreToolUse) or a permission dialog that stays up (PermissionRequest) opens the
+ * open-prompt mark; the main session's next tool call closes it (a subagent's tool call leaves it as is).
  */
 export async function recordCaptainHook(o: { stateRoot: string; project: string; sub: CaptainHook; payload: unknown; now?: number }): Promise<void> {
-  const p = o.payload as { session_id?: unknown; prompt?: unknown; transcript_path?: unknown; notification_type?: unknown; source?: unknown } | null;
+  const p = o.payload as { session_id?: unknown; prompt?: unknown; transcript_path?: unknown; notification_type?: unknown; source?: unknown; tool_name?: unknown; agent_id?: unknown } | null;
   const sid = typeof p?.session_id === "string" && p.session_id ? p.session_id : null;
   if (!sid) return;
   const { stateRoot, project } = o;
@@ -327,7 +347,10 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
       for (const seq of extractFramedSeqs(p?.prompt)) await ackReceipt({ stateRoot, project, seq, gen: sid, now });
       return;
     case "pre-tool-use":
-      await setCaptainBusy(stateRoot, project, true, now, sid);
+      await setCaptainBusy(stateRoot, project, true, now, sid, p?.agent_id === undefined ? p?.tool_name === "AskUserQuestion" : undefined);
+      return;
+    case "permission-request":
+      await setCaptainBusy(stateRoot, project, true, now, sid, true);
       return;
     case "notification":
       if (p?.notification_type === "idle_prompt") {

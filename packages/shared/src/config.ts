@@ -302,6 +302,8 @@ export interface SquadrantConfig {
     stableProbePolls?: number;
     /** #1177: re-offer a handed-but-unacked captain message after this many ms. Default: 90000. */
     reofferAfterMs?: number;
+    /** #1177/#1218: a captain busy mark not refreshed for this many ms reads idle (an open prompt never does). Default: 600000. */
+    busyCapMs?: number;
   };
   defaults: {
     maxCrew: number;
