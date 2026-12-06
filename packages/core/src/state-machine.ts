@@ -40,7 +40,8 @@ export function isStickyAttention(state: TaskRecord["state"]): boolean {
  * PostToolUse spelling: the events-bridge emits the raw cmux hook name for both
  * the opener ("agent.hook.PreToolUse") and, per #542, its closer
  * ("agent.hook.PostToolUse"); the claude native-hook bridge emits the
- * lower-cased event ("posttooluse").
+ * lower-cased event ("posttooluse"). #1157: a tool call that errors fires
+ * PostToolUseFailure (never PostToolUse), which closes the window likewise.
  */
 function nextPendingTool(
   current: TaskRecord["pendingTool"],
@@ -51,6 +52,9 @@ function nextPendingTool(
   if (
     ev.note === "posttooluse" ||
     ev.note === "agent.hook.PostToolUse" ||
+    // #1157: a FAILED tool call fires PostToolUseFailure instead — same close.
+    ev.note === "posttoolusefailure" ||
+    ev.note === "agent.hook.PostToolUseFailure" ||
     ev.note === "agent.hook.UserPromptSubmit"
   ) {
     return undefined;

@@ -599,3 +599,20 @@ describe("operator takeover (#649)", () => {
     expect(() => reduce(base(), { type: "crew.takeover.ended", id: "t1" }, 5000)).not.toThrow();
   });
 });
+
+// #1157: a tool call that FAILS fires PostToolUseFailure, never PostToolUse. If that
+// does not close the window PreToolUse opened, the #492 veto swallows the crew's
+// turn-end and the watchdog later reports a false CREW STALLED.
+describe("pendingTool closes on a failed tool call (#1157)", () => {
+  const working = () => rec({ mode: "interactive", state: "working" });
+  for (const note of ["posttoolusefailure", "agent.hook.PostToolUseFailure"]) {
+    it(`${note} closes the tool window; the following turn-end is not vetoed`, () => {
+      const opened = reduce(working(), { type: "task.progress", id: "t1", note: "agent.hook.PreToolUse", tool: "SendMessage" }, 2000);
+      expect(opened.pendingTool).toEqual({ name: "SendMessage", since: 2000 });
+      const failed = reduce(opened, { type: "task.progress", id: "t1", note }, 3000);
+      expect(failed.pendingTool).toBeUndefined();
+      const ended = reduce(failed, { type: "task.turn.completed", id: "t1", turnId: "x" }, 4000);
+      expect(ended.state).toBe("awaiting-input");
+    });
+  }
+});

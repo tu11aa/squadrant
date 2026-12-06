@@ -45,6 +45,8 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["PreCompact", "pre-compact"],
   // #899: rules whose globs/anchors match the file just read are injected as context.
   ["PostToolUse", "post-tool-use", "Read"],
+  // #1157: a failed tool call fires PostToolUseFailure, never PostToolUse — closes the pendingTool window PreToolUse opened.
+  ["PostToolUseFailure", "post-tool-failure"],
 ];
 
 /** Bare-name CLI prefix — resolved via PATH by the /bin/sh Claude runs hooks in. */

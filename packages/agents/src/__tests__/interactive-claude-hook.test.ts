@@ -35,6 +35,11 @@ describe("mapClaudeHookToEvent", () => {
     expect(ev).toEqual({ type: "task.progress", id: TID, note: "posttooluse" });
   });
 
+  it("maps PostToolUseFailure → task.progress with note 'posttoolusefailure' (#1157: closes the tool window, NOT terminal)", () => {
+    expect(mapClaudeHookToEvent("PostToolUseFailure", { tool_name: "SendMessage", error: "x", is_interrupt: false }, TID))
+      .toEqual({ type: "task.progress", id: TID, note: "posttoolusefailure" });
+  });
+
   it("unknown event → null", () => {
     expect(mapClaudeHookToEvent("PreToolUse", {}, TID)).toBeNull();
     expect(mapClaudeHookToEvent("", {}, TID)).toBeNull();

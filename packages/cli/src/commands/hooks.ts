@@ -57,6 +57,9 @@ export function mapHookSub(sub: string, payload: unknown, taskId: string): Contr
       // #470: NativeHookSource path mirrors the crew _hook UserPromptSubmit path.
       // Reducer stamps firstTurnConfirmedAt only once; subsequent submits become liveness.
       return { type: "task.first-turn.confirmed", id: taskId };
+    case "post-tool-failure":
+      // #1157: a failed tool call fires this instead of PostToolUse; without it pendingTool never closes.
+      return mapClaudeHookToEvent("PostToolUseFailure", payload, taskId);
     case "stop":
       return mapClaudeHookToEvent("Stop", payload, taskId);
     case "stop-failure":

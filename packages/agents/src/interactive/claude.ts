@@ -22,7 +22,7 @@ import type { ControlEvent } from "@squadrant/shared";
 // StopFailure fires when the turn ends on an API error (529/overload/etc) —
 // today squadrant has no source for this at all; without it the watchdog
 // eventually reports a plain stall, which is the wrong story (#763).
-const EVENTS = ["Stop", "SubagentStop", "SessionEnd", "PostToolUse", "Notification", "UserPromptSubmit", "PermissionRequest", "StopFailure"] as const;
+const EVENTS = ["Stop", "SubagentStop", "SessionEnd", "PostToolUse", "Notification", "UserPromptSubmit", "PermissionRequest", "StopFailure", "PostToolUseFailure"] as const;
 
 // #560: matcher-scoped hook entries beyond the broad EVENTS list above — fires
 // only for the named tool, not every tool call. AskUserQuestion is CC's native
@@ -675,6 +675,7 @@ export function mapClaudeHookToEvent(
       return { type: "task.session.ended", id: taskId };
     case "SubagentStop":
     case "PostToolUse":
+    case "PostToolUseFailure": // #1157: a failed tool call closes the tool window like a successful one
       // The only resume-liveness hooks: PostToolUse fires after every tool call
       // mid-turn; SubagentStop fires while the parent still owns the turn.
       return { type: "task.progress", id: taskId, note: event.toLowerCase() };

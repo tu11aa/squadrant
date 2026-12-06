@@ -66,6 +66,13 @@ describe("mapHookSub — permission-request (#760)", () => {
 });
 
 // #763: no source exists today for a crew turn killed by an API error.
+describe("mapHookSub — post-tool-failure (#1157)", () => {
+  it("a failed tool call is liveness that closes the tool window, never terminal", () => {
+    expect(mapHookSub("post-tool-failure", { tool_name: "SendMessage", error: "Not sent" }, "t"))
+      .toEqual({ type: "task.progress", id: "t", note: "posttoolusefailure" });
+  });
+});
+
 describe("mapHookSub — stop-failure (#763)", () => {
   const TID = "task-abc";
 
