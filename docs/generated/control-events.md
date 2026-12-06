@@ -52,14 +52,14 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:56
   - packages/agents/src/interactive/claude.ts:627
   - packages/agents/src/interactive/claude.ts:655
-  - packages/agents/src/interactive/claude.ts:680
+  - packages/agents/src/interactive/claude.ts:681
   - packages/cli/src/commands/hooks.ts:53
   - packages/cli/src/commands/hooks.ts:55
   - packages/cli/src/squadrantd.ts:559
   - packages/cli/src/squadrantd.ts:590
   - packages/core/src/daemon/reduce.ts:696
-  - packages/workspaces/src/cmux-daemon/events-bridge.ts:224
-  - packages/workspaces/src/cmux-daemon/events-bridge.ts:259
+  - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
+  - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
 - `task.blocked`
   - packages/agents/src/interactive/claude.ts:621
   - packages/agents/src/interactive/claude.ts:649
@@ -99,7 +99,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/reduce.ts:819
   - packages/core/src/daemon/start.ts:468
   - packages/core/src/events/to-control-event.ts:24
-  - packages/workspaces/src/cmux-daemon/events-bridge.ts:245
+  - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
   - packages/agents/src/interactive/claude.ts:641
 - `task.delta`
@@ -136,7 +136,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/shutdown.ts:121
   - packages/core/src/crew-spawn.ts:1217
 - `task.first-turn.confirmed`
-  - packages/agents/src/interactive/claude.ts:685
+  - packages/agents/src/interactive/claude.ts:686
   - packages/cli/src/commands/hooks.ts:59
   - packages/core/src/crew-spawn.ts:761
   - packages/core/src/crew-spawn.ts:850
