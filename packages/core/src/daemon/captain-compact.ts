@@ -21,6 +21,9 @@ export const COMPACT_TIMEOUT_MS = 10 * 60_000;
 /** #1015: how long after `/compact` is typed we keep holding delivery waiting for the
  *  SessionStart(source=compact) hook. If it never arrives the hold lapses on its own. */
 export const COMPACT_HOLD_MS = 3 * 60_000;
+/** #1216: how long a compact keeps its hold waiting for a delivery pass that began before the hold to finish. */
+export const DELIVERY_WAIT_MS = 5_000;
+const DELIVERY_WAIT_STEP_MS = 50;
 /**
  * #1015/#1177: the backlog a compact waits on — entries not yet handed to the captain. A handed-but-unacked entry
  * does not hold the compact: it stays `handed` and is re-offered after the compact (#1026), so waiting on it would
@@ -130,10 +133,28 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     }
     holdCompact(project);
     if (deps.deliveryBusy?.(project)) {
-      // #1034: keep idlePolls — the captain is idle; retry on the next tick.
-      dropCompact(project);
-      p.lastReason = "delivery-in-flight";
-      return;
+      // #1216: keep the hold and wait for the pass to end. The hold already blocks a new pass and stops this one
+      // before its next entry. Dropping it and retrying next tick never worked when the check always lands at the
+      // same point of every delivery tick (both timers are 1 s and start together): it lands in the same pass again.
+      for (let waited = 0; deps.deliveryBusy(project) && waited < DELIVERY_WAIT_MS; waited += DELIVERY_WAIT_STEP_MS) {
+        await new Promise((r) => setTimeout(r, DELIVERY_WAIT_STEP_MS));
+      }
+      if (deps.deliveryBusy(project)) {
+        dropCompact(project);
+        p.lastReason = "delivery-in-flight";
+        log(`captain-compact ${project}: delivery pass still running after ${DELIVERY_WAIT_MS / 1000}s — hold dropped, retrying`);
+        return;
+      }
+      // A restart requested meanwhile owns the captain now (its hold replaced ours).
+      if (holds.reason(project) === "restart") { p.idlePolls = 0; p.lastReason = "restart"; return; }
+      // The pass may have typed to the captain before it stopped: check it is still idle.
+      const again = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
+      if (!again.idle || again.exited) {
+        dropCompact(project);
+        p.idlePolls = 0;
+        p.lastReason = again.idle ? `session-${again.exited}` : again.reason;
+        return;
+      }
     }
     try {
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude" });
