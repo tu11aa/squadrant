@@ -3,6 +3,10 @@ import * as path from "node:path";
 import type { SourceError, SourceEvent } from "./types.js";
 
 export const HEALTH_ALERT_AFTER_MS = 30 * 60 * 1000;
+/** An outage with the machine offline is mentioned (once, on recovery) only when it lasted this long: events from a shorter one were delayed by minutes, not worth a captain turn. */
+export const OFFLINE_NOTICE_AFTER_MS = 2 * 60 * 60 * 1000;
+/** Longest wait between retries while offline. */
+export const OFFLINE_BACKOFF_MAX_MS = 10 * 60 * 1000;
 
 export interface TopicHealth {
   since: string;
@@ -15,6 +19,10 @@ export interface SourceHealth {
   /** Key is a topic, or "*" for the whole source. */
   topics: Record<string, TopicHealth>;
   pausedUntil?: string;
+  /** The machine had no network (DNS for the source failed) since this time; `attempts` failed polls so far. Not a reactor failure: never alerted while it lasts. */
+  offline?: { since: string; attempts: number };
+  /** A sleep, wake or outage cut the last run short: when the source is reachable again, an unannounced failure's 30-minute clock restarts, so that time never counts toward it. */
+  interrupted?: boolean;
 }
 
 const healthPath = (stateRoot: string, source: string) =>
@@ -41,6 +49,40 @@ function brief(message: string): string {
   const lines = message.split("\n").map((l) => l.trim()).filter(Boolean);
   if (lines.length > 1 && lines[0].startsWith("Command failed:")) lines.shift();
   return (lines[0] ?? "").slice(0, 200);
+}
+
+/** Pure: the health record while offline, and the wait before the next poll (doubling from the tick interval, capped). */
+export function markOffline(prev: SourceHealth, now: Date, intervalMs: number): SourceHealth {
+  const attempts = (prev.offline?.attempts ?? 0) + 1;
+  const wait = Math.min(intervalMs * 2 ** attempts, OFFLINE_BACKOFF_MAX_MS);
+  return {
+    topics: prev.topics,
+    interrupted: true,
+    offline: { since: prev.offline?.since ?? now.toISOString(), attempts },
+    pausedUntil: new Date(now.getTime() + wait).toISOString(),
+  };
+}
+
+/** Pure: after an interruption, restart the 30-minute clock of every failure not yet announced (an announced one keeps its `since`: its recovery line is keyed on it). */
+export function restartClocks(prev: SourceHealth, now: Date): SourceHealth {
+  if (!prev.interrupted) return prev;
+  return {
+    ...prev,
+    topics: Object.fromEntries(
+      Object.entries(prev.topics).map(([k, t]) => [k, t.alerted ? t : { ...t, since: now.toISOString() }]),
+    ),
+  };
+}
+
+/** Pure: the one line after an outage that lasted at least OFFLINE_NOTICE_AFTER_MS; undefined for a short one. */
+export function offlineRecoveryEvent(prev: SourceHealth, now: Date, ctx: { source: string; label: string }): SourceEvent | undefined {
+  if (!prev.offline || now.getTime() - Date.parse(prev.offline.since) < OFFLINE_NOTICE_AFTER_MS) return undefined;
+  return {
+    id: `reactor:${ctx.source}:*:offline:${prev.offline.since}`,
+    topic: "*",
+    kind: "reactor.health",
+    summary: `ℹ️ Machine offline from ${hhmm(prev.offline.since)} to ${hhmm(now.toISOString())}: ${ctx.label} events from that time were delayed and are delivered now.`,
+  };
 }
 
 const hhmm = (iso: string) => {
