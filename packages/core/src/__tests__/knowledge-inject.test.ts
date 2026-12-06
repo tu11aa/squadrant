@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { getDefaultConfig, type SquadrantConfig } from "@squadrant/shared";
 import {
-  appendAudit, computeRulesInjection, cleanPromptQuery, isSystemPrompt, formatSessionContext, readSessionScores, injectStateDir, kbRulesDir,
+  appendAudit, computeRulesInjection, cleanPromptQuery, isSystemPrompt, formatSessionContext, matchCommandRules, GENERIC_COMMAND_KEYWORDS, readSessionScores, injectStateDir, kbRulesDir,
   pruneSeenRules, recordSeenRules, readSeenRules, resolveInjectProject, withBudget, type RulesInjectInput,
 } from "../knowledge/index.js";
 
@@ -80,7 +80,12 @@ describe("computeRulesInjection — SessionStart", () => {
       { id: "a.three", modality: "must-not", status: "active", statement: "Three.", layer: "kb:saitex" },
     ] as never, 2);
     expect(ids).toEqual(["a.three", "a.one"]);
-    expect(text).toContain("+1 more: squadrant rules list --brief");
+    expect(text).toContain("Only 2 of 3 MUST/MUST-NOT rules are shown");
+    expect(text).toContain("1 more are NOT in your context");
+    expect(text).toContain("Search rules before git/PR/DB actions: squadrant rules search <keywords>");
+  });
+  it("no overflow warning when every rule fits", () => {
+    expect(computeRulesInjection(input({}))!).not.toContain("NOT in your context");
   });
   describe("score ordering (#1114)", () => {
     const r = (id: string, modality = "must", extra = {}) => ({ id, modality, status: "active", statement: `${id}.`, layer: "kb:saitex", ...extra });
@@ -218,6 +223,89 @@ describe("computeRulesInjection — false positives (flooros captain feedback)",
     fs.writeFileSync(brief, "## Objective\nCreate a new branch and commit the fix.\n");
     const text = prompt(`Full task is at ${brief} — cat it and follow it exactly. --- COMPLETION PROTOCOL (required): run squadrant crew signal done`, "fp7");
     expect(text).toContain("git.branch-naming");
+  });
+});
+
+describe("computeRulesInjection — PreToolUse hints (#1208)", () => {
+  const bash = (command: string, session = "pt1") =>
+    input({ event: "pre-tool", payload: { session_id: session, tool_name: "Bash", tool_input: { command } } });
+  beforeEach(() => {
+    put("git.stacked-prs-gh-stack", "must", "Stack PRs with gh stack, based on develop.", ["gh stack", "stacked prs"]);
+  });
+  it("a Bash command naming a trigger phrase gets the rule as a command block", () => {
+    const text = computeRulesInjection(bash("gh stack link 2 1"))!;
+    expect(text).toContain('<squadrant-project-rules match="command">');
+    expect(text).toContain("MUST git.stacked-prs-gh-stack:");
+    expect(text).not.toContain("git.branch-naming");
+  });
+  it("a crew send message is matched too; other tools are not", () => {
+    const send = input({ event: "pre-tool", payload: { session_id: "pt2", tool_name: "mcp__squadrant__crew_send", tool_input: { message: "use gh stack here" } } });
+    expect(computeRulesInjection(send)).toContain("git.stacked-prs-gh-stack");
+    const read = input({ event: "pre-tool", payload: { session_id: "pt3", tool_name: "Read", tool_input: { file_path: "gh stack" } } });
+    expect(computeRulesInjection(read)).toBeNull();
+  });
+  it("a non-matching command adds nothing", () => {
+    expect(computeRulesInjection(bash("ls -la"))).toBeNull();
+  });
+  it("does not repeat the same rule for the same command head", () => {
+    expect(computeRulesInjection(bash("gh stack view"))).toContain("git.stacked-prs-gh-stack");
+    expect(computeRulesInjection(bash("gh stack view"))).toBeNull();
+  });
+  it("rules without keywords match by the command head in id/statement, and by a flag they name", () => {
+    const bare = (id: string, statement: string) => {
+      const dir = path.join(kbRulesDir(cfg(), "saitex"), "coding");
+      fs.writeFileSync(path.join(dir, `${id}.md`), `---\nid: ${id}\ndomain: coding\nmodality: must\nstatus: active\nsources:\n  - { ref: r, sha: s, quote: q }\n---\n${statement}\n`);
+    };
+    bare("tool.alpha-stack-base", "Always create alpha stack branches from the trunk.");
+    bare("tool.retarget-pr", "When you run beta pr edit never pass --rebase-onto.");
+    const t = (c: string, s: string) => computeRulesInjection(bash(c, s)) ?? "";
+    expect(t("alpha stack link 2 1", "b1")).toContain("tool.alpha-stack-base");
+    expect(t("cd x && alpha stack submit", "b2")).toContain("tool.alpha-stack-base");
+    expect(t("beta pr edit 5 --rebase-onto feat/x", "b3")).toContain("tool.retarget-pr");
+    expect(t("beta pr view 5", "b4")).not.toContain("tool.alpha-stack-base");
+  });
+  it("a keyword-less rule ranks below a curated hit", () => {
+    const rules = [
+      { id: "x.bare-gh-stack", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex" },
+      { id: "x.curated", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["gh stack"] } },
+    ];
+    expect(matchCommandRules(rules as never, "gh stack link").map((h) => h.rule.id)).toEqual(["x.curated", "x.bare-gh-stack"]);
+    // a head phrase in the id outranks a lone generic keyword
+    const generic = { id: "x.generic", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["stack"] } };
+    expect(matchCommandRules([generic, rules[0]] as never, "gh stack link").map((h) => h.rule.id)).toEqual(["x.bare-gh-stack", "x.generic"]);
+  });
+  it("tool hints ignore the session-start seen set, dedup per (rule, command head), and a compact clears them", () => {
+    computeRulesInjection(input({ payload: { session_id: "pt5" } })); // session start shows the MUST rules
+    expect(computeRulesInjection(bash("git push --force origin x", "pt5"))).toContain("git.no-force-push");
+    expect(computeRulesInjection(bash("git push --force origin y", "pt5"))).toBeNull(); // same head
+    expect(computeRulesInjection(bash("git push -f && git pull --force", "pt5"))).toBeNull(); // same first head
+    computeRulesInjection(input({ payload: { session_id: "pt5", source: "compact" } }));
+    expect(computeRulesInjection(bash("git push --force origin x", "pt5"))).toContain("git.no-force-push");
+  });
+  it("a hint older than the TTL fires again", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      expect(computeRulesInjection(bash("gh stack view", "pt6"))).toContain("git.stacked-prs-gh-stack");
+      vi.setSystemTime(new Date("2026-01-01T00:31:00Z"));
+      expect(computeRulesInjection(bash("gh stack view", "pt6"))).toContain("git.stacked-prs-gh-stack");
+    } finally { vi.useRealTimers(); }
+  });
+  it("a lone generic keyword does not hint, but adds to a real match", () => {
+    const rules = [
+      { id: "x.lonely", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["status", "link"] } },
+      { id: "x.gh-stack-rule", modality: "must", status: "active", body: "b", statement: "s", layer: "kb:saitex", triggers: { keywords: ["link"] } },
+    ];
+    expect(matchCommandRules(rules as never, "git status")).toEqual([]);
+    expect(matchCommandRules(rules as never, "gh stack link 2 1").map((h) => [h.rule.id, h.score])).toEqual([["x.gh-stack-rule", 8]]);
+    expect(GENERIC_COMMAND_KEYWORDS.has("status")).toBe(true);
+  });
+  it("only active must/must-not rules are hinted", () => {
+    expect(computeRulesInjection(bash("write a function"))).toBeNull(); // style.prefer-short is 'should'
+  });
+  it("an unreadable KB never throws", () => {
+    fs.rmSync(path.join(root, "kb"), { recursive: true, force: true });
+    expect(() => computeRulesInjection(bash("gh stack link 2 1", "pt9"))).not.toThrow();
   });
 });
 
