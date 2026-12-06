@@ -40,7 +40,7 @@ export interface CrewCompactDeps {
   /** Max wait for an idle crew before a queued compact is dropped. */
   queueMaxMs?: number;
   holdMs?: number;
-  /** #1125: tell the captain a queued compact was dropped (mailbox in production). Absent ⇒ log only. */
+  /** #1125/#1227: captain mailbox line when a crew compact finishes, lapses unconfirmed, or is dropped. Absent ⇒ log only. */
   notify?: (project: string, text: string) => void | Promise<unknown>;
   /** Override for tests; defaults to the loaded config's captain title (the crew's workspace). */
   captainTitle?: (project: string) => string;
@@ -88,7 +88,12 @@ export function createCrewCompact(deps: CrewCompactDeps) {
   /** #1125: one captain notice when a queued compact is dropped — it never ran, so the captain must not assume it did. */
   function dropped(label: string, project: string, why: string): void {
     log(`crew-compact ${label}: ${why} — not compacted`);
-    void Promise.resolve(deps.notify?.(project, `CREW COMPACT DROPPED [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${project} ${label.split(":")[1]}' when you want it.`)).catch(() => {});
+    tell(project, `CREW COMPACT DROPPED [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${project} ${label.split(":")[1]}' when you want it.`);
+  }
+
+  /** #1125/#1227: one captain mailbox line (best effort; absent notify ⇒ log only). */
+  function tell(project: string, text: string): void {
+    void Promise.resolve(deps.notify?.(project, text)).catch(() => {});
   }
 
   /** True when the crew still has a live pane (the same lookup `crew compact` uses). */
@@ -140,9 +145,15 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     const h = holds.get(task.id);
     if (!h) return false;
     if (now() <= h.until) return true;
-    holds.delete(task.id);
-    log(`crew-compact ${project}:${name}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
+    lapse(task.id, h);
     return false;
+  }
+
+  /** #1227: the hold ran out with no SessionStart(compact) (opencode has no such hook, or the compact errored) — resume delivery and tell the captain, once. */
+  function lapse(taskId: string, h: { project: string; name: string }): void {
+    if (!holds.delete(taskId)) return;
+    log(`crew-compact ${h.project}:${h.name}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
+    tell(h.project, `CREW COMPACT UNCONFIRMED [${h.project}:${h.name}] — no finish signal within ${Math.round(holdMs / 60_000)}min; sends to the crew resume now. Check the crew's pane if you need to be sure it compacted.`);
   }
 
   /** Drop a queued compact and release its send hold; false (and no log) when nothing was queued. */
@@ -163,7 +174,10 @@ export function createCrewCompact(deps: CrewCompactDeps) {
   /** SessionStart(source=compact) arrived for this crew's session — the window is over. */
   function compactDone(taskId: string): void {
     const h = holds.get(taskId);
-    if (h && holds.delete(taskId)) log(`crew-compact ${h.project}:${h.name}: compact finished — delivery resumed`);
+    if (h && holds.delete(taskId)) {
+      log(`crew-compact ${h.project}:${h.name}: compact finished — delivery resumed`);
+      tell(h.project, `CREW COMPACT DONE [${h.project}:${h.name}] — the crew is compacted; sends to it resume now.`);
+    }
     // #1089: a compact never emits `Stop`, yet other lifecycle sources leave the task `working`, so
     // close the turn here. Only a manual compact we saw start: an auto-compact inside a live turn
     // has no PreCompact(manual) and must leave the task working.
@@ -194,12 +208,12 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     const task = deps.tasks(p.project).find((t) => t.id === taskId);
     if (!task || task.state === "cancelled") {
       pending.delete(taskId);
-      log(`crew-compact ${label}: crew ended — compact dropped`);
+      dropped(label, p.project, "the crew ended");
       return;
     }
     if (task.operatorHold) {
       pending.delete(taskId);
-      log(`crew-compact ${label}: operator took over — compact dropped`);
+      dropped(label, p.project, "the operator took over the crew");
       return;
     }
     // A terminal task can carry a stale pendingTool (the signal tool that ended it never got its
@@ -258,6 +272,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     ticking = true;
     try {
       for (const [id, m] of [...compacting]) if (now() > m.until) compacting.delete(id);
+      for (const [id, h] of [...holds]) if (now() > h.until) lapse(id, h);
       for (const [taskId, p] of [...pending]) {
         try { await tryOne(taskId, p); }
         catch (e) { log(`crew-compact ${p.project}:${p.name}: ${(e as Error).message}`); }

@@ -169,6 +169,41 @@ describe("crew compact", () => {
     expect(h.logs.some((l) => l.includes("hold lapsed"))).toBe(true);
   });
 
+  // #1227: the captain hears about every outcome of a compact it asked for, exactly once.
+  it("tells the captain once when the compact finishes", async () => {
+    const notices: string[] = [];
+    const h = harness({ notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(notices).toEqual([]);
+    h.c.compactDone("t1");
+    h.c.compactDone("t1"); // a repeat SessionStart must not repeat the line
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/^CREW COMPACT DONE \[demo:crew-1\]/);
+  });
+
+  it("tells the captain once when the hold lapses unconfirmed, even if nobody asks holdsCrew", async () => {
+    const notices: string[] = [];
+    const h = harness({ holdMs: 5000, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.advance(6000);
+    await h.c.tick();
+    h.c.holdsCrew("demo", "crew-1");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/^CREW COMPACT UNCONFIRMED \[demo:crew-1\]/);
+  });
+
+  it("tells the captain when a queued compact is dropped because the crew ended", async () => {
+    const notices: string[] = [];
+    const h = harness({ task: { state: "working" }, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    h.task.state = "cancelled";
+    await h.c.tick();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/^CREW COMPACT DROPPED \[demo:crew-1\] — the crew ended/);
+  });
+
   it("refuses a crew under operator takeover, at request time", async () => {
     const h = harness({ task: { operatorHold: { since: 1 } } });
     await expect(h.c.request("demo", "crew-1")).rejects.toThrow(/operator takeover/);

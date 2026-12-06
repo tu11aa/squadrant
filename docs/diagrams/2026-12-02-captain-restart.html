@@ -45,6 +45,8 @@
 <tr><td>Action</td><td>types <code>/compact</code>, the same session continues</td><td>ends the session, starts a new one</td></tr>
 <tr><td>Hold starts</td><td>at idle, once the mailbox has drained</td><td>as soon as the restart is requested</td></tr>
 <tr><td>Hold lifted by</td><td><code>SessionStart(compact)</code></td><td>new session up (new id, peer socket live)</td></tr>
+<tr><td>Delivery pass already running</td><td>keeps the hold, waits up to 5 s for the pass to end, re-checks idle, then types (#1216)</td><td>none can be: the hold is set at request, so passes skip at once</td></tr>
+<tr><td>Both requested</td><td>yields: never replaces a restart hold, waits until the restart is over (#1225)</td><td>wins: replaces a compact hold, at any point</td></tr>
 <tr><td>Never comes back</td><td>hold lapses after 3 min</td><td>hold stays; <code>restart-failed</code>; operator told</td></tr>
 </table>
 
@@ -55,7 +57,7 @@ const Q=[
  {s:'stop: /exit',w:'Stop adapter (Claude: /exit) behind the pane send guard. 20 s without an end → SIGTERM, only while pid + start time still name the session.',h:['held (restart)','warn'],t:['/exit typed','acc'],st:['idle · restarting (quick, stopping)','warn'],c:['running','ok']},
  {s:'ended + socket released',w:'SessionEnd / pid floor → ended. Then wait until the old peer socket refuses connections (Claude refuses a live socket path).',h:['held (restart)','warn'],t:['bare login shell','dim'],st:['ended · restarting (quick, relaunching)','warn'],c:['running','ok']},
  {s:'type the launch line',w:'launch --fresh --print-command builds the one launch line; the daemon types export CMUX_*=<live ids>; cd <dir> && <command> into the same shell.',h:['held (restart)','warn'],t:['shell → claude starting','acc'],st:['starting · restarting (quick, relaunching)','warn'],c:['running','ok']},
- {s:'new session up',w:'Tracker holds a new session id for captain:<project> and its peer socket accepts. Hold lifted: queued entries deliver in order; the old session\'s unacked entries are re-offered once (generation fencing).',h:['released','ok'],t:['new captain session','ok'],st:['busy (startup) → idle','ok'],c:['running','ok']},
+ {s:'new session up',w:'Tracker holds a new session id for captain:<project> and its peer socket accepts. Restart hold lifted, but the new session\'s first turn (its launch prompt) still holds delivery (#1209): queued entries deliver in order after that turn ends (bounded at 5 min); the old session\'s unacked entries are re-offered once, after the turn if it is mid-turn (generation fencing).',h:['released → startup turn holds','ok'],t:['new captain session','ok'],st:['busy (startup) → idle','ok'],c:['running','ok']},
 ];
 const FAIL={s:'restart-failed',w:'No new session within 2 min (or the launch line could not be built). The hold stays — the tab is a bare shell. Operator told (notifier + Telegram). Re-run after the fix: the stop step is skipped.',h:['held (restart) — never lapses','bad'],t:['bare login shell','dim'],st:['ended · restart-failed: <reason>','bad'],c:['running','ok']};
 const F=[

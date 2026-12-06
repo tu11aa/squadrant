@@ -75,7 +75,12 @@ export async function fetchRouterCredentials(
   return creds;
 }
 
-export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: string; surfaceId: string; workspaceId: string }> {
+/** `opts.originProject` (#1195): a cross-project dispatch records the crew's task
+ *  under the origin so its outcome reports back there; the result carries that record. */
+export async function runCrewSpawn(
+  input: CrewSpawnInput,
+  opts: { originProject?: string } = {},
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
   // #1138: claude would open on a folder-trust dialog for the per-task --add-dir brief folder.
   try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
   const config = loadConfig();
@@ -86,15 +91,17 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
     gemini: createGeminiDriver(),
     opencode: createOpencodeDriver(),
   });
-  return coreRunCrewSpawn(input, config, {
+  let dispatched: TaskRecord | undefined;
+  const pane = await coreRunCrewSpawn(input, config, {
     runtime,
     // AgentDriver satisfies ResolvedAgent structurally; `role: any` in ResolvedAgent
     // bridges the Role vs string gap — only "crew" is ever passed at call sites.
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     dispatchCrew: async (o) => {
-      const req = buildDispatchRequest(o);
-      return (await squadrantdCall(req)) as TaskRecord;
+      const req = buildDispatchRequest({ ...o, ...(opts.originProject ? { originProject: opts.originProject } : {}) });
+      dispatched = (await squadrantdCall(req)) as TaskRecord;
+      return dispatched;
     },
     writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
     writeOpencodeConfig: writePerCrewOpencodeConfig,
@@ -149,6 +156,7 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
       }
     },
   });
+  return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
 }
 
 export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string }> {
@@ -457,7 +465,7 @@ crewCommand
   });
 
 export const crewCompactQueuedLine = (project: string, name: string, agent: string, joined = false): string =>
-  `✔ Compact ${joined ? "already queued (this request joined it)" : "queued"} for ${project}:${name} (${agent}) — it runs once the crew's turn ends (the daemon gives up after 10 min and tells the captain); a send to it waits once the compact is about to run (crew idle) until it is done; while the crew is busy, sends go through and the compact stays queued. Drop it with 'squadrant crew compact ${project} ${name} --cancel'.`;
+  `✔ Compact ${joined ? "already queued (this request joined it)" : "queued"} for ${project}:${name} (${agent}) — it runs once the crew's turn ends (the daemon tells the captain when it finishes, or gives up after 10 min); a send to it waits once the compact is about to run (crew idle) until it is done; while the crew is busy, sends go through and the compact stays queued. Drop it with 'squadrant crew compact ${project} ${name} --cancel'.`;
 
 crewCommand
   .command("compact")
@@ -490,7 +498,7 @@ crewCommand
   .argument("<name>", "Crew name")
   .argument("<option>", "1-based option index, or an exact/prefix match of the option's text")
   .option("--expect <text>", "Refuse unless the resolved option's label contains this text (guards against option order shifting)")
-  .option("--text <answer>", "For a free-text option (e.g. 'Type something.'): select it, then type this answer and submit")
+  .option("--text <answer>", "Free-text answer: on the 'Type something.' row it is typed into the field and submitted; on any other row it is sent after the row is selected")
   .action(async (project: string, name: string, option: string, opts: { expect?: string; text?: string }) => {
     try {
       const { selected, closed } = await runCrewAnswer(project, name, option, opts);

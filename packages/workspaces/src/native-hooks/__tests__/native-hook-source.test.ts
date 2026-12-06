@@ -95,6 +95,7 @@ describe("installClaudeHooks — basic installation", () => {
       ["StopFailure", "stop-failure"],
       ["PreCompact", "pre-compact"],
       ["PostToolUse", "post-tool-use"],
+      ["PostToolUseFailure", "post-tool-failure"],
     ];
     for (const [ev, sub] of singleEntryExpectations) {
       const entry = result.hooks[ev][0];

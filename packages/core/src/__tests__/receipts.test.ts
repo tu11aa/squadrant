@@ -4,8 +4,9 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  startupHold, STARTUP_HOLD_MS,
   recordReceipt, foldReceipts, ackReceipt, setGeneration, setCaptainBusy, readGeneration, offerVerdict, compactReceipts,
-  extractFramedSeqs, recordCaptainHook, MAX_HANDOFFS, REOFFER_AFTER_MS, BUSY_CAP_MS, type Receipt,
+  extractFramedSeqs, recordCaptainHook, captainBusy, MAX_HANDOFFS, REOFFER_AFTER_MS, BUSY_CAP_MS, type Receipt,
 } from "../receipts.js";
 import { readUndelivered, writeCursor, appendCaptainMessage } from "../mailbox.js";
 import { frameMessage } from "../squadrant-message.js";
@@ -22,7 +23,7 @@ describe("receipt stages only move forward", () => {
     expect((await foldReceipts(stateRoot, P)).get(1)?.stage).toBe("acked");
   });
 
-  it("expired never overwrites a delivery, and a delivery never un-expires", async () => {
+  it("expired never overwrites a delivery, and a later ack settles an expired entry (#1218)", async () => {
     const stateRoot = root();
     await recordReceipt({ stateRoot, project: P, seq: 1, stage: "handed", now: 1 });
     await recordReceipt({ stateRoot, project: P, seq: 1, stage: "acked", now: 2 });
@@ -31,7 +32,19 @@ describe("receipt stages only move forward", () => {
     await recordReceipt({ stateRoot, project: P, seq: 2, stage: "handed", now: 1 });
     await recordReceipt({ stateRoot, project: P, seq: 2, stage: "expired", now: 2 });
     await recordReceipt({ stateRoot, project: P, seq: 2, stage: "acked", now: 3 });
-    expect((await foldReceipts(stateRoot, P)).get(2)?.stage).toBe("expired");
+    expect((await foldReceipts(stateRoot, P)).get(2)?.stage).toBe("acked");
+  });
+});
+
+describe("#1218: a delivered entry is never recorded expired", () => {
+  it("a late ack from the current session settles an entry that expired after MAX_HANDOFFS", async () => {
+    const stateRoot = root();
+    await setGeneration(stateRoot, P, "g1");
+    for (let i = 0; i < MAX_HANDOFFS; i++) await recordReceipt({ stateRoot, project: P, seq: 1, stage: "handed", gen: "g1", now: i });
+    await recordReceipt({ stateRoot, project: P, seq: 1, stage: "expired", now: 10 });
+    expect(await ackReceipt({ stateRoot, project: P, seq: 1, gen: "g1", now: 11 })).toBe(true);
+    expect((await foldReceipts(stateRoot, P)).get(1)?.stage).toBe("acked");
+    expect(await ackReceipt({ stateRoot, project: P, seq: 1, gen: "old", now: 12 })).toBe(false); // the fence still holds
   });
 });
 
@@ -47,9 +60,11 @@ describe("a timeout never counts as delivered", () => {
     expect(offerVerdict(handed({ handoffs: MAX_HANDOFFS }), "g1", REOFFER_AFTER_MS * 10)).toBe("expire");
   });
 
-  it("never re-offers while the captain is mid-turn (the message waits in its input queue) — except when fenced", () => {
+  it("never re-offers while the captain is mid-turn (the message waits in its input queue) — fenced or not", () => {
     expect(offerVerdict(handed(), "g1", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("wait");
-    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("offer");
+    // #1209: a handoff that beat the new session's SessionStart carries the old generation but sits in the new session's queue.
+    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, true)).toBe("wait");
+    expect(offerVerdict(handed(), "g2", REOFFER_AFTER_MS * 5, REOFFER_AFTER_MS, false)).toBe("offer");
   });
 
   it("queued/absent is offered; settled stages are done", () => {
@@ -113,12 +128,71 @@ describe("generation fencing", () => {
     expect(offerVerdict(r, "s1", Date.now() + REOFFER_AFTER_MS * 10)).toBe("done");
   });
 
-  it("ack is refused for an entry that is already settled", async () => {
+  it("ack is refused for an entry that is already acked (an expired one is settled by it, #1218)", async () => {
     const stateRoot = root();
     await setGeneration(stateRoot, P, "s1");
-    await recordReceipt({ stateRoot, project: P, seq: 3, stage: "expired" });
+    await recordReceipt({ stateRoot, project: P, seq: 3, stage: "acked", gen: "s1" });
     expect(await ackReceipt({ stateRoot, project: P, seq: 3, gen: "s1" })).toBe(false);
-    expect((await foldReceipts(stateRoot, P)).get(3)?.stage).toBe("expired");
+    expect((await foldReceipts(stateRoot, P)).get(3)?.stage).toBe("acked");
+  });
+});
+
+describe("startup hold (#1209): the launch prompt is the captain's first turn", () => {
+  const start = (stateRoot: string, source: string, sid = "s1", now = 1000) =>
+    recordCaptainHook({ stateRoot, project: P, sub: "session-start", payload: { session_id: sid, source }, now });
+
+  it("a startup or resumed session is held until its first Stop; compact and clear are not", async () => {
+    for (const source of ["startup", "resume"]) {
+      const stateRoot = root();
+      await start(stateRoot, source);
+      expect(startupHold(await readGeneration(stateRoot, P), 1000)).toBe("held");
+      await recordCaptainHook({ stateRoot, project: P, sub: "prompt-submit", payload: { session_id: "s1", prompt: "go" }, now: 1100 });
+      expect(startupHold(await readGeneration(stateRoot, P), 1100)).toBe("held"); // busy does not end it
+      await recordCaptainHook({ stateRoot, project: P, sub: "stop", payload: { session_id: "s1" }, now: 1200 });
+      expect(startupHold(await readGeneration(stateRoot, P), 1200)).toBe("none");
+    }
+    for (const source of ["compact", "clear"]) {
+      const stateRoot = root();
+      await start(stateRoot, source);
+      expect(startupHold(await readGeneration(stateRoot, P), 1000)).toBe("none");
+    }
+  });
+
+  it("the idle prompt and a failed turn also end it; another session's Stop does not", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "startup");
+    await recordCaptainHook({ stateRoot, project: P, sub: "stop", payload: { session_id: "other" }, now: 1100 });
+    expect(startupHold(await readGeneration(stateRoot, P), 1100)).toBe("held");
+    await recordCaptainHook({ stateRoot, project: P, sub: "stop-failure", payload: { session_id: "s1" }, now: 1200 });
+    expect(startupHold(await readGeneration(stateRoot, P), 1200)).toBe("none");
+    await start(stateRoot, "startup", "s2", 2000);
+    await recordCaptainHook({ stateRoot, project: P, sub: "notification", payload: { session_id: "s2", notification_type: "idle_prompt" }, now: 2100 });
+    expect(startupHold(await readGeneration(stateRoot, P), 2100)).toBe("none");
+  });
+
+  it("is bounded: past STARTUP_HOLD_MS it reads lapsed, so a first turn that never ends cannot block delivery", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "startup");
+    const g = await readGeneration(stateRoot, P);
+    expect(startupHold(g, 1000 + STARTUP_HOLD_MS - 1)).toBe("held");
+    expect(startupHold(g, 1000 + STARTUP_HOLD_MS)).toBe("lapsed");
+  });
+
+  it("every SessionStart stamps startedAt, a resumed session included; busy marks keep it", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "resume", "s1", 1000);
+    await start(stateRoot, "resume", "s1", 7000);
+    await setCaptainBusy(stateRoot, P, true, 7100, "s1");
+    expect((await readGeneration(stateRoot, P))?.startedAt).toBe(7000);
+  });
+
+  it("a new session replaces the old session's hold", async () => {
+    const stateRoot = root();
+    await start(stateRoot, "startup", "s1");
+    await start(stateRoot, "startup", "s2", 5000);
+    const g = await readGeneration(stateRoot, P);
+    expect(g?.generation).toBe("s2");
+    expect(g?.startupAt).toBe(5000);
   });
 });
 
@@ -241,5 +315,47 @@ describe("captain hooks drive the busy mark and acks (R4/R5)", () => {
     expect(f.get(11)?.stage).toBe("acked");
     expect(f.has(12)).toBe(false);
     expect(await busyAt(stateRoot)).toBeUndefined();
+  });
+
+  it("#1218: an open AskUserQuestion reads busy past the cap until the main session's next tool call; a subagent's does not close it", async () => {
+    const stateRoot = root();
+    const t0 = 1_000_000;
+    await hook(stateRoot, "prompt-submit", { prompt: "go" }, t0);
+    await hook(stateRoot, "pre-tool-use", { tool_name: "AskUserQuestion" }, t0 + 1000);
+    expect(captainBusy(await readGeneration(stateRoot, P), t0 + 60 * 60_000)).toBe(true);
+    await hook(stateRoot, "pre-tool-use", { tool_name: "Bash", agent_id: "sub-1" }, t0 + 2000); // a background subagent
+    expect(captainBusy(await readGeneration(stateRoot, P), t0 + 60 * 60_000)).toBe(true);
+    await hook(stateRoot, "pre-tool-use", { tool_name: "Bash" }, t0 + 3000); // answered: the turn goes on
+    const g = await readGeneration(stateRoot, P);
+    expect(g?.promptAt).toBeUndefined();
+    expect(captainBusy(g, t0 + 3000 + BUSY_CAP_MS - 1)).toBe(true);
+    expect(captainBusy(g, t0 + 3000 + BUSY_CAP_MS)).toBe(false); // the cap is back
+  });
+
+  it("#1218: a permission dialog that stays up is an open prompt; Stop, the idle prompt and SessionStart each close it", async () => {
+    for (const close of [
+      (s: string) => hook(s, "stop"),
+      (s: string) => hook(s, "notification", { notification_type: "idle_prompt" }),
+      (s: string) => hook(s, "session-start", { source: "resume" }),
+    ]) {
+      const stateRoot = root();
+      await hook(stateRoot, "session-start");
+      await hook(stateRoot, "pre-tool-use", { tool_name: "Bash" }, 1000);
+      await hook(stateRoot, "permission-request", { tool_name: "Bash" }, 1100);
+      expect(captainBusy(await readGeneration(stateRoot, P), 1100 + 5 * BUSY_CAP_MS)).toBe(true);
+      await hook(stateRoot, "notification", { notification_type: "permission_prompt" }); // not a close
+      expect((await readGeneration(stateRoot, P))?.promptAt).toBe(1100);
+      await close(stateRoot);
+      const g = await readGeneration(stateRoot, P);
+      expect(captainBusy(g, 1200)).toBe(false);
+      expect(g?.promptAt).toBeUndefined();
+    }
+  });
+
+  it("#1218: another session's PermissionRequest never opens the captain's prompt mark", async () => {
+    const stateRoot = root();
+    await hook(stateRoot, "session-start");
+    await recordCaptainHook({ stateRoot, project: P, sub: "permission-request", payload: { session_id: "child" }, now: 1000 });
+    expect(await readGeneration(stateRoot, P)).not.toHaveProperty("promptAt");
   });
 });

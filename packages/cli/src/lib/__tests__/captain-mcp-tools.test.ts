@@ -148,7 +148,7 @@ describe("tools call the shared function", () => {
     const d = fakes({ requestCrewCompact: vi.fn().mockResolvedValue({ agent: "claude", joined: true }) });
     const r = await call("crew_compact", { project: "p", name: "crew-1" }, d);
     expect(r.text).toContain("already queued (this request joined it)");
-    expect(r.text).toContain("gives up after 10 min and tells the captain");
+    expect(r.text).toContain("tells the captain when it finishes, or gives up after 10 min");
   });
 
   it("crew_close closes without force", async () => {
@@ -199,7 +199,7 @@ describe("tools call the shared function", () => {
   it("dispatch applies the CLI defaults", async () => {
     const d = fakes({ runDispatch: vi.fn().mockResolvedValue({ id: "abcdef123456", originProject: "own" }) });
     const r = await call("dispatch", { project: "other", task: "t" }, d);
-    expect(d.runDispatch).toHaveBeenCalledWith("other", "t", { provider: "claude", mode: "headless" });
+    expect(d.runDispatch).toHaveBeenCalledWith("other", "t", { provider: undefined, mode: "headless" });
     expect(r.text).toContain("Dispatched to 'other' (task abcdef12)");
     expect(r.text).toContain("originProject: own");
   });

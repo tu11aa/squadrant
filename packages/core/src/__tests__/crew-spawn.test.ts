@@ -2035,6 +2035,24 @@ describe("runCrewSend", () => {
     expect(runtime.sendToPane).toHaveBeenCalledWith(expect.anything(), framedBody("msg"));
   });
 
+  // #1124: a failed task lookup silently skipped the control channel and typed the message
+  // into the pane — the send reported plain success while the daemon never saw it.
+  it("reports a failed task lookup instead of a bare success, and logs the skipped channel", async () => {
+    const existing = { ...makePaneRef("5"), title: "🔧 myproj:crew-1" };
+    const runtime = makeRuntime("workspace:1", [existing]);
+    const logs: string[] = [];
+    const result = await runCrewSend(PROJECT, "crew-1", "msg", runtime, "workspace:1", {
+      listTasks: vi.fn().mockRejectedValue(new Error("daemon down")),
+      emitEvent: vi.fn(),
+      controlChannels: [{ name: "claude-peer", agent: "claude", send: vi.fn(), probe: vi.fn() } as never],
+      controlChannelMode: () => "on",
+      onChannelLog: (m: string) => logs.push(m),
+    });
+    expect(result.stateWarning).toContain("task lookup failed (daemon down)");
+    expect(logs.join("\n")).toMatch(/no task record \(daemon down\).*control channel skipped/);
+    expect(runtime.sendToPane).toHaveBeenCalledWith(expect.anything(), framedBody("msg"));
+  });
+
   // #574: runCrewSend picked tasks.find() = FIRST same-name match, while
   // runCrewClose (#513) picks the MOST RECENT same-name match. With duplicate
   // records (e.g. an orphaned record from a prior close/respawn race), the two

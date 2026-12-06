@@ -95,6 +95,7 @@ function cmuxStdin(args: string[], input: string): Promise<string> {
 // docs/specs/2026-10-08-cmux-0.65.0-compat-study.md (B1/B2).
 // Only a parsed version is cached; an unreadable one answers false (no
 // --force — never typed into a 0.64 draft) and is retried on the next call.
+// 0.65.0 also added `cmux paste` (bracketed paste), which pasteToPane gates on this too (#1124).
 let inputGuardsCache: boolean | undefined;
 export async function cmuxHasInputGuards(): Promise<boolean> {
   if (inputGuardsCache !== undefined) return inputGuardsCache;
@@ -372,11 +373,28 @@ export function parseModalOptions(screen: string): ModalOption[] | null {
   }
   if (topHR === -1) return null;
   const OPTION_RE = /^\s*(❯)?\s*(\d+)\.\s*(.*?)\s*$/;
-  const options: ModalOption[] = [];
-  for (const line of lines.slice(topHR + 1, bottomHR)) {
-    const m = line.match(OPTION_RE);
-    if (!m) continue;
-    options.push({ index: Number(m[2]), label: m[3], highlighted: m[1] === "❯" });
+  const parseRegion = (from: number, to: number): ModalOption[] => {
+    const out: ModalOption[] = [];
+    for (const line of lines.slice(from + 1, to)) {
+      const m = line.match(OPTION_RE);
+      if (m) out.push({ index: Number(m[2]), label: m[3], highlighted: m[1] === "❯" });
+    }
+    return out;
+  };
+  const options = parseRegion(topHR, bottomHR);
+  // #1223: Claude Code 2.1.337 also draws a rule between "N. Type something." and
+  // "N+1. Chat about this", and its session-named input-box rule under the footer,
+  // so the last two rules bound only the trailing row. Take the region above too
+  // when its numbering runs straight into this one (a transcript list never does).
+  if (options.length > 0) {
+    let aboveHR = -1;
+    for (let i = topHR - 1; i >= 0; i--) {
+      if (HR_RE.test(lines[i])) { aboveHR = i; break; }
+    }
+    const above = aboveHR === -1 ? [] : parseRegion(aboveHR, topHR);
+    if (above.length > 0 && above[0].index === 1 && above[above.length - 1].index === options[0].index - 1) {
+      options.unshift(...above);
+    }
   }
   return options.length > 0 ? options : null;
 }
@@ -925,17 +943,26 @@ export function createCmuxDriver(): RuntimeDriver {
       }
     },
 
+    // Shell command lines (crew/side launch, attach) stay typed: a shell's paste hooks
+    // (zsh bracketed-paste-magic / url-quote-magic) can rewrite pasted text (#1124).
     async sendToPane(pane: PaneRef, message: string): Promise<void> {
-      await this.pasteToPane(pane, message);
+      await cmux(["send", "--workspace", pane.workspaceId, "--surface", pane.surfaceId, sanitizeForCmuxSend(message)]);
       await this.sendKeyToPane(pane, "Enter");
     },
 
     // cmux >= 0.65 refuses send/send-key into an open agent dialog or over a
     // draft unless a leading --force is given (B2). Only `crew answer` forces,
     // and only where cmux understands the flag (0.64 would type it as text).
+    // #1124: on cmux >= 0.65 this is a real bracketed paste, text unchanged (newlines kept). Typed as
+    // keystrokes, a long message reached Claude Code as an unbracketed burst it split into guessed
+    // paste chunks mid-word — and an idle crew once got it with the middle chunk gone. 0.64 has no
+    // `paste` verb, so it keeps the flattened keystroke send.
     async pasteToPane(pane: PaneRef, text: string, opts?: PaneInputOptions): Promise<void> {
-      const force = opts?.force && (await cmuxHasInputGuards()) ? ["--force"] : [];
-      await cmux(["send", ...force, "--workspace", pane.workspaceId, "--surface", pane.surfaceId, sanitizeForCmuxSend(text)]);
+      const v065 = await cmuxHasInputGuards();
+      const force = opts?.force && v065 ? ["--force"] : [];
+      const target = ["--workspace", pane.workspaceId, "--surface", pane.surfaceId];
+      if (v065) await cmux(["paste", ...force, ...target, "--", text]);
+      else await cmux(["send", ...force, ...target, sanitizeForCmuxSend(text)]);
     },
 
     async sendKeyToPane(pane: PaneRef, key: string, opts?: PaneInputOptions): Promise<void> {
