@@ -2,7 +2,7 @@
 // Mailbox notification + daemon-direct captain delivery loop (#332).
 import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
 import { statSync } from "node:fs";
-import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, REOFFER_AFTER_MS, BUSY_CAP_MS, STARTUP_HOLD_MS } from "../receipts.js";
+import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, captainBusy as isCaptainBusy, REOFFER_AFTER_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
@@ -663,7 +663,7 @@ export function createDelivery(
         }
         const genRec = await readGeneration(stateRoot, project);
         const gen = genRec?.generation ?? null;
-        const captainBusy = genRec?.busyAt !== undefined && Date.now() - genRec.busyAt < BUSY_CAP_MS;
+        const captainBusy = isCaptainBusy(genRec, Date.now(), cfg.delivery?.busyCapMs);
         const handoffReceipt = async (seq: number): Promise<void> => {
           await recordReceipt({ stateRoot, project, seq, stage: "handed", gen: gen ?? undefined });
           // The command workspace is no captain session: no captain hook acks it, so its handoff is its ack.
@@ -687,7 +687,7 @@ export function createDelivery(
           // Re-read just before typing: an ack (or a busy mark) may have landed since the pass began.
           const nowRec = (await foldReceipts(stateRoot, project)).get(r.seq);
           const g = await readGeneration(stateRoot, project);
-          const busyNow = g?.busyAt !== undefined && Date.now() - g.busyAt < BUSY_CAP_MS;
+          const busyNow = isCaptainBusy(g, Date.now(), cfg.delivery?.busyCapMs);
           if (nowRec?.stage !== "handed" || offerVerdict(nowRec, g?.generation ?? null, Date.now(), reofferMs, busyNow) !== "offer") continue;
           const res = await d.deliver({ ...e, message: frameEntry(project, e, body) }, sendFn);
           if ("delivered" in res) {
