@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-06
+
+Bug fixes. Messages to captains and crews arrive once and whole, a captain compact no longer hangs, a sleeping or offline machine no longer looks like a broken reactor, and cross-project dispatch actually runs. PRs #1214, #1217, #1219–#1222, #1229–#1233.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and installs one new managed Claude Code hook (`PostToolUseFailure`). No captain relaunch is needed.
+
+### Added
+
+- **Crew compact tells the captain.** When a `squadrant crew compact` finishes, the captain gets `CREW COMPACT DONE`; when no finish signal arrives in time, `CREW COMPACT UNCONFIRMED`; when it is dropped (the crew ended, the operator took over), `CREW COMPACT DROPPED` (#1227, #1231).
+- **`delivery.busyCapMs`** sets how long a captain's busy mark lasts without a tool call (default 10 min) (#1218, #1222).
+
+### Changed
+
+- **Cross-project dispatch launches its crew.** `squadrant dispatch <project> "<task>"` (and the MCP `dispatch` tool) now starts the crew in the target project, headless or interactive per `--mode`, like a local dispatch. The target captain gets `CREW STARTED … dispatched by captain:<origin>`, and the origin gets the result when the task settles. Before, the target captain only got a notice that read as if a crew had started, and nothing ran. Interactive dispatch uses the target project's crew routing unless `--provider` is given. Headless crews run in the target's checkout with `claude -p` default permissions; send work that edits code with `--mode interactive` (#1195, #1220).
+- **`config set delivery.*` restarts the daemon**, like other keys the daemon reads only at boot. Before, the change silently did nothing until the next restart (#1224, #1229).
+
+### Fixed
+
+- **Captain compact hung on one project.** A queued captain `/compact` could wait 10 minutes and give up with `delivery-in-flight` for the second project in config order: its check always landed inside that project's delivery pass. The compact now keeps its hold and waits (up to 5 s) for the pass to end (#1216, #1217).
+- **A restart is never overridden by a compact.** A captain restart requested while a compact was preparing could lose its delivery hold to the compact; the compact now yields (#1225, #1230).
+- **No duplicate messages while a captain asks a question.** A message handed to a captain with an open question or permission prompt was offered again every 90 s once the 10-minute busy mark lapsed, so it arrived up to 5 times and was then marked `expired`. An open prompt now counts as busy for as long as it is open, and a later ack corrects an `expired` entry (#1218, #1222).
+- **Long messages to an idle crew arrive whole.** The pane fallback of `crew send` folded newlines and Claude Code split the long burst at guessed paste boundaries, sometimes dropping a middle chunk. It is now a bracketed paste with the text unchanged (cmux ≥ 0.65), and a failed task lookup is reported instead of a plain "Sent" (#1124, #1221).
+- **`crew answer --text` no longer declines the question.** It pressed Enter on the empty "Type something." row before typing, which Claude Code records as "Declined to answer". The text is now typed first, and every option row is read on newer Claude Code prompts (#1223, #1232).
+- **No false `CREW STALLED` after a failed tool call.** A failed tool call fires `PostToolUseFailure`, not `PostToolUse`, so the tool window never closed and the watchdog escalated an idle crew 30 minutes later. squadrant now registers that hook (#1157, #1219).
+- **Denied or cancelled tool calls end the turn.** A tool call denied at a permission prompt, by a rule, or cancelled with Esc fires no hook at all. Claude Code's `idle_prompt` notification (about 60 s later) now ends such a turn: it clears the stale tool window and a block raised by a permission prompt. A crew blocked on its own question stays blocked, and `idle_prompt` never moves a task to working (#1226, #1233).
+- **Reactor: sleep and offline are not failures.** A poll that spanned a Mac sleep (detected from `kern.waketime`) is discarded and retried; a failure while the network is down (TCP check to api.github.com) backs off quietly. Only an outage over 2 hours gets one "machine offline" line. Real failures (auth, rate limit, missing `gh`) still alert (#1213, #1214).
+
 ## [0.40.0] - 2026-12-02
 
 Sessions you can trust. squadrant now reads each session's state from the agent's own report instead of cmux, every captain message carries a delivery receipt, a captain restart relaunches only the captain and leaves crews and side sessions running, and projects can subscribe to other repos' PR events. PRs #1185, #1186, #1188, #1198, #1203, #1204.
