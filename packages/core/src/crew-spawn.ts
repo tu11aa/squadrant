@@ -940,12 +940,14 @@ export async function runCrewSend(
   }
 
   let task: TaskRecord | undefined;
+  let lookupError: string | undefined;
   try {
     const matches = (await deps.listTasks(project)).filter((t) => t.name === name);
     task = matches.length > 0 ? pickMostRecentTask(matches) : undefined;
-  } catch {
-    // Swallow daemon errors so crews without a daemon or offline daemon
-    // still receive the sent message.
+  } catch (e) {
+    // Crews without a daemon or offline daemon still receive the sent message,
+    // but the caller is told (#1124: it used to report a plain success).
+    lookupError = (e as Error).message;
   }
 
   if (task && task.operatorHold && !opts?.force) {
@@ -986,7 +988,9 @@ export async function runCrewSend(
   // "ask the captain to run crew send to reopen it" is only actually true if
   // that outcome is visible, not silently swallowed with everything else.
   let reopened = false;
-  let stateWarning: string | undefined;
+  let stateWarning: string | undefined = lookupError
+    ? `task lookup failed (${lookupError}) — the daemon never saw this send, so the crew's next signal may be ignored`
+    : undefined;
   try {
     if (task) {
       if (TERMINAL_STATES.has(task.state)) {
@@ -1028,6 +1032,10 @@ export async function runCrewSend(
   const mode: ControlChannelMode =
     channel && agent && deps.controlChannelMode ? deps.controlChannelMode(agent) : "off";
   const channelLog = deps.onChannelLog ?? (() => {});
+  // #1124: without a task record there is no channel to try; say so rather than switch paths silently.
+  if (!task && deps.controlChannels?.length) {
+    channelLog(`crew send ${name}: no task record${lookupError ? ` (${lookupError})` : ""} — control channel skipped, delivering by pane`);
+  }
 
   if (mode === "on" && channel && task) {
     let outcome;

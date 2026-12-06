@@ -195,13 +195,15 @@ export function isSystemPrompt(prompt: string): boolean {
   return /^(⚠|🗒|CREW [A-Z]|Another Claude session sent a message)/u.test(t) || t.includes("<cross-session-message");
 }
 
-/** Strip the claude peer preamble and the cross-session envelope open tag; returns the framed text. */
+/** Strip the claude peer preamble, the cross-session envelope open tag, and Claude Code's wrapper
+ *  around a large paste (a pane delivery is a bracketed paste, #1124); returns the framed text. */
 function unwrapPeer(prompt: string): string {
   return prompt
     .trimStart()
     .replace(/^Another Claude session sent a message[^\n]*\n/u, "")
     .trimStart()
     .replace(/^<cross-session-message\b[^>]*>\n?/u, "")
+    .replace(/^<pasted_content\b[^>]*>\n?/u, "")
     .trimStart();
 }
 
