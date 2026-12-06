@@ -208,7 +208,7 @@ function unwrapPeer(prompt: string): string {
 }
 
 const BRIEF_POINTER_RE = /^Full task is at (\S+\.md) — cat it/;
-// A framed first turn (#1029) carries the pointer after its `📨 …` header line (flattened onto one line over the pane).
+// A framed first turn (#1029) carries the pointer after its `📨 …` header line (on the next line, or the same line when a cmux 0.64 pane flattened it).
 const FRAMED_BRIEF_POINTER_RE = /^📨 .*?\bFull task is at (\S+\.md) — cat it/su;
 
 /** A crew first-turn brief spilled to a file (first-turn-spill.ts) is searched through the file's text. */
