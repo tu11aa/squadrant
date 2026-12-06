@@ -97,7 +97,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
   function holdsDelivery(project: string): boolean {
     return holds.held(project);
   }
-  const holdCompact = (project: string) => holds.set(project, "compact", now() + holdMs, () =>
+  /** #1225: false when a restart owns the captain — its hold stays, and the compact yields. */
+  const holdCompact = (project: string): boolean => holds.set(project, "compact", now() + holdMs, () =>
     log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`));
   const dropCompact = (project: string) => { holds.release(project, "compact"); };
 
@@ -106,6 +107,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     if (holds.release(project, "compact")) log(`captain-compact ${project}: compact finished — delivery resumed`);
   }
 
+  const yieldToRestart = (p: Pending) => { p.idlePolls = 0; p.lastReason = "restart"; };
+
   async function tryOne(project: string, p: Pending): Promise<void> {
     if (now() > p.deadline) {
       pending.delete(project);
@@ -113,7 +116,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       return;
     }
     // #1179: a restart owns the captain — never type /compact into it (or into the shell it leaves behind).
-    if (holds.reason(project) === "restart") { p.idlePolls = 0; p.lastReason = "restart"; return; }
+    if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
     const surface = await resolveSurface(project);
     if (!surface) { p.lastReason = "no-surface"; return; }
     const verdict = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
@@ -131,7 +134,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       p.lastReason = "undelivered-mail";
       return;
     }
-    holdCompact(project);
+    // #1225: a restart requested during the awaits above keeps its hold.
+    if (!holdCompact(project)) { yieldToRestart(p); return; }
     if (deps.deliveryBusy?.(project)) {
       // #1216: keep the hold and wait for the pass to end. The hold already blocks a new pass and stops this one
       // before its next entry. Dropping it and retrying next tick never worked when the check always lands at the
@@ -145,8 +149,6 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         log(`captain-compact ${project}: delivery pass still running after ${DELIVERY_WAIT_MS / 1000}s — hold dropped, retrying`);
         return;
       }
-      // A restart requested meanwhile owns the captain now (its hold replaced ours).
-      if (holds.reason(project) === "restart") { p.idlePolls = 0; p.lastReason = "restart"; return; }
       // The pass may have typed to the captain before it stopped: check it is still idle.
       const again = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
       if (!again.idle || again.exited) {
@@ -156,6 +158,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         return;
       }
     }
+    // #1225: last check before typing, after the final await — a restart requested meanwhile owns the captain (its hold replaced ours).
+    if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
     try {
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude" });
     } catch (e) {
@@ -173,8 +177,12 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       return;
     }
     // Restart the window from the actual send; the hold persists until compactDone.
-    holdCompact(project);
     pending.delete(project);
+    if (!holdCompact(project)) {
+      // #1225: a restart was requested while /compact was being typed. Its hold stays; no resume turn — the restart stops this session.
+      log(`captain-compact ${project}: /compact sent, but a restart now owns the captain — no resume message`);
+      return;
+    }
     log(`captain-compact ${project}: /compact sent`);
     // Only compacts squadrant queued reach here; a hand-typed /compact never does.
     deps.resume?.(project).catch((e: unknown) => log(`captain-compact ${project}: resume message failed: ${(e as Error).message}`));
