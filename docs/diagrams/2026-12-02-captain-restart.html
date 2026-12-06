@@ -46,6 +46,7 @@
 <tr><td>Hold starts</td><td>at idle, once the mailbox has drained</td><td>as soon as the restart is requested</td></tr>
 <tr><td>Hold lifted by</td><td><code>SessionStart(compact)</code></td><td>new session up (new id, peer socket live)</td></tr>
 <tr><td>Delivery pass already running</td><td>keeps the hold, waits up to 5 s for the pass to end, re-checks idle, then types (#1216)</td><td>none can be: the hold is set at request, so passes skip at once</td></tr>
+<tr><td>Both requested</td><td>yields: never replaces a restart hold, waits until the restart is over (#1225)</td><td>wins: replaces a compact hold, at any point</td></tr>
 <tr><td>Never comes back</td><td>hold lapses after 3 min</td><td>hold stays; <code>restart-failed</code>; operator told</td></tr>
 </table>
 

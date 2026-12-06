@@ -26,6 +26,17 @@ describe("captain hold", () => {
     expect(lapse).toHaveBeenCalledTimes(1);
     expect(h.held("b")).toBe(true);
   });
+
+  it("#1225: a compact hold never replaces a restart hold; a restart replaces a compact hold", () => {
+    const h = createCaptainHold();
+    expect(h.set("p", "restart")).toBe(true);
+    expect(h.set("p", "compact", Number.MAX_SAFE_INTEGER)).toBe(false);
+    expect(h.reason("p")).toBe("restart");
+    const q = createCaptainHold();
+    expect(q.set("q", "compact", Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(q.set("q", "restart")).toBe(true);
+    expect(q.reason("q")).toBe("restart");
+  });
 });
 
 describe("captain idle verdict", () => {

@@ -13,15 +13,17 @@ function harness(opts: {
   screens: string[]; send?: () => Promise<void>; timeoutMs?: number;
   undelivered?: () => number; busy?: (project: string) => boolean; holdMs?: number; onSend?: () => void; resume?: (p: string) => Promise<void>;
   hold?: ReturnType<typeof createCaptainHold>; activity?: () => { activity: "busy" | "idle" } | undefined;
+  onRead?: (n: number) => void;
 }) {
   let t = 1000;
   const logs: string[] = [];
   const screens = [...opts.screens];
+  let reads = 0;
   const send = vi.fn(async () => { opts.onSend?.(); await (opts.send ?? (async () => {}))(); });
   const cmux = {
     findWorkspaceId: async () => null,
     listSurfaces: async () => [],
-    readPaneScreen: async () => (screens.length > 1 ? screens.shift()! : screens[0]),
+    readPaneScreen: async () => { opts.onRead?.(++reads); return screens.length > 1 ? screens.shift()! : screens[0]; },
     send,
   } as unknown as DaemonSurfaceDriver;
   const c = createCaptainCompact({
@@ -279,6 +281,48 @@ describe("captain compact", () => {
     await t2;
     expect(h.send).not.toHaveBeenCalled();
     expect(hold.reason("demo")).toBe("restart");
+  });
+
+  // #1225: a restart may be requested during any await of tryOne. Its hold must survive and the compact must yield.
+  it("#1225: a restart requested between the idle check and the compact hold keeps its hold — no /compact", async () => {
+    const hold = createCaptainHold();
+    let polls = 0;
+    // The backlog read is the last await before the compact hold is set.
+    const h = harness({ screens: [IDLE], hold, undelivered: () => { if (++polls === 1) hold.set("demo", "restart"); return 0; } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(hold.reason("demo")).toBe("restart");
+    expect(h.c.pendingCount()).toBe(1);
+  });
+
+  it("#1225: a restart requested while the pane is re-read after the delivery wait — no /compact", async () => {
+    let busy = true;
+    const hold = createCaptainHold();
+    // reads 1-2: the idle polls; read 3: the re-check after the wait. The restart lands during it.
+    const h = harness({ screens: [IDLE], hold, undelivered: () => 0, busy: () => busy, onRead: (n) => { if (n === 3) hold.set("demo", "restart"); } });
+    h.c.request("demo");
+    await h.c.tick();
+    const t2 = h.c.tick();
+    await new Promise((r) => setTimeout(r, 60));
+    busy = false;
+    await t2;
+    expect(h.send).not.toHaveBeenCalled();
+    expect(hold.reason("demo")).toBe("restart");
+  });
+
+  it("#1225: a restart requested while /compact is being typed keeps its hold, and no resume is sent", async () => {
+    const hold = createCaptainHold();
+    const resume = vi.fn(async () => {});
+    const h = harness({ screens: [IDLE], hold, undelivered: () => 0, resume, onSend: () => hold.set("demo", "restart") });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(hold.reason("demo")).toBe("restart");
+    h.c.compactDone("demo"); // SessionStart(compact) must not lift the restart's hold either
+    expect(hold.reason("demo")).toBe("restart");
+    expect(resume).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(0);
   });
 
   it("#1034: a busy delivery for another project does not block this compact", async () => {

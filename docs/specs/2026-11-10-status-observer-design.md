@@ -320,7 +320,8 @@ gone ⇒ `stopped`; no `SessionEnd` + pid gone ⇒ `gone` (crash). A record carr
 **Captain-only restart (#1179, phase 2 of epic #1180).** `squadrant captain restart` is a daemon operation built on
 this layer. It shares one idle check with captain compact (`daemon/captain-idle.ts`: the tracked session's activity
 first, `idle` or background-only `busy`; no report or `unknown` ⇒ the pane spinner check alone) and one delivery
-hold that records its reason (`daemon/captain-hold.ts`: `compact` lapses after 3 min, `restart` never lapses).
+hold that records its reason (`daemon/captain-hold.ts`: `compact` lapses after 3 min, `restart` never lapses;
+a compact hold never replaces a restart hold, #1225).
 Quick mode stops the session through a per-agent stop adapter (Claude `/exit`; SIGTERM only while pid + start time
 still name the tracked session), treats the session as over when its activity reads `ended`/`gone`, the pane
 rebinds or the floor finds the process gone, waits for its peer socket to be released, types the launch line from
