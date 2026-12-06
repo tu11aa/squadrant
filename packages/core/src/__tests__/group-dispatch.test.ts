@@ -232,6 +232,39 @@ describe("dispatchToSibling", () => {
     expect((result as any).state).toBe("submitted");
     expect((result as any).task).toBe("update the docs");
   });
+
+  // ── #1195: the dispatched task launches in the target project ─────────────
+
+  const aliveB = (_sock: string, msg: any) => {
+    if (msg?.kind === "health") return [{ kind: "captain", project: "projB", state: "alive", lastSeenMs: Date.now() }];
+    if (msg?.kind === "dispatch") return msg.record;
+    return undefined;
+  };
+
+  it("headless: records the task to run in the target project's checkout (#1195)", async () => {
+    sendRequestMock.mockImplementation(aliveB);
+    const result = await dispatchToSibling({ fromProject: "projA", toProject: "projB", task: "t", mode: "headless" });
+    expect(result.mode).toBe("headless");
+    expect(result.cwd).toBe("/projects/b");
+    expect(result.provider).toBe("claude");
+  });
+
+  it("interactive: spawns a crew in the target project via spawnInteractive, not a bare record (#1195)", async () => {
+    sendRequestMock.mockImplementation(aliveB);
+    const spawned = { id: "crew-1", project: "projB", originProject: "projA", mode: "interactive", name: "fix-docs" };
+    const spawnInteractive = vi.fn().mockResolvedValue(spawned);
+    const result = await dispatchToSibling({ fromProject: "projA", toProject: "projB", task: "t", mode: "interactive", spawnInteractive });
+    expect(spawnInteractive).toHaveBeenCalledWith({ project: "projB", task: "t", provider: undefined, originProject: "projA" });
+    expect(result).toBe(spawned);
+    expect(sendRequestMock.mock.calls.some(([, m]) => m?.kind === "dispatch")).toBe(false);
+  });
+
+  it("interactive without a spawner fails loud instead of recording a task nothing runs (#1195)", async () => {
+    sendRequestMock.mockImplementation(aliveB);
+    await expect(dispatchToSibling({ fromProject: "projA", toProject: "projB", task: "t", mode: "interactive" }))
+      .rejects.toThrow(/crew-spawn launcher/);
+    expect(sendRequestMock.mock.calls.some(([, m]) => m?.kind === "dispatch")).toBe(false);
+  });
 });
 
 // ── isCaptainAlive (#517: "stopped" was mistakenly treated as alive) ─────────

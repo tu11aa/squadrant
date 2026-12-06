@@ -16,7 +16,7 @@ If your config has `group` / `groupRole`:
 Two commands reach **any registered project** — not just siblings in your group. Group membership is extra guarantees on top, not a requirement to reach a project at all.
 
 - **`squadrant ping <project> "<msg>"`** — fire-and-forget. Delivers a message straight into the target's captain pane. No tracked task, no report-back. Use for a heads-up, FYI, or a question you don't need answered structurally.
-- **`squadrant dispatch <project> "<task>"`** — tracked. Records a task on the target project, notifies its captain, and reports the outcome back to your mailbox when it settles. (`squadrant group dispatch` is a **deprecated alias** for this — same underlying machinery, keep using `squadrant dispatch` going forward.)
+- **`squadrant dispatch <project> "<task>"`** — tracked. Starts a crew for the task in the target project, notifies its captain, and reports the outcome back to your mailbox when it settles. (`squadrant group dispatch` is a **deprecated alias** for this — same underlying machinery, keep using `squadrant dispatch` going forward.)
 
 ### Rules
 
@@ -26,7 +26,7 @@ Two commands reach **any registered project** — not just siblings in your grou
 
 ### Dispatch-and-yield (do NOT poll)
 
-Once the task is recorded to the daemon, `dispatch` **returns immediately**. The target's captain auto-accepts (because `acceptDelegations` is true) and spawns a crew. When the task settles — done, blocked, or failed — the daemon fans the outcome back to **your** mailbox automatically. The daemon wakes you up. **You never poll the target.**
+Once the crew is started, `dispatch` **returns immediately**. The crew runs in the target project like one of its own (`--mode headless`, the default, runs the agent headless in the target's checkout; `--mode interactive` spawns a crew tab there with its own worktree), and the target's captain gets a `CREW STARTED` notice saying you asked for it. Nobody on the target side has to act on the request. When the task settles — done, blocked, or failed — the daemon fans the outcome back to **your** mailbox automatically. The daemon wakes you up. **You never poll the target.**
 
 HARD RULE: Do NOT add a polling loop after `dispatch`. The report-back is event-driven; trust it.
 

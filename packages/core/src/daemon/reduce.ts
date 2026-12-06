@@ -527,32 +527,34 @@ export function createDaemon(deps: DaemonDeps) {
           const full: TaskRecord = briefSeq !== undefined ? { ...req.record, briefSeq } : req.record;
           const record: TaskRecord = briefSeq !== undefined ? { ...full, task: taskTitle(full.task) } : full;
           store.put(record);
-          // #246: cross-project delegation — notify B's mailbox so B's relay
-          // wakes B's captain with the request. Skip auto-launch; B's captain
-          // decides how to execute (typically spawns a crew).
-          if (record.originProject) {
-            const origin = record.originProject;
-            const msg = `📨 Cross-project task from ${origin}: ${full.task}`;
+          // #1195: a cross-project dispatch launches below exactly like a local
+          // one (it used to stop here and only notify B, so nothing ever ran).
+          // B's captain is told a crew was started for the origin; the origin
+          // gets the report-back from firePush when the task settles.
+          if (record.originProject && record.originProject !== record.project) {
+            const msg = `CREW STARTED ${crewTag(record)}: dispatched by captain:${record.originProject} (${record.mode}); the result reports back to ${record.originProject} when it settles.\n${full.task}`;
             if (deps.notify) {
               try {
                 const r = deps.notify({ project: record.project, message: msg, record: full, event: { type: "task.started", id: record.id } });
                 if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => {});
               } catch { /* swallowed — flaky notifier must not break dispatch */ }
             }
-            return record;
           }
+          // A launch that throws settles the task failed. Pushed like any other
+          // failure so a dispatched task still reports back to its origin (#1195).
+          const launchFailed = (e: unknown) => {
+            const error = e instanceof Error ? e.message : String(e);
+            const cur = store.get(record.project, record.id) ?? record;
+            const failed: TaskRecord = { ...cur, state: "failed", lastEvent: "launch-error", error };
+            store.put(failed);
+            firePush(deps, record.project, cur.state, failed, { type: "task.failed", id: record.id, error });
+          };
           if (record.mode === "headless" && deps.launchHeadless) {
-            deps.launchHeadless(full).catch((e: unknown) => {
-              const error = e instanceof Error ? e.message : String(e);
-              store.put({ ...record, state: "failed", lastEvent: "launch-error", error });
-            });
+            deps.launchHeadless(full).catch(launchFailed);
             return record;
           }
           if (record.mode === "interactive" && deps.launchInteractive) {
-            deps.launchInteractive(full).catch((e: unknown) => {
-              const error = e instanceof Error ? e.message : String(e);
-              store.put({ ...record, state: "failed", lastEvent: "launch-error", error });
-            });
+            deps.launchInteractive(full).catch(launchFailed);
             return record;
           }
           // No launcher for this mode → fail LOUD, never silently park in

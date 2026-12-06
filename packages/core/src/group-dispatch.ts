@@ -187,6 +187,10 @@ export interface GroupDispatchOpts {
   /** #799: overrides the captain control-channel probe (defaults to the local
    *  probe). Tests inject a fake; production uses the real address probe. */
   channelAlive?: CaptainChannelProbe;
+  /** #1195: CLI-edge — spawn an interactive crew in the target project (the
+   *  `crew spawn` path: worktree, agent routing, pane, first turn) with the
+   *  task recorded under `originProject`. Required for `mode: "interactive"`. */
+  spawnInteractive?: (o: { project: string; task: string; provider?: Provider; originProject: string }) => Promise<TaskRecord>;
 }
 
 /**
@@ -250,7 +254,16 @@ export async function dispatchToSibling(opts: GroupDispatchOpts): Promise<TaskRe
     }
   }
 
-  // Record the task via the daemon (dispatch-and-yield)
+  // #1195: interactive runs the same crew spawn a local `crew spawn` does, in B.
+  if (opts.mode === "interactive") {
+    if (!opts.spawnInteractive) {
+      throw new Error(`interactive dispatch to '${opts.toProject}' needs a crew-spawn launcher; use --mode headless`);
+    }
+    return opts.spawnInteractive({ project: opts.toProject, task: opts.task, provider: opts.provider, originProject: opts.fromProject });
+  }
+
+  // Headless: record the task via the daemon, which launches it in B's checkout
+  // (dispatch-and-yield).
   const now = Date.now();
   const attemptId = randomUUID();
   const record: TaskRecord = {
@@ -258,9 +271,10 @@ export async function dispatchToSibling(opts: GroupDispatchOpts): Promise<TaskRe
     project: opts.toProject,
     originProject: opts.fromProject,
     provider: opts.provider ?? "claude",
-    mode: opts.mode ?? "headless",
+    mode: "headless",
     state: "submitted",
     task: opts.task,
+    cwd: toCfg.path,
     createdAt: now,
     lastHeartbeat: now,
     lastEvent: "dispatch",
