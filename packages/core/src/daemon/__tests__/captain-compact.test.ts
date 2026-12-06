@@ -1,6 +1,6 @@
 // #1010: captain compact types /compact only into an idle, clear pane, and times out cleanly.
 import { describe, it, expect, vi } from "vitest";
-import { createCaptainCompact, DEFAULT_COMPACT_FOCUS } from "../captain-compact.js";
+import { createCaptainCompact, DEFAULT_COMPACT_FOCUS, DELIVERY_WAIT_MS } from "../captain-compact.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
 import { createCaptainHold } from "../captain-hold.js";
@@ -221,16 +221,64 @@ describe("captain compact", () => {
     expect(heldAtSend).toBe(true);
   });
 
-  it("does not commit while a delivery pass is mid-flight — releases the hold and retries", async () => {
+  it("#1216: keeps the hold while the project's delivery pass is mid-flight, then types in the same tick", async () => {
     let busy = true;
-    const h = harness({ screens: [IDLE], undelivered: () => 0, busy: () => busy });
+    const h = harness({ screens: [IDLE], undelivered: () => 0, busy: (p) => p === "demo" && busy });
     h.c.request("demo");
-    await h.c.tick(); await h.c.tick();
+    await h.c.tick(); // idle poll 1
+    const t2 = h.c.tick(); // idle poll 2 → hold set, pass still running → waits
+    await new Promise((r) => setTimeout(r, 120));
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.holdsDelivery("demo")).toBe(true); // a new pass cannot start, the running one stops before its next entry
+    busy = false;
+    await t2;
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(h.c.holdsDelivery("demo")).toBe(true);
+  });
+
+  it("#1216: the wait is bounded — a pass that never ends drops the hold, logs why, and stays pending", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({ screens: [IDLE], undelivered: () => 0, busy: () => true });
+      h.c.request("demo");
+      await h.c.tick();
+      const t2 = h.c.tick();
+      await vi.advanceTimersByTimeAsync(DELIVERY_WAIT_MS + 100);
+      await t2;
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.c.holdsDelivery("demo")).toBe(false);
+      expect(h.c.pendingCount()).toBe(1);
+      expect(h.logs.some((l) => /delivery pass still running after 5s — hold dropped/.test(l))).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("#1216: re-checks idle after the wait — a pass that typed to the captain makes it busy, so nothing is typed", async () => {
+    let busy = true;
+    const h = harness({ screens: [IDLE, IDLE, BUSY], undelivered: () => 0, busy: () => busy });
+    h.c.request("demo");
+    await h.c.tick(); // screen 1: idle
+    const t2 = h.c.tick(); // screen 2: idle → hold, waits
+    await new Promise((r) => setTimeout(r, 60));
+    busy = false;
+    await t2; // screen 3: busy
     expect(h.send).not.toHaveBeenCalled();
     expect(h.c.holdsDelivery("demo")).toBe(false);
+    expect(h.c.pendingCount()).toBe(1);
+  });
+
+  it("#1216: a restart requested during the wait owns the captain — no /compact", async () => {
+    let busy = true;
+    const hold = createCaptainHold();
+    const h = harness({ screens: [IDLE], undelivered: () => 0, busy: () => busy, hold });
+    h.c.request("demo");
+    await h.c.tick();
+    const t2 = h.c.tick();
+    await new Promise((r) => setTimeout(r, 60));
+    hold.set("demo", "restart");
     busy = false;
-    await h.c.tick(); await h.c.tick();
-    expect(h.send).toHaveBeenCalledTimes(1);
+    await t2;
+    expect(h.send).not.toHaveBeenCalled();
+    expect(hold.reason("demo")).toBe("restart");
   });
 
   it("#1034: a busy delivery for another project does not block this compact", async () => {
@@ -240,21 +288,53 @@ describe("captain compact", () => {
     expect(h.send).toHaveBeenCalledTimes(1);
   });
 
-  it("#1034: a short in-flight delivery for the same project delays by one tick only", async () => {
-    let busy = true;
-    const h = harness({ screens: [IDLE], undelivered: () => 0, busy: (p) => p === "demo" && busy });
-    h.c.request("demo");
-    await h.c.tick(); await h.c.tick(); // idle polls met, busy blocks the commit
-    expect(h.send).not.toHaveBeenCalled();
-    busy = false;
-    await h.c.tick(); // idlePolls were not reset — sends on the very next tick
-    expect(h.send).toHaveBeenCalledTimes(1);
-  });
-
   it("releases the hold if the send guard defers (nothing was typed)", async () => {
     const h = harness({ screens: [IDLE], undelivered: () => 0, send: async () => { throw new DeferDelivery(null, "draft"); } });
     h.c.request("demo");
     await h.c.tick(); await h.c.tick();
     expect(h.c.holdsDelivery("demo")).toBe(false);
+  });
+});
+
+// #1216: the production timing, modelled. start.ts runs the delivery tick and the compact tick on two 1 s intervals
+// created together, so both start at the same instant every second. A delivery pass with nothing to deliver costs two
+// cmux round trips (find the workspace, list its surfaces); the compact check comes after three (the same two plus
+// the screen read). Measured on a dev daemon with 3 projects: passes ~35–50 ms each, the check at +49–94 ms, inside
+// the second project's pass on 45 of 45 ticks.
+describe("captain compact vs the delivery tick (#1216)", () => {
+  const RTT = 20; // one cmux round trip
+  function run(target: string) {
+    const rtt = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), RTT));
+    const hold = createCaptainHold();
+    const busy = new Set<string>();
+    // As delivery-loop.ts, per project: mark busy, skip a held project, resolve the captain surface, nothing to deliver.
+    const deliveryTick = async () => {
+      for (const p of ["a", "b", "c"]) {
+        busy.add(p);
+        try { if (hold.held(p)) continue; await rtt("ws"); await rtt([]); } finally { busy.delete(p); }
+      }
+    };
+    const logs: string[] = [];
+    const send = vi.fn(async () => {});
+    const cmux = { findWorkspaceId: () => rtt("ws"), listSurfaces: () => rtt([]), readPaneScreen: () => rtt(IDLE), send } as unknown as DaemonSurfaceDriver;
+    const c = createCaptainCompact({
+      cmux, log: (l) => logs.push(l), hold, injectedSurfaces: { [target]: SURFACE }, captainTitle: () => `${target}-captain`,
+      undeliveredCount: async () => 0, deliveryBusy: (p) => busy.has(p),
+    });
+    setInterval(() => { void deliveryTick(); }, 1000);
+    setInterval(() => { void c.tick(); }, 1000);
+    c.request(target);
+    return { c, send, logs };
+  }
+
+  it.each(["a", "b", "c"])("compacts project %s's idle captain within seconds", async (target) => {
+    vi.useFakeTimers();
+    try {
+      const { send, logs } = run(target);
+      await vi.advanceTimersByTimeAsync(5_000);
+      // Before the fix: "b" (the middle project) never got here — every check dropped the hold on delivery-in-flight.
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(logs.some((l) => l.endsWith("/compact sent"))).toBe(true);
+    } finally { vi.clearAllTimers(); vi.useRealTimers(); }
   });
 });
