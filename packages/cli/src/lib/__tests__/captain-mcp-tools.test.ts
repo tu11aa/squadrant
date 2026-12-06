@@ -199,7 +199,7 @@ describe("tools call the shared function", () => {
   it("dispatch applies the CLI defaults", async () => {
     const d = fakes({ runDispatch: vi.fn().mockResolvedValue({ id: "abcdef123456", originProject: "own" }) });
     const r = await call("dispatch", { project: "other", task: "t" }, d);
-    expect(d.runDispatch).toHaveBeenCalledWith("other", "t", { provider: "claude", mode: "headless" });
+    expect(d.runDispatch).toHaveBeenCalledWith("other", "t", { provider: undefined, mode: "headless" });
     expect(r.text).toContain("Dispatched to 'other' (task abcdef12)");
     expect(r.text).toContain("originProject: own");
   });

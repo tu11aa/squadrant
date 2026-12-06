@@ -1654,6 +1654,83 @@ describe("daemon report-back on settle with originProject (#246)", () => {
   });
 });
 
+// ── Issue #1195: cross-project dispatch launches in the target project ───────
+describe("cross-project dispatch launches like a local dispatch (#1195)", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "cp-1195-")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function deleg(id: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
+    return {
+      id, project: "projB", provider: "claude", mode: "headless",
+      state: "submitted", task: "do the thing", cwd: "/projects/b", createdAt: 1, lastHeartbeat: 1,
+      lastEvent: "dispatch", heartbeatBudgetMs: 300000,
+      attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }],
+      originProject: "projA",
+      ...overrides,
+    };
+  }
+
+  it("headless: launches the crew in B with B's cwd instead of only notifying", async () => {
+    const store = createStore(dir);
+    const launched: TaskRecord[] = [];
+    const d = createDaemon({ store, now: () => 2, notify: vi.fn(), launchHeadless: async (r) => { launched.push(r); } });
+    await d.handle({ kind: "dispatch", record: deleg("x-headless") });
+    expect(launched.map((r) => r.id)).toEqual(["x-headless"]);
+    expect(launched[0].cwd).toBe("/projects/b");
+    expect(launched[0].originProject).toBe("projA");
+  });
+
+  it("interactive: runs launchInteractive (task moves out of submitted)", async () => {
+    const store = createStore(dir);
+    const launched: string[] = [];
+    const d = createDaemon({ store, now: () => 2, notify: vi.fn(), launchInteractive: async (r) => { launched.push(r.id); } });
+    await d.handle({ kind: "dispatch", record: deleg("x-inter", { mode: "interactive", name: "fix-docs" }) });
+    expect(launched).toEqual(["x-inter"]);
+  });
+
+  it("B's captain is told who asked, the task id and the crew name", async () => {
+    const store = createStore(dir);
+    const calls: Array<{ project: string; message: string }> = [];
+    const d = createDaemon({
+      store, now: () => 2, launchInteractive: async () => {},
+      notify: (async (a: { project: string; message: string }) => { calls.push(a); }) as any,
+    });
+    await d.handle({ kind: "dispatch", record: deleg("abcdef1234", { mode: "interactive", name: "fix-docs" }) });
+    const b = calls.filter((c) => c.project === "projB");
+    expect(b).toHaveLength(1);
+    expect(b[0].message).toContain("projA");
+    expect(b[0].message).toContain("abcdef12");
+    expect(b[0].message).toContain("fix-docs");
+    expect(b[0].message).toContain("do the thing");
+    expect(calls.filter((c) => c.project === "projA")).toHaveLength(0);
+  });
+
+  it("a launch error settles the task failed and reports back to the origin", async () => {
+    const store = createStore(dir);
+    const calls: Array<{ project: string; message: string }> = [];
+    const d = createDaemon({
+      store, now: () => 2,
+      launchHeadless: async () => { throw new Error("no adapter"); },
+      notify: (async (a: { project: string; message: string }) => { calls.push(a); }) as any,
+    });
+    await d.handle({ kind: "dispatch", record: deleg("x-fail") });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.get("projB", "x-fail")?.state).toBe("failed");
+    const a = calls.filter((c) => c.project === "projA");
+    expect(a).toHaveLength(1);
+    expect(a[0].message).toMatch(/failed.*no adapter/);
+  });
+
+  it("reconcile keeps a launched dispatched headless task whose pid is alive", async () => {
+    const store = createStore(dir);
+    store.put(deleg("x-live", { state: "working", pid: 4242 }));
+    const d = createDaemon({ store, now: () => 2, isPidAlive: (pid) => pid === 4242 });
+    await d.reconcile();
+    expect(store.get("projB", "x-live")?.state).toBe("working");
+  });
+});
+
 // ── Issue #378: crewTag helper (notification tag disambiguation) ────────────
 describe("crewTag (#378)", () => {
   it("named record includes name and short id", () => {

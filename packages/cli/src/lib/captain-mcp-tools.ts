@@ -222,10 +222,10 @@ export function createCaptainTools(): CaptainTool[] {
       description: "Dispatch a tracked task to another project; reports back on settle. Same as `squadrant dispatch`.",
       fields: {
         project: TARGET, task: { type: "string", description: "Task description." },
-        provider: { type: "string", description: "claude|opencode|codex (default claude)." }, mode: { type: "string", description: "headless|interactive (default headless)." },
+        provider: { type: "string", description: "claude|opencode|codex (headless default claude; interactive default: the target project's crew routing)." }, mode: { type: "string", description: "headless|interactive (default headless). Either way a crew starts in the target project." },
       },
       async run(a, p, d) {
-        const result = await d.runDispatch(p, need(a, "task"), { provider: (str(a, "provider") ?? "claude") as never, mode: (str(a, "mode") ?? "headless") as never });
+        const result = await d.runDispatch(p, need(a, "task"), { provider: str(a, "provider") as never, mode: (str(a, "mode") ?? "headless") as never });
         return formatDispatchResult(p, result).join("\n");
       },
     },

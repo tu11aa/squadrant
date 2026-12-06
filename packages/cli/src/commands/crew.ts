@@ -75,7 +75,12 @@ export async function fetchRouterCredentials(
   return creds;
 }
 
-export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: string; surfaceId: string; workspaceId: string }> {
+/** `opts.originProject` (#1195): a cross-project dispatch records the crew's task
+ *  under the origin so its outcome reports back there; the result carries that record. */
+export async function runCrewSpawn(
+  input: CrewSpawnInput,
+  opts: { originProject?: string } = {},
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
   // #1138: claude would open on a folder-trust dialog for the per-task --add-dir brief folder.
   try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
   const config = loadConfig();
@@ -86,15 +91,17 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
     gemini: createGeminiDriver(),
     opencode: createOpencodeDriver(),
   });
-  return coreRunCrewSpawn(input, config, {
+  let dispatched: TaskRecord | undefined;
+  const pane = await coreRunCrewSpawn(input, config, {
     runtime,
     // AgentDriver satisfies ResolvedAgent structurally; `role: any` in ResolvedAgent
     // bridges the Role vs string gap — only "crew" is ever passed at call sites.
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     dispatchCrew: async (o) => {
-      const req = buildDispatchRequest(o);
-      return (await squadrantdCall(req)) as TaskRecord;
+      const req = buildDispatchRequest({ ...o, ...(opts.originProject ? { originProject: opts.originProject } : {}) });
+      dispatched = (await squadrantdCall(req)) as TaskRecord;
+      return dispatched;
     },
     writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
     writeOpencodeConfig: writePerCrewOpencodeConfig,
@@ -149,6 +156,7 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
       }
     },
   });
+  return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
 }
 
 export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string }> {
