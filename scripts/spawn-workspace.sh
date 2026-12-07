@@ -4,7 +4,7 @@
 # --fresh: force a new session instead of resuming
 set -euo pipefail
 
-CMUX="/Applications/cmux.app/Contents/Resources/bin/cmux"
+CMUX="${SQUADRANT_CMUX_BIN:-/Applications/cmux.app/Contents/Resources/bin/cmux}"
 TEMPLATES_DIR="${HOME}/.config/squadrant/templates"
 # #983 6a: sessions.json lives in XDG state (mirrors stateRoot()). Read the
 # pre-move ~/.config file until the new one exists; writes go to the new path.
@@ -178,21 +178,19 @@ except: pass
 
 if [ -n "$EXISTING_ID" ] && [ "$FRESH" = "true" ]; then
   echo "Closing stale workspace: $NAME"
-  # select-workspace has no runtime abstraction yet — keeping direct cmux call here
   "$CMUX" close-workspace --workspace "$EXISTING_ID" 2>/dev/null || true
   EXISTING_ID=""
 fi
 
 if [ -n "$EXISTING_ID" ]; then
-  echo "Workspace '$NAME' already exists — switching to it"
-  # select-workspace has no runtime abstraction yet — keeping direct cmux call here
-  "$CMUX" select-workspace --workspace "$EXISTING_ID" 2>&1
+  # squadrant never changes the operator's cmux focus: leave the existing workspace where it is.
+  echo "Workspace '$NAME' already exists — leaving it as is (focus unchanged)"
   exit 0
 fi
 
 # --- Spawn new workspace ---
-CURRENT=$("$CMUX" current-workspace 2>&1 | awk '{print $1}')
-NEW_UUID=$("$CMUX" new-workspace --command "$AGENT_CMD" --cwd "$CWD" 2>&1 | awk '{print $2}')
+# --focus false: the operator's focus never moves (no select-workspace jump-back needed).
+NEW_UUID=$("$CMUX" new-workspace --focus false --command "$AGENT_CMD" --cwd "$CWD" 2>&1 | awk '{print $2}')
 "$CMUX" rename-workspace --workspace "$NEW_UUID" "$NAME" 2>&1
 if [ "$ROLE" = "command" ] || [ "$ROLE" = "captain" ]; then
   "$CMUX" workspace-action --workspace "$NEW_UUID" --action pin 2>/dev/null || true
@@ -206,5 +204,4 @@ if [ "$AGENT" = "claude" ]; then
   fi
 fi
 
-"$CMUX" select-workspace --workspace "$CURRENT" 2>&1
 echo "Spawned workspace: $NAME at $CWD (role: $ROLE, agent: $AGENT, fresh: $FRESH)"

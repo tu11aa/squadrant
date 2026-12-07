@@ -825,7 +825,8 @@ export function createCmuxDriver(): RuntimeDriver {
     },
 
     async spawn(opts: RuntimeSpawnOptions): Promise<WorkspaceRef> {
-      const newWorkspaceArgs = ["workspace", "create", "--command", opts.command];
+      // --focus false: squadrant never changes the operator's cmux focus.
+      const newWorkspaceArgs = ["workspace", "create", "--focus", "false", "--command", opts.command];
       if (opts.workdir) newWorkspaceArgs.push("--cwd", opts.workdir);
       const output = await cmux(newWorkspaceArgs);
       const id = output.match(/workspace:\d+/)?.[0] || output.split(/\s+/).pop() || "";
@@ -995,11 +996,10 @@ export function createCmuxDriver(): RuntimeDriver {
       // passes --focus false and the relay tab is created without ever stealing
       // focus from the captain — no snapshot-then-move-surface refocus dance
       // (audit A1+B3; the 0.64 freeform canvas broke the old tree-order==index
-      // assumption it relied on). "visible" passes --focus true to leave the
-      // debug tab focused for ergonomics.
+      // assumption it relied on). "visible" is focus-neutral too: cmux
+      // --focus true on a tab in another workspace switches the visible workspace.
       const wsId = opts.captainWorkspace.id;
-      const focus = opts.placement === "visible" ? "true" : "false";
-      const output = await cmux(["new-surface", "--type", "terminal", "--workspace", wsId, "--focus", focus]);
+      const output = await cmux(["new-surface", "--type", "terminal", "--workspace", wsId, "--focus", "false"]);
       const surfaceId = output.match(/surface:\d+/)?.[0];
       if (!surfaceId) {
         throw new Error(`cmux spawnInjector did not return a surface id: ${output}`);
@@ -1242,9 +1242,11 @@ export function createCmuxDriver(): RuntimeDriver {
       args.push("--cwd", opts.cwd, "--workspace", opts.workspaceId, "--layout", opts.layout ?? "split");
       if (opts.title) args.push("--title", opts.title);
       // cmux's diff subcommand defines --focus <true|false> (value required);
-      // only --no-focus is bare.
-      if (opts.focus === false) args.push("--no-focus");
-      else args.push("--focus", "true");
+      // only --no-focus is bare. Focus is opt-in: cmux --focus true switches the
+      // visible WORKSPACE to opts.workspaceId (live-proven), and the captain runs
+      // this while the operator is in another project.
+      if (opts.focus) args.push("--focus", "true");
+      else args.push("--no-focus");
       await cmux(args);
     },
 
@@ -1293,9 +1295,9 @@ export function createCmuxDriver(): RuntimeDriver {
     }): Promise<void> {
       const args = ["diff", "-", "--workspace", opts.workspaceId, "--layout", opts.layout ?? "split"];
       if (opts.title) args.push("--title", opts.title);
-      // Same --focus <true|false> contract as showDiff (#603): only --no-focus is bare.
-      if (opts.focus === false) args.push("--no-focus");
-      else args.push("--focus", "true");
+      // Same opt-in --focus <true|false> contract as showDiff (#603): only --no-focus is bare.
+      if (opts.focus) args.push("--focus", "true");
+      else args.push("--no-focus");
       await cmuxStdin(args, opts.patch);
     },
 

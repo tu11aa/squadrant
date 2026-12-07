@@ -235,7 +235,6 @@ export const launchCommand = new Command("launch")
       role: string,
       cwd: string,
       permissionMode: string,
-      navigate: boolean,
       pinToTop = false,
       projectName?: string,
     ): Promise<void> {
@@ -435,19 +434,12 @@ export const launchCommand = new Command("launch")
           },
           initialPrompt: launchArgPrompt ? undefined : initialPrompt,
           runtime,
-          navigate,
           pinToTop,
           classifyScreen: agentName === "opencode" ? classifyOpencodeStartupSurface : classifyStartupSurface,
-          selectWorkspace: (id) => cmuxLocal(["select-workspace", "--workspace", id]),
-          getCurrentWorkspace: () => {
-            try {
-              return cmuxLocal(["current-workspace"]);
-            } catch { return null; }
-          },
           onFreshReason: (reason) => console.log(chalk.cyan(`  ↻ ${reason}`)),
           onStoppingStale: (name) => console.log(chalk.yellow(`  Closing stale workspace '${name}' for fresh start`)),
           onAlreadyExists: (name) => {
-            console.log(chalk.yellow(`  Workspace '${name}' already exists — switching to it`));
+            console.log(chalk.yellow(`  Workspace '${name}' already exists — leaving it as is`));
             if (!projectName || !isOpencodeCaptain) return;
             // #797: an existing workspace is NOT respawned, so the port we
             // allocated above was never bound. Refresh the record from the LIVE
@@ -541,7 +533,7 @@ export const launchCommand = new Command("launch")
         const projPath = resolveHome(proj.path);
         ensureWorkspace(name); // #983: exchange dir; no Obsidian spoke scaffold
         console.log(chalk.bold(`\n  Captain: ${proj.captainName} (${name})`));
-        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", false, true, name);
+        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
       }
       console.log("");
     } else if (!project) {
@@ -583,7 +575,7 @@ export const launchCommand = new Command("launch")
         ensureWorkspace(name); // #983: exchange dir; no Obsidian spoke scaffold
 
         console.log(chalk.bold(`\n  Captain: ${proj.captainName} (${name})`));
-        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", false, true, name);
+        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
       }));
 
       console.log("");
@@ -608,7 +600,7 @@ export const launchCommand = new Command("launch")
           `\nLaunching captain workspace for '${project}' (${proj.captainName})\n`,
         ),
       );
-      await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", false, true, project);
+      await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, project);
     }
 
     // #520: surface a real launch failure (e.g. cmux spawn error) as a non-zero

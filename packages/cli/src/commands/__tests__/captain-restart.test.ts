@@ -12,9 +12,9 @@ describe("captain restart (#1179)", () => {
   it("asks the daemon for a quick restart by default, --fresh for the whole workspace", async () => {
     const call = vi.fn(async () => ({ status: "queued", mode: "quick" }));
     await runCaptainRestart("demo", {}, call);
-    expect(call).toHaveBeenCalledWith({ kind: "captain-restart", project: "demo", fresh: false, focus: false, timeoutMs: undefined });
-    await runCaptainRestart("demo", { fresh: true, focus: true, timeoutMs: "5000" }, call);
-    expect(call).toHaveBeenLastCalledWith({ kind: "captain-restart", project: "demo", fresh: true, focus: true, timeoutMs: 5000 });
+    expect(call).toHaveBeenCalledWith({ kind: "captain-restart", project: "demo", fresh: false, timeoutMs: undefined });
+    await runCaptainRestart("demo", { fresh: true, timeoutMs: "5000" }, call);
+    expect(call).toHaveBeenLastCalledWith({ kind: "captain-restart", project: "demo", fresh: true, timeoutMs: 5000 });
   });
 
   it("refuses an unknown project without calling the daemon", async () => {
