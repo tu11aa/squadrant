@@ -247,6 +247,15 @@ describe("claude driver — launch-time init prompt", () => {
     expect(cmd).not.toContain(" -p ");
   });
 
+  it("#1064/#1065: resumeSessionId resumes the recorded session instead of --session-id; the rest is identical", () => {
+    const id = "0b1c2d3e-0000-4000-8000-000000000001";
+    const spawn = driver.buildCommand({ ...base, sessionId: id, addDirs: ["/state/p/t1/brief"] });
+    const resume = driver.buildCommand({ ...base, sessionId: id, resumeSessionId: id, addDirs: ["/state/p/t1/brief"] });
+    expect(resume).toContain(` --resume ${id}`);
+    expect(resume).not.toContain("--session-id");
+    expect(resume).toBe(spawn.replace(`--session-id ${id}`, `--resume ${id}`));
+  });
+
   it("single-quotes init paths with spaces and quotes", () => {
     const cmd = driver.buildCommand({ ...base, initPromptFile: "/a b/it's/init.md" });
     expect(cmd).toContain(`"$(cat '/a b/it'\\''s/init.md')"`);

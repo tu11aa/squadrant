@@ -88,11 +88,12 @@ function nextPendingMonitor(
  */
 export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskRecord {
   // task.reopened is the ONE event allowed to escape a terminal state.
-  // From ANY state (done/failed/stalled/awaiting-input/working) → working.
+  // From ANY state (done/failed/stalled/awaiting-input/working) → working, or
+  // awaiting-input when a resumed crew has no new turn yet (#1064).
   // Clears question and error so the revived task looks fresh.
   if (ev.type === "task.reopened") {
     // #1226: a reopen is a new turn — drop a tool window the terminal turn left stale.
-    return { ...rec, state: "working", question: undefined, error: undefined, pendingTool: undefined, pendingMonitor: undefined, lastHeartbeat: now, lastEvent: ev.type, workingStretchStartedAt: now };
+    return { ...rec, state: ev.awaitingInput ? "awaiting-input" : "working", question: undefined, error: undefined, pendingTool: undefined, pendingMonitor: undefined, lastHeartbeat: now, lastEvent: ev.type, workingStretchStartedAt: now };
   }
 
   if (ev.type === "crew.takeover.started") {

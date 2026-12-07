@@ -22,6 +22,9 @@ import {
   addWorktree,
   resolveWorktreeBase,
   removeWorktree,
+  restoreWorktree,
+  worktreeBranch,
+  crewBranch,
   worktreeDirtyFiles,
   removeGeneratedWorktreeFiles,
   TERMINAL_STATES,
@@ -71,7 +74,7 @@ export function ensureSocksDir(dir: string = CC_SOCKS_DIR): void {
 
 export { FIRST_TURN_INLINE_MAX_BYTES } from "./first-turn-spill.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
-import { writeInitPrompt } from "./first-turn-init.js";
+import { writeInitPrompt, taskStateDir, briefDir } from "./first-turn-init.js";
 import { readTaskBrief } from "./task-brief.js";
 import type { PeerFirstTurnResult } from "./peer-first-turn.js";
 
@@ -122,6 +125,8 @@ export interface ResolvedAgent {
     settingsPath?: string;
     /** claude: pre-generated `--session-id`. */
     sessionId?: string;
+    /** claude: reopen this recorded session (`--resume`) instead (#1064). */
+    resumeSessionId?: string;
     /** claude: launch-time init prompt file (positional arg) and dirs it may read (`--add-dir`). */
     initPromptFile?: string;
     addDirs?: string[];
@@ -410,10 +415,195 @@ async function runCodexInteractiveSpawn(o: {
 /** #892: the agent pane never reached a TUI (e.g. the launch command failed and
  *  left a bare shell) — terminalize the task and fail the spawn rather than
  *  report ✔. The brief was never sent (sendFirstTurn refused). */
-async function failAgentNotStarted(deps: CrewSpawnDeps, project: string, id: string, name: string, agent: string): Promise<never> {
+async function failAgentNotStarted(deps: Pick<CrewSpawnDeps, "emitEvent">, project: string, id: string, name: string, agent: string): Promise<never> {
   const error = `agent '${agent}' did not start in the crew pane; first turn was not sent`;
   await deps.emitEvent?.(project, { type: "task.failed", id, error }).catch(() => {});
   throw new Error(`Crew '${name}': ${error}. Check that '${agent}' launches, then re-spawn.`);
+}
+
+// ─── claude launch (shared by spawn and resume, #1064) ────────────────────────
+
+/** Launch params a resume must reproduce exactly, persisted next to the task (`<task dir>/resume.json`). */
+export interface CrewResumeInfo {
+  model?: string;
+  thinking?: ThinkingLevel;
+  backend?: BackendMode;
+  /** Branch checked out in the crew's worktree when `crew close` pruned it (crews often switch off crew/<name>). */
+  branch?: string;
+}
+
+function crewResumeInfoPath(project: string, taskId: string): string {
+  return path.join(taskStateDir(stateRoot(), project, taskId), "resume.json");
+}
+
+export function readCrewResumeInfo(project: string, taskId: string): CrewResumeInfo | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(crewResumeInfoPath(project, taskId), "utf-8")) as CrewResumeInfo;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Merge into resume.json (best-effort: a crew without one resumes on config defaults). */
+export function writeCrewResumeInfo(project: string, taskId: string, patch: CrewResumeInfo): void {
+  try {
+    const dest = crewResumeInfoPath(project, taskId);
+    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+    const next = { ...readCrewResumeInfo(project, taskId), ...JSON.parse(JSON.stringify(patch)) };
+    fs.writeFileSync(dest, JSON.stringify(next, null, 2), { mode: 0o600 });
+  } catch (e) {
+    process.stderr.write(`(crew resume info not written: ${(e as Error).message})\n`);
+  }
+}
+
+/**
+ * U3: a routed spawn must carry the router env in its PROCESS environment at
+ * launch — a settings.json `env` block only reaches claude's child processes
+ * and does not satisfy the interactive auth gate (#775 precondition 1).
+ * #772: the process env alone is NOT sufficient. A settings-file `env` block
+ * is applied after process start and OVERRIDES the inherited value, so an
+ * operator's defaults.claudeEnv ANTHROPIC_* in ~/.claude/settings.json
+ * silently shadows the shim and bypasses routing. A per-spawn `--settings`
+ * file (written by launchClaudeCrewPane, once the task id exists) sits above every
+ * file-based settings source, so it is what actually wins. `native` injects nothing.
+ */
+async function resolveClaudeRouterEnv(
+  backend: BackendMode,
+  project: string,
+  crewModel: string | undefined,
+  config: SquadrantConfig,
+  deps: Pick<CrewSpawnDeps, "writeRouterSettings" | "routerCredentials">,
+): Promise<Record<string, string>> {
+  if (backend === "native") return {};
+  // #772: never silently bypass the shim. Without a per-spawn settings writer
+  // there is no way to outrank defaults.claudeEnv, so fail loud rather than
+  // launch a routed session that quietly talks to the wrong upstream.
+  if (!deps.writeRouterSettings) {
+    throw new Error(
+      `backend '${backend}' requires a per-spawn --settings writer to outrank defaults.claudeEnv, but the spawn path has none — refusing to launch a routed session that would silently bypass the router shim`,
+    );
+  }
+  if (!deps.routerCredentials) {
+    throw new Error(
+      `backend '${backend}' requires router credentials, but the spawn path has no daemon credentials provider`,
+    );
+  }
+  const routerEnv = buildRouterEnv(await deps.routerCredentials({ project, backend }), crewModel);
+  // #772: surface the conflict explicitly — the operator should know their
+  // claudeEnv would have shadowed the shim and that we are overriding it.
+  const shadowed = claudeEnvShadowsRouter(config.defaults.claudeEnv);
+  if (shadowed.length > 0) {
+    process.stderr.write(
+      `⚠️  backend '${backend}' selected but defaults.claudeEnv sets ${shadowed.join(", ")} — these would shadow the router shim. Overriding via a per-spawn --settings env block (outranks ~/.claude/settings.json).\n`,
+    );
+  }
+  return routerEnv;
+}
+
+interface ClaudeCrewLaunch {
+  config: SquadrantConfig;
+  deps: Pick<CrewSpawnDeps, "runtime" | "writeSettingsLocal" | "writeRouterSettings">;
+  agent: ResolvedAgent;
+  project: string;
+  name: string;
+  taskId: string;
+  cwd: string;
+  workspaceId: string;
+  direction: PanePlacement;
+  promptFile: string;
+  /** Passed through to the driver (claude ignores it in interactive mode). */
+  prompt?: string;
+  messagingSocketPath: string;
+  /** The only launch difference between spawn and resume: `--session-id` vs `--resume`. */
+  session: { kind: "new" | "resume"; id: string };
+  backend: BackendMode;
+  routerEnv: Record<string, string>;
+  crewModel?: string;
+  crewThinking?: ThinkingLevel;
+  /** Launch-time positional prompt (spawn: the brief; resume: `--message`, else none). */
+  initPromptFile?: string;
+  addDirs?: string[];
+}
+
+/**
+ * The one claude crew launch (#1064: resume must behave exactly like spawn):
+ * router settings, hooks, agent command, tab, env, launch line. Spawn and resume
+ * differ only in `session` and `initPromptFile`.
+ */
+async function launchClaudeCrewPane(o: ClaudeCrewLaunch): Promise<{ pane: PaneRef; title: string; hooksInstalled: boolean; preLaunchScreen: string }> {
+  const { config, deps, backend, routerEnv } = o;
+  // #772: carry the router env in a per-spawn `--settings` file that outranks
+  // the user's ~/.claude/settings.json env. Written after dispatch so it is
+  // keyed by the real task id. Empty for `native` ⇒ no flag, byte-for-byte
+  // unchanged. The dep is guaranteed present for a routed spawn (checked in resolveClaudeRouterEnv).
+  // #772 D1: the per-spawn --settings env block replaces ~/.claude/settings.json's
+  // env wholesale, so fold in the operator's non-ANTHROPIC claudeEnv keys —
+  // ANTHROPIC_* still comes from the router env so the shim wins.
+  const routerSettingsPath = Object.keys(routerEnv).length > 0
+    ? deps.writeRouterSettings!({
+        stateRoot: stateRoot(),
+        project: o.project,
+        taskId: o.taskId,
+        env: mergeClaudeEnvRouterSettings(routerEnv, config.defaults.claudeEnv),
+      })
+    : undefined;
+  // Write squadrant hooks to <cwd>/.claude/settings.local.json so they are
+  // auto-loaded as a project-local settings source. Merges with any existing
+  // hooks — does not clobber the user's own personal hooks (#134).
+  // #472: capture whether hook installation succeeded — when it does, the
+  // UserPromptSubmit hook is the SOLE first-turn confirmation source for
+  // claude crews. If the write fails (rare OS error), fall back to scrape.
+  let hooksInstalled = false;
+  try {
+    deps.writeSettingsLocal(o.cwd);
+    hooksInstalled = true;
+  } catch {
+    // Hook file write failed — scrape confirmation remains as fallback.
+  }
+  const cliCommand = o.agent.buildCommand({
+    prompt: o.prompt ?? "",
+    workdir: o.cwd,
+    role: "crew",
+    promptFile: o.promptFile,
+    interactive: true,
+    messagingSocketPath: o.messagingSocketPath,
+    // Permission mode is config-driven so squadrant can default crews to 'auto'
+    // or keep the semi-automatic 'acceptEdits' gate. Falls back to 'acceptEdits'.
+    // #772: a router-backed crew MUST use 'default' — 'auto' makes the built-in
+    // Sonnet-5 classifier own PermissionRequest and the gate yields, which is
+    // exactly the fail-closed dead end U7 exists to fix. The rubric owns the
+    // permission mode for a routed spawn; the operator's config cannot override
+    // it back into the broken path.
+    permissionMode: backend !== "native" ? "default" : (config.defaults.permissions?.crew ?? "acceptEdits"),
+    // #708: self-describing name so ListAgents/the registry can tell this
+    // crew apart from an unrelated session instead of an auto-derived cwd
+    // basename (only the claude driver reads this — other agents ignore it).
+    sessionName: crewSessionName(o.project, o.name),
+    ...(o.session.kind === "resume" ? { resumeSessionId: o.session.id } : { sessionId: o.session.id }),
+    ...(o.initPromptFile ? { initPromptFile: o.initPromptFile } : {}),
+    ...(o.addDirs?.length ? { addDirs: o.addDirs } : {}),
+    ...(o.crewModel ? { model: o.crewModel } : {}),
+    ...(o.crewThinking ? { thinking: o.crewThinking } : {}),
+    ...(routerSettingsPath ? { settingsPath: routerSettingsPath } : {}),
+  });
+  const title = titleFor(o.project, o.name);
+  const pane = await deps.runtime.newPane({ workspaceId: o.workspaceId, direction: o.direction, title });
+  // Prefix the CLI command with env so the hook bridge + signal verb running
+  // inside the crew's cmux tab can identify their task.
+  // #772: a router-backed crew injects SQUADRANT_GATE=on so the U7 gate owns
+  // PermissionRequest instead of yielding to the built-in classifier.
+  const gateEnv = backend !== "native" ? " SQUADRANT_GATE=on" : "";
+  // #1046: an isolated config also carries SQUADRANT_CONFIG so the crew reaches its own daemon.
+  const envPrefix = `${roleEnvPrefix(config.defaults.roles?.crew?.env)}${isolatedSessionEnvPrefix()}SQUADRANT_CREW_TASK_ID=${o.taskId} SQUADRANT_CREW_PROJECT=${o.project}${gateEnv}`;
+  // Render the router env OUTSIDE `nice`: the shell must process the
+  // assignments before exec, and `nice -n 10 FOO=bar cmd` is invalid (nice
+  // would try to exec the literal `FOO=bar`). Empty for `native`, so a native
+  // spawn's command line is byte-for-byte unchanged.
+  const routerPrefix =
+    Object.keys(routerEnv).length > 0 ? ` ${renderEnvAssignments(routerEnv)}` : "";
+  await deps.runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(o.cwd)} && ${envPrefix}${routerPrefix} ${niceCrewCommand(cliCommand)}`));
+  const preLaunchScreen = (await deps.runtime.readPaneScreen(pane)) ?? "";
+  return { pane, title, hooksInstalled, preLaunchScreen };
 }
 
 // ─── runCrewSpawn ─────────────────────────────────────────────────────────────
@@ -569,43 +759,7 @@ export async function runCrewSpawn(
   // keeps the daemon's heartbeat fresh; `squadrant crew signal done` emits
   // terminal state.
   if (agentName === "claude") {
-    // U3: a routed spawn must carry the router env in its PROCESS environment at
-    // launch — a settings.json `env` block only reaches claude's child processes
-    // and does not satisfy the interactive auth gate (#775 precondition 1).
-    // #772: the process env alone is NOT sufficient. A settings-file `env` block
-    // is applied after process start and OVERRIDES the inherited value, so an
-    // operator's defaults.claudeEnv ANTHROPIC_* in ~/.claude/settings.json
-    // silently shadows the shim and bypasses routing. A per-spawn `--settings`
-    // file (written below, once the task id exists) sits above every file-based
-    // settings source, so it is what actually wins. `native` injects nothing.
-    let routerEnv: Record<string, string> = {};
-    if (backend !== "native") {
-      // #772: never silently bypass the shim. Without a per-spawn settings writer
-      // there is no way to outrank defaults.claudeEnv, so fail loud rather than
-      // launch a routed session that quietly talks to the wrong upstream.
-      if (!deps.writeRouterSettings) {
-        throw new Error(
-          `backend '${backend}' requires a per-spawn --settings writer to outrank defaults.claudeEnv, but the spawn path has none — refusing to launch a routed session that would silently bypass the router shim`,
-        );
-      }
-      if (!deps.routerCredentials) {
-        throw new Error(
-          `backend '${backend}' requires router credentials, but the spawn path has no daemon credentials provider`,
-        );
-      }
-      routerEnv = buildRouterEnv(
-        await deps.routerCredentials({ project: input.project, backend }),
-        crewModel,
-      );
-      // #772: surface the conflict explicitly — the operator should know their
-      // claudeEnv would have shadowed the shim and that we are overriding it.
-      const shadowed = claudeEnvShadowsRouter(config.defaults.claudeEnv);
-      if (shadowed.length > 0) {
-        process.stderr.write(
-          `⚠️  backend '${backend}' selected but defaults.claudeEnv sets ${shadowed.join(", ")} — these would shadow the router shim. Overriding via a per-spawn --settings env block (outranks ~/.claude/settings.json).\n`,
-        );
-      }
-    }
+    const routerEnv = await resolveClaudeRouterEnv(backend, input.project, crewModel, config, deps);
     ensureSocksDir();
     // Same directory as the crews' own sockets — receipts are only delivered
     // within one socket namespace, so our listener must live there too.
@@ -641,77 +795,14 @@ export async function runCrewSpawn(
     } catch (e) {
       process.stderr.write(`(init prompt not written, falling back to a first-turn send: ${(e as Error).message})\n`);
     }
-    // #772: carry the router env in a per-spawn `--settings` file that outranks
-    // the user's ~/.claude/settings.json env. Written after dispatch so it is
-    // keyed by the real task id. Empty for `native` ⇒ no flag, byte-for-byte
-    // unchanged. The dep is guaranteed present for a routed spawn (checked above).
-    // #772 D1: the per-spawn --settings env block replaces ~/.claude/settings.json's
-    // env wholesale, so fold in the operator's non-ANTHROPIC claudeEnv keys —
-    // ANTHROPIC_* still comes from the router env so the shim wins.
-    const routerSettingsPath = Object.keys(routerEnv).length > 0
-      ? deps.writeRouterSettings!({
-          stateRoot: stateRoot(),
-          project: input.project,
-          taskId: rec.id,
-          env: mergeClaudeEnvRouterSettings(routerEnv, config.defaults.claudeEnv),
-        })
-      : undefined;
-    // Write squadrant hooks to <cwd>/.claude/settings.local.json so they are
-    // auto-loaded as a project-local settings source. Merges with any existing
-    // hooks — does not clobber the user's own personal hooks (#134).
-    // #472: capture whether hook installation succeeded — when it does, the
-    // UserPromptSubmit hook is the SOLE first-turn confirmation source for
-    // claude crews. If the write fails (rare OS error), fall back to scrape.
-    let hooksInstalled = false;
-    try {
-      deps.writeSettingsLocal(spawnCwd);
-      hooksInstalled = true;
-    } catch {
-      // Hook file write failed — scrape confirmation remains as fallback.
-    }
-    const cliCommand = agent.buildCommand({
-      prompt: input.task,
-      workdir: spawnCwd,
-      role: "crew",
-      promptFile,
-      interactive: true,
-      messagingSocketPath,
-      // Permission mode is config-driven so squadrant can default crews to 'auto'
-      // or keep the semi-automatic 'acceptEdits' gate. Falls back to 'acceptEdits'.
-      // #772: a router-backed crew MUST use 'default' — 'auto' makes the built-in
-      // Sonnet-5 classifier own PermissionRequest and the gate yields, which is
-      // exactly the fail-closed dead end U7 exists to fix. The rubric owns the
-      // permission mode for a routed spawn; the operator's config cannot override
-      // it back into the broken path.
-      permissionMode: backend !== "native" ? "default" : (config.defaults.permissions?.crew ?? "acceptEdits"),
-      // #708: self-describing name so ListAgents/the registry can tell this
-      // crew apart from an unrelated session instead of an auto-derived cwd
-      // basename (only the claude driver reads this — other agents ignore it).
-      sessionName: crewSessionName(input.project, name),
-      sessionId,
+    // #1064: what a later `crew resume` needs to relaunch this crew exactly like this spawn.
+    writeCrewResumeInfo(input.project, rec.id, { model: crewModel, thinking: crewThinking, backend });
+    const { pane, title, hooksInstalled, preLaunchScreen } = await launchClaudeCrewPane({
+      config, deps, agent, project: input.project, name, taskId: rec.id, cwd: spawnCwd, workspaceId: captain.id, prompt: input.task,
+      direction: input.direction ?? "tab", promptFile, messagingSocketPath, session: { kind: "new", id: sessionId },
+      backend, routerEnv, crewModel, crewThinking,
       ...(initPrompt ? { initPromptFile: initPrompt.initPath, addDirs: [initPrompt.briefDir] } : {}),
-      ...(crewModel ? { model: crewModel } : {}),
-      ...(crewThinking ? { thinking: crewThinking } : {}),
-      ...(routerSettingsPath ? { settingsPath: routerSettingsPath } : {}),
     });
-    const direction: PanePlacement = input.direction ?? "tab";
-    const title = titleFor(input.project, name);
-    const pane = await deps.runtime.newPane({ workspaceId: captain.id, direction, title });
-    // Prefix the CLI command with env so the hook bridge + signal verb running
-    // inside the crew's cmux tab can identify their task.
-    // #772: a router-backed crew injects SQUADRANT_GATE=on so the U7 gate owns
-    // PermissionRequest instead of yielding to the built-in classifier.
-    const gateEnv = backend !== "native" ? " SQUADRANT_GATE=on" : "";
-    // #1046: an isolated config also carries SQUADRANT_CONFIG so the crew reaches its own daemon.
-    const envPrefix = `${roleEnvPrefix(config.defaults.roles?.crew?.env)}${isolatedSessionEnvPrefix()}SQUADRANT_CREW_TASK_ID=${rec.id} SQUADRANT_CREW_PROJECT=${input.project}${gateEnv}`;
-    // Render the router env OUTSIDE `nice`: the shell must process the
-    // assignments before exec, and `nice -n 10 FOO=bar cmd` is invalid (nice
-    // would try to exec the literal `FOO=bar`). Empty for `native`, so a native
-    // spawn's command line is byte-for-byte unchanged.
-    const routerPrefix =
-      Object.keys(routerEnv).length > 0 ? ` ${renderEnvAssignments(routerEnv)}` : "";
-    await deps.runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(spawnCwd)} && ${envPrefix}${routerPrefix} ${niceCrewCommand(cliCommand)}`));
-    const preLaunchScreen = (await deps.runtime.readPaneScreen(pane)) ?? "";
     let sendPromise: Promise<{ delivered: boolean; agentNotStarted?: boolean }>;
     if (initPrompt) {
       // Nothing to send: claude submits the queued init prompt itself as soon as
@@ -874,6 +965,120 @@ export async function runCrewSpawn(
     }
   }
   return { ...pane, title };
+}
+
+// ─── runCrewResume (#1064) ────────────────────────────────────────────────────
+
+export interface CrewResumeInput {
+  project: string;
+  /** Crew name, or its task id (full, or a prefix of 8+ characters). */
+  target: string;
+  /** Delivered as the resumed session's next turn (a launch-time prompt). Absent ⇒ no new turn. */
+  message?: string;
+  direction?: PanePlacement;
+}
+
+export interface CrewResumeDeps extends Pick<CrewSpawnDeps, "runtime" | "resolveAgent" | "writeSettingsLocal" | "writeRouterSettings" | "routerCredentials" | "watchClaudeBoot"> {
+  listTasks(project: string): Promise<TaskRecord[]>;
+  emitEvent(project: string, event: ControlEvent): Promise<void>;
+}
+
+/** The crew's task: by id / id prefix, else the most recent task with that name. */
+export function findCrewTask(tasks: TaskRecord[], target: string): TaskRecord | undefined {
+  const byId = tasks.filter((t) => t.id === target || (target.length >= 8 && t.id.startsWith(target)));
+  if (byId.length === 1) return byId[0];
+  const byName = tasks.filter((t) => t.name === target);
+  return byName.length > 0 ? pickMostRecentTask(byName) : undefined;
+}
+
+/**
+ * `crew resume` (#1064): reopen a closed crew in a new tab with its recorded
+ * claude session, through the same launch as spawn (`launchClaudeCrewPane`): same
+ * env, flags, settings/hooks, socket and task, `--resume <sessionId>` instead of
+ * `--session-id`, and no new first turn unless `message` is given. The SAME
+ * TaskRecord is reopened (awaiting-input, or working with a message); its
+ * messaging socket path is reused, so `crew send`, receipts and lifecycle
+ * events route to the resumed session unchanged.
+ */
+export async function runCrewResume(
+  input: CrewResumeInput,
+  config: SquadrantConfig,
+  deps: CrewResumeDeps,
+): Promise<{ pane: PaneRef & { title: string }; task: TaskRecord; state: "awaiting-input" | "working" }> {
+  const proj = config.projects[input.project];
+  if (!proj) throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
+  const captain = await deps.runtime.status(proj.captainName);
+  if (!captain) {
+    throw new Error(`Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${input.project}' first.`);
+  }
+  const tasks = await deps.listTasks(input.project);
+  const task = findCrewTask(tasks, input.target);
+  if (!task) throw new Error(`No crew task '${input.target}' in ${input.project}. Run 'squadrant crew tasks ${input.project}'.`);
+  const name = task.name;
+  if (!name) throw new Error(`Task ${task.id.slice(0, 8)} has no crew name (recorded before names existed), so it cannot be reopened as a crew tab.`);
+  if (await findCrewPane(deps.runtime, captain.id, input.project, name)) {
+    throw new Error(`Crew '${name}' is already open. Use 'squadrant crew send ${input.project} ${name}'.`);
+  }
+  if (task.provider !== "claude") {
+    throw new Error(`Crew '${name}' runs ${task.provider}; squadrant can resume only claude crews (a recorded session to reopen) today. Spawn a new crew instead.`);
+  }
+  if (!task.sessionId || !task.messagingSocketPath) {
+    throw new Error(`Crew '${name}' has no recorded ${task.sessionId ? "messaging socket" : "session id"} (spawned before v0.32), so it cannot be resumed. Spawn a new crew instead.`);
+  }
+  // maxCrew counts live crew tabs; operator-held crews are not counted (same rule as `crew list`).
+  const held = new Set(tasks.filter((t) => t.operatorHold && t.name).map((t) => t.name!));
+  const live = (await listCrewPanes(deps.runtime, captain.id, input.project)).filter((p) => !held.has(nameFromTitle(input.project, p.title!)));
+  if (live.length >= config.defaults.maxCrew) {
+    throw new Error(`maxCrew reached (${live.length}/${config.defaults.maxCrew} live crews). Close one before resuming '${name}'.`);
+  }
+  const agent = deps.resolveAgent("claude");
+  if (!agent) throw new Error("Unknown agent 'claude'.");
+
+  // A worktree crew whose worktree was pruned (crew close removes it; the branch stays).
+  const cwd = task.cwd ?? proj.path;
+  const info = readCrewResumeInfo(input.project, task.id);
+  if (cwd !== proj.path && !fs.existsSync(cwd)) {
+    restoreWorktree(proj.path, cwd, info?.branch ?? crewBranch(path.basename(cwd).slice(input.project.length + 1)));
+  }
+
+  // Same model/effort/backend as the spawn (resume.json); a crew spawned before it gets today's config.
+  const crewRole = config.defaults.roles?.crew;
+  const crewModel = info ? info.model : resolveRouterModel(crewRole?.agent === "claude" ? crewRole.model : undefined, "claude", config.defaults.router);
+  const crewThinking = info ? info.thinking : crewRole?.thinking;
+  const backend: BackendMode = info?.backend ?? "native";
+  assertBackendUsable({ backend, agent: "claude", router: config.defaults.router });
+  const routerEnv = await resolveClaudeRouterEnv(backend, input.project, crewModel, config, deps);
+
+  let initPromptFile: string | undefined;
+  if (input.message) {
+    const file = path.join(taskStateDir(stateRoot(), input.project, task.id), "resume.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, frameMessage({ from: `captain:${input.project}`, project: input.project, kind: "crew.send", task: task.id.slice(0, 8) }, input.message), { mode: 0o600 });
+    initPromptFile = file;
+  }
+  const bDir = briefDir(stateRoot(), input.project, task.id);
+
+  // Reopen BEFORE launching: hooks from the resumed session must land on a live task, not be absorbed by a terminal one.
+  const state = input.message ? "working" : "awaiting-input";
+  await deps.emitEvent(input.project, { type: "task.reopened", id: task.id, ...(input.message ? {} : { awaitingInput: true as const }) });
+
+  ensureSocksDir();
+  fs.rmSync(task.messagingSocketPath, { force: true });
+  const { pane, title } = await launchClaudeCrewPane({
+    config, deps, agent, project: input.project, name, taskId: task.id, cwd, workspaceId: captain.id,
+    direction: input.direction ?? "tab", promptFile: path.join(TEMPLATES_DIR, `crew.${agent.templateSuffix}.md`),
+    prompt: (await readTaskBrief(stateRoot(), task)).text,
+    messagingSocketPath: task.messagingSocketPath, session: { kind: "resume", id: task.sessionId },
+    backend, routerEnv, crewModel, crewThinking,
+    ...(initPromptFile ? { initPromptFile } : {}),
+    ...(fs.existsSync(bDir) ? { addDirs: [bDir] } : {}),
+  });
+  const boot = deps.watchClaudeBoot
+    ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => ({ booted: false, agentNotStarted: false }))
+    : { booted: true };
+  if (boot.agentNotStarted) await failAgentNotStarted(deps, input.project, task.id, name, "claude");
+  if (!boot.booted) process.stderr.write(`⚠️  Crew '${name}' resumed but claude has not registered yet — check 'squadrant crew read ${input.project} ${name}'.\n`);
+  return { pane: { ...pane, title }, task, state };
 }
 
 // ─── crew session operations ──────────────────────────────────────────────────
@@ -1126,13 +1331,13 @@ export async function runCrewRead(
 const CLOSE_LOOKUP_RETRIES = 3;
 const CLOSE_LOOKUP_RETRY_DELAY_MS = 150;
 
-function buildRecoveryHint(sessId: string | undefined, provider: string | undefined, worktreeCwd: string | undefined): string {
+function buildRecoveryHint(sessId: string | undefined, provider: string | undefined, worktreeCwd: string | undefined, project: string, name: string): string {
   if (!sessId || !worktreeCwd) return "";
   // opencode keeps sessions in a sqlite db so there is no transcript file path to print.
   if (provider === "claude") {
     const escaped = worktreeCwd.replace(/[^a-zA-Z0-9]/g, "-");
     const transcriptPath = path.join(os.homedir(), ".claude", "projects", escaped, `${sessId}.jsonl`);
-    return `\ntranscript: ${transcriptPath}\nresume:     claude --resume ${sessId}   (run from the worktree path above)\n`;
+    return `\ntranscript: ${transcriptPath}\nresume:     squadrant crew resume ${project} ${name}\n`;
   }
   return "";
 }
@@ -1203,7 +1408,7 @@ export async function runCrewClose(
   if (worktreeCwd && projRoot) {
     const dirty = worktreeDirtyFiles(worktreeCwd);
     if (dirty.length > 0 && !opts?.force) {
-      const transcriptStr = buildRecoveryHint(sessId, provider, worktreeCwd);
+      const transcriptStr = buildRecoveryHint(sessId, provider, worktreeCwd, project, name);
       throw new Error(
         `Worktree '${worktreeCwd}' has uncommitted files:\n${dirty.map(f => `  ${f}`).join("\n")}\n` +
         `Why are they uncommitted? Commit them, or pass --force to destroy them.\n${transcriptStr}`
@@ -1261,6 +1466,9 @@ export async function runCrewClose(
   // yank a dir out from under a live shell. Best-effort: a failed removal must
   // not break close (the branch is preserved regardless).
   if (worktreeCwd && projRoot) {
+    // #1064: the branch the crew left checked out, so `crew resume` recreates the worktree on it.
+    const branch = worktreeBranch(worktreeCwd);
+    if (branch && taskId) writeCrewResumeInfo(project, taskId, { branch });
     try {
       removeGeneratedWorktreeFiles(worktreeCwd);
       removeWorktree(projRoot, worktreeCwd, opts);
@@ -1269,7 +1477,7 @@ export async function runCrewClose(
     }
   }
 
-  const hint = buildRecoveryHint(sessId, provider, worktreeCwd);
+  const hint = buildRecoveryHint(sessId, provider, worktreeCwd, project, name);
   if (hint) {
     process.stdout.write(hint);
   }

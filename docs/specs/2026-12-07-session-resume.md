@@ -29,3 +29,27 @@ No snapshot is needed: Claude keeps each session's transcript on disk, so `claud
 **Auto-resume.** `squadrant launch <project>`, when it created the captain workspace (not when it only switched to a running one), resumes every open, non-live side session with a session id. Opt-out `defaults.sideAutoResume: false`.
 
 **Captain vs side (#867).** Side sessions are resumed by explicit id only, so a side never reopens as the captain. The other direction was a live bug: a claude captain resumed with `claude -c` (newest session in its cwd), which research side sessions share. In the 2026-12-07 dev-daemon check, relaunching the closed workspace made the captain reopen side session `rs3` (finished by its handoff) as the captain, and its `SessionStart` then recorded that id as a captain session. Fix: a non-fresh claude captain launch resumes `captainResumeSessionId` (its newest registry session with a transcript, excluding every side-record session id) via `claude --resume <id>`; `-c` remains only when nothing is recorded. Auto-resume also waits until the captain has registered its session (up to 60 s) before reopening sides, which covers the `-c` fallback. Issue #867 stays the place for anything beyond this (e.g. persisting the id in `captain.json`).
+
+## Crew resume (#1064)
+
+`crew resume <project> <name|taskId> [--message]`, MCP `crew_resume`.
+
+**Same launch as spawn (operator requirement).** The claude branch of `runCrewSpawn` was split so spawn and resume call one function, `launchClaudeCrewPane`: router `--settings`, per-crew hooks, the driver command (permission mode, `-n`, `--add-dir`, model, effort, messaging socket), the tab, the env prefix and the launch line. The router env comes from one shared `resolveClaudeRouterEnv`. The only inputs that differ are `session: { kind: "resume" }` (driver: `resumeSessionId` ⇒ `--resume <id>` instead of `--session-id <id>`) and the init prompt (spawn: the brief; resume: `--message`, else none). Model, effort and backend are persisted at spawn in `resume.json` so a resume reproduces them exactly; a crew spawned before this change resumes on today's config defaults with a native backend. `crew-resume.test.ts` asserts the driver options and the launch line are equal except for those two items.
+
+**Same task (operator requirement).** No new dispatch: the SAME TaskRecord is reopened, keeping taskId, briefSeq, sessionId, branch and history. The task's `messagingSocketPath` is reused (its stale socket file is removed first), so the daemon's peer channel, receipts and lifecycle routing need no re-registration; hooks fire with the same `SQUADRANT_CREW_TASK_ID`. State:
+
+| From | `crew resume` | `crew resume --message` |
+|---|---|---|
+| done / failed / cancelled / any | awaiting-input (`task.reopened` + `awaitingInput`) | working (`task.reopened`) |
+
+The awaiting-input reopen pushes no CREW IDLE (the captain asked for it) and does not arm the #1017 reply flag; `SessionStart(source=resume)` maps to nothing, so the booting session does not flip it to working.
+
+**Worktree.** `crew close` writes the branch the worktree had checked out into `resume.json` before pruning it (crews often switch off `crew/<name>`). Resume recreates a missing worktree with `restoreWorktree` on that branch (fallback: `crew/<name>` derived from the path) and refuses when it is gone, before reopening anything.
+
+**Refusals.** Live tab with that name (never twice: use `crew send`); provider other than claude (opencode/codex: no recorded session squadrant can reopen yet; refuse with a clear message rather than guess); no recorded `sessionId`/`messagingSocketPath`; live crew tabs ≥ `defaults.maxCrew` (operator-held not counted).
+
+## Not in scope
+
+The wider #1202 recovery epic (captain auto-recovery on daemon boot, thread recovery). A cheap shared seam for it exists now: both records (side record, TaskRecord + `resume.json`) carry everything a relaunch needs, and both relaunch paths are plain functions (`runSideResume`, `runCrewResume`) a daemon-side recovery could call.
+
+Diagram: [`docs/diagrams/2026-12-07-session-resume.html`](../diagrams/2026-12-07-session-resume.html).

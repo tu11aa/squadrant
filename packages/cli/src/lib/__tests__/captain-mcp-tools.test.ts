@@ -6,7 +6,7 @@ const CREW = { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p" } as No
 const signalDeps = { call: vi.fn() };
 
 const EXPECTED = [
-  "crew_spawn", "crew_send", "crew_list", "crew_tasks", "crew_read", "crew_msg", "crew_compact", "crew_close",
+  "crew_spawn", "crew_send", "crew_list", "crew_tasks", "crew_read", "crew_msg", "crew_compact", "crew_close", "crew_resume",
   "thread_open", "thread_park", "thread_resume", "thread_list", "side_spawn", "side_resume", "side_send",
   "ping", "dispatch", "captain_compact", "status", "rules_search", "check_inbox",
 ];

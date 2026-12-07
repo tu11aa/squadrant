@@ -81,6 +81,7 @@ guided first run — come back here when you need the details.
 | `squadrant crew read <project> <name>` | Read a crew session's current screen |
 | `squadrant crew msg <project> <seq>` | Print one mailbox entry in full — the crew's whole reply or question, also from rotated segments (#1030); for a `task.dispatched` entry, the full brief the task was given (seq shown as `brief <seq>` in `crew tasks`) |
 | `squadrant crew close <project> <name>` | Shutdown a crew session (closes its tab) |
+| `squadrant crew resume <project> <name\|taskId> [--message <text>\|--message-file <path>]` | Reopen a closed claude crew in a new tab with its recorded session (same task, worktree, branch); no new turn unless `--message`. See [Crew resume](#crew-resume-1064) |
 | `squadrant crew list <project>` | List live crews for a project |
 | `squadrant sessions [--json] [--agent <name>] [--project <name>] [--live-only]` | List live agent sessions squadrant can introspect (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
 | `squadrant whoami [--json]` | Show the agent session calling the command (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
@@ -1351,7 +1352,7 @@ The server is registered once at user scope, so every Claude session on the mach
 
 | Group | Tools | Same as |
 |---|---|---|
-| Crew | `crew_spawn` (`task`, `name`, `agent`, `model`, `thinking`, `backend`, `shared`, `approval`) · `crew_send` · `crew_list` · `crew_tasks` (`id`, `state`, `json`) · `crew_read` (`lines`, `full`) · `crew_msg` (`seq`) · `crew_compact` (`name`, `keep`) · `crew_close` | `crew spawn/send/list/tasks/read/msg/compact/close` |
+| Crew | `crew_spawn` (`task`, `name`, `agent`, `model`, `thinking`, `backend`, `shared`, `approval`) · `crew_send` · `crew_list` · `crew_tasks` (`id`, `state`, `json`) · `crew_read` (`lines`, `full`) · `crew_msg` (`seq`) · `crew_compact` (`name`, `keep`) · `crew_close` · `crew_resume` (`target`, `message`) | `crew spawn/send/list/tasks/read/msg/compact/close/resume` |
 | Thread / side | `thread_open` (`topic`, `crews`) · `thread_park` (`id`, optional `decision` JSON) · `thread_resume` · `thread_list` (`all`) · `side_spawn` (`topic`, `role`, `name`, `agent`) · `side_resume` (`name`) · `side_send` | `thread open/park/resume/list`, `side spawn/resume/send` |
 | Cross-project | `ping` (`project`, `message`) · `dispatch` (`project`, `task`, `provider`, `mode`) | `ping`, `dispatch` |
 | Captain | `captain_compact` (`focus`) · `status` | `captain compact`, `status` |
@@ -1363,6 +1364,17 @@ The server is registered once at user scope, so every Claude session on the mach
 - **One implementation.** Each tool calls the function its CLI command already runs (`runCrewSpawn`, `runCrewSend`, `crewListLines`, `renderCrewTasks`, `runThreadOpen`, `runPing`, `runDispatch`, …); where that logic sat inside a commander `.action` it was extracted so the CLI and the tool share it, with no CLI behaviour change. Results are the CLI's own short text with ANSI stripped; failures are `isError: true`. While the server runs, `console.log` is routed to stderr so shared code can't corrupt the stdio protocol.
 - **No daemon reconcile at startup.** `mcp` is in `READ_ONLY_TOP_LEVEL_COMMANDS`, so the CLI's startup `ensureDaemon` is skipped for it: every session start would otherwise run it, and under `SQUADRANT_ROLE=captain` it may re-register and restart the launchd daemon beneath live crews. Tools reach the daemon on demand and report when it is down.
 - Claude captains call them as `mcp__squadrant__<tool>` directly (ToolSearch only on "No such tool", then the CLI); the captain template and `captain-ops` say so. Other agents' text never uses `mcp__` names.
+
+### Crew resume (#1064)
+
+`squadrant crew resume <project> <name|taskId> [--message "<next turn>"]` (MCP `crew_resume`) brings back a crew whose tab was closed (`crew close`, a closed workspace, a dead tab), with the context it built, e.g. to apply review fixes after its PR is open.
+
+- **Which task:** a task id (full, or an 8+ char prefix), else the most recent task with that name. The SAME TaskRecord is reopened (same taskId, briefSeq, sessionId, history): `crew tasks` / `crew list` show the same task.
+- **Same launch as spawn.** Spawn and resume share one function (`launchClaudeCrewPane`): same env (`SQUADRANT_CREW_TASK_ID`, project, role env, isolated config), flags, `-n` name, permission mode, `--add-dir` brief folder, per-crew hooks, router `--settings`, model/effort/backend (recorded at spawn in `<stateRoot>/<project>/<taskId>/resume.json`), and the task's own `--messaging-socket-path`. The only differences: `--resume <sessionId>` instead of `--session-id <sessionId>`, and no init prompt unless `--message` is given (then the framed message is the launch-time prompt, `resume.md`). A test pins the argv/env equality.
+- **State:** without `--message` the task reopens to `awaiting-input` (`task.reopened` with `awaitingInput`; no CREW IDLE push, the captain asked for it); with `--message` it reopens to `working`. The resumed session's `SessionStart(source=resume)` is not activity. From there `crew send`, receipts, `crew_signal_done` (terminalizes the same task), compact and close work as for any crew: the socket path and task id did not change.
+- **Worktree:** `crew close` records the branch the crew had checked out (crews often leave `crew/<name>`); resume recreates a pruned worktree on it (fallback `crew/<name>`) and refuses when the branch is gone.
+- **Refuses:** a crew whose tab is still open (use `crew send`), a non-claude crew (no recorded session to reopen; spawn a new crew), a crew without a recorded session id or socket (spawned before v0.32), and a resume past `defaults.maxCrew` live crew tabs (operator-held crews not counted).
+- `crew close` now prints `resume: squadrant crew resume <project> <name>` next to the transcript path.
 
 ### Side send and thread park request: delivery path (#1096)
 
@@ -1377,7 +1389,7 @@ A side/thread launched before #1096 has no pin record, so it takes the pane fall
 
 ## Side sessions: record and resume (#1065)
 
-A side session (`squadrant side spawn`, research or debug) often runs for more than a day. Closing its tab, closing the workspace or a cmux restart used to lose it with no trace. Now each side session has a record, and an unfinished one comes back with its context.
+A side session (`squadrant side spawn`, research or debug) often runs for more than a day. Closing its tab, closing the workspace or a cmux restart used to lose it with no trace. Now each side session has a record, and an unfinished one comes back with its context. Spec: [`docs/specs/2026-12-07-session-resume.md`](specs/2026-12-07-session-resume.md). Diagram: [`docs/diagrams/2026-12-07-session-resume.html`](diagrams/2026-12-07-session-resume.html).
 
 | Command | Does |
 |---|---|

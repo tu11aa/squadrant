@@ -7,6 +7,7 @@ import { loadConfig, stateRoot } from "@squadrant/shared";
 import { resolveCurrentProject, readUndelivered, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
+  runCrewResume, crewResumedLine,
 } from "../commands/crew.js";
 import { renderCrewTasks, squadrantdCall } from "../commands/crew-control.js";
 import { requestCrewCompact } from "./crew-compact.js";
@@ -30,7 +31,7 @@ export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
 
 /** The real functions behind the tools; tests pass fakes. */
 export const realDeps = {
-  buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact,
+  buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact, runCrewResume,
   runThreadOpen, runThreadPark, runThreadResume, threadListLines,
   runSideSpawn, runSideSend, runSideResume, runPing, runDispatch, runCaptainCompact,
   runRulesSearch, readUndelivered,
@@ -151,6 +152,15 @@ export function createCaptainTools(): CaptainTool[] {
         await d.runCrewClose(p, need(a, "name"));
         return `✔ Closed ${p}:${a.name}`;
       },
+    },
+    {
+      name: "crew_resume", project: "default", required: ["target"],
+      description: "Reopen a closed crew in a new tab with its recorded claude session (same task, worktree, branch). Same as `squadrant crew resume`.",
+      fields: {
+        project: PROJECT, target: { type: "string", description: "Crew name or task id (8+ char prefix)." },
+        message: { type: "string", description: "Next turn for the resumed crew (default: none, it opens idle)." },
+      },
+      run: async (a, p, d) => crewResumedLine(await d.runCrewResume(p, need(a, "target"), { message: str(a, "message") })),
     },
     {
       name: "thread_open", project: "default", required: ["topic"],
