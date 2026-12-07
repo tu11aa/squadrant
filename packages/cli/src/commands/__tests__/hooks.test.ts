@@ -187,6 +187,11 @@ describe("rulesHookOutput (#899)", () => {
     expect(mapHookSub("session-start", {}, "t")).toEqual({ type: "task.progress", id: "t", note: "session-start" });
     expect(mapHookSub("prompt-submit", {}, "t")).toEqual({ type: "task.first-turn.confirmed", id: "t" });
   });
+  it("#1064: SessionStart(resume) is not a liveness ping (a resumed crew boots idle)", () => {
+    expect(mapHookSub("session-start", { source: "resume" }, "t")).toBeNull();
+    expect(mapHookSub("session-start", { source: "startup" }, "t")).toEqual({ type: "task.progress", id: "t", note: "session-start" });
+  });
+
   it("#1089: SessionStart(compact) is not a liveness ping (it resumed an idle crew to working)", () => {
     expect(mapHookSub("session-start", { source: "compact" }, "t")).toBeNull();
     expect(mapHookSub("session-start", { source: "startup" }, "t")).toEqual({ type: "task.progress", id: "t", note: "session-start" });
