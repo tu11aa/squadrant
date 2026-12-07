@@ -43,7 +43,6 @@ export class DraftStability {
     else this.stable = 0;
     this.last = e.draft;
   }
-  reset(): void { this.last = null; this.stable = 0; }
 }
 
 /** #1087: thrown by sendToSurface when the paste + Enter retries exhausted without the
