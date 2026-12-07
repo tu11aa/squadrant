@@ -25,6 +25,7 @@ import {
   readCaptainAddress, writeCaptainAddress, realpathOrSelf, resolveAndPersistOpencodeCaptain,
   discoverLiveOpencodeServer, prepareCaptainRoute, renderEnvAssignments, roleEnvPrefix,
   decideOpencodeGateWrap, buildOpencodeGateRunCommand, shellQuote,
+  listSideRecords,
   type CaptainAddress, type CaptainRouteSetup, type LaunchOneOpts,
 } from "@squadrant/core";
 import { selectCaptainsInteractive } from "./launch-interactive.js";
@@ -34,6 +35,7 @@ import { isBlockedFallback, anthropicRefusalMessage } from "../lib/model-guard.j
 import { readGlobalOpencodeModel, writePerCrewOpencodeConfig, writeRouterSettings } from "../lib/per-crew-settings.js";
 import { fetchRouterCredentials } from "./crew.js";
 import { runSideAutoResume } from "./side.js";
+import { captainResumeSessionId, withClaudeResume } from "../lib/captain-context.js";
 import { squadrantdCall } from "./crew-control.js";
 
 // Re-export for test-import stability (launch.test.ts imports from ../launch.js).
@@ -397,7 +399,11 @@ export const launchCommand = new Command("launch")
             if (agentFresh && !forceFresh) {
               console.log(chalk.cyan(`  ↻ no ${agentName} session to resume in ${cwd} — starting fresh`));
             }
-            const baseCmd = buildAgentCmd(agentName, registry, role, agentFresh,
+            // #867: a claude captain resumes its own recorded session, never a side session's (`-c` only when none is recorded).
+            const captainResumeId = !agentFresh && agentName === "claude" && role === "captain" && projectName
+              ? captainResumeSessionId(projectName, new Set(listSideRecords(stateRoot, projectName).flatMap((r) => (r.sessionId ? [r.sessionId] : []))))
+              : undefined;
+            const agentCmd = buildAgentCmd(agentName, registry, role, agentFresh || !!captainResumeId,
               route?.permissionMode ?? permissionMode,
               route?.model ?? model,
               TEMPLATES_DIR,
@@ -405,7 +411,8 @@ export const launchCommand = new Command("launch")
               resolveCaptainSessionName(agentName, projectName),
               thinking,
               captainBoot,
-              route?.settingsPath) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
+              route?.settingsPath);
+            const baseCmd = (captainResumeId ? withClaudeResume(agentCmd, captainResumeId) : agentCmd) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
             // #828 P6-C phase 2: gate on + engine=auto-gate + credential present
             // ⇒ launch the opencode captain through the package's opencode
             // adapter instead of the bare command above (decision computed
