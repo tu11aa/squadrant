@@ -108,6 +108,47 @@ describe("crew compact", () => {
     expect(h.c.pendingCount()).toBe(0);
   });
 
+  it("a stable screen-parsed draft (a Claude Code prompt suggestion) earns the probe send; a changing draft never does", async () => {
+    // Real typed text and a dim suggestion look identical on the screen path: both throw DeferDelivery(draft).
+    // Without the probe the compact waits forever; with it, send() runs the backspace liveness test.
+    const sends: Array<{ probe?: boolean }> = [];
+    const suggestion = "close #1228 as fixed by #1178";
+    const h = harness({ send: async () => {} });
+    h.send.mockImplementation((async (_s: unknown, _t: string, opts: { probe?: boolean }) => {
+      sends.push(opts);
+      if (!opts.probe) throw new DeferDelivery(suggestion, "draft");
+    }) as never);
+    await h.c.request("demo", "crew-1");
+    for (let i = 0; i < 20 && h.c.pendingCount() > 0; i++) await h.c.tick();
+    expect(h.c.pendingCount()).toBe(0);
+    expect(sends.at(-1)).toEqual({ agent: "claude", probe: true });
+    expect(sends.slice(0, -1).every((o) => o.probe === undefined)).toBe(true);
+
+    // A draft that keeps changing is a human typing: never probed.
+    const changing: Array<{ probe?: boolean }> = [];
+    let n = 0;
+    const h2 = harness({ send: async () => {} });
+    h2.send.mockImplementation((async (_s: unknown, _t: string, opts: { probe?: boolean }) => {
+      changing.push(opts);
+      throw new DeferDelivery(`typing ${++n}`, "draft");
+    }) as never);
+    await h2.c.request("demo", "crew-1");
+    for (let i = 0; i < 30; i++) await h2.c.tick();
+    expect(h2.c.pendingCount()).toBe(1);
+    expect(changing.some((o) => o.probe)).toBe(false);
+  });
+
+  it("a native draft verdict (no content) is never probed", async () => {
+    const opts: Array<{ probe?: boolean }> = [];
+    const h = harness({ send: async () => {} });
+    h.send.mockImplementation((async (_s: unknown, _t: string, o: { probe?: boolean }) => { opts.push(o); throw new DeferDelivery(null, "draft"); }) as never);
+    await h.c.request("demo", "crew-1");
+    for (let i = 0; i < 30; i++) await h.c.tick();
+    expect(opts.length).toBeGreaterThan(3);
+    expect(opts.some((o) => o.probe)).toBe(false);
+    expect(h.logs.some((l) => l.includes("still waiting (draft (native))"))).toBe(true);
+  });
+
   it("says why it is waiting when the send guard keeps deferring (no-box), once a minute", async () => {
     const h = harness({ send: async () => { throw new DeferDelivery(null, "no-box"); } });
     await h.c.request("demo", "crew-1");
