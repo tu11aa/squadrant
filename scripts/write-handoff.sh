@@ -22,9 +22,14 @@ fi
 # Safety net: warn (never fail) when a "[thread <id>] ..." decision of the previous
 # handoff is missing verbatim from the new content. The previous handoff is handoff.json,
 # or (mid-session it is usually archived) the newest readable handoffs/*.json by mtime.
+# A line moved verbatim to artifacts/decision-log.md (#1207) is not dropped.
 python3 -c "
 import glob, json, os, sys
-live, arch, new = sys.argv[1], sys.argv[2], sys.argv[3]
+live, arch, new, log = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+try:
+    new += open(log).read()
+except Exception:
+    pass
 cands = [live] if os.path.isfile(live) else sorted(glob.glob(os.path.join(arch, '*.json')), key=os.path.getmtime, reverse=True)
 old = None
 for c in cands:
@@ -40,7 +45,7 @@ if lost:
     print('WARNING: handoff rewrite drops %d [thread ...] decision(s) from the previous handoff:' % len(lost), file=sys.stderr)
     for d in lost:
         print('  - ' + d, file=sys.stderr)
-" "$HANDOFF_FILE" "$VAULT/handoffs" "$CONTENT" || true
+" "$HANDOFF_FILE" "$VAULT/handoffs" "$CONTENT" "$VAULT/artifacts/decision-log.md" || true
 
 # Write with timestamp wrapper
 python3 -c "
@@ -55,3 +60,19 @@ with open('$HANDOFF_FILE', 'w') as f:
     json.dump(handoff, f, indent=2)
 print(f'Handoff written to $HANDOFF_FILE')
 " "$CONTENT"
+
+# #1207: warn (never fail) when the handoff is over budget. After a compact only
+# currentState + the first nextSteps of an oversized handoff are re-injected.
+python3 -c "
+import json, sys
+path, budget = sys.argv[1], int(sys.argv[2])
+size = len(open(path).read())
+if size <= budget:
+    sys.exit(0)
+session = json.load(open(path)).get('session', {})
+sizes = {k: len(json.dumps(v, indent=2)) for k, v in session.items()} if isinstance(session, dict) else {}
+big = max(sizes, key=sizes.get) if sizes else '?'
+print('WARNING: handoff is %d chars, over the %d-char budget; largest section: %s (%d chars).' % (size, budget, big, sizes.get(big, 0)), file=sys.stderr)
+print('  Move settled decisions to artifacts/decision-log.md and non-actionable items to artifacts/backlog.md (captain-ops -> shutdown.md).', file=sys.stderr)
+print('  After a compact only currentState and the first nextSteps are re-injected; the rest must be read from the file.', file=sys.stderr)
+" "$HANDOFF_FILE" 6000 || true
