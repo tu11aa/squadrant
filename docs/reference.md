@@ -1254,7 +1254,7 @@ Squadrant never moves the operator's cmux focus. A spawn that runs while the ope
 - New workspaces are created with `--focus false` (`RuntimeDriver.spawn` in `cmux.ts`, and `scripts/spawn-workspace.sh`). The old jump-back (`select-workspace` to the workspace that was "current") is gone: `cmux current-workspace` answers for the *caller's* workspace, not the one the operator is looking at, so the jump-back pulled the operator to the caller.
 - An already-running workspace is left as it is: `squadrant launch` prints "already exists — leaving it as is" and does not select it.
 - `squadrant captain restart` has no `--focus` flag; neither restart mode selects a workspace.
-- Tabs and panes were already created with `--focus false` (#295). Deliberate exceptions, all operator-invoked views: `squadrant diff` focuses the diff pane it opens (`--no-focus` opts out) and `spawnInjector` with `placement: "visible"` (debug only, no caller).
+- Tabs and panes were already created with `--focus false` (#295). `squadrant diff` (run by the captain while the operator is elsewhere) and `spawnInjector` `placement: "visible"` were also changed: live-proven on a dev daemon, `cmux diff --focus true` and `new-surface --focus true` aimed at workspace B switch the visible workspace to B. The diff pane now takes focus only with an explicit `squadrant diff --focus` (`--no-focus` is an accepted no-op); the injector always uses `--focus false`.
 
 ## Context meter & rollover suggestions (#1015)
 

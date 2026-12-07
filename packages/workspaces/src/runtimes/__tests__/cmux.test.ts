@@ -594,7 +594,7 @@ describe("cmux driver", () => {
     expect(cmds.every((c) => !c.includes("--focus true"))).toBe(true);
   });
 
-  it("spawnInjector visible creates the surface with --focus true and no refocus dance", async () => {
+  it("spawnInjector visible still creates the surface with --focus false (a focused tab switches workspace) and no refocus dance", async () => {
     execFileMock.mockImplementation((_bin: string, args: string[]) => {
       if (args.includes("new-surface")) return "OK surface:8 pane:2 workspace:1";
       return "";
@@ -605,8 +605,8 @@ describe("cmux driver", () => {
       placement: "visible",
     });
     const cmds = execFileMock.mock.calls.map(cmdOf);
-    expect(cmds.some((c) => c.includes("new-surface") && c.includes("--focus true"))).toBe(true);
-    expect(cmds.every((c) => !c.includes("move-surface"))).toBe(true);
+    expect(cmds.some((c) => c.includes("new-surface") && c.includes("--focus false"))).toBe(true);
+    expect(cmds.every((c) => !c.includes("--focus true") && !c.includes("move-surface"))).toBe(true);
   });
 
   it("spawnInjector throws when new-surface returns no surface id", async () => {
@@ -685,12 +685,12 @@ describe("cmux driver", () => {
     // is never handed to real cmux) but broke the actual CLI with
     // "Error: --focus requires a value". Assert the value explicitly so this
     // mock can't drift from cmux's real flag contract again.
-    it("calls cmux diff --branch with base/cwd/workspace and defaults layout=split, focused", async () => {
+    it("calls cmux diff --branch with base/cwd/workspace and defaults layout=split, unfocused", async () => {
       execFileMock.mockReturnValue("");
       await driver.showDiff!({ workspaceId: "workspace:10", cwd: "/repo/wt", base: "develop" });
       const cmd = cmdOf(execFileMock.mock.calls[0]);
       expect(cmd).toBe(
-        "diff --branch --base develop --cwd /repo/wt --workspace workspace:10 --layout split --focus true",
+        "diff --branch --base develop --cwd /repo/wt --workspace workspace:10 --layout split --no-focus",
       );
     });
 
@@ -708,6 +708,12 @@ describe("cmux driver", () => {
       const args = argvOf(execFileMock.mock.calls[0]);
       expect(args).toContain("--no-focus");
       expect(args).not.toContain("--focus");
+    });
+
+    it("passes --focus true only on explicit opt-in", async () => {
+      execFileMock.mockReturnValue("");
+      await driver.showDiff!({ workspaceId: "workspace:10", cwd: "/repo/wt", base: "develop", focus: true });
+      expect(cmdOf(execFileMock.mock.calls[0])).toContain("--focus true");
     });
 
     it("includes --title only when a title is given (no literal 'undefined' arg)", async () => {
@@ -748,7 +754,7 @@ describe("showPatch (#604)", () => {
   it("pipes the patch to `cmux diff -` via stdin — not as an argv entry", async () => {
     await driver.showPatch!({ workspaceId: "workspace:10", patch: "diff --git a/x b/x\n+hi\n" });
     expect(cmdOf(execFileMock.mock.calls[0])).toBe(
-      "diff - --workspace workspace:10 --layout split --focus true",
+      "diff - --workspace workspace:10 --layout split --no-focus",
     );
     expect(stdinEndMock).toHaveBeenCalledWith("diff --git a/x b/x\n+hi\n");
   });
