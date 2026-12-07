@@ -26,10 +26,14 @@ Options:
 ## Manage side-sessions
 
 ```bash
-squadrant side list <project>                               # see live side tabs
+squadrant side list <project> [--all]                       # live tabs + unfinished sessions (--all: finished too)
 squadrant side send <project> <name> "<follow-up>"          # send a follow-up turn
-squadrant side close <project> <name>                       # close when done
+squadrant side resume <project> <name>                      # reopen an unfinished session (its tab was closed)
+squadrant side done <project> <name>                        # mark finished without a handoff (never auto-resumed)
+squadrant side close <project> <name>                       # close when done (also marks it finished)
 ```
+
+A side session stays **open** until it is ended on purpose: its handoff is sent, or `side close` / `side done` runs. Closing the tab by hand or closing the workspace does not finish it; `squadrant launch <project>` resumes unfinished sessions with their context when it recreates the workspace (opt out: `defaults.sideAutoResume: false`).
 
 ## Role: research
 
@@ -112,4 +116,6 @@ For claude, the topic reaches the session as its launch-time init prompt (a real
 
 `squadrant side spawn` does **NOT** create a daemon task record. There is no `CREW IDLE/DONE` event for side-sessions. The only signal path is the explicit `squadrant runtime send` the side-session sends on user confirmation.
 
-`squadrant side close` on a debug session automatically prunes its scratch worktree (the branch is preserved so the draft patch survives).
+`squadrant side close` on a debug session automatically prunes its scratch worktree (the branch is preserved so the draft patch survives). `side resume` recreates a pruned scratch worktree from that branch.
+
+Each side session has a record at `<stateRoot>/<project>/side/<name>/record.json` (role, topic, agent, cwd/branch, claude session id, open/finished). Claude sessions resume with `claude --resume <id>`; other agents cannot be resumed yet and are refused clearly.
