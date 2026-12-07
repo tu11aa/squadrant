@@ -39,7 +39,10 @@ export function createClaudeDriver(): AgentDriver {
 
       // A pre-generated id: squadrant knows the transcript path from dispatch,
       // and cmux's wrapper skips injecting its own when one is explicit.
-      if (opts.sessionId) {
+      // #1064/#1065: a resume reopens that recorded session instead.
+      if (opts.resumeSessionId) {
+        cmd += ` --resume ${opts.resumeSessionId}`;
+      } else if (opts.sessionId) {
         cmd += ` --session-id ${opts.sessionId}`;
       }
 

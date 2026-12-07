@@ -14,7 +14,7 @@ import type { BackendMode, ModelRoutingConfig, ThinkingLevel } from "@squadrant/
 import { ensureClaudeTrust, trustSpellings } from "../lib/claude-trust.js";
 import {
   createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver,
-  CapabilityRegistry, buildAgentCmd, hasClaudeSession,
+  CapabilityRegistry, buildAgentCmd, hasClaudeSession, readClaudeStatusBySocketPath,
 } from "@squadrant/agents";
 import {
   RuntimeRegistry, createCmuxDriver,
@@ -33,6 +33,7 @@ import { resolveLaunchAgent, resolveLaunchBackend } from "../lib/launch-agent-re
 import { isBlockedFallback, anthropicRefusalMessage } from "../lib/model-guard.js";
 import { readGlobalOpencodeModel, writePerCrewOpencodeConfig, writeRouterSettings } from "../lib/per-crew-settings.js";
 import { fetchRouterCredentials } from "./crew.js";
+import { runSideAutoResume } from "./side.js";
 import { squadrantdCall } from "./crew-control.js";
 
 // Re-export for test-import stability (launch.test.ts imports from ../launch.js).
@@ -156,6 +157,18 @@ export function ensureCmuxReady(headless: boolean): void {
   execSync(`open "${CMUX_APP}"`, { stdio: "inherit" });
   console.log(chalk.bold("  Run `squadrant launch` from inside a cmux workspace.\n"));
   process.exit(0);
+}
+
+const SIDE_RESUME_CAPTAIN_WAIT_MS = 60_000;
+
+/** Poll until a claude session has registered on `socketPath` (its session is chosen), or the timeout passes. */
+export async function waitForClaudeRegistration(socketPath: string, timeoutMs: number, statusOf: (p: string) => unknown = readClaudeStatusBySocketPath): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (statusOf(socketPath) !== undefined) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
 }
 
 export const launchCommand = new Command("launch")
@@ -353,6 +366,8 @@ export const launchCommand = new Command("launch")
         try { ensureClaudeTrust(trustSpellings(cwd)); } catch (e) { console.error(chalk.yellow(`  ⚠ could not pre-trust ${cwd}: ${(e as Error).message}`)); }
       }
 
+      // #1065: set when this launch (re)created the workspace — the moment unfinished side sessions auto-resume.
+      let created = false;
       try {
         const captainChannelEnabled = shouldWireCaptainChannel(agentName, config);
         const captainSock = resolveCaptainSocketPath(captainChannelEnabled, projectName, workspaceName);
@@ -453,6 +468,7 @@ export const launchCommand = new Command("launch")
             });
           },
           onCreated: (name) => {
+            created = true;
             console.log(chalk.green(`  ✔ Workspace '${name}' created`));
             if (!projectName) return;
             if (isOpencodeCaptain && captainPort) {
@@ -497,6 +513,12 @@ export const launchCommand = new Command("launch")
           console.log(`${LAUNCH_LINE_MARKER}${line}`);
         } else {
           await launchOneWorkspace(launchOpts);
+          if (created && role === "captain" && projectName) {
+            // #867: a claude captain resumes with `-c` (newest session in its cwd), which research side sessions share.
+            // Let the captain register its own session before any side session is reopened in that cwd.
+            if (captainSock) await waitForClaudeRegistration(captainSock, SIDE_RESUME_CAPTAIN_WAIT_MS);
+            await runSideAutoResume(projectName, (l) => console.log(chalk.cyan(`  ${l}`)));
+          }
         }
       } catch (err) {
         console.error(chalk.red(`  ✘ Failed: ${(err as Error).message}`));

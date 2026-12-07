@@ -4,6 +4,8 @@
 // @squadrant/shared (and node built-ins).
 
 import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   loadConfig,
   type SquadrantConfig,
@@ -12,6 +14,9 @@ import {
   type RuntimeDriver,
   addWorktree,
   removeWorktree,
+  restoreWorktree,
+  worktreeBranch,
+  crewBranch,
   worktreePath,
   resolveWorktreeBase,
   workspacePath,
@@ -82,7 +87,118 @@ export function buildSideFirstTurn(
   return lines.join("\n");
 }
 
-// ─── spawn orchestration ──────────────────────────────────────────────────────
+// ─── side record (#1065) ──────────────────────────────────────────────────────
+// One record per side session, next to its init.md: what `side resume` and the
+// launch-time auto-resume need to bring it back. A session is finished only when
+// it is ended on purpose (handoff sent, `side close`, `side done`); a tab closed
+// by hand or a workspace that went away leaves it open.
+
+export type SideState = "open" | "finished";
+export type SideFinishedBy = "handoff" | "close" | "done";
+
+export interface SideRecord {
+  name: string;
+  project: string;
+  role: string;
+  topic: string;
+  /** Agent CLI the session runs (agent-neutral; only claude can be resumed today). */
+  agent: string;
+  /** Where it runs: the project root (research) or its scratch worktree (debug). */
+  cwd: string;
+  /** debug: the scratch worktree's branch, to recreate a pruned worktree on resume. */
+  branch?: string;
+  /** claude: the session id given at spawn (`--session-id`); resume reopens it (`--resume`). */
+  sessionId?: string;
+  state: SideState;
+  createdAt: string;
+  lastActiveAt: string;
+  finishedAt?: string;
+  finishedBy?: SideFinishedBy;
+}
+
+const SIDE_RECORD_FILE = "record.json";
+
+export function readSideRecord(stateRoot: string, project: string, name: string): SideRecord | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(sideStateDir(stateRoot, project, name), SIDE_RECORD_FILE), "utf-8")) as SideRecord;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeSideRecord(stateRoot: string, rec: SideRecord): void {
+  const dir = sideStateDir(stateRoot, rec.project, rec.name);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dest = path.join(dir, SIDE_RECORD_FILE);
+  fs.writeFileSync(`${dest}.tmp`, JSON.stringify(rec, null, 2), { mode: 0o600 });
+  fs.renameSync(`${dest}.tmp`, dest);
+}
+
+/** Every side record of `project`, oldest first. Dirs without a (readable) record are skipped. */
+export function listSideRecords(stateRoot: string, project: string): SideRecord[] {
+  const dir = path.join(stateRoot, project, "side");
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out: SideRecord[] = [];
+  for (const n of names) {
+    try {
+      out.push(JSON.parse(fs.readFileSync(path.join(dir, n, SIDE_RECORD_FILE), "utf-8")) as SideRecord);
+    } catch { /* no record (pre-#1065 session) or corrupt */ }
+  }
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Mark a side session finished (idempotent: the first reason wins). Undefined when it has no record. */
+export function markSideFinished(stateRoot: string, project: string, name: string, by: SideFinishedBy, now: Date = new Date()): SideRecord | undefined {
+  const rec = readSideRecord(stateRoot, project, name);
+  if (!rec) return undefined;
+  if (rec.state === "finished") return rec;
+  const done: SideRecord = { ...rec, state: "finished", finishedAt: now.toISOString(), finishedBy: by, lastActiveAt: now.toISOString() };
+  writeSideRecord(stateRoot, done);
+  return done;
+}
+
+export const SIDE_HANDOFF_PREFIX = "🗒 Side handoff";
+
+/**
+ * A side session sends its handoff with `runtime send --from side:<name> <project> "🗒 Side handoff …"`
+ * (side templates). Once that is sent the session is finished. Returns the record it finished, if any.
+ */
+export function noteSideHandoff(stateRoot: string, project: string, from: string | undefined, text: string): SideRecord | undefined {
+  if (!from?.startsWith("side:") || !text.trimStart().startsWith(SIDE_HANDOFF_PREFIX)) return undefined;
+  return markSideFinished(stateRoot, project, from.slice("side:".length), "handoff");
+}
+
+/** Unfinished side sessions that auto-resume can bring back: open, not in a live tab, with a session to resume. */
+export function sidesToResume(records: SideRecord[], liveNames: ReadonlySet<string>): SideRecord[] {
+  return records.filter((r) => r.state === "open" && !liveNames.has(r.name) && !!r.sessionId);
+}
+
+export interface SideListRow {
+  name: string;
+  /** "untracked": a live tab with no record (spawned before #1065). */
+  state: SideState | "untracked";
+  live: boolean;
+  surfaceId?: string;
+  record?: SideRecord;
+}
+
+/** `side list`: live tabs plus open records; `all` adds finished ones. */
+export function sideListRows(records: SideRecord[], live: Array<{ name: string; surfaceId: string }>, all = false): SideListRow[] {
+  const liveBy = new Map(live.map((l) => [l.name, l.surfaceId]));
+  const rows: SideListRow[] = records
+    .filter((r) => all || r.state === "open" || liveBy.has(r.name))
+    .map((r) => ({ name: r.name, state: r.state, live: liveBy.has(r.name), ...(liveBy.has(r.name) ? { surfaceId: liveBy.get(r.name) } : {}), record: r }));
+  const tracked = new Set(records.map((r) => r.name));
+  for (const l of live) if (!tracked.has(l.name)) rows.push({ name: l.name, state: "untracked", live: true, surfaceId: l.surfaceId });
+  return rows;
+}
+
+// ─── spawn / resume orchestration ─────────────────────────────────────────────
 
 const SIDE_ROLES = ["research", "debug"] as const;
 type SideRole = (typeof SIDE_ROLES)[number];
@@ -93,8 +209,12 @@ export interface SideSpawnInput {
   role: string;
   name?: string;
   direction?: PanePlacement;
-  agent?: string; // passed through to CLI — not used by core
+  /** The resolved agent CLI, recorded on the side record. */
+  agent?: string;
 }
+
+/** How the agent session starts: a new one with this id, or the recorded one reopened. */
+export type SideSessionLaunch = { kind: "new" | "resume"; id: string };
 
 export interface SideSpawnDeps {
   runtime: RuntimeDriver;
@@ -102,8 +222,9 @@ export interface SideSpawnDeps {
    * CLI-edge factory: called with the resolved spawn CWD (proj.path for research,
    * scratch worktree path for debug) so @squadrant/agents can set workdir correctly.
    * `messagingSocketPath` (#1096) pins the claude peer socket so `side send` can find it.
+   * `session` (#1065, claude only): `--session-id` for a new session, `--resume` for a resumed one.
    */
-  agentCmdFactory: (spawnCwd: string, init?: { initPromptFile: string }, messagingSocketPath?: string) => string;
+  agentCmdFactory: (spawnCwd: string, init?: { initPromptFile: string }, messagingSocketPath?: string, session?: SideSessionLaunch) => string;
   /** CLI-edge: deliver the first turn when the agent pane is ready. */
   sendFirstTurn: (pane: PaneRef, firstTurn: string, preLaunchScreen: string) => Promise<{ delivered: boolean }>;
   /**
@@ -111,9 +232,71 @@ export interface SideSpawnDeps {
    * When present, the first turn is written to init.md and passed as the launch
    * positional; this watcher answers the folder-trust panel until the agent is
    * up. `booted: false` (or an init.md that cannot be written) falls back to
-   * `sendFirstTurn` — the pane path.
+   * `sendFirstTurn` — the pane path. Its presence also marks an agent squadrant
+   * can resume (a pinned socket and a recorded session id).
    */
   watchBoot?: (pane: PaneRef) => Promise<{ booted: boolean }>;
+}
+
+async function requireCaptain(config: SquadrantConfig, project: string, runtime: RuntimeDriver) {
+  const proj = config.projects[project];
+  if (!proj) throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
+  const captain = await runtime.status(proj.captainName);
+  if (!captain) {
+    throw new Error(`Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${project}' first.`);
+  }
+  return { proj, captain };
+}
+
+/**
+ * The one launch path spawn and resume share (#1065: resume behaves exactly like
+ * spawn): pinned socket, env, agent command, tab, boot watch. A resume differs
+ * only in `session.kind` and in having no first turn.
+ */
+async function launchSideTab(
+  rec: SideRecord,
+  config: SquadrantConfig,
+  deps: SideSpawnDeps,
+  workspaceId: string,
+  o: { direction: PanePlacement; session?: SideSessionLaunch; initPath?: string; firstTurn?: string },
+): Promise<PaneRef> {
+  const { runtime } = deps;
+  // Only claude (the agent with a boot watcher) honours a pinned socket. The pin is recorded next to
+  // init.md so a later send never falls back to the pane once claude has exited (#1096); if it cannot
+  // be recorded, launch unpinned rather than pinned-but-unrecorded.
+  let socketPath: string | undefined;
+  if (deps.watchBoot) {
+    try {
+      socketPath = sideSocketPath(rec.project, rec.name);
+      prepareSessionSocket(socketPath);
+      markSidePinned(sideStateDir(stateRoot(), rec.project, rec.name), socketPath);
+    } catch (e) {
+      socketPath = undefined;
+      process.stderr.write(`(side socket not pinned, sends will use the pane: ${(e as Error).message})\n`);
+    }
+  }
+  const agentCmd = deps.agentCmdFactory(rec.cwd, o.initPath ? { initPromptFile: o.initPath } : undefined, socketPath, o.session);
+
+  const title = sideTitleFor(rec.project, rec.name);
+  const pane = await runtime.newPane({ workspaceId, direction: o.direction, title });
+
+  // #782: mark the tab so the permission gate (commands/gate.ts) can identify a
+  // squadrant side session without a crew task id. Harmless for non-claude agents.
+  await runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(rec.cwd)} && ${roleEnvPrefix(config.defaults.roles?.side?.env)}${SIDE_SESSION_ENV}=1 ${agentCmd}`));
+  const preLaunchScreen = (await runtime.readPaneScreen(pane)) ?? "";
+
+  // No task record and no crew lifecycle here, so nothing confirms delivery; the
+  // boot watcher is the only signal that the queued init prompt is being submitted.
+  // A resume runs it too: it answers a folder-trust panel the same way.
+  const booted = deps.watchBoot && (o.initPath || o.session?.kind === "resume")
+    ? await deps.watchBoot(pane).then((b) => b.booted, () => false)
+    : false;
+  if (o.firstTurn !== undefined && !(booted && o.initPath)) {
+    // #864: same spill as the crew path (#730) — a long multi-line topic pasted
+    // into the pane gets truncated mid-render; send a pointer to a temp file instead.
+    await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(o.firstTurn, `side-${rec.project}-${rec.name}`), { project: rec.project, kind: "side.open" }), preLaunchScreen);
+  }
+  return { ...pane, title };
 }
 
 export async function runSideSpawn(
@@ -121,30 +304,20 @@ export async function runSideSpawn(
   config: SquadrantConfig,
   deps: SideSpawnDeps,
 ): Promise<PaneRef> {
-  const proj = config.projects[input.project];
-  if (!proj) {
-    throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
-  }
-
   if (!SIDE_ROLES.includes(input.role as SideRole)) {
     throw new Error(
       `Unknown side role '${input.role}'. Valid roles: ${SIDE_ROLES.join(", ")}.`,
     );
   }
+  const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
+  const root = stateRoot();
 
-  const { runtime } = deps;
-
-  const captain = await runtime.status(proj.captainName);
-  if (!captain) {
-    throw new Error(
-      `Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${input.project}' first.`,
-    );
-  }
-
-  const existing = await runtime.listSurfaces(captain.id);
+  const existing = await deps.runtime.listSurfaces(captain.id);
   const existingTitles = existing
     .filter((s) => s.title && isSideTitle(input.project, s.title))
     .map((s) => s.title!);
+  // An unfinished session keeps its name even with no tab: it can still be resumed.
+  const unfinished = listSideRecords(root, input.project).filter((r) => r.state === "open");
 
   if (input.name) {
     const wantTitle = sideTitleFor(input.project, input.name);
@@ -153,8 +326,17 @@ export async function runSideSpawn(
         `Side session '${input.name}' already exists for ${input.project}.`,
       );
     }
+    if (unfinished.some((r) => r.name === input.name)) {
+      throw new Error(
+        `Side session '${input.name}' is unfinished (its tab is gone). Resume it with 'squadrant side resume ${input.project} ${input.name}', or mark it finished with 'squadrant side done ${input.project} ${input.name}'.`,
+      );
+    }
   }
-  const name = input.name ?? sideNextAutoName(existingTitles, input.project);
+  const name = input.name ?? sideNextAutoName([...existingTitles, ...unfinished.map((r) => sideTitleFor(input.project, r.name))], input.project);
+  // A finished session's dir (record, init.md, socket marker) never carries over to a new one.
+  try {
+    fs.rmSync(sideStateDir(root, input.project, name), { recursive: true, force: true });
+  } catch { /* unwritable state dir: the writes below report it */ }
 
   // Debug sessions run in an isolated scratch git worktree so instrumentation
   // edits never touch the captain's checkout. Research sessions share the root
@@ -183,48 +365,85 @@ export async function runSideSpawn(
   let initPath: string | undefined;
   if (deps.watchBoot) {
     try {
-      initPath = writeSideInitPrompt({ stateRoot: stateRoot(), project: input.project, name, text: framedFirstTurn }).initPath;
+      initPath = writeSideInitPrompt({ stateRoot: root, project: input.project, name, text: framedFirstTurn }).initPath;
     } catch (e) {
       process.stderr.write(`(side init prompt not written, falling back to a first-turn send: ${(e as Error).message})\n`);
     }
   }
-  // Only claude (the agent with a boot watcher) honours a pinned socket. The pin is recorded next to
-  // init.md so a later send never falls back to the pane once claude has exited (#1096); if it cannot
-  // be recorded, launch unpinned rather than pinned-but-unrecorded.
-  let socketPath: string | undefined;
-  if (deps.watchBoot) {
-    try {
-      socketPath = sideSocketPath(input.project, name);
-      prepareSessionSocket(socketPath);
-      markSidePinned(sideStateDir(stateRoot(), input.project, name), socketPath);
-    } catch (e) {
-      socketPath = undefined;
-      process.stderr.write(`(side socket not pinned, sends will use the pane: ${(e as Error).message})\n`);
-    }
-  }
-  const agentCmd = deps.agentCmdFactory(spawnCwd, initPath ? { initPromptFile: initPath } : undefined, socketPath);
 
-  const direction: PanePlacement = input.direction ?? "tab";
-  const title = sideTitleFor(input.project, name);
-  const pane = await runtime.newPane({ workspaceId: captain.id, direction, title });
-
-  // #782: mark the tab so the permission gate (commands/gate.ts) can identify a
-  // squadrant side session without a crew task id. Harmless for non-claude agents.
-  await runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(spawnCwd)} && ${roleEnvPrefix(config.defaults.roles?.side?.env)}${SIDE_SESSION_ENV}=1 ${agentCmd}`));
-  const preLaunchScreen = (await runtime.readPaneScreen(pane)) ?? "";
-
-  // No task record and no crew lifecycle here, so nothing confirms delivery; the
-  // boot watcher is the only signal that the queued init prompt is being submitted.
-  const booted = initPath && deps.watchBoot
-    ? await deps.watchBoot(pane).then((b) => b.booted, () => false)
-    : false;
-  if (!booted) {
-    // #864: same spill as the crew path (#730) — a long multi-line topic pasted
-    // into the pane gets truncated mid-render; send a pointer to a temp file instead.
-    await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(firstTurn, `side-${input.project}-${name}`), { project: input.project, kind: "side.open" }), preLaunchScreen);
+  // #1065: the record that lets the session come back. Claude gets its session id
+  // up front (`--session-id`), so a later resume knows exactly which session to reopen.
+  const now = new Date().toISOString();
+  const rec: SideRecord = {
+    name,
+    project: input.project,
+    role: input.role,
+    topic: input.topic,
+    agent: input.agent ?? "claude",
+    cwd: spawnCwd,
+    ...(input.role === "debug" ? { branch: worktreeBranch(spawnCwd) ?? crewBranch(path.basename(spawnCwd).slice(input.project.length + 1)) } : {}),
+    ...(deps.watchBoot ? { sessionId: randomUUID() } : {}),
+    state: "open",
+    createdAt: now,
+    lastActiveAt: now,
+  };
+  try {
+    writeSideRecord(root, rec);
+  } catch (e) {
+    process.stderr.write(`(side record not written, this session cannot be resumed: ${(e as Error).message})\n`);
   }
 
-  return { ...pane, title };
+  return launchSideTab(rec, config, deps, captain.id, {
+    direction: input.direction ?? "tab",
+    ...(rec.sessionId ? { session: { kind: "new", id: rec.sessionId } } : {}),
+    ...(initPath ? { initPath } : {}),
+    firstTurn,
+  });
+}
+
+/**
+ * #1065: reopen an unfinished side session in a new tab with its recorded agent
+ * session (claude `--resume <id>`), through the same launch path as spawn. Never
+ * a finished session, never one that is already in a live tab. A debug session's
+ * pruned scratch worktree is recreated from its branch; a gone branch refuses.
+ */
+export async function runSideResume(
+  input: { project: string; name: string; direction?: PanePlacement },
+  config: SquadrantConfig,
+  deps: SideSpawnDeps,
+): Promise<PaneRef> {
+  const root = stateRoot();
+  const rec = readSideRecord(root, input.project, input.name);
+  if (!rec) {
+    throw new Error(`No record for side session '${input.name}' in ${input.project} (only sessions spawned since #1065 have one). Run 'squadrant side list ${input.project} --all'.`);
+  }
+  if (rec.state === "finished") {
+    throw new Error(`Side session '${rec.name}' is finished (${rec.finishedBy ?? "done"}) and is never resumed. Spawn a new one.`);
+  }
+  if (!rec.sessionId || !deps.watchBoot) {
+    throw new Error(`Side session '${rec.name}' runs agent '${rec.agent}', which squadrant cannot resume (no recorded session to reopen). Mark it finished with 'squadrant side done ${rec.project} ${rec.name}'.`);
+  }
+  const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
+  const surfaces = await deps.runtime.listSurfaces(captain.id);
+  if (surfaces.some((s) => s.title === sideTitleFor(rec.project, rec.name))) {
+    throw new Error(`Side session '${rec.name}' is already open in a tab. Use 'squadrant side send ${rec.project} ${rec.name}'.`);
+  }
+  if (rec.role === "debug" && !fs.existsSync(rec.cwd)) {
+    restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
+  }
+  const pane = await launchSideTab(rec, config, deps, captain.id, {
+    direction: input.direction ?? "tab",
+    session: { kind: "resume", id: rec.sessionId },
+  });
+  writeSideRecord(root, { ...rec, lastActiveAt: new Date().toISOString() });
+  return pane;
+}
+
+/** `side done`: mark a side session finished without a handoff, so it never auto-resumes. Its tab, if any, stays. */
+export function runSideDone(project: string, name: string): SideRecord {
+  const rec = markSideFinished(stateRoot(), project, name, "done");
+  if (!rec) throw new Error(`No record for side session '${name}' in ${project}. Run 'squadrant side list ${project} --all'.`);
+  return rec;
 }
 
 // ─── send / list / close ─────────────────────────────────────────────────────
@@ -284,8 +503,11 @@ export async function runSideClose(
   } catch (e) {
     process.stderr.write(`(pane close failed: ${(e as Error).message})\n`);
   }
-  // The per-side init.md holds the topic; drop it with the session (best-effort).
-  fs.rmSync(sideStateDir(stateRoot(), project, name), { recursive: true, force: true });
+  // #1065: closing is a deliberate end — keep the record (finished, never auto-resumed);
+  // drop the init.md and the socket pin (best-effort).
+  markSideFinished(stateRoot(), project, name, "close");
+  const dir = sideStateDir(stateRoot(), project, name);
+  for (const f of ["init.md", "socket"]) fs.rmSync(path.join(dir, f), { force: true });
   // Prune the scratch worktree if this was a debug session. Detection is
   // filesystem-based: debug spawns create a worktree at the deterministic path;
   // research spawns do not. If the path exists, remove it (best-effort).
