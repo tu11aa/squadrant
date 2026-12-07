@@ -257,7 +257,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
       // A prompt suggestion reads as a draft on the screen path; a stable one earns the liveness probe next time.
       p.draft.note(e);
       p.idlePolls = 0;
-      p.lastReason = e.reason;
+      // A draft verdict with content came from the screen parse; without content, from cmux's native input state.
+      p.lastReason = e.reason === "draft" ? `draft (${e.draft === null ? "native" : "screen"})` : e.reason;
       noteWaiting(p);
       return;
     }

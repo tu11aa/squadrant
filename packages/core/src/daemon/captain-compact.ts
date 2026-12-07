@@ -174,7 +174,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       if (!(e instanceof DeferDelivery)) throw e;
       p.draft.note(e); // a stable screen-parsed draft (e.g. a prompt suggestion) earns the liveness probe next time
       p.idlePolls = 0;
-      p.lastReason = e.reason;
+      p.lastReason = e.reason === "draft" ? `draft (${e.draft === null ? "native" : "screen"})` : e.reason;
       return;
     }
     // Restart the window from the actual send; the hold persists until compactDone.

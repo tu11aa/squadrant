@@ -146,6 +146,7 @@ describe("crew compact", () => {
     for (let i = 0; i < 30; i++) await h.c.tick();
     expect(opts.length).toBeGreaterThan(3);
     expect(opts.some((o) => o.probe)).toBe(false);
+    expect(h.logs.some((l) => l.includes("still waiting (draft (native))"))).toBe(true);
   });
 
   it("says why it is waiting when the send guard keeps deferring (no-box), once a minute", async () => {
