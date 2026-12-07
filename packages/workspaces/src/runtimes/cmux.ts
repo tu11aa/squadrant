@@ -825,7 +825,8 @@ export function createCmuxDriver(): RuntimeDriver {
     },
 
     async spawn(opts: RuntimeSpawnOptions): Promise<WorkspaceRef> {
-      const newWorkspaceArgs = ["workspace", "create", "--command", opts.command];
+      // --focus false: squadrant never changes the operator's cmux focus.
+      const newWorkspaceArgs = ["workspace", "create", "--focus", "false", "--command", opts.command];
       if (opts.workdir) newWorkspaceArgs.push("--cwd", opts.workdir);
       const output = await cmux(newWorkspaceArgs);
       const id = output.match(/workspace:\d+/)?.[0] || output.split(/\s+/).pop() || "";

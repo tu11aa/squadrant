@@ -41,7 +41,6 @@ function harness(o: { agent?: string; screens?: string[]; send?: (text: string) 
     captainSocket: () => OLD_SOCK,
     socketLive: async (p) => live.has(p),
     processAlive: (pid) => alive.has(pid),
-    focus: vi.fn(),
   };
   const hold = createCaptainHold({ now: () => t });
   const r = createCaptainRestart({

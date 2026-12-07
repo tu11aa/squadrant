@@ -44,6 +44,5 @@ export function buildCaptainRestartHost(o: {
     captainSocket: o.captainSocket,
     socketLive: (path) => isDaemonSocketLive(path),
     processAlive: (pid, procStart) => floor(pid, procStart) === "alive",
-    focus: (workspaceId) => { cmuxLocal(["select-workspace", "--workspace", workspaceId]); },
   };
 }

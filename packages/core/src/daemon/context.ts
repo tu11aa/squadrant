@@ -192,7 +192,7 @@ export interface DaemonContext {
   /** #1015: the SessionStart(source=compact) hook arrived — end the delivery hold. */
   captainCompactDone?: (project: string) => void;
   /** #1179: queue a captain restart (set by start.ts; absent without a cmux surface driver). */
-  requestCaptainRestart?: (project: string, o: { fresh?: boolean; focus?: boolean; timeoutMs?: number }) => import("./captain-restart.js").RestartRequestResult;
+  requestCaptainRestart?: (project: string, o: { fresh?: boolean; timeoutMs?: number }) => import("./captain-restart.js").RestartRequestResult;
   /** #1179: why the captain's delivery is held ("compact" | "restart"), or undefined. */
   captainHoldReason?: (project: string) => import("./captain-hold.js").CaptainHoldReason | undefined;
   /** #1179: the project's restart in progress (or failed), for `squadrant status`. */

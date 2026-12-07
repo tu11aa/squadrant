@@ -302,6 +302,9 @@ describe("cmux driver", () => {
     // Migrated: 'workspace create' not 'new-workspace'
     expect(cmds.some((c) => c.startsWith("workspace create"))).toBe(true);
     expect(cmds.every((c) => !c.includes("new-workspace"))).toBe(true);
+    // squadrant never changes the operator's focus: the new workspace is created in the background.
+    expect(cmds.find((c) => c.startsWith("workspace create"))).toContain("--focus false");
+    expect(cmds.every((c) => !c.includes("select-workspace") && !c.includes("--focus true"))).toBe(true);
     // Migrated: 'workspace rename id --title name' not 'rename-workspace --workspace id name'
     expect(cmds.some((c) => c.startsWith("workspace rename") && c.includes("--title") && c.includes("test-ws"))).toBe(true);
     expect(cmds.every((c) => !c.includes("rename-workspace"))).toBe(true);
