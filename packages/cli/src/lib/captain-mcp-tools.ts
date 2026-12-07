@@ -11,7 +11,7 @@ import {
 import { renderCrewTasks, squadrantdCall } from "../commands/crew-control.js";
 import { requestCrewCompact } from "./crew-compact.js";
 import { runThreadOpen, runThreadPark, runThreadResume, threadListLines, formatOpened } from "../commands/thread.js";
-import { runSideSpawn, runSideSend } from "../commands/side.js";
+import { runSideSpawn, runSideSend, runSideResume } from "../commands/side.js";
 import { runPing, formatPingResult } from "../commands/ping.js";
 import { runDispatch, formatDispatchResult } from "../commands/dispatch.js";
 import { runCaptainCompact, compactQueuedLine } from "../commands/captain.js";
@@ -32,7 +32,7 @@ export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
 export const realDeps = {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact,
   runThreadOpen, runThreadPark, runThreadResume, threadListLines,
-  runSideSpawn, runSideSend, runPing, runDispatch, runCaptainCompact,
+  runSideSpawn, runSideSend, runSideResume, runPing, runDispatch, runCaptainCompact,
   runRulesSearch, readUndelivered,
   /** The session's own project (from cwd), or null. */
   currentProject: (): string | null => resolveCurrentProject(loadConfig()),
@@ -198,6 +198,15 @@ export function createCaptainTools(): CaptainTool[] {
       async run(a, p, d) {
         const pane = await d.runSideSpawn({ project: p, topic: need(a, "topic"), role: need(a, "role"), name: str(a, "name"), direction: "tab", agent: str(a, "agent") ?? "claude" });
         return `✔ Side session '${pane.title}' spawned (${pane.surfaceId})`;
+      },
+    },
+    {
+      name: "side_resume", project: "default", required: ["name"],
+      description: "Reopen an unfinished side session in a new tab with its recorded session. Same as `squadrant side resume`.",
+      fields: { project: PROJECT, name: NAME("Side session") },
+      async run(a, p, d) {
+        const pane = await d.runSideResume(p, need(a, "name"));
+        return `✔ Side session '${pane.title}' resumed (${pane.surfaceId})`;
       },
     },
     {

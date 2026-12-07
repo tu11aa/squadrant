@@ -524,7 +524,7 @@ A claude crew's first turn is **not sent** after boot: it is claude's positional
 - **Fallback:** if the init files can't be written, spawn uses the previous path (peer socket #917, then pane paste with the 1200-byte spill).
 - **What was asked is kept:** every dispatch (all agents) appends a `task.dispatched` mailbox entry carrying the full brief (`message: null`, so it is never delivered back to the captain); its seq is stamped on the TaskRecord as `briefSeq`, shown as `brief <seq>` in `squadrant crew tasks`, and readable with `squadrant crew msg <project> <seq>`. After mailbox rotation `brief.md` is still on disk.
 - **`TaskRecord.task` is a one-line title** (first non-empty line of the brief, ≤ 120 chars, `taskTitle` in `packages/core/src/task-brief.ts`), set by the daemon's `dispatch` handler once the `task.dispatched` entry is written. Launchers (headless, interactive) and the cross-project delegation notice still receive the whole brief. Every reader that needs the full text goes through `readTaskBrief`: `brief.md` first, then the `task.dispatched` entry named by `briefSeq`, then `rec.task`. Those readers are the `crew send` first-turn dedupe, the #466 self-heal resend (`firstTurnResendMessage`, used only when `init.md` is absent), the `crew approve` PR body (when there is no review note) and the handoff ledger (`readTaskBriefSync`: `brief.md`, else the record). Old records that hold the full text keep working: `task` is returned as-is. A record whose `brief.md` is gone (non-claude agent) and whose mailbox segment rotated away yields only the title (`source: "record"`). If the mailbox write fails the record keeps the full text instead of shrinking.
-- **Side sessions (claude)** use the same launch-time init prompt: the whole framed first turn (`📨 captain:<project> → side.open`, no spill) is written to `<stateRoot>/<project>/side/<name>/init.md` and passed as the launch positional; `watchClaudeSideBoot` answers the folder-trust panel until claude's input box is drawn. A side session has no task record and no CREW lifecycle, so the boot watcher is the only first-turn delivery signal. It is launched with a pinned `--messaging-socket-path` (`/tmp/cc-socks/squadrant-side-<hash of project+name>.sock`, #1096) so `side send` can reach it; see **Follow-up messages** below. If `init.md` cannot be written, or the watcher times out, the previous pane first turn (with the #864 spill) is sent instead; other agents are unchanged. `side close` removes the per-side dir.
+- **Side sessions (claude)** use the same launch-time init prompt: the whole framed first turn (`📨 captain:<project> → side.open`, no spill) is written to `<stateRoot>/<project>/side/<name>/init.md` and passed as the launch positional; `watchClaudeSideBoot` answers the folder-trust panel until claude's input box is drawn. A side session has no task record and no CREW lifecycle, so the boot watcher is the only first-turn delivery signal. It is launched with a pinned `--messaging-socket-path` (`/tmp/cc-socks/squadrant-side-<hash of project+name>.sock`, #1096) so `side send` can reach it; see **Follow-up messages** below. If `init.md` cannot be written, or the watcher times out, the previous pane first turn (with the #864 spill) is sent instead; other agents are unchanged. `side close` removes `init.md` and the socket pin and keeps the session's record, marked finished ([Side sessions: record and resume](#side-sessions-record-and-resume-1065)).
 - `--task-file` is no longer copied into a claude crew's worktree (it used to land as an untracked file and block `crew close`). Other agents keep today's first-turn path, including the #458 copy.
 
 Pass `--direction right|left|up|down` to use a split pane instead of a tab. State lives in the surface buffer + git; tabs die with the captain workspace on `squadrant shutdown`. codex now launches interactively (parity with claude/opencode); gemini currently still launches in print-mode, full interactive support is a follow-up. See [`docs/specs/archive/2026-05-05-squadrant-thin-redirect-design.md`](specs/archive/2026-05-05-squadrant-thin-redirect-design.md).
@@ -1352,7 +1352,7 @@ The server is registered once at user scope, so every Claude session on the mach
 | Group | Tools | Same as |
 |---|---|---|
 | Crew | `crew_spawn` (`task`, `name`, `agent`, `model`, `thinking`, `backend`, `shared`, `approval`) · `crew_send` · `crew_list` · `crew_tasks` (`id`, `state`, `json`) · `crew_read` (`lines`, `full`) · `crew_msg` (`seq`) · `crew_compact` (`name`, `keep`) · `crew_close` | `crew spawn/send/list/tasks/read/msg/compact/close` |
-| Thread / side | `thread_open` (`topic`, `crews`) · `thread_park` (`id`, optional `decision` JSON) · `thread_resume` · `thread_list` (`all`) · `side_spawn` (`topic`, `role`, `name`, `agent`) · `side_send` | `thread open/park/resume/list`, `side spawn/send` |
+| Thread / side | `thread_open` (`topic`, `crews`) · `thread_park` (`id`, optional `decision` JSON) · `thread_resume` · `thread_list` (`all`) · `side_spawn` (`topic`, `role`, `name`, `agent`) · `side_resume` (`name`) · `side_send` | `thread open/park/resume/list`, `side spawn/resume/send` |
 | Cross-project | `ping` (`project`, `message`) · `dispatch` (`project`, `task`, `provider`, `mode`) | `ping`, `dispatch` |
 | Captain | `captain_compact` (`focus`) · `status` | `captain compact`, `status` |
 | Knowledge | `rules_search` (`query`, `limit`; brief, read-only) | `rules search --brief` |
@@ -1374,6 +1374,25 @@ The server is registered once at user scope, so every Claude session on the mach
 4. The success line names the path: `✔ Sent to <project>:<name> (peer channel, accepted)` / `(pane, submit confirmed)`. `accepted` (the line says `no turn observed yet` when claude's silent accept was not confirmed), `queued` (session mid-turn) and `held: <reason>` (waiting on a human gate) all mean the message reached the session; none is retried and none touches the pane.
 
 A side/thread launched before #1096 has no pin record, so it takes the pane fallback until relaunched (a resumed thread is pinned again).
+
+## Side sessions: record and resume (#1065)
+
+A side session (`squadrant side spawn`, research or debug) often runs for more than a day. Closing its tab, closing the workspace or a cmux restart used to lose it with no trace. Now each side session has a record, and an unfinished one comes back with its context.
+
+| Command | Does |
+|---|---|
+| `squadrant side list <project> [--all]` | Live side tabs plus unfinished sessions that have no tab (`open … no tab`); `--all` adds finished ones with the reason. Works with the captain workspace down (records only). |
+| `squadrant side resume <project> <name>` | Reopens an unfinished session in a new tab: claude `--resume <recorded session id>` in its original cwd, through the same launch path as `side spawn` (fresh pinned messaging socket, `SQUADRANT_SIDE_SESSION=1`, role env, side model/effort, template). No new first turn. MCP: `side_resume`. |
+| `squadrant side done <project> <name>` | Marks it finished without a handoff, so it is never auto-resumed. A live tab stays open. |
+| `squadrant side close <project> <name>` | Closes the tab, prunes a debug worktree (branch kept) and marks the record finished. |
+
+- **Record:** `<stateRoot>/<project>/side/<name>/record.json`, next to `init.md`: `{ name, project, role, topic, agent, cwd, branch?, sessionId?, state: open|finished, createdAt, lastActiveAt, finishedAt?, finishedBy?: handoff|close|done }`. Claude sessions get their session id at spawn (`--session-id`), so a resume reopens exactly that session. Agent-neutral: other agents are recorded without a session id and `side resume` refuses them with a clear message (mark them done instead).
+- **Finished = ended on purpose.** Sending the handoff (`runtime send --from side:<name> <project> "🗒 Side handoff …"`, as the side templates do; a queued handoff counts too), `side close`, or `side done`. A tab closed by hand, a closed workspace or a reboot leaves the session **open**.
+- **Never resumed:** a finished session, a session already in a live tab (`side send` it instead), a session with no recorded session id. A debug session whose scratch worktree was pruned gets it recreated on its recorded branch (`git worktree add <path> <branch>`, then the usual dependency install); if the branch is gone too, resume refuses.
+- **Names:** `side spawn --name` refuses a name held by an unfinished session (resume it or mark it done); auto names skip them. A finished session's name can be reused; the new spawn starts from a clean dir.
+- **Auto-resume on launch.** When `squadrant launch <project>` creates (or recreates) the captain workspace, every unfinished side session not in a live tab is resumed, after the claude captain has registered its own session. Switching to an already-running workspace resumes nothing. One failure is reported and never stops the others. Opt out with `defaults.sideAutoResume: false`.
+- **The captain never resumes a side session (#867).** A non-fresh claude captain launch (also `captain restart`) resumes its own newest session from the captain session registry (`captain-sessions.jsonl`, written by its `SessionStart` hook) whose transcript exists, with `claude --resume <id>`, skipping any id a side record owns. `claude -c` (newest session in the cwd, which research side sessions share) is used only when nothing is recorded. Reproduced live before this guard: a relaunch with `-c` reopened a finished research side session as the captain.
+- **Not crews.** A resumed side session is still outside the crew lifecycle: no task record, no CREW events.
 
 ## Captain discussion threads (#1016)
 
@@ -1463,6 +1482,7 @@ The captain coordinates crews; deep discussion with the operator happens in a **
   "defaults": {
     "maxCrew": 5,
     "maxThreads": 3,
+    "sideAutoResume": true,
     "worktreeDir": ".worktrees",
     "teammateMode": "in-process",
     "permissions": {

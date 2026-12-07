@@ -326,18 +326,20 @@ describe("squadrant side spawn", () => {
       expect(sendToPane.mock.calls[1]?.[1]).toContain("research oauth options");
     });
 
-    it("close removes the per-side init.md dir", async () => {
+    it("close drops init.md and the socket pin but keeps the record, marked finished (#1065)", async () => {
       setup();
       watchClaudeSideBoot.mockResolvedValue({ booted: true });
       const promise = runSideSpawn({ project: "brove", topic: "t", role: "research", name: "init6" });
       await vi.advanceTimersByTimeAsync(3000);
       await promise;
       const dir = path.join(stateDir, "brove", "side", "init6");
-      const present = () => { try { fsActual.readdirSync(dir); return true; } catch { return false; } }; // existsSync is mocked here
-      expect(present()).toBe(true);
+      const files = () => { try { return fsActual.readdirSync(dir).sort(); } catch { return []; } }; // existsSync is mocked here
+      expect(files()).toEqual(["init.md", "record.json", "socket"]);
       listSurfaces.mockResolvedValue([{ workspaceId: "workspace:5", surfaceId: "surface:9", title: "🗒 brove:init6" }]);
       await runSideClose("brove", "init6");
-      expect(present()).toBe(false);
+      expect(files()).toEqual(["record.json"]);
+      const rec = JSON.parse(fsActual.readFileSync(path.join(dir, "record.json"), "utf-8"));
+      expect(rec).toMatchObject({ name: "init6", state: "finished", finishedBy: "close" });
     });
   });
 
