@@ -2,7 +2,18 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { devCaptainName } from "../dev.js";
 import { ensureClaudeTrust, ensureStateRootTrust, pruneClaudeProjects } from "../../lib/claude-trust.js";
+
+describe("devCaptainName (dev root workspace collision)", () => {
+  it("gives two dev roots with the same project name different captain titles", () => {
+    expect(devCaptainName("devtest", "/tmp/sqdev-a")).not.toBe(devCaptainName("devtest", "/tmp/sqdev-b"));
+  });
+  it("is stable per root and never equals the production title", () => {
+    expect(devCaptainName("devtest", "/tmp/sqdev-a")).toBe(devCaptainName("devtest", "/tmp/sqdev-a/"));
+    expect(devCaptainName("devtest", "/tmp/sqdev-a")).not.toBe("⚓ devtest-captain");
+  });
+});
 
 describe("pruneClaudeProjects (#1046 dev down)", () => {
   const setup = (data: unknown) => {
