@@ -6,7 +6,7 @@
 import { loadConfig } from "@squadrant/shared";
 import type { PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
-import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
+import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { discoverCaptainSurface } from "./delivery-loop.js";
 import { readNewForReader } from "../mailbox.js";
 import type { SessionActivity } from "../session-activity.js";
@@ -33,7 +33,7 @@ export async function compactBacklogCount(stateRoot: string, project: string): P
   return (await readNewForReader(stateRoot, project, "captain")).length;
 }
 
-interface Pending { focus: string; deadline: number; idlePolls: number; lastReason?: string }
+interface Pending { focus: string; deadline: number; idlePolls: number; draft: DraftStability; lastReason?: string }
 
 export interface CaptainCompactDeps {
   cmux: DaemonSurfaceDriver;
@@ -88,7 +88,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
 
   /** Queue (or re-arm) a compact for the project's captain; returns immediately. */
   function request(project: string, focus?: string): { queued: true } {
-    pending.set(project, { focus: focus?.trim() || DEFAULT_COMPACT_FOCUS, deadline: now() + timeoutMs, idlePolls: 0 });
+    pending.set(project, { focus: focus?.trim() || DEFAULT_COMPACT_FOCUS, deadline: now() + timeoutMs, idlePolls: 0, draft: new DraftStability() });
     log(`captain-compact ${project}: queued, waiting for idle captain`);
     return { queued: true };
   }
@@ -161,7 +161,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     // #1225: last check before typing, after the final await — a restart requested meanwhile owns the captain (its hold replaced ours).
     if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
     try {
-      await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude" });
+      await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude", ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
       dropCompact(project);
       // #1087: Enter never confirmed — not "sent"; stay pending (the draft guard holds retries off).
@@ -172,6 +172,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         return;
       }
       if (!(e instanceof DeferDelivery)) throw e;
+      p.draft.note(e); // a stable screen-parsed draft (e.g. a prompt suggestion) earns the liveness probe next time
       p.idlePolls = 0;
       p.lastReason = e.reason;
       return;

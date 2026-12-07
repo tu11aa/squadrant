@@ -8,7 +8,7 @@ import { loadConfig } from "@squadrant/shared";
 import { TERMINAL_STATES } from "@squadrant/shared";
 import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
-import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
+import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { titleFor } from "../crew-protocol.js";
 import { CC_WORKING_RE, COMPACT_HOLD_MS, COMPACT_TIMEOUT_MS } from "./captain-compact.js";
 
@@ -28,7 +28,7 @@ const COMPACTABLE = new Set(["claude", "opencode"]);
 /** Task states in which the crew is mid-turn or waiting on something — never type over them. */
 const BUSY_STATES = new Set(["submitted", "working", "blocked", "stalled"]);
 
-interface Pending { taskId: string; agent: string; keep: string | undefined; deadline: number; idlePolls: number; unconfirmed: number; lastReason?: string; lastNoteAt?: number }
+interface Pending { taskId: string; agent: string; keep: string | undefined; deadline: number; idlePolls: number; unconfirmed: number; draft: DraftStability; lastReason?: string; lastNoteAt?: number }
 
 export interface CrewCompactDeps {
   cmux: DaemonSurfaceDriver;
@@ -130,7 +130,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
       if (kept) raced.keep = kept;
       return { queued: true, agent: task.provider, joined: true };
     }
-    pending.set(task.id, { project, name, taskId: task.id, agent: task.provider, keep: kept, deadline: now() + queueMaxMs, idlePolls: 0, unconfirmed: 0 });
+    pending.set(task.id, { project, name, taskId: task.id, agent: task.provider, keep: kept, deadline: now() + queueMaxMs, idlePolls: 0, unconfirmed: 0, draft: new DraftStability() });
     log(`crew-compact ${project}:${name}: queued, waiting for idle crew (gives up after ${Math.round(queueMaxMs / 60_000)}min)`);
     return { queued: true, agent: task.provider, joined: false };
   }
@@ -237,7 +237,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     }
     if (++p.idlePolls < IDLE_POLLS) return;
     try {
-      await cmux.send(surface, p.keep ? `/compact ${p.keep}` : "/compact", { agent: p.agent });
+      await cmux.send(surface, p.keep ? `/compact ${p.keep}` : "/compact", { agent: p.agent, ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
       // #1087: Enter never confirmed — /compact may sit in the box. Not "sent": stay pending;
       // the draft guard defers further retries until the box clears, then the deadline applies.
@@ -254,6 +254,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
         return;
       }
       if (!(e instanceof DeferDelivery)) throw e;
+      // A prompt suggestion reads as a draft on the screen path; a stable one earns the liveness probe next time.
+      p.draft.note(e);
       p.idlePolls = 0;
       p.lastReason = e.reason;
       noteWaiting(p);
