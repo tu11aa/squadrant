@@ -193,7 +193,8 @@ export type ControlEvent =
   // Reopen: the only event allowed to revive a terminal task. Emitted by
   // `squadrant crew send` when the target crew's daemon task is in a terminal
   // state, allowing the next `signal done` to be a real transition.
-  | { type: "task.reopened"; id: string }
+  // #1064: `crew resume` without a message reopens to awaiting-input (no turn is running).
+  | { type: "task.reopened"; id: string; awaitingInput?: true }
   // Synthetic events: emitted by the daemon (watchdog / reconcile) purely as
   // notify payloads. They are never sent over the wire and the reducer treats
   // them as no-ops; the watchdog has already updated state directly.

@@ -309,6 +309,8 @@ export interface SquadrantConfig {
     maxCrew: number;
     /** #1016: cap on OPEN captain discussion threads (parked ones are free). Default: 3. */
     maxThreads?: number;
+    /** #1065: `squadrant launch` resumes unfinished side sessions when it (re)creates the captain workspace. Default: true. */
+    sideAutoResume?: boolean;
     worktreeDir: string;
     teammateMode: string;
     permissions: PermissionConfig;

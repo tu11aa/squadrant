@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import chalk from "chalk";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, stateRoot, type SquadrantConfig } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { PaneRef, PanePlacement } from "@squadrant/workspaces";
 import {
@@ -23,6 +23,15 @@ import {
   runSideSend as coreRunSideSend,
   runSideList as coreRunSideList,
   runSideClose as coreRunSideClose,
+  runSideResume as coreRunSideResume,
+  runSideDone as coreRunSideDone,
+  readSideRecord,
+  listSideRecords,
+  sideListRows,
+  sidesToResume,
+  type SideRecord,
+  type SideSessionLaunch,
+  type SideSpawnDeps,
   type SideSpawnInput,
   type SessionDelivery,
 } from "@squadrant/core";
@@ -31,47 +40,42 @@ export { buildSideFirstTurn, type SideSpawnInput };
 
 const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
 
-export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef> {
+/** CLI-edge deps for one side session — shared by spawn and resume so a resume launches exactly like a spawn (#1065). */
+function sideDeps(project: string, agentName: string, role: string, topic: string): { config: SquadrantConfig; deps: SideSpawnDeps } {
   const config = loadConfig();
-  const proj = config.projects[input.project];
-  if (!proj) {
-    throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
+  if (!config.projects[project]) {
+    throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
   }
-
-  const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(
-    input.project,
-    config,
-  );
-
+  const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
   const agents = new CapabilityRegistry({
     claude: createClaudeDriver(),
     codex: createCodexDriver(),
     gemini: createGeminiDriver(),
     opencode: createOpencodeDriver(),
   });
-  const sideRole = config.defaults.roles?.side;
-  const agentName = input.agent ?? sideRole?.agent ?? "claude";
   const agent = agents.get(agentName);
   if (!agent) {
     throw new Error(`Unknown agent '${agentName}'. Known: claude, codex, gemini, opencode.`);
   }
 
+  const sideRole = config.defaults.roles?.side;
   const sideModel = sideRole?.model;
   const sideThinking = sideRole?.thinking;
   const promptFile = path.join(
     TEMPLATES_DIR,
-    `side.${input.role}.${agent.templateSuffix}.md`,
+    `side.${role}.${agent.templateSuffix}.md`,
   );
 
-  const agentCmdFactory = (spawnCwd: string, init?: { initPromptFile: string }, messagingSocketPath?: string) =>
+  const agentCmdFactory = (spawnCwd: string, init?: { initPromptFile: string }, messagingSocketPath?: string, session?: SideSessionLaunch) =>
     agent.buildCommand({
-      prompt: input.topic,
+      prompt: topic,
       workdir: spawnCwd,
       role: "side",
       promptFile: fs.existsSync(promptFile) ? promptFile : undefined,
       interactive: true,
       ...(init ? { initPromptFile: init.initPromptFile } : {}),
       ...(messagingSocketPath ? { messagingSocketPath } : {}),
+      ...(session ? (session.kind === "resume" ? { resumeSessionId: session.id } : { sessionId: session.id }) : {}),
       permissionMode: config.defaults.permissions?.crew ?? "auto",
       ...(sideModel ? { model: sideModel } : {}),
       ...(sideThinking ? { thinking: sideThinking } : {}),
@@ -83,7 +87,63 @@ export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef> {
   // Claude takes the first turn as a launch-time init prompt; other agents keep the pane path.
   const watchBoot = agentName === "claude" ? (pane: PaneRef) => watchClaudeSideBoot(runtime, pane) : undefined;
 
-  return coreRunSideSpawn(input, config, { runtime, agentCmdFactory, sendFirstTurn, ...(watchBoot ? { watchBoot } : {}) });
+  return { config, deps: { runtime, agentCmdFactory, sendFirstTurn, ...(watchBoot ? { watchBoot } : {}) } };
+}
+
+export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef> {
+  const cfg = loadConfig();
+  const agentName = input.agent ?? cfg.defaults.roles?.side?.agent ?? "claude";
+  const { config, deps } = sideDeps(input.project, agentName, input.role, input.topic);
+  return coreRunSideSpawn({ ...input, agent: agentName }, config, deps);
+}
+
+/** `side resume` (#1065): reopen an unfinished side session with its recorded agent session. */
+export async function runSideResume(project: string, name: string): Promise<PaneRef> {
+  const rec = readSideRecord(stateRoot(), project, name);
+  // No record: core refuses with the right message; the deps only need a valid agent.
+  const { config, deps } = sideDeps(project, rec?.agent ?? "claude", rec?.role ?? "research", rec?.topic ?? "");
+  return coreRunSideResume({ project, name }, config, deps);
+}
+
+/** `side done` (#1065): mark finished without a handoff, so it never auto-resumes. */
+export function runSideDone(project: string, name: string): SideRecord {
+  return coreRunSideDone(project, name);
+}
+
+/**
+ * #1065: `squadrant launch <project>` (re)created the captain workspace — resume every
+ * unfinished side session that is not already in a live tab. Opt out with
+ * `defaults.sideAutoResume: false`. One failure never stops the others.
+ */
+export async function runSideAutoResume(project: string, log: (line: string) => void): Promise<void> {
+  if (loadConfig().defaults.sideAutoResume === false) return;
+  const records = listSideRecords(stateRoot(), project);
+  const open = records.filter((r) => r.state === "open");
+  if (open.length === 0) return;
+  const live = new Set((await runSideList(project).catch(() => [])).map((s) => s.name));
+  for (const r of open.filter((x) => !live.has(x.name) && !x.sessionId)) {
+    log(`side '${r.name}' is unfinished but its agent '${r.agent}' cannot be resumed — 'squadrant side done ${project} ${r.name}' to drop it`);
+  }
+  for (const r of sidesToResume(records, live)) {
+    try {
+      const pane = await runSideResume(project, r.name);
+      log(`✔ resumed side session '${pane.title}' (${r.role})`);
+    } catch (e) {
+      log(`✘ side '${r.name}' not resumed: ${(e as Error).message}`);
+    }
+  }
+}
+
+/** `side list` lines: live tabs and unfinished sessions; `all` adds finished ones. */
+export async function sideListLines(project: string, all = false): Promise<string[]> {
+  // No live captain workspace ⇒ no live tabs, but the records still list (that is when they matter).
+  const live = await runSideList(project).catch(() => []);
+  return sideListRows(listSideRecords(stateRoot(), project), live, all).map((r) => {
+    const where = r.live ? `live (${r.surfaceId})` : "no tab";
+    const state = r.state === "finished" ? `finished (${r.record?.finishedBy ?? "done"})` : r.state;
+    const meta = r.record ? `  ${r.record.role} · ${r.record.agent}${r.record.sessionId ? ` · session ${r.record.sessionId.slice(0, 8)}` : ""}` : "";
+    return `  ${r.name.padEnd(16)} ${state.padEnd(18)} ${where}${meta}`;
+  });
 }
 
 export async function runSideSend(
@@ -166,18 +226,17 @@ sideCommand
 
 sideCommand
   .command("list")
-  .description("List live side-sessions for a project")
+  .description("List side-sessions: live tabs and unfinished (open) sessions; --all adds finished ones")
   .argument("<project>", "Project name")
-  .action(async (project: string) => {
+  .option("--all", "Include finished side-sessions")
+  .action(async (project: string, opts: { all?: boolean }) => {
     try {
-      const sessions = await runSideList(project);
-      if (sessions.length === 0) {
-        console.log(chalk.yellow(`No live side-sessions for ${project}.`));
+      const lines = await sideListLines(project, opts.all);
+      if (lines.length === 0) {
+        console.log(chalk.yellow(`No ${opts.all ? "" : "live or unfinished "}side-sessions for ${project}.`));
         return;
       }
-      for (const s of sessions) {
-        console.log(`  ${s.name}  (${s.surfaceId})`);
-      }
+      for (const l of lines) console.log(l);
     } catch (err) {
       console.error(chalk.red((err as Error).message));
       process.exit(1);
@@ -214,8 +273,38 @@ sideCommand
   );
 
 sideCommand
+  .command("resume")
+  .description("Reopen an unfinished side-session in a new tab with its recorded session (claude --resume)")
+  .argument("<project>", "Project name")
+  .argument("<name>", "Session name")
+  .action(async (project: string, name: string) => {
+    try {
+      const pane = await runSideResume(project, name);
+      console.log(chalk.green(`✔ Side session '${pane.title}' resumed (${pane.surfaceId})`));
+    } catch (err) {
+      console.error(chalk.red((err as Error).message));
+      process.exit(1);
+    }
+  });
+
+sideCommand
+  .command("done")
+  .description("Mark a side-session finished without a handoff, so it is never auto-resumed (its tab, if any, stays)")
+  .argument("<project>", "Project name")
+  .argument("<name>", "Session name")
+  .action((project: string, name: string) => {
+    try {
+      const rec = runSideDone(project, name);
+      console.log(chalk.green(`✔ Side session '${name}' finished (${rec.finishedBy})`));
+    } catch (err) {
+      console.error(chalk.red((err as Error).message));
+      process.exit(1);
+    }
+  });
+
+sideCommand
   .command("close")
-  .description("Close a side-session (closes its tab)")
+  .description("Close a side-session (closes its tab and marks it finished)")
   .argument("<project>", "Project name")
   .argument("<name>", "Session name")
   .action(async (project: string, name: string) => {

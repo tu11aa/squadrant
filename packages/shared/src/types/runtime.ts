@@ -103,8 +103,8 @@ export interface RuntimeDriver {
   // check) are satisfied. Returns a PaneRef the caller can inspect/clean up.
   //
   // placement: "background" produces a non-distracting background tab that does
-  // not steal focus from the captain (runtime decides how). "visible" produces
-  // a normal focused tab for debug ergonomics.
+  // not steal focus from the captain (runtime decides how). "visible" no longer
+  // focuses either: focusing a tab in another workspace switches the operator's workspace.
   spawnInjector(opts: {
     captainWorkspace: WorkspaceRef;
     command: string;

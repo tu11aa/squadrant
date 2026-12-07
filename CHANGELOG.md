@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-07
+
+Lost sessions come back, and squadrant stops moving your focus. Side sessions and crews can be resumed after their tab or the whole workspace is closed, unfinished side sessions reopen on `squadrant launch`, and no squadrant command changes the cmux workspace you are looking at. PRs #1236–#1240.
+
+**Upgrade:** run `squadrant update`. The daemon restarts; captains pick up the updated instructions (`crew resume`) on their next launch. No new hooks.
+
+### Added
+
+- **Side sessions are recorded and can be resumed.** Every side session keeps a record (session id, role, worktree, open/finished). It counts as finished only when it sends its handoff, or on `squadrant side close` / `side done`; a tab or workspace closed by hand leaves it open. New: `squadrant side list <project> --all`, `squadrant side resume <project> <name>`, `squadrant side done <project> <name>`, MCP `side_resume`. `squadrant launch` resumes unfinished side sessions when it recreates the workspace (opt out with `defaults.sideAutoResume: false`) (#1065, #1238).
+- **`squadrant crew resume <project> <name> [--message …]`** reopens a closed crew on the same task, session and branch through the normal spawn path, so `crew send`, signals, compact and close work again. A pruned worktree is recreated from its branch. It refuses a live crew, a non-claude crew, a crew without a recorded session, and `maxCrew`. MCP `crew_resume` (#1064, #1239).
+
+### Changed
+
+- **squadrant never changes your cmux focus.** New workspaces open unfocused, the jump back to the calling workspace and `launch`'s "switching to it" are gone, and a captain restart no longer brings its workspace forward. `squadrant diff` and the visible debug tab take focus only with an explicit `--focus` (`--no-focus` is kept as a no-op). `captain restart --focus` is removed (#1240).
+- **Compact handles a prompt suggestion like message delivery does.** Crew and captain compact run the backspace liveness probe once the same screen-read draft has stood for 3 polls, so a Claude Code prompt suggestion no longer blocks a compact; a real draft still waits. The "still waiting" line now says whether the draft verdict came from cmux (`draft (native)`) or the screen (`draft (screen)`) (#1237).
+
+### Fixed
+
+- **A relaunched captain resumes its own session.** A claude captain resumed with `claude -c` (newest session in its folder), which could reopen a research side session as the captain. It now resumes its newest recorded session and never a side session's (#867, #1238).
+- **Concurrent dev daemons no longer share workspaces.** Each dev root's captain workspace title carries a short hash of the root, so two dev roots with the same project name never drive or close each other's workspace, and `squadrant dev down` closes only its own (#1236).
+
 ## [0.41.0] - 2026-12-06
 
 Bug fixes. Messages to captains and crews arrive once and whole, a captain compact no longer hangs, a sleeping or offline machine no longer looks like a broken reactor, and cross-project dispatch actually runs. PRs #1214, #1217, #1219–#1222, #1229–#1233.

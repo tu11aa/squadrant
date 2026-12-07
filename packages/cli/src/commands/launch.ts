@@ -14,7 +14,7 @@ import type { BackendMode, ModelRoutingConfig, ThinkingLevel } from "@squadrant/
 import { ensureClaudeTrust, trustSpellings } from "../lib/claude-trust.js";
 import {
   createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver,
-  CapabilityRegistry, buildAgentCmd, hasClaudeSession,
+  CapabilityRegistry, buildAgentCmd, hasClaudeSession, readClaudeStatusBySocketPath,
 } from "@squadrant/agents";
 import {
   RuntimeRegistry, createCmuxDriver,
@@ -25,6 +25,7 @@ import {
   readCaptainAddress, writeCaptainAddress, realpathOrSelf, resolveAndPersistOpencodeCaptain,
   discoverLiveOpencodeServer, prepareCaptainRoute, renderEnvAssignments, roleEnvPrefix,
   decideOpencodeGateWrap, buildOpencodeGateRunCommand, shellQuote,
+  listSideRecords,
   type CaptainAddress, type CaptainRouteSetup, type LaunchOneOpts,
 } from "@squadrant/core";
 import { selectCaptainsInteractive } from "./launch-interactive.js";
@@ -33,6 +34,8 @@ import { resolveLaunchAgent, resolveLaunchBackend } from "../lib/launch-agent-re
 import { isBlockedFallback, anthropicRefusalMessage } from "../lib/model-guard.js";
 import { readGlobalOpencodeModel, writePerCrewOpencodeConfig, writeRouterSettings } from "../lib/per-crew-settings.js";
 import { fetchRouterCredentials } from "./crew.js";
+import { runSideAutoResume } from "./side.js";
+import { captainResumeSessionId, withClaudeResume } from "../lib/captain-context.js";
 import { squadrantdCall } from "./crew-control.js";
 
 // Re-export for test-import stability (launch.test.ts imports from ../launch.js).
@@ -158,6 +161,18 @@ export function ensureCmuxReady(headless: boolean): void {
   process.exit(0);
 }
 
+const SIDE_RESUME_CAPTAIN_WAIT_MS = 60_000;
+
+/** Poll until a claude session has registered on `socketPath` (its session is chosen), or the timeout passes. */
+export async function waitForClaudeRegistration(socketPath: string, timeoutMs: number, statusOf: (p: string) => unknown = readClaudeStatusBySocketPath): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (statusOf(socketPath) !== undefined) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
 export const launchCommand = new Command("launch")
   .description(
     "Launch a project captain (with project arg) or all captains (--all). Use `squadrant command` for one-shot Command tasks.",
@@ -220,7 +235,6 @@ export const launchCommand = new Command("launch")
       role: string,
       cwd: string,
       permissionMode: string,
-      navigate: boolean,
       pinToTop = false,
       projectName?: string,
     ): Promise<void> {
@@ -353,6 +367,8 @@ export const launchCommand = new Command("launch")
         try { ensureClaudeTrust(trustSpellings(cwd)); } catch (e) { console.error(chalk.yellow(`  ⚠ could not pre-trust ${cwd}: ${(e as Error).message}`)); }
       }
 
+      // #1065: set when this launch (re)created the workspace — the moment unfinished side sessions auto-resume.
+      let created = false;
       try {
         const captainChannelEnabled = shouldWireCaptainChannel(agentName, config);
         const captainSock = resolveCaptainSocketPath(captainChannelEnabled, projectName, workspaceName);
@@ -382,7 +398,11 @@ export const launchCommand = new Command("launch")
             if (agentFresh && !forceFresh) {
               console.log(chalk.cyan(`  ↻ no ${agentName} session to resume in ${cwd} — starting fresh`));
             }
-            const baseCmd = buildAgentCmd(agentName, registry, role, agentFresh,
+            // #867: a claude captain resumes its own recorded session, never a side session's (`-c` only when none is recorded).
+            const captainResumeId = !agentFresh && agentName === "claude" && role === "captain" && projectName
+              ? captainResumeSessionId(projectName, new Set(listSideRecords(stateRoot, projectName).flatMap((r) => (r.sessionId ? [r.sessionId] : []))))
+              : undefined;
+            const agentCmd = buildAgentCmd(agentName, registry, role, agentFresh || !!captainResumeId,
               route?.permissionMode ?? permissionMode,
               route?.model ?? model,
               TEMPLATES_DIR,
@@ -390,7 +410,8 @@ export const launchCommand = new Command("launch")
               resolveCaptainSessionName(agentName, projectName),
               thinking,
               captainBoot,
-              route?.settingsPath) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
+              route?.settingsPath);
+            const baseCmd = (captainResumeId ? withClaudeResume(agentCmd, captainResumeId) : agentCmd) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
             // #828 P6-C phase 2: gate on + engine=auto-gate + credential present
             // ⇒ launch the opencode captain through the package's opencode
             // adapter instead of the bare command above (decision computed
@@ -413,19 +434,12 @@ export const launchCommand = new Command("launch")
           },
           initialPrompt: launchArgPrompt ? undefined : initialPrompt,
           runtime,
-          navigate,
           pinToTop,
           classifyScreen: agentName === "opencode" ? classifyOpencodeStartupSurface : classifyStartupSurface,
-          selectWorkspace: (id) => cmuxLocal(["select-workspace", "--workspace", id]),
-          getCurrentWorkspace: () => {
-            try {
-              return cmuxLocal(["current-workspace"]);
-            } catch { return null; }
-          },
           onFreshReason: (reason) => console.log(chalk.cyan(`  ↻ ${reason}`)),
           onStoppingStale: (name) => console.log(chalk.yellow(`  Closing stale workspace '${name}' for fresh start`)),
           onAlreadyExists: (name) => {
-            console.log(chalk.yellow(`  Workspace '${name}' already exists — switching to it`));
+            console.log(chalk.yellow(`  Workspace '${name}' already exists — leaving it as is`));
             if (!projectName || !isOpencodeCaptain) return;
             // #797: an existing workspace is NOT respawned, so the port we
             // allocated above was never bound. Refresh the record from the LIVE
@@ -453,6 +467,7 @@ export const launchCommand = new Command("launch")
             });
           },
           onCreated: (name) => {
+            created = true;
             console.log(chalk.green(`  ✔ Workspace '${name}' created`));
             if (!projectName) return;
             if (isOpencodeCaptain && captainPort) {
@@ -497,6 +512,12 @@ export const launchCommand = new Command("launch")
           console.log(`${LAUNCH_LINE_MARKER}${line}`);
         } else {
           await launchOneWorkspace(launchOpts);
+          if (created && role === "captain" && projectName) {
+            // #867: a claude captain resumes with `-c` (newest session in its cwd), which research side sessions share.
+            // Let the captain register its own session before any side session is reopened in that cwd.
+            if (captainSock) await waitForClaudeRegistration(captainSock, SIDE_RESUME_CAPTAIN_WAIT_MS);
+            await runSideAutoResume(projectName, (l) => console.log(chalk.cyan(`  ${l}`)));
+          }
         }
       } catch (err) {
         console.error(chalk.red(`  ✘ Failed: ${(err as Error).message}`));
@@ -512,7 +533,7 @@ export const launchCommand = new Command("launch")
         const projPath = resolveHome(proj.path);
         ensureWorkspace(name); // #983: exchange dir; no Obsidian spoke scaffold
         console.log(chalk.bold(`\n  Captain: ${proj.captainName} (${name})`));
-        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", false, true, name);
+        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
       }
       console.log("");
     } else if (!project) {
@@ -554,7 +575,7 @@ export const launchCommand = new Command("launch")
         ensureWorkspace(name); // #983: exchange dir; no Obsidian spoke scaffold
 
         console.log(chalk.bold(`\n  Captain: ${proj.captainName} (${name})`));
-        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", false, true, name);
+        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
       }));
 
       console.log("");
@@ -579,7 +600,7 @@ export const launchCommand = new Command("launch")
           `\nLaunching captain workspace for '${project}' (${proj.captainName})\n`,
         ),
       );
-      await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", false, true, project);
+      await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, project);
     }
 
     // #520: surface a real launch failure (e.g. cmux spawn error) as a non-zero

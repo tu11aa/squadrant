@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   runCrewSpawn as coreRunCrewSpawn,
+  runCrewResume as coreRunCrewResume,
   runCrewSend as coreRunCrewSend,
   runCrewRead as coreRunCrewRead,
   runCrewClose as coreRunCrewClose,
@@ -158,6 +159,33 @@ export async function runCrewSpawn(
   });
   return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
 }
+
+/** `crew resume` (#1064): reopen a closed crew (same task, same claude session) in a new tab. */
+export async function runCrewResume(
+  project: string,
+  target: string,
+  opts: { message?: string } = {},
+): Promise<{ title: string; surfaceId: string; task: TaskRecord; state: "awaiting-input" | "working" }> {
+  // #1138: the resumed session keeps the per-task --add-dir brief folder, like spawn.
+  try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
+  const config = loadConfig();
+  const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
+  const agents = new CapabilityRegistry({ claude: createClaudeDriver() });
+  const { pane, task, state } = await coreRunCrewResume({ project, target, ...(opts.message ? { message: opts.message } : {}) }, config, {
+    runtime,
+    resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
+    listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
+    emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
+    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeRouterSettings,
+    routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
+    watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
+  });
+  return { title: pane.title, surfaceId: pane.surfaceId, task, state };
+}
+
+export const crewResumedLine = (r: { title: string; surfaceId: string; task: TaskRecord; state: string }): string =>
+  `✔ Crew '${r.title}' resumed (${r.surfaceId}) — task ${r.task.id.slice(0, 8)} reopened to ${r.state}`;
 
 export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string }> {
   // #1051: a compact queued/running on this crew goes first; the message lands after it.
@@ -416,6 +444,25 @@ crewCommand
       }
     },
   );
+
+crewCommand
+  .command("resume")
+  .description("Reopen a closed crew in a new tab with its recorded claude session (same task, worktree and branch)")
+  .argument("<project>", "Project name")
+  .argument("<target>", "Crew name (most recent task with that name) or task id (8+ char prefix)")
+  .option("--message <text>", "Next turn for the resumed crew (default: none — it opens idle, awaiting input)")
+  .option("--message-file <path>", "Read the next turn from file ('-' for stdin)")
+  .action(async (project: string, target: string, opts: { message?: string; messageFile?: string }) => {
+    try {
+      const message = opts.message !== undefined || opts.messageFile
+        ? await resolveTextInput({ positional: opts.message, filePath: opts.messageFile, label: "message" })
+        : undefined;
+      console.log(chalk.green(crewResumedLine(await runCrewResume(project, target, { message }))));
+    } catch (err) {
+      console.error(chalk.red((err as Error).message));
+      process.exit(1);
+    }
+  });
 
 crewCommand
   .command("list")

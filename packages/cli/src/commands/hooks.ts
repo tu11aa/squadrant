@@ -49,7 +49,9 @@ export function mapHookSub(sub: string, payload: unknown, taskId: string): Contr
     case "session-start":
       // #1089: SessionStart(compact) is not activity — its `task.progress` resumed an idle crew to
       // 'working'. The daemon closes the compact via `crew-compact-done` instead.
-      if ((payload as { source?: unknown } | null)?.source === "compact") return null;
+      // #1064: nor is SessionStart(resume) — a resumed crew boots idle (awaiting-input) until its next turn.
+      const source = (payload as { source?: unknown } | null)?.source;
+      if (source === "compact" || source === "resume") return null;
       return { type: "task.progress", id: taskId, note: sub };
     case "pre-tool-use":
       return { type: "task.progress", id: taskId, note: sub };

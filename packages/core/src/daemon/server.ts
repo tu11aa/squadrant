@@ -71,7 +71,7 @@ export function createServer(
       // #1179: queue a captain restart (quick in-surface, or --fresh whole-workspace); the daemon owns the wait.
       if (msg.kind === "captain-restart") {
         if (!ctx.requestCaptainRestart) throw new Error("captain restart needs the cmux runtime — the daemon has no pane driver");
-        return ctx.requestCaptainRestart(msg.project as string, { fresh: !!msg.fresh, focus: !!msg.focus, timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : undefined });
+        return ctx.requestCaptainRestart(msg.project as string, { fresh: !!msg.fresh, timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : undefined });
       }
       // #44 dashboard: read-only full system snapshot (Tier 0/1/2).
       if (msg.kind === "snapshot") {

@@ -7,11 +7,12 @@ import { loadConfig, stateRoot } from "@squadrant/shared";
 import { resolveCurrentProject, readUndelivered, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
+  runCrewResume, crewResumedLine,
 } from "../commands/crew.js";
 import { renderCrewTasks, squadrantdCall } from "../commands/crew-control.js";
 import { requestCrewCompact } from "./crew-compact.js";
 import { runThreadOpen, runThreadPark, runThreadResume, threadListLines, formatOpened } from "../commands/thread.js";
-import { runSideSpawn, runSideSend } from "../commands/side.js";
+import { runSideSpawn, runSideSend, runSideResume } from "../commands/side.js";
 import { runPing, formatPingResult } from "../commands/ping.js";
 import { runDispatch, formatDispatchResult } from "../commands/dispatch.js";
 import { runCaptainCompact, compactQueuedLine } from "../commands/captain.js";
@@ -30,9 +31,9 @@ export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
 
 /** The real functions behind the tools; tests pass fakes. */
 export const realDeps = {
-  buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact,
+  buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact, runCrewResume,
   runThreadOpen, runThreadPark, runThreadResume, threadListLines,
-  runSideSpawn, runSideSend, runPing, runDispatch, runCaptainCompact,
+  runSideSpawn, runSideSend, runSideResume, runPing, runDispatch, runCaptainCompact,
   runRulesSearch, readUndelivered,
   /** The session's own project (from cwd), or null. */
   currentProject: (): string | null => resolveCurrentProject(loadConfig()),
@@ -153,6 +154,15 @@ export function createCaptainTools(): CaptainTool[] {
       },
     },
     {
+      name: "crew_resume", project: "default", required: ["target"],
+      description: "Reopen a closed crew in a new tab with its recorded claude session (same task, worktree, branch). Same as `squadrant crew resume`.",
+      fields: {
+        project: PROJECT, target: { type: "string", description: "Crew name or task id (8+ char prefix)." },
+        message: { type: "string", description: "Next turn for the resumed crew (default: none, it opens idle)." },
+      },
+      run: async (a, p, d) => crewResumedLine(await d.runCrewResume(p, need(a, "target"), { message: str(a, "message") })),
+    },
+    {
       name: "thread_open", project: "default", required: ["topic"],
       description: "Fork the captain into a new tab for one discussion topic. Same as `squadrant thread open`.",
       fields: { project: PROJECT, topic: { type: "string", description: "Topic of the discussion." }, crews: { type: "array", description: "Related crew names." } },
@@ -198,6 +208,15 @@ export function createCaptainTools(): CaptainTool[] {
       async run(a, p, d) {
         const pane = await d.runSideSpawn({ project: p, topic: need(a, "topic"), role: need(a, "role"), name: str(a, "name"), direction: "tab", agent: str(a, "agent") ?? "claude" });
         return `✔ Side session '${pane.title}' spawned (${pane.surfaceId})`;
+      },
+    },
+    {
+      name: "side_resume", project: "default", required: ["name"],
+      description: "Reopen an unfinished side session in a new tab with its recorded session. Same as `squadrant side resume`.",
+      fields: { project: PROJECT, name: NAME("Side session") },
+      async run(a, p, d) {
+        const pane = await d.runSideResume(p, need(a, "name"));
+        return `✔ Side session '${pane.title}' resumed (${pane.surfaceId})`;
       },
     },
     {

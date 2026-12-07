@@ -54,6 +54,9 @@ export interface SpawnOptions {
   // session project-wide, so a crew worktree session can win (spec §2 test 9).
   // claude: the pre-generated id for a fresh session (`--session-id <id>`).
   sessionId?: string;
+  // claude: reopen this recorded session (`--resume <id>`) instead of starting one;
+  // wins over sessionId (#1064 crew resume, #1065 side resume).
+  resumeSessionId?: string;
   // claude: file whose contents become the positional prompt at launch, expanded
   // by the pane's shell (`"$(cat <file>)"`) so the first turn is a real user turn
   // with no paste/quoting limits. Absent ⇒ no positional prompt (today's shape).

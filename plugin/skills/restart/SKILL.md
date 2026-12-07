@@ -15,9 +15,9 @@ Run once; the operator walks away. The daemon does the restart: it holds message
 
 1. **Queue the restart first:**
    ```bash
-   squadrant captain restart {project} --focus
+   squadrant captain restart {project}
    ```
-   Add `--fresh` only for a whole-workspace restart (see above). Drop `--focus` when the operator is not watching this workspace. It returns immediately. From now on messages to you wait in the mailbox and reach the new session, so the handoff you write next misses nothing. A second request while one is in progress is answered "already in progress", which is fine.
+   Add `--fresh` only for a whole-workspace restart (see above). It never changes the operator's focus. It returns immediately. From now on messages to you wait in the mailbox and reach the new session, so the handoff you write next misses nothing. A second request while one is in progress is answered "already in progress", which is fine.
 2. **Write a specific handoff** with `~/.config/squadrant/scripts/write-handoff.sh "{project}" '{…}'`. Same rules as rollover (`captain-ops` → `shutdown.md`): read the current handoff first, drop verified-done items, merge duplicates, keep all open items and every decision including `[thread …]` lines. Be concrete: `currentState` says what is in flight and where; `nextSteps` is the first actions to take, with PR/issue/crew ids; `decisions` lists what must not be revisited. Do not run `read-handoff.sh`: it would archive the file before the new session reads it.
 3. **Write today's daily log** with the `squadrant:daily-log` skill.
 4. **End the turn with one short line** in the operator's language (e.g. that the handoff and log are written and the captain is restarting). Do nothing else: a running turn or an open prompt delays the restart. If you are not idle within 10 min the daemon gives up, lifts the hold and tells you and the operator; nothing is restarted.

@@ -235,6 +235,8 @@ function formatMessage(rec: TaskRecord, event?: ControlEvent): string | null {
       return `CREW STALLED ${tag}: no heartbeat in ${rec.heartbeatBudgetMs}ms`;
     }
     case "awaiting-input":
+      // #1064: `crew resume` reopened it idle — the captain asked for that, so no CREW IDLE.
+      if (event?.type === "task.reopened") return null;
       // #763: a turn that ended on an API error reads very differently from
       // a genuine turn-end — must not be worded like a stall (that story is
       // reserved for the 'stalled' state's own heartbeat-timeout message).
@@ -423,7 +425,7 @@ export function createDaemon(deps: DaemonDeps) {
     const cur = store.get(project, event.id);
     if (!cur) throw new Error(`unknown task ${event.id}`);
     // #1032: a reopen is the captain speaking to a terminal crew — its next turn-end is a reply too.
-    if (event.type === "task.started" || event.type === "task.reopened") { lastCaptainTurnAt.set(event.id, now()); replyPending.add(event.id); }
+    if (event.type === "task.started" || (event.type === "task.reopened" && !event.awaitingInput)) { lastCaptainTurnAt.set(event.id, now()); replyPending.add(event.id); }
     const isTurnEnd = event.type === "task.turn.completed";
     const hasText = event.type === "task.turn.completed" && !!event.lastMessage?.trim();
     const textLessRace = isTurnEnd && !hasText && TEXT_SOURCE_PROVIDERS.has(cur.provider) && cur.state !== "awaiting-input";
