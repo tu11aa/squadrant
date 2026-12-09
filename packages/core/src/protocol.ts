@@ -205,6 +205,13 @@ export function isSocketUnreachableError(e: unknown): boolean {
   return e instanceof Error && e.message === SOCKET_UNREACHABLE;
 }
 
+const TIMED_OUT = "control plane unavailable: request timed out";
+
+/** #1246: the request was sent but no reply came (timeout, or the connection was lost): the daemon may have acted on it. */
+export function isDeliveryUnknownError(e: unknown): boolean {
+  return e instanceof Error && (e.message === TIMED_OUT || e.message.startsWith(MAYBE_DELIVERED));
+}
+
 export function sendRequest(sockPath: string, msg: unknown, timeoutMs = 5000): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const conn = createConnection(sockPath);
@@ -214,7 +221,7 @@ export function sendRequest(sockPath: string, msg: unknown, timeoutMs = 5000): P
     const timer = setTimeout(() => {
       settled = true;
       conn.destroy();
-      reject(new Error("control plane unavailable: request timed out"));
+      reject(new Error(TIMED_OUT));
     }, timeoutMs);
     conn.setEncoding("utf-8");
     conn.on("connect", () => {

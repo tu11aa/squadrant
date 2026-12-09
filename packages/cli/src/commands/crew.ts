@@ -32,7 +32,7 @@ import { buildDispatchRequest, buildStatusRequest, squadrantdCall, sendCodexFirs
 import { sendClaudeFirstTurnViaPeer, watchClaudeCrewBoot } from "../lib/first-turn-peer.js";
 import { ensureStateRootTrust } from "../lib/claude-trust.js";
 import { createCliReceiptListener } from "../lib/captain-channel-factory.js";
-import { pluginSubmitViaDaemon } from "../lib/plugin-submit.js";
+import { pluginSubmitOrType, pluginSubmitViaDaemon } from "../lib/plugin-submit.js";
 import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
 import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCrewCompact } from "../lib/crew-compact.js";
@@ -121,8 +121,8 @@ export async function runCrewSpawn(
         }
       : {}),
     // #1246: before the pane, the crew's in-session module (waits for it to say hello).
-    sendFirstTurnPlugin: (o: { taskId: string; project: string; message: string }) =>
-      pluginSubmitViaDaemon(squadrantdCall, { role: "crew", taskId: o.taskId }, o.message, `${o.project}:${o.taskId.slice(0, 8)}`, FIRST_TURN_PLUGIN_WAIT_MS),
+    sendFirstTurnPlugin: (o: { taskId: string; project: string; name: string; message: string }) =>
+      pluginSubmitViaDaemon(squadrantdCall, { role: "crew", taskId: o.taskId }, o.message, `${o.project}:${o.name}`, FIRST_TURN_PLUGIN_WAIT_MS),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
     getFreePort,
     sendCodexFirstTurn,
@@ -242,7 +242,7 @@ export async function runCrewSend(project: string, name: string, message: string
       controlChannels,
       controlChannelMode: (agent) => resolveControlChannelMode(cfg.defaults.controlChannel, agent),
       onChannelLog: (m) => console.error(chalk.dim(m)),
-      pluginSubmit: (target, text, label) => pluginSubmitViaDaemon(squadrantdCall, target, text, label),
+      pluginSubmit: (target, text, label) => pluginSubmitOrType(squadrantdCall, target, text, label),
     }, opts);
   } finally {
     receipts.stop();

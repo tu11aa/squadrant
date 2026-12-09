@@ -210,12 +210,13 @@ export interface CrewSpawnDeps {
    *  { delivered: true } when positively confirmed, { delivered: false } when
    *  all retry paths exhausted without confirmation (#466). */
   sendFirstTurn(pane: PaneRef, firstTurn: string, preLaunchScreen: string, opts?: TurnAcceptanceConfig): Promise<{ delivered: boolean; agentNotStarted?: boolean }>;
+  /** #1246: submit the first turn through the crew's in-session module. `typed-ok` ⇒ use the pane send;
+   *  `unknown` (no answer after the request was sent) ⇒ never paste: the daemon's #466 resend covers a real miss. */
+  sendFirstTurnPlugin?(o: { taskId: string; project: string; name: string; message: string }): Promise<"sent" | "typed-ok" | "unknown">;
   /** #917: CLI-edge — deliver a claude crew's first turn over the peer channel,
    *  gated on registry idle. Absent (or controlChannel not `on`) ⇒ the pane path
    *  below is used unchanged. `fallback` ⇒ nothing was sent, use the pane path;
    *  `unconfirmed` ⇒ bytes were accepted, never paste a duplicate. */
-  /** #1246: submit the first turn through the crew's in-session module; false ⇒ use the pane send. */
-  sendFirstTurnPlugin?(o: { taskId: string; project: string; message: string }): Promise<boolean>;
   sendFirstTurnPeer?(o: { pane: PaneRef; taskId: string; project: string; messagingSocketPath: string; message: string }): Promise<PeerFirstTurnResult>;
   /** CLI-edge — a claude crew launched with its init prompt as a launch arg:
    *  answer the folder-trust panel until claude registers (it then submits the
@@ -831,10 +832,15 @@ export async function runCrewSpawn(
         : ({ kind: "fallback" } as PeerFirstTurnResult);
       // #1246: before the pane, try the in-session module with the same whole brief.
       const viaPlugin = peerResult.kind === "fallback" && deps.sendFirstTurnPlugin
-        ? await deps.sendFirstTurnPlugin({ taskId: rec.id, project: input.project, message: peerBrief }).catch(() => false)
-        : false;
-      sendPromise = viaPlugin
+        ? await deps.sendFirstTurnPlugin({ taskId: rec.id, project: input.project, name, message: peerBrief }).catch(() => "typed-ok" as const)
+        : "typed-ok";
+      if (viaPlugin === "unknown") {
+        process.stderr.write(`(first turn for crew '${name}': the in-session module may have it, delivery unconfirmed — not pasting; the daemon resends it if it never lands)\n`);
+      }
+      sendPromise = viaPlugin === "sent"
         ? Promise.resolve({ delivered: true })
+        : viaPlugin === "unknown"
+        ? Promise.resolve({ delivered: false })
         : peerResult.kind === "fallback"
         ? deps.sendFirstTurn(pane, frameFirstTurn(`${claudeFirstTurn}\n\n${buildCompletionProtocol(rec.id, input.project, "claude")}`, { project: input.project, taskId: rec.id }), preLaunchScreen)
         : Promise.resolve({ delivered: peerResult.kind === "delivered" });

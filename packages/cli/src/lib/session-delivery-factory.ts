@@ -9,7 +9,7 @@ import type { RuntimeDriver } from "@squadrant/shared";
 import type { PluginTarget, SessionDeliveryDeps } from "@squadrant/core";
 import { confirmedSendToPane } from "@squadrant/workspaces";
 import { createCliReceiptListener } from "./captain-channel-factory.js";
-import { pluginSubmitViaDaemon } from "./plugin-submit.js";
+import { pluginSubmitOrType } from "./plugin-submit.js";
 import { squadrantdCall } from "../commands/crew-control.js";
 
 /** #1246: the module target of a claude side session / thread, with its log label. */
@@ -35,7 +35,7 @@ export async function withSessionDelivery<T>(
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         log: (m) => console.error(chalk.dim(m)),
       }) } : {}),
-      ...(plugin ? { pluginSubmit: (text: string) => pluginSubmitViaDaemon(squadrantdCall, plugin.target, text, plugin.label) } : {}),
+      ...(plugin ? { pluginSubmit: (text: string) => pluginSubmitOrType(squadrantdCall, plugin.target, text, plugin.label) } : {}),
       sendToPane: (pane, msg) => confirmedSendToPane(runtime, pane, msg),
       log: (m) => console.error(chalk.dim(m)),
     });
