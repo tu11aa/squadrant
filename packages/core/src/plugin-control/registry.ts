@@ -176,7 +176,10 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       getSession(handle);
       const t = requests.get(id);
       if (!t || t.session !== handle) throw new BadRequest("request not offered to this session");
-      if (t.state === "withdrawn") return { withdrawn: true };
+      if (t.state === "withdrawn") {
+        requests.delete(id); // its late ack has come: nothing more can arrive for it
+        return { withdrawn: true };
+      }
       if (t.state !== "offered") throw new BadRequest("request already acked");
       clearTimer(t.timer);
       t.state = "picked";
@@ -185,6 +188,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       });
       t.timer = setTimer(() => {
         t.state = "done";
+        requests.delete(id);
         t.settleResult?.({ status: "failed", reason: "no result from the module within 10 min" });
       }, RESULT_TIMEOUT_MS);
       const dropped = new Promise<string>((resolve) => {
@@ -201,6 +205,8 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       if (t.state !== "picked") throw new BadRequest("request not awaiting a result");
       clearTimer(t.timer);
       t.state = "done";
+      // A queued submit is kept until it is dropped; anything else is finished.
+      if (!(t.verb === "submit" && r.detail?.queued === true && !t.droppedSettled)) requests.delete(id);
       t.settleResult?.(r);
     },
 
@@ -228,7 +234,10 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         const t: Tracked = { session: handle, verb: full.verb, state: "offered", settleOffer: resolve };
         t.timer = setTimer(() => {
           t.state = "withdrawn";
+          const queued = s.queue.length;
           s.queue = s.queue.filter((q) => q.id !== full.id);
+          // Never handed to a poll: no late ack can come. A received one waits for its late ack.
+          if (s.queue.length < queued) requests.delete(full.id);
           log("plugin-control: " + full.verb + " " + full.id + " not picked up within " + PICKUP_MS + " ms; withdrawn");
           resolve({ picked: false, why: "not-picked" });
         }, PICKUP_MS);
@@ -266,6 +275,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
           throw new BadRequest("no picked submit to drop");
         }
         t.droppedSettled = true;
+        if (t.state === "done") requests.delete(b.id);
         t.settleDropped?.(b.reason);
       } else {
         throw new BadRequest("unknown event kind");

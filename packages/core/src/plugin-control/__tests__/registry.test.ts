@@ -101,6 +101,75 @@ describe("plugin-control registry", () => {
     expect(r.ack(session, got!.id)).toEqual({ withdrawn: true });
   });
 
+  describe("finished requests are forgotten (M1)", () => {
+    const pick = async (r: ReturnType<typeof make>, session: string, request: Parameters<typeof r.offer>[1] = req) => {
+      const poll = r.next(session);
+      const offered = r.offer(target, request);
+      const got = (await poll)!;
+      r.ack(session, got.id);
+      const o = await offered;
+      if (!o.picked) throw new Error("not picked");
+      return { id: got.id, o };
+    };
+
+    it("a request is dropped from the map once its result settles", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      const { id } = await pick(r, session);
+      r.result(session, id, { status: "done" });
+      expect(() => r.result(session, id, { status: "done" })).toThrow("request not offered to this session");
+    });
+
+    it("a request is dropped when the 10 min result timeout settles it", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      const { id } = await pick(r, session);
+      await vi.advanceTimersByTimeAsync(RESULT_TIMEOUT_MS);
+      expect(() => r.result(session, id, { status: "done" })).toThrow("request not offered to this session");
+    });
+
+    it("a withdrawn request no poll received is dropped at once", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      const p = r.next(session, 10);
+      await vi.advanceTimersByTimeAsync(10);
+      await p;
+      const offered = r.offer(target, req); // queued: no poll in flight
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await offered).toEqual({ picked: false, why: "not-picked" });
+      expect(() => r.ack(session, "id2")).toThrow("request not offered to this session"); // id1 is the session handle
+    });
+
+    it("a withdrawn request a poll received is kept for its late ack, then dropped", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      const poll = r.next(session);
+      void r.offer(target, req);
+      const got = (await poll)!;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(r.ack(session, got.id)).toEqual({ withdrawn: true });
+      expect(() => r.ack(session, got.id)).toThrow("request not offered to this session");
+    });
+
+    it("a queued submit is kept until it is dropped", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello({ verbs: ["compact", "submit"] }));
+      const { id } = await pick(r, session, { verb: "submit", args: { text: "hi" } });
+      r.result(session, id, { status: "done", detail: { queued: true } });
+      r.event(session, { kind: "submit.dropped", id, reason: "a Stop stands" });
+      expect(() => r.result(session, id, { status: "done" })).toThrow("request not offered to this session");
+    });
+
+    it("a submit dropped before its result is dropped from the map when the result lands", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello({ verbs: ["compact", "submit"] }));
+      const { id } = await pick(r, session, { verb: "submit", args: { text: "hi" } });
+      r.event(session, { kind: "submit.dropped", id, reason: "gone" });
+      r.result(session, id, { status: "done", detail: { queued: true } });
+      expect(() => r.result(session, id, { status: "done" })).toThrow("request not offered to this session");
+    });
+  });
+
   it("newest hello for a target wins", async () => {
     const r = make();
     const a = r.hello(crewHello()).session;
