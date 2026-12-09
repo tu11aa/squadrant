@@ -67,6 +67,8 @@ export async function offerSubmit(
 }
 
 /** Binds offerSubmit to the daemon: notices go to the target's project captain (none for a captain target). */
+const MAX_WAIT_ANSWERING_MS = 120_000;
+
 export function createPluginSubmit(deps: {
   route: PluginRoute | undefined;
   log(l: string): void;
@@ -76,7 +78,8 @@ export function createPluginSubmit(deps: {
   return (target: PluginTarget, text: string, label: string, waitAnsweringMs?: number): Promise<SubmitOutcome> => {
     const project = target.role === "crew" ? deps.projectOfTask(target.taskId) : target.role === "captain" ? undefined : target.project;
     const notify = project === undefined ? undefined : (t: string) => { void Promise.resolve(deps.notify(project, t)).catch(() => {}); };
-    return offerSubmit(deps.route, target, text, { label, log: deps.log, notify, waitAnsweringMs });
+    const wait = waitAnsweringMs === undefined ? undefined : Math.min(waitAnsweringMs, MAX_WAIT_ANSWERING_MS);
+    return offerSubmit(deps.route, target, text, { label, log: deps.log, notify, waitAnsweringMs: wait });
   };
 }
 

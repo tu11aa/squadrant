@@ -214,6 +214,8 @@ export interface CrewSpawnDeps {
    *  gated on registry idle. Absent (or controlChannel not `on`) ⇒ the pane path
    *  below is used unchanged. `fallback` ⇒ nothing was sent, use the pane path;
    *  `unconfirmed` ⇒ bytes were accepted, never paste a duplicate. */
+  /** #1246: submit the first turn through the crew's in-session module; false ⇒ use the pane send. */
+  sendFirstTurnPlugin?(o: { taskId: string; project: string; message: string }): Promise<boolean>;
   sendFirstTurnPeer?(o: { pane: PaneRef; taskId: string; project: string; messagingSocketPath: string; message: string }): Promise<PeerFirstTurnResult>;
   /** CLI-edge — a claude crew launched with its init prompt as a launch arg:
    *  answer the folder-trust panel until claude registers (it then submits the
@@ -288,6 +290,8 @@ export interface CrewSpawnDeps {
 // old fixed window had already given up on — the exact false negative it was
 // added to prevent. So: poll for as long as the scrape is still running, plus a
 // grace period after it settles for the hook round-trip, under an absolute cap.
+/** #1246: how long the spawn waits for a new crew's module to say hello before the pane send. */
+export const FIRST_TURN_PLUGIN_WAIT_MS = 60_000;
 const FIRST_TURN_HOOK_CONFIRM_GRACE_MS = 15_000;
 const FIRST_TURN_HOOK_CONFIRM_MAX_MS = 180_000;
 const FIRST_TURN_HOOK_POLL_INTERVAL_MS = 2_000;
@@ -825,7 +829,13 @@ export async function runCrewSpawn(
       const peerResult = deps.sendFirstTurnPeer
         ? await deps.sendFirstTurnPeer({ pane, taskId: rec.id, project: input.project, messagingSocketPath, message: peerBrief }).catch((): PeerFirstTurnResult => ({ kind: "fallback" }))
         : ({ kind: "fallback" } as PeerFirstTurnResult);
-      sendPromise = peerResult.kind === "fallback"
+      // #1246: before the pane, try the in-session module with the same whole brief.
+      const viaPlugin = peerResult.kind === "fallback" && deps.sendFirstTurnPlugin
+        ? await deps.sendFirstTurnPlugin({ taskId: rec.id, project: input.project, message: peerBrief }).catch(() => false)
+        : false;
+      sendPromise = viaPlugin
+        ? Promise.resolve({ delivered: true })
+        : peerResult.kind === "fallback"
         ? deps.sendFirstTurn(pane, frameFirstTurn(`${claudeFirstTurn}\n\n${buildCompletionProtocol(rec.id, input.project, "claude")}`, { project: input.project, taskId: rec.id }), preLaunchScreen)
         : Promise.resolve({ delivered: peerResult.kind === "delivered" });
     }

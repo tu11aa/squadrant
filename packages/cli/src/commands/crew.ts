@@ -19,6 +19,7 @@ import {
   meterTask,
   runCrewAnswer as coreRunCrewAnswer,
   buildRouterCredentialsRequest,
+  FIRST_TURN_PLUGIN_WAIT_MS,
   readMailboxEntry,
   fullEntryText,
   type CrewSpawnInput,
@@ -119,6 +120,9 @@ export async function runCrewSpawn(
               (await squadrantdCall(buildStatusRequest(o.project, o.taskId)).catch(() => undefined)) as TaskRecord | undefined),
         }
       : {}),
+    // #1246: before the pane, the crew's in-session module (waits for it to say hello).
+    sendFirstTurnPlugin: (o: { taskId: string; project: string; message: string }) =>
+      pluginSubmitViaDaemon(squadrantdCall, { role: "crew", taskId: o.taskId }, o.message, `${o.project}:${o.taskId.slice(0, 8)}`, FIRST_TURN_PLUGIN_WAIT_MS),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
     getFreePort,
     sendCodexFirstTurn,
