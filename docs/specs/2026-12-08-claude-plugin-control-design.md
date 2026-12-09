@@ -1,6 +1,6 @@
 # Claude plugin control: design (#1244, epic #1243)
 
-Date: 2026-12-08 · Status: design; stage 1 (compact) implemented · Issues: [#1243](https://github.com/tu11aa/squadrant/issues/1243) (epic), [#1244](https://github.com/tu11aa/squadrant/issues/1244) (this design), [#1245](https://github.com/tu11aa/squadrant/issues/1245) (stage 1: compact), [#1246](https://github.com/tu11aa/squadrant/issues/1246) (stage 2: other typed actions), [#1196](https://github.com/tu11aa/squadrant/issues/1196) (stage 3: thread pane)
+Date: 2026-12-08 · Status: design; stage 1 (compact) and stage 2 (typed actions) implemented · Issues: [#1243](https://github.com/tu11aa/squadrant/issues/1243) (epic), [#1244](https://github.com/tu11aa/squadrant/issues/1244) (this design), [#1245](https://github.com/tu11aa/squadrant/issues/1245) (stage 1: compact), [#1246](https://github.com/tu11aa/squadrant/issues/1246) (stage 2: other typed actions), [#1196](https://github.com/tu11aa/squadrant/issues/1196) (stage 3: thread pane)
 
 Diagram: [`docs/diagrams/2026-12-08-claude-plugin-control.html`](../diagrams/2026-12-08-claude-plugin-control.html).
 
@@ -101,7 +101,7 @@ The existing daemon socket speaks JSON lines, not HTTP, and `$.http.fetch` only 
 | `GET /v1/next?session=…` | module → daemon | long-poll, held up to 25 s; returns one request `{ id, verb, args }` or 204. A poll in flight or ended in the last 30 s is what "answering" means |
 | `POST /v1/ack { id }` | module → daemon | pickup. Returns `{ ok: true }`, or `{ withdrawn: true }` when the daemon already gave up on it; the module then drops it |
 | `POST /v1/result { id, status, reason?, detail? }` | module → daemon | `status`: `done` / `rejected` (the action refused, e.g. "Not enough messages to compact") / `failed` (an error) |
-| `POST /v1/event { kind, … }` | module → daemon | module-originated reports: input state and session state (stage 2), thread open/park/permission (stage 3) |
+| `POST /v1/event?session=<handle> { kind, … }` | module → daemon | module-originated reports. Stage 2 bodies: `{ kind: "input", state: "empty" \| "draft" \| "dialog" }`, `{ kind: "session", status: "busy" \| "waiting" \| "idle" }`, `{ kind: "submit.dropped", id, reason }`. Stage 3: thread open/park/permission |
 
 Ack and withdraw are decided in the daemon's single event loop, so exactly one of "module acts" or "typed path acts" happens for a request.
 
@@ -110,7 +110,7 @@ Ack and withdraw are decided in the daemon's single event loop, so exactly one o
 | Verb | Args | Module action | Stage |
 |---|---|---|---|
 | `compact` | `{ instructions? }` | waits until between turns, then `$.session.compact({ instructions })`; result carries tokens before/after | 1 |
-| `submit` | `{ text }` | `$.prompt.submit({ text })` (waits for idle, never touches the box) | 2 |
+| `submit` | `{ text }` (max 100 000 chars) | `$.prompt.submit({ text })` (waits for idle, never touches the box). Declared by crew, captain, side and thread modules. Framed, not `asUser`: the text keeps its squadrant sender frame (open item 7). A submit not entered within 30 s (`SUBMIT_QUEUED_MS`) is reported `done` with `detail.queued: true`; if it is later discarded the module posts `submit.dropped` | 2 |
 | `thread.open` / `thread.send` / `thread.close` | `{ threadId, topic?, text? }` | fork + pane, send to the fork, close the pane | 3 |
 
 ### 3. Fallback rule (v1)
@@ -122,6 +122,10 @@ Ack and withdraw are decided in the daemon's single event loop, so exactly one o
 - **Timing rule.** The module waits at most 2 min for the session to go idle (`COMPACT_WAIT_MS`), which is less than the compact hold (3 min), which is less than the result timeout (10 min, from the ack). A picked compact therefore usually settles while its hold is still active; the late notice covers a compaction that runs past the hold. A result that still arrives after the hold lapsed or was released gets one correction notice: `done` → "CREW COMPACT DONE (late) [project:crew] — the module finished after the hold lapsed." (captain: "CAPTAIN COMPACT DONE (late) …"), `rejected` / `failed` → the NOT RUN text. A `done` that follows a `SessionStart(compact)` which already released the hold sends nothing (no duplicate DONE). When the daemon itself stops (registry closed) no notice is sent.
 - Not answering, `pluginControl: off`, a non-Claude agent, or a verb the module did not declare → typed path, exactly as today, logged on each fallback attempt ("<project>:<crew>: plugin <why> — typed path").
 
+- **`submit` pickup is handing over.** For a captain mailbox entry the daemon acks the entry when the module picks the submit up, so it is not delivered a second time. A submit that is refused, fails, or is dropped after a queued `done` tells the project's captain: `MESSAGE NOT DELIVERED [<label>] — <reason>. Nothing was typed into the session; send it again if it is still needed.` (a captain target has no one to tell and only logs). A `submit.dropped` after a plain `done`, `rejected` or `failed` sends no second notice.
+- **Hello fields (stage 2).** A side session's hello carries `side` and its project, from `SQUADRANT_SIDE_PROJECT` / `SQUADRANT_SIDE_NAME` (with `SQUADRANT_SIDE_SESSION=1`); a thread's from `SQUADRANT_THREAD_ID` / `SQUADRANT_THREAD_PROJECT`. Both declare only `submit`; crews and captains declare `compact` and `submit`.
+- **Waiting for a module that is booting.** The `plugin-submit` RPC may ask the daemon to wait for the module to become answering (`waitAnsweringMs`, capped at 120 000 ms in the RPC). The crew first-turn fallback uses 60 s (`FIRST_TURN_PLUGIN_WAIT_MS`), and only when the launch-arg init prompt was not written and the peer path fell back: a module that never says hello costs up to 60 s before the pane send.
+
 **Open item, future work.** This rule (30 s answering window, 5 s pickup, then typed) is v1. A better rule may replace it later, e.g. a liveness signal from Claude Code itself, or a per-verb window. The rule sits in one daemon function so it can be swapped without touching callers.
 
 ### 4. Action list: what moves, in what order
@@ -130,18 +134,18 @@ Ack and withdraw are decided in the daemon's single event loop, so exactly one o
 |---|---|---|---|---|
 | 1 | `crew compact` types `/compact <keep>` | `packages/core/src/daemon/crew-compact.ts` (`tryOne` → `cmux.send`) | `compact` verb | 1 |
 | 2 | `captain compact` types `/compact <focus>` | `packages/core/src/daemon/captain-compact.ts` | `compact` verb | 1 |
-| 3 | Draft / dialog check before typing: screen parse, cmux `input_state`, the #302 backspace probe | `packages/workspaces/src/runtimes/cmux.ts` (`sendToSurface`), `crew-pane.ts` (`confirmedSendToPane`), `delivery/defer-delivery.ts` | module reports input state (`$.prompt.read()` text, `prompt.suggest` ghost, `session.state` waiting-for-dialog) as a `/v1/event`; the daemon uses it as the `inputState` answer for that pane. No keystroke, no backspace | 2 |
-| 4 | Idle check by screen spinner (`CC_WORKING_RE`) for compact and restart | `daemon/captain-idle.ts`, `crew-compact.ts` | module reports `session.state` (busy / waiting / idle); the screen check stays for the typed path | 2 |
-| 5 | Captain mailbox delivery by pane (when the peer channel is off or gone) | `delivery/captain-delivery.ts` | `submit` verb | 2 |
-| 6 | `crew send` pane fallback (channel gone / unsupported / no task record) | `crew-spawn.ts` (`deliver`) | `submit` verb | 2 |
-| 7 | Crew first-turn paste fallback and the daemon's first-turn resend | `crew-pane.ts` (`sendFirstTurnWhenReady`, `resendCrewFirstTurn`) | `submit` verb once the module has said hello; before that (boot) the launch-arg init prompt and today's path stay | 2 |
-| 8 | Side / thread sends to unpinned sessions | `session-delivery.ts` | `submit` verb | 2 |
+| 3 | Draft / dialog check before typing: screen parse, cmux `input_state`, the #302 backspace probe | `packages/workspaces/src/runtimes/cmux.ts` (`sendToSurface`), `crew-pane.ts` (`confirmedSendToPane`), `delivery/defer-delivery.ts` | **implemented** (`plugin-control/input-defer.ts` `moduleInputDefer`, used by `daemon/delivery-loop.ts`, `captain-restart.ts` and both compact paths): module reports input state (`$.prompt.read()` text, `prompt.suggest` ghost, `session.state` waiting-for-dialog) as a `/v1/event`; the daemon uses it as the `inputState` answer for that pane. Only `draft` and `dialog` defer a typed send; `empty` never authorises typing. No keystroke, no backspace | 2 |
+| 4 | Idle check by screen spinner (`CC_WORKING_RE`) for compact and restart | `daemon/captain-idle.ts`, `crew-compact.ts` | **implemented**: `captainIdleVerdict` in `daemon/captain-idle.ts` reads the module's session state when live (used by `captain-compact.ts` and `captain-restart.ts`, which then skip the pane read); crew compact's module path never reads the screen. The screen check stays for the typed path | 2 |
+| 5 | Captain mailbox delivery by pane (when the peer channel is off or gone) | `delivery/captain-delivery.ts` | **implemented**: `daemon/delivery-loop.ts` `sendFn` offers a `submit` after the channel falls through, before the pane send | 2 |
+| 6 | `crew send` pane fallback (channel gone / unsupported / no task record) | `crew-spawn.ts` (`runCrewSend`, `pluginSubmit` dep) | **implemented**: `submit` verb, tried after the `on` channel falls through (skipped in shadow mode and when held) | 2 |
+| 7 | Crew first-turn paste fallback and the daemon's first-turn resend | `crew-pane.ts` (`sendFirstTurnWhenReady`, `resendCrewFirstTurn`) | **implemented**: `crew-spawn.ts` `sendFirstTurnPlugin` and the daemon resend `cli/src/lib/first-turn-resend.ts` submit through the module once it answers; the launch-arg init prompt and today's path stay | 2 |
+| 8 | Side / thread sends to unpinned sessions | `session-delivery.ts` (`deliverToSession`, `pluginSubmit` dep; side and thread CLI bind it for Claude records) | **implemented**: `submit` verb, before the pane and before the pinned-no-channel / peer-gone errors | 2 |
 | 9 | Thread opened as a tab | `threads.ts` (`spawnThreadTab`) | pane thread (§6) | 3 |
 | — | Captain restart types `/exit` | `daemon/captain-restart.ts` | **stays typed**: the module API has no exit; SIGTERM fallback already exists | — |
 | — | Folder-trust keypress at boot | `cli/src/lib/first-turn-peer.ts` | **stays**: it happens before the module loads | — |
 | — | `crew answer` (AskUserQuestion / permission dialog) | `crew-answer.ts` | **stays** (#918 structured answer, then keys): Claude Code draws its own consent dialogs alone; a module cannot answer one | — |
 
-Each moved action keeps its typed fallback; stages 1-2 add one failing-then-passing test per action.
+Each moved action keeps its typed fallback; stages 1-2 add one failing-then-passing test per action. `crew compact --cancel` for a compact the module already picked up prints: `Compact for <project>:<crew> is already running in the session — it cannot be cancelled.`
 
 ### 5. Lifecycle tracking keeps working
 
@@ -192,7 +196,7 @@ An allow from the module counts as consent for that call, the same as a press in
   - An input state from the module is never on its own a licence to type over a draft. It may only defer typing ("draft" / "dialog"). "Empty" still goes through the existing typed-path guard (screen parse and the #302 probe) before any keystroke.
   - A `thread.park` event is accepted only from the captain module's handle that opened that thread, and the daemon's `open → parked` transition still allows one park.
 
-  The builder settles the exact checks in stage 2 (input state) and stage 3 (park).
+  Implemented in stage 2 (registry): `ack`, `result` and `event` are bound to the handle; the newest handle per target wins; `empty` is never a licence to type; `submit.dropped` is accepted only for a request that was picked, and only once, and the daemon listens for it only after a `done` that carried `queued: true` (a late drop after any other outcome does nothing). A `thread.park` check is settled in stage 3.
 - **Closed verbs.** No shell, no free tool calls. `submit` carries text the typed path would have typed anyway.
 - **Permission answers** only for pane-thread calls (above). Managed denies always win; "allow for this thread" is never persisted.
 - **#675** (attest peer-socket senders) is unaffected: this channel does not use the peer socket.
@@ -218,7 +222,7 @@ An allow from the module counts as consent for that call, the same as a press in
 4. Which events a managed (organization-tier) plugin skips for user modules (list before relying on `tool.check` for pane threads).
 5. Pane threads and squadrant's own Claude hooks: the fork raises `SubagentStart`/`SubagentStop` and its own `PreToolUse`/`Stop` with `agent_id`. Check the native-hook lifecycle source does not read fork activity as captain activity, and that the #1068 subagent signal guard does not block a thread's legitimate captain commands (stage 3).
 6. Cost: each pane-thread turn re-sends the captain's context as the fork's prefix; cheap while the prompt cache is warm.
-7. `submit` framing: `$.prompt.submit` frames text as "The squadrant plugin sent a message"; squadrant messages already carry a sender frame. Stage 2 decides whether to submit `asUser`.
+7. `submit` framing: `$.prompt.submit` frames text as "The squadrant plugin sent a message"; squadrant messages already carry a sender frame. Resolved in stage 2: submit is framed, not `asUser`.
 
 ## Left to the builder
 
