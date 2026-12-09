@@ -451,6 +451,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
         if (!r.handled) log(`captain-compact ${project}: resume message not sent — no captain channel`);
       },
     });
+    ctx.plugin = pluginControl.registry;
     ctx.pluginSubmit = createPluginSubmit({
       route: pluginControl.registry,
       log,
@@ -470,6 +471,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       resolveSurface: compact.resolveSurface,
       activity: captainActivity,
       agentFor: captainAgent,
+      plugin: pluginControl.registry,
       signal: (pid) => { process.kill(pid, "SIGTERM"); },
       channelExpected: (project) => (captainAgent(project) ?? "claude") === "claude" && (ctx.captainChannelMode?.() ?? "off") !== "off",
       host: () => ctx.captainRestartHost,

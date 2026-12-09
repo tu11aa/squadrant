@@ -179,6 +179,8 @@ export interface DaemonContext {
    *  as before this slice. core may not import @squadrant/agents. */
   captainChannel?: import("../control-channel.js").ControlChannel;
   captainChannelMode?: () => import("../control-channel.js").ControlChannelMode;
+  /** #1246: the in-session plugin module route. Absent ⇒ typed path only. */
+  plugin?: import("../plugin-control/types.js").PluginRoute;
   /** #786: per-agent captain channels (claude peer / opencode http). When absent,
    *  behaviour is exactly as before: `captainChannel` only. */
   captainChannels?: Record<string, import("../control-channel.js").ControlChannel>;

@@ -11,6 +11,7 @@ import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PluginRoute } from "../plugin-control/types.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 import { MAX_COMPACT_INSTRUCTIONS, REGISTRY_CLOSED } from "../plugin-control/types.js";
 import { CC_WORKING_RE, COMPACT_HOLD_MS, COMPACT_TIMEOUT_MS } from "./captain-compact.js";
 
@@ -296,6 +297,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     }
     if (++p.idlePolls < IDLE_POLLS) return;
     try {
+      const busy = p.agent === "claude" ? moduleInputDefer(deps.plugin, { role: "crew", taskId }) : undefined;
+      if (busy) throw busy;
       await cmux.send(surface, p.keep ? `/compact ${p.keep}` : "/compact", { agent: p.agent, ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
       // #1087: Enter never confirmed — /compact may sit in the box. Not "sent": stay pending;

@@ -99,7 +99,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:557
   - packages/cli/src/squadrantd.ts:588
   - packages/core/src/daemon/reduce.ts:823
-  - packages/core/src/daemon/start.ts:486
+  - packages/core/src/daemon/start.ts:488
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
@@ -127,7 +127,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/reduce.ts:836
   - packages/core/src/daemon/reduce.ts:853
 - `task.quiet`
-  - packages/core/src/daemon/delivery-loop.ts:325
+  - packages/core/src/daemon/delivery-loop.ts:327
   - packages/core/src/daemon/reduce.ts:891
 - `task.warn`
   - packages/core/src/daemon/interactive-probe.ts:217

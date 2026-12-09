@@ -596,3 +596,19 @@ describe("crew compact via the plugin module", () => {
     expect(h.task.state).toBe("awaiting-input");
   });
 });
+
+// #1246: the module's draft report defers the typed /compact.
+describe("crew compact typed path with the module's input state", () => {
+  it("module draft defers the typed /compact; empty does not skip the guarded send", async () => {
+    const state = { input: "draft" };
+    const plugin = { offer: async () => ({ picked: false, why: "not-answering" }), moduleState: () => state } as unknown as PluginRoute;
+    const h = harness({ plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick(); await h.c.tick();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(1);
+    state.input = "empty";
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+});

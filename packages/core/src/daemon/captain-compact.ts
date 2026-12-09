@@ -13,6 +13,7 @@ import type { SessionActivity } from "../session-activity.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS, CC_WORKING_RE } from "./captain-idle.js";
 import { createCaptainHold, type CaptainHold } from "./captain-hold.js";
 import type { PluginRoute } from "../plugin-control/types.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 import { MAX_COMPACT_INSTRUCTIONS, REGISTRY_CLOSED } from "../plugin-control/types.js";
 
 export { CC_WORKING_RE };
@@ -232,6 +233,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       }
     }
     try {
+      const busy = moduleInputDefer(deps.plugin, { role: "captain", project });
+      if (busy) throw busy;
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude", ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
       dropCompact(project);
