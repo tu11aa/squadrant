@@ -395,7 +395,7 @@ describe("captain compact via the plugin module", () => {
     let resolve!: (r: PluginResult) => void;
     let reject!: (e: unknown) => void;
     const result = new Promise<PluginResult>((res, rej) => { resolve = res; reject = rej; });
-    return { resolve, reject, offer: async (): Promise<PluginOffer> => ({ picked: true, result }) };
+    return { resolve, reject, offer: async (): Promise<PluginOffer> => ({ picked: true, result, dropped: new Promise<string>(() => {}) }) };
   };
   const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 

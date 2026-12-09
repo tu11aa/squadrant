@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPluginRegistry, BadRequest, UnknownSession } from "../registry.js";
-import { REGISTRY_CLOSED, type PluginHello } from "../types.js";
+import { MAX_SUBMIT_TEXT, REGISTRY_CLOSED, RESULT_TIMEOUT_MS, type PluginHello } from "../types.js";
 
 const crewHello = (over: Partial<PluginHello> = {}): PluginHello => ({
   protocol: 1, role: "crew", taskId: "t1", verbs: ["compact"], ...over,
@@ -185,5 +185,122 @@ describe("plugin-control registry", () => {
     await expect(
       r.offer({ role: "captain", project: "p" }, { verb: "compact", args: { instructions: "x".repeat(20_001) } }),
     ).rejects.toThrow(BadRequest);
+  });
+
+  describe("stage 2: submit, side/thread, events", () => {
+    const sideT = { role: "side", project: "p", name: "a" } as const;
+    const submit = (text: unknown) => ({ verb: "submit", args: { text } }) as never;
+
+    it("hello for side/thread requires project and name/threadId", () => {
+      const r = make();
+      expect(() => r.hello({ role: "side", project: "p", verbs: ["submit"], protocol: 1 })).toThrow(BadRequest);
+      expect(() => r.hello({ role: "side", side: "a", verbs: ["submit"], protocol: 1 })).toThrow(BadRequest);
+      expect(() => r.hello({ role: "thread", project: "p", verbs: ["submit"], protocol: 1 })).toThrow(BadRequest);
+      expect(() => r.hello({ role: "thread", threadId: "x", verbs: ["submit"], protocol: 1 })).toThrow(BadRequest);
+      expect(() => r.hello({ role: "crew", verbs: [], protocol: 1 })).toThrow(BadRequest);
+      expect(() => r.hello({ role: "captain", verbs: [], protocol: 1 })).toThrow(BadRequest);
+      expect(() => r.hello({ role: "command", verbs: [], protocol: 1 })).not.toThrow();
+    });
+
+    it("side and thread targets match their own hello only", async () => {
+      const r = make();
+      const { session } = r.hello({ role: "side", project: "p", side: "a", verbs: ["submit"], protocol: 1 });
+      void r.next(session);
+      expect(r.answering(sideT, "submit")).toBe(session);
+      expect(r.answering({ role: "side", project: "p", name: "b" }, "submit")).toBeUndefined();
+      expect(r.answering({ role: "thread", project: "p", threadId: "a" }, "submit")).toBeUndefined();
+      expect(r.answering({ role: "captain", project: "p" }, "submit")).toBeUndefined();
+    });
+
+    it("submit offered only to a module that declared it", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      void r.next(session);
+      await expect(r.offer(target, { verb: "submit", args: { text: "hi" } })).resolves.toEqual({ picked: false, why: "not-answering" });
+    });
+
+    it("submit args validated before offering", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello({ verbs: ["submit"] }));
+      void r.next(session);
+      await expect(r.offer(target, submit(""))).rejects.toBeInstanceOf(BadRequest);
+      await expect(r.offer(target, submit(5))).rejects.toBeInstanceOf(BadRequest);
+      await expect(r.offer(target, submit("x".repeat(MAX_SUBMIT_TEXT + 1)))).rejects.toBeInstanceOf(BadRequest);
+      await expect(r.offer(target, { verb: "nope", args: {} } as never)).rejects.toBeInstanceOf(BadRequest);
+    });
+
+    it("event records input and session state for the newest handle", () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      void r.next(session);
+      r.event(session, { kind: "input", state: "draft" });
+      r.event(session, { kind: "session", status: "waiting", waitingFor: "permission prompt" });
+      expect(r.moduleState(target)).toEqual({ input: "draft", session: { status: "waiting", waitingFor: "permission prompt" } });
+    });
+
+    it("older handle's events do not change the target's state", () => {
+      const r = make();
+      const a = r.hello(crewHello()).session;
+      const b = r.hello(crewHello()).session;
+      void r.next(b);
+      r.event(a, { kind: "input", state: "draft" });
+      expect(r.moduleState(target)).toEqual({});
+      r.event(b, { kind: "input", state: "dialog" });
+      expect(r.moduleState(target)).toEqual({ input: "dialog" });
+    });
+
+    it("moduleState is undefined when the module is not live", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      const p = r.next(session, 10);
+      await vi.advanceTimersByTimeAsync(10);
+      await p;
+      r.event(session, { kind: "input", state: "draft" });
+      expect(r.moduleState(target)).toEqual({ input: "draft" });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(r.moduleState(target)).toBeUndefined();
+    });
+
+    it("bad events are rejected", () => {
+      const r = make();
+      const { session } = r.hello(crewHello());
+      expect(() => r.event(session, { kind: "wat" } as never)).toThrow(BadRequest);
+      expect(() => r.event(session, { kind: "input", state: "typing" } as never)).toThrow(BadRequest);
+      expect(() => r.event(session, { kind: "session", status: "sleeping" } as never)).toThrow(BadRequest);
+      expect(() => r.event("nope", { kind: "input", state: "draft" })).toThrow(UnknownSession);
+    });
+
+    it("submit.dropped settles dropped once, only for a request this handle picked", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello({ verbs: ["submit"] }));
+      const other = r.hello(crewHello({ taskId: "t2", verbs: ["submit"] })).session;
+      const poll = r.next(session);
+      const offered = r.offer(target, { verb: "submit", args: { text: "hi" } });
+      const got = await poll;
+      r.ack(session, got!.id);
+      const o = await offered;
+      if (!o.picked) throw new Error("not picked");
+      r.result(session, got!.id, { status: "done", detail: { queued: true } });
+      await expect(o.result).resolves.toMatchObject({ status: "done" });
+      expect(() => r.event(other, { kind: "submit.dropped", id: got!.id, reason: "x" })).toThrow(BadRequest);
+      expect(() => r.event(session, { kind: "submit.dropped", id: "never", reason: "x" })).toThrow(BadRequest);
+      r.event(session, { kind: "submit.dropped", id: got!.id, reason: "a Stop stands" });
+      await expect(o.dropped).resolves.toBe("a Stop stands");
+      expect(() => r.event(session, { kind: "submit.dropped", id: got!.id, reason: "again" })).toThrow(BadRequest);
+    });
+
+    it("a done submit result clears the result timer", async () => {
+      const r = make();
+      const { session } = r.hello(crewHello({ verbs: ["submit"] }));
+      const poll = r.next(session);
+      const offered = r.offer(target, { verb: "submit", args: { text: "hi" } });
+      const got = await poll;
+      r.ack(session, got!.id);
+      const o = await offered;
+      if (!o.picked) throw new Error("not picked");
+      r.result(session, got!.id, { status: "done", detail: { queued: true } });
+      await vi.advanceTimersByTimeAsync(RESULT_TIMEOUT_MS + 1);
+      await expect(o.result).resolves.toEqual({ status: "done", detail: { queued: true } });
+    });
   });
 });

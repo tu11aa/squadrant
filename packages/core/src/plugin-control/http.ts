@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { BadRequest, UnknownSession, type PluginRegistry } from "./registry.js";
-import { POLL_HOLD_MS, type PluginHello, type PluginResult } from "./types.js";
+import { POLL_HOLD_MS, type PluginEvent, type PluginHello, type PluginResult } from "./types.js";
 
 const MAX_BODY = 64 * 1024;
 const ROLES = ["crew", "captain", "side", "thread", "command"];
@@ -119,6 +119,14 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
         if (typeof session !== "string") throw new HttpError(400, "session required");
         const { id, result } = parseResult(b);
         registry.result(session, id, result);
+        send(res, 200, { ok: true });
+        return;
+      }
+      case "POST /v1/event": {
+        const b = await readJson(req);
+        const session = url.searchParams.get("session") ?? b.session;
+        if (typeof session !== "string") throw new HttpError(400, "session required");
+        registry.event(session, b as unknown as PluginEvent);
         send(res, 200, { ok: true });
         return;
       }

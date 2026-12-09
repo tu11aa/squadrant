@@ -3,17 +3,21 @@ import type { PluginControlMode } from "@squadrant/shared";
 import {
   ANSWERING_WINDOW_MS,
   MAX_COMPACT_INSTRUCTIONS,
+  MAX_SUBMIT_TEXT,
   PICKUP_MS,
   PLUGIN_PROTOCOL,
   POLL_HOLD_MS,
   REGISTRY_CLOSED,
   RESULT_TIMEOUT_MS,
+  type ModuleState,
+  type PluginEvent,
   type PluginHello,
   type PluginOffer,
   type PluginRequest,
   type PluginResult,
   type PluginRoute,
   type PluginTarget,
+  type PluginVerb,
 } from "./types.js";
 
 export class UnknownSession extends Error {
@@ -44,23 +48,46 @@ export type PluginRegistry = PluginRoute & {
   next(session: string, holdMs?: number, signal?: AbortSignal): Promise<PluginRequest | null>;
   ack(session: string, id: string): { ok: true } | { withdrawn: true };
   result(session: string, id: string, r: PluginResult): void;
-  answering(target: PluginTarget, verb: string): string | undefined;
+  event(session: string, body: PluginEvent): void;
   close(): void;
 };
+
+const SEP = "\0";
+const INPUT_STATES = ["empty", "draft", "dialog"];
+const SESSION_STATUSES = ["busy", "waiting", "idle"];
+
+/** Identity of a hello or a target; undefined for a role that is never a target (command). */
+function targetKey(t: PluginHello | PluginTarget): string | undefined {
+  const name = (t as PluginHello).side ?? (t as { name?: string }).name;
+  switch (t.role) {
+    case "crew": return t.taskId ? "crew:" + t.taskId : undefined;
+    case "captain": return t.project ? "captain:" + t.project : undefined;
+    case "side": return t.project && name ? "side:" + t.project + SEP + name : undefined;
+    case "thread": return t.project && t.threadId ? "thread:" + t.project + SEP + t.threadId : undefined;
+    default: return undefined;
+  }
+}
+
+const readable = (key: string): string => key.replace(SEP, "/");
 
 interface Session {
   hello: PluginHello;
   queue: PluginRequest[];
   waiter?: { resolve: (r: PluginRequest | null) => void; timer: unknown };
   lastPollEnd?: number;
+  input?: ModuleState["input"];
+  status?: NonNullable<ModuleState["session"]>;
 }
 
 interface Tracked {
   session: string;
+  verb: PluginVerb;
   state: "offered" | "picked" | "withdrawn" | "done";
   timer?: unknown;
   settleOffer: (o: PluginOffer) => void;
   settleResult?: (r: PluginResult) => void;
+  settleDropped?: (reason: string) => void;
+  droppedSettled?: boolean;
 }
 
 export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegistry {
@@ -80,18 +107,23 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
     return s;
   };
 
-  const matches = (h: PluginHello, t: PluginTarget): boolean =>
-    t.role === "crew" ? h.role === "crew" && h.taskId === t.taskId : h.role === "captain" && h.project === t.project;
+  /** The newest hello for a target, with its handle. */
+  const newest = (target: PluginTarget): { handle: string; s: Session } | undefined => {
+    const key = targetKey(target);
+    if (key === undefined) return undefined;
+    let found: { handle: string; s: Session } | undefined;
+    for (const [handle, s] of sessions) if (targetKey(s.hello) === key) found = { handle, s }; // newest hello wins
+    return found;
+  };
 
-  const answering = (target: PluginTarget, verb: string): string | undefined => {
-    let handle: string | undefined;
-    for (const [id, s] of sessions) if (matches(s.hello, target)) handle = id; // newest hello wins
-    if (handle === undefined) return undefined;
-    const s = sessions.get(handle)!;
-    if (s.hello.protocol !== PLUGIN_PROTOCOL || !s.hello.verbs.includes(verb)) return undefined;
-    const polling = s.waiter !== undefined;
-    const recent = s.lastPollEnd !== undefined && now() - s.lastPollEnd <= ANSWERING_WINDOW_MS;
-    return polling || recent ? handle : undefined;
+  const live = (s: Session): boolean =>
+    s.waiter !== undefined || (s.lastPollEnd !== undefined && now() - s.lastPollEnd <= ANSWERING_WINDOW_MS);
+
+  const answering = (target: PluginTarget, verb: PluginVerb): string | undefined => {
+    const n = newest(target);
+    if (!n) return undefined;
+    if (n.s.hello.protocol !== PLUGIN_PROTOCOL || !n.s.hello.verbs.includes(verb)) return undefined;
+    return live(n.s) ? n.handle : undefined;
   };
 
   const endPoll = (s: Session, value: PluginRequest | null): void => {
@@ -106,11 +138,12 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
   return {
     hello(h) {
       const session = newId();
-      const key = h.role === "crew" ? h.taskId : h.role === "captain" ? h.project : undefined;
-      log(`plugin-control: hello ${h.role} ${h.taskId ?? h.project ?? "-"} claude ${h.claudeVersion ?? "?"} session ${h.sessionId?.slice(0, 8) ?? "?"} protocol ${h.protocol}`);
+      const key = targetKey(h);
+      if (key === undefined && h.role !== "command") throw new BadRequest(`hello for ${h.role} lacks its identifying fields`);
+      log(`plugin-control: hello ${h.role} ${key === undefined ? "-" : readable(key.slice(key.indexOf(":") + 1))} claude ${h.claudeVersion ?? "?"} session ${h.sessionId?.slice(0, 8) ?? "?"} protocol ${h.protocol}`);
       if (key !== undefined) {
-        for (const s of sessions.values()) if (s.hello.role === h.role && (h.role === "crew" ? s.hello.taskId : s.hello.project) === key) {
-          log(`plugin-control: ${h.role} ${key} hello replaced an older session`);
+        for (const s of sessions.values()) if (targetKey(s.hello) === key) {
+          log(`plugin-control: ${h.role} ${readable(key.slice(key.indexOf(":") + 1))} hello replaced an older session`);
           break;
         }
       }
@@ -154,7 +187,10 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         t.state = "done";
         t.settleResult?.({ status: "failed", reason: "no result from the module within 10 min" });
       }, RESULT_TIMEOUT_MS);
-      t.settleOffer({ picked: true, result });
+      const dropped = new Promise<string>((resolve) => {
+        t.settleDropped = resolve;
+      });
+      t.settleOffer({ picked: true, result, dropped });
       return { ok: true };
     },
 
@@ -172,16 +208,24 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
 
     offer(target, req) {
       if (mode() === "off") return Promise.resolve({ picked: false, why: "off" });
-      const instructions = req.args.instructions;
-      if (instructions !== undefined && instructions.length > MAX_COMPACT_INSTRUCTIONS) {
-        return Promise.reject(new BadRequest("instructions exceed " + MAX_COMPACT_INSTRUCTIONS + " chars"));
+      if (req.verb === "compact") {
+        const instructions = req.args.instructions;
+        if (instructions !== undefined && instructions.length > MAX_COMPACT_INSTRUCTIONS) {
+          return Promise.reject(new BadRequest("instructions exceed " + MAX_COMPACT_INSTRUCTIONS + " chars"));
+        }
+      } else if (req.verb === "submit") {
+        const text: unknown = req.args?.text;
+        if (typeof text !== "string" || text.length === 0) return Promise.reject(new BadRequest("submit text must be a non-empty string"));
+        if (text.length > MAX_SUBMIT_TEXT) return Promise.reject(new BadRequest("submit text exceeds " + MAX_SUBMIT_TEXT + " chars"));
+      } else {
+        return Promise.reject(new BadRequest("unknown verb"));
       }
       const handle = answering(target, req.verb);
       if (handle === undefined) return Promise.resolve({ picked: false, why: "not-answering" });
       const s = sessions.get(handle)!;
-      const full: PluginRequest = { id: newId(), ...req };
+      const full = { id: newId(), ...req } as PluginRequest;
       return new Promise<PluginOffer>((resolve) => {
-        const t: Tracked = { session: handle, state: "offered", settleOffer: resolve };
+        const t: Tracked = { session: handle, verb: full.verb, state: "offered", settleOffer: resolve };
         t.timer = setTimer(() => {
           t.state = "withdrawn";
           s.queue = s.queue.filter((q) => q.id !== full.id);
@@ -192,6 +236,39 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         if (s.waiter) endPoll(s, full);
         else s.queue.push(full);
       });
+    },
+
+    moduleState(target) {
+      const n = newest(target);
+      if (!n || !live(n.s)) return undefined;
+      const out: ModuleState = {};
+      if (n.s.input !== undefined) out.input = n.s.input;
+      if (n.s.status !== undefined) out.session = n.s.status;
+      return out;
+    },
+
+    event(handle, body) {
+      const s = getSession(handle);
+      const b = body as Record<string, unknown>;
+      if (b.kind === "input") {
+        if (typeof b.state !== "string" || !INPUT_STATES.includes(b.state)) throw new BadRequest("bad input state");
+        s.input = b.state as ModuleState["input"];
+      } else if (b.kind === "session") {
+        if (typeof b.status !== "string" || !SESSION_STATUSES.includes(b.status)) throw new BadRequest("bad session status");
+        if (b.waitingFor !== undefined && typeof b.waitingFor !== "string") throw new BadRequest("waitingFor must be a string");
+        s.status = { status: b.status as "busy" | "waiting" | "idle", ...(b.waitingFor !== undefined ? { waitingFor: b.waitingFor } : {}) };
+      } else if (b.kind === "submit.dropped") {
+        if (typeof b.id !== "string") throw new BadRequest("id must be a string");
+        if (typeof b.reason !== "string") throw new BadRequest("reason must be a string");
+        const t = requests.get(b.id);
+        if (!t || t.session !== handle || t.verb !== "submit" || (t.state !== "picked" && t.state !== "done") || t.droppedSettled) {
+          throw new BadRequest("no picked submit to drop");
+        }
+        t.droppedSettled = true;
+        t.settleDropped?.(b.reason);
+      } else {
+        throw new BadRequest("unknown event kind");
+      }
     },
 
     close() {

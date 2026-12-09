@@ -116,4 +116,20 @@ describe("plugin-control http server", () => {
     await post("/v1/ack?session=" + h.session, { id: poll.json.id });
     expect((await offered).picked).toBe(true);
   });
+
+  it("event round trip over the socket", async () => {
+    const h = await post("/v1/hello", helloBody);
+    void registry.next(h.json.session, 50);
+    const e = await post("/v1/event?session=" + h.json.session, { kind: "input", state: "draft" });
+    expect(e.status).toBe(200);
+    expect(e.json).toEqual({ ok: true });
+    expect(registry.moduleState(target)).toEqual({ input: "draft" });
+    const bad = await post("/v1/event?session=" + h.json.session, { kind: "input", state: "typing" });
+    expect(bad.status).toBe(400);
+  });
+
+  it("event with unknown session is 404", async () => {
+    const e = await post("/v1/event?session=nope", { kind: "input", state: "draft" });
+    expect(e.status).toBe(404);
+  });
 });
