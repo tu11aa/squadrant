@@ -12,6 +12,8 @@ import { readNewForReader } from "../mailbox.js";
 import type { SessionActivity } from "../session-activity.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS, CC_WORKING_RE } from "./captain-idle.js";
 import { createCaptainHold, type CaptainHold } from "./captain-hold.js";
+import type { PluginRoute } from "../plugin-control/types.js";
+import { MAX_COMPACT_INSTRUCTIONS } from "../plugin-control/types.js";
 
 export { CC_WORKING_RE };
 
@@ -58,6 +60,10 @@ export interface CaptainCompactDeps {
   hold?: CaptainHold;
   /** #1179: the captain's tracked session (#1178 native activity) for the shared idle check. Absent ⇒ pane check only. */
   activity?: (project: string) => SessionActivity | undefined;
+  /** #1245: the in-session plugin module. Absent ⇒ typed path only. */
+  plugin?: PluginRoute;
+  /** #1245: captain mailbox line when a compact did not run or is unconfirmed. Absent ⇒ log only. */
+  notify?: (project: string, text: string) => void | Promise<unknown>;
 }
 
 /** #1038: the captain message that starts the post-compact turn. */
@@ -88,7 +94,9 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
 
   /** Queue (or re-arm) a compact for the project's captain; returns immediately. */
   function request(project: string, focus?: string): { queued: true } {
-    pending.set(project, { focus: focus?.trim() || DEFAULT_COMPACT_FOCUS, deadline: now() + timeoutMs, idlePolls: 0, draft: new DraftStability() });
+    const trimmed = focus?.trim();
+    if (trimmed && trimmed.length > MAX_COMPACT_INSTRUCTIONS) throw new Error(`focus text too long (max ${MAX_COMPACT_INSTRUCTIONS} chars)`);
+    pending.set(project, { focus: trimmed || DEFAULT_COMPACT_FOCUS, deadline: now() + timeoutMs, idlePolls: 0, draft: new DraftStability() });
     log(`captain-compact ${project}: queued, waiting for idle captain`);
     return { queued: true };
   }
@@ -98,8 +106,14 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     return holds.held(project);
   }
   /** #1225: false when a restart owns the captain — its hold stays, and the compact yields. */
-  const holdCompact = (project: string): boolean => holds.set(project, "compact", now() + holdMs, () =>
-    log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`));
+  const holdCompact = (project: string): boolean => holds.set(project, "compact", now() + holdMs, () => {
+    log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
+    tell(project, `CAPTAIN COMPACT UNCONFIRMED — no finish signal within ${Math.round(holdMs / 60_000)}min; delivery resumes now.`);
+  });
+  /** #1245: one captain mailbox line (best effort; absent notify ⇒ log only). */
+  function tell(project: string, text: string): void {
+    void Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+  }
   const dropCompact = (project: string) => { holds.release(project, "compact"); };
 
   /** #1015: SessionStart(source=compact) arrived for this captain — the window is over. */
@@ -113,6 +127,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     if (now() > p.deadline) {
       pending.delete(project);
       log(`captain-compact ${project}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for an idle captain (last: ${p.lastReason ?? "busy"}) — not compacted`);
+      tell(project, `CAPTAIN COMPACT NOT RUN — timed out after ${Math.round(timeoutMs / 60_000)}min waiting for an idle captain (last: ${p.lastReason ?? "busy"}). Nothing was compacted.`);
       return;
     }
     // #1179: a restart owns the captain — never type /compact into it (or into the shell it leaves behind).
@@ -160,6 +175,39 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     }
     // #1225: last check before typing, after the final await — a restart requested meanwhile owns the captain (its hold replaced ours).
     if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
+    // #1245: the captain's in-session module takes the compact itself; not picked ⇒ typed path below, same tick.
+    if (deps.plugin) {
+      let offer;
+      try { offer = await deps.plugin.offer({ role: "captain", project }, { verb: "compact", args: { instructions: p.focus } }); }
+      catch (e) { log(`captain-compact ${project}: plugin offer failed (${(e as Error).message}) — typed path`); }
+      if (offer?.picked) {
+        pending.delete(project);
+        // The hold stays until the result; a restart that took it meanwhile keeps it.
+        if (!holdCompact(project)) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
+        log(`captain-compact ${project}: sent via plugin`);
+        // Settles after this tick: never awaited here.
+        void offer.result.then(
+          (r) => r,
+          (e: unknown) => ({ status: "failed" as const, reason: (e as Error)?.message ?? "plugin error" }),
+        ).then((r) => {
+          if (r.status === "done") {
+            compactDone(project);
+            // A restart owns the captain now: it stops this session, so no resume turn.
+            if (holds.reason(project) !== "restart") {
+              deps.resume?.(project).catch((e: unknown) => log(`captain-compact ${project}: resume message failed: ${(e as Error).message}`));
+            }
+            return;
+          }
+          // A hold already released (SessionStart(compact), lapse) or taken by a restart is left alone.
+          if (!holds.release(project, "compact")) return;
+          const why = r.reason ?? r.status;
+          log(`captain-compact ${project}: plugin ${r.status} (${why}) — not compacted`);
+          tell(project, `CAPTAIN COMPACT NOT RUN — ${why}. Nothing was compacted.`);
+        });
+        return;
+      }
+      if (offer) log(`captain-compact ${project}: plugin ${offer.why} — typed path`);
+    }
     try {
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude", ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
