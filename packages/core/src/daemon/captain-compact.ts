@@ -184,7 +184,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         pending.delete(project);
         // The hold stays until the result; a restart that took it meanwhile keeps it.
         if (!holdCompact(project)) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
-        log(`captain-compact ${project}: sent via plugin`);
+        else log(`captain-compact ${project}: sent via plugin`);
         // Settles after this tick: never awaited here.
         void offer.result.then(
           (r) => r,
@@ -207,6 +207,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         return;
       }
       if (offer) log(`captain-compact ${project}: plugin ${offer.why} — typed path`);
+      // The offer can wait out the pickup window: a restart requested meanwhile owns the captain.
+      if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
     }
     try {
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude", ...(p.draft.probe ? { probe: true } : {}) });

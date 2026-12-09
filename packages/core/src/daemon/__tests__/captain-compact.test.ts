@@ -485,6 +485,22 @@ describe("captain compact via the plugin module", () => {
     expect(hold.reason("demo")).toBe("restart");
   });
 
+  it("a restart taking the hold while the offer waits blocks the typed fallback", async () => {
+    const hold = createCaptainHold();
+    let settle!: (o: PluginOffer) => void;
+    const r = route(() => new Promise<PluginOffer>((res) => { settle = res; }));
+    const h = harness({ screens: [IDLE], plugin: r.plugin, hold });
+    h.c.request("demo");
+    await h.c.tick();
+    const second = h.c.tick();
+    await new Promise((res) => setTimeout(res, 0));
+    hold.set("demo", "restart");
+    settle({ picked: false, why: "not-picked" });
+    await second;
+    expect(h.send).not.toHaveBeenCalled();
+    expect(hold.reason("demo")).toBe("restart");
+  });
+
   it("request refuses focus text over 20000 chars", () => {
     const h = harness({ screens: [IDLE] });
     expect(() => h.c.request("demo", "x".repeat(20_001))).toThrow("focus text too long (max 20000 chars)");
@@ -494,12 +510,12 @@ describe("captain compact via the plugin module", () => {
 describe("captain compact notices (#1245)", () => {
   it("queue timeout notifies", async () => {
     const notices: string[] = [];
-    const h = harness({ screens: [BUSY], timeoutMs: 5000, notify: (_p, t) => { notices.push(t); } });
+    const h = harness({ screens: [BUSY], timeoutMs: 120_000, notify: (_p, t) => { notices.push(t); } });
     h.c.request("demo");
     await h.c.tick();
-    h.advance(6000);
+    h.advance(121_000);
     await h.c.tick();
-    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — timed out after 0min waiting for an idle captain (last: turn-in-flight). Nothing was compacted."]);
+    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — timed out after 2min waiting for an idle captain (last: turn-in-flight). Nothing was compacted."]);
   });
 
   it("hold lapse notifies", async () => {
