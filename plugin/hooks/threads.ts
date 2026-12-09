@@ -1,0 +1,305 @@
+// Pane-thread logic for the module: pure or dependency-injected, with no claude-code value import, so vitest drives it.
+// #1196. Hook wiring lives elsewhere.
+import type { PluginResult } from "./control-loop.ts";
+
+// ---- thread state -------------------------------------------------------------------------------
+
+export type ThreadStatus = "starting" | "thinking" | "idle" | "parking" | "closing" | "lost";
+export interface Turn {
+  who: "you" | "fork" | "note";
+  text: string;
+}
+export interface Ask {
+  id: string;
+  tool: string;
+  summary: string;
+  key: string;
+}
+export interface ThreadView {
+  id: string;
+  topic: string;
+  agentId: string;
+  paneId: string;
+  status: ThreadStatus;
+  log: Turn[];
+  activity?: string;
+  asks: Ask[];
+  /** Grant keys the operator chose "for this thread" on. */
+  grants: string[];
+  /** Observed actions (describeAction lines), in order. */
+  actions: string[];
+}
+
+const patch = (list: ThreadView[], id: string, fn: (t: ThreadView) => ThreadView): ThreadView[] =>
+  list.map((t) => (t.id === id ? fn(t) : t));
+
+export function addThread(list: ThreadView[], t: Pick<ThreadView, "id" | "topic" | "agentId" | "paneId"> & Partial<ThreadView>): ThreadView[] {
+  return [...list, { status: "starting", log: [], asks: [], grants: [], actions: [], ...t }];
+}
+export const say = (list: ThreadView[], id: string, turn: Turn): ThreadView[] => patch(list, id, (t) => ({ ...t, log: [...t.log, turn] }));
+export const setStatus = (list: ThreadView[], id: string, status: ThreadStatus, activity?: string): ThreadView[] =>
+  patch(list, id, (t) => ({ ...t, status, activity }));
+export const takeAction = (list: ThreadView[], id: string, action: string): ThreadView[] =>
+  patch(list, id, (t) => (t.actions.includes(action) ? t : { ...t, actions: [...t.actions, action] }));
+export const addAsk = (list: ThreadView[], id: string, ask: Ask): ThreadView[] => patch(list, id, (t) => ({ ...t, asks: [...t.asks, ask] }));
+export const resolveAsk = (list: ThreadView[], id: string, askId: string): ThreadView[] =>
+  patch(list, id, (t) => ({ ...t, asks: t.asks.filter((a) => a.id !== askId) }));
+export const addGrant = (list: ThreadView[], id: string, key: string): ThreadView[] =>
+  patch(list, id, (t) => (t.grants.includes(key) ? t : { ...t, grants: [...t.grants, key] }));
+
+// ---- grants -------------------------------------------------------------------------------------
+
+const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const SHELL_OPERATORS = /[;&|><`\n]|\$\(/;
+
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+/** The key an "allow for this thread" grant is stored and matched under. A compound command only matches itself. */
+export function grantKey(tool: string, input: unknown): string {
+  const i = obj(input);
+  if (tool === "Bash" && typeof i.command === "string") {
+    const cmd = i.command.trim();
+    if (SHELL_OPERATORS.test(cmd)) return "Bash=" + cmd;
+    return "Bash:" + cmd.split(/\s+/).slice(0, 2).join(" ");
+  }
+  if (FILE_TOOLS.has(tool) && typeof i.file_path === "string") return tool + "=" + i.file_path;
+  return tool;
+}
+
+// ---- action log ---------------------------------------------------------------------------------
+
+export interface ObservedAction {
+  crew: string;
+  action: string;
+}
+
+const CREW_ACTIONS = new Set(["spawn", "send", "answer", "compact", "stop", "close", "approve"]);
+const READ_MCP = /(read|list|status|show|get|search|find)/;
+
+/** Line the park merges into the decision's actions, or undefined for a read. Format: "<crew>\t<action>". */
+export function describeAction(tool: string, input: unknown): string | undefined {
+  const i = obj(input);
+  if (tool === "Bash" && typeof i.command === "string") {
+    const m = /^\s*squadrant\s+crew\s+(\w+)((?:\s+\S+)*)/.exec(i.command);
+    if (!m || !CREW_ACTIONS.has(m[1]!)) return undefined;
+    const words = (m[2] ?? "").trim().split(/\s+/).filter(Boolean);
+    let name: string | undefined;
+    const positional: string[] = [];
+    for (let k = 0; k < words.length; k++) {
+      if (words[k] === "--name") name = words[++k]?.replace(/^["']|["']$/g, "");
+      else if (!words[k]!.startsWith("-")) positional.push(words[k]!.replace(/^["']|["']$/g, ""));
+    }
+    const crew = name ?? (m[1] === "spawn" ? undefined : positional[1]) ?? "thread";
+    return crew + "\t" + i.command.trim().replace(/\s+/g, " ").slice(0, 160);
+  }
+  if (tool.startsWith("mcp__squadrant__")) {
+    const verb = tool.slice("mcp__squadrant__".length);
+    if (READ_MCP.test(verb)) return undefined;
+    const crew = typeof i.name === "string" ? i.name : typeof i.crew === "string" ? i.crew : "thread";
+    return crew + "\t" + verb;
+  }
+  if (FILE_TOOLS.has(tool)) {
+    const p = i.file_path ?? i.notebook_path;
+    return typeof p === "string" ? "thread\t" + tool + " " + p : undefined;
+  }
+  if (tool === "SendMessage") {
+    return "thread\tSendMessage" + (typeof i.to === "string" ? " to " + i.to : "");
+  }
+  return undefined;
+}
+
+/** Split a describeAction line back into the record's {crew, action}. */
+export function toObserved(line: string): ObservedAction {
+  const k = line.indexOf("\t");
+  return k < 0 ? { crew: "thread", action: line } : { crew: line.slice(0, k), action: line.slice(k + 1) };
+}
+
+// ---- decision record ----------------------------------------------------------------------------
+
+/** Mirrors the shape parseDecisionRecord (packages/core/src/threads.ts) accepts. */
+export interface ForkRecord {
+  question?: string;
+  decision?: string;
+  reasons: string[];
+  rejected: string[];
+  actions: ObservedAction[];
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : []);
+
+/** Tolerant of prose or a code fence around one JSON object. Undefined when no usable object is there. */
+export function parseForkRecord(answer: string): ForkRecord | undefined {
+  const start = answer.indexOf("{");
+  const end = answer.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  let o: Record<string, unknown>;
+  try {
+    o = obj(JSON.parse(answer.slice(start, end + 1)));
+  } catch {
+    return undefined;
+  }
+  if (typeof o.decision !== "string" && typeof o.question !== "string") return undefined;
+  return {
+    question: typeof o.question === "string" ? o.question : undefined,
+    decision: typeof o.decision === "string" ? o.decision : undefined,
+    reasons: strings(o.reasons),
+    rejected: strings(o.rejected),
+    actions: Array.isArray(o.actions)
+      ? o.actions
+          .filter((a) => typeof obj(a).action === "string")
+          .map((a) => ({ crew: typeof obj(a).crew === "string" ? (obj(a).crew as string) : "thread", action: obj(a).action as string }))
+      : [],
+  };
+}
+
+/** The JSON string for `squadrant thread park`: the fork's record plus the actions the module saw, de-duplicated. */
+export function mergeDecision(rec: ForkRecord | undefined, topic: string, observed: string[]): string {
+  const seen = new Set<string>();
+  const actions: ObservedAction[] = [];
+  for (const a of [...(rec?.actions ?? []), ...observed.map(toObserved)]) {
+    const k = a.crew + "\t" + a.action;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    actions.push(a);
+  }
+  return JSON.stringify({
+    question: rec?.question?.trim() || topic,
+    decision: rec?.decision?.trim() || "not decided: " + topic,
+    reasons: rec?.reasons ?? [],
+    rejected: rec?.rejected ?? [],
+    actions,
+  });
+}
+
+// ---- asks ---------------------------------------------------------------------------------------
+
+export type PresentChoice = "once" | "thread" | "deny" | { deny: string };
+export interface AskEvent {
+  threadId: string;
+  tool: string;
+  input: unknown;
+}
+export interface AskVerdict {
+  decision: "allow" | "deny";
+  reason?: string;
+}
+export interface AskDeps {
+  judge?(e: AskEvent): Promise<{ decision: string; reason?: string }>;
+  /** Shows the ask to the operator. */
+  present(ask: Ask & { threadId: string }): Promise<PresentChoice>;
+}
+
+/**
+ * Decides a thread fork's tool call Claude already voted "ask" on. Fails closed: anything thrown, or a cancelled
+ * thread, is a deny.
+ */
+export function makeAskDecider(deps: AskDeps) {
+  const grants = new Map<string, Set<string>>();
+  const pending = new Map<string, Set<() => void>>();
+  let n = 0;
+
+  const decide = async (e: AskEvent): Promise<AskVerdict> => {
+    try {
+      const key = grantKey(e.tool, e.input);
+      if (grants.get(e.threadId)?.has(key)) return { decision: "allow" };
+      if (deps.judge) {
+        const j = await deps.judge(e);
+        if (j.decision === "allow" || j.decision === "deny") return { decision: j.decision, reason: j.reason };
+      }
+      const ask = { id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: describeAction(e.tool, e.input)?.replace(/^[^\t]*\t/, "") ?? e.tool, key };
+      let cancel!: () => void;
+      const cancelled = new Promise<"cancelled">((r) => (cancel = () => r("cancelled")));
+      let set = pending.get(e.threadId);
+      if (!set) pending.set(e.threadId, (set = new Set()));
+      set.add(cancel);
+      let choice: PresentChoice | "cancelled";
+      try {
+        choice = await Promise.race([deps.present(ask), cancelled]);
+      } finally {
+        set.delete(cancel);
+      }
+      if (choice === "once") return { decision: "allow" };
+      if (choice === "thread") {
+        let g = grants.get(e.threadId);
+        if (!g) grants.set(e.threadId, (g = new Set()));
+        g.add(key);
+        return { decision: "allow" };
+      }
+      if (typeof choice === "object") return { decision: "deny", reason: choice.deny };
+      return { decision: "deny" };
+    } catch {
+      return { decision: "deny" };
+    }
+  };
+
+  /** Resolves the thread's pending asks as deny (park, close, lost). Also forgets its grants. */
+  const cancelAsks = (threadId: string): void => {
+    for (const c of pending.get(threadId) ?? []) c();
+    pending.delete(threadId);
+    grants.delete(threadId);
+  };
+
+  return { decide, cancelAsks };
+}
+
+// ---- verb handlers ------------------------------------------------------------------------------
+
+export interface ThreadOpenDeps {
+  /** Starts the fork. A refusal (no fork exists, or the engine denied it) comes back as deny. */
+  spawn(a: { topic: string; prompt: string }): Promise<{ agentId: string; sessionId?: string } | { deny: string }>;
+  /** Places the pane; false when it could not be placed. */
+  openPane(a: { threadId: string; topic: string; agentId: string }): Promise<boolean>;
+  add(a: { threadId: string; topic: string; agentId: string; paneId: string }): void;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v : undefined);
+
+export function makeThreadOpenHandler(d: ThreadOpenDeps): (args: { threadId?: unknown; topic?: unknown; prompt?: unknown }, ctx: { id: string }) => Promise<PluginResult> {
+  return async (args) => {
+    const threadId = str(args?.threadId);
+    const topic = str(args?.topic);
+    const prompt = str(args?.prompt);
+    if (!threadId || !topic || !prompt) return { status: "failed", reason: "threadId, topic and prompt must be non-empty strings" };
+    let spawned: Awaited<ReturnType<ThreadOpenDeps["spawn"]>>;
+    try {
+      spawned = await d.spawn({ topic, prompt });
+    } catch (e) {
+      return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
+    }
+    if ("deny" in spawned) return { status: "failed", reason: "fork refused: " + spawned.deny };
+    d.add({ threadId, topic, agentId: spawned.agentId, paneId: "thread-" + threadId });
+    let placed = false;
+    try {
+      placed = await d.openPane({ threadId, topic, agentId: spawned.agentId });
+    } catch {
+      /* the fork runs; the operator can reopen the pane */
+    }
+    return { status: "done", detail: { agentId: spawned.agentId, sessionId: spawned.sessionId, placed } };
+  };
+}
+
+export function makeThreadParkHandler(d: { startPark(threadId: string): Promise<void> }): (args: { threadId?: unknown }) => Promise<PluginResult> {
+  return async (args) => {
+    const threadId = str(args?.threadId);
+    if (!threadId) return { status: "failed", reason: "threadId must be a non-empty string" };
+    try {
+      await d.startPark(threadId);
+      return { status: "done" };
+    } catch (e) {
+      return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
+    }
+  };
+}
+
+export function makeThreadCloseHandler(d: { close(threadId: string): Promise<void> }): (args: { threadId?: unknown }) => Promise<PluginResult> {
+  return async (args) => {
+    const threadId = str(args?.threadId);
+    if (!threadId) return { status: "failed", reason: "threadId must be a non-empty string" };
+    try {
+      await d.close(threadId);
+      return { status: "done" };
+    } catch (e) {
+      return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
+    }
+  };
+}
