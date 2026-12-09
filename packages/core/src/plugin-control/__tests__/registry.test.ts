@@ -31,6 +31,18 @@ describe("plugin-control registry", () => {
     if (o.picked) await expect(o.result).resolves.toEqual({ status: "done" });
   });
 
+  it("an aborted poll stops counting as in flight", async () => {
+    const r = make();
+    const { session } = r.hello(crewHello());
+    const ac = new AbortController();
+    const p = r.next(session, 25_000, ac.signal);
+    expect(r.answering(target, "compact")).toBe(session);
+    ac.abort();
+    await expect(p).resolves.toBeNull();
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(r.answering(target, "compact")).toBeUndefined();
+  });
+
   it("queued offer is handed to the next poll", async () => {
     const r = make();
     const { session } = r.hello(crewHello());

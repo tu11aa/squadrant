@@ -40,7 +40,7 @@ export interface PluginRegistryDeps {
 
 export type PluginRegistry = PluginRoute & {
   hello(h: PluginHello): { session: string };
-  next(session: string, holdMs?: number): Promise<PluginRequest | null>;
+  next(session: string, holdMs?: number, signal?: AbortSignal): Promise<PluginRequest | null>;
   ack(session: string, id: string): { ok: true } | { withdrawn: true };
   result(session: string, id: string, r: PluginResult): void;
   answering(target: PluginTarget, verb: string): string | undefined;
@@ -109,7 +109,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       return { session };
     },
 
-    next(handle, holdMs = POLL_HOLD_MS) {
+    next(handle, holdMs = POLL_HOLD_MS, signal) {
       const s = getSession(handle);
       endPoll(s, null); // a newer poll supersedes an older one
       const queued = s.queue.shift();
@@ -119,7 +119,14 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       }
       return new Promise<PluginRequest | null>((resolve) => {
         const timer = setTimer(() => endPoll(s, null), holdMs);
-        s.waiter = { resolve, timer };
+        const waiter = { resolve, timer };
+        s.waiter = waiter;
+        // The HTTP client hung up: stop counting this session as mid-poll.
+        const cancel = () => {
+          if (s.waiter === waiter) endPoll(s, null);
+        };
+        if (signal?.aborted) cancel();
+        else signal?.addEventListener("abort", cancel, { once: true });
       });
     },
 
