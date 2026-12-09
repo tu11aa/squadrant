@@ -41,6 +41,24 @@ describe("createPluginControl", () => {
     await expect(post("/v1/hello", {})).rejects.toBeDefined();
   });
 
+  it("two instances on different roots both answer hello", async () => {
+    const root2 = mkdtempSync(join(tmpdir(), "pcw2-"));
+    const sock2 = join(root2, "plugin-control", "control.sock");
+    const a = createPluginControl({ socketPath: sock, log: () => {}, mode: () => "on" });
+    const b = createPluginControl({ socketPath: sock2, log: () => {}, mode: () => "on" });
+    await Promise.all([a.ready, b.ready]);
+    const h = (s: string) => new Promise<number>((resolve, reject) => {
+      const req = request({ socketPath: s, method: "POST", path: "/v1/hello" }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode!)); });
+      req.on("error", reject);
+      req.end(JSON.stringify({ protocol: 1, role: "crew", taskId: "t1", verbs: ["compact"] }));
+    });
+    expect(await h(sock)).toBe(200);
+    expect(await h(sock2)).toBe(200);
+    await a.close();
+    await b.close();
+    rmSync(root2, { recursive: true, force: true });
+  });
+
   it("logs a listen failure and still returns a usable registry", async () => {
     mkdirSync(join(root, "plugin-control"), { recursive: true });
     // a directory at the socket path cannot be unlinked as a file, so listen fails

@@ -420,7 +420,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   if (daemonCmux) {
     // #1245: the in-session module's control socket; mode is read per offer (no bounce).
     pluginControl = createPluginControl({
-      socketPath: pluginControlSocketPath(),
+      socketPath: pluginControlSocketPath(stateRoot),
       log,
       mode: () => resolvePluginControlMode(loadConfig().defaults),
     });

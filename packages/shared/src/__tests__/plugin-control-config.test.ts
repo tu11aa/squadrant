@@ -16,6 +16,10 @@ describe("resolvePluginControlMode (#1245)", () => {
 });
 
 describe("pluginControlSocketPath (#1245)", () => {
+  it("takes an explicit root", () => {
+    expect(pluginControlSocketPath("/r")).toBe("/r/plugin-control/control.sock");
+  });
+
   const prev = process.env.SQUADRANT_STATE_DIR;
   afterEach(() => {
     if (prev === undefined) delete process.env.SQUADRANT_STATE_DIR;

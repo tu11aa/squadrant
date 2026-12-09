@@ -87,9 +87,9 @@ export function stateRoot(): string {
   return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "squadrant");
 }
 
-/** #1245: the daemon's plugin control socket; follows stateRoot(). */
-export function pluginControlSocketPath(): string {
-  return join(stateRoot(), "plugin-control", "control.sock");
+/** #1245: the daemon's plugin control socket; `root` defaults to stateRoot(). */
+export function pluginControlSocketPath(root: string = stateRoot()): string {
+  return join(root, "plugin-control", "control.sock");
 }
 
 /** Daemon log directory; follows stateRoot(). */
