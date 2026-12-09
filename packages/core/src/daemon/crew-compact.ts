@@ -10,6 +10,8 @@ import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { titleFor } from "../crew-protocol.js";
+import type { PluginRoute } from "../plugin-control/types.js";
+import { MAX_COMPACT_INSTRUCTIONS } from "../plugin-control/types.js";
 import { CC_WORKING_RE, COMPACT_HOLD_MS, COMPACT_TIMEOUT_MS } from "./captain-compact.js";
 
 /** #1125: how long a queued crew compact may wait to run before it counts as failed and is dropped
@@ -48,6 +50,8 @@ export interface CrewCompactDeps {
   injectedSurfaces?: Record<string, PaneRef>;
   /** #1089: a compact is a turn that never emits `Stop`; close it with a turn-end (liveness, never terminal). */
   endTurn?: (project: string, taskId: string) => void;
+  /** #1245: the in-session plugin module. Absent ⇒ typed path only. */
+  plugin?: PluginRoute;
 }
 
 export function createCrewCompact(deps: CrewCompactDeps) {
@@ -114,6 +118,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
       throw new Error(`Crew '${name}' runs ${task.provider}, which squadrant cannot compact from outside — spawn a fresh crew with a brief instead.`);
     }
     const kept = keep?.trim() || undefined;
+    if (kept && kept.length > MAX_COMPACT_INSTRUCTIONS) throw new Error(`keep text too long (max ${MAX_COMPACT_INSTRUCTIONS} chars)`);
     // #1125: at most one queued compact per crew — a repeat request joins it (a new --keep replaces the old one).
     const existing = pending.get(task.id);
     if (existing) {
@@ -224,6 +229,36 @@ export function createCrewCompact(deps: CrewCompactDeps) {
       p.lastReason = BUSY_STATES.has(task.state) ? `state-${task.state}` : "tool-open";
       noteWaiting(p);
       return;
+    }
+    // #1245: a claude crew whose in-session module answers takes the compact itself; the module waits
+    // between turns, so idle polls come from task state alone (no screen read). Not picked ⇒ typed path below.
+    if (deps.plugin && p.agent === "claude") {
+      if (++p.idlePolls < IDLE_POLLS) return;
+      let offer;
+      try { offer = await deps.plugin.offer({ role: "crew", taskId }, { verb: "compact", args: { instructions: p.keep } }); }
+      catch (e) { log(`crew-compact ${label}: plugin offer failed (${(e as Error).message}) — typed path`); }
+      if (offer?.picked) {
+        pending.delete(taskId);
+        compactBegin(p.project, taskId);
+        const hold = { until: now() + holdMs, project: p.project, name: p.name };
+        holds.set(taskId, hold);
+        log(`crew-compact ${label}: sent via plugin`);
+        // Settles after this tick: never awaited here. A hold already released (SessionStart(compact), cancel) is left alone.
+        void offer.result.then(
+          (r) => r,
+          (e: unknown) => ({ status: "failed" as const, reason: (e as Error)?.message ?? "plugin error" }),
+        ).then((r) => {
+          if (r.status === "done") { compactDone(taskId); return; }
+          if (holds.get(taskId) !== hold) return;
+          holds.delete(taskId);
+          compacting.delete(taskId);
+          const why = r.reason ?? r.status;
+          log(`crew-compact ${label}: plugin ${r.status} (${why}) — not compacted`);
+          tell(p.project, `CREW COMPACT NOT RUN [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${p.project} ${p.name}' when you want it.`);
+        });
+        return;
+      }
+      if (offer) log(`crew-compact ${label}: plugin ${offer.why} — typed path`);
     }
     const surface = await resolveSurface(p.project, p.name);
     if (!surface) { p.lastReason = "no-surface"; noteWaiting(p); return; }

@@ -5,6 +5,7 @@ import { createCrewCompact } from "../crew-compact.js";
 import { reduce } from "../../state-machine.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
+import type { PluginOffer, PluginResult, PluginRoute } from "../../plugin-control/types.js";
 
 const SURFACE = { workspaceId: "w", surfaceId: "s", title: "🔧 demo:crew-1" };
 const BUSY = "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)\n╭──╮\n│ > │\n╰──╯";
@@ -13,7 +14,7 @@ const IDLE = "╭──╮\n│ > │\n╰──╯\n  ⏵⏵ accept edits on";
 const rec = (o: Partial<TaskRecord> = {}): TaskRecord =>
   ({ id: "t1", project: "demo", name: "crew-1", provider: "claude", state: "awaiting-input", createdAt: 1, ...o }) as TaskRecord;
 
-function harness(o: { task?: Partial<TaskRecord>; screens?: string[]; send?: () => Promise<void>; holdMs?: number; surface?: boolean; hangSurface?: boolean; notify?: (p: string, t: string) => void } = {}) {
+function harness(o: { task?: Partial<TaskRecord>; screens?: string[]; send?: () => Promise<void>; holdMs?: number; surface?: boolean; hangSurface?: boolean; notify?: (p: string, t: string) => void; plugin?: PluginRoute } = {}) {
   let t = 1000;
   const logs: string[] = [];
   const task = rec({ attempts: [], ...o.task });
@@ -27,7 +28,7 @@ function harness(o: { task?: Partial<TaskRecord>; screens?: string[]; send?: () 
   } as unknown as DaemonSurfaceDriver;
   // #1089: endTurn runs the real reducer over the shared record, as the daemon's ingest does.
   const c = createCrewCompact({
-    cmux, log: (l) => logs.push(l), now: () => t, holdMs: o.holdMs, notify: o.notify,
+    cmux, log: (l) => logs.push(l), now: () => t, holdMs: o.holdMs, notify: o.notify, plugin: o.plugin,
     endTurn: (_p, id) => { Object.assign(task, reduce(task, { type: "task.turn.completed", id, turnId: "compact" }, t)); },
     tasks: () => [task], captainTitle: () => "demo-captain",
     injectedSurfaces: o.surface === false ? {} : { "demo:crew-1": SURFACE },
@@ -396,5 +397,126 @@ describe("crew compact", () => {
     h.c.compactBegin("demo", "t1");
     h.c.compactDone("t1");
     expect(h.task.state).toBe("blocked");
+  });
+});
+
+// #1245: crew compact through the in-session plugin module; the typed path is the fallback.
+describe("crew compact via the plugin module", () => {
+  function route(offer: PluginOffer | (() => Promise<PluginOffer>)) {
+    const offer_ = vi.fn(async (..._a: unknown[]) => (typeof offer === "function" ? offer() : offer));
+    return { plugin: { offer: offer_ } as unknown as PluginRoute, offer: offer_ };
+  }
+  const picked = () => {
+    let settle!: (r: PluginResult) => void;
+    const result = new Promise<PluginResult>((r) => { settle = r; });
+    return { offer: { picked: true, result } as PluginOffer, settle };
+  };
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+  it("module path: no cmux.send, hold set, DONE notice after result done", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const r = route(p.offer);
+    const h = harness({ plugin: r.plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1", "keep PR 7");
+    await h.c.tick(); // idle poll 1
+    expect(r.offer).not.toHaveBeenCalled();
+    await h.c.tick(); // idle poll 2 -> offer
+    expect(r.offer).toHaveBeenCalledWith({ role: "crew", taskId: "t1" }, { verb: "compact", args: { instructions: "keep PR 7" } });
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(0);
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(true);
+    expect(h.logs.some((l) => l.endsWith("sent via plugin"))).toBe(true);
+    p.settle({ status: "done" });
+    await flush();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    expect(notices.some((n) => n.startsWith("CREW COMPACT DONE"))).toBe(true);
+  });
+
+  it("long keep goes to the module verbatim", async () => {
+    const keep = "k".repeat(1600);
+    const r = route(picked().offer);
+    const h = harness({ plugin: r.plugin });
+    await h.c.request("demo", "crew-1", keep);
+    await h.c.tick(); await h.c.tick();
+    expect((r.offer.mock.calls[0][1] as { args: { instructions: string } }).args.instructions).toBe(keep);
+  });
+
+  it("a keep over the module limit is refused at request", async () => {
+    const h = harness({ plugin: route(picked().offer).plugin });
+    await expect(h.c.request("demo", "crew-1", "k".repeat(20_001))).rejects.toThrow("keep text too long (max 20000 chars)");
+  });
+
+  it("rejected => NOT RUN notice, hold released, no typed send, no lapse notice", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    p.settle({ status: "rejected", reason: "busy" });
+    await flush();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(notices).toEqual(["CREW COMPACT NOT RUN [demo:crew-1] — busy. The crew was NOT compacted; re-run 'squadrant crew compact demo crew-1' when you want it."]);
+    h.advance(60 * 60_000);
+    await h.c.tick();
+    expect(notices).toHaveLength(1);
+  });
+
+  it("a failed result arriving after the hold was already released is ignored", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.c.compactDone("t1"); // SessionStart(compact) first
+    notices.length = 0;
+    p.settle({ status: "failed", reason: "late" });
+    await flush();
+    expect(notices).toEqual([]);
+  });
+
+  it("not-picked => typed /compact in the same tick", async () => {
+    const h = harness({ plugin: route({ picked: false, why: "not-picked" }).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick();
+    await h.c.tick();
+    expect(h.send).toHaveBeenCalledWith(SURFACE, "/compact", { agent: "claude" });
+    expect(h.logs.some((l) => l.includes("plugin not-picked — typed path"))).toBe(true);
+  });
+
+  it("not-answering => typed path unchanged", async () => {
+    const h = harness({ plugin: route({ picked: false, why: "not-answering" }).plugin });
+    await h.c.request("demo", "crew-1", "x");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledWith(SURFACE, "/compact x", { agent: "claude" });
+  });
+
+  it("an offer that throws falls through to the typed path", async () => {
+    const h = harness({ plugin: route(async () => { throw new Error("boom"); }).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(h.logs.some((l) => l.includes("plugin offer failed (boom)"))).toBe(true);
+  });
+
+  it("opencode crew is never offered", async () => {
+    const r = route(picked().offer);
+    const h = harness({ plugin: r.plugin, task: { provider: "opencode" } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(r.offer).not.toHaveBeenCalled();
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1089: turn closed after done even without PreCompact", async () => {
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.task.state = "working";
+    p.settle({ status: "done" });
+    await flush();
+    expect(h.task.state).toBe("awaiting-input");
   });
 });
