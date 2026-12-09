@@ -1,0 +1,214 @@
+# Claude plugin control: design (#1244, epic #1243)
+
+Date: 2026-12-08 · Status: design (stage 0, no code) · Issues: [#1243](https://github.com/tu11aa/squadrant/issues/1243) (epic), [#1244](https://github.com/tu11aa/squadrant/issues/1244) (this design), [#1245](https://github.com/tu11aa/squadrant/issues/1245) (stage 1: compact), [#1246](https://github.com/tu11aa/squadrant/issues/1246) (stage 2: other typed actions), [#1196](https://github.com/tu11aa/squadrant/issues/1196) (stage 3: thread pane)
+
+Diagram: [`docs/diagrams/2026-12-08-claude-plugin-control.html`](../diagrams/2026-12-08-claude-plugin-control.html).
+
+## Names
+
+| Name | Meaning |
+|---|---|
+| the module | squadrant's Claude Code hooks module ("mod"): `plugin/hooks/register.ts`, shipped in the existing squadrant plugin |
+| control socket | the daemon's new HTTP-over-unix-socket endpoint for the module: `<stateRoot>/plugin-control/control.sock` |
+| request | one daemon → module job: `{ id, verb, args }` |
+| verb | the closed list of things a request can ask: `compact`, `submit`, `thread.*` (below) |
+| answering | the module polled the control socket within the last 30 s and declared the verb in its hello |
+| pickup | the module's `ack` of a request. Before pickup the daemon may withdraw it; after pickup only the module acts |
+| typed path | today's pane typing through cmux (`cmux.send`, `pasteToPane`, `sendKeyToPane`, the #302 backspace probe) |
+| pane thread | a thread (#1196) run as a fork of the captain session, shown in a Claude Code pane beside the captain chat |
+| tab thread | today's thread: its own cmux tab with its own session (`packages/core/src/threads.ts`) |
+| #1087 | "pane sends outside crew send skip confirmed submit: /compact Enter lands as newline" |
+| #1124 | "crew send drops a middle chunk of a long multi-line message (typed delivery)" |
+| #1237 | "probe a stable screen-parsed draft like mailbox delivery" (ghost suggestion read as a draft) |
+| #1089 | "crew task stays 'working' after /compact" (compact turn closed from `SessionStart(compact)`) |
+| #1181 | "Captain delivery shape" (one shape for captain-bound messages) |
+| #675 | "Secure local control surfaces" (attest peer-socket senders) |
+
+## Why
+
+For Claude sessions squadrant still drives several actions by typing into the cmux pane and guessing what the screen shows. Each guess has produced a bug: a ghost prompt suggestion read as a draft (#1237), Enter landing as a newline (#1087), a dropped chunk of a long message (#1124), and on 2026-12-07 a daemon-typed `/compact <keep>` over ~800 characters that Claude Code 2.1.337 wrapped in `<pasted_content>`, so it never ran; the daemon only logged "hold lapsed".
+
+The thread-pane spike (`artifacts/research/2026-12-07-thread-pane-spike.md`, local branch `crew/thread-pane`) proved on Claude Code 2.1.337 that a module running inside the session can do these things without typing: `$.session.compact({ instructions })` compacts between turns and leaves a draft untouched; `$.prompt.read()` returns the box text, with the ghost suggestion arriving separately on `prompt.suggest`; `$.prompt.submit` starts a turn without touching the box; `$.agent.spawn({ subagentType: "fork" })` plus a pane runs a side discussion with one decision back.
+
+## Goals, non-goals, anti-goals
+
+**Goals**
+- Every pane-typing action for a Claude captain / crew / side session goes through the module when it is loaded and answering.
+- The typed path stays, unchanged, as the fallback: for opencode/codex/gemini, and for a Claude session whose module is absent, off or not answering.
+- Threads move into a Claude Code pane in the captain session, with full captain functionality (operator decisions 2-5).
+- A compact that did not run is reported to the captain, never only logged.
+
+**Non-goals**
+- Other agents. They keep their native channels or the typed path (multi-agent direction: this is Claude's tier within #1029, behind the same fallback seam).
+- Replacing the Claude peer socket. Crew sends and captain delivery already go over it (`controlChannel: on`, `captainChannel: on`); the module covers what the socket cannot do (slash commands, input state, forks, panes).
+- Shell launch lines (`cd … && claude …` typed into a fresh shell). They are not Claude input.
+
+**Anti-goals** (failure even if it works)
+- The module types over, or loses, a draft.
+- An action runs twice (module and typed path both act on one request).
+- Something other than the daemon can make a session act through the module (peer message, file another tool drops).
+- A permission prompt hangs where nobody can see it.
+- Auto-compaction of any kind (decision 6): the module compacts only on an explicit `crew compact` / `captain compact`.
+
+## Operator decisions (settled)
+
+1. For Claude sessions, replace every pane-typing action with the module; the typed path stays as fallback for other agents and when the module is not loaded / not answering (2026-12-08).
+2. Threads move into a Claude Code pane; side sessions stay their own tabs; tab threads stay as fallback (non-Claude captain, no room for a pane).
+3. A pane thread has full captain functionality: same tools, permissions and rules. No read-only guard (the spike's read-only gate, commit `88e58d04`, is rejected).
+4. A permission prompt raised by a pane thread shows in that thread's pane and is answered there.
+5. Park goes through squadrant's thread park path (daemon guarantees exactly-once); thread records live in squadrant's thread store with the fork's `agentId`, not in `$.state`. The decision lists the actions the thread took.
+6. Never auto-compact.
+
+Answered for this design (2026-12-09, via the captain): Q1 request channel = long-poll a daemon-owned unix socket in squadrant's own state dir; Q2 module ships in the existing plugin, switch `defaults.pluginControl: off | on` (no shadow mode); Q3 fallback rule as below, recorded as v1; Q4 in-pane permission prompt as below, including "Allow for the rest of this thread".
+
+## Approaches considered
+
+**Request channel** (Q1)
+
+| Approach | Trade-off | Verdict |
+|---|---|---|
+| A. Daemon serves HTTP on its own private unix socket; the module long-polls with `$.http.fetch({ socketPath })` | Small HTTP listener in the daemon; push latency; "answering" falls out of the poll; no extra process | **Chosen** |
+| B. Daemon-owned request file per session; the module polls it every 1 s (`$.clock.every` + `$.fs`) and writes result + heartbeat files | No listener; ≤1 s slower; file cleanup; liveness via heartbeat mtime | Rejected |
+| C. The module starts a long-lived `squadrant plugin bridge` child (`$.process.open`) on the existing JSON-lines daemon socket | Reuses the protocol; one more node process (~50 MB) per Claude session | Rejected |
+| D. Daemon sends requests as peer messages; the module consumes `session.receive` | Already wired | Rejected: peer sender identity is a claim (any same-user session can send) |
+
+The existing daemon socket speaks JSON lines, not HTTP, and `$.http.fetch` only speaks HTTP, so A needs a second listener.
+
+**Loading** (Q2): ship in the existing squadrant plugin dir (chosen) vs. a separate plugin installed into `~/.claude` via a marketplace (rejected: touches the operator's global Claude config, and a second install to keep in step).
+
+**Thread permission prompt** (Q4): the module draws the ask in the thread's pane and answers `tool.check` itself (chosen) vs. leaving it to Claude Code (rejected: Claude Code draws permission dialogs only in the main prompt area, and a fork's dialog did not show at all in the spike; it hung 1.5 min).
+
+## Design
+
+### 1. Loading and versioning
+
+- **Where it ships.** `plugin/hooks/hooks.json` (`{ "modules": ["./register.ts"] }`) and `plugin/hooks/register.ts` in the existing squadrant plugin (`plugin/.claude-plugin/plugin.json`, skills-only today). No separate install, nothing written to `~/.claude`.
+- **How sessions get it.** Every Claude session squadrant launches already passes `--plugin-dir`: captains and command (`packages/agents/src/drivers/launch-cmd.ts`, `~/.config/squadrant/plugin`), side sessions and tab threads (`drivers/claude.ts`, `plugin`), crews (`drivers/claude.ts`, `plugin-crew`). `ensureRuntimeSynced` (`packages/shared/src/lib/runtime-sync.ts`) mirrors `plugin/` whole; the crew subset (`mirrorPluginSubset`) copies only `.claude-plugin/` and allow-listed skills, so it must also mirror `hooks/`. A dev daemon (`squadrant dev up`) uses its own isolated config dir, so a branch build's module is tested without touching production.
+- **Identity.** The module reads its role from the env squadrant already sets (`SQUADRANT_ROLE`, `SQUADRANT_CREW_TASK_ID` / `SQUADRANT_CREW_PROJECT`, `SQUADRANT_THREAD_ID`, the side marker) and its Claude session id from `$.session.id()`. Captain and side launch lines gain `SQUADRANT_PROJECT=<project>` so every role can name its project (builder's call where exactly).
+- **Hello and versions.** On `session.start` the module sends `hello { protocol: 1, pluginVersion, sessionId, role, project, taskId?, threadId?, side?, verbs: [...] }`. `pluginVersion` is the squadrant package version (the plugin manifest is stamped at build). The daemon uses only verbs that module declared, under a protocol version it knows; anything else goes the typed path. A module that cannot reach the daemon retries with backoff and stays idle; it never falls back to acting on its own.
+- **Switch.** `defaults.pluginControl: "off" | "on"`, default `on` (the typed fallback covers every miss). `off` makes the daemon offer nothing; the module still loads (skills) and stays idle. Read per request, so a config reload applies it without a daemon bounce. No shadow mode.
+- **Non-Claude agents.** No change. The fallback seam is one daemon check, "is there an answering module for this session that declared this verb?", before the existing typed call.
+
+### 2. Request channel
+
+**Socket.** `<stateRoot>/plugin-control/control.sock` (`stateRoot()` from `packages/shared/src/lib/state-paths.ts`, so a dev daemon gets its own). Dir `0700`, socket `0600`, created by the daemon at boot (stale socket removed first, as `protocol.ts` does for `squadrant.sock`). It lives in squadrant's own state dir, not Claude Code's cc-socks dir, so nothing depends on Claude Code internals. The module finds it from `SQUADRANT_CONFIG` (isolated) or the default state root, and gives up quietly when it is missing.
+
+**Wire** (HTTP/1.1 over the unix socket, JSON bodies, all under `/v1`):
+
+| Call | From → to | Meaning |
+|---|---|---|
+| `POST /v1/hello` | module → daemon | register this session (above); returns `{ session }`, a handle for the calls below, and, for a captain, its open pane threads (stage 3 re-attach) |
+| `GET /v1/next?session=…` | module → daemon | long-poll, held up to 25 s; returns one request `{ id, verb, args }` or 204. A poll in flight or ended in the last 30 s is what "answering" means |
+| `POST /v1/ack { id }` | module → daemon | pickup. Returns `{ ok: true }`, or `{ withdrawn: true }` when the daemon already gave up on it; the module then drops it |
+| `POST /v1/result { id, status, reason?, detail? }` | module → daemon | `status`: `done` / `rejected` (the action refused, e.g. "Not enough messages to compact") / `failed` (an error) |
+| `POST /v1/event { kind, … }` | module → daemon | module-originated reports: input state and session state (stage 2), thread open/park/permission (stage 3) |
+
+Ack and withdraw are decided in the daemon's single event loop, so exactly one of "module acts" or "typed path acts" happens for a request.
+
+**Verbs** (closed list, args validated by the daemon before offering and by the module before acting; no free shell):
+
+| Verb | Args | Module action | Stage |
+|---|---|---|---|
+| `compact` | `{ instructions? }` | waits until between turns, then `$.session.compact({ instructions })`; result carries tokens before/after | 1 |
+| `submit` | `{ text }` | `$.prompt.submit({ text })` (waits for idle, never touches the box) | 2 |
+| `thread.open` / `thread.send` / `thread.close` | `{ threadId, topic?, text? }` | fork + pane, send to the fork, close the pane | 3 |
+
+### 3. Fallback rule (v1)
+
+- **Answering** = the module's hello declared the verb, and it polled within the last 30 s.
+- A request offered to an answering module and not picked up within 5 s is withdrawn, and the typed path runs. Safe: the module never acted on it.
+- Once picked up, the module owns it. The typed path never runs for it as well (no double compact, no double send).
+- The module's result goes back to whoever asked. For compacts: `done` ends the hold (see §5); `rejected` / `failed` / no result within the compact timeout become a captain mailbox line ("CREW COMPACT NOT RUN [project:crew]: <reason>"), never a typed retry: the reasons a module compact is refused (a turn is running past the deadline, not enough messages) would refuse a typed one too.
+- Not answering, `pluginControl: off`, a non-Claude agent, or a verb the module did not declare → typed path, exactly as today, logged once per request ("plugin-control <session>: not answering, typed path").
+
+**Open item, future work.** This rule (30 s answering window, 5 s pickup, then typed) is v1. A better rule may replace it later, e.g. a liveness signal from Claude Code itself, or a per-verb window. The rule sits in one daemon function so it can be swapped without touching callers.
+
+### 4. Action list: what moves, in what order
+
+| # | Action today | Where (file) | Claude with the module | Stage |
+|---|---|---|---|---|
+| 1 | `crew compact` types `/compact <keep>` | `packages/core/src/daemon/crew-compact.ts` (`tryOne` → `cmux.send`) | `compact` verb | 1 |
+| 2 | `captain compact` types `/compact <focus>` | `packages/core/src/daemon/captain-compact.ts` | `compact` verb | 1 |
+| 3 | Draft / dialog check before typing: screen parse, cmux `input_state`, the #302 backspace probe | `packages/workspaces/src/runtimes/cmux.ts` (`sendToSurface`), `crew-pane.ts` (`confirmedSendToPane`), `delivery/defer-delivery.ts` | module reports input state (`$.prompt.read()` text, `prompt.suggest` ghost, `session.state` waiting-for-dialog) as a `/v1/event`; the daemon uses it as the `inputState` answer for that pane. No keystroke, no backspace | 2 |
+| 4 | Idle check by screen spinner (`CC_WORKING_RE`) for compact and restart | `daemon/captain-idle.ts`, `crew-compact.ts` | module reports `session.state` (busy / waiting / idle); the screen check stays for the typed path | 2 |
+| 5 | Captain mailbox delivery by pane (when the peer channel is off or gone) | `delivery/captain-delivery.ts` | `submit` verb | 2 |
+| 6 | `crew send` pane fallback (channel gone / unsupported / no task record) | `crew-spawn.ts` (`deliver`) | `submit` verb | 2 |
+| 7 | Crew first-turn paste fallback and the daemon's first-turn resend | `crew-pane.ts` (`sendFirstTurnWhenReady`, `resendCrewFirstTurn`) | `submit` verb once the module has said hello; before that (boot) the launch-arg init prompt and today's path stay | 2 |
+| 8 | Side / thread sends to unpinned sessions | `session-delivery.ts` | `submit` verb | 2 |
+| 9 | Thread opened as a tab | `threads.ts` (`spawnThreadTab`) | pane thread (§6) | 3 |
+| — | Captain restart types `/exit` | `daemon/captain-restart.ts` | **stays typed**: the module API has no exit; SIGTERM fallback already exists | — |
+| — | Folder-trust keypress at boot | `cli/src/lib/first-turn-peer.ts` | **stays**: it happens before the module loads | — |
+| — | `crew answer` (AskUserQuestion / permission dialog) | `crew-answer.ts` | **stays** (#918 structured answer, then keys): Claude Code draws its own consent dialogs alone; a module cannot answer one | — |
+
+Each moved action keeps its typed fallback; stages 1-2 add one failing-then-passing test per action.
+
+### 5. Lifecycle tracking keeps working
+
+- **Compact hold.** Unchanged in shape: crew sends wait while a crew compact is queued-and-idle or running (`holdsCrew`); captain delivery is frozen from the idle check until the compact ends (`captain-hold.ts`, shared with restart, #1179/#1225). With the module the hold starts when the request is offered and ends on the first of: `SessionStart(source=compact)` (as today), the module's `done` result, or the hold lapse (3 min).
+- **Settings hooks.** `PreCompact` (#1089) and `SessionStart` are Claude Code *settings* hooks squadrant installs in `~/.claude/settings.json`, not module hooks, so the managed plugin that skipped the module's own `session.compact` hook in the spike does not apply to them. The spike transcript records a module compact as `compact_boundary` with `trigger: "manual"`, the same as a typed `/compact`; that `PreCompact(manual)` and `SessionStart(compact)` both fire for it is **to be proved live in stage 1**. If either does not, the module's `done` result calls the same daemon paths (`compactBegin` / `compactDone` / the #1089 turn close), which are idempotent.
+- **Captain resume message.** #1038 queues "Compact finished — continue from the handoff nextSteps." right after typing `/compact`. With the module it is sent after the `done` result.
+- **No draft guard needed** for a module compact: `$.session.compact` does not touch the box (spike: text and cursor identical before and after). The draft guard and `DraftStability` stay for the typed path.
+- **Failure report.** A compact that did not run (rejected, failed, timed out, or a typed hold that lapsed with no `SessionStart(compact)`) is a captain mailbox line for crews (as #1227 already does for the lapse) and, new, for the captain's own compact too, which today only logs "hold lapsed".
+
+### 6. Thread pane (stage 3)
+
+**When a pane, when a tab.** `squadrant thread open` (CLI / MCP, unchanged entry) opens a pane thread when the captain is Claude, `pluginControl` is on, and the captain's module is answering and declared `thread.open`. Otherwise a tab thread, as today. A narrow terminal counts as room: below 110 columns Claude Code seats the pane inline above the prompt (crew call, accepted). A `/discuss <topic>` command in the captain calls the same daemon open path, so the thread cap (`DEFAULT_MAX_THREADS`) and the record are the daemon's.
+
+**Shape.**
+- `thread.open` → module: `$.agent.spawn({ subagentType: "fork", prompt: firstTurn })`, then `$.ui.open({ id, title, focus: true })`. It reports `{ agentId }` and the daemon writes the ThreadRecord with `mode: "fork"`, a new `surface: "pane"`, `agentId` and the captain session id. `squadrant thread list` shows pane threads too.
+- Turns: the pane's input → `$.session.send({ to: { agentId } })`; the fork's answer arrives at `turn.complete` keyed by `agentId` and is drawn with `Markdown`; `agent.report` returns `{ consumed }` so main never gets the fork's report.
+- Full captain functionality (decision 3): the fork inherits the captain's tools, permission mode, rules and env (`SQUADRANT_ROLE=captain`). There is no read-only gate.
+- Layout: sized from `e.props.scroll.bodyRows`, input pinned at the bottom, Esc returns focus to the prompt. One pane shows at a time; a second pane becomes a tab behind it.
+- Band: an `AbovePrompt` row lists open threads with a button per thread that reopens its pane, plus "thread <topic> waits for your OK" when a permission ask is pending. The band shows at any width.
+
+**Permission prompts in the pane (decision 4).** A `tool.check` hook on calls whose `agentId` is an open pane thread:
+1. `await next(e)` for Claude Code's own verdict. `allow` / `deny` pass through unchanged; managed / organization denies still win (`ceiling`).
+2. On `ask` in auto mode, the module first asks the auto-mode classifier (`$.tool.judge`), as the main chat would.
+3. What still needs a person is drawn in that thread's pane: tool, command or file, Claude Code's reason, and buttons **[Allow once] [Allow for the rest of this thread] [Deny] [Deny with a note]**. The hook awaits the press and returns `allow` or `deny` (with the note as the reason the model reads).
+4. "Allow for the rest of this thread" is held by the module for that thread only (matched on tool + the same input shape Claude Code's rule suggestion would use), never saved to settings, and gone when the thread parks or closes.
+5. No timeout while the thread is open. A pending ask is denied when the thread is parked or closed. The hook's `.catch` denies, so a broken hook never lets a call through and never hangs.
+
+An allow from the module counts as consent for that call, the same as a press in Claude Code's own dialog; this is the one place the module answers a permission, and only for pane-thread calls.
+
+**Park (decision 5).** The pane's `/park` or park button, or the captain's `squadrant thread park`:
+1. The module asks the fork for the decision record (`question`, `decision`, `why`, `rejected`, `actions`).
+2. It merges the actions it saw the fork take, from a `tool.call` observer on the fork's `agentId` (crews spawned or sent to, `squadrant` / MCP calls, files written or edited, messages sent), so the captain does not repeat them.
+3. It posts `/v1/event { kind: "thread.park", threadId, decision }`. The daemon runs the existing `parkThread` (`open → parked` is the exactly-once guard, handoff line, `captain.message` in the #1181 shape over the peer socket) and replies; then the module closes the pane. A second park answers "not open" and delivers nothing.
+4. A captain-run `thread park` with a decision file parks directly and offers `thread.close` to the module.
+
+**Restart.** `$.state` is not durable, so the daemon's record is the source: the captain module's hello returns open pane threads for its session id, and the module re-attaches each by `agentId` (proved in the spike after `claude --continue`) and restores the band. A thread whose fork is gone (e.g. the session was moved to the background and the fork orphaned) is reported to the captain, and `thread resume` opens it fresh from its decisions, as today.
+
+## Security
+
+- **Only the daemon creates requests.** The module takes control only from the control socket. It never acts on peer messages (`session.receive`), files dropped elsewhere, or anything in a transcript.
+- **Boundary.** Socket `0600` in a `0700` dir under squadrant's state root: the same OS-user boundary as `squadrant.sock` today. No per-session secret in v1 (a same-user process can already reach the daemon socket). The worst a same-user impostor polling as a session can do is take a request and drop it, which shows up as a not-run report; it cannot make a session act.
+- **Closed verbs.** No shell, no free tool calls. `submit` carries text the typed path would have typed anyway.
+- **Permission answers** only for pane-thread calls (above). Managed denies always win; "allow for this thread" is never persisted.
+- **#675** (attest peer-socket senders) is unaffected: this channel does not use the peer socket.
+
+## Constraints and known limits
+
+- Claude Code ≥ the version that ships these APIs (2.1.337 tested). The hello carries the Claude Code version (`$.session.version()`); the daemon logs it.
+- A managed, higher-tier plugin (`cc-plugin-sec-default` in this org) can skip a module hook on some events (seen on `session.compact` and once on `tool.check`). The design does not rely on the module's `session.compact` hook. A skipped `tool.check` for a fork would fall back to Claude Code's invisible ask; the module watches `session.state` (`waitingFor: "permission prompt"`) while a fork call is open and says so in the pane and band.
+- `$.state` is not durable: records live in the daemon.
+- One pane seat; an unasked `$.ui.open` seats only from 144 columns, so a daemon-initiated open may wait undrawn until the operator presses the band button.
+- `$.session.compact` runs between turns only and refuses right after a compact.
+
+## Testing
+
+- **Unit (vitest):** daemon side: request queue, ack-vs-withdraw race, answering window, verb/version gating, compact routing (module answering / not answering / rejected / picked-up-then-silent), failure notices, hold end on `done` or `SessionStart(compact)`. Module side: pure logic (request handling, between-turns queue, permission state, decision/actions merge) in plain functions with a `claude plugin test` suite for hooks. `claude plugin validate` and `tsc` on the module in CI.
+- **Live, dev daemon only** (`squadrant dev up --root /private/tmp/sqdev-<slug>`), per the brief: stage 1: crew compact with a >1500-char keep runs via the module with a draft in the box (draft kept); module absent → typed fallback; a failed compact reported to the captain; `PreCompact(manual)` and `SessionStart(compact)` fire. Stages 2/3: evidence per moved action, quoted in the report.
+
+## Open items
+
+1. **Fallback rule is v1** (§3): may be replaced by a better liveness signal later.
+2. Whether `PreCompact` / `SessionStart(compact)` settings hooks fire for a module compact (stage 1 proof; fallback designed in).
+3. Whether Claude Code hot-reloads a `--plugin-dir` module after `npm i -g squadrant` replaces the files, or a session keeps the old module until restart. The versioned hello makes either safe; stage 1 measures it.
+4. Which events the managed plugin tier skips for user modules in this org (list before relying on `tool.check` for pane threads).
+5. Pane threads and squadrant's own Claude hooks: the fork raises `SubagentStart`/`SubagentStop` and its own `PreToolUse`/`Stop` with `agent_id`. Check the native-hook lifecycle source does not read fork activity as captain activity, and that the #1068 subagent signal guard does not block a thread's legitimate captain commands (stage 3).
+6. Cost: each pane-thread turn re-sends the captain's context as the fork's prefix; cheap while the prompt cache is warm.
+7. `submit` framing: `$.prompt.submit` frames text as "The squadrant plugin sent a message"; squadrant messages already carry a sender frame. Stage 2 decides whether to submit `asUser`.
+
+## Left to the builder
+
+File layout inside `plugin/hooks/`; HTTP server details (node `http` on a unix path); exact request timeouts within the rules above; how the module locates the state root under an isolated config; the env var added for the captain/side project; band and pane styling; test fixtures.
