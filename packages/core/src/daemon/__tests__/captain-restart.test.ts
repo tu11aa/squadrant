@@ -285,6 +285,18 @@ describe("captain restart (#1179)", () => {
   });
 });
 
+// #1246: idle from the module's session state.
+describe("captain restart: module session state", () => {
+  it("module waiting holds the restart; the screen is not read", async () => {
+    const h = harness({ plugin: { moduleState: () => ({ session: { status: "waiting", waitingFor: "permission prompt" } }) } });
+    h.r.request("demo");
+    await h.ticks(6);
+    expect(h.sent).toEqual([]);
+    expect(h.r.state("demo")?.phase).toBe("waiting-idle");
+    expect(h.logs.some((l) => l.includes("not idle: module:waiting:permission prompt"))).toBe(true);
+  });
+});
+
 // #1246: the in-session module's input state defers the typed /exit; it never authorises it.
 describe("captain restart: module input state", () => {
   const state = (input: string) => ({ moduleState: () => ({ input }) });

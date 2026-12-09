@@ -205,7 +205,9 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     // A missing surface may be a cmux read error: never treat it as gone (a launch would add a second captain).
     if (!surface) { job.idlePolls = 0; job.lastReason = "no-surface"; return; }
     const a = deps.activity(project);
-    const verdict = captainIdleVerdict({ activity: a, screen: await deps.cmux.readPaneScreen(surface) });
+    // #1246: a live module's own session state is the idle truth; the screen is only read without it.
+    const module = deps.plugin?.moduleState?.({ role: "captain", project })?.session;
+    const verdict = captainIdleVerdict({ activity: a, screen: module ? null : await deps.cmux.readPaneScreen(surface), module });
     if (!verdict.idle) {
       job.idlePolls = 0;
       if (verdict.reason !== job.lastReason) log(`captain-restart ${project}: not idle: ${verdict.reason}`);

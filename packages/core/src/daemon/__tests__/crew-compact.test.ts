@@ -597,6 +597,18 @@ describe("crew compact via the plugin module", () => {
   });
 });
 
+// backlog N-compact-idle-screen: the module path never reads the screen, so a spinner-like footer cannot drop it.
+describe("crew compact module path ignores the screen", () => {
+  it("module path ignores a working-spinner footer on screen", async () => {
+    const offer = vi.fn(async (): Promise<PluginOffer> => ({ picked: true, result: new Promise<PluginResult>(() => {}), dropped: new Promise<string>(() => {}) }));
+    const h = harness({ screens: [BUSY], plugin: { offer } as unknown as PluginRoute });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(offer).toHaveBeenCalledTimes(1);
+    expect(h.logs.some((l) => l.endsWith("sent via plugin"))).toBe(true);
+  });
+});
+
 // #1246: the module's draft report defers the typed /compact.
 describe("crew compact typed path with the module's input state", () => {
   it("module draft defers the typed /compact; empty does not skip the guarded send", async () => {

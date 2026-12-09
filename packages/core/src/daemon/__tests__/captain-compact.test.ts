@@ -616,6 +616,33 @@ describe("captain compact notices (#1245)", () => {
   });
 });
 
+// #1246: idle from the module's session state.
+describe("captain compact idle from the module's session state", () => {
+  const withState = (state: { session?: { status: string; waitingFor?: string } }, offer: () => Promise<PluginOffer>) =>
+    ({ offer: vi.fn(offer), moduleState: () => state }) as unknown as PluginRoute;
+  it("answering module: idle from session state, screen never read", async () => {
+    const reads = vi.fn();
+    const plugin = withState({ session: { status: "idle" } }, async () => ({ picked: true, result: new Promise<PluginResult>(() => {}), dropped: new Promise<string>(() => {}) }));
+    const h = harness({ screens: [BUSY], plugin, onRead: reads });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    expect(reads).not.toHaveBeenCalled();
+    expect(h.logs.some((l) => l.endsWith("sent via plugin"))).toBe(true);
+  });
+  it("module busy keeps the compact queued", async () => {
+    const state = { session: { status: "busy" } };
+    const plugin = withState(state, async () => ({ picked: false, why: "not-answering" }));
+    const h = harness({ screens: [IDLE], plugin });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick(); await h.c.tick();
+    expect(h.c.pendingCount()).toBe(1);
+    expect(h.send).not.toHaveBeenCalled();
+    state.session.status = "idle";
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+});
+
 // #1246: the module's draft report defers the typed /compact.
 describe("captain compact typed path with the module's input state", () => {
   it("module draft defers the typed /compact; empty does not skip the guarded send", async () => {
