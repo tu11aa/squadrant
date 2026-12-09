@@ -2,8 +2,11 @@ import { mkdtempSync, rmSync, existsSync, writeFileSync, mkdirSync } from "node:
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPluginControl } from "../../plugin-control/index.js";
+import { sendRequest } from "../../protocol.js";
+import { createServer } from "../server.js";
+import type { DaemonContext } from "../context.js";
 
 let root: string;
 let sock: string;
@@ -78,5 +81,45 @@ describe("createPluginControl", () => {
     expect(logs.join("\n")).toContain("cannot listen");
     expect(typeof pc.registry.hello).toBe("function");
     await pc.close();
+  });
+});
+
+describe("plugin-submit RPC", () => {
+  let dir: string;
+  let server: { close(): void } | undefined;
+  afterEach(() => { server?.close(); server = undefined; rmSync(dir, { recursive: true, force: true }); });
+  const start = (pluginSubmit?: DaemonContext["pluginSubmit"]) => {
+    dir = mkdtempSync(join(tmpdir(), "pcs-"));
+    const s = join(dir, "s.sock");
+    const ctx = { sockPath: s, store: { put: vi.fn(), get: vi.fn() }, log: vi.fn(), attachConns: new Map(), d: { handle: vi.fn() }, pluginSubmit } as unknown as DaemonContext;
+    server = createServer(ctx, { buildHealth: () => [], gatherSnapshotInputs: vi.fn(), cancelPromotionsFor: vi.fn(), broadcast: vi.fn() });
+    return s;
+  };
+
+  it("reaches ctx.pluginSubmit with target, text, label and wait", async () => {
+    const fn = vi.fn(async () => ({ sent: true }));
+    const s = start(fn as never);
+    const t = { role: "side", project: "p", name: "n" };
+    expect(await sendRequest(s, { kind: "plugin-submit", target: t, text: "hi", label: "l", waitAnsweringMs: 100 })).toEqual({ sent: true });
+    expect(fn).toHaveBeenCalledWith(t, "hi", "l", 100);
+  });
+
+  it.each([
+    ["no target", { text: "hi", label: "l" }],
+    ["bad role", { target: { role: "nope" }, text: "hi", label: "l" }],
+    ["crew without taskId", { target: { role: "crew" }, text: "hi", label: "l" }],
+    ["empty text", { target: { role: "captain", project: "p" }, text: "", label: "l" }],
+    ["oversized text", { target: { role: "captain", project: "p" }, text: "x".repeat(100_001), label: "l" }],
+    ["non-string text", { target: { role: "captain", project: "p" }, text: 5, label: "l" }],
+  ])("rejects %s without offering", async (_n, body) => {
+    const fn = vi.fn();
+    const s = start(fn as never);
+    await expect(sendRequest(s, { kind: "plugin-submit", ...body })).rejects.toThrow();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("a daemon without plugin control answers not-answering", async () => {
+    const s = start(undefined);
+    expect(await sendRequest(s, { kind: "plugin-submit", target: { role: "captain", project: "p" }, text: "hi", label: "l" })).toEqual({ sent: false, why: "not-answering" });
   });
 });

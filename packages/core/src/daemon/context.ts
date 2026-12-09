@@ -207,8 +207,10 @@ export interface DaemonContext {
   crewCompactBegin?: (project: string, taskId: string) => void;
   /** #1051: SessionStart(source=compact) reached this crew's session — end the hold. */
   crewCompactDone?: (taskId: string) => void;
-  /** #1051: drop a queued crew compact and its send hold. */
-  cancelCrewCompact?: (project: string, crew: string) => { cancelled: boolean };
+  /** #1051: drop a queued crew compact and its send hold. `running`: the in-session module already runs one, which cannot be cancelled. */
+  cancelCrewCompact?: (project: string, crew: string) => { cancelled: boolean; running?: true };
+  /** #1246: offer a message to the in-session module (set by start.ts); `{sent:false}` ⇒ the caller types it as before. */
+  pluginSubmit?: (target: import("../plugin-control/types.js").PluginTarget, text: string, label: string, waitAnsweringMs?: number) => Promise<import("../plugin-control/submit.js").SubmitOutcome>;
   /** #1015/#1034: true while the delivery loop is mid-pass for THIS project (set by createDelivery). */
   deliveryBusy?: (project: string) => boolean;
   /** Fan-out to attach clients (set by createAttach). */

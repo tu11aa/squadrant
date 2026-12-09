@@ -166,18 +166,19 @@ export function createCrewCompact(deps: CrewCompactDeps) {
   }
 
   /** Drop a queued compact and release its send hold; false (and no log) when nothing was queued. */
-  function cancel(project: string, name: string): { cancelled: boolean } {
+  function cancel(project: string, name: string): { cancelled: boolean; running?: true } {
     let cancelled = false;
+    let running = false;
     for (const [id, p] of [...pending]) if (p.project === project && p.name === name) { pending.delete(id); cancelled = true; }
     for (const [id, h] of [...holds]) {
       if (h.project !== project || h.name !== name) continue;
       // The module already runs the compact inside the session: it cannot be stopped. The hold ends on SessionStart / the result.
-      if (h.viaPlugin) { log(`crew-compact ${project}:${name}: already running in the session — cannot be cancelled`); continue; }
+      if (h.viaPlugin) { log(`crew-compact ${project}:${name}: already running in the session — cannot be cancelled`); running = true; continue; }
       holds.delete(id);
       cancelled = true;
     }
     if (cancelled) log(`crew-compact ${project}:${name}: cancelled — delivery resumed`);
-    return { cancelled };
+    return running && !cancelled ? { cancelled, running: true } : { cancelled };
   }
 
   /** PreCompact(trigger=manual) fired in the crew's session — a `/compact` typed by the daemon or by hand. */

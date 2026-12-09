@@ -536,7 +536,7 @@ describe("crew compact via the plugin module", () => {
     const h = harness({ plugin: route(p.offer).plugin });
     await h.c.request("demo", "crew-1");
     await h.c.tick(); await h.c.tick();
-    expect(h.c.cancel("demo", "crew-1")).toEqual({ cancelled: false });
+    expect(h.c.cancel("demo", "crew-1")).toEqual({ cancelled: false, running: true });
     expect(h.logs.some((l) => l.includes("already running in the session — cannot be cancelled"))).toBe(true);
     expect(h.c.holdsCrew("demo", "crew-1")).toBe(true);
   });
