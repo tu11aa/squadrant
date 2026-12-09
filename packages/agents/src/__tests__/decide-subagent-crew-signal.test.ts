@@ -22,6 +22,14 @@ describe("decideSubagentCrewSignal (#1068)", () => {
     expect(decideSubagentCrewSignal({ tool_name: "Bash", tool_input: { command: "squadrant crew signal done" } }).decision).toBe("allow");
   });
 
+  it("allows a thread's captain commands from an agent_id payload (#1196)", () => {
+    for (const command of ["squadrant thread park t1", "squadrant crew spawn p --task x"]) {
+      expect(decideSubagentCrewSignal({ ...SUB, tool_name: "Bash", tool_input: { command } }).decision).toBe("allow");
+    }
+    expect(decideSubagentCrewSignal({ ...SUB, tool_name: "mcp__squadrant__crew_spawn", tool_input: {} }).decision).toBe("allow");
+    expect(decideSubagentCrewSignal({ ...SUB, tool_name: "mcp__squadrant__crew_signal_done", tool_input: {} }).decision).toBe("deny");
+  });
+
   it("allows non-signal tools from a subagent", () => {
     expect(decideSubagentCrewSignal({ ...SUB, tool_name: "Bash", tool_input: { command: "squadrant crew status p t" } }).decision).toBe("allow");
     expect(decideSubagentCrewSignal({ ...SUB, tool_name: "Read", tool_input: { file_path: "/x" } }).decision).toBe("allow");

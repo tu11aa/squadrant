@@ -333,6 +333,9 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
   if (!sid) return;
   const { stateRoot, project } = o;
   const now = o.now ?? Date.now();
+  // #1196: a fork's or subagent's own events carry agent_id and are not the captain's turn; only its tool calls
+  // (below) keep refreshing busy.
+  if (p?.agent_id !== undefined && o.sub !== "pre-tool-use") return;
   switch (o.sub) {
     case "session-start":
       await setGeneration(stateRoot, project, sid);
