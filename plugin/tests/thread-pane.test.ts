@@ -32,6 +32,22 @@ function captain(on: On) {
 }
 const start = ($: any) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
+// register.ts hooks tool.check, tool.judge and tool.call with this matcher, so the engine never hears a
+// main-conversation call with them. The same literal on the test's own hook shows what it selects.
+test('the { agentId: /./ } matcher hears a subagent call and never a main-conversation one', async ($, on) => {
+  const heard: string[] = []
+  // Registered first: the test's hooks run in order, and captain()'s tool.call answers without next.
+  on('tool.call', { agentId: /./ }, (_, e, next) => (heard.push(String(e.agentId)), next(e)))
+  on('tool.check', { agentId: /./ }, (_, e, next) => (heard.push('check ' + String(e.agentId)), next(e)))
+  on('tool.check', () => ({ decision: 'allow' }))
+  const clock = captain(on)
+  await start($)
+  await clock.settle()
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'other' })
+  expect(heard.sort()).toEqual(['check other', 'other'])
+})
+
 test('control: an ask from an agent that is no pane thread is answered as usual', async ($, on) => {
   const clock = captain(on)
   on('tool.check', () => ({ decision: 'ask' }))
@@ -51,6 +67,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await clock.settle()
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /git push/ }))?.text).toContain('git push')
+    expect((await ui.find({ key: 'hide' }))?.text).toBe('Hide pane')
     await ui.press({ key: 'ask-deny' })
     expect((await call as any).isError).toBe(true)
     await ui.unmount()

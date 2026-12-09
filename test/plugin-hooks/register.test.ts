@@ -33,7 +33,7 @@ function host(eventStatus: () => number, opts: { env?: Record<string, string>; h
   };
   // Keyed by event name, plus the component for ui.render; .catch handlers are kept beside them.
   register(((name: string, a: any, b?: any) => {
-    const key = b ? name + ":" + a.component : name;
+    const key = b && a.component ? name + ":" + a.component : name;
     handlers[key] = b ?? a;
     return { catch: (fn: any) => void (catches[key] = fn) };
   }) as any);
@@ -111,6 +111,27 @@ describe("register: pane threads (#1196)", () => {
     const h = await attached();
     expect(await h.fire("tool.check", { agentId: "a1", tool: "Bash", input: {} }, async () => ({ decision: "deny", reason: "managed" }))).toEqual({ decision: "deny", reason: "managed" });
     expect(await h.fire("tool.check", { agentId: "zz", tool: "Bash", input: {} }, async () => ({ decision: "ask" }))).toEqual({ decision: "ask" });
+  });
+  it("tool.check hooks only subagent calls: its matcher never matches an absent agentId", async () => {
+    const seen: Record<string, unknown> = {};
+    register(((name: string, a: any, b?: any) => {
+      if (b) seen[name] = a;
+      return { catch() {} };
+    }) as any);
+    for (const n of ["tool.check", "tool.judge", "tool.call"]) {
+      const m = seen[n] as { agentId: RegExp };
+      expect(m.agentId.test("a1")).toBe(true);
+      expect(Object.keys(m)).toEqual(["agentId"]);
+    }
+  });
+  it("an ask whose call the engine abandons is denied and its card taken down", async () => {
+    const h = await attached();
+    const ac = new AbortController();
+    const next = Object.assign(async () => ({ decision: "ask" }), { signal: ac.signal });
+    const v = h.fire("tool.check", { agentId: "a1", tool: "Bash", input: { command: "git push" } }, next as any);
+    await h.settle();
+    ac.abort();
+    expect(await v).toMatchObject({ decision: "deny" });
   });
   it("a pane thread's report is consumed; others go on", async () => {
     const h = await attached();

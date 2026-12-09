@@ -164,6 +164,35 @@ describe("asks", () => {
     expect(await f.c.check({ ...call, agentId: "other" }, { decision: "ask" })).toEqual({ decision: "ask" });
     expect(await f.c.judged({ ...call, agentId: "other" }, { decision: "ask" })).toEqual({ decision: "ask" });
   });
+  it("an abandoned call denies its ask and takes the card down", async () => {
+    const f = await opened();
+    const ac = new AbortController();
+    const v = f.c.check({ ...call, signal: ac.signal }, { decision: "ask" });
+    await settle();
+    expect(t(f).asks).toHaveLength(1);
+    ac.abort();
+    expect((await v).decision).toBe("deny");
+    expect(t(f).asks).toEqual([]);
+  });
+  it("an abandoned classifier ask is taken down too", async () => {
+    const f = await opened();
+    const ac = new AbortController();
+    const v = f.c.judged({ ...call, signal: ac.signal }, { decision: "ask" });
+    await settle();
+    ac.abort();
+    expect((await v).decision).toBe("deny");
+    expect(t(f).asks).toEqual([]);
+  });
+  it("parking takes down a pending card at once and denies it", async () => {
+    const f = await opened();
+    await f.c.turnComplete("a1", "hi", "answer");
+    const v = f.c.check(call, { decision: "ask" });
+    await settle();
+    expect(t(f).asks).toHaveLength(1);
+    await f.c.park("t1");
+    expect(t(f).asks).toEqual([]);
+    expect((await v).decision).toBe("deny");
+  });
   it("closing the thread denies its pending ask", async () => {
     const f = await opened();
     const v = f.c.check(call, { decision: "ask" });
@@ -309,6 +338,14 @@ describe("re-attach at hello", () => {
     expect(f.calls.opened).toEqual([{ paneId: "thread-t1", title: "Thread: Pick a cache", focus: false }]);
     await f.c.reattach([ref]);
     expect(f.c.threads()).toHaveLength(1);
+  });
+  it("a known thread with a new agentId replaces the stale fork", async () => {
+    const f = await opened();
+    f.setAgents(["a2"]);
+    await f.c.reattach([{ ...ref, agentId: "a2" }]);
+    expect(f.c.threads()).toHaveLength(1);
+    expect(f.c.byAgent("a1")).toBeUndefined();
+    expect(f.c.byAgent("a2")?.id).toBe("t1");
   });
   it("reports a thread whose fork is gone as lost", async () => {
     const f = fake();

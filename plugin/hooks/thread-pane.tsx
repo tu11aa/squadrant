@@ -17,22 +17,27 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
   const ask = t.asks[0]
   const isWorking = t.status === 'starting' || t.status === 'thinking'
   // Header, input, buttons, and the rows the activity line, ask card and permission note take.
-  const reserved = 4 + (t.activity || isWorking ? 1 : 0) + (ask ? 6 : 0) + (c.hiddenAsk(t.id) ? 1 : 0)
+  const reserved = 4 + (t.activity || isWorking ? 1 : 0) + (ask ? 6 + (ask.reason ? 1 : 0) : 0) + (c.hiddenAsk(t.id) ? 1 : 0)
   const { shown, hidden } = fitLog(t.log, Math.max(3, size.rows - reserved), size.columns)
+  // Keys count from the start of the whole log, so a turn keeps its key as older ones scroll away.
+  const first = t.log.length - shown.length
   return (
     <Box flexDirection="column">
       <Text dimColor>
         {clip(t.topic, Math.max(10, size.columns - 20))} · {t.status}
         {hidden > 0 ? ' · ' + hidden + ' earlier' : ''}
       </Text>
-      {shown.map(turn =>
+      {shown.map((turn, i) =>
         turn.who === 'fork' ? (
-          <Markdown text={turn.text} />
+          <Markdown key={'turn-' + (first + i)} text={turn.text} />
         ) : (
-          <Text color={turn.who === 'you' ? 'cyan' : undefined} dimColor={turn.who === 'note'}>
-            {turn.who === 'you' ? '› ' : '· '}
-            {turn.text}
-          </Text>
+          // A Text takes no key: its keyed Box carries it.
+          <Box key={'turn-' + (first + i)}>
+            <Text color={turn.who === 'you' ? 'cyan' : undefined} dimColor={turn.who === 'note'}>
+              {turn.who === 'you' ? '› ' : '· '}
+              {turn.text}
+            </Text>
+          </Box>
         ),
       )}
       {t.activity ? <Text color="yellow">running: {t.activity}</Text> : isWorking ? <Text dimColor>thinking…</Text> : null}
@@ -62,7 +67,7 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
       />
       <Box>
         <Button key="park" label="Park decision" onPress={() => c.parkFromPane(t.id)} />
-        <Button key="close" label="Close pane" onPress={() => $.ui.close({ id: t.paneId })} />
+        <Button key="hide" label="Hide pane" onPress={() => $.ui.close({ id: t.paneId }).catch(() => {})} />
       </Box>
     </Box>
   )
@@ -77,7 +82,7 @@ export function threadBand($: EngineInterface, els: Els, c: ThreadController) {
       <Box>
         <Text color="magenta">Threads: </Text>
         {open.map(t => (
-          <Button key={'show-' + t.id} plain onPress={() => $.ui.open({ id: t.paneId, title: threadTitle(t.topic), focus: true })}>
+          <Button key={'show-' + t.id} plain onPress={() => $.ui.open({ id: t.paneId, title: threadTitle(t.topic), focus: true }).catch(() => {})}>
             {clip(t.topic, 30)} <Text dimColor>{t.status}</Text>
           </Button>
         ))}
@@ -85,12 +90,16 @@ export function threadBand($: EngineInterface, els: Els, c: ThreadController) {
       {open
         .filter(t => t.asks.length > 0)
         .map(t => (
-          <Text color="yellow">thread {clip(t.topic, 40)} waits for your OK</Text>
+          <Box key={'ask-' + t.id}>
+            <Text color="yellow">thread {clip(t.topic, 40)} waits for your OK</Text>
+          </Box>
         ))}
       {open
         .filter(t => t.asks.length === 0 && c.hiddenAsk(t.id))
         .map(t => (
-          <Text color="yellow">thread {clip(t.topic, 40)} may be waiting on Claude Code's permission dialog</Text>
+          <Box key={'prompt-' + t.id}>
+            <Text color="yellow">thread {clip(t.topic, 40)} may be waiting on Claude Code's permission dialog</Text>
+          </Box>
         ))}
     </Box>
   )

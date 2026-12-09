@@ -33,7 +33,8 @@ export interface ControllerDeps {
 }
 
 export type Verdict = { decision: "allow" | "ask" | "deny"; reason?: string };
-type Call = { agentId: string; tool: string; input: unknown };
+/** A fork's call; `signal` is the hook's next.signal, aborting when the engine abandons the call. */
+type Call = { agentId: string; tool: string; input: unknown; signal?: AbortSignal };
 /** The pane's answer to an ask; "note" denies with the pane's input text. */
 export type AskAnswer = Exclude<PresentChoice, { deny: string }> | "note";
 
@@ -83,12 +84,22 @@ export function createThreadController(d: ControllerDeps) {
         answers.set(ask.id, { threadId: ask.threadId, resolve });
         set(addAsk(list, ask.threadId, ask));
       }),
+    withdraw: (ask) => {
+      answers.delete(ask.id);
+      set(resolveAsk(list, ask.threadId, ask.id));
+    },
   });
+
+  /** Denies the thread's pending asks and takes their cards down now. */
+  const cancelAsks = (threadId: string) => {
+    decider.cancelAsks(threadId);
+    for (const [id, a] of answers) if (a.threadId === threadId) answers.delete(id);
+    set(list.map((t) => (t.id === threadId && t.asks.length > 0 ? { ...t, asks: [] } : t)));
+  };
 
   /** Forget the thread here and close its pane. Its pending asks are denied. */
   const drop = async (threadId: string) => {
-    decider.cancelAsks(threadId);
-    for (const [id, a] of answers) if (a.threadId === threadId) answers.delete(id);
+    cancelAsks(threadId);
     drafts.delete(threadId);
     openCalls.delete(threadId);
     hidden.delete(threadId);
@@ -130,7 +141,7 @@ export function createThreadController(d: ControllerDeps) {
     if (t.status === "parking") return;
     if (t.status !== "idle") throw new Error("the thread is " + t.status + "; park it once the fork has answered");
     // From here on the fork only writes its record: any ask it raises is denied.
-    decider.cancelAsks(threadId);
+    cancelAsks(threadId);
     set(say(setStatus(list, threadId, "parking"), threadId, { who: "note", text: "Parking: asking the fork for its decision record…" }));
     const sent = await d.send(t.agentId, PARK_PROMPT);
     if (!sent.isDelivered) {
@@ -196,7 +207,7 @@ export function createThreadController(d: ControllerDeps) {
     async check(e: Call, verdict: Verdict, isAuto = false): Promise<Verdict> {
       const t = list.find((x) => x.agentId === e.agentId);
       if (!t || verdict.decision !== "ask") return verdict;
-      const ev: AskEvent = { threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason };
+      const ev: AskEvent = { threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason, signal: e.signal };
       if (isAuto) return decider.isGranted(ev) ? { decision: "allow" } : verdict;
       return toVerdict(await decider.decide(ev));
     },
@@ -205,7 +216,7 @@ export function createThreadController(d: ControllerDeps) {
     async judged(e: Call, verdict: Verdict): Promise<Verdict> {
       const t = list.find((x) => x.agentId === e.agentId);
       if (!t || verdict.decision !== "ask") return verdict;
-      return toVerdict(await decider.decide({ threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason }));
+      return toVerdict(await decider.decide({ threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason, signal: e.signal }));
     },
 
     answer(threadId: string, askId: string, choice: AskAnswer) {
@@ -295,7 +306,10 @@ export function createThreadController(d: ControllerDeps) {
         /* cannot tell: attach, and a failed send finds out later */
       }
       for (const r of refs) {
-        if (find(r.threadId)) continue;
+        const known = find(r.threadId);
+        if (known?.agentId === r.agentId) continue;
+        // The daemon's record names another fork: the one known here is stale.
+        if (known) await drop(known.id);
         if (ids && !ids.includes(r.agentId)) {
           await post({ kind: "thread.lost", threadId: r.threadId, agentId: r.agentId, reason: "its fork is not running in the captain's session" });
           continue;

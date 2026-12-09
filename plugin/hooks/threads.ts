@@ -203,6 +203,8 @@ export interface AskEvent {
   input: unknown;
   /** Claude Code's reason for asking, shown on the card. */
   reason?: string;
+  /** Aborts when the engine abandons the call: the ask ends as a deny and its card is withdrawn. */
+  signal?: AbortSignal;
 }
 export interface AskVerdict {
   decision: "allow" | "deny";
@@ -212,6 +214,8 @@ export interface AskDeps {
   judge?(e: AskEvent): Promise<{ decision: string; reason?: string }>;
   /** Shows the ask to the operator. */
   present(ask: Ask & { threadId: string }): Promise<PresentChoice>;
+  /** An ask that ended with no answer (thread cancelled, call abandoned): take its card down. */
+  withdraw?(ask: Ask & { threadId: string }): void;
 }
 
 /**
@@ -225,7 +229,7 @@ export function makeAskDecider(deps: AskDeps) {
   let n = 0;
 
   const decide = async (e: AskEvent): Promise<AskVerdict> => {
-    if (closed.has(e.threadId)) return { decision: "deny" };
+    if (closed.has(e.threadId) || e.signal?.aborted) return { decision: "deny" };
     try {
       const key = grantKey(e.tool, e.input);
       if (grants.get(e.threadId)?.has(key)) return { decision: "allow" };
@@ -239,12 +243,16 @@ export function makeAskDecider(deps: AskDeps) {
       let set = pending.get(e.threadId);
       if (!set) pending.set(e.threadId, (set = new Set()));
       set.add(cancel);
+      const onAbort = () => cancel();
+      e.signal?.addEventListener("abort", onAbort);
       let choice: PresentChoice | "cancelled";
       try {
         choice = await Promise.race([deps.present(ask), cancelled]);
       } finally {
         set.delete(cancel);
+        e.signal?.removeEventListener("abort", onAbort);
       }
+      if (choice === "cancelled") deps.withdraw?.(ask);
       if (choice === "once") return { decision: "allow" };
       if (choice === "thread") {
         let g = grants.get(e.threadId);

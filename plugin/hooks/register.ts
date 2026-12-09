@@ -52,28 +52,31 @@ export const register: Register = on => {
   })
 
   // A pane thread's permission asks are answered in its pane. Claude Code's allow and deny, and the classifier's, stand.
-  on('tool.check', async ($, e, next) => {
+  // Matched on agentId (a RegExp never matches an absent key): main-conversation calls are not heard. A tool.call
+  // hook that may match a call turns off a web fetch's or search's backgrounding, a served call's live output and
+  // Code Mode's wait for it. Keep this literal: validate and plugin/tests read it as written.
+  on('tool.check', { agentId: /./ }, async ($, e, next) => {
     const c = threads
     if (!c?.byAgent(e.agentId)) return next(e)
     const verdict = await next(e)
     if (verdict.decision !== 'ask') return verdict
     // In auto mode the classifier decides first, as for the main chat; tool.judge below draws what it leaves.
     const isAuto = (await $.state.get({ plugin: 'engine', key: 'mode' })).value === 'auto'
-    return c.check({ agentId: e.agentId!, tool: e.tool, input: e.input }, verdict, isAuto)
+    return c.check({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal }, verdict, isAuto)
   }).catch(($, e, next) =>
     threads?.byAgent(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
   )
 
-  on('tool.judge', async ($, e, next) => {
+  on('tool.judge', { agentId: /./ }, async ($, e, next) => {
     const c = threads
     if (!c?.byAgent(e.agentId)) return next(e)
-    return c.judged({ agentId: e.agentId!, tool: e.tool, input: e.input }, await next(e))
+    return c.judged({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal }, await next(e))
   }).catch(($, e, next) =>
     threads?.byAgent(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
   )
 
   // Observes a pane thread's calls: activity in its pane, and the actions its park lists.
-  on('tool.call', async ($, e, next) => {
+  on('tool.call', { agentId: /./ }, async ($, e, next) => {
     const c = threads
     if (!c?.byAgent(e.agentId)) return next(e)
     const args = argsOf(e)

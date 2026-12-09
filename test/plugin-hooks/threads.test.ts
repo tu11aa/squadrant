@@ -114,6 +114,27 @@ describe("makeAskDecider", () => {
     expect(await makeAskDecider({ judge: async () => ({ decision: "deny", reason: "no" }), present }).decide(e)).toEqual({ decision: "deny", reason: "no" });
     expect(await makeAskDecider({ judge: async () => ({ decision: "ask" }), present: async () => "once" }).decide(e)).toEqual({ decision: "allow" });
   });
+  it("an abandoned call ends its ask as a deny and withdraws the card", async () => {
+    const withdrawn: string[] = [];
+    const a = makeAskDecider({ present: () => new Promise(() => {}), withdraw: (k) => void withdrawn.push(k.id) });
+    const ac = new AbortController();
+    const v = a.decide({ ...e, signal: ac.signal });
+    await new Promise((r) => setTimeout(r, 0));
+    ac.abort();
+    expect(await v).toEqual({ decision: "deny" });
+    expect(withdrawn).toHaveLength(1);
+    ac.abort();
+    expect(await a.decide({ ...e, signal: ac.signal })).toEqual({ decision: "deny" });
+  });
+  it("cancelAsks withdraws the thread's pending cards", async () => {
+    const withdrawn: string[] = [];
+    const a = makeAskDecider({ present: () => new Promise(() => {}), withdraw: (k) => void withdrawn.push(k.threadId) });
+    const v = a.decide(e);
+    await new Promise((r) => setTimeout(r, 0));
+    a.cancelAsks("t1");
+    expect(await v).toEqual({ decision: "deny" });
+    expect(withdrawn).toEqual(["t1"]);
+  });
   it("carries Claude Code's reason to the card", async () => {
     const cards: Array<{ reason?: string }> = [];
     await makeAskDecider({ present: async (k) => (cards.push(k), "once") }).decide({ ...e, reason: "Bash needs approval" });
