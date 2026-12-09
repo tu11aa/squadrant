@@ -1,8 +1,9 @@
 // #1196: the CLI's calls to the daemon for threads that run as an agent inside the captain's session.
-// Same rule as plugin-submit.ts (P3): after the request was sent, a timeout or lost reply means unknown and
-// nothing is retried another way; an unreachable daemon or a daemon error (an older daemon's unknown kind
-// included) means it did not act, so the caller's existing path runs.
-import { isDeliveryUnknownError, PICKUP_MS } from "@squadrant/core";
+// Same rule as plugin-submit.ts (P3). The request was positively not acted on only when the socket was unreachable,
+// an older daemon does not know the kind, or the daemon says plugin control is off (raised before acting): the
+// caller's existing path runs. A pre-action refusal (thread cap, no such thread, wrong state) is shown as it is.
+// Anything else (timeout, lost reply, an unrecognised error or reply) is unconfirmed: the daemon may have acted.
+import { isSocketUnreachableError, PICKUP_MS } from "@squadrant/core";
 import type { ThreadRecord } from "@squadrant/core";
 
 type Call = (msg: object, opts: { timeoutMs: number }) => Promise<unknown>;
@@ -12,6 +13,18 @@ const REPLY_MARGIN_MS = 10_000;
 const OPEN_TIMEOUT_MS = 120_000 + PICKUP_MS + REPLY_MARGIN_MS;
 const SHORT_TIMEOUT_MS = PICKUP_MS + REPLY_MARGIN_MS;
 
+const UNKNOWN_KIND = /(unknown|unhandled).*kind/i; // an older daemon's reply to a kind it does not have (daemon.test.ts)
+const PLUGIN_OFF = /plugin control is not running/;
+/** Errors the daemon raises before it acts (threads.ts, thread-rpc.ts): their own message is the answer. */
+const PRE_ACTION = /^Thread cap reached|^No thread '|^Thread '[^']*' is \w+; cannot move to|^invalid (project|thread id)|must be a non-empty string$/;
+
+type Outcome = "not-sent" | "pre-action" | "unconfirmed";
+function classify(e: unknown): Outcome {
+  const m = e instanceof Error ? e.message : "";
+  if (isSocketUnreachableError(e) || UNKNOWN_KIND.test(m) || PLUGIN_OFF.test(m)) return "not-sent";
+  return PRE_ACTION.test(m) ? "pre-action" : "unconfirmed";
+}
+
 export const THREAD_OPEN_UNCONFIRMED = (project: string) =>
   `Thread open unconfirmed — check 'squadrant thread list ${project}'; nothing was opened as a tab.`;
 const unconfirmed = (what: string, project: string) =>
@@ -19,7 +32,7 @@ const unconfirmed = (what: string, project: string) =>
 
 export type PluginThreadOpen = { kind: "pane"; thread: ThreadRecord } | { kind: "tab" };
 
-/** pane: opened in the captain session. tab: positively not opened, open it as a tab. Unknown throws. */
+/** pane: opened in the captain session. tab: positively not opened (`opened === false`, or not sent), open it as a tab. Anything else throws. */
 export async function pluginThreadOpen(
   call: Call,
   input: { project: string; topic: string; crews: string[]; captainSessionId: string },
@@ -28,47 +41,61 @@ export async function pluginThreadOpen(
   try {
     r = (await call({ kind: "plugin-thread-open", ...input }, { timeoutMs: OPEN_TIMEOUT_MS })) as typeof r;
   } catch (e) {
-    if (isDeliveryUnknownError(e)) throw new Error(THREAD_OPEN_UNCONFIRMED(input.project));
-    return { kind: "tab" };
+    const o = classify(e);
+    if (o === "not-sent") return { kind: "tab" };
+    if (o === "pre-action") throw e;
+    throw new Error(THREAD_OPEN_UNCONFIRMED(input.project));
   }
   if (r?.opened === true && r.thread) return { kind: "pane", thread: r.thread };
-  if (r?.opened === "unknown") throw new Error(THREAD_OPEN_UNCONFIRMED(input.project));
-  return { kind: "tab" };
+  if (r?.opened === false) return { kind: "tab" };
+  throw new Error(THREAD_OPEN_UNCONFIRMED(input.project));
 }
 
 export type PluginThreadPark = { kind: "parked"; seq: number } | { kind: "refused"; reason: string } | { kind: "local" };
 
-/** local: the daemon did not act, park directly. */
+/** local: the daemon positively did not act, park directly. */
 export async function pluginThreadPark(call: Call, project: string, id: string, decision: string): Promise<PluginThreadPark> {
-  let r: { parked?: boolean; seq?: number; reason?: string } | undefined;
+  let r: { parked?: unknown; seq?: number; reason?: string } | undefined;
   try {
     r = (await call({ kind: "plugin-thread-park", project, id, decision }, { timeoutMs: SHORT_TIMEOUT_MS })) as typeof r;
   } catch (e) {
-    if (isDeliveryUnknownError(e)) throw new Error(unconfirmed("park", project));
-    return { kind: "local" };
+    const o = classify(e);
+    if (o === "not-sent") return { kind: "local" };
+    if (o === "pre-action") throw e;
+    throw new Error(unconfirmed("park", project));
   }
   if (r?.parked === true) return { kind: "parked", seq: r.seq ?? 0 };
-  return { kind: "refused", reason: r?.reason ?? "refused" };
+  if (r?.parked === false) return { kind: "refused", reason: r.reason ?? "refused" };
+  throw new Error(unconfirmed("park", project));
 }
 
-/** local: the daemon did not act, close directly. */
+/** local: the daemon positively did not act, close directly. */
 export async function pluginThreadClose(call: Call, project: string, id: string): Promise<"closed" | "local"> {
   try {
     await call({ kind: "plugin-thread-close", project, id }, { timeoutMs: SHORT_TIMEOUT_MS });
     return "closed";
   } catch (e) {
-    if (isDeliveryUnknownError(e)) throw new Error(unconfirmed("close", project));
-    return "local";
+    const o = classify(e);
+    if (o === "not-sent") return "local";
+    if (o === "pre-action") throw e;
+    throw new Error(unconfirmed("close", project));
   }
 }
 
+const NOT_ANSWERING = "Thread park not sent: the module is not answering; park from the pane with /park.";
+
 /** Offer thread.park to the module. Resolves when it picked it up; throws otherwise. */
 export async function pluginThreadParkRequest(call: Call, project: string, id: string): Promise<void> {
-  let r: { picked?: boolean } | undefined;
+  let r: { picked?: unknown } | undefined;
   try {
     r = (await call({ kind: "plugin-thread-park-request", project, id }, { timeoutMs: SHORT_TIMEOUT_MS })) as typeof r;
   } catch (e) {
-    if (isDeliveryUnknownError(e)) throw new Error(unconfirmed("park request", project));
+    const o = classify(e);
+    if (o === "not-sent") throw new Error(NOT_ANSWERING);
+    if (o === "pre-action") throw e;
+    throw new Error(unconfirmed("park request", project));
   }
-  if (r?.picked !== true) throw new Error("Thread park not sent: the module is not answering; park from the pane with /park.");
+  if (r?.picked === true) return;
+  if (r?.picked === false) throw new Error(NOT_ANSWERING);
+  throw new Error(unconfirmed("park request", project));
 }

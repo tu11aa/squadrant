@@ -71,9 +71,16 @@ describe("runThreadPark", () => {
     await expect(runThreadPark("p", "t1", DECISION, { call: async () => ({ parked: false, reason: "not open" }) })).rejects.toThrow("not open");
     expect(core.parkThread).not.toHaveBeenCalled();
   });
-  it("unreachable daemon parks directly", async () => {
+  it("a daemon error reply throws unconfirmed and does not park directly", async () => {
     core.readThread.mockReturnValue(paneRec);
-    expect(await runThreadPark("p", "t1", DECISION, { call: async () => { throw new Error(UNREACHABLE); } })).toContain("seq=9");
+    await expect(runThreadPark("p", "t1", DECISION, { call: async () => { throw new Error("boom"); } })).rejects.toThrow(/unconfirmed/);
+    expect(core.parkThread).not.toHaveBeenCalled();
+  });
+  it("unreachable daemon parks directly and warns that the pane stays open", async () => {
+    core.readThread.mockReturnValue(paneRec);
+    const out = await runThreadPark("p", "t1", DECISION, { call: async () => { throw new Error(UNREACHABLE); } });
+    expect(out).toContain("seq=9");
+    expect(out).toContain("stays open in the pane until the captain restarts or you run /park");
     expect(core.parkThread).toHaveBeenCalledTimes(1);
   });
   it("lost reply throws unconfirmed and does not park directly", async () => {
@@ -114,6 +121,15 @@ describe("runThreadClose", () => {
   it("pane record, lost reply: throws, no direct close", async () => {
     core.readThread.mockReturnValue(paneRec);
     await expect(runThreadClose("p", "t1", { call: async () => { throw new Error(TIMED_OUT); } })).rejects.toThrow(/unconfirmed/);
+    expect(core.closeThread).not.toHaveBeenCalled();
+  });
+  it("returns the confirmation line the close action prints", async () => {
+    core.readThread.mockReturnValue(paneRec);
+    expect(await runThreadClose("p", "t1", { call: async () => ({ id: "t1" }) })).toBe("✔ Thread 't1' closed.");
+  });
+  it("pane record, a daemon error reply: throws, no direct close", async () => {
+    core.readThread.mockReturnValue(paneRec);
+    await expect(runThreadClose("p", "t1", { call: async () => { throw new Error("boom"); } })).rejects.toThrow(/unconfirmed/);
     expect(core.closeThread).not.toHaveBeenCalled();
   });
   it("tab record: direct close, no daemon call", async () => {

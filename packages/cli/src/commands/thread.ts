@@ -165,6 +165,7 @@ export async function runThreadResume(project: string, id: string): Promise<{ th
 export async function runThreadPark(project: string, id: string, decisionRaw?: string, io: ThreadIo = {}): Promise<string> {
   const root = stateRoot();
   const isPane = readThread(root, project, id)?.surface === "pane";
+  let paneWarning = "";
   if (decisionRaw === undefined && isPane) {
     await pluginThreadParkRequest(io.call ?? squadrantdCall, project, id);
     return `✔ Asked thread '${id}' to write its decision record and park.`;
@@ -173,6 +174,8 @@ export async function runThreadPark(project: string, id: string, decisionRaw?: s
     const r = await pluginThreadPark(io.call ?? squadrantdCall, project, id, decisionRaw);
     if (r.kind === "parked") return `✔ Thread '${id}' parked; decision queued to the captain (seq=${r.seq}) and added to the handoff.`;
     if (r.kind === "refused") throw new Error(`Thread '${id}' not parked: ${r.reason}`);
+    // local: the daemon is down, so the record is parked below but nothing can end the pane's agent.
+    paneWarning = `\n  warning: the daemon is not reachable; thread '${id}' stays open in the pane until the captain restarts or you run /park there.`;
   }
   if (decisionRaw === undefined) {
     const ws = await resolveCaptainWorkspace(project);
@@ -194,14 +197,16 @@ export async function runThreadPark(project: string, id: string, decisionRaw?: s
     workspaceDir: workspacePath(project),
     now: () => now,
   });
-  return `✔ Thread '${thread.id}' parked; decision queued to the captain (seq=${seq}) and added to the handoff.`;
+  return `✔ Thread '${thread.id}' parked; decision queued to the captain (seq=${seq}) and added to the handoff.${paneWarning}`;
 }
 
 /** `thread close`: a pane thread closes through the daemon (it ends the agent); a tab, or an unreachable daemon, closes directly. */
-export async function runThreadClose(project: string, id: string, io: ThreadIo = {}): Promise<void> {
-  if (readThread(stateRoot(), project, id)?.surface === "pane" && await pluginThreadClose(io.call ?? squadrantdCall, project, id) === "closed") return;
+export async function runThreadClose(project: string, id: string, io: ThreadIo = {}): Promise<string> {
+  const done = `✔ Thread '${id}' closed.`;
+  if (readThread(stateRoot(), project, id)?.surface === "pane" && await pluginThreadClose(io.call ?? squadrantdCall, project, id) === "closed") return done;
   const ws = await captainWorkspaceOrNull(project);
   await closeThread(project, id, { stateRoot: stateRoot(), now: () => new Date(), runtime: ws?.runtime, workspaceId: ws?.workspaceId });
+  return done;
 }
 
 /** `thread list`: one entry per thread (closed ones only with `all`). */
@@ -292,9 +297,7 @@ threadCommand
   .argument("<id>", "Thread id")
   .action(async (project: string, id: string) => {
     try {
-      const ws = await captainWorkspaceOrNull(project);
-      await runThreadClose(project, id);
-      console.log(chalk.green(`✔ Thread '${id}' closed.`));
+      console.log(chalk.green(await runThreadClose(project, id)));
     } catch (err) {
       fail(err);
     }

@@ -27,6 +27,15 @@ describe("pluginThreadOpen", () => {
     await expect(pluginThreadOpen(async () => { throw new Error(TIMED_OUT); }, input)).rejects.toThrow(THREAD_OPEN_UNCONFIRMED("demo"));
     await expect(pluginThreadOpen(async () => { throw new Error(MAYBE); }, input)).rejects.toThrow(THREAD_OPEN_UNCONFIRMED("demo"));
   });
+  it("anything but exactly opened:false or a full opened:true throws unconfirmed", async () => {
+    for (const r of [{ opened: true }, {}, undefined, null, "garbage", { opened: "no" }, { opened: 0 }]) {
+      await expect(pluginThreadOpen(async () => r, input)).rejects.toThrow(THREAD_OPEN_UNCONFIRMED("demo"));
+    }
+  });
+  it("a daemon error reply is unconfirmed, except pre-action refusals which show as they are", async () => {
+    await expect(pluginThreadOpen(async () => { throw new Error("boom"); }, input)).rejects.toThrow(THREAD_OPEN_UNCONFIRMED("demo"));
+    await expect(pluginThreadOpen(async () => { throw new Error("Thread cap reached: 3/3 open (a, b, c). Park or close one first (defaults.maxThreads)."); }, input)).rejects.toThrow(/^Thread cap reached/);
+  });
   it("unreachable daemon or an old daemon's unknown-request error: tab path", async () => {
     expect(await pluginThreadOpen(async () => { throw new Error(UNREACHABLE); }, input)).toEqual({ kind: "tab" });
     expect(await pluginThreadOpen(async () => { throw new Error("unknown request kind: plugin-thread-open"); }, input)).toEqual({ kind: "tab" });
@@ -42,7 +51,13 @@ describe("pluginThreadPark", () => {
   it("a refusal is surfaced with its reason, never retried locally", async () => {
     expect(await pluginThreadPark(async () => ({ parked: false, reason: "not open" }), "demo", "t1", "{}")).toEqual({ kind: "refused", reason: "not open" });
   });
-  it("unreachable or daemon error: local park", async () => {
+  it("a daemon error reply or a garbage reply is unconfirmed; pre-action errors show as they are", async () => {
+    await expect(pluginThreadPark(async () => { throw new Error("boom"); }, "demo", "t1", "{}")).rejects.toThrow(/unconfirmed/);
+    await expect(pluginThreadPark(async () => ({}), "demo", "t1", "{}")).rejects.toThrow(/unconfirmed/);
+    await expect(pluginThreadPark(async () => { throw new Error("No thread 't1' in demo. Run 'squadrant thread list demo'."); }, "demo", "t1", "{}")).rejects.toThrow(/^No thread/);
+  });
+  it("unreachable daemon, old daemon or plugin control off: local park", async () => {
+    expect(await pluginThreadPark(async () => { throw new Error("plugin-thread-park: plugin control is not running in this daemon"); }, "demo", "t1", "{}")).toEqual({ kind: "local" });
     expect(await pluginThreadPark(async () => { throw new Error(UNREACHABLE); }, "demo", "t1", "{}")).toEqual({ kind: "local" });
     expect(await pluginThreadPark(async () => { throw new Error("unknown request kind: plugin-thread-park"); }, "demo", "t1", "{}")).toEqual({ kind: "local" });
   });
@@ -58,9 +73,13 @@ describe("pluginThreadClose", () => {
     expect(await pluginThreadClose(call, "demo", "t1")).toBe("closed");
     expect(call).toHaveBeenCalledWith({ kind: "plugin-thread-close", project: "demo", id: "t1" }, expect.anything());
   });
-  it("unreachable or daemon error: local close", async () => {
+  it("unreachable or old daemon: local close", async () => {
     expect(await pluginThreadClose(async () => { throw new Error(UNREACHABLE); }, "demo", "t1")).toBe("local");
     expect(await pluginThreadClose(async () => { throw new Error("unknown request kind"); }, "demo", "t1")).toBe("local");
+  });
+  it("a daemon error reply is unconfirmed; a wrong-state refusal shows as it is", async () => {
+    await expect(pluginThreadClose(async () => { throw new Error("boom"); }, "demo", "t1")).rejects.toThrow(/unconfirmed/);
+    await expect(pluginThreadClose(async () => { throw new Error("Thread 't1' is closed; cannot move to closed."); }, "demo", "t1")).rejects.toThrow(/^Thread 't1' is closed/);
   });
   it("timeout throws unconfirmed", async () => {
     await expect(pluginThreadClose(async () => { throw new Error(TIMED_OUT); }, "demo", "t1")).rejects.toThrow(/unconfirmed/);
@@ -77,6 +96,10 @@ describe("pluginThreadParkRequest", () => {
     await expect(pluginThreadParkRequest(async () => ({ picked: false, why: "not-answering" }), "demo", "t1")).rejects.toThrow(/module is not answering; park from the pane with \/park/);
     await expect(pluginThreadParkRequest(async () => { throw new Error(UNREACHABLE); }, "demo", "t1")).rejects.toThrow(/not answering/);
     await expect(pluginThreadParkRequest(async () => { throw new Error("unknown request kind"); }, "demo", "t1")).rejects.toThrow(/not answering/);
+  });
+  it("a daemon error reply or garbage reply is unconfirmed", async () => {
+    await expect(pluginThreadParkRequest(async () => { throw new Error("boom"); }, "demo", "t1")).rejects.toThrow(/unconfirmed/);
+    await expect(pluginThreadParkRequest(async () => ({}), "demo", "t1")).rejects.toThrow(/unconfirmed/);
   });
   it("timeout throws unconfirmed", async () => {
     await expect(pluginThreadParkRequest(async () => { throw new Error(TIMED_OUT); }, "demo", "t1")).rejects.toThrow(/unconfirmed/);
