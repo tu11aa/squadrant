@@ -181,7 +181,17 @@ An allow from the module counts as consent for that call, the same as a press in
 ## Security
 
 - **Only the daemon creates requests.** The module takes control only from the control socket. It never acts on peer messages (`session.receive`), files dropped elsewhere, or anything in a transcript.
-- **Boundary.** Socket `0600` in a `0700` dir under squadrant's state root: the same OS-user boundary as `squadrant.sock` today. No per-session secret in v1 (a same-user process can already reach the daemon socket). The worst a same-user impostor polling as a session can do is take a request and drop it, which shows up as a not-run report; it cannot make a session act.
+- **Boundary.** Socket `0600` in a `0700` dir under squadrant's state root: the same OS-user boundary as `squadrant.sock` today, where any process of the same user can already queue a compact, send to a crew or park a thread. No per-session secret in v1. Inside that boundary a same-user process that is not the module can:
+  - poll as a session, take a request and drop it (shows up as a not-run report);
+  - post a forged `/v1/result` (e.g. a fake `done` that ends a compact hold early);
+  - post a forged `/v1/event`: a fake "empty box" input state that would lead the typed path to type over a draft (stage 2), or a forged `thread.park` decision (stage 3).
+
+  It cannot make a session act: only the daemon creates requests, and the module acts only on requests it pulled itself. How the design limits forgeries:
+  - `ack`, `result` and `event` are accepted only with the session handle returned by that module's `hello`, only for requests offered to that handle, and only once per request id. A second `hello` for the same Claude session id replaces the first handle, and the daemon logs it.
+  - An input state from the module is never on its own a licence to type over a draft. It may only defer typing ("draft" / "dialog"). "Empty" still goes through the existing typed-path guard (screen parse and the #302 probe) before any keystroke.
+  - A `thread.park` event is accepted only from the captain module's handle that opened that thread, and the daemon's `open → parked` transition still allows one park.
+
+  The builder settles the exact checks in stage 2 (input state) and stage 3 (park).
 - **Closed verbs.** No shell, no free tool calls. `submit` carries text the typed path would have typed anyway.
 - **Permission answers** only for pane-thread calls (above). Managed denies always win; "allow for this thread" is never persisted.
 - **#675** (attest peer-socket senders) is unaffected: this channel does not use the peer socket.
@@ -189,7 +199,7 @@ An allow from the module counts as consent for that call, the same as a press in
 ## Constraints and known limits
 
 - Claude Code ≥ the version that ships these APIs (2.1.337 tested). The hello carries the Claude Code version (`$.session.version()`); the daemon logs it.
-- A managed, higher-tier plugin (`cc-plugin-sec-default` in this org) can skip a module hook on some events (seen on `session.compact` and once on `tool.check`). The design does not rely on the module's `session.compact` hook. A skipped `tool.check` for a fork would fall back to Claude Code's invisible ask; the module watches `session.state` (`waitingFor: "permission prompt"`) while a fork call is open and says so in the pane and band.
+- A managed (organization-tier) plugin can skip a module hook on some events (seen on `session.compact` and once on `tool.check`). The design does not rely on the module's `session.compact` hook. A skipped `tool.check` for a fork would fall back to Claude Code's invisible ask; the module watches `session.state` (`waitingFor: "permission prompt"`) while a fork call is open and says so in the pane and band.
 - `$.state` is not durable: records live in the daemon.
 - One pane seat; an unasked `$.ui.open` seats only from 144 columns, so a daemon-initiated open may wait undrawn until the operator presses the band button.
 - `$.session.compact` runs between turns only and refuses right after a compact.
@@ -204,7 +214,7 @@ An allow from the module counts as consent for that call, the same as a press in
 1. **Fallback rule is v1** (§3): may be replaced by a better liveness signal later.
 2. Whether `PreCompact` / `SessionStart(compact)` settings hooks fire for a module compact (stage 1 proof; fallback designed in).
 3. Whether Claude Code hot-reloads a `--plugin-dir` module after `npm i -g squadrant` replaces the files, or a session keeps the old module until restart. The versioned hello makes either safe; stage 1 measures it.
-4. Which events the managed plugin tier skips for user modules in this org (list before relying on `tool.check` for pane threads).
+4. Which events a managed (organization-tier) plugin skips for user modules (list before relying on `tool.check` for pane threads).
 5. Pane threads and squadrant's own Claude hooks: the fork raises `SubagentStart`/`SubagentStop` and its own `PreToolUse`/`Stop` with `agent_id`. Check the native-hook lifecycle source does not read fork activity as captain activity, and that the #1068 subagent signal guard does not block a thread's legitimate captain commands (stage 3).
 6. Cost: each pane-thread turn re-sends the captain's context as the fork's prefix; cheap while the prompt cache is warm.
 7. `submit` framing: `$.prompt.submit` frames text as "The squadrant plugin sent a message"; squadrant messages already carry a sender frame. Stage 2 decides whether to submit `asUser`.
