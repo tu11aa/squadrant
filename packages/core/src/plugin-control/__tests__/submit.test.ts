@@ -189,6 +189,22 @@ describe("createPluginSubmit", () => {
     await fail(s, { role: "captain", project: "demo" });
     expect(s.notes).toEqual([]);
   });
+  it("caps the RPC's waitAnsweringMs at 120 s (M4)", async () => {
+    vi.useFakeTimers();
+    try {
+      const r = route({ picked: false, why: "not-picked" }, () => undefined);
+      const submit = createPluginSubmit({ route: r, log: () => {}, notify: () => {}, projectOfTask: () => "demo" });
+      let out: unknown;
+      void submit({ role: "crew", taskId: "t1" }, "hi", "lbl", 600_000).then((o) => (out = o));
+      await vi.advanceTimersByTimeAsync(119_500);
+      expect(out).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(out).toEqual({ sent: false, why: "not-answering" });
+      expect(r.offer).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("a crew target with no known task passes no notify", async () => {
     const s = setup();
     await fail(s, { role: "crew", taskId: "gone" });

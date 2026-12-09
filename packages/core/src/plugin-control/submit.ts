@@ -66,9 +66,10 @@ export async function offerSubmit(
   return { sent: true };
 }
 
-/** Binds offerSubmit to the daemon: notices go to the target's project captain (none for a captain target). */
+/** The longest the `plugin-submit` RPC may ask the daemon to wait for a module to answer. */
 const MAX_WAIT_ANSWERING_MS = 120_000;
 
+/** Binds offerSubmit to the daemon: notices go to the target's project captain (none for a captain target). */
 export function createPluginSubmit(deps: {
   route: PluginRoute | undefined;
   log(l: string): void;
