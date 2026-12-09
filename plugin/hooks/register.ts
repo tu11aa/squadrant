@@ -1,6 +1,7 @@
 import type { Register } from 'claude-code'
-import { makeCompactHandler, runControlLoop } from './control-loop.ts'
+import { makeCompactHandler, makeSubmitHandler, runControlLoop } from './control-loop.ts'
 import { buildHello, socketPathFrom } from './identity.ts'
+import { createStateReporter } from './state-reporter.ts'
 
 // Squadrant's Claude module: pulls requests from the daemon's control socket and runs them.
 // It acts only on requests it pulled from there, never on session.receive.
@@ -8,6 +9,8 @@ import { buildHello, socketPathFrom } from './identity.ts'
 let generation = 0
 let busy = false
 let turns = 0
+// The live reporter of the current module run; session.state feeds it.
+let reporter: ReturnType<typeof createStateReporter> | undefined
 
 export const register: Register = on => {
   // A hot reload re-runs register: retire any loop from the previous run.
@@ -15,6 +18,11 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     busy = e.status === 'busy'
+    try {
+      reporter?.session(e.status, e.waitingFor)
+    } catch {
+      // never throw out of a hook
+    }
     return next(e)
   })
 
@@ -35,13 +43,16 @@ export const register: Register = on => {
       const mine = ++generation
       const stopped = () => generation !== mine
       // $.env.get needs literal names, so each variable is spelled out.
-      const [taskId, crewProject, role, paneKey, side, threadId, stateDir, config, xdg, home] = await Promise.all([
+      const [taskId, crewProject, role, paneKey, side, sideProject, sideName, threadId, threadProject, stateDir, config, xdg, home] = await Promise.all([
         $.env.get('SQUADRANT_CREW_TASK_ID'),
         $.env.get('SQUADRANT_CREW_PROJECT'),
         $.env.get('SQUADRANT_ROLE'),
         $.env.get('SQUADRANT_PANE_KEY'),
         $.env.get('SQUADRANT_SIDE_SESSION'),
+        $.env.get('SQUADRANT_SIDE_PROJECT'),
+        $.env.get('SQUADRANT_SIDE_NAME'),
         $.env.get('SQUADRANT_THREAD_ID'),
+        $.env.get('SQUADRANT_THREAD_PROJECT'),
         $.env.get('SQUADRANT_STATE_DIR'),
         $.env.get('SQUADRANT_CONFIG'),
         $.env.get('XDG_STATE_HOME'),
@@ -53,7 +64,10 @@ export const register: Register = on => {
         SQUADRANT_ROLE: role ?? undefined,
         SQUADRANT_PANE_KEY: paneKey ?? undefined,
         SQUADRANT_SIDE_SESSION: side ?? undefined,
+        SQUADRANT_SIDE_PROJECT: sideProject ?? undefined,
+        SQUADRANT_SIDE_NAME: sideName ?? undefined,
         SQUADRANT_THREAD_ID: threadId ?? undefined,
+        SQUADRANT_THREAD_PROJECT: threadProject ?? undefined,
         SQUADRANT_STATE_DIR: stateDir ?? undefined,
         SQUADRANT_CONFIG: config ?? undefined,
         XDG_STATE_HOME: xdg ?? undefined,
@@ -66,9 +80,7 @@ export const register: Register = on => {
       })
       if (!hello) return started
       const socketPath = socketPathFrom(env)
-      void runControlLoop({
-        hello,
-        request: async (method, path, body) => {
+      const request = async (method: 'GET' | 'POST', path: string, body?: unknown) => {
           const r = await $.http.fetch('http://squadrant' + path, {
             method,
             body: body === undefined ? undefined : JSON.stringify(body),
@@ -83,8 +95,44 @@ export const register: Register = on => {
             json = undefined
           }
           return { status: r.status, json }
+        }
+      let handle: string | undefined
+      const post = async (path: string, body: object) => {
+        await request('POST', path, body)
+      }
+      const posting = createStateReporter({
+        post: async body => {
+          if (handle) await post('/v1/event?session=' + encodeURIComponent(handle), body)
+        },
+      })
+      reporter = posting
+      // The box text is not an event: poll it, and stop with this run.
+      const tick = $.clock.every(1000, async () => {
+        if (stopped()) {
+          tick.cancel()
+          return
+        }
+        try {
+          posting.input((await $.prompt.read()).text)
+        } catch {
+          // never throw out of a hook
+        }
+      })
+      void runControlLoop({
+        hello,
+        request,
+        onHello: session => {
+          handle = session
+          posting.rehello()
         },
         handlers: {
+          submit: makeSubmitHandler({
+            submit: a => $.prompt.submit({ text: a.text }),
+            sleep: ms => new Promise<void>(r => $.clock.after(ms, () => r())),
+            postDropped: (id, reason) => {
+              if (handle) void post('/v1/event?session=' + encodeURIComponent(handle), { kind: 'submit.dropped', id, reason }).catch(() => {})
+            },
+          }),
           compact: makeCompactHandler({
             compact: args => $.session.compact(args) as Promise<{ skip?: string; tokensBefore?: number; tokensAfter?: number }>,
             isBusy: () => busy,

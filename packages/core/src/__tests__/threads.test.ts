@@ -175,7 +175,7 @@ describe("open/park/resume/close state machine", () => {
     expect(note).toBeUndefined();
     expect(launches).toEqual([{ kind: "fork", fromSessionId: "cap-1", sessionId: "thr-1" }]);
     expect(thread).toMatchObject({ id: "auth-cache", state: "open", mode: "fork", sessionId: "thr-1", surfaceId: "surface:1", crews: ["crew-a"] });
-    expect(rt.sent[0].text).toContain("SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=auth-cache");
+    expect(rt.sent[0].text).toContain("SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=auth-cache SQUADRANT_THREAD_PROJECT='app'");
     expect(rt.sent[0].text).toMatch(/^cd '\/repo\/app' && /);
     expect(rawTurns[0].split("\n")[0]).toBe("📨 captain:app → thread.open");
     expect(firstTurns[0]).toContain("You are a discussion thread for: Auth cache");

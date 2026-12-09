@@ -503,6 +503,7 @@ describe("squadrant side spawn", () => {
     expect(launchCall?.[1]).toContain("cd '/tmp/brove/.worktrees/brove-side-1'");
     // #782: the side session is marked so the permission gate can identify it.
     expect(launchCall?.[1]).toContain("SQUADRANT_SIDE_SESSION=1");
+    expect(launchCall?.[1]).toContain("SQUADRANT_SIDE_PROJECT='brove' SQUADRANT_SIDE_NAME='side-1'");
   });
 
   it("debug first turn includes scratch worktree path in context block", async () => {

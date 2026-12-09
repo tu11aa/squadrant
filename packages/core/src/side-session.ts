@@ -282,7 +282,7 @@ async function launchSideTab(
 
   // #782: mark the tab so the permission gate (commands/gate.ts) can identify a
   // squadrant side session without a crew task id. Harmless for non-claude agents.
-  await runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(rec.cwd)} && ${roleEnvPrefix(config.defaults.roles?.side?.env)}${SIDE_SESSION_ENV}=1 ${agentCmd}`));
+  await runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(rec.cwd)} && ${roleEnvPrefix(config.defaults.roles?.side?.env)}${SIDE_SESSION_ENV}=1 SQUADRANT_SIDE_PROJECT=${shellQuote(rec.project)} SQUADRANT_SIDE_NAME=${shellQuote(rec.name)} ${agentCmd}`));
   const preLaunchScreen = (await runtime.readPaneScreen(pane)) ?? "";
 
   // No task record and no crew lifecycle here, so nothing confirms delivery; the

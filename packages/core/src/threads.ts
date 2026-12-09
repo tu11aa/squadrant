@@ -363,7 +363,7 @@ async function spawnThreadTab(rec: ThreadRecord, launch: ThreadLaunch, firstTurn
     title: threadTitleFor(rec.project, rec.id),
   });
   const preLaunchScreen = await deps.runtime.readPaneScreen(pane).catch(() => "");
-  const env = `SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=${rec.id}`;
+  const env = `SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=${rec.id} SQUADRANT_THREAD_PROJECT=${shellQuote(rec.project)}`;
   const socketPath = threadSocketPath(rec.project, rec.id);
   prepareSessionSocket(socketPath);
   rec.socketPinned = rec.agent === "claude";

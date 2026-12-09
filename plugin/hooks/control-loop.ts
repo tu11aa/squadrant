@@ -10,7 +10,9 @@ export interface PluginResult {
 export interface LoopDeps {
   hello: PluginHello;
   request(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json?: any }>;
-  handlers: Record<string, (args: any) => Promise<PluginResult>>;
+  handlers: Record<string, (args: any, ctx: { id: string }) => Promise<PluginResult>>;
+  /** Called after every successful hello, with the session handle. */
+  onHello?(session: string): void;
   sleep(ms: number): Promise<void>;
   log(l: string): void;
   stopped(): boolean;
@@ -20,6 +22,13 @@ const BACKOFF_START_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 
 export async function runControlLoop(d: LoopDeps): Promise<void> {
+  const inFlight = new Set<Promise<void>>();
+  await pollLoop(d, inFlight);
+  // Handlers picked before the stop still post their result.
+  while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+}
+
+async function pollLoop(d: LoopDeps, inFlight: Set<Promise<void>>): Promise<void> {
   let session: string | undefined;
   let backoff = BACKOFF_START_MS;
   const fail = async (why: string) => {
@@ -36,6 +45,11 @@ export async function runControlLoop(d: LoopDeps): Promise<void> {
           continue;
         }
         session = r.json.session;
+        try {
+          d.onHello?.(session!);
+        } catch {
+          /* a reporter failure must not break polling */
+        }
       }
       const q = "?session=" + encodeURIComponent(session!);
       const n = await d.request("GET", "/v1/next" + q);
@@ -67,30 +81,76 @@ export async function runControlLoop(d: LoopDeps): Promise<void> {
       }
       // Run only on a confirmed pickup: anything else leaves the daemon free to withdraw and type.
       if (ack.status !== 200 || ack.json?.ok !== true) continue;
-      const handler = d.handlers[req.verb];
-      let result: PluginResult;
-      if (!handler) {
-        result = { status: "failed", reason: "verb not supported" };
-      } else {
-        try {
-          result = await handler(req.args ?? {});
-        } catch (e) {
-          result = { status: "failed", reason: e instanceof Error ? e.message : String(e) };
-        }
-      }
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const posted = await d.request("POST", "/v1/result" + q, { id: req.id, ...result });
-          if (posted.status === 200) break;
-        } catch {
-          /* retry once */
-        }
-        if (attempt === 0) await d.sleep(BACKOFF_START_MS);
-      }
+      // Not awaited: a long handler (a submit waiting for an idle session) must not stop the poll.
+      const run = runHandler(d, req, q);
+      inFlight.add(run);
+      void run.finally(() => inFlight.delete(run));
     } catch (e) {
       await fail("request failed: " + (e instanceof Error ? e.message : String(e)));
     }
   }
+}
+
+async function runHandler(d: LoopDeps, req: { id: string; verb: string; args: unknown }, q: string): Promise<void> {
+  const handler = d.handlers[req.verb];
+  let result: PluginResult;
+  if (!handler) {
+    result = { status: "failed", reason: "verb not supported" };
+  } else {
+    try {
+      result = await handler((req.args ?? {}) as any, { id: req.id });
+    } catch (e) {
+      result = { status: "failed", reason: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const posted = await d.request("POST", "/v1/result" + q, { id: req.id, ...result });
+      if (posted.status === 200) break;
+    } catch {
+      /* retry once */
+    }
+    if (attempt === 0) await d.sleep(BACKOFF_START_MS);
+  }
+}
+
+/** A submit not entered within this long is reported done (queued): the CLI must not wait on a long-busy session. */
+export const SUBMIT_QUEUED_MS = 30_000;
+
+export interface SubmitDeps {
+  submit(a: { text: string }): Promise<{ drop?: string } | unknown>;
+  sleep(ms: number): Promise<void>;
+  postDropped(id: string, reason: string): void;
+  queuedMs?: number;
+}
+
+/** Mirrors MAX_SUBMIT_TEXT in packages/core/src/plugin-control/types.ts. */
+const MAX_SUBMIT_TEXT = 100_000;
+
+export function makeSubmitHandler(d: SubmitDeps): (args: { text?: unknown }, ctx: { id: string }) => Promise<PluginResult> {
+  return async (args, ctx) => {
+    const text = args?.text;
+    if (typeof text !== "string" || text.length === 0 || text.length > MAX_SUBMIT_TEXT) {
+      return { status: "failed", reason: "text must be a non-empty string of at most " + MAX_SUBMIT_TEXT + " characters" };
+    }
+    type Outcome = PluginResult;
+    const run: Promise<Outcome> = Promise.resolve()
+      .then(() => d.submit({ text }))
+      .then(
+        (r): Outcome => {
+          const drop = (r as { drop?: unknown } | null)?.drop;
+          return drop !== undefined ? { status: "rejected", reason: String(drop) } : { status: "done" };
+        },
+        (e): Outcome => ({ status: "failed", reason: e instanceof Error ? e.message : String(e) }),
+      );
+    const QUEUED = Symbol("queued");
+    const first = await Promise.race([run, d.sleep(d.queuedMs ?? SUBMIT_QUEUED_MS).then(() => QUEUED)]);
+    if (first !== QUEUED) return first as Outcome;
+    void run.then((o) => {
+      if (o.status !== "done") d.postDropped(ctx.id, o.reason ?? "dropped");
+    });
+    return { status: "done", detail: { queued: true } };
+  };
 }
 
 export interface CompactDeps {
