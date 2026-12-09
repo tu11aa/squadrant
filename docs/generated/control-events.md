@@ -45,8 +45,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-spawn.ts:1228
   - packages/core/src/daemon/reduce.ts:540
   - packages/core/src/daemon/reduce.ts:622
-  - packages/core/src/daemon/start.ts:116
-  - packages/core/src/daemon/start.ts:120
+  - packages/core/src/daemon/start.ts:119
+  - packages/core/src/daemon/start.ts:123
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:56
@@ -99,7 +99,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:559
   - packages/cli/src/squadrantd.ts:590
   - packages/core/src/daemon/reduce.ts:823
-  - packages/core/src/daemon/start.ts:488
+  - packages/core/src/daemon/start.ts:510
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`

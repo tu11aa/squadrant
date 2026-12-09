@@ -17,6 +17,9 @@ import { readCaptainAddress } from "../captain-record.js";
 import { createCrewCompact } from "./crew-compact.js";
 import { createPluginControl, type PluginControl } from "../plugin-control/index.js";
 import { createPluginSubmit } from "../plugin-control/submit.js";
+import { createPluginThread } from "../plugin-control/thread-rpc.js";
+import { openPaneRecords, threadEventHandler } from "../plugin-control/pane-threads.js";
+import { DEFAULT_MAX_THREADS } from "../threads.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
 import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
@@ -29,7 +32,7 @@ import { projectHealth, deriveCaptainState, type ComponentHealth } from "../live
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   loadConfig, TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, daemonLogPath, legacyDaemonLogPath, resolveReadPath,
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, daemonLogPath, legacyDaemonLogPath, resolveReadPath,
 } from "@squadrant/shared";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
@@ -424,6 +427,17 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       socketPath: pluginControlSocketPath(stateRoot),
       log,
       mode: () => resolvePluginControlMode(loadConfig().defaults),
+      // #1196: pane-thread hello list and park/lost events; the registry exists once createPluginControl returns.
+      threads: {
+        openPane: (project) => openPaneRecords(stateRoot, project),
+        onEvent: async (ev) => {
+          const reply = await threadEventHandler({
+            route: pluginControl!.registry, stateRoot, workspaceDir: (project) => workspacePath(project), now: () => new Date(), log,
+          })(ev);
+          if (ev.kind === "thread.lost" && reply.ok) log(`plugin-control: thread ${ev.threadId} lost (${ev.reason ?? "lost"})`);
+          return reply;
+        },
+      },
     });
     const captainNotify = async (project: string, text: string) => {
       await Promise.resolve(ctx.notifyFault(project, text));
@@ -457,6 +471,14 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       log,
       notify: captainNotify,
       projectOfTask: (id) => store.listAll().find((t) => t.id === id)?.project,
+    });
+    ctx.pluginThread = createPluginThread({
+      route: pluginControl.registry,
+      stateRoot,
+      maxThreads: () => loadConfig().defaults.maxThreads ?? DEFAULT_MAX_THREADS,
+      workspaceDir: (project) => workspacePath(project),
+      now: () => new Date(),
+      log,
     });
     ctx.requestCaptainCompact = compact.request;
     ctx.captainDeliveryHeld = captainHold.held;

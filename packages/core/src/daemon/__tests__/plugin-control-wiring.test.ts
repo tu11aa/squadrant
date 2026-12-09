@@ -123,3 +123,78 @@ describe("plugin-submit RPC", () => {
     expect(await sendRequest(s, { kind: "plugin-submit", target: { role: "captain", project: "p" }, text: "hi", label: "l" })).toEqual({ sent: false, why: "not-answering" });
   });
 });
+
+describe("plugin-thread RPCs", () => {
+  let dir: string;
+  let server: { close(): void } | undefined;
+  afterEach(() => { server?.close(); server = undefined; rmSync(dir, { recursive: true, force: true }); });
+  const start = (pluginThread?: DaemonContext["pluginThread"]) => {
+    dir = mkdtempSync(join(tmpdir(), "pct-"));
+    const s = join(dir, "s.sock");
+    const ctx = { sockPath: s, store: { put: vi.fn(), get: vi.fn() }, log: vi.fn(), attachConns: new Map(), d: { handle: vi.fn() }, pluginThread } as unknown as DaemonContext;
+    server = createServer(ctx, { buildHealth: () => [], gatherSnapshotInputs: vi.fn(), cancelPromotionsFor: vi.fn(), broadcast: vi.fn() });
+    return s;
+  };
+  const handlers = () => ({
+    open: vi.fn(async () => ({ opened: false as const, why: "off" })),
+    park: vi.fn(async () => ({ parked: true as const, seq: 1 })),
+    close: vi.fn(async () => ({ id: "t" })),
+    parkRequest: vi.fn(async () => ({ picked: true })),
+  });
+
+  it("plugin-thread-open reaches open with project, topic, crews and captain session", async () => {
+    const h = handlers();
+    const s = start(h as never);
+    expect(await sendRequest(s, { kind: "plugin-thread-open", project: "p", topic: "x", crews: ["a"], captainSessionId: "sid" })).toEqual({ opened: false, why: "off" });
+    expect(h.open).toHaveBeenCalledWith({ project: "p", topic: "x", crews: ["a"], captainSessionId: "sid" });
+  });
+
+  it("plugin-thread-open defaults crews to [] and the session to null", async () => {
+    const h = handlers();
+    const s = start(h as never);
+    await sendRequest(s, { kind: "plugin-thread-open", project: "p", topic: "x" });
+    expect(h.open).toHaveBeenCalledWith({ project: "p", topic: "x", crews: [], captainSessionId: null });
+  });
+
+  it("park, close and park-request route to their handlers", async () => {
+    const h = handlers();
+    const s = start(h as never);
+    expect(await sendRequest(s, { kind: "plugin-thread-park", project: "p", id: "i", decision: "d" })).toEqual({ parked: true, seq: 1 });
+    expect(h.park).toHaveBeenCalledWith("p", "i", "d");
+    expect(await sendRequest(s, { kind: "plugin-thread-close", project: "p", id: "i" })).toEqual({ id: "t" });
+    expect(h.close).toHaveBeenCalledWith("p", "i");
+    expect(await sendRequest(s, { kind: "plugin-thread-park-request", project: "p", id: "i" })).toEqual({ picked: true });
+    expect(h.parkRequest).toHaveBeenCalledWith("p", "i");
+  });
+
+  it("a handler error is an error reply, not a success", async () => {
+    const h = handlers();
+    h.open.mockRejectedValueOnce(new Error("thread cap reached"));
+    const s = start(h as never);
+    await expect(sendRequest(s, { kind: "plugin-thread-open", project: "p", topic: "x" })).rejects.toThrow("thread cap reached");
+  });
+
+  it.each([
+    ["open without project", { kind: "plugin-thread-open", topic: "x" }],
+    ["open without topic", { kind: "plugin-thread-open", project: "p" }],
+    ["park without id", { kind: "plugin-thread-park", project: "p", decision: "d" }],
+    ["park with non-string decision", { kind: "plugin-thread-park", project: "p", id: "i", decision: 5 }],
+    ["close without project", { kind: "plugin-thread-close", id: "i" }],
+    ["park-request without id", { kind: "plugin-thread-park-request", project: "p" }],
+  ])("rejects %s without calling a handler", async (_n, body) => {
+    const h = handlers();
+    const s = start(h as never);
+    await expect(sendRequest(s, body)).rejects.toThrow();
+    expect(h.open).not.toHaveBeenCalled();
+    expect(h.park).not.toHaveBeenCalled();
+    expect(h.close).not.toHaveBeenCalled();
+    expect(h.parkRequest).not.toHaveBeenCalled();
+  });
+
+  it("a daemon without plugin control answers open/park-request as not-answering", async () => {
+    const s = start(undefined);
+    expect(await sendRequest(s, { kind: "plugin-thread-open", project: "p", topic: "x" })).toEqual({ opened: false, why: "not-answering" });
+    expect(await sendRequest(s, { kind: "plugin-thread-park-request", project: "p", id: "i" })).toEqual({ picked: false, why: "not-answering" });
+    await expect(sendRequest(s, { kind: "plugin-thread-park", project: "p", id: "i", decision: "d" })).rejects.toThrow();
+  });
+});
