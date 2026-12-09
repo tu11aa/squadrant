@@ -132,6 +132,19 @@ Behaviour: at the point that today calls `cmux.send` (after hold, delivery-busy 
 - [ ] Step 1: failing tests: identity (crew/captain/thread/side/none precedence; isolated vs default socket path; captain project from pane key); loop (`acks then posts done`, `withdrawn request is not run`, `unknown verb ⇒ failed`, `re-hellos after 404`, `backs off on throw and recovers`, `stops when stopped()`).
 - [ ] Steps 2-4 (vitest). Then `claude plugin validate plugin` exits 0 and lists hooks `session.start`, `session.state`, `turn.complete`, `session.end`; `tsc -p` with the engine-written types if they are laid. Step 5: commit `feat(#1245): squadrant Claude module: control loop + compact verb`.
 
+### Task 6b: Dev (isolated) sessions load the branch's plugin and templates
+
+Found while preparing the live check: under an isolated `SQUADRANT_CONFIG` (dev daemon) the CLI skips `ensureRuntimeSynced`, and every session launch hardcodes `~/.config/squadrant/{plugin,plugin-crew,templates}` (the production runtime copy). A dev crew would never load the branch's module, so the live check could not test it.
+
+**Files:**
+- Modify: `packages/shared/src/lib/state-paths.ts` (new `runtimeDir()`), `packages/cli/src/index.ts` (sync into `runtimeDir()` also when isolated; still skip under `dev` subcommand itself and VITEST rules as today), `packages/agents/src/drivers/claude.ts` (plugin dir), `packages/cli/src/commands/{launch,side,thread,command}.ts` (`TEMPLATES_DIR`)
+- Test: `packages/shared/src/__tests__/plugin-control-config.test.ts` (or a new state-paths test), existing driver test for the `--plugin-dir` path
+
+**Interfaces — Produces:** `runtimeDir(): string` = `isolatedConfigDir() ?? join(homedir(), ".config", "squadrant")`.
+
+- [ ] Step 1: failing tests: with `SQUADRANT_CONFIG=/tmp/x/config.json`, `runtimeDir() === "/tmp/x"`; unset ⇒ `~/.config/squadrant`; the claude driver's crew command contains `--plugin-dir <runtimeDir()>/plugin-crew` and a captain/side one `<runtimeDir()>/plugin`.
+- [ ] Steps 2-4. Production (non-isolated) paths are byte-identical to today. Step 5: commit `fix(#1245): dev sessions load the dev build's plugin and templates`.
+
 ### Task 7: Daemon wiring + docs
 
 **Files:**
