@@ -13,6 +13,7 @@ import type { SessionActivity } from "../session-activity.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS, CC_WORKING_RE } from "./captain-idle.js";
 import { createCaptainHold, type CaptainHold } from "./captain-hold.js";
 import type { PluginRoute } from "../plugin-control/types.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 import { MAX_COMPACT_INSTRUCTIONS, REGISTRY_CLOSED } from "../plugin-control/types.js";
 
 export { CC_WORKING_RE };
@@ -124,6 +125,12 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
 
   const yieldToRestart = (p: Pending) => { p.idlePolls = 0; p.lastReason = "restart"; };
 
+  // #1246: a live module's own session state is the idle truth; the screen is only read without it.
+  async function idleVerdict(project: string, surface: Parameters<typeof cmux.readPaneScreen>[0]) {
+    const module = deps.plugin?.moduleState?.({ role: "captain", project })?.session;
+    return captainIdleVerdict({ activity: deps.activity?.(project), screen: module ? null : await cmux.readPaneScreen(surface), module });
+  }
+
   async function tryOne(project: string, p: Pending): Promise<void> {
     if (now() > p.deadline) {
       pending.delete(project);
@@ -135,7 +142,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
     const surface = await resolveSurface(project);
     if (!surface) { p.lastReason = "no-surface"; return; }
-    const verdict = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
+    const verdict = await idleVerdict(project, surface);
     if (!verdict.idle || verdict.exited) {
       p.idlePolls = 0;
       p.lastReason = verdict.idle ? `session-${verdict.exited}` : verdict.reason;
@@ -166,7 +173,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         return;
       }
       // The pass may have typed to the captain before it stopped: check it is still idle.
-      const again = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
+      const again = await idleVerdict(project, surface);
       if (!again.idle || again.exited) {
         dropCompact(project);
         p.idlePolls = 0;
@@ -220,7 +227,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
       // A not-picked offer took ~5 s: the idle verdict from before it is stale.
       if (offer?.picked === false && offer.why === "not-picked") {
-        const fresh = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
+        const fresh = await idleVerdict(project, surface);
         if (!fresh.idle || fresh.exited) {
           dropCompact(project);
           p.idlePolls = 0;
@@ -232,6 +239,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       }
     }
     try {
+      const busy = moduleInputDefer(deps.plugin, { role: "captain", project });
+      if (busy) throw busy;
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude", ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
       dropCompact(project);

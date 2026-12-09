@@ -210,6 +210,9 @@ export interface CrewSpawnDeps {
    *  { delivered: true } when positively confirmed, { delivered: false } when
    *  all retry paths exhausted without confirmation (#466). */
   sendFirstTurn(pane: PaneRef, firstTurn: string, preLaunchScreen: string, opts?: TurnAcceptanceConfig): Promise<{ delivered: boolean; agentNotStarted?: boolean }>;
+  /** #1246: submit the first turn through the crew's in-session module. `typed-ok` ⇒ use the pane send;
+   *  `unknown` (no answer after the request was sent) ⇒ never paste: the daemon's #466 resend covers a real miss. */
+  sendFirstTurnPlugin?(o: { taskId: string; project: string; name: string; message: string }): Promise<"sent" | "typed-ok" | "unknown">;
   /** #917: CLI-edge — deliver a claude crew's first turn over the peer channel,
    *  gated on registry idle. Absent (or controlChannel not `on`) ⇒ the pane path
    *  below is used unchanged. `fallback` ⇒ nothing was sent, use the pane path;
@@ -288,6 +291,8 @@ export interface CrewSpawnDeps {
 // old fixed window had already given up on — the exact false negative it was
 // added to prevent. So: poll for as long as the scrape is still running, plus a
 // grace period after it settles for the hook round-trip, under an absolute cap.
+/** #1246: how long the spawn waits for a new crew's module to say hello before the pane send. */
+export const FIRST_TURN_PLUGIN_WAIT_MS = 60_000;
 const FIRST_TURN_HOOK_CONFIRM_GRACE_MS = 15_000;
 const FIRST_TURN_HOOK_CONFIRM_MAX_MS = 180_000;
 const FIRST_TURN_HOOK_POLL_INTERVAL_MS = 2_000;
@@ -825,7 +830,18 @@ export async function runCrewSpawn(
       const peerResult = deps.sendFirstTurnPeer
         ? await deps.sendFirstTurnPeer({ pane, taskId: rec.id, project: input.project, messagingSocketPath, message: peerBrief }).catch((): PeerFirstTurnResult => ({ kind: "fallback" }))
         : ({ kind: "fallback" } as PeerFirstTurnResult);
-      sendPromise = peerResult.kind === "fallback"
+      // #1246: before the pane, try the in-session module with the same whole brief.
+      const viaPlugin = peerResult.kind === "fallback" && deps.sendFirstTurnPlugin
+        ? await deps.sendFirstTurnPlugin({ taskId: rec.id, project: input.project, name, message: peerBrief }).catch(() => "typed-ok" as const)
+        : "typed-ok";
+      if (viaPlugin === "unknown") {
+        process.stderr.write(`(first turn for crew '${name}': the in-session module may have it, delivery unconfirmed — not pasting; the daemon resends it if it never lands)\n`);
+      }
+      sendPromise = viaPlugin === "sent"
+        ? Promise.resolve({ delivered: true })
+        : viaPlugin === "unknown"
+        ? Promise.resolve({ delivered: false })
+        : peerResult.kind === "fallback"
         ? deps.sendFirstTurn(pane, frameFirstTurn(`${claudeFirstTurn}\n\n${buildCompletionProtocol(rec.id, input.project, "claude")}`, { project: input.project, taskId: rec.id }), preLaunchScreen)
         : Promise.resolve({ delivered: peerResult.kind === "delivered" });
     }
@@ -1126,6 +1142,8 @@ export async function runCrewSend(
     controlChannelMode?: (agent: string) => ControlChannelMode;
     /** Where channel decisions and disagreements are recorded. */
     onChannelLog?: (msg: string) => void;
+    /** #1246: offer the framed text to the crew's in-session module; true when it took it. Tried for claude tasks before the pane. */
+    pluginSubmit?: (target: { role: "crew"; taskId: string }, text: string, label: string) => Promise<boolean>;
   },
   opts?: { force?: boolean }
 ): Promise<{ reopened: boolean; stateWarning?: string }> {
@@ -1265,6 +1283,13 @@ export async function runCrewSend(
       return { reopened, ...(stateWarning ? { stateWarning } : {}) };
     }
     // gone / unsupported: fall back to the pane ONCE, already logged above.
+  }
+
+  // #1246: the module is next after the channel (or first when the channel is off); never in shadow mode.
+  if (mode !== "shadow" && task && task.provider === "claude" && deps.pluginSubmit) {
+    if (await deps.pluginSubmit({ role: "crew", taskId: task.id }, framed, `${project}:${name}`)) {
+      return { reopened, ...(stateWarning ? { stateWarning } : {}) };
+    }
   }
 
   if (mode === "shadow" && channel && task) {

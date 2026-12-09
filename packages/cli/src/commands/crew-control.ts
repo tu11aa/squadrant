@@ -3,7 +3,7 @@ import { Command } from "commander";
 import { createConnection } from "node:net";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { sendRequest, isSocketUnreachableError } from "@squadrant/core";
+import { sendRequest, isSocketUnreachableError, isDeliveryUnknownError } from "@squadrant/core";
 import { ensureDaemon, buildStatusRequest, runCrewSignal, logSignalCitations, signalConfirmation, buildSignalRequest, performCrewSignal, type CrewSignalState } from "@squadrant/core";
 export { buildStatusRequest, buildSignalRequest, runCrewSignal, logSignalCitations, signalConfirmation };
 import type { ProjectUsage } from "@squadrant/core";
@@ -142,9 +142,9 @@ export async function runCrewTakeover(
   return target;
 }
 
-export async function squadrantdCall(req: unknown): Promise<unknown> {
+export async function squadrantdCall(req: unknown, opts: { timeoutMs?: number } = {}): Promise<unknown> {
   try {
-    return await sendRequest(SOCK, req);
+    return await sendRequest(SOCK, req, opts.timeoutMs);
   } catch (e) {
     // Only an unreachable socket means the request never landed: then re-sending is safe and
     // starting a down daemon helps. A timeout (busy daemon) or a daemon-reported error means it
@@ -156,8 +156,10 @@ export async function squadrantdCall(req: unknown): Promise<unknown> {
     let lastErr: unknown;
     for (let i = 0; i < 3; i++) {
       try {
-        return await sendRequest(SOCK, req);
+        return await sendRequest(SOCK, req, opts.timeoutMs);
       } catch (e) {
+        // A retry that reached the daemon and then timed out / lost the connection may have been delivered: stop, never loop into "unreachable".
+        if (isDeliveryUnknownError(e)) throw e;
         lastErr = e;
         await new Promise((r) => setTimeout(r, 200));
       }

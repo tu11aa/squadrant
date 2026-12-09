@@ -42,11 +42,11 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:42
   - packages/agents/src/opencode/sse-bridge.ts:146
   - packages/agents/src/opencode/sse-bridge.ts:298
-  - packages/core/src/crew-spawn.ts:1210
+  - packages/core/src/crew-spawn.ts:1228
   - packages/core/src/daemon/reduce.ts:540
   - packages/core/src/daemon/reduce.ts:622
-  - packages/core/src/daemon/start.ts:115
-  - packages/core/src/daemon/start.ts:119
+  - packages/core/src/daemon/start.ts:116
+  - packages/core/src/daemon/start.ts:120
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:56
@@ -55,8 +55,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:695
   - packages/cli/src/commands/hooks.ts:55
   - packages/cli/src/commands/hooks.ts:57
-  - packages/cli/src/squadrantd.ts:559
-  - packages/cli/src/squadrantd.ts:590
+  - packages/cli/src/squadrantd.ts:561
+  - packages/cli/src/squadrantd.ts:592
   - packages/core/src/daemon/reduce.ts:700
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
@@ -64,8 +64,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:629
   - packages/agents/src/interactive/claude.ts:657
   - packages/agents/src/interactive/claude.ts:678
-  - packages/cli/src/squadrantd.ts:562
-  - packages/cli/src/squadrantd.ts:593
+  - packages/cli/src/squadrantd.ts:564
+  - packages/cli/src/squadrantd.ts:595
   - packages/core/src/auto-gate.ts:100
   - packages/core/src/crew-signal.ts:68
   - packages/core/src/daemon/interactive-probe.ts:236
@@ -74,7 +74,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-signal.ts:72
 - `task.done`
   - packages/agents/src/headless-launcher.ts:92
-  - packages/cli/src/commands/crew-control.ts:287
+  - packages/cli/src/commands/crew-control.ts:289
   - packages/core/src/crew-signal.ts:62
   - packages/core/src/telegram/bridge.test.ts:201
 - `task.failed`
@@ -83,7 +83,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:79
   - packages/agents/src/headless-launcher.ts:89
   - packages/core/src/crew-signal.ts:74
-  - packages/core/src/crew-spawn.ts:421
+  - packages/core/src/crew-spawn.ts:426
   - packages/core/src/daemon/interactive-probe.ts:231
   - packages/core/src/daemon/reduce.ts:552
   - packages/core/src/daemon/reduce.ts:928
@@ -96,10 +96,10 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:640
   - packages/agents/src/interactive/claude.ts:662
   - packages/agents/src/opencode/sse-bridge.ts:242
-  - packages/cli/src/squadrantd.ts:557
-  - packages/cli/src/squadrantd.ts:588
+  - packages/cli/src/squadrantd.ts:559
+  - packages/cli/src/squadrantd.ts:590
   - packages/core/src/daemon/reduce.ts:823
-  - packages/core/src/daemon/start.ts:479
+  - packages/core/src/daemon/start.ts:488
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
@@ -119,15 +119,15 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reattached`
   - packages/agents/src/codex/driver.ts:222
 - `task.reopened`
-  - packages/core/src/crew-spawn.ts:1064
-  - packages/core/src/crew-spawn.ts:1203
+  - packages/core/src/crew-spawn.ts:1080
+  - packages/core/src/crew-spawn.ts:1221
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:833
   - packages/core/src/daemon/reduce.ts:835
   - packages/core/src/daemon/reduce.ts:836
   - packages/core/src/daemon/reduce.ts:853
 - `task.quiet`
-  - packages/core/src/daemon/delivery-loop.ts:325
+  - packages/core/src/daemon/delivery-loop.ts:327
   - packages/core/src/daemon/reduce.ts:891
 - `task.warn`
   - packages/core/src/daemon/interactive-probe.ts:217
@@ -137,19 +137,19 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.cancelled`
   - packages/cli/src/commands/shutdown.ts:83
   - packages/cli/src/commands/shutdown.ts:121
-  - packages/core/src/crew-spawn.ts:1431
+  - packages/core/src/crew-spawn.ts:1456
 - `task.first-turn.confirmed`
   - packages/agents/src/interactive/claude.ts:700
   - packages/cli/src/commands/hooks.ts:61
-  - packages/core/src/crew-spawn.ts:853
-  - packages/core/src/crew-spawn.ts:942
+  - packages/core/src/crew-spawn.ts:869
+  - packages/core/src/crew-spawn.ts:958
   - packages/core/src/daemon/reduce.ts:513
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
   - packages/agents/src/interactive/claude.ts:689
-  - packages/cli/src/squadrantd.ts:552
-  - packages/cli/src/squadrantd.ts:583
-  - packages/cli/src/squadrantd.ts:758
+  - packages/cli/src/squadrantd.ts:554
+  - packages/cli/src/squadrantd.ts:585
+  - packages/cli/src/squadrantd.ts:760
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
   - packages/cli/src/commands/crew-control.ts:129

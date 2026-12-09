@@ -409,6 +409,41 @@ describe("runCrewSpawn", () => {
         expect(deps.sendFirstTurn).toHaveBeenCalledOnce();
       });
 
+      it("fallback ⇒ module delivers the whole framed brief, pane send not called (#1246)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "fallback" });
+        deps.sendFirstTurnPlugin = vi.fn().mockResolvedValue("sent");
+        await runCrewSpawn({ project: PROJECT, task: "line one\nline two" }, makeConfig(), deps);
+        const peerMsg = vi.mocked(deps.sendFirstTurnPeer).mock.calls[0][0].message;
+        expect(deps.sendFirstTurnPlugin).toHaveBeenCalledWith({ taskId: "task-001", project: PROJECT, name: expect.any(String), message: peerMsg });
+        expect(peerMsg).toContain("line one\nline two");
+        expect(deps.sendFirstTurn).not.toHaveBeenCalled();
+      });
+
+      it("module not taken (typed-ok) ⇒ pane send exactly as before (#1246)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "fallback" });
+        deps.sendFirstTurnPlugin = vi.fn().mockResolvedValue("typed-ok");
+        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+        expect(deps.sendFirstTurn).toHaveBeenCalledOnce();
+      });
+
+      it("module delivery unknown (CLI timed out) ⇒ never pastes the brief (C1)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "fallback" });
+        deps.sendFirstTurnPlugin = vi.fn().mockResolvedValue("unknown");
+        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+        expect(deps.sendFirstTurn).not.toHaveBeenCalled();
+      });
+
+      it("peer delivered ⇒ module not used (#1246)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "delivered" });
+        deps.sendFirstTurnPlugin = vi.fn();
+        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+        expect(deps.sendFirstTurnPlugin).not.toHaveBeenCalled();
+      });
+
       it("unconfirmed ⇒ never pastes a duplicate", async () => {
         const runtime = makeRuntime();
         const deps = makeSpawnDeps(runtime, makeAgent("claude"));
@@ -852,8 +887,10 @@ describe("runCrewSpawn", () => {
       const agent = makeAgent("claude");
       const deps = makeSpawnDeps(runtime, agent);
       deps.sendFirstTurnPeer = vi.fn();
+      deps.sendFirstTurnPlugin = vi.fn();
 
       await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+      expect(deps.sendFirstTurnPlugin).not.toHaveBeenCalled();
 
       const taskDir = path.join(process.env.SQUADRANT_STATE_DIR!, PROJECT, "task-001");
       expect(written(`${PROJECT}/task-001/brief/brief.md`)?.[0]).toBe(path.join(taskDir, "brief", "brief.md"));

@@ -175,13 +175,25 @@ describe("open/park/resume/close state machine", () => {
     expect(note).toBeUndefined();
     expect(launches).toEqual([{ kind: "fork", fromSessionId: "cap-1", sessionId: "thr-1" }]);
     expect(thread).toMatchObject({ id: "auth-cache", state: "open", mode: "fork", sessionId: "thr-1", surfaceId: "surface:1", crews: ["crew-a"] });
-    expect(rt.sent[0].text).toContain("SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=auth-cache");
+    expect(rt.sent[0].text).toContain("SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=auth-cache SQUADRANT_THREAD_PROJECT='app'");
     expect(rt.sent[0].text).toMatch(/^cd '\/repo\/app' && /);
     expect(rawTurns[0].split("\n")[0]).toBe("📨 captain:app → thread.open");
     expect(firstTurns[0]).toContain("You are a discussion thread for: Auth cache");
     expect(firstTurns[0]).toContain("Do not spawn crews");
     expect(firstTurns[0]).toContain("squadrant thread park app auth-cache --decision-file -");
     expect(readThread(root, "app", "auth-cache")?.state).toBe("open");
+  });
+
+  it("under an isolated config the thread launch line carries SQUADRANT_CONFIG so its module reaches the isolated daemon", async () => {
+    const prev = process.env.SQUADRANT_CONFIG;
+    process.env.SQUADRANT_CONFIG = "/private/tmp/sqdev-x/config.json";
+    try {
+      const { deps, rt } = makeDeps();
+      await openThread({ project: "app", topic: "Auth cache", crews: [] }, deps);
+      expect(rt.sent[0].text).toContain("SQUADRANT_CONFIG='/private/tmp/sqdev-x/config.json' SQUADRANT_ROLE=thread");
+    } finally {
+      if (prev === undefined) delete process.env.SQUADRANT_CONFIG; else process.env.SQUADRANT_CONFIG = prev;
+    }
   });
 
   it("enforces the open-thread cap; parked threads do not count", async () => {

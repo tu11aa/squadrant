@@ -9,6 +9,7 @@ import type { DaemonSnapshotInputs } from "../snapshot.js";
 import type { DaemonContext } from "./context.js";
 import { resolveRouterCredentials } from "../router/credentials.js";
 import { reloadDaemonConfig } from "./config-reload.js";
+import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
@@ -108,6 +109,14 @@ export function createServer(
       if (msg.kind === "crew-compact-done") {
         ctx.crewCompactDone?.(msg.taskId as string);
         return { ok: true };
+      }
+      // #1246: a CLI sender asks the daemon to try the in-session module before its own typed path.
+      if (msg.kind === "plugin-submit") {
+        const target = parseSubmitTarget(msg.target);
+        const text = parseSubmitText(msg.text);
+        if (!ctx.pluginSubmit) return { sent: false, why: "not-answering" };
+        const wait = typeof msg.waitAnsweringMs === "number" && msg.waitAnsweringMs > 0 ? msg.waitAnsweringMs : undefined;
+        return ctx.pluginSubmit(target, text, typeof msg.label === "string" && msg.label ? msg.label : "plugin-submit", wait);
       }
       // Live config reload: `projects add` etc. apply without bouncing the daemon.
       if (msg.kind === "config-reload") {

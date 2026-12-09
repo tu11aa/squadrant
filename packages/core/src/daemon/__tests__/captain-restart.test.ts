@@ -18,7 +18,7 @@ function session(over: Partial<SessionActivity> = {}): SessionActivity {
   };
 }
 
-function harness(o: { agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
+function harness(o: { plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
   let t = 1_000;
   const logs: string[] = [];
   const notices: string[] = [];
@@ -48,6 +48,7 @@ function harness(o: { agent?: string; screens?: string[]; send?: (text: string) 
     resolveSurface: async () => SURFACE,
     activity: () => act,
     agentFor: () => o.agent ?? "claude",
+    plugin: o.plugin as never,
     signal: (pid) => { signals.push(pid); },
     channelExpected: () => o.channel ?? true,
     host: () => host,
@@ -281,5 +282,35 @@ describe("captain restart (#1179)", () => {
     const h = harness();
     h.set(undefined);
     expect(h.r.request("demo")).toMatchObject({ mode: "fresh" });
+  });
+});
+
+// #1246: idle from the module's session state.
+describe("captain restart: module session state", () => {
+  it("module waiting holds the restart; the screen is not read", async () => {
+    const h = harness({ plugin: { moduleState: () => ({ session: { status: "waiting", waitingFor: "permission prompt" } }) } });
+    h.r.request("demo");
+    await h.ticks(6);
+    expect(h.sent).toEqual([]);
+    expect(h.r.state("demo")?.phase).toBe("waiting-idle");
+    expect(h.logs.some((l) => l.includes("not idle: module:waiting:permission prompt"))).toBe(true);
+  });
+});
+
+// #1246: the in-session module's input state defers the typed /exit; it never authorises it.
+describe("captain restart: module input state", () => {
+  const state = (input: string) => ({ moduleState: () => ({ input }) });
+  it.each(["draft", "dialog"])("module reports %s: /exit not typed, idle polls reset", async (input) => {
+    const h = harness({ plugin: state(input) });
+    h.r.request("demo");
+    await h.ticks(6);
+    expect(h.sent).toEqual([]);
+    expect(h.r.state("demo")?.phase).toBe("waiting-idle");
+  });
+  it("module reports empty: /exit still goes through the guarded send", async () => {
+    const h = harness({ plugin: state("empty") });
+    h.r.request("demo");
+    await h.ticks(6);
+    expect(h.sent).toEqual(["/exit"]);
   });
 });

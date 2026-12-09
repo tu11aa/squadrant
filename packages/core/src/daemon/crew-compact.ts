@@ -11,6 +11,7 @@ import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PluginRoute } from "../plugin-control/types.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 import { MAX_COMPACT_INSTRUCTIONS, REGISTRY_CLOSED } from "../plugin-control/types.js";
 import { CC_WORKING_RE, COMPACT_HOLD_MS, COMPACT_TIMEOUT_MS } from "./captain-compact.js";
 
@@ -166,18 +167,19 @@ export function createCrewCompact(deps: CrewCompactDeps) {
   }
 
   /** Drop a queued compact and release its send hold; false (and no log) when nothing was queued. */
-  function cancel(project: string, name: string): { cancelled: boolean } {
+  function cancel(project: string, name: string): { cancelled: boolean; running?: true } {
     let cancelled = false;
+    let running = false;
     for (const [id, p] of [...pending]) if (p.project === project && p.name === name) { pending.delete(id); cancelled = true; }
     for (const [id, h] of [...holds]) {
       if (h.project !== project || h.name !== name) continue;
       // The module already runs the compact inside the session: it cannot be stopped. The hold ends on SessionStart / the result.
-      if (h.viaPlugin) { log(`crew-compact ${project}:${name}: already running in the session — cannot be cancelled`); continue; }
+      if (h.viaPlugin) { log(`crew-compact ${project}:${name}: already running in the session — cannot be cancelled`); running = true; continue; }
       holds.delete(id);
       cancelled = true;
     }
     if (cancelled) log(`crew-compact ${project}:${name}: cancelled — delivery resumed`);
-    return { cancelled };
+    return running && !cancelled ? { cancelled, running: true } : { cancelled };
   }
 
   /** PreCompact(trigger=manual) fired in the crew's session — a `/compact` typed by the daemon or by hand. */
@@ -295,6 +297,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     }
     if (++p.idlePolls < IDLE_POLLS) return;
     try {
+      const busy = p.agent === "claude" ? moduleInputDefer(deps.plugin, { role: "crew", taskId }) : undefined;
+      if (busy) throw busy;
       await cmux.send(surface, p.keep ? `/compact ${p.keep}` : "/compact", { agent: p.agent, ...(p.draft.probe ? { probe: true } : {}) });
     } catch (e) {
       // #1087: Enter never confirmed — /compact may sit in the box. Not "sent": stay pending;

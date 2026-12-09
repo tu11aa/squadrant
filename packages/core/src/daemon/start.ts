@@ -16,6 +16,7 @@ import { createCaptainRestart } from "./captain-restart.js";
 import { readCaptainAddress } from "../captain-record.js";
 import { createCrewCompact } from "./crew-compact.js";
 import { createPluginControl, type PluginControl } from "../plugin-control/index.js";
+import { createPluginSubmit } from "../plugin-control/submit.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
 import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
@@ -450,6 +451,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
         if (!r.handled) log(`captain-compact ${project}: resume message not sent — no captain channel`);
       },
     });
+    ctx.plugin = pluginControl.registry;
+    ctx.pluginSubmit = createPluginSubmit({
+      route: pluginControl.registry,
+      log,
+      notify: captainNotify,
+      projectOfTask: (id) => store.listAll().find((t) => t.id === id)?.project,
+    });
     ctx.requestCaptainCompact = compact.request;
     ctx.captainDeliveryHeld = captainHold.held;
     ctx.captainHoldReason = captainHold.reason;
@@ -463,6 +471,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       resolveSurface: compact.resolveSurface,
       activity: captainActivity,
       agentFor: captainAgent,
+      plugin: pluginControl.registry,
       signal: (pid) => { process.kill(pid, "SIGTERM"); },
       channelExpected: (project) => (captainAgent(project) ?? "claude") === "claude" && (ctx.captainChannelMode?.() ?? "off") !== "off",
       host: () => ctx.captainRestartHost,
