@@ -19,7 +19,7 @@ describe("pluginSubmitViaDaemon", () => {
     expect(call).toHaveBeenCalledWith({ kind: "plugin-submit", target, text: "hi", label: "lbl" }, expect.anything());
   });
   it("waits for the daemon's own budget: the answering wait, the 5 s pickup and a margin (C1)", async () => {
-    const call = vi.fn(async () => ({ sent: true }));
+    const call = vi.fn(async (_msg: object, _opts: { timeoutMs: number }) => ({ sent: true }));
     await pluginSubmitViaDaemon(call, target, "hi", "lbl", 60_000);
     expect(call.mock.calls[0][1]).toEqual({ timeoutMs: 60_000 + PICKUP_MS + 10_000 });
     await pluginSubmitViaDaemon(call, target, "hi", "lbl");

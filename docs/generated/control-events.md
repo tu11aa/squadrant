@@ -42,7 +42,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:42
   - packages/agents/src/opencode/sse-bridge.ts:146
   - packages/agents/src/opencode/sse-bridge.ts:298
-  - packages/core/src/crew-spawn.ts:1222
+  - packages/core/src/crew-spawn.ts:1228
   - packages/core/src/daemon/reduce.ts:540
   - packages/core/src/daemon/reduce.ts:622
   - packages/core/src/daemon/start.ts:116
@@ -83,7 +83,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:79
   - packages/agents/src/headless-launcher.ts:89
   - packages/core/src/crew-signal.ts:74
-  - packages/core/src/crew-spawn.ts:425
+  - packages/core/src/crew-spawn.ts:426
   - packages/core/src/daemon/interactive-probe.ts:231
   - packages/core/src/daemon/reduce.ts:552
   - packages/core/src/daemon/reduce.ts:928
@@ -119,8 +119,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reattached`
   - packages/agents/src/codex/driver.ts:222
 - `task.reopened`
-  - packages/core/src/crew-spawn.ts:1074
-  - packages/core/src/crew-spawn.ts:1215
+  - packages/core/src/crew-spawn.ts:1080
+  - packages/core/src/crew-spawn.ts:1221
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:833
   - packages/core/src/daemon/reduce.ts:835
@@ -137,12 +137,12 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.cancelled`
   - packages/cli/src/commands/shutdown.ts:83
   - packages/cli/src/commands/shutdown.ts:121
-  - packages/core/src/crew-spawn.ts:1450
+  - packages/core/src/crew-spawn.ts:1456
 - `task.first-turn.confirmed`
   - packages/agents/src/interactive/claude.ts:700
   - packages/cli/src/commands/hooks.ts:61
-  - packages/core/src/crew-spawn.ts:863
-  - packages/core/src/crew-spawn.ts:952
+  - packages/core/src/crew-spawn.ts:869
+  - packages/core/src/crew-spawn.ts:958
   - packages/core/src/daemon/reduce.ts:513
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
