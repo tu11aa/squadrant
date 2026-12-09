@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import chalk from "chalk";
-import { loadConfig, stateRoot, type SquadrantConfig } from "@squadrant/shared";
+import { loadConfig, runtimeDir, stateRoot, type SquadrantConfig } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { PaneRef, PanePlacement } from "@squadrant/workspaces";
 import {
@@ -38,7 +38,7 @@ import {
 
 export { buildSideFirstTurn, type SideSpawnInput };
 
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 /** CLI-edge deps for one side session — shared by spawn and resume so a resume launches exactly like a spawn (#1065). */
 function sideDeps(project: string, agentName: string, role: string, topic: string): { config: SquadrantConfig; deps: SideSpawnDeps } {

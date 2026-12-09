@@ -20,6 +20,14 @@ export function isolatedConfigDir(): string | null {
 }
 
 /**
+ * #1245: where session launches read the runtime copy (plugin, plugin-crew,
+ * templates): the isolated config dir under a dev daemon, else ~/.config/squadrant.
+ */
+export function runtimeDir(): string {
+  return isolatedConfigDir() ?? defaultConfigDir();
+}
+
+/**
  * #1046: an isolated daemon's own claude settings file, used in place of the
  * user's global ~/.claude/settings.json (which only the production daemon
  * manages). null for the default config.

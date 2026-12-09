@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import chalk from "chalk";
-import { loadConfig, isolatedConfigDir, stateRoot as defaultStateRoot, sessionsPath, legacySessionsPath, resolveHome, ensureWorkspace, resolveCaptainChannelMode, captainSessionName, parseThinkingLevel, isBackendMode, THINKING_LEVELS } from "@squadrant/shared";
+import { loadConfig, isolatedConfigDir, runtimeDir, stateRoot as defaultStateRoot, sessionsPath, legacySessionsPath, resolveHome, ensureWorkspace, resolveCaptainChannelMode, captainSessionName, parseThinkingLevel, isBackendMode, THINKING_LEVELS } from "@squadrant/shared";
 import type { BackendMode, ModelRoutingConfig, ThinkingLevel } from "@squadrant/shared";
 import { ensureClaudeTrust, trustSpellings } from "../lib/claude-trust.js";
 import {
@@ -43,7 +43,7 @@ export { deliverStartupPrompt } from "@squadrant/core";
 export type { StartupDeliveryOptions } from "@squadrant/core";
 
 const CMUX_APP = "/Applications/cmux.app";
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 // #697: an off-by-default feature must not alter the launch command or touch
 // the filesystem. Only wire the captain messaging socket when captain
