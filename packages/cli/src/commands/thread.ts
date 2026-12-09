@@ -4,7 +4,6 @@
 import { Command } from "commander";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import chalk from "chalk";
 import { loadConfig, runtimeDir, stateRoot, workspacePath, resolveTextInput, threadSessionName } from "@squadrant/shared";

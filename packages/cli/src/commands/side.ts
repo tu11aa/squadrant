@@ -1,7 +1,6 @@
 import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import chalk from "chalk";
 import { loadConfig, runtimeDir, stateRoot, type SquadrantConfig } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";

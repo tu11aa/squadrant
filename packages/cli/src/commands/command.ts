@@ -1,7 +1,6 @@
 import { Command } from "commander";
 import { execSync } from "node:child_process";
 import path from "node:path";
-import os from "node:os";
 import chalk from "chalk";
 import { loadConfig, runtimeDir } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";

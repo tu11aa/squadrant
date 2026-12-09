@@ -34,6 +34,7 @@ import {
   type BackendMode,
   stateRoot,
   isolatedSessionEnvPrefix,
+  runtimeDir,
 } from "@squadrant/shared";
 import { resolveBackend, assertBackendUsable, claudeEnvShadowsRouter } from "./router-resolution.js";
 import { buildRouterEnv, mergeClaudeEnvRouterSettings, renderEnvAssignments, roleEnvPrefix } from "./router/env.js";
@@ -92,7 +93,7 @@ import { reapCrewChildren } from "./crew-lifecycle.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { frameMessage, frameFirstTurn } from "./squadrant-message.js";
 
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 // ─── ResolvedAgent ────────────────────────────────────────────────────────────
 
