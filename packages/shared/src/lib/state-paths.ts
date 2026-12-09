@@ -20,6 +20,14 @@ export function isolatedConfigDir(): string | null {
 }
 
 /**
+ * #1245: where session launches read the runtime copy (plugin, plugin-crew,
+ * templates): the isolated config dir under a dev daemon, else ~/.config/squadrant.
+ */
+export function runtimeDir(): string {
+  return isolatedConfigDir() ?? defaultConfigDir();
+}
+
+/**
  * #1046: an isolated daemon's own claude settings file, used in place of the
  * user's global ~/.claude/settings.json (which only the production daemon
  * manages). null for the default config.
@@ -77,6 +85,11 @@ export function stateRoot(): string {
   const isolated = isolatedConfigDir();
   if (isolated) return join(isolated, "state");
   return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "squadrant");
+}
+
+/** #1245: the daemon's plugin control socket; `root` defaults to stateRoot(). */
+export function pluginControlSocketPath(root: string = stateRoot()): string {
+  return join(root, "plugin-control", "control.sock");
 }
 
 /** Daemon log directory; follows stateRoot(). */

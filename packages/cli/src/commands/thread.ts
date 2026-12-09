@@ -4,10 +4,9 @@
 import { Command } from "commander";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import chalk from "chalk";
-import { loadConfig, stateRoot, workspacePath, resolveTextInput, threadSessionName } from "@squadrant/shared";
+import { loadConfig, runtimeDir, stateRoot, workspacePath, resolveTextInput, threadSessionName } from "@squadrant/shared";
 import type { SquadrantConfig } from "@squadrant/shared";
 import {
   createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver,
@@ -26,7 +25,7 @@ import { resolveCaptainAgent } from "../lib/captain-channel-factory.js";
 import { withSessionDelivery } from "../lib/session-delivery-factory.js";
 import { compactLedgerContext } from "./hooks.js";
 
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 function registry(): CapabilityRegistry {
   return new CapabilityRegistry({
