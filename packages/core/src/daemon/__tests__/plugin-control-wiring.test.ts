@@ -41,6 +41,15 @@ describe("createPluginControl", () => {
     await expect(post("/v1/hello", {})).rejects.toBeDefined();
   });
 
+  it("a sync failure preparing the socket dir is logged, not thrown", async () => {
+    writeFileSync(join(root, "plugin-control"), "a file where the dir should be");
+    let pc!: ReturnType<typeof createPluginControl>;
+    expect(() => { pc = createPluginControl({ socketPath: sock, log: (l) => logs.push(l), mode: () => "on" }); }).not.toThrow();
+    await pc.ready;
+    expect(logs.join("\n")).toContain("cannot listen");
+    await pc.close();
+  });
+
   it("two instances on different roots both answer hello", async () => {
     const root2 = mkdtempSync(join(tmpdir(), "pcw2-"));
     const sock2 = join(root2, "plugin-control", "control.sock");

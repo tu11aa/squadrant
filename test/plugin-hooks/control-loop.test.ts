@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeCompactHandler, runControlLoop, type LoopDeps } from "../../plugin/hooks/control-loop.ts";
+import { COMPACT_WAIT_MS, makeCompactHandler, runControlLoop, type LoopDeps } from "../../plugin/hooks/control-loop.ts";
 
 const hello = { protocol: 1, role: "crew" as const, verbs: ["compact"] };
 
@@ -112,6 +112,11 @@ describe("makeCompactHandler", () => {
     const r = await mk(async () => { if (n++ === 0) throw new Error("a turn is running"); return { tokensBefore: 1, tokensAfter: 1 }; })({});
     expect(n).toBe(2);
     expect(r.status).toBe("done");
+  });
+  it("the default wait is 2 min, under the daemon's 3 min hold", async () => {
+    expect(COMPACT_WAIT_MS).toBe(120_000);
+    const r = await mk(async () => ({}), { isBusy: () => true })({});
+    expect(r).toEqual({ status: "failed", reason: "a turn never ended" });
   });
   it("a turn that never ends fails at the deadline", async () => {
     const r = await mk(async () => ({}), { isBusy: () => true, deadlineMs: 5000 })({});

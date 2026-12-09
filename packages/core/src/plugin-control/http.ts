@@ -139,15 +139,20 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
     });
   });
 
-  mkdirSync(dirname(o.socketPath), { recursive: true, mode: 0o700 });
-  chmodSync(dirname(o.socketPath), 0o700);
-  try {
-    unlinkSync(o.socketPath);
-  } catch {
-    /* no stale socket */
-  }
-
   return new Promise((resolve, reject) => {
+    // Inside the promise: a sync failure here rejects (logged by createPluginControl) instead of throwing.
+    try {
+      mkdirSync(dirname(o.socketPath), { recursive: true, mode: 0o700 });
+      chmodSync(dirname(o.socketPath), 0o700);
+      try {
+        unlinkSync(o.socketPath);
+      } catch {
+        /* no stale socket */
+      }
+    } catch (e) {
+      reject(e);
+      return;
+    }
     server.once("error", reject);
     server.on("listening", () => {
       try {

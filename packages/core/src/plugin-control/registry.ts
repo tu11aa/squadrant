@@ -6,6 +6,7 @@ import {
   PICKUP_MS,
   PLUGIN_PROTOCOL,
   POLL_HOLD_MS,
+  REGISTRY_CLOSED,
   RESULT_TIMEOUT_MS,
   type PluginHello,
   type PluginOffer,
@@ -105,6 +106,14 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
   return {
     hello(h) {
       const session = newId();
+      const key = h.role === "crew" ? h.taskId : h.role === "captain" ? h.project : undefined;
+      log(`plugin-control: hello ${h.role} ${h.taskId ?? h.project ?? "-"} claude ${h.claudeVersion ?? "?"} session ${h.sessionId?.slice(0, 8) ?? "?"} protocol ${h.protocol}`);
+      if (key !== undefined) {
+        for (const s of sessions.values()) if (s.hello.role === h.role && (h.role === "crew" ? s.hello.taskId : s.hello.project) === key) {
+          log(`plugin-control: ${h.role} ${key} hello replaced an older session`);
+          break;
+        }
+      }
       sessions.set(session, { hello: h, queue: [] });
       return { session };
     },
@@ -190,7 +199,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       for (const t of requests.values()) {
         if (t.timer !== undefined) clearTimer(t.timer);
         if (t.state === "offered") t.settleOffer({ picked: false, why: "not-picked" });
-        if (t.state === "picked") t.settleResult?.({ status: "failed", reason: "registry closed" });
+        if (t.state === "picked") t.settleResult?.({ status: "failed", reason: REGISTRY_CLOSED });
         t.state = "done";
       }
       sessions.clear();

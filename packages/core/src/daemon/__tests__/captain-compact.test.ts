@@ -4,7 +4,7 @@ import { createCaptainCompact, DEFAULT_COMPACT_FOCUS, DELIVERY_WAIT_MS } from ".
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
 import { createCaptainHold } from "../captain-hold.js";
-import type { PluginOffer, PluginResult, PluginRoute } from "../../plugin-control/types.js";
+import { REGISTRY_CLOSED, type PluginOffer, type PluginResult, type PluginRoute } from "../../plugin-control/types.js";
 
 const SURFACE = { workspaceId: "w", surfaceId: "s", title: "demo-captain" };
 const BUSY = "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)\n╭──╮\n│ > │\n╰──╯";
@@ -451,6 +451,70 @@ describe("captain compact via the plugin module", () => {
     await h.c.tick(); await h.c.tick();
     expect(h.send).toHaveBeenCalledTimes(1);
     expect(h.logs.some((l) => l.includes("plugin not-picked — typed path"))).toBe(true);
+  });
+
+  it("a not-picked offer re-checks idle before typing: a captain that went busy meanwhile is not typed into", async () => {
+    const h = harness({ screens: [IDLE, IDLE, BUSY], plugin: route(async () => ({ picked: false, why: "not-picked" })).plugin });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(1);
+    expect(h.c.holdsDelivery("demo")).toBe(false);
+  });
+
+  it("a done result after the hold lapsed sends one DONE (late) correction and resumes", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const resume = vi.fn(async () => {});
+    const h = harness({ screens: [IDLE], holdMs: 1000, plugin: route(p.offer).plugin, resume, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    h.advance(2000);
+    expect(h.c.holdsDelivery("demo")).toBe(false); // lapses
+    expect(notices.some((n) => n.startsWith("CAPTAIN COMPACT UNCONFIRMED"))).toBe(true);
+    notices.length = 0;
+    p.resolve({ status: "done" });
+    await flush();
+    expect(notices).toEqual(["CAPTAIN COMPACT DONE (late) — the module finished after the hold lapsed."]);
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
+  it("a done result after SessionStart(compact) released the hold sends no second DONE", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const h = harness({ screens: [IDLE], plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    h.c.compactDone("demo");
+    p.resolve({ status: "done" });
+    await flush();
+    expect(notices).toEqual([]);
+  });
+
+  it("a rejected result after the hold lapsed sends the NOT RUN notice (trailing period stripped)", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const h = harness({ screens: [IDLE], holdMs: 1000, plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    h.advance(2000);
+    expect(h.c.holdsDelivery("demo")).toBe(false);
+    notices.length = 0;
+    p.resolve({ status: "rejected", reason: "not enough messages." });
+    await flush();
+    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — not enough messages. Nothing was compacted."]);
+  });
+
+  it("a registry-closed result sends no notice", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const h = harness({ screens: [IDLE], plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    p.resolve({ status: "failed", reason: REGISTRY_CLOSED });
+    await flush();
+    expect(notices).toEqual([]);
+    expect(h.logs.some((l) => l.includes("plugin control closed"))).toBe(true);
   });
 
   it("an offer that throws falls back to the typed path", async () => {

@@ -13,7 +13,7 @@ import type { SessionActivity } from "../session-activity.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS, CC_WORKING_RE } from "./captain-idle.js";
 import { createCaptainHold, type CaptainHold } from "./captain-hold.js";
 import type { PluginRoute } from "../plugin-control/types.js";
-import { MAX_COMPACT_INSTRUCTIONS } from "../plugin-control/types.js";
+import { MAX_COMPACT_INSTRUCTIONS, REGISTRY_CLOSED } from "../plugin-control/types.js";
 
 export { CC_WORKING_RE };
 
@@ -106,7 +106,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     return holds.held(project);
   }
   /** #1225: false when a restart owns the captain — its hold stays, and the compact yields. */
-  const holdCompact = (project: string): boolean => holds.set(project, "compact", now() + holdMs, () => {
+  const holdCompact = (project: string, onLapse?: () => void): boolean => holds.set(project, "compact", now() + holdMs, () => {
+    onLapse?.();
     log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
     tell(project, `CAPTAIN COMPACT UNCONFIRMED — no finish signal within ${Math.round(holdMs / 60_000)}min; delivery resumes now.`);
   });
@@ -183,24 +184,31 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       if (offer?.picked) {
         pending.delete(project);
         // The hold stays until the result; a restart that took it meanwhile keeps it.
-        if (!holdCompact(project)) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
+        let lapsed = false;
+        if (!holdCompact(project, () => { lapsed = true; })) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
         else log(`captain-compact ${project}: sent via plugin`);
-        // Settles after this tick: never awaited here.
+        // Settles after this tick: never awaited here. The module waits 2 min < hold 3 min < result timeout 10 min.
         void offer.result.then(
           (r) => r,
           (e: unknown) => ({ status: "failed" as const, reason: (e as Error)?.message ?? "plugin error" }),
         ).then((r) => {
+          if (r.reason === REGISTRY_CLOSED) { log(`captain-compact ${project}: plugin control closed (daemon stopping) — no notice`); return; }
           if (r.status === "done") {
             compactDone(project);
+            // SessionStart(compact) already released the hold with DONE: nothing more to say.
+            if (lapsed) {
+              log(`captain-compact ${project}: plugin finished after the hold lapsed`);
+              tell(project, "CAPTAIN COMPACT DONE (late) — the module finished after the hold lapsed.");
+            }
             // A restart owns the captain now: it stops this session, so no resume turn.
             if (holds.reason(project) !== "restart") {
               deps.resume?.(project).catch((e: unknown) => log(`captain-compact ${project}: resume message failed: ${(e as Error).message}`));
             }
             return;
           }
-          // A hold already released (SessionStart(compact), lapse) or taken by a restart is left alone.
-          if (!holds.release(project, "compact")) return;
-          const why = r.reason ?? r.status;
+          // A hold already released (SessionStart(compact), lapse) or taken by a restart is not ours to drop; the notice still goes.
+          if (!holds.release(project, "compact")) log(`captain-compact ${project}: plugin ${r.status} after the hold ended`);
+          const why = (r.reason ?? r.status).replace(/\.$/, "");
           log(`captain-compact ${project}: plugin ${r.status} (${why}) — not compacted`);
           tell(project, `CAPTAIN COMPACT NOT RUN — ${why}. Nothing was compacted.`);
         });
@@ -209,6 +217,16 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       if (offer) log(`captain-compact ${project}: plugin ${offer.why} — typed path`);
       // The offer can wait out the pickup window: a restart requested meanwhile owns the captain.
       if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
+      // A not-picked offer took ~5 s: the idle verdict from before it is stale.
+      if (offer?.picked === false && offer.why === "not-picked") {
+        const fresh = captainIdleVerdict({ activity: deps.activity?.(project), screen: await cmux.readPaneScreen(surface) });
+        if (!fresh.idle || fresh.exited) {
+          dropCompact(project);
+          p.idlePolls = 0;
+          p.lastReason = fresh.idle ? `session-${fresh.exited}` : fresh.reason;
+          return;
+        }
+      }
     }
     try {
       await cmux.send(surface, `/compact ${p.focus}`, { agent: "claude", ...(p.draft.probe ? { probe: true } : {}) });

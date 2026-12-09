@@ -103,8 +103,11 @@ export interface CompactDeps {
   deadlineMs?: number;
 }
 
+/** How long the module waits for the session to go idle before reporting failure. Must stay below the daemon's compact hold (3 min) and result timeout (10 min), so a picked compact settles while the hold is still active. */
+export const COMPACT_WAIT_MS = 2 * 60_000;
+
 export function makeCompactHandler(d: CompactDeps): (args: { instructions?: string }) => Promise<PluginResult> {
-  const deadlineMs = d.deadlineMs ?? 10 * 60_000;
+  const deadlineMs = d.deadlineMs ?? COMPACT_WAIT_MS;
   return async (args) => {
     const end = d.now() + deadlineMs;
     const neverEnded: PluginResult = { status: "failed", reason: "a turn never ended" };

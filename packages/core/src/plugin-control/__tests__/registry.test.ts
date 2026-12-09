@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPluginRegistry, BadRequest, UnknownSession } from "../registry.js";
-import type { PluginHello } from "../types.js";
+import { REGISTRY_CLOSED, type PluginHello } from "../types.js";
 
 const crewHello = (over: Partial<PluginHello> = {}): PluginHello => ({
   protocol: 1, role: "crew", taskId: "t1", verbs: ["compact"], ...over,
@@ -27,8 +27,9 @@ describe("plugin-control registry", () => {
     expect(r.ack(session, got!.id)).toEqual({ ok: true });
     const o = await offered;
     expect(o.picked).toBe(true);
+    if (!o.picked) throw new Error("not picked");
     r.result(session, got!.id, { status: "done" });
-    if (o.picked) await expect(o.result).resolves.toEqual({ status: "done" });
+    await expect(o.result).resolves.toEqual({ status: "done" });
   });
 
   it("an aborted poll stops counting as in flight", async () => {
@@ -133,10 +134,36 @@ describe("plugin-control registry", () => {
     const got = await poll;
     r.ack(session, got!.id);
     const o = await offered;
+    expect(o.picked).toBe(true);
+    if (!o.picked) throw new Error("not picked");
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    if (o.picked) {
-      await expect(o.result).resolves.toEqual({ status: "failed", reason: "no result from the module within 10 min" });
-    }
+    await expect(o.result).resolves.toEqual({ status: "failed", reason: "no result from the module within 10 min" });
+  });
+
+  it("close settles a picked result as REGISTRY_CLOSED", async () => {
+    const r = make();
+    const { session } = r.hello(crewHello());
+    const poll = r.next(session);
+    const offered = r.offer(target, req);
+    const got = await poll;
+    r.ack(session, got!.id);
+    const o = await offered;
+    expect(o.picked).toBe(true);
+    if (!o.picked) throw new Error("not picked");
+    r.close();
+    await expect(o.result).resolves.toEqual({ status: "failed", reason: REGISTRY_CLOSED });
+  });
+
+  it("logs a hello line, and a replacement for the same target", () => {
+    const lines: string[] = [];
+    const r = createPluginRegistry({ log: (l) => lines.push(l) });
+    r.hello(crewHello({ claudeVersion: "2.1.337", sessionId: "abcdef1234567890" }));
+    r.hello(crewHello());
+    expect(lines).toEqual([
+      "plugin-control: hello crew t1 claude 2.1.337 session abcdef12 protocol 1",
+      "plugin-control: hello crew t1 claude ? session ? protocol 1",
+      "plugin-control: crew t1 hello replaced an older session",
+    ]);
   });
 
   it("next resolves null after holdMs; unknown handle throws", async () => {

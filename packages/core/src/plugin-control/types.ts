@@ -3,6 +3,8 @@ export const ANSWERING_WINDOW_MS = 30_000;
 export const PICKUP_MS = 5_000;
 export const POLL_HOLD_MS = 25_000;
 export const RESULT_TIMEOUT_MS = 10 * 60_000;
+/** Settled as the failure reason when the registry closes (daemon bounce) with a compact in flight; callers log it and send no notice. */
+export const REGISTRY_CLOSED = "registry closed";
 export const MAX_COMPACT_INSTRUCTIONS = 20_000;
 
 export type PluginRole = "crew" | "captain" | "side" | "thread" | "command";
