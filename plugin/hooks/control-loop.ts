@@ -36,13 +36,13 @@ export async function runControlLoop(d: LoopDeps): Promise<void> {
           continue;
         }
         session = r.json.session;
-        backoff = BACKOFF_START_MS;
       }
       const q = "?session=" + encodeURIComponent(session!);
       const n = await d.request("GET", "/v1/next" + q);
       if (d.stopped()) return;
       if (n.status === 404) {
         session = undefined;
+        await fail("unknown session, re-hello");
         continue;
       }
       if (n.status === 204) {
@@ -58,9 +58,15 @@ export async function runControlLoop(d: LoopDeps): Promise<void> {
       const ack = await d.request("POST", "/v1/ack" + q, { id: req.id });
       if (ack.status === 404) {
         session = undefined;
+        await fail("unknown session on ack, re-hello");
         continue;
       }
-      if (ack.json?.withdrawn) continue;
+      if (ack.status >= 500) {
+        await fail("ack status " + ack.status);
+        continue;
+      }
+      // Run only on a confirmed pickup: anything else leaves the daemon free to withdraw and type.
+      if (ack.status !== 200 || ack.json?.ok !== true) continue;
       const handler = d.handlers[req.verb];
       let result: PluginResult;
       if (!handler) {
@@ -72,7 +78,15 @@ export async function runControlLoop(d: LoopDeps): Promise<void> {
           result = { status: "failed", reason: e instanceof Error ? e.message : String(e) };
         }
       }
-      await d.request("POST", "/v1/result" + q, { id: req.id, ...result });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const posted = await d.request("POST", "/v1/result" + q, { id: req.id, ...result });
+          if (posted.status === 200) break;
+        } catch {
+          /* retry once */
+        }
+        if (attempt === 0) await d.sleep(BACKOFF_START_MS);
+      }
     } catch (e) {
       await fail("request failed: " + (e instanceof Error ? e.message : String(e)));
     }

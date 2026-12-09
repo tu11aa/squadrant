@@ -35,17 +35,29 @@ export const register: Register = on => {
       const mine = ++generation
       const stopped = () => generation !== mine
       // $.env.get needs literal names, so each variable is spelled out.
+      const [taskId, crewProject, role, paneKey, side, threadId, stateDir, config, xdg, home] = await Promise.all([
+        $.env.get('SQUADRANT_CREW_TASK_ID'),
+        $.env.get('SQUADRANT_CREW_PROJECT'),
+        $.env.get('SQUADRANT_ROLE'),
+        $.env.get('SQUADRANT_PANE_KEY'),
+        $.env.get('SQUADRANT_SIDE_SESSION'),
+        $.env.get('SQUADRANT_THREAD_ID'),
+        $.env.get('SQUADRANT_STATE_DIR'),
+        $.env.get('SQUADRANT_CONFIG'),
+        $.env.get('XDG_STATE_HOME'),
+        $.env.get('HOME'),
+      ])
       const vals: Record<string, string | undefined> = {
-        SQUADRANT_CREW_TASK_ID: (await $.env.get('SQUADRANT_CREW_TASK_ID')) ?? undefined,
-        SQUADRANT_CREW_PROJECT: (await $.env.get('SQUADRANT_CREW_PROJECT')) ?? undefined,
-        SQUADRANT_ROLE: (await $.env.get('SQUADRANT_ROLE')) ?? undefined,
-        SQUADRANT_PANE_KEY: (await $.env.get('SQUADRANT_PANE_KEY')) ?? undefined,
-        SQUADRANT_SIDE_SESSION: (await $.env.get('SQUADRANT_SIDE_SESSION')) ?? undefined,
-        SQUADRANT_THREAD_ID: (await $.env.get('SQUADRANT_THREAD_ID')) ?? undefined,
-        SQUADRANT_STATE_DIR: (await $.env.get('SQUADRANT_STATE_DIR')) ?? undefined,
-        SQUADRANT_CONFIG: (await $.env.get('SQUADRANT_CONFIG')) ?? undefined,
-        XDG_STATE_HOME: (await $.env.get('XDG_STATE_HOME')) ?? undefined,
-        HOME: (await $.env.get('HOME')) ?? undefined,
+        SQUADRANT_CREW_TASK_ID: taskId ?? undefined,
+        SQUADRANT_CREW_PROJECT: crewProject ?? undefined,
+        SQUADRANT_ROLE: role ?? undefined,
+        SQUADRANT_PANE_KEY: paneKey ?? undefined,
+        SQUADRANT_SIDE_SESSION: side ?? undefined,
+        SQUADRANT_THREAD_ID: threadId ?? undefined,
+        SQUADRANT_STATE_DIR: stateDir ?? undefined,
+        SQUADRANT_CONFIG: config ?? undefined,
+        XDG_STATE_HOME: xdg ?? undefined,
+        HOME: home ?? undefined,
       }
       const env = (k: string) => vals[k]
       const hello = buildHello(env, {

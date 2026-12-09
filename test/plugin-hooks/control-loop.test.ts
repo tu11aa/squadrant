@@ -27,6 +27,7 @@ function harness(script: Array<(m: string, p: string, b?: any) => any>, handlers
   return { d, calls, sleeps };
 }
 const hi = () => ({ status: 200, json: { session: "S" } });
+const ackOk = () => ({ status: 200, json: { ok: true } });
 const req = (verb = "compact") => () => ({ status: 200, json: { id: "r1", verb, args: { instructions: "x" } } });
 
 describe("runControlLoop", () => {
@@ -54,6 +55,24 @@ describe("runControlLoop", () => {
     const h = harness([hi, () => ({ status: 404 }), hi, () => ({ status: 204 })]);
     await runControlLoop(h.d);
     expect(h.calls.filter((c) => c[1] === "/v1/hello")).toHaveLength(2);
+  });
+  it("ack 400 => handler not run, no result posted", async () => {
+    let ran = false;
+    const h = harness([hi, req(), () => ({ status: 400 })], { compact: async () => ((ran = true), { status: "done" }) });
+    await runControlLoop(h.d);
+    expect(ran).toBe(false);
+    expect(h.calls.some((c) => c[1].startsWith("/v1/result"))).toBe(false);
+  });
+  it("repeated 404 backs off", async () => {
+    const h = harness([hi, () => ({ status: 404 }), hi, () => ({ status: 404 }), hi, () => ({ status: 204 })]);
+    await runControlLoop(h.d);
+    expect(h.sleeps).toEqual([1000, 2000]);
+  });
+  it("retries a failed result post once", async () => {
+    const h = harness([hi, req(), ackOk, () => ({ status: 500 }), () => ({ status: 200 })], { compact: async () => ({ status: "done" }) });
+    await runControlLoop(h.d);
+    expect(h.calls.filter((c) => c[1].startsWith("/v1/result"))).toHaveLength(2);
+    expect(h.sleeps).toEqual([1000]);
   });
   it("backs off on throw and recovers", async () => {
     const boom = () => {
