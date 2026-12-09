@@ -462,6 +462,29 @@ describe("captain compact via the plugin module", () => {
     expect(h.c.holdsDelivery("demo")).toBe(false);
   });
 
+  it("a restart taking the hold during the not-picked idle re-check stops the typed send", async () => {
+    const hold = createCaptainHold();
+    let reads = 0;
+    const h = harness({ screens: [IDLE], hold, plugin: route(async () => ({ picked: false, why: "not-picked" })).plugin, onRead: (n) => { reads = n; if (n === 3) hold.set("demo", "restart"); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    expect(reads).toBe(3);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(hold.reason("demo")).toBe("restart");
+  });
+
+  it("a failed result after SessionStart(compact) released the hold sends no NOT RUN", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const h = harness({ screens: [IDLE], plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    h.c.compactDone("demo");
+    p.resolve({ status: "failed", reason: "late" });
+    await flush();
+    expect(notices).toEqual([]);
+  });
+
   it("a done result after the hold lapsed sends one DONE (late) correction and resumes", async () => {
     const p = picked();
     const notices: string[] = [];

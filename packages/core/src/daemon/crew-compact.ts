@@ -271,9 +271,10 @@ export function createCrewCompact(deps: CrewCompactDeps) {
             }
             return;
           }
-          if (current) holds.delete(taskId);
-          else log(`crew-compact ${label}: plugin ${r.status} after the hold ended`);
           compacting.delete(taskId);
+          // SessionStart(compact) already released the hold with DONE: a NOT RUN now would contradict it, so log only.
+          if (!current && !hold.lapsed) { log(`crew-compact ${label}: plugin ${r.status} after the hold ended — no notice`); return; }
+          holds.delete(taskId);
           const why = (r.reason ?? r.status).replace(/\.$/, "");
           log(`crew-compact ${label}: plugin ${r.status} (${why}) — not compacted`);
           tell(p.project, `CREW COMPACT NOT RUN [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${p.project} ${p.name}' when you want it.`);

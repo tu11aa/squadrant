@@ -207,7 +207,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
             return;
           }
           // A hold already released (SessionStart(compact), lapse) or taken by a restart is not ours to drop; the notice still goes.
-          if (!holds.release(project, "compact")) log(`captain-compact ${project}: plugin ${r.status} after the hold ended`);
+          // SessionStart(compact) already ended the hold (a DONE-equivalent): a NOT RUN now would contradict it, so log only.
+          if (!holds.release(project, "compact") && !lapsed) { log(`captain-compact ${project}: plugin ${r.status} after the hold ended — no notice`); return; }
           const why = (r.reason ?? r.status).replace(/\.$/, "");
           log(`captain-compact ${project}: plugin ${r.status} (${why}) — not compacted`);
           tell(project, `CAPTAIN COMPACT NOT RUN — ${why}. Nothing was compacted.`);
@@ -226,6 +227,8 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
           p.lastReason = fresh.idle ? `session-${fresh.exited}` : fresh.reason;
           return;
         }
+        // #1225: last check before typing, after the final await.
+        if (holds.reason(project) === "restart") { yieldToRestart(p); return; }
       }
     }
     try {

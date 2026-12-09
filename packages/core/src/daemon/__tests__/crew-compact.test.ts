@@ -476,7 +476,7 @@ describe("crew compact via the plugin module", () => {
     expect(notices).toEqual([]);
   });
 
-  it("a failed result after the hold was released sends the NOT RUN notice", async () => {
+  it("a failed result after SessionStart(compact) released the hold sends no contradicting NOT RUN", async () => {
     const notices: string[] = [];
     const p = picked();
     const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
@@ -486,7 +486,7 @@ describe("crew compact via the plugin module", () => {
     notices.length = 0;
     p.settle({ status: "failed", reason: "late." });
     await flush();
-    expect(notices).toEqual(["CREW COMPACT NOT RUN [demo:crew-1] — late. The crew was NOT compacted; re-run 'squadrant crew compact demo crew-1' when you want it."]);
+    expect(notices).toEqual([]);
   });
 
   it("a done result after the hold lapsed sends one DONE (late) correction", async () => {
