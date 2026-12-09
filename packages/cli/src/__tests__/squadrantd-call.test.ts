@@ -49,4 +49,12 @@ describe("squadrantdCall after the request was written", () => {
     expect(sendRequest).toHaveBeenCalledTimes(1);
     expect(ensureDaemon).not.toHaveBeenCalled();
   });
+
+  it("a retry that is written and then times out is thrown, not looped into 'unreachable' (never re-sent a third time)", async () => {
+    vi.mocked(sendRequest)
+      .mockRejectedValueOnce(UNREACHABLE)
+      .mockRejectedValueOnce(new Error("control plane unavailable: request timed out"));
+    await expect(squadrantdCall({ kind: "plugin-submit" })).rejects.toThrow(/timed out/);
+    expect(sendRequest).toHaveBeenCalledTimes(2);
+  });
 });
