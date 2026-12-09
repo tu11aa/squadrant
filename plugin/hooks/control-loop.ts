@@ -119,7 +119,8 @@ export const SUBMIT_QUEUED_MS = 30_000;
 
 export interface SubmitDeps {
   submit(a: { text: string }): Promise<{ drop?: string } | unknown>;
-  sleep(ms: number): Promise<void>;
+  /** A sleep that may carry cancel(): it is cancelled when the submit wins the race. */
+  sleep(ms: number): Promise<void> & { cancel?(): void };
   postDropped(id: string, reason: string): void;
   queuedMs?: number;
 }
@@ -144,8 +145,12 @@ export function makeSubmitHandler(d: SubmitDeps): (args: { text?: unknown }, ctx
         (e): Outcome => ({ status: "failed", reason: e instanceof Error ? e.message : String(e) }),
       );
     const QUEUED = Symbol("queued");
-    const first = await Promise.race([run, d.sleep(d.queuedMs ?? SUBMIT_QUEUED_MS).then(() => QUEUED)]);
-    if (first !== QUEUED) return first as Outcome;
+    const timer = d.sleep(d.queuedMs ?? SUBMIT_QUEUED_MS);
+    const first = await Promise.race([run, timer.then(() => QUEUED)]);
+    if (first !== QUEUED) {
+      timer.cancel?.();
+      return first as Outcome;
+    }
     void run.then((o) => {
       if (o.status !== "done") d.postDropped(ctx.id, o.reason ?? "dropped");
     });

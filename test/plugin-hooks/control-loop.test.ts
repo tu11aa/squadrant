@@ -29,13 +29,14 @@ function harness(script: Array<(m: string, p: string, b?: any) => any>, handlers
 /** Answers by path, so concurrent result posts do not shift a call-order script. */
 function pathHarness(nexts: Array<() => any>, handlers: LoopDeps["handlers"], resultStatus: () => number = () => 200) {
   const calls: Array<[string, string, any]> = [];
+  const sleeps: number[] = [];
   let stop = false;
   let n = 0;
   const d: LoopDeps = {
     hello,
     handlers,
     log: () => {},
-    sleep: async () => {},
+    sleep: async (ms) => void sleeps.push(ms),
     stopped: () => stop,
     request: async (m, p, b) => {
       calls.push([m, p, b]);
@@ -50,7 +51,7 @@ function pathHarness(nexts: Array<() => any>, handlers: LoopDeps["handlers"], re
       return step();
     },
   };
-  return { d, calls };
+  return { d, calls, sleeps };
 }
 const hi = () => ({ status: 200, json: { session: "S" } });
 const ackOk = () => ({ status: 200, json: { ok: true } });
@@ -101,6 +102,7 @@ describe("runControlLoop", () => {
     const h = pathHarness([req()], { compact: async () => ({ status: "done" }) }, () => (posts++ === 0 ? 500 : 200));
     await runControlLoop(h.d);
     expect(h.calls.filter((c) => c[1].startsWith("/v1/result"))).toHaveLength(2);
+    expect(h.sleeps).toEqual([1000]);
   });
   it("backs off on throw and recovers", async () => {
     const boom = () => {
@@ -175,6 +177,12 @@ describe("makeSubmitHandler", () => {
     const { handler } = mk(async () => ((called = true), {}));
     for (const text of ["", 5, undefined, "x".repeat(100_001)]) expect((await handler({ text }, ctx)).status).toBe("failed");
     expect(called).toBe(false);
+  });
+  it("a submit that wins the race cancels the queued timer", async () => {
+    let cancelled = 0;
+    const sleep = () => Object.assign(new Promise<void>(() => {}), { cancel: () => void cancelled++ });
+    expect(await mk(async () => ({}), { sleep }).handler({ text: "hi" }, ctx)).toEqual({ status: "done" });
+    expect(cancelled).toBe(1);
   });
   it("slow submit reports queued after 30 s", async () => {
     expect(SUBMIT_QUEUED_MS).toBe(30_000);

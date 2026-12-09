@@ -33,7 +33,11 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     // /clear keeps the process alive and fires no new session.start: keep polling.
-    if (e.reason !== 'clear') generation++
+    if (e.reason !== 'clear') {
+      generation++
+      // The ended run's reporter must not post its old state with its old handle.
+      reporter = undefined
+    }
     return next(e)
   })
 
@@ -101,8 +105,10 @@ export const register: Register = on => {
         await request('POST', path, body)
       }
       const posting = createStateReporter({
+        // Only a 200 counts: a 404 (daemon restarted) is sent again after the re-hello.
         post: async body => {
-          if (handle) await post('/v1/event?session=' + encodeURIComponent(handle), body)
+          if (!handle || stopped()) return false
+          return (await request('POST', '/v1/event?session=' + encodeURIComponent(handle), body)).status === 200
         },
       })
       reporter = posting
@@ -128,7 +134,13 @@ export const register: Register = on => {
         handlers: {
           submit: makeSubmitHandler({
             submit: a => $.prompt.submit({ text: a.text }),
-            sleep: ms => new Promise<void>(r => $.clock.after(ms, () => r())),
+            sleep: ms => {
+              let timer: { cancel(): void } | undefined
+              const done = new Promise<void>(r => {
+                timer = $.clock.after(ms, () => r())
+              })
+              return Object.assign(done, { cancel: () => timer?.cancel() })
+            },
             postDropped: (id, reason) => {
               if (handle) void post('/v1/event?session=' + encodeURIComponent(handle), { kind: 'submit.dropped', id, reason }).catch(() => {})
             },
