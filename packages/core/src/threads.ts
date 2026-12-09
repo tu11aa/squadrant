@@ -10,7 +10,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { PaneRef, RuntimeDriver } from "@squadrant/shared";
+import { isolatedSessionEnvPrefix, type PaneRef, type RuntimeDriver } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
 import { appendCaptainMessage } from "./mailbox.js";
@@ -363,7 +363,7 @@ async function spawnThreadTab(rec: ThreadRecord, launch: ThreadLaunch, firstTurn
     title: threadTitleFor(rec.project, rec.id),
   });
   const preLaunchScreen = await deps.runtime.readPaneScreen(pane).catch(() => "");
-  const env = `SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=${rec.id} SQUADRANT_THREAD_PROJECT=${shellQuote(rec.project)}`;
+  const env = `${isolatedSessionEnvPrefix()}SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=${rec.id} SQUADRANT_THREAD_PROJECT=${shellQuote(rec.project)}`;
   const socketPath = threadSocketPath(rec.project, rec.id);
   prepareSessionSocket(socketPath);
   rec.socketPinned = rec.agent === "claude";

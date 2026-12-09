@@ -184,6 +184,18 @@ describe("open/park/resume/close state machine", () => {
     expect(readThread(root, "app", "auth-cache")?.state).toBe("open");
   });
 
+  it("under an isolated config the thread launch line carries SQUADRANT_CONFIG so its module reaches the isolated daemon", async () => {
+    const prev = process.env.SQUADRANT_CONFIG;
+    process.env.SQUADRANT_CONFIG = "/private/tmp/sqdev-x/config.json";
+    try {
+      const { deps, rt } = makeDeps();
+      await openThread({ project: "app", topic: "Auth cache", crews: [] }, deps);
+      expect(rt.sent[0].text).toContain("SQUADRANT_CONFIG='/private/tmp/sqdev-x/config.json' SQUADRANT_ROLE=thread");
+    } finally {
+      if (prev === undefined) delete process.env.SQUADRANT_CONFIG; else process.env.SQUADRANT_CONFIG = prev;
+    }
+  });
+
   it("enforces the open-thread cap; parked threads do not count", async () => {
     const { deps } = makeDeps({ maxThreads: 1 });
     await openThread({ project: "app", topic: "one", crews: [] }, deps);
