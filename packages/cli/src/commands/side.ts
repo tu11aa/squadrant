@@ -151,7 +151,11 @@ export async function runSideSend(
   message: string,
 ): Promise<SessionDelivery> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
-  return withSessionDelivery(runtime, (delivery) => coreRunSideSend(runtime, workspaceId, project, name, message, delivery));
+  // #1246: only a claude side session has the in-session module.
+  const plugin = readSideRecord(stateRoot(), project, name)?.agent === "claude"
+    ? { target: { role: "side" as const, project, name }, label: `side ${project}/${name}` }
+    : undefined;
+  return withSessionDelivery(runtime, (delivery) => coreRunSideSend(runtime, workspaceId, project, name, message, delivery), plugin);
 }
 
 export async function runSideList(

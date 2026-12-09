@@ -31,6 +31,7 @@ import { buildDispatchRequest, buildStatusRequest, squadrantdCall, sendCodexFirs
 import { sendClaudeFirstTurnViaPeer, watchClaudeCrewBoot } from "../lib/first-turn-peer.js";
 import { ensureStateRootTrust } from "../lib/claude-trust.js";
 import { createCliReceiptListener } from "../lib/captain-channel-factory.js";
+import { pluginSubmitViaDaemon } from "../lib/plugin-submit.js";
 import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
 import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCrewCompact } from "../lib/crew-compact.js";
@@ -237,6 +238,7 @@ export async function runCrewSend(project: string, name: string, message: string
       controlChannels,
       controlChannelMode: (agent) => resolveControlChannelMode(cfg.defaults.controlChannel, agent),
       onChannelLog: (m) => console.error(chalk.dim(m)),
+      pluginSubmit: (target, text, label) => pluginSubmitViaDaemon(squadrantdCall, target, text, label),
     }, opts);
   } finally {
     receipts.stop();

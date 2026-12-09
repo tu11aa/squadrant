@@ -15,7 +15,7 @@ import {
 import { resolveCaptainWorkspace, sendFirstTurnWhenReady } from "@squadrant/workspaces";
 import {
   openThread, requestPark, parkThread, resumeThread, closeThread,
-  listThreads, requireThread, parseDecisionRecord, formatDecisionMessage,
+  listThreads, requireThread, readThread, parseDecisionRecord, formatDecisionMessage,
   DEFAULT_MAX_THREADS, threadTitleFor, threadsDir, roleEnvPrefix,
   type ThreadDeps, type ThreadLaunch, type ThreadRecord,
 } from "@squadrant/core";
@@ -150,7 +150,11 @@ export async function runThreadPark(project: string, id: string, decisionRaw?: s
   const root = stateRoot();
   if (decisionRaw === undefined) {
     const ws = await resolveCaptainWorkspace(project);
-    const delivery = await withSessionDelivery(ws.runtime, (d) => requestPark(project, id, { stateRoot: root, workspaceId: ws.workspaceId, delivery: d }));
+    // #1246: only a claude thread has the in-session module.
+    const plugin = readThread(root, project, id)?.agent === "claude"
+      ? { target: { role: "thread" as const, project, threadId: id }, label: `thread ${project}/${id}` }
+      : undefined;
+    const delivery = await withSessionDelivery(ws.runtime, (d) => requestPark(project, id, { stateRoot: root, workspaceId: ws.workspaceId, delivery: d }), plugin);
     return `✔ Asked thread '${id}' to write its decision record and park (${delivery.detail}).`;
   }
   const now = new Date();

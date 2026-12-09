@@ -1126,6 +1126,8 @@ export async function runCrewSend(
     controlChannelMode?: (agent: string) => ControlChannelMode;
     /** Where channel decisions and disagreements are recorded. */
     onChannelLog?: (msg: string) => void;
+    /** #1246: offer the framed text to the crew's in-session module; true when it took it. Tried for claude tasks before the pane. */
+    pluginSubmit?: (target: { role: "crew"; taskId: string }, text: string, label: string) => Promise<boolean>;
   },
   opts?: { force?: boolean }
 ): Promise<{ reopened: boolean; stateWarning?: string }> {
@@ -1265,6 +1267,13 @@ export async function runCrewSend(
       return { reopened, ...(stateWarning ? { stateWarning } : {}) };
     }
     // gone / unsupported: fall back to the pane ONCE, already logged above.
+  }
+
+  // #1246: the module is next after the channel (or first when the channel is off); never in shadow mode.
+  if (mode !== "shadow" && task && task.provider === "claude" && deps.pluginSubmit) {
+    if (await deps.pluginSubmit({ role: "crew", taskId: task.id }, framed, `${project}:${name}`)) {
+      return { reopened, ...(stateWarning ? { stateWarning } : {}) };
+    }
   }
 
   if (mode === "shadow" && channel && task) {
