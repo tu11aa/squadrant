@@ -25,7 +25,13 @@ describe("thread state helpers", () => {
 describe("grantKey", () => {
   it("keys simple Bash by argv0 argv1", () => {
     expect(grantKey("Bash", { command: "git status -s" })).toBe("Bash:git status");
-    expect(grantKey("Bash", { command: "ls" })).toBe("Bash:ls");
+  });
+  it("keys everything but subcommand CLIs by the exact command", () => {
+    for (const c of ["ls", "bash -c x", "sh script.sh", "node x.js", "python a.py", "env git push", "sudo ls", "xargs rm", "git -c x=y push", "git --no-pager log", "FOO=1 git status", "git", ""]) {
+      expect(grantKey("Bash", { command: c })).toBe("Bash=" + c);
+    }
+    expect(grantKey("Bash", {})).toBe("Bash=");
+    expect(grantKey("Bash", { command: "npm test" })).toBe("Bash:npm test");
   });
   it("keys compound Bash by the exact command", () => {
     for (const c of ["git status; rm -rf x", "git status && x", "git status | wc", "git status > f", "git status `x`", "git status $(x)", "git status\nrm x"]) {
@@ -49,6 +55,7 @@ describe("describeAction", () => {
   it("describes mcp, file and SendMessage calls", () => {
     expect(describeAction("mcp__squadrant__crew_spawn", { name: "c" })).toBe("c\tcrew_spawn");
     expect(describeAction("mcp__squadrant__crew_list", {})).toBeUndefined();
+    expect(describeAction("mcp__squadrant__crew_budget", { name: "c" })).toBe("c\tcrew_budget");
     expect(describeAction("Write", { file_path: "/a" })).toBe("thread\tWrite /a");
     expect(describeAction("SendMessage", { to: "x" })).toBe("thread\tSendMessage to x");
   });
@@ -113,6 +120,28 @@ describe("makeAskDecider", () => {
   it("denies when present or judge throws", async () => {
     expect((await makeAskDecider({ present: async () => { throw new Error("x"); } }).decide(e)).decision).toBe("deny");
     expect((await makeAskDecider({ judge: async () => { throw new Error("x"); }, present: async () => "once" }).decide(e)).decision).toBe("deny");
+  });
+  it("shows what will run on the ask card", async () => {
+    const seen: string[] = [];
+    const a = makeAskDecider({ present: async (k) => (seen.push(k.summary), "once") });
+    await a.decide({ threadId: "t", tool: "Bash", input: { command: "git   push\n origin main" } });
+    await a.decide({ threadId: "t", tool: "WebFetch", input: { url: "https://x.test/a" } });
+    await a.decide({ threadId: "t", tool: "Edit", input: { file_path: "/a/b.ts" } });
+    await a.decide({ threadId: "t", tool: "Foo", input: { q: 1 } });
+    await a.decide({ threadId: "t", tool: "Bash", input: { command: "x".repeat(500) } });
+    expect(seen.slice(0, 4)).toEqual(["git push origin main", "WebFetch https://x.test/a", "Edit /a/b.ts", 'Foo {"q":1}']);
+    expect(seen[4]!.length).toBeLessThanOrEqual(300);
+  });
+  it("denies at once for a cancelled thread until reopened, and cancelAsks drops grants", async () => {
+    let shown = 0;
+    const a = makeAskDecider({ present: async () => (shown++, "thread") });
+    await a.decide(e);
+    a.cancelAsks("t1");
+    expect(await a.decide(e)).toEqual({ decision: "deny" });
+    expect(shown).toBe(1);
+    a.reopen("t1");
+    expect(await a.decide(e)).toEqual({ decision: "allow" });
+    expect(shown).toBe(2);
   });
   it("cancelAsks resolves pending asks as deny and drops grants", async () => {
     const a = makeAskDecider({ present: () => new Promise(() => {}) });

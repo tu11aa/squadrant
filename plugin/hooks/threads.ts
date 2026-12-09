@@ -50,6 +50,7 @@ export const addGrant = (list: ThreadView[], id: string, key: string): ThreadVie
 // ---- grants -------------------------------------------------------------------------------------
 
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const SUBCOMMAND_CLIS = new Set(["git", "npm", "pnpm", "yarn", "npx", "squadrant", "gh", "cargo", "go", "docker", "kubectl", "make", "pytest", "vitest"]);
 const SHELL_OPERATORS = /[;&|><`\n]|\$\(/;
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
@@ -57,10 +58,13 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 /** The key an "allow for this thread" grant is stored and matched under. A compound command only matches itself. */
 export function grantKey(tool: string, input: unknown): string {
   const i = obj(input);
-  if (tool === "Bash" && typeof i.command === "string") {
-    const cmd = i.command.trim();
+  if (tool === "Bash") {
+    const cmd = typeof i.command === "string" ? i.command.trim() : "";
     if (SHELL_OPERATORS.test(cmd)) return "Bash=" + cmd;
-    return "Bash:" + cmd.split(/\s+/).slice(0, 2).join(" ");
+    const [argv0, argv1] = cmd.split(/\s+/);
+    // Only a subcommand-style CLI gets a prefix grant; anything else (interpreters, wrappers, flags first, env-prefixed) is exact.
+    if (argv0 && SUBCOMMAND_CLIS.has(argv0) && argv1 && !argv1.startsWith("-")) return "Bash:" + argv0 + " " + argv1;
+    return "Bash=" + cmd;
   }
   if (FILE_TOOLS.has(tool) && typeof i.file_path === "string") return tool + "=" + i.file_path;
   return tool;
@@ -74,7 +78,7 @@ export interface ObservedAction {
 }
 
 const CREW_ACTIONS = new Set(["spawn", "send", "answer", "compact", "stop", "close", "approve"]);
-const READ_MCP = /(read|list|status|show|get|search|find)/;
+const READ_MCP = /(^|_)(read|get|list|search|show|status|describe|view|fetch)(_|$)/;
 
 /** Line the park merges into the decision's actions, or undefined for a read. Format: "<crew>\t<action>". */
 export function describeAction(tool: string, input: unknown): string | undefined {
@@ -171,6 +175,23 @@ export function mergeDecision(rec: ForkRecord | undefined, topic: string, observ
   });
 }
 
+/** What the operator sees on an ask card: what will actually run, not the action-log line. */
+export function askSummary(tool: string, input: unknown): string {
+  const i = obj(input);
+  const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  if (tool === "Bash" && typeof i.command === "string") return clip(i.command.replace(/\s+/g, " ").trim(), 300);
+  for (const k of ["url", "file_path", "path", "pattern"]) {
+    if (typeof i[k] === "string") return tool + " " + clip(i[k] as string, 300);
+  }
+  let json = "";
+  try {
+    json = JSON.stringify(input) ?? "";
+  } catch {
+    /* unserialisable input: name only */
+  }
+  return json && json !== "{}" ? tool + " " + clip(json, 200) : tool;
+}
+
 // ---- asks ---------------------------------------------------------------------------------------
 
 export type PresentChoice = "once" | "thread" | "deny" | { deny: string };
@@ -196,9 +217,11 @@ export interface AskDeps {
 export function makeAskDecider(deps: AskDeps) {
   const grants = new Map<string, Set<string>>();
   const pending = new Map<string, Set<() => void>>();
+  const closed = new Set<string>();
   let n = 0;
 
   const decide = async (e: AskEvent): Promise<AskVerdict> => {
+    if (closed.has(e.threadId)) return { decision: "deny" };
     try {
       const key = grantKey(e.tool, e.input);
       if (grants.get(e.threadId)?.has(key)) return { decision: "allow" };
@@ -206,7 +229,7 @@ export function makeAskDecider(deps: AskDeps) {
         const j = await deps.judge(e);
         if (j.decision === "allow" || j.decision === "deny") return { decision: j.decision, reason: j.reason };
       }
-      const ask = { id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: describeAction(e.tool, e.input)?.replace(/^[^\t]*\t/, "") ?? e.tool, key };
+      const ask = { id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: askSummary(e.tool, e.input), key };
       let cancel!: () => void;
       const cancelled = new Promise<"cancelled">((r) => (cancel = () => r("cancelled")));
       let set = pending.get(e.threadId);
@@ -234,12 +257,16 @@ export function makeAskDecider(deps: AskDeps) {
 
   /** Resolves the thread's pending asks as deny (park, close, lost). Also forgets its grants. */
   const cancelAsks = (threadId: string): void => {
+    closed.add(threadId);
     for (const c of pending.get(threadId) ?? []) c();
     pending.delete(threadId);
     grants.delete(threadId);
   };
 
-  return { decide, cancelAsks };
+  /** Lets a thread ask again after cancelAsks (it was reopened). */
+  const reopen = (threadId: string): void => void closed.delete(threadId);
+
+  return { decide, cancelAsks, reopen };
 }
 
 // ---- verb handlers ------------------------------------------------------------------------------
@@ -278,28 +305,16 @@ export function makeThreadOpenHandler(d: ThreadOpenDeps): (args: { threadId?: un
   };
 }
 
-export function makeThreadParkHandler(d: { startPark(threadId: string): Promise<void> }): (args: { threadId?: unknown }) => Promise<PluginResult> {
-  return async (args) => {
-    const threadId = str(args?.threadId);
-    if (!threadId) return { status: "failed", reason: "threadId must be a non-empty string" };
-    try {
-      await d.startPark(threadId);
-      return { status: "done" };
-    } catch (e) {
-      return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
-    }
-  };
-}
+const makeThreadIdHandler = (run: (threadId: string) => Promise<void>) => async (args: { threadId?: unknown }): Promise<PluginResult> => {
+  const threadId = str(args?.threadId);
+  if (!threadId) return { status: "failed", reason: "threadId must be a non-empty string" };
+  try {
+    await run(threadId);
+    return { status: "done" };
+  } catch (e) {
+    return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
+  }
+};
 
-export function makeThreadCloseHandler(d: { close(threadId: string): Promise<void> }): (args: { threadId?: unknown }) => Promise<PluginResult> {
-  return async (args) => {
-    const threadId = str(args?.threadId);
-    if (!threadId) return { status: "failed", reason: "threadId must be a non-empty string" };
-    try {
-      await d.close(threadId);
-      return { status: "done" };
-    } catch (e) {
-      return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
-    }
-  };
-}
+export const makeThreadParkHandler = (d: { startPark(threadId: string): Promise<void> }) => makeThreadIdHandler((id) => d.startPark(id));
+export const makeThreadCloseHandler = (d: { close(threadId: string): Promise<void> }) => makeThreadIdHandler((id) => d.close(id));
