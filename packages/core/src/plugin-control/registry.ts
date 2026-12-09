@@ -239,6 +239,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
     },
 
     moduleState(target) {
+      if (mode() === "off") return undefined;
       const n = newest(target);
       if (!n || !live(n.s)) return undefined;
       const out: ModuleState = {};

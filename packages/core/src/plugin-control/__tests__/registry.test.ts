@@ -249,6 +249,15 @@ describe("plugin-control registry", () => {
       expect(r.moduleState(target)).toEqual({ input: "dialog" });
     });
 
+    it("moduleState is undefined when pluginControl is off (I1)", () => {
+      const r = make("off");
+      const { session } = r.hello(crewHello());
+      void r.next(session);
+      r.event(session, { kind: "input", state: "draft" });
+      r.event(session, { kind: "session", status: "idle" });
+      expect(r.moduleState(target)).toBeUndefined();
+    });
+
     it("moduleState is undefined when the module is not live", async () => {
       const r = make();
       const { session } = r.hello(crewHello());
