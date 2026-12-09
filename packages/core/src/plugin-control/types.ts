@@ -22,7 +22,9 @@ export interface PluginHello {
   verbs: string[];
 }
 
-export type PluginVerb = "compact" | "submit";
+export type PluginVerb = "compact" | "submit" | "thread.open" | "thread.park" | "thread.close";
+
+export const MAX_THREAD_DECISION = 64 * 1024;
 
 export type PluginTarget =
   | { role: "crew"; taskId: string }
@@ -32,7 +34,10 @@ export type PluginTarget =
 
 export type PluginRequest =
   | { id: string; verb: "compact"; args: { instructions?: string } }
-  | { id: string; verb: "submit"; args: { text: string } };
+  | { id: string; verb: "submit"; args: { text: string } }
+  | { id: string; verb: "thread.open"; args: { threadId: string; topic: string; prompt: string } }
+  | { id: string; verb: "thread.park"; args: { threadId: string } }
+  | { id: string; verb: "thread.close"; args: { threadId: string } };
 
 /** Omit that keeps each member of a union separate. */
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -49,7 +54,22 @@ export interface ModuleState {
 export type PluginEvent =
   | { kind: "input"; state: InputState }
   | { kind: "session"; status: "busy" | "waiting" | "idle"; waitingFor?: string }
-  | { kind: "submit.dropped"; id: string; reason: string };
+  | { kind: "submit.dropped"; id: string; reason: string }
+  | { kind: "thread.park"; threadId: string; agentId: string; decision: string }
+  | { kind: "thread.lost"; threadId: string; agentId: string; reason: string };
+
+/** Reply to POST /v1/event; `ok:false` is still HTTP 200. */
+export interface PluginEventReply {
+  ok: boolean;
+  reason?: string;
+}
+
+/** A thread pane agent the captain module should know about at hello. */
+export interface PluginThreadRef {
+  threadId: string;
+  agentId: string;
+  topic: string;
+}
 
 export interface PluginResult {
   status: "done" | "rejected" | "failed";

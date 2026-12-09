@@ -1,5 +1,5 @@
 import type { PluginControlMode } from "@squadrant/shared";
-import { createPluginRegistry, type PluginRegistry } from "./registry.js";
+import { createPluginRegistry, type PluginRegistry, type PluginRegistryDeps } from "./registry.js";
 import { startPluginControlServer } from "./http.js";
 
 export interface PluginControl {
@@ -18,8 +18,9 @@ export function createPluginControl(o: {
   socketPath: string;
   log: (line: string) => void;
   mode: () => PluginControlMode;
+  threads?: PluginRegistryDeps["threads"];
 }): PluginControl {
-  const registry = createPluginRegistry({ mode: o.mode, log: o.log });
+  const registry = createPluginRegistry({ mode: o.mode, log: o.log, threads: o.threads });
   const listening = startPluginControlServer({ socketPath: o.socketPath, registry, log: o.log }).then(
     (server) => {
       o.log(`plugin-control: listening on ${o.socketPath}`);

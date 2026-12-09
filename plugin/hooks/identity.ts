@@ -28,7 +28,7 @@ export function buildHello(env: Env, extra: { sessionId?: string; claudeVersion?
   if (role === "captain") {
     const key = env("SQUADRANT_PANE_KEY") ?? "";
     const project = key.startsWith("captain:") ? key.slice("captain:".length) : undefined;
-    return { ...base, role: "captain", project: project || undefined, verbs: ["compact", "submit"] };
+    return { ...base, role: "captain", project: project || undefined, verbs: ["compact", "submit", "thread.open", "thread.park", "thread.close"] };
   }
   if (env("SQUADRANT_SIDE_SESSION") === "1") {
     const project = env("SQUADRANT_SIDE_PROJECT");

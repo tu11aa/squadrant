@@ -4,6 +4,7 @@ import {
   ANSWERING_WINDOW_MS,
   MAX_COMPACT_INSTRUCTIONS,
   MAX_SUBMIT_TEXT,
+  MAX_THREAD_DECISION,
   PICKUP_MS,
   PLUGIN_PROTOCOL,
   POLL_HOLD_MS,
@@ -11,6 +12,8 @@ import {
   RESULT_TIMEOUT_MS,
   type ModuleState,
   type PluginEvent,
+  type PluginEventReply,
+  type PluginThreadRef,
   type PluginHello,
   type PluginOffer,
   type PluginRequest,
@@ -41,14 +44,26 @@ export interface PluginRegistryDeps {
   newId?: () => string;
   log?: (line: string) => void;
   mode?: () => PluginControlMode;
+  threads?: {
+    openPane(project: string): PluginThreadRef[];
+    onEvent(ev: {
+      kind: "thread.park" | "thread.lost";
+      project: string;
+      threadId: string;
+      agentId: string;
+      decision?: string;
+      reason?: string;
+      isNewest: boolean;
+    }): Promise<PluginEventReply>;
+  };
 }
 
 export type PluginRegistry = PluginRoute & {
-  hello(h: PluginHello): { session: string };
+  hello(h: PluginHello): { session: string; threads?: PluginThreadRef[] };
   next(session: string, holdMs?: number, signal?: AbortSignal): Promise<PluginRequest | null>;
   ack(session: string, id: string): { ok: true } | { withdrawn: true };
   result(session: string, id: string, r: PluginResult): void;
-  event(session: string, body: PluginEvent): void;
+  event(session: string, body: PluginEvent): Promise<PluginEventReply>;
   close(): void;
 };
 
@@ -148,6 +163,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         }
       }
       sessions.set(session, { hello: h, queue: [] });
+      if (h.role === "captain" && h.project && deps.threads) return { session, threads: deps.threads.openPane(h.project) };
       return { session };
     },
 
@@ -223,6 +239,15 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         const text: unknown = req.args?.text;
         if (typeof text !== "string" || text.length === 0) return Promise.reject(new BadRequest("submit text must be a non-empty string"));
         if (text.length > MAX_SUBMIT_TEXT) return Promise.reject(new BadRequest("submit text exceeds " + MAX_SUBMIT_TEXT + " chars"));
+      } else if (req.verb === "thread.open") {
+        const a: Record<string, unknown> = (req.args ?? {}) as Record<string, unknown>;
+        for (const f of ["threadId", "topic", "prompt"]) {
+          if (typeof a[f] !== "string" || a[f] === "") return Promise.reject(new BadRequest("thread.open " + f + " must be a non-empty string"));
+        }
+        if ((a.prompt as string).length > MAX_SUBMIT_TEXT) return Promise.reject(new BadRequest("thread.open prompt exceeds " + MAX_SUBMIT_TEXT + " chars"));
+      } else if (req.verb === "thread.park" || req.verb === "thread.close") {
+        const id: unknown = (req.args as { threadId?: unknown } | undefined)?.threadId;
+        if (typeof id !== "string" || id === "") return Promise.reject(new BadRequest(req.verb + " threadId must be a non-empty string"));
       } else {
         return Promise.reject(new BadRequest("unknown verb"));
       }
@@ -257,7 +282,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       return out;
     },
 
-    event(handle, body) {
+    async event(handle, body) {
       const s = getSession(handle);
       const b = body as Record<string, unknown>;
       if (b.kind === "input") {
@@ -277,9 +302,30 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         t.droppedSettled = true;
         if (t.state === "done") requests.delete(b.id);
         t.settleDropped?.(b.reason);
+      } else if (b.kind === "thread.park" || b.kind === "thread.lost") {
+        const kind = b.kind;
+        if (s.hello.role !== "captain" || !s.hello.project) throw new BadRequest(kind + " is only accepted from a captain session");
+        if (typeof b.threadId !== "string" || b.threadId === "") throw new BadRequest("threadId must be a non-empty string");
+        if (typeof b.agentId !== "string" || b.agentId === "") throw new BadRequest("agentId must be a non-empty string");
+        const text = kind === "thread.park" ? b.decision : b.reason;
+        const field = kind === "thread.park" ? "decision" : "reason";
+        if (typeof text !== "string") throw new BadRequest(field + " must be a string");
+        if (text.length > MAX_THREAD_DECISION) throw new BadRequest(field + " exceeds " + MAX_THREAD_DECISION + " chars");
+        if (mode() === "off") return { ok: false, reason: "off" };
+        if (!deps.threads) return { ok: false, reason: "threads not available" };
+        const project = s.hello.project;
+        return deps.threads.onEvent({
+          kind,
+          project,
+          threadId: b.threadId,
+          agentId: b.agentId,
+          ...(kind === "thread.park" ? { decision: text } : { reason: text }),
+          isNewest: newest({ role: "captain", project })?.handle === handle,
+        });
       } else {
         throw new BadRequest("unknown event kind");
       }
+      return { ok: true };
     },
 
     close() {

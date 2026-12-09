@@ -8,8 +8,8 @@ describe("buildHello", () => {
     const h = buildHello(env({ SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p", SQUADRANT_ROLE: "captain" }), { sessionId: "s" });
     expect(h).toMatchObject({ role: "crew", taskId: "t1", project: "p", verbs: ["compact", "submit"], protocol: 1, sessionId: "s" });
   });
-  it("crew and captain declare compact and submit", () => {
-    expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p" }), {})?.verbs).toEqual(["compact", "submit"]);
+  it("crew declares compact and submit, captain adds the thread verbs", () => {
+    expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p" }), {})?.verbs).toEqual(["compact", "submit", "thread.open", "thread.park", "thread.close"]);
     expect(buildHello(env({ SQUADRANT_CREW_TASK_ID: "t" }), {})?.verbs).toEqual(["compact", "submit"]);
   });
   it("side hello needs SQUADRANT_SIDE_PROJECT and SQUADRANT_SIDE_NAME", () => {
@@ -22,7 +22,7 @@ describe("buildHello", () => {
     expect(buildHello(env({ SQUADRANT_ROLE: "thread", SQUADRANT_THREAD_ID: "th" }), {})).toBeNull();
   });
   it("captain project from pane key", () => {
-    expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:proj" }), {})).toMatchObject({ role: "captain", project: "proj", verbs: ["compact", "submit"] });
+    expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:proj" }), {})).toMatchObject({ role: "captain", project: "proj", verbs: ["compact", "submit", "thread.open", "thread.park", "thread.close"] });
   });
   it("none => null", () => {
     expect(buildHello(env({}), {})).toBeNull();
