@@ -7,12 +7,19 @@ export interface PluginResult {
   detail?: Record<string, unknown>;
 }
 
+/** A pane thread the daemon has open for this captain (hello reply `threads`). Mirrors PluginThreadRef in packages/core/src/plugin-control/types.ts. */
+export interface ThreadRef {
+  threadId: string;
+  agentId: string;
+  topic: string;
+}
+
 export interface LoopDeps {
   hello: PluginHello;
   request(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; json?: any }>;
   handlers: Record<string, (args: any, ctx: { id: string }) => Promise<PluginResult>>;
-  /** Called after every successful hello, with the session handle. */
-  onHello?(session: string): void;
+  /** Called after every successful hello, with the session handle and the reply's open pane threads (captain only). */
+  onHello?(session: string, reply: { threads?: ThreadRef[] }): void;
   sleep(ms: number): Promise<void>;
   log(l: string): void;
   stopped(): boolean;
@@ -46,7 +53,7 @@ async function pollLoop(d: LoopDeps, inFlight: Set<Promise<void>>): Promise<void
         }
         session = r.json.session;
         try {
-          d.onHello?.(session!);
+          d.onHello?.(session!, { threads: threadRefs(r.json.threads) });
         } catch {
           /* a reporter failure must not break polling */
         }
@@ -89,6 +96,13 @@ async function pollLoop(d: LoopDeps, inFlight: Set<Promise<void>>): Promise<void
       await fail("request failed: " + (e instanceof Error ? e.message : String(e)));
     }
   }
+}
+
+const isRef = (t: any): t is ThreadRef =>
+  typeof t?.threadId === "string" && t.threadId !== "" && typeof t.agentId === "string" && t.agentId !== "" && typeof t.topic === "string";
+
+function threadRefs(v: unknown): ThreadRef[] | undefined {
+  return Array.isArray(v) ? v.filter(isRef).map((t) => ({ threadId: t.threadId, agentId: t.agentId, topic: t.topic })) : undefined;
 }
 
 async function runHandler(d: LoopDeps, req: { id: string; verb: string; args: unknown }, q: string): Promise<void> {

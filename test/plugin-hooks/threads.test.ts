@@ -114,6 +114,21 @@ describe("makeAskDecider", () => {
     expect(await makeAskDecider({ judge: async () => ({ decision: "deny", reason: "no" }), present }).decide(e)).toEqual({ decision: "deny", reason: "no" });
     expect(await makeAskDecider({ judge: async () => ({ decision: "ask" }), present: async () => "once" }).decide(e)).toEqual({ decision: "allow" });
   });
+  it("carries Claude Code's reason to the card", async () => {
+    const cards: Array<{ reason?: string }> = [];
+    await makeAskDecider({ present: async (k) => (cards.push(k), "once") }).decide({ ...e, reason: "Bash needs approval" });
+    expect(cards[0]!.reason).toBe("Bash needs approval");
+  });
+  it("isGranted is true only for a stored grant of an open thread", async () => {
+    const a = makeAskDecider({ present: async () => "thread" });
+    expect(a.isGranted(e)).toBe(false);
+    await a.decide(e);
+    expect(a.isGranted(e)).toBe(true);
+    expect(a.isGranted({ ...e, threadId: "t2" })).toBe(false);
+    a.cancelAsks("t1");
+    a.reopen("t1");
+    expect(a.isGranted(e)).toBe(false);
+  });
   it("denies with a reason when the operator gives one", async () => {
     expect(await makeAskDecider({ present: async () => ({ deny: "use X" }) }).decide(e)).toEqual({ decision: "deny", reason: "use X" });
   });

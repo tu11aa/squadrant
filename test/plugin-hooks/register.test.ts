@@ -2,19 +2,24 @@ import { describe, expect, it } from "vitest";
 import { register } from "../../plugin/hooks/register.ts";
 
 /** A fake Claude Code host: enough of `$` for session.start to say hello and start the reporter. */
-function host(eventStatus: () => number) {
+function host(eventStatus: () => number, opts: { env?: Record<string, string>; hello?: object; agents?: string[] } = {}) {
   const handlers: Record<string, (...a: any[]) => Promise<unknown>> = {};
+  const catches: Record<string, (...a: any[]) => unknown> = {};
   const ticks: Array<() => Promise<void>> = [];
   const fetches: Array<{ path: string; body: any }> = [];
-  const env: Record<string, string> = { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p", HOME: "/h" };
+  const opened: any[] = [];
+  const env: Record<string, string> = opts.env ?? { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p", HOME: "/h" };
   const $ = {
+    agent: { list: async () => (opts.agents ?? []).map((id) => ({ id })) },
+    ui: { open: async (a: object) => (opened.push(a), { isPlaced: true }), close: async () => ({}), invalidate: () => {} },
+    state: { get: async () => ({ value: "default", version: 1 }) },
     env: { get: async (k: string) => env[k] ?? null },
     session: { id: async () => "sess-1", version: async () => ({ version: "2.1" }), compact: async () => ({}) },
     http: {
       fetch: async (url: string, init: { body?: string }) => {
         const path = url.replace("http://squadrant", "");
         fetches.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
-        if (path === "/v1/hello") return { status: 200, text: JSON.stringify({ session: "S" }) };
+        if (path === "/v1/hello") return { status: 200, text: JSON.stringify(opts.hello ?? { session: "S" }) };
         if (path.startsWith("/v1/next")) return new Promise(() => {}); // the long poll never answers here
         if (path.startsWith("/v1/event")) return { status: eventStatus(), text: "" };
         return { status: 200, text: "{}" };
@@ -26,11 +31,17 @@ function host(eventStatus: () => number) {
     },
     prompt: { read: async () => ({ text: "" }), submit: async () => ({}) },
   };
-  register(((name: string, fn: any) => void (handlers[name] = fn)) as any);
-  const fire = (name: string, e: object) => handlers[name]($, e, async (x: unknown) => x);
+  // Keyed by event name, plus the component for ui.render; .catch handlers are kept beside them.
+  register(((name: string, a: any, b?: any) => {
+    const key = b ? name + ":" + a.component : name;
+    handlers[key] = b ?? a;
+    return { catch: (fn: any) => void (catches[key] = fn) };
+  }) as any);
+  const fire = (name: string, e: object, next: (x: any) => unknown = async (x: unknown) => x) => handlers[name]($, e, next);
+  const fail = (name: string, e: object, called: boolean) => catches[name]!($, e, Object.assign(async (x: unknown) => ({ passed: x }), { called }));
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
   const events = () => fetches.filter((f) => f.path.startsWith("/v1/event")).map((f) => f.body);
-  return { fire, ticks, settle, events };
+  return { fire, fail, ticks, settle, events, opened };
 }
 
 describe("register: state reporter wiring (I2)", () => {
@@ -58,5 +69,58 @@ describe("register: state reporter wiring (I2)", () => {
     await h.fire("session.state", { status: "idle" });
     await h.ticks[0](); await h.settle();
     expect(h.events()).toEqual([{ kind: "input", state: "empty" }]);
+  });
+});
+
+describe("register: pane threads (#1196)", () => {
+  const captain = { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p", HOME: "/h" };
+  const hello = { session: "S", threads: [{ threadId: "t1", agentId: "a1", topic: "T" }] };
+  async function attached() {
+    const h = host(() => 200, { env: captain, hello, agents: ["a1"] });
+    await h.fire("session.start", {});
+    await h.settle();
+    return h;
+  }
+  it("the captain hello re-attaches the daemon's open pane thread", async () => {
+    const h = await attached();
+    expect(h.opened).toEqual([{ id: "thread-t1", title: "Thread: T" }]);
+  });
+  it("a fork gone from the session is reported lost", async () => {
+    const h = host(() => 200, { env: captain, hello, agents: [] });
+    await h.fire("session.start", {});
+    await h.settle();
+    expect(h.events()).toContainEqual({ kind: "thread.lost", threadId: "t1", agentId: "a1", reason: expect.any(String) });
+  });
+  it("a failing tool.check hook denies a pane thread's call and passes any other", async () => {
+    const h = await attached();
+    expect(h.fail("tool.check", { agentId: "a1", tool: "Bash", input: {} }, true)).toMatchObject({ decision: "deny" });
+    expect(await h.fail("tool.check", { agentId: "zz", tool: "Bash", input: {} }, false)).toMatchObject({ passed: expect.anything() });
+    expect(await h.fail("tool.check", { tool: "Bash", input: {} }, false)).toMatchObject({ passed: expect.anything() });
+  });
+  it("a failing tool.judge hook denies a pane thread's call", async () => {
+    const h = await attached();
+    expect(h.fail("tool.judge", { agentId: "a1", tool: "Bash", input: {} }, true)).toMatchObject({ decision: "deny" });
+  });
+  it("a tool.call hook that fails before the call denies a pane thread's call; after the call it passes the result on", async () => {
+    const h = await attached();
+    expect(h.fail("tool.call", { agentId: "a1", tool: "Bash", command: "ls" }, false)).toMatchObject({ deny: expect.any(String) });
+    expect(await h.fail("tool.call", { agentId: "a1", tool: "Bash", command: "ls" }, true)).toMatchObject({ passed: expect.anything() });
+    expect(await h.fail("tool.call", { agentId: "zz", tool: "Bash", command: "ls" }, false)).toMatchObject({ passed: expect.anything() });
+  });
+  it("Claude Code's deny for a pane thread call stands; other agents' calls pass untouched", async () => {
+    const h = await attached();
+    expect(await h.fire("tool.check", { agentId: "a1", tool: "Bash", input: {} }, async () => ({ decision: "deny", reason: "managed" }))).toEqual({ decision: "deny", reason: "managed" });
+    expect(await h.fire("tool.check", { agentId: "zz", tool: "Bash", input: {} }, async () => ({ decision: "ask" }))).toEqual({ decision: "ask" });
+  });
+  it("a pane thread's report is consumed; others go on", async () => {
+    const h = await attached();
+    expect(await h.fire("agent.report", { agentId: "a1", text: "x" }, async () => ({ text: "x" }))).toMatchObject({ consumed: expect.any(String) });
+    expect(await h.fire("agent.report", { agentId: "zz", text: "x" }, async () => ({ text: "x" }))).toEqual({ text: "x" });
+  });
+  it("a crew session has no pane threads: its hooks pass everything on", async () => {
+    const h = host(() => 200);
+    await h.fire("session.start", {});
+    await h.settle();
+    expect(await h.fire("agent.report", { agentId: "a1", text: "x" }, async () => ({ text: "x" }))).toEqual({ text: "x" });
   });
 });

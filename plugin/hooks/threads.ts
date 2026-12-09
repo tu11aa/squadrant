@@ -14,6 +14,8 @@ export interface Ask {
   tool: string;
   summary: string;
   key: string;
+  /** Claude Code's reason for asking, when it gave one. */
+  reason?: string;
 }
 export interface ThreadView {
   id: string;
@@ -199,6 +201,8 @@ export interface AskEvent {
   threadId: string;
   tool: string;
   input: unknown;
+  /** Claude Code's reason for asking, shown on the card. */
+  reason?: string;
 }
 export interface AskVerdict {
   decision: "allow" | "deny";
@@ -229,7 +233,7 @@ export function makeAskDecider(deps: AskDeps) {
         const j = await deps.judge(e);
         if (j.decision === "allow" || j.decision === "deny") return { decision: j.decision, reason: j.reason };
       }
-      const ask = { id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: askSummary(e.tool, e.input), key };
+      const ask = { id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: askSummary(e.tool, e.input), key, ...(e.reason ? { reason: e.reason } : {}) };
       let cancel!: () => void;
       const cancelled = new Promise<"cancelled">((r) => (cancel = () => r("cancelled")));
       let set = pending.get(e.threadId);
@@ -266,7 +270,10 @@ export function makeAskDecider(deps: AskDeps) {
   /** Lets a thread ask again after cancelAsks (it was reopened). */
   const reopen = (threadId: string): void => void closed.delete(threadId);
 
-  return { decide, cancelAsks, reopen };
+  /** True when the operator allowed this call for the rest of its (open) thread. */
+  const isGranted = (e: AskEvent): boolean => !closed.has(e.threadId) && grants.get(e.threadId)?.has(grantKey(e.tool, e.input)) === true;
+
+  return { decide, cancelAsks, reopen, isGranted };
 }
 
 // ---- verb handlers ------------------------------------------------------------------------------
