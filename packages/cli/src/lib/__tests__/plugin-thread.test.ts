@@ -20,6 +20,11 @@ describe("pluginThreadOpen", () => {
   it("opened:false means nothing was started: tab path", async () => {
     expect(await pluginThreadOpen(async () => ({ opened: false, why: "not-answering" }), input)).toEqual({ kind: "tab" });
   });
+  it("the unconfirmed text says how to close a placeholder left as [pane, opening]", () => {
+    expect(THREAD_OPEN_UNCONFIRMED("demo")).toBe(
+      "Thread open unconfirmed — check 'squadrant thread list demo'; nothing was opened as a tab. If it lists the thread as [pane, opening] and no pane shows up, end it with 'squadrant thread close demo <id>'.",
+    );
+  });
   it("unknown reply throws unconfirmed", async () => {
     await expect(pluginThreadOpen(async () => ({ opened: "unknown" }), input)).rejects.toThrow(THREAD_OPEN_UNCONFIRMED("demo"));
   });

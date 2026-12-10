@@ -27,7 +27,8 @@ function classify(e: unknown): Outcome {
 }
 
 export const THREAD_OPEN_UNCONFIRMED = (project: string) =>
-  `Thread open unconfirmed — check 'squadrant thread list ${project}'; nothing was opened as a tab.`;
+  `Thread open unconfirmed — check 'squadrant thread list ${project}'; nothing was opened as a tab. ` +
+  `If it lists the thread as [pane, opening] and no pane shows up, end it with 'squadrant thread close ${project} <id>'.`;
 const unconfirmed = (what: string, project: string) =>
   `Thread ${what} unconfirmed — check 'squadrant thread list ${project}'; the daemon may have acted on it.`;
 
