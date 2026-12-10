@@ -74,7 +74,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-signal.ts:72
 - `task.done`
   - packages/agents/src/headless-launcher.ts:92
-  - packages/cli/src/commands/crew-control.ts:289
+  - packages/cli/src/commands/crew-control.ts:290
   - packages/core/src/crew-signal.ts:62
   - packages/core/src/telegram/bridge.test.ts:201
 - `task.failed`
@@ -99,7 +99,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:559
   - packages/cli/src/squadrantd.ts:590
   - packages/core/src/daemon/reduce.ts:823
-  - packages/core/src/daemon/start.ts:510
+  - packages/core/src/daemon/start.ts:506
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
