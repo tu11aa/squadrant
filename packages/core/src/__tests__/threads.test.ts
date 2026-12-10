@@ -353,7 +353,6 @@ describe("non-fork fallback (codex/opencode)", () => {
   });
 });
 
-
 describe("pane threads (#1196)", () => {
   const paneRec = (): ThreadRecord => ({
     id: "auth-cache", project: "app", topic: "Auth cache", crews: [], state: "parked", agent: "claude", mode: "fork", surface: "pane",

@@ -315,6 +315,17 @@ describe("threadEventHandler and openPaneRecords", () => {
     expect(readThread(root, "app", "auth-cache")?.state).toBe("parked");
   });
 
+  it("a lost event that marks the thread is logged once", async () => {
+    writeThread(root, rec());
+    const logs: string[] = [];
+    const { route } = fakeRoute(() => picked({ status: "done" }));
+    const h = threadEventHandler({ route, stateRoot: root, now: () => NOW, log: (l) => logs.push(l), workspaceDir: () => ws });
+    const lost = { kind: "thread.lost" as const, project: "app", threadId: "auth-cache", agentId: "ag-1", reason: "gone", isNewest: true };
+    await h(lost);
+    await h(lost);
+    expect(logs.filter((l) => l === "plugin-control: thread auth-cache lost (gone)")).toHaveLength(1);
+  });
+
   it("a placeholder (no agentId yet) takes no park or lost event", async () => {
     writeThread(root, rec({ agentId: undefined }));
     expect((await handler()(park({ agentId: "x" }))).ok).toBe(false);

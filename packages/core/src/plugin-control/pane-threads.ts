@@ -232,7 +232,7 @@ export function threadEventHandler(deps: Omit<PaneThreadDeps, "workspaceDir"> & 
       const r = await parkPaneThread(ev.project, ev.threadId, ev.decision ?? "", d, ev.agentId);
       return r.parked ? { ok: true } : { ok: false, reason: r.reason };
     }
-    await markPaneThreadLost(ev.project, ev.threadId, ev.agentId, ev.reason ?? "lost", d);
+    if (await markPaneThreadLost(ev.project, ev.threadId, ev.agentId, ev.reason ?? "lost", d)) deps.log(`plugin-control: thread ${ev.threadId} lost (${ev.reason ?? "lost"})`);
     return { ok: true };
   };
 }

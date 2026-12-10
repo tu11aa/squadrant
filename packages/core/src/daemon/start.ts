@@ -430,13 +430,9 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       // #1196: pane-thread hello list and park/lost events; the registry exists once createPluginControl returns.
       threads: {
         openPane: (project) => openPaneRecords(stateRoot, project),
-        onEvent: async (ev) => {
-          const reply = await threadEventHandler({
-            route: pluginControl!.registry, stateRoot, workspaceDir: (project) => workspacePath(project), now: () => new Date(), log,
-          })(ev);
-          if (ev.kind === "thread.lost" && reply.ok) log(`plugin-control: thread ${ev.threadId} lost (${ev.reason ?? "lost"})`);
-          return reply;
-        },
+        onEvent: (ev) => threadEventHandler({
+          route: pluginControl!.registry, stateRoot, workspaceDir: (project) => workspacePath(project), now: () => new Date(), log,
+        })(ev),
       },
     });
     const captainNotify = async (project: string, text: string) => {
