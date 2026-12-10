@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPluginThread } from "../thread-rpc.js";
 import { createPluginRegistry } from "../registry.js";
+import { writeThread } from "../../threads.js";
 import type { PluginRoute } from "../types.js";
 
 let root: string;
@@ -31,6 +32,13 @@ describe("createPluginThread", () => {
     const r = await make(reg).park("p", "nope", "{}");
     expect(r.parked).toBe(false);
     expect(logs.join("\n")).toContain("plugin-control: thread nope park refused (");
+  });
+
+  it("close of a pane thread is logged", async () => {
+    writeThread(root, { id: "i", project: "p", topic: "t", crews: [], state: "open", agent: "claude", mode: "fork", surface: "pane", agentId: "a1", forkedAt: "", lastActiveAt: "", decisions: [] });
+    const reg = createPluginRegistry({ mode: () => "off", log: () => {} });
+    expect((await make(reg).close("p", "i")).state).toBe("closed");
+    expect(logs).toContain("plugin-control: thread i closed");
   });
 
   it("parkRequest reports the refusal reason and logs it", async () => {

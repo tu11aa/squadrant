@@ -1,17 +1,18 @@
 // #1196: daemon side of a thread that runs as an agent inside the captain's own session. The module
-// (plugin/hooks) spawns and ends the agent; this file owns the record, the one decision message and the
-// forged-event checks. Tab threads stay in threads.ts, whose parkThread/closeThread are reused here.
+// (plugin/hooks) spawns the agent and stops it on park or close (thread.close); this file owns the record, the one
+// decision message and the forged-event checks. Tab threads stay in threads.ts, whose parkThread/closeThread are reused here.
 import type { RuntimeDriver } from "@squadrant/shared";
 import { appendCaptainMessage } from "../mailbox.js";
 import {
-  assertThreadCap, buildThreadPrompt, closeThread, listThreads, parkThread, parseDecisionRecord, readThread, threadIdFor, writeThread,
+  assertThreadCap, buildThreadPrompt, closeThread, listThreads, parkThread, parseDecisionRecord, readThread, removeThread, threadIdFor, writeThread,
   type ThreadRecord,
 } from "../threads.js";
-import type { PluginEventReply, PluginResult, PluginRoute, PluginThreadRef } from "./types.js";
+import type { PluginEventReply, PluginOffer, PluginResult, PluginRoute, PluginThreadRef } from "./types.js";
 
 const DEFAULT_RESULT_WAIT_MS = 120_000;
 
-export type OpenPaneOutcome = { opened: true; thread: ThreadRecord } | { opened: false; why: string } | { opened: "unknown" };
+/** placed: false when the module opened the pane undrawn (a narrow terminal); the operator opens it from the band. */
+export type OpenPaneOutcome = { opened: true; thread: ThreadRecord; placed?: boolean } | { opened: false; why: string } | { opened: "unknown" };
 
 export interface OpenPaneDeps {
   route: PluginRoute;
@@ -49,49 +50,89 @@ export async function openPaneThread(
   input: { project: string; topic: string; crews: string[]; captainSessionId: string | null },
   deps: OpenPaneDeps,
 ): Promise<OpenPaneOutcome> {
-  const all = listThreads(deps.stateRoot, input.project);
-  assertThreadCap(all, deps.maxThreads);
-  const nowIso = deps.now().toISOString();
-  const draft: ThreadRecord = {
-    id: threadIdFor(input.topic, all.map((t) => t.id)),
-    project: input.project,
-    topic: input.topic,
-    crews: input.crews,
-    state: "open",
-    agent: "claude",
-    mode: "fork",
-    surface: "pane",
-    forkedAt: nowIso,
-    lastActiveAt: nowIso,
-    decisions: [],
+  // The placeholder (open, pane, no agentId) is written under a per-project lock before the offer: it reserves the id
+  // and counts toward the cap, so a concurrent or retried open can neither share the id nor slip past the cap.
+  const draft = await withLock(`open:${input.project}`, async () => {
+    const all = listThreads(deps.stateRoot, input.project);
+    assertThreadCap(all, deps.maxThreads);
+    const nowIso = deps.now().toISOString();
+    const rec: ThreadRecord = {
+      id: threadIdFor(input.topic, all.map((t) => t.id)),
+      project: input.project,
+      topic: input.topic,
+      crews: input.crews,
+      state: "open",
+      agent: "claude",
+      mode: "fork",
+      surface: "pane",
+      forkedAt: nowIso,
+      lastActiveAt: nowIso,
+      decisions: [],
+    };
+    writeThread(deps.stateRoot, rec);
+    return rec;
+  });
+  const id = draft.id;
+  const notOpened = (why: string): OpenPaneOutcome => {
+    removeThread(deps.stateRoot, input.project, id);
+    return { opened: false, why };
   };
-  const offer = await deps.route.offer(
-    { role: "captain", project: input.project },
-    { verb: "thread.open", args: { threadId: draft.id, topic: input.topic, prompt: buildThreadPrompt(draft, { seeded: false, pane: true }) } },
-  );
-  if (!offer.picked) return { opened: false, why: offer.why };
 
-  // Runs whether or not the caller is still waiting: a late done still records the thread.
-  const settled = offer.result.then(
-    (r: PluginResult): OpenPaneOutcome => {
-      const agentId = r.detail?.agentId;
-      if (r.status !== "done" || typeof agentId !== "string") return { opened: false, why: r.reason ?? `thread.open ${r.status}` };
+  let offer: PluginOffer;
+  try {
+    offer = await deps.route.offer(
+      { role: "captain", project: input.project },
+      { verb: "thread.open", args: { threadId: id, topic: input.topic, prompt: buildThreadPrompt(draft, { seeded: false, pane: true }) } },
+    );
+  } catch (e) {
+    removeThread(deps.stateRoot, input.project, id);
+    throw e;
+  }
+  if (!offer.picked) return notOpened(offer.why);
+
+  let late = false;
+  const unknown = (why: string): OpenPaneOutcome => {
+    deps.log(`thread ${id}: open outcome unknown (${why}); its record stays open as a pane thread with no agent: park or close it with squadrant thread`);
+    return { opened: "unknown" };
+  };
+  // Runs whether or not the caller is still waiting: a late result still settles the placeholder.
+  // Only "rejected" (the module started no fork) is a definite not-opened; anything else after pickup may have a fork.
+  const settle = async (r: PluginResult): Promise<OpenPaneOutcome> => {
+    const agentId = r.detail?.agentId;
+    if (r.status === "rejected") {
+      if (late) deps.log(`thread ${id}: not opened (${r.reason ?? "rejected"})`);
+      return notOpened(r.reason ?? "rejected");
+    }
+    if (r.status !== "done" || typeof agentId !== "string" || !agentId) return unknown(r.reason ?? `thread.open ${r.status}`);
+    return withLock(`${input.project}/${id}`, async (): Promise<OpenPaneOutcome> => {
+      const cur = readThread(deps.stateRoot, input.project, id);
+      if (!isOpenPane(cur) || cur.agentId !== undefined) {
+        // The operator parked or closed the placeholder while the module was opening: end the fork it started.
+        deps.log(`thread ${id}: opened after its record was ${cur?.state ?? "removed"}; asking the module to close it`);
+        offerClose(input.project, id, deps);
+        return { opened: "unknown" };
+      }
       const rec: ThreadRecord = {
-        ...draft,
+        ...cur,
         agentId,
-        captainSessionId: input.captainSessionId ?? undefined,
+        ...(input.captainSessionId ? { captainSessionId: input.captainSessionId } : {}),
         ...(typeof r.detail?.sessionId === "string" ? { sessionId: r.detail.sessionId } : {}),
       };
-      if (rec.captainSessionId === undefined) delete rec.captainSessionId;
       writeThread(deps.stateRoot, rec);
-      return { opened: true, thread: rec };
-    },
-    (e: unknown): OpenPaneOutcome => ({ opened: false, why: (e as Error)?.message ?? "plugin error" }),
-  );
+      if (late) deps.log(`thread ${id}: opened late, in the captain's pane (after the caller stopped waiting)`);
+      const placed = r.detail?.placed;
+      return { opened: true, thread: rec, ...(typeof placed === "boolean" ? { placed } : {}) };
+    });
+  };
+  const settled = offer.result.then(settle, (e: unknown) => unknown((e as Error)?.message ?? "plugin error")).catch((e: unknown) => {
+    deps.log(`thread ${id}: could not record the module's result (${(e as Error)?.message ?? e})`);
+    return { opened: "unknown" } as OpenPaneOutcome;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<OpenPaneOutcome>((resolve) => {
     timer = setTimeout(() => {
-      deps.log(`thread ${draft.id}: no result from the module yet — outcome unknown; a late result still records the thread`);
+      late = true;
+      deps.log(`thread ${id}: no result from the module yet — outcome unknown; a late result still settles its record`);
       resolve({ opened: "unknown" });
     }, deps.resultWaitMs ?? DEFAULT_RESULT_WAIT_MS);
   });
@@ -113,11 +154,14 @@ function offerClose(project: string, id: string, deps: Pick<PaneThreadDeps, "rou
   );
 }
 
-export function parkPaneThread(project: string, id: string, decisionRaw: string, deps: PaneThreadDeps): Promise<{ parked: true; seq: number } | { parked: false; reason: string }> {
+/** expectAgentId: the module's event path names its agent; re-checked inside the lock. The operator's CLI park has none. */
+export function parkPaneThread(project: string, id: string, decisionRaw: string, deps: PaneThreadDeps, expectAgentId?: string): Promise<{ parked: true; seq: number } | { parked: false; reason: string }> {
   return withLock(`${project}/${id}`, async () => {
     try {
       const decision = parseDecisionRecord(decisionRaw, deps.now().toISOString());
-      if (!isOpenPane(readThread(deps.stateRoot, project, id))) return { parked: false as const, reason: "not open" };
+      const cur = readThread(deps.stateRoot, project, id);
+      if (!isOpenPane(cur)) return { parked: false as const, reason: "not open" };
+      if (expectAgentId !== undefined && cur.agentId !== expectAgentId) return { parked: false as const, reason: "not an open pane thread of this agent" };
       const { seq } = await parkThread(project, id, decision, deps);
       offerClose(project, id, deps);
       return { parked: true as const, seq };
@@ -185,7 +229,7 @@ export function threadEventHandler(deps: Omit<PaneThreadDeps, "workspaceDir"> & 
     if (!isOpenPane(rec) || rec.agentId !== ev.agentId) return { ok: false, reason: "not an open pane thread of this agent" };
     const d: PaneThreadDeps = { ...deps, workspaceDir: deps.workspaceDir(ev.project) };
     if (ev.kind === "thread.park") {
-      const r = await parkPaneThread(ev.project, ev.threadId, ev.decision ?? "", d);
+      const r = await parkPaneThread(ev.project, ev.threadId, ev.decision ?? "", d, ev.agentId);
       return r.parked ? { ok: true } : { ok: false, reason: r.reason };
     }
     await markPaneThreadLost(ev.project, ev.threadId, ev.agentId, ev.reason ?? "lost", d);

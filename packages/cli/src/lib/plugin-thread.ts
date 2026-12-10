@@ -31,14 +31,14 @@ export const THREAD_OPEN_UNCONFIRMED = (project: string) =>
 const unconfirmed = (what: string, project: string) =>
   `Thread ${what} unconfirmed — check 'squadrant thread list ${project}'; the daemon may have acted on it.`;
 
-export type PluginThreadOpen = { kind: "pane"; thread: ThreadRecord } | { kind: "tab" };
+export type PluginThreadOpen = { kind: "pane"; thread: ThreadRecord; placed?: boolean } | { kind: "tab" };
 
 /** pane: opened in the captain session. tab: positively not opened (`opened === false`, or not sent), open it as a tab. Anything else throws. */
 export async function pluginThreadOpen(
   call: Call,
   input: { project: string; topic: string; crews: string[]; captainSessionId: string },
 ): Promise<PluginThreadOpen> {
-  let r: { opened?: unknown; thread?: ThreadRecord } | undefined;
+  let r: { opened?: unknown; thread?: ThreadRecord; placed?: unknown } | undefined;
   try {
     r = (await call({ kind: "plugin-thread-open", ...input }, { timeoutMs: OPEN_TIMEOUT_MS })) as typeof r;
   } catch (e) {
@@ -47,7 +47,7 @@ export async function pluginThreadOpen(
     if (o === "pre-action") throw e;
     throw new Error(THREAD_OPEN_UNCONFIRMED(input.project));
   }
-  if (r?.opened === true && r.thread) return { kind: "pane", thread: r.thread };
+  if (r?.opened === true && r.thread) return { kind: "pane", thread: r.thread, ...(typeof r.placed === "boolean" ? { placed: r.placed } : {}) };
   if (r?.opened === false) return { kind: "tab" };
   throw new Error(THREAD_OPEN_UNCONFIRMED(input.project));
 }

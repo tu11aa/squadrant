@@ -163,7 +163,14 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
         }
       }
       sessions.set(session, { hello: h, queue: [] });
-      if (h.role === "captain" && h.project && deps.threads) return { session, threads: deps.threads.openPane(h.project) };
+      if (h.role === "captain" && h.project && deps.threads) {
+        // A thread-dir error must not fail the hello: that would turn off all plugin control for the captain.
+        try {
+          return { session, threads: deps.threads.openPane(h.project) };
+        } catch (e) {
+          log(`plugin-control: could not list open pane threads for ${readable(h.project)} (${(e as Error)?.message ?? e}); hello goes on without them`);
+        }
+      }
       return { session };
     },
 

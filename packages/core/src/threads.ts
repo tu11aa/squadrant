@@ -82,6 +82,11 @@ export function writeThread(stateRoot: string, rec: ThreadRecord): void {
   fs.renameSync(`${dest}.tmp`, dest);
 }
 
+/** Deletes a record; a missing one is fine. Only for a pane thread's placeholder that was positively not opened (#1196). */
+export function removeThread(stateRoot: string, project: string, id: string): void {
+  fs.rmSync(threadFile(stateRoot, project, id), { force: true });
+}
+
 export function readThread(stateRoot: string, project: string, id: string): ThreadRecord | undefined {
   try {
     return JSON.parse(fs.readFileSync(threadFile(stateRoot, project, id), "utf-8")) as ThreadRecord;

@@ -441,6 +441,19 @@ describe("plugin-control registry", () => {
       expect(reg.hello({ protocol: 1, role: "side", project: "p", side: "a", verbs: ["submit"] }).threads).toBeUndefined();
     });
 
+    it("a thread-dir error at hello is logged and the hello still succeeds, with no threads", () => {
+      const logs: string[] = [];
+      const reg = createPluginRegistry({
+        mode: () => "on",
+        log: (l) => logs.push(l),
+        threads: { openPane: () => { throw new Error("EACCES: permission denied"); }, onEvent: async () => ({ ok: true }) },
+      });
+      const r = reg.hello(capHello());
+      expect(r.session).toBeTruthy();
+      expect(r.threads).toBeUndefined();
+      expect(logs.join("\n")).toMatch(/open pane threads.*EACCES/);
+    });
+
     it("thread.park and thread.lost reach onEvent; isNewest only for the newest hello", async () => {
       const { reg, events } = makeWith();
       const old = reg.hello(capHello()).session;

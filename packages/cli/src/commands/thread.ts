@@ -134,6 +134,9 @@ async function captainWorkspaceOrNull(project: string) {
   }
 }
 
+/** The module opened the pane undrawn (it opens unasked, so a narrow terminal holds it back). */
+const PANE_NOT_DRAWN = "opened, but not drawn: press its button in the band above the prompt, or widen the terminal";
+
 /** Test seams: the thread deps and the daemon call. */
 export interface ThreadIo {
   deps?: ThreadDeps;
@@ -148,7 +151,7 @@ export async function runThreadOpen(project: string, topic: string, crews: strin
   const deps = io.deps ?? await threadDeps(project);
   if (deps.agent === "claude" && deps.captainSessionId) {
     const r = await pluginThreadOpen(io.call ?? squadrantdCall, { project, topic: topic.trim(), crews, captainSessionId: deps.captainSessionId });
-    if (r.kind === "pane") return { thread: r.thread };
+    if (r.kind === "pane") return { thread: r.thread, ...(r.placed === false ? { note: PANE_NOT_DRAWN } : {}) };
   }
   return openThread({ project, topic: topic.trim(), crews }, deps);
 }
@@ -200,7 +203,7 @@ export async function runThreadPark(project: string, id: string, decisionRaw?: s
   return `✔ Thread '${thread.id}' parked; decision queued to the captain (seq=${seq}) and added to the handoff.${paneWarning}`;
 }
 
-/** `thread close`: a pane thread closes through the daemon (it ends the agent); a tab, or an unreachable daemon, closes directly. */
+/** `thread close`: a pane thread closes through the daemon (the captain module then stops its agent); a tab, or an unreachable daemon, closes directly. */
 export async function runThreadClose(project: string, id: string, io: ThreadIo = {}): Promise<string> {
   const done = `✔ Thread '${id}' closed.`;
   if (readThread(stateRoot(), project, id)?.surface === "pane" && await pluginThreadClose(io.call ?? squadrantdCall, project, id) === "closed") return done;
@@ -235,7 +238,7 @@ function printOpened(project: string, thread: ThreadRecord, note?: string): void
 
 export function formatThreadLine(t: ThreadRecord): string {
   const last = t.decisions.at(-1);
-  return `  ${t.id.padEnd(28)} ${t.state.padEnd(7)} ${t.surface === "pane" ? "[pane] " : ""}${t.topic}${t.crews.length ? `  [${t.crews.join(", ")}]` : ""}${last ? `\n      ↳ ${last.decision}` : ""}`;
+  return `  ${t.id.padEnd(28)} ${t.state.padEnd(7)} ${t.surface === "pane" ? (t.agentId ? "[pane] " : "[pane, opening] ") : ""}${t.topic}${t.crews.length ? `  [${t.crews.join(", ")}]` : ""}${last ? `\n      ↳ ${last.decision}` : ""}`;
 }
 
 export const threadCommand = new Command("thread").description(

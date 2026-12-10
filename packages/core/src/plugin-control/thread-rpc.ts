@@ -43,7 +43,11 @@ export function createPluginThread(deps: PluginThreadDeps): PluginThread {
       deps.log(out.parked ? `plugin-control: thread ${id} parked` : `plugin-control: thread ${id} park refused (${out.reason})`);
       return out;
     },
-    close: (project, id) => closePaneThread(project, id, paneDeps(project)),
+    async close(project, id) {
+      const rec = await closePaneThread(project, id, paneDeps(project));
+      deps.log(`plugin-control: thread ${id} closed`);
+      return rec;
+    },
     async parkRequest(project, id) {
       const offer = await deps.route.offer({ role: "captain", project }, { verb: "thread.park", args: { threadId: id } });
       if (!offer.picked) {

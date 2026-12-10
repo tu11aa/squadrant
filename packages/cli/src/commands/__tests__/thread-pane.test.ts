@@ -35,6 +35,14 @@ describe("runThreadOpen", () => {
     expect(call).toHaveBeenCalledWith({ kind: "plugin-thread-open", project: "p", topic: "x", crews: ["c"], captainSessionId: "s1" }, expect.anything());
     expect(core.openThread).not.toHaveBeenCalled();
   });
+  it("opened but not drawn (placed:false): the output says how to show it", async () => {
+    const call = vi.fn(async () => ({ opened: true, thread: paneRec, placed: false }));
+    const r = await runThreadOpen("p", "x", [], { deps: deps(), call });
+    expect(r.thread).toBe(paneRec);
+    expect(r.note).toMatch(/opened, but not drawn: press its button in the band above the prompt, or widen the terminal/);
+    const placed = await runThreadOpen("p", "x", [], { deps: deps(), call: async () => ({ opened: true, thread: paneRec, placed: true }) });
+    expect(placed.note).toBeUndefined();
+  });
   it("opened:false falls back to the tab path", async () => {
     const call = vi.fn(async () => ({ opened: false, why: "not-answering" }));
     expect((await runThreadOpen("p", "x", [], { deps: deps(), call })).thread).toBe(tabRec);
@@ -147,5 +155,7 @@ describe("display", () => {
     expect(formatOpened("p", tabRec).head).toContain("in tab");
     expect(formatThreadLine(paneRec)).toContain("[pane]");
     expect(formatThreadLine(tabRec)).not.toContain("[pane]");
+    // A placeholder (the daemon reserved it, the module has not reported a fork yet, or the outcome is unknown).
+    expect(formatThreadLine({ ...paneRec, agentId: undefined })).toContain("[pane, opening]");
   });
 });

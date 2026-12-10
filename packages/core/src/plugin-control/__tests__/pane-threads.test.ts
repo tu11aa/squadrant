@@ -74,12 +74,58 @@ describe("openPaneThread", () => {
     expect(readThread(root, "app", "auth-cache")).toBeUndefined();
   });
 
-  it("a failed or rejected result is not opened and writes no record", async () => {
-    for (const status of ["failed", "rejected"] as const) {
-      const { route } = fakeRoute(() => picked({ status, reason: "boom" }));
-      expect(await openPaneThread(input, openDeps(route).deps)).toEqual({ opened: false, why: "boom" });
-    }
+  it("a rejected result (the module started no fork) is not opened and removes the placeholder", async () => {
+    const { route } = fakeRoute(() => picked({ status: "rejected", reason: "fork refused: depth" }));
+    expect(await openPaneThread(input, openDeps(route).deps)).toEqual({ opened: false, why: "fork refused: depth" });
     expect(readThread(root, "app", "auth-cache")).toBeUndefined();
+  });
+
+  it.each([
+    ["failed", { status: "failed", reason: "boom" }],
+    ["registry closed (daemon bounce after pickup)", { status: "failed", reason: "registry closed" }],
+    ["done without an agentId", { status: "done", detail: {} }],
+  ] as const)("a %s result after pickup is unknown and keeps the placeholder", async (_n, r) => {
+    const { route } = fakeRoute(() => picked(r as PluginResult));
+    const { deps, logs } = openDeps(route);
+    expect(await openPaneThread(input, deps)).toEqual({ opened: "unknown" });
+    expect(readThread(root, "app", "auth-cache")).toMatchObject({ state: "open", surface: "pane" });
+    expect(readThread(root, "app", "auth-cache")?.agentId).toBeUndefined();
+    expect(logs.join("\n")).toMatch(/auth-cache.*unknown/);
+  });
+
+  it("a rejected offer (bad request before sending) removes the placeholder and throws", async () => {
+    const { route } = fakeRoute(() => Promise.reject(new Error("thread.open prompt exceeds 100000 chars")));
+    await expect(openPaneThread(input, openDeps(route).deps)).rejects.toThrow(/exceeds/);
+    expect(readThread(root, "app", "auth-cache")).toBeUndefined();
+  });
+
+  it("writes a placeholder (open, pane, no agentId) before the offer", async () => {
+    let seen: ThreadRecord | undefined;
+    const { route } = fakeRoute(() => { seen = readThread(root, "app", "auth-cache"); return picked({ status: "done", detail: { agentId: "ag-1" } }); });
+    await openPaneThread(input, openDeps(route).deps);
+    expect(seen).toMatchObject({ state: "open", surface: "pane", topic: "Auth cache" });
+    expect(seen?.agentId).toBeUndefined();
+  });
+
+  it("concurrent opens get distinct ids and the cap counts the in-flight one", async () => {
+    for (const id of ["a"]) writeThread(root, rec({ id }));
+    const pending: Array<(r: PluginResult) => void> = [];
+    const { route, offers } = fakeRoute(() => ({ picked: true, result: new Promise<PluginResult>((r) => pending.push(r)), dropped: new Promise(() => {}) }));
+    const deps = openDeps(route).deps;
+    const one = openPaneThread(input, deps);
+    const two = openPaneThread(input, deps);
+    const three = openPaneThread({ ...input, topic: "Other" }, deps);
+    await expect(three).rejects.toThrow(/Thread cap reached/);
+    await vi.waitFor(() => expect(offers).toHaveLength(2));
+    expect(offers.map((o) => (o.args as { threadId: string }).threadId)).toEqual(["auth-cache", "auth-cache-2"]);
+    pending.forEach((r, i) => r({ status: "done", detail: { agentId: "ag-" + i } }));
+    expect((await one).opened).toBe(true);
+    expect((await two).opened).toBe(true);
+  });
+
+  it("passes the module's placed flag on", async () => {
+    const { route } = fakeRoute(() => picked({ status: "done", detail: { agentId: "ag-1", placed: false } }));
+    expect(await openPaneThread(input, openDeps(route).deps)).toMatchObject({ opened: true, placed: false });
   });
 
   it("throws when the cap is reached, without offering", async () => {
@@ -89,16 +135,58 @@ describe("openPaneThread", () => {
     expect(offers).toEqual([]);
   });
 
-  it("times out as unknown, and a late done still writes the record", async () => {
+  it("times out as unknown, and a late done fills the placeholder's agentId and logs it", async () => {
     let finish!: (r: PluginResult) => void;
     const result = new Promise<PluginResult>((r) => { finish = r; });
     const { route } = fakeRoute(() => ({ picked: true, result, dropped: new Promise(() => {}) }));
     const { deps, logs } = openDeps(route, { resultWaitMs: 10 });
     expect(await openPaneThread(input, deps)).toEqual({ opened: "unknown" });
-    expect(readThread(root, "app", "auth-cache")).toBeUndefined();
+    expect(readThread(root, "app", "auth-cache")?.agentId).toBeUndefined();
     expect(logs.join("\n")).toMatch(/unknown/);
     finish({ status: "done", detail: { agentId: "ag-late" } });
     await vi.waitFor(() => expect(readThread(root, "app", "auth-cache")?.agentId).toBe("ag-late"));
+    await vi.waitFor(() => expect(logs.join("\n")).toMatch(/auth-cache: opened late/));
+  });
+
+  it("a late rejected result removes the placeholder and logs it", async () => {
+    let finish!: (r: PluginResult) => void;
+    const result = new Promise<PluginResult>((r) => { finish = r; });
+    const { route } = fakeRoute(() => ({ picked: true, result, dropped: new Promise(() => {}) }));
+    const { deps, logs } = openDeps(route, { resultWaitMs: 10 });
+    expect(await openPaneThread(input, deps)).toEqual({ opened: "unknown" });
+    finish({ status: "rejected", reason: "fork refused" });
+    await vi.waitFor(() => expect(readThread(root, "app", "auth-cache")).toBeUndefined());
+    expect(logs.join("\n")).toMatch(/auth-cache: not opened \(fork refused\)/);
+  });
+
+  it("a late done for a placeholder the operator closed meanwhile asks the module to close the fork", async () => {
+    let finish!: (r: PluginResult) => void;
+    const result = new Promise<PluginResult>((r) => { finish = r; });
+    const { route, offers } = fakeRoute((verb) => (verb === "thread.open" ? { picked: true, result, dropped: new Promise(() => {}) } : picked({ status: "done" })));
+    const { deps } = openDeps(route, { resultWaitMs: 10 });
+    expect(await openPaneThread(input, deps)).toEqual({ opened: "unknown" });
+    await closePaneThread("app", "auth-cache", paneDeps(route).deps);
+    finish({ status: "done", detail: { agentId: "ag-late" } });
+    await vi.waitFor(() => expect(offers.filter((o) => o.verb === "thread.close")).toHaveLength(2));
+    expect(readThread(root, "app", "auth-cache")?.state).toBe("closed");
+  });
+
+  it("a result whose record write fails is logged, not swallowed", async () => {
+    let finish!: (r: PluginResult) => void;
+    const result = new Promise<PluginResult>((r) => { finish = r; });
+    const { route } = fakeRoute(() => ({ picked: true, result, dropped: new Promise(() => {}) }));
+    const { deps, logs } = openDeps(route);
+    const out = openPaneThread(input, deps);
+    // The placeholder is written; make the threads dir unwritable before the result lands.
+    await vi.waitFor(() => expect(readThread(root, "app", "auth-cache")).toBeDefined());
+    fs.chmodSync(path.join(root, "app", "threads"), 0o500);
+    try {
+      finish({ status: "done", detail: { agentId: "ag-1" } });
+      expect(await out).toEqual({ opened: "unknown" });
+    } finally {
+      fs.chmodSync(path.join(root, "app", "threads"), 0o700);
+    }
+    expect(logs.join("\n")).toMatch(/auth-cache: could not record/);
   });
 });
 
@@ -125,6 +213,14 @@ describe("parkPaneThread", () => {
     expect(rs.filter((r) => r.parked)).toHaveLength(1);
     expect(inbox("app")).toHaveLength(1);
     expect(handoff()).toHaveLength(1);
+  });
+
+  it("re-checks the expected agentId inside the lock", async () => {
+    writeThread(root, rec());
+    const { route } = fakeRoute(() => picked({ status: "done" }));
+    expect(await parkPaneThread("app", "auth-cache", DECISION, paneDeps(route).deps, "other")).toEqual({ parked: false, reason: "not an open pane thread of this agent" });
+    expect(readThread(root, "app", "auth-cache")?.state).toBe("open");
+    expect(await parkPaneThread("app", "auth-cache", DECISION, paneDeps(route).deps, "ag-1")).toMatchObject({ parked: true });
   });
 
   it("an invalid decision is refused and leaves the thread open", async () => {
@@ -219,7 +315,16 @@ describe("threadEventHandler and openPaneRecords", () => {
     expect(readThread(root, "app", "auth-cache")?.state).toBe("parked");
   });
 
+  it("a placeholder (no agentId yet) takes no park or lost event", async () => {
+    writeThread(root, rec({ agentId: undefined }));
+    expect((await handler()(park({ agentId: "x" }))).ok).toBe(false);
+    expect((await handler()({ kind: "thread.lost", project: "app", threadId: "auth-cache", agentId: "x", reason: "r", isNewest: true })).ok).toBe(false);
+    expect(readThread(root, "app", "auth-cache")?.state).toBe("open");
+    expect(inbox("app")).toEqual([]);
+  });
+
   it("openPaneRecords lists only open pane threads", () => {
+    writeThread(root, rec({ id: "opening", agentId: undefined }));
     writeThread(root, rec());
     writeThread(root, rec({ id: "parked-one", state: "parked" }));
     writeThread(root, rec({ id: "tab-one", surface: undefined, agentId: undefined }));
