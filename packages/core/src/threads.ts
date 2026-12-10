@@ -316,13 +316,10 @@ function buildPaneThreadPrompt(rec: ThreadRecord): string {
     "Rules for this thread:",
     "- Settle this one decision with the operator. Stay on the topic.",
     "- You have the captain's full capabilities, but act (spawn or message crews, dispatch, merge) only when the operator asks you to.",
-    "- When the decision is settled, park with the /park command. The park record lists every action you took. Parking sends ONE decision message to the captain and adds a line to the handoff. If /park is not available, run:",
+    "- The operator parks this thread from its pane: the Park decision button, or /park typed there. When the decision is settled, say so and ask the operator to park. Parking then asks you for a short JSON decision record (keep it to about 1–2k tokens) that lists every action you took; it sends ONE decision message to the captain and adds a line to the handoff.",
+    `- Never run \`squadrant thread park\` or \`squadrant thread close\` yourself for this thread (${rec.id}): parking stops you, so you would be cut off inside that very call and your record lost.`,
     "",
-    `  squadrant thread park ${rec.project} ${rec.id} --decision-file - <<'EOF'`,
-    `  {"question": "...", "decision": "...", "reasons": ["..."], "rejected": ["option — why not"], "actions": [{"crew": "<name>", "action": "..."}]}`,
-    "  EOF",
-    "",
-    "Keep the record short (about 1–2k tokens at most). Start by restating the question in one line and asking the operator what they need.",
+    "Start by restating the question in one line and asking the operator what they need.",
   ].join("\n");
 }
 

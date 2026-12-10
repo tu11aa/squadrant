@@ -363,7 +363,10 @@ describe("pane threads (#1196)", () => {
   it("the pane prompt allows full captain capability only on request and names /park", () => {
     const p = buildThreadPrompt(paneRec(), { seeded: false, pane: true });
     expect(p).toContain("/park");
-    expect(p).toContain("squadrant thread park app auth-cache");
+    expect(p).toContain("Park decision");
+    // The fork never parks itself: a park through the CLI would stop it inside that very call (#1196 I1).
+    expect(p).toMatch(/Never run `squadrant thread park` or `squadrant thread close` yourself/);
+    expect(p).not.toContain("--decision-file");
     expect(p).not.toMatch(/Do not spawn crews/);
     expect(p).toMatch(/only when the operator asks/);
     expect(buildThreadPrompt(paneRec(), { seeded: false })).toMatch(/Do not spawn crews/);
