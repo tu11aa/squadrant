@@ -104,12 +104,6 @@ describe("register: pane threads (#1196)", () => {
     const h = await attached();
     expect(h.opened).toEqual([{ id: "thread-t1", title: "Thread: T" }]);
   });
-  it("a fork gone from the session is reported lost", async () => {
-    const h = host(() => 200, { env: captain, hello, agents: [] });
-    await h.fire("session.start", {});
-    await h.settle();
-    expect(h.events()).toContainEqual({ kind: "thread.lost", threadId: "t1", agentId: "a1", reason: expect.any(String) });
-  });
   it("a failing tool.check hook denies a pane thread's call and passes any other", async () => {
     const h = await attached();
     expect(h.fail("tool.check", { agentId: "a1", tool: "Bash", input: {} }, true)).toMatchObject({ decision: "deny" });

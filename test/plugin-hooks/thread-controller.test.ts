@@ -11,7 +11,6 @@ function fake(over: Partial<ControllerDeps> = {}, askPane?: (a: { paneId: string
   const calls = { opened: [] as any[], closed: [] as string[], sent: [] as Array<[string, string]>, posted: [] as any[], redraws: 0,
     askPanes: [] as Array<{ paneId: string; title: string }>, askClosed: [] as Array<[string, unknown]>, stopped: [] as string[], logs: [] as string[] };
   let replies: Array<{ ok: boolean; reason?: string }> = [];
-  let agents = ["a1"];
   const waits = new Map<string, (r: AskPaneResult) => void>();
   const pane = askPane ?? ((a: { paneId: string; title: string }) => new Promise<AskPaneResult>((r) => { calls.askPanes.push(a); waits.set(a.paneId, r); }));
   const deps: ControllerDeps = {
@@ -28,7 +27,6 @@ function fake(over: Partial<ControllerDeps> = {}, askPane?: (a: { paneId: string
     openPane: async (a) => (calls.opened.push(a), true),
     closePane: async (id) => void calls.closed.push(id),
     send: async (agentId, text) => (calls.sent.push([agentId, text]), { isDelivered: true }),
-    agentIds: async () => agents,
     postEvent: async (body) => (calls.posted.push(body), replies.shift() ?? { ok: true }),
     redraw: () => void calls.redraws++,
     ...over,
@@ -45,7 +43,6 @@ function fake(over: Partial<ControllerDeps> = {}, askPane?: (a: { paneId: string
     /** The person closes the ask pane by hand (no value). */
     closeByHand: (paneId: string) => { waits.get(paneId)?.({ isPlaced: true }); waits.delete(paneId); },
     reply: (...r: Array<{ ok: boolean; reason?: string }>) => void (replies = r),
-    setAgents: (a: string[]) => void (agents = a),
   };
 }
 
@@ -110,10 +107,9 @@ describe("turns", () => {
     await f.c.turnComplete("a1", "", "error");
     expect(t(f).log.at(-1)).toEqual({ who: "fork", text: "(error, no text)" });
   });
-  it("a reply not delivered to a fork that is gone reports the thread lost and drops it", async () => {
+  it("a reply the engine does not deliver to the fork reports the thread lost and drops it", async () => {
     const f = await opened({ send: async () => ({ isDelivered: false, reason: "recipient gone" }) });
     await f.c.turnComplete("a1", "hi", "answer");
-    f.setAgents([]);
     await f.c.submit("t1", "go on");
     expect(f.calls.posted).toEqual([{ kind: "thread.lost", threadId: "t1", agentId: "a1", reason: "its fork could not be reached: recipient gone" }]);
     expect(f.c.threads()).toEqual([]);
@@ -462,18 +458,16 @@ describe("re-attach at hello", () => {
   });
   it("a known thread with a new agentId replaces the stale fork", async () => {
     const f = await opened();
-    f.setAgents(["a2"]);
     await f.c.reattach([{ ...ref, agentId: "a2" }]);
     expect(f.c.threads()).toHaveLength(1);
     expect(f.c.byAgent("a1")).toBeUndefined();
     expect(f.c.byAgent("a2")?.id).toBe("t1");
   });
-  it("reports a thread whose fork is gone as lost", async () => {
+  it("re-attaches without consulting the agent list: a resting fork is not listed after a restart", async () => {
     const f = fake();
-    f.setAgents([]);
     await f.c.reattach([ref]);
-    expect(f.c.threads()).toEqual([]);
-    expect(f.calls.posted).toEqual([{ kind: "thread.lost", threadId: "t1", agentId: "a1", reason: expect.stringContaining("not running") }]);
+    expect(f.calls.posted).toEqual([]);
+    expect(f.c.threads()).toHaveLength(1);
   });
   it("a re-attached thread asks again after an earlier close of the same id", async () => {
     const f = await opened();

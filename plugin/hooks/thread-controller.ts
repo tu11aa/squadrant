@@ -35,7 +35,6 @@ export interface ControllerDeps {
   closePane(paneId: string): Promise<void>;
   send(agentId: string, text: string): Promise<{ isDelivered: boolean; reason?: string }>;
   /** Ids of the session's agents now. */
-  agentIds(): Promise<string[]>;
   /** Closes an ask pane; `value` is what its waiting open resolves with. */
   closeAskPane(paneId: string, value: unknown): Promise<void>;
   /** Stops the fork (TaskStop on its agent id). */
@@ -191,20 +190,18 @@ export function createThreadController(d: ControllerDeps) {
     }
   };
 
-  /** A send did not reach the fork: lost when the fork is gone from the session, else a note. */
+  /**
+   * A send did not reach the fork: it is lost. The session's agent list cannot tell (a resting fork is not
+   * listed after a restart yet takes a send; proved live), so only a refused send does.
+   */
   const undelivered = async (t: ThreadView, reason: string) => {
-    let ids: string[] | undefined;
-    try {
-      ids = await d.agentIds();
-    } catch {
-      /* cannot tell: keep the thread */
-    }
-    if (ids && !ids.includes(t.agentId)) {
-      await post({ kind: "thread.lost", threadId: t.id, agentId: t.agentId, reason: "its fork could not be reached: " + reason });
-      await drop(t.id);
+    // A refusal by a hook is not the fork being gone.
+    if (/hook|refus|denied|veto/i.test(reason)) {
+      set(say(setStatus(list, t.id, "idle"), t.id, { who: "note", text: "Not delivered to the fork: " + reason }));
       return;
     }
-    set(say(setStatus(list, t.id, "idle"), t.id, { who: "note", text: "Not delivered to the fork: " + reason }));
+    await post({ kind: "thread.lost", threadId: t.id, agentId: t.agentId, reason: "its fork could not be reached: " + reason });
+    await drop(t.id);
   };
 
   const park = async (threadId: string): Promise<void> => {
@@ -395,7 +392,8 @@ export function createThreadController(d: ControllerDeps) {
       try {
         sent = await d.send(t.agentId, text);
       } catch (e) {
-        sent = { isDelivered: false, reason: errText(e) };
+        // A call that threw says nothing about the fork: a note, not a lost thread.
+        return void set(say(setStatus(list, threadId, "idle"), threadId, { who: "note", text: "Not delivered to the fork: " + errText(e) }));
       }
       if (!sent.isDelivered) await undelivered(t, sent.reason ?? "not delivered");
     },
@@ -403,23 +401,13 @@ export function createThreadController(d: ControllerDeps) {
     park,
     parkFromPane,
 
-    /** The hello reply's open pane threads: attach each fork still in the session; report the others lost. */
+    /** The hello reply's open pane threads: attach each (a resting fork is not in the agent list after a restart; a refused send finds a lost one out). */
     async reattach(refs: ThreadRef[]) {
-      let ids: string[] | undefined;
-      try {
-        ids = await d.agentIds();
-      } catch {
-        /* cannot tell: attach, and a failed send finds out later */
-      }
       for (const r of refs) {
         const known = find(r.threadId);
         if (known?.agentId === r.agentId) continue;
         // The daemon's record names another fork: the one known here is stale.
         if (known) await drop(known.id);
-        if (ids && !ids.includes(r.agentId)) {
-          await post({ kind: "thread.lost", threadId: r.threadId, agentId: r.agentId, reason: "its fork is not running in the captain's session" });
-          continue;
-        }
         decider.reopen(r.threadId);
         set(say(addThread(list, { id: r.threadId, topic: r.topic, agentId: r.agentId, paneId: paneIdOf(r.threadId), status: "idle" }), r.threadId, {
           who: "note",

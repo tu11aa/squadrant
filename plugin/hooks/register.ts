@@ -253,7 +253,6 @@ export const register: Register = on => {
               log: line => $.ui.log(line, { to: 'debug' }),
               project: hello.project,
               send: (agentId, text) => $.session.send({ to: { agentId }, text }),
-              agentIds: async () => (await $.agent.list()).map(a => a.id),
               postEvent,
               redraw: () => $.ui.invalidate('ui.render'),
             })
