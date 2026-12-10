@@ -154,6 +154,21 @@ describe("concurrent handlers", () => {
     await runControlLoop(h.d);
     expect(seen).toEqual(["S", "S2"]);
   });
+  it("onHello gets the hello reply's open pane threads; none when the reply has no list", async () => {
+    const threads = [{ threadId: "t1", agentId: "a1", topic: "T" }];
+    const h = harness([() => ({ status: 200, json: { session: "S", threads } }), () => ({ status: 404 }), hi, () => ({ status: 204 })]);
+    const seen: unknown[] = [];
+    h.d.onHello = (_s, reply) => void seen.push(reply.threads);
+    await runControlLoop(h.d);
+    expect(seen).toEqual([threads, undefined]);
+  });
+  it("drops a malformed threads list and malformed entries", async () => {
+    const h = harness([() => ({ status: 200, json: { session: "S", threads: [{ threadId: "t1", agentId: "a1", topic: "T" }, { threadId: 3 }, null] } }), () => ({ status: 404 }), () => ({ status: 200, json: { session: "S2", threads: "x" } }), () => ({ status: 204 })]);
+    const seen: unknown[] = [];
+    h.d.onHello = (_s, reply) => void seen.push(reply.threads);
+    await runControlLoop(h.d);
+    expect(seen).toEqual([[{ threadId: "t1", agentId: "a1", topic: "T" }], undefined]);
+  });
 });
 
 describe("makeSubmitHandler", () => {

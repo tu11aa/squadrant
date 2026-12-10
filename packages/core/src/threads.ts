@@ -47,6 +47,12 @@ export interface ThreadRecord {
   socketPinned?: boolean;
   /** cmux surface of the live tab while open. */
   surfaceId?: string;
+  /** #1196: "pane" = a thread running as an agent inside the captain's own session (plugin-control); absent/"tab" = a cmux tab. */
+  surface?: "tab" | "pane";
+  /** Pane threads: the captain-module's id for the thread's agent. */
+  agentId?: string;
+  /** Pane threads: the captain session the thread ran inside. */
+  captainSessionId?: string;
   decisions: DecisionRecord[];
 }
 
@@ -74,6 +80,11 @@ export function writeThread(stateRoot: string, rec: ThreadRecord): void {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(`${dest}.tmp`, JSON.stringify(rec, null, 2));
   fs.renameSync(`${dest}.tmp`, dest);
+}
+
+/** Deletes a record; a missing one is fine. Only for a pane thread's placeholder that was positively not opened (#1196). */
+export function removeThread(stateRoot: string, project: string, id: string): void {
+  fs.rmSync(threadFile(stateRoot, project, id), { force: true });
 }
 
 export function readThread(stateRoot: string, project: string, id: string): ThreadRecord | undefined {
@@ -146,6 +157,7 @@ export function assertThreadCap(threads: ThreadRecord[], max: number): void {
 /** Resume the same session within the window (cache warm), else fork fresh. */
 export function planResume(rec: ThreadRecord, nowMs: number, windowMs = THREAD_RESUME_WINDOW_MS): "same" | "fresh" {
   const last = Date.parse(rec.lastActiveAt);
+  if (rec.surface === "pane") return "fresh"; // its sessionId is the captain's own, never --resume'd
   return rec.mode === "fork" && rec.sessionId && Number.isFinite(last) && nowMs - last <= windowMs ? "same" : "fresh";
 }
 
@@ -271,7 +283,8 @@ function renderDecisions(ds: Array<{ rec: ThreadRecord; d: DecisionRecord }>): s
 /** The thread prompt. Sent as the FIRST TURN, never as a system prompt: a fork
  *  keeps the captain's prompt-cache prefix only while the system prompt, tools
  *  and model match the captain's byte for byte. */
-export function buildThreadPrompt(rec: ThreadRecord, opts: { seeded: boolean }): string {
+export function buildThreadPrompt(rec: ThreadRecord, opts: { seeded: boolean; pane?: boolean }): string {
+  if (opts.pane) return buildPaneThreadPrompt(rec);
   const origin = opts.seeded
     ? "You are a fresh session seeded from the captain's written state (this agent cannot fork the captain), so you know only what is written below."
     : "You were forked from the captain: everything above is the captain's history up to now.";
@@ -290,6 +303,23 @@ export function buildThreadPrompt(rec: ThreadRecord, opts: { seeded: boolean }):
     "  EOF",
     "",
     "Keep the record short (about 1–2k tokens at most). Start by restating the question in one line and asking the operator what they need.",
+  ].join("\n");
+}
+
+/** #1196 P-B: a pane thread has the captain's full capability; it acts only when the operator asks. */
+function buildPaneThreadPrompt(rec: ThreadRecord): string {
+  return [
+    `You are a discussion thread for: ${rec.topic}`,
+    `(thread ${rec.id}, project ${rec.project}${rec.crews.length ? `, related crews: ${rec.crews.join(", ")}` : ""})`,
+    "You were forked from the captain: everything above is the captain's history up to now.",
+    "",
+    "Rules for this thread:",
+    "- Settle this one decision with the operator. Stay on the topic.",
+    "- You have the captain's full capabilities, but act (spawn or message crews, dispatch, merge) only when the operator asks you to.",
+    "- The operator parks this thread from its pane: the Park decision button, or /park typed there. When the decision is settled, say so and ask the operator to park. Parking then asks you for a short JSON decision record (keep it to about 1–2k tokens) that lists every action you took; it sends ONE decision message to the captain and adds a line to the handoff.",
+    `- Never run \`squadrant thread park\` or \`squadrant thread close\` yourself for this thread (${rec.id}): parking stops you, so you would be cut off inside that very call and your record lost.`,
+    "",
+    "Start by restating the question in one line and asking the operator what they need.",
   ].join("\n");
 }
 
@@ -439,7 +469,7 @@ export async function parkThread(
   project: string,
   id: string,
   decision: DecisionRecord,
-  deps: Pick<ThreadDeps, "stateRoot" | "runtime" | "workspaceId" | "now"> & { workspaceDir: string },
+  deps: Pick<ThreadDeps, "stateRoot" | "now"> & { runtime?: RuntimeDriver; workspaceId?: string; workspaceDir: string },
 ): Promise<{ thread: ThreadRecord; seq: number }> {
   const rec = requireThread(deps.stateRoot, project, id);
   assertTransition(rec, "parked");
@@ -452,7 +482,7 @@ export async function parkThread(
   delete rec.surfaceId;
   writeThread(deps.stateRoot, rec);
   const seq = await appendCaptainMessage({ stateRoot: deps.stateRoot, project, text: formatDecisionMessage(rec, decision), source: "cli", from: `thread:${rec.id}` });
-  if (surfaceId) await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => {});
+  if (surfaceId && deps.runtime && deps.workspaceId) await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => {});
   return { thread: rec, seq };
 }
 
@@ -468,12 +498,14 @@ export async function resumeThread(project: string, id: string, deps: ThreadDeps
   assertTransition(rec, "open");
   assertThreadCap(all, deps.maxThreads);
   const now = deps.now();
+  const plan = planResume(rec, now.getTime());
+  delete rec.surface; delete rec.agentId; delete rec.captainSessionId; // a resumed thread is always a tab
   const since = rec.parkedAt ?? rec.lastActiveAt;
   let launch: ThreadLaunch;
   let firstTurn: string;
   let note: string;
 
-  if (planResume(rec, now.getTime()) === "same") {
+  if (plan === "same") {
     launch = { kind: "resume", sessionId: rec.sessionId! };
     const newer = all
       .filter((t) => t.id !== rec.id)

@@ -2,20 +2,42 @@ import { describe, expect, it } from "vitest";
 import { register } from "../../plugin/hooks/register.ts";
 
 /** A fake Claude Code host: enough of `$` for session.start to say hello and start the reporter. */
-function host(eventStatus: () => number) {
+function host(eventStatus: () => number, opts: { env?: Record<string, string>; hello?: object; agents?: string[]; requests?: object[] } = {}) {
   const handlers: Record<string, (...a: any[]) => Promise<unknown>> = {};
+  const catches: Record<string, (...a: any[]) => unknown> = {};
   const ticks: Array<() => Promise<void>> = [];
   const fetches: Array<{ path: string; body: any }> = [];
-  const env: Record<string, string> = { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p", HOME: "/h" };
+  const opened: any[] = [];
+  const toolCalls: any[] = [];
+  const closed: Array<{ id: string; value?: unknown }> = [];
+  const waits = new Map<string, (r: object) => void>();
+  const env: Record<string, string> = opts.env ?? { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p", HOME: "/h" };
   const $ = {
+    agent: { list: async () => (opts.agents ?? []).map((id) => ({ id })) },
+    ui: {
+      // A wait resolves on the pane's close, with the value it carried.
+      open: async (a: { id: string; wait?: true }) => (opened.push(a), a.wait ? new Promise((r) => waits.set(a.id, r)) : { isPlaced: true }),
+      close: async (a: { id: string; value?: unknown }) => {
+        closed.push(a);
+        waits.get(a.id)?.({ isPlaced: true, value: a.value });
+        waits.delete(a.id);
+      },
+      invalidate: () => {},
+    },
+    tool: { call: async (a: object) => (toolCalls.push(a), { text: "stopped" }) },
+    state: { get: async () => ({ value: "default", version: 1 }) },
     env: { get: async (k: string) => env[k] ?? null },
     session: { id: async () => "sess-1", version: async () => ({ version: "2.1" }), compact: async () => ({}) },
     http: {
       fetch: async (url: string, init: { body?: string }) => {
         const path = url.replace("http://squadrant", "");
         fetches.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
-        if (path === "/v1/hello") return { status: 200, text: JSON.stringify({ session: "S" }) };
-        if (path.startsWith("/v1/next")) return new Promise(() => {}); // the long poll never answers here
+        if (path === "/v1/hello") return { status: 200, text: JSON.stringify(opts.hello ?? { session: "S" }) };
+        if (path.startsWith("/v1/next")) {
+          const r = opts.requests?.shift();
+          return r ? { status: 200, text: JSON.stringify(r) } : new Promise(() => {}); // then the long poll never answers
+        }
+        if (path.startsWith("/v1/ack")) return { status: 200, text: JSON.stringify({ ok: true }) };
         if (path.startsWith("/v1/event")) return { status: eventStatus(), text: "" };
         return { status: 200, text: "{}" };
       },
@@ -26,11 +48,19 @@ function host(eventStatus: () => number) {
     },
     prompt: { read: async () => ({ text: "" }), submit: async () => ({}) },
   };
-  register(((name: string, fn: any) => void (handlers[name] = fn)) as any);
-  const fire = (name: string, e: object) => handlers[name]($, e, async (x: unknown) => x);
+  // Keyed by event name, plus the component for ui.render; .catch handlers are kept beside them.
+  register(((name: string, a: any, b?: any) => {
+    const key = b && a.component ? name + ":" + a.component : name;
+    handlers[key] = b ?? a;
+    return { catch: (fn: any) => void (catches[key] = fn) };
+  }) as any);
+  const fire = (name: string, e: object, next: (x: any) => unknown = async (x: unknown) => x) => handlers[name]($, e, next);
+  const fail = (name: string, e: object, called: boolean) => catches[name]!($, e, Object.assign(async (x: unknown) => ({ passed: x }), { called }));
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
   const events = () => fetches.filter((f) => f.path.startsWith("/v1/event")).map((f) => f.body);
-  return { fire, ticks, settle, events };
+  /** A close of an ask pane carrying the card's answer, as a press in thread-pane.tsx makes it. */
+  const closeAsk = (id: string, value: unknown) => $.ui.close({ id, value });
+  return { fire, fail, ticks, settle, events, opened, closed, toolCalls, closeAsk };
 }
 
 describe("register: state reporter wiring (I2)", () => {
@@ -58,5 +88,96 @@ describe("register: state reporter wiring (I2)", () => {
     await h.fire("session.state", { status: "idle" });
     await h.ticks[0](); await h.settle();
     expect(h.events()).toEqual([{ kind: "input", state: "empty" }]);
+  });
+});
+
+describe("register: pane threads (#1196)", () => {
+  const captain = { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p", HOME: "/h" };
+  const hello = { session: "S", threads: [{ threadId: "t1", agentId: "a1", topic: "T" }] };
+  async function attached() {
+    const h = host(() => 200, { env: captain, hello, agents: ["a1"] });
+    await h.fire("session.start", {});
+    await h.settle();
+    return h;
+  }
+  it("the captain hello re-attaches the daemon's open pane thread", async () => {
+    const h = await attached();
+    expect(h.opened).toEqual([{ id: "thread-t1", title: "Thread: T" }]);
+  });
+  it("a failing tool.check hook denies a pane thread's call and passes any other", async () => {
+    const h = await attached();
+    expect(h.fail("tool.check", { agentId: "a1", tool: "Bash", input: {} }, true)).toMatchObject({ decision: "deny" });
+    expect(await h.fail("tool.check", { agentId: "zz", tool: "Bash", input: {} }, false)).toMatchObject({ passed: expect.anything() });
+    expect(await h.fail("tool.check", { tool: "Bash", input: {} }, false)).toMatchObject({ passed: expect.anything() });
+  });
+  it("a failing tool.judge hook denies a pane thread's call", async () => {
+    const h = await attached();
+    expect(h.fail("tool.judge", { agentId: "a1", tool: "Bash", input: {} }, true)).toMatchObject({ decision: "deny" });
+  });
+  it("a tool.call hook that fails before the call denies a pane thread's call; after the call it passes the result on", async () => {
+    const h = await attached();
+    expect(h.fail("tool.call", { agentId: "a1", tool: "Bash", command: "ls" }, false)).toMatchObject({ deny: expect.any(String) });
+    expect(await h.fail("tool.call", { agentId: "a1", tool: "Bash", command: "ls" }, true)).toMatchObject({ passed: expect.anything() });
+    expect(await h.fail("tool.call", { agentId: "zz", tool: "Bash", command: "ls" }, false)).toMatchObject({ passed: expect.anything() });
+  });
+  it("Claude Code's deny for a pane thread call stands; other agents' calls pass untouched", async () => {
+    const h = await attached();
+    expect(await h.fire("tool.check", { agentId: "a1", tool: "Bash", input: {} }, async () => ({ decision: "deny", reason: "managed" }))).toEqual({ decision: "deny", reason: "managed" });
+    expect(await h.fire("tool.check", { agentId: "zz", tool: "Bash", input: {} }, async () => ({ decision: "ask" }))).toEqual({ decision: "ask" });
+  });
+  it("tool.check hooks only subagent calls: its matcher never matches an absent agentId", async () => {
+    const seen: Record<string, unknown> = {};
+    register(((name: string, a: any, b?: any) => {
+      if (b) seen[name] = a;
+      return { catch() {} };
+    }) as any);
+    for (const n of ["tool.check", "tool.judge", "tool.call"]) {
+      const m = seen[n] as { agentId: RegExp };
+      expect(m.agentId.test("a1")).toBe(true);
+      expect(Object.keys(m)).toEqual(["agentId"]);
+    }
+  });
+  it("an ask whose call the engine abandons is denied and its card taken down", async () => {
+    const h = await attached();
+    const ac = new AbortController();
+    const next = Object.assign(async () => ({ decision: "ask" }), { signal: ac.signal });
+    const v = h.fire("tool.check", { agentId: "a1", tool: "Bash", input: { command: "git push" } }, next as any);
+    await h.settle();
+    ac.abort();
+    expect(await v).toMatchObject({ decision: "deny" });
+  });
+  it("an ask waits on an ask pane opened through the asking hook's own $, and the card's answer ends it", async () => {
+    const h = await attached();
+    const v = h.fire("tool.check", { agentId: "a1", tool: "Bash", input: { command: "git push" } }, async () => ({ decision: "ask" }));
+    await h.settle();
+    const askOpen = h.opened.find((o) => o.wait === true);
+    expect(askOpen).toMatchObject({ id: expect.stringMatching(/^ask-/), wait: true });
+    // The card's press (thread-pane.tsx) closes the ask pane with the answer.
+    await h.closeAsk(askOpen.id, "once");
+    expect(await v).toEqual({ decision: "allow" });
+  });
+  it("closing a thread stops its fork; its later report is consumed and its calls denied", async () => {
+    const h = host(() => 200, { env: captain, hello, agents: ["a1"], requests: [{ id: "r1", verb: "thread.close", args: { threadId: "t1" } }] });
+    await h.fire("session.start", {});
+    await h.settle();
+    await h.settle();
+    expect(h.toolCalls).toEqual([{ tool: "TaskStop", task_id: "a1" }]);
+    expect(await h.fire("agent.report", { agentId: "a1", text: "late" }, async () => ({ text: "late" }))).toMatchObject({ consumed: expect.any(String) });
+    expect(await h.fire("tool.check", { agentId: "a1", tool: "Bash", input: {} }, async () => ({ decision: "allow" }))).toMatchObject({ decision: "deny" });
+    expect(await h.fire("tool.judge", { agentId: "a1", tool: "Bash", input: {} }, async () => ({ decision: "allow" }))).toMatchObject({ decision: "deny" });
+    let ran = false;
+    expect(await h.fire("tool.call", { agentId: "a1", tool: "Bash", command: "ls" }, async () => ((ran = true), { text: "x" }))).toMatchObject({ deny: expect.any(String) });
+    expect(ran).toBe(false);
+  });
+  it("a pane thread's report is consumed; others go on", async () => {
+    const h = await attached();
+    expect(await h.fire("agent.report", { agentId: "a1", text: "x" }, async () => ({ text: "x" }))).toMatchObject({ consumed: expect.any(String) });
+    expect(await h.fire("agent.report", { agentId: "zz", text: "x" }, async () => ({ text: "x" }))).toEqual({ text: "x" });
+  });
+  it("a crew session has no pane threads: its hooks pass everything on", async () => {
+    const h = host(() => 200);
+    await h.fire("session.start", {});
+    await h.settle();
+    expect(await h.fire("agent.report", { agentId: "a1", text: "x" }, async () => ({ text: "x" }))).toEqual({ text: "x" });
   });
 });

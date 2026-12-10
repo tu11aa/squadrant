@@ -51,7 +51,9 @@ export function isolatedSessionEnvPrefix(): string {
   if (!dir) return "";
   const bin = join(dir, "bin");
   const path = existsSync(join(bin, "squadrant")) ? `PATH=${shq(bin)}:"$PATH" ` : "";
-  return `${path}SQUADRANT_CONFIG=${shq(resolve(process.env.SQUADRANT_CONFIG!))} `;
+  // A dev daemon's workspace dir too: session hooks (captain session registry, handoff) would otherwise write the real one.
+  const ws = process.env.SQUADRANT_WORKSPACE_DIR ? `SQUADRANT_WORKSPACE_DIR=${shq(resolve(process.env.SQUADRANT_WORKSPACE_DIR))} ` : "";
+  return `${path}SQUADRANT_CONFIG=${shq(resolve(process.env.SQUADRANT_CONFIG!))} ${ws}`;
 }
 
 /** The user-scope `squadrant mcp` registration, re-added for isolated sessions. */

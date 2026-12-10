@@ -519,7 +519,7 @@ describe("squadrant side spawn", () => {
       const promise = runSideSpawn({ project: "brove", topic: "debug the crash", role: "debug" });
       await vi.advanceTimersByTimeAsync(3000);
       await promise;
-      expect(sendToPane.mock.calls[0]?.[1]).toContain("SQUADRANT_CONFIG='/private/tmp/sqdev-x/config.json' SQUADRANT_SIDE_SESSION=1");
+      expect(sendToPane.mock.calls[0]?.[1]).toMatch(/SQUADRANT_CONFIG='\/private\/tmp\/sqdev-x\/config\.json' (SQUADRANT_WORKSPACE_DIR='[^']*' )?SQUADRANT_SIDE_SESSION=1/);
     } finally {
       if (prev === undefined) delete process.env.SQUADRANT_CONFIG; else process.env.SQUADRANT_CONFIG = prev;
     }

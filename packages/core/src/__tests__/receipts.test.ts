@@ -276,6 +276,41 @@ describe("captain hooks drive the busy mark and acks (R4/R5)", () => {
     expect(await busyAt(stateRoot)).toBeUndefined();
   });
 
+  it("a fork's or subagent's own hook events (agent_id) never move the captain's busy mark, acks or prompt mark (#1196)", async () => {
+    const stateRoot = root();
+    await hook(stateRoot, "prompt-submit", { prompt: "go" }, 1000);
+    for (const sub of ["stop", "stop-failure", "prompt-submit", "notification", "session-start"] as const) {
+      await hook(stateRoot, sub, { agent_id: "fork1", notification_type: "idle_prompt", prompt: "x", tool_name: "AskUserQuestion", source: "startup" }, 2000);
+      const g = await readGeneration(stateRoot, P);
+      expect(g?.busyAt, sub).toBe(1000);
+      expect(g?.promptAt, sub).toBeUndefined();
+    }
+    // PreToolUse keeps refreshing busy but never opens the prompt mark.
+    await hook(stateRoot, "pre-tool-use", { agent_id: "fork1", tool_name: "AskUserQuestion" }, 3000);
+    const g = await readGeneration(stateRoot, P);
+    expect(g?.busyAt).toBe(3000);
+    expect(g?.promptAt).toBeUndefined();
+  });
+
+  it("a subagent's permission dialog still opens the captain's prompt mark: it shows on the captain's screen (#1218, #1196)", async () => {
+    const stateRoot = root();
+    await hook(stateRoot, "prompt-submit", { prompt: "go" }, 1000);
+    await hook(stateRoot, "permission-request", { agent_id: "sub1", tool_name: "Bash" }, 2000);
+    const g = await readGeneration(stateRoot, P);
+    expect(g?.busyAt).toBe(2000);
+    expect(g?.promptAt).toBe(2000);
+  });
+
+  it("an empty or non-string agent_id is the main session, as decideSubagentCrewSignal reads it (#1196)", async () => {
+    const stateRoot = root();
+    await hook(stateRoot, "prompt-submit", { prompt: "go" }, 1000);
+    await hook(stateRoot, "stop", { agent_id: "" }, 2000);
+    expect((await readGeneration(stateRoot, P))?.busyAt).toBeUndefined();
+    await hook(stateRoot, "prompt-submit", { prompt: "go" }, 3000);
+    await hook(stateRoot, "pre-tool-use", { agent_id: 7, tool_name: "AskUserQuestion" }, 4000);
+    expect((await readGeneration(stateRoot, P))?.promptAt).toBe(4000);
+  });
+
   it("the idle-prompt notification clears a stuck busy mark; other notifications do not", async () => {
     const stateRoot = root();
     await hook(stateRoot, "prompt-submit", { prompt: "go" }, 1000);

@@ -12,6 +12,7 @@
     "dist/",
     "obsidian/",
     "plugin/",
+    "!plugin/tests/",
     "scripts/",
     "templates/"
   ],

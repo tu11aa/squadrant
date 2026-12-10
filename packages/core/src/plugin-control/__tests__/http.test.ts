@@ -128,6 +128,18 @@ describe("plugin-control http server", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("a thread event reply carries the handler's ok:false with HTTP 200", async () => {
+    const reg2 = createPluginRegistry({ threads: { openPane: () => [], onEvent: async () => ({ ok: false, reason: "no pane" }) } });
+    await server.close();
+    server = await startPluginControlServer({ socketPath: sock, registry: reg2, log: () => {}, pollHoldMs: 50 });
+    const h = await post("/v1/hello", { protocol: 1, role: "captain", project: "p", verbs: ["thread.park"] });
+    expect(h.json.threads).toEqual([]);
+    const e = await post("/v1/event?session=" + h.json.session, { kind: "thread.park", threadId: "t", agentId: "a", decision: "{}" });
+    expect(e.status).toBe(200);
+    expect(e.json).toEqual({ ok: false, reason: "no pane" });
+    reg2.close();
+  });
+
   it("event with unknown session is 404", async () => {
     const e = await post("/v1/event?session=nope", { kind: "input", state: "draft" });
     expect(e.status).toBe(404);

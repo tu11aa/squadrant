@@ -7,7 +7,7 @@ import { threadSocketPath } from "../session-delivery.js";
 import {
   openThread, requestPark, parkThread, resumeThread, closeThread,
   listThreads, readThread, writeThread, threadIdFor, planResume, assertThreadCap,
-  parseDecisionRecord, formatDecisionMessage, decisionHandoffLine, appendHandoffDecision,
+  parseDecisionRecord, formatDecisionMessage, decisionHandoffLine, appendHandoffDecision, buildThreadPrompt,
   THREAD_RESUME_WINDOW_MS,
   type ThreadDeps, type ThreadLaunch, type ThreadRecord, type DecisionRecord,
 } from "../threads.js";
@@ -190,7 +190,7 @@ describe("open/park/resume/close state machine", () => {
     try {
       const { deps, rt } = makeDeps();
       await openThread({ project: "app", topic: "Auth cache", crews: [] }, deps);
-      expect(rt.sent[0].text).toContain("SQUADRANT_CONFIG='/private/tmp/sqdev-x/config.json' SQUADRANT_ROLE=thread");
+      expect(rt.sent[0].text).toMatch(/SQUADRANT_CONFIG='\/private\/tmp\/sqdev-x\/config\.json' (SQUADRANT_WORKSPACE_DIR='[^']*' )?SQUADRANT_ROLE=thread/);
     } finally {
       if (prev === undefined) delete process.env.SQUADRANT_CONFIG; else process.env.SQUADRANT_CONFIG = prev;
     }
@@ -350,5 +350,42 @@ describe("non-fork fallback (codex/opencode)", () => {
     const { deps } = makeDeps({ captainSessionId: null });
     const { note } = await openThread({ project: "app", topic: "x", crews: [] }, deps);
     expect(note).toMatch(/No captain claude session found/);
+  });
+});
+
+describe("pane threads (#1196)", () => {
+  const paneRec = (): ThreadRecord => ({
+    id: "auth-cache", project: "app", topic: "Auth cache", crews: [], state: "parked", agent: "claude", mode: "fork", surface: "pane",
+    agentId: "ag-1", captainSessionId: "cap-1", sessionId: "cap-1", forkedAt: "2026-10-21T10:00:00Z", lastActiveAt: "2026-10-21T10:00:00Z", decisions: [],
+  });
+
+  it("the pane prompt allows full captain capability only on request and names /park", () => {
+    const p = buildThreadPrompt(paneRec(), { seeded: false, pane: true });
+    expect(p).toContain("/park");
+    expect(p).toContain("Park decision");
+    // The fork never parks itself: a park through the CLI would stop it inside that very call (#1196 I1).
+    expect(p).toMatch(/Never run `squadrant thread park` or `squadrant thread close` yourself/);
+    expect(p).not.toContain("--decision-file");
+    expect(p).not.toMatch(/Do not spawn crews/);
+    expect(p).toMatch(/only when the operator asks/);
+    expect(buildThreadPrompt(paneRec(), { seeded: false })).toMatch(/Do not spawn crews/);
+  });
+
+  it("a pane record always resumes fresh, even inside the window", () => {
+    const rec = paneRec();
+    expect(planResume(rec, Date.parse(rec.lastActiveAt) + 1000)).toBe("fresh");
+    expect(planResume({ ...rec, surface: undefined }, Date.parse(rec.lastActiveAt) + 1000)).toBe("same");
+  });
+
+  it("resumeThread of a pane record forks fresh into a tab and clears the pane fields", async () => {
+    writeThread(root, paneRec());
+    const { deps, launches, advance } = makeDeps();
+    advance(1000);
+    const out = await resumeThread("app", "auth-cache", deps);
+    expect(launches[0].kind).toBe("fork");
+    expect(out.thread.surface).toBeUndefined();
+    expect(out.thread.agentId).toBeUndefined();
+    expect(out.thread.captainSessionId).toBeUndefined();
+    expect(readThread(root, "app", "auth-cache")?.surfaceId).toBe("surface:1");
   });
 });

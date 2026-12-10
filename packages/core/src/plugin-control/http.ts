@@ -126,8 +126,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
         const b = await readJson(req);
         const session = url.searchParams.get("session") ?? b.session;
         if (typeof session !== "string") throw new HttpError(400, "session required");
-        registry.event(session, b as unknown as PluginEvent);
-        send(res, 200, { ok: true });
+        send(res, 200, await registry.event(session, b as unknown as PluginEvent));
         return;
       }
       default:
