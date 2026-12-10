@@ -1,9 +1,9 @@
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 import { makeCompactHandler, makeSubmitHandler, runControlLoop } from './control-loop.ts'
 import { buildHello, socketPathFrom } from './identity.ts'
 import { createStateReporter } from './state-reporter.ts'
-import { createThreadController, type ThreadController } from './thread-controller.ts'
-import { threadBand, threadPane } from './thread-pane.tsx'
+import { createThreadController, type AskPane, type ThreadController } from './thread-controller.ts'
+import { askPane, threadBand, threadPane } from './thread-pane.tsx'
 
 // Squadrant's Claude module: pulls requests from the daemon's control socket and runs them.
 // It acts only on requests it pulled from there, never on session.receive.
@@ -16,6 +16,16 @@ let turns = 0
 let reporter: ReturnType<typeof createStateReporter> | undefined
 // The captain run's pane threads (#1196); undefined in any other role.
 let threads: ThreadController | undefined
+
+const RETIRED = 'squadrant: this pane thread was parked or closed'
+/** A fork this run's pane threads hold, or held before a park, close or loss. */
+const owned = (agentId: string | undefined) => threads?.byAgent(agentId) !== undefined || threads?.isRetired(agentId) === true
+
+/** An ask pane opened with the asking hook's own $: its wait stops that hook's clock. */
+const askPaneOf = ($: EngineInterface): AskPane => async a => {
+  const r = await $.ui.open({ id: a.paneId, title: a.title, wait: true })
+  return r.isPlaced ? { isPlaced: true, value: r.value } : { isPlaced: false, reason: r.reason }
+}
 
 /** The tool's arguments from a tool.call event, without the envelope. */
 const argsOf = (e: object): Record<string, unknown> => {
@@ -55,29 +65,34 @@ export const register: Register = on => {
   // Matched on agentId (a RegExp never matches an absent key): main-conversation calls are not heard. A tool.call
   // hook that may match a call turns off a web fetch's or search's backgrounding, a served call's live output and
   // Code Mode's wait for it. Keep this literal: validate and plugin/tests read it as written.
+  // The ask's card waits on a pane of its own opened with this hook's $ (wait: true): that stops the hook's clock, so
+  // the operator has as long as they need. Awaiting a promise of our own would be cut at the hook's 10 s budget.
   on('tool.check', { agentId: /./ }, async ($, e, next) => {
     const c = threads
+    if (c?.isRetired(e.agentId)) return { decision: 'deny', reason: RETIRED }
     if (!c?.byAgent(e.agentId)) return next(e)
     const verdict = await next(e)
     if (verdict.decision !== 'ask') return verdict
     // In auto mode the classifier decides first, as for the main chat; tool.judge below draws what it leaves.
     const isAuto = (await $.state.get({ plugin: 'engine', key: 'mode' })).value === 'auto'
-    return c.check({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal }, verdict, isAuto)
+    return c.check({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal, askPane: askPaneOf($) }, verdict, isAuto)
   }).catch(($, e, next) =>
-    threads?.byAgent(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
+    owned(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
   )
 
   on('tool.judge', { agentId: /./ }, async ($, e, next) => {
     const c = threads
+    if (c?.isRetired(e.agentId)) return { decision: 'deny', reason: RETIRED }
     if (!c?.byAgent(e.agentId)) return next(e)
-    return c.judged({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal }, await next(e))
+    return c.judged({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal, askPane: askPaneOf($) }, await next(e))
   }).catch(($, e, next) =>
-    threads?.byAgent(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
+    owned(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
   )
 
-  // Observes a pane thread's calls: activity in its pane, and the actions its park lists.
+  // Observes a pane thread's calls: activity in its pane, and the actions its park lists. A retired fork's call never runs.
   on('tool.call', { agentId: /./ }, async ($, e, next) => {
     const c = threads
+    if (c?.isRetired(e.agentId)) return { deny: RETIRED }
     if (!c?.byAgent(e.agentId)) return next(e)
     const args = argsOf(e)
     c.callStarted(e.agentId!, e.tool, args)
@@ -91,13 +106,13 @@ export const register: Register = on => {
     c.callEnded(e.agentId!, e.tool, args, { deny: ran.deny, isError: ran.isError })
     return ran
   }).catch(($, e, next) =>
-    threads?.byAgent(e.agentId) && !next.called ? { deny: 'squadrant: the thread pane tool hook failed' } : next(e),
+    owned(e.agentId) && !next.called ? { deny: 'squadrant: the thread pane tool hook failed' } : next(e),
   )
 
-  // A pane thread's report stays in its pane.
+  // A pane thread's report stays in its pane; so does a parked or closed one's last report.
   on('agent.report', async ($, e, next) => {
     try {
-      if (threads?.byAgent(e.agentId)) return { consumed: 'squadrant: a pane thread answers in its pane' }
+      if (owned(e.agentId)) return { consumed: 'squadrant: a pane thread answers in its pane' }
     } catch {
       // never throw out of a hook
     }
@@ -109,6 +124,8 @@ export const register: Register = on => {
       const c = threads
       const t = c?.byPane(e.requestId)
       if (c && t) return threadPane($, $.ui.resolve(e), c, t, { rows: e.props.scroll.bodyRows, columns: e.props.bodyColumns })
+      const a = c?.askByPane(e.requestId)
+      if (c && a) return askPane($.ui.resolve(e), c, a.thread, a.ask, e.props.bodyColumns)
     } catch {
       // never throw out of a hook
     }
@@ -224,6 +241,13 @@ export const register: Register = on => {
               openPane: async a => (await $.ui.open({ id: a.paneId, title: a.title, ...(a.focus ? { focus: true } : {}) })).isPlaced,
               closePane: async id => {
                 await $.ui.close({ id })
+              },
+              closeAskPane: async (id, value) => {
+                await $.ui.close({ id, value })
+              },
+              // A background agent is a task: TaskStop takes its agent id.
+              stopAgent: async agentId => {
+                await $.tool.call({ tool: 'TaskStop', task_id: agentId })
               },
               send: (agentId, text) => $.session.send({ to: { agentId }, text }),
               agentIds: async () => (await $.agent.list()).map(a => a.id),

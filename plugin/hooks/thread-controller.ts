@@ -18,6 +18,15 @@ export type ThreadEventBody =
   | { kind: "thread.park"; threadId: string; agentId: string; decision: string }
   | { kind: "thread.lost"; threadId: string; agentId: string; reason: string };
 
+/** What the hook's `$.ui.open({ id, wait: true })` resolved to: the close's value, or isPlaced false at once (no surface). */
+export type AskPaneResult = { isPlaced: boolean; value?: unknown; reason?: string };
+/**
+ * Opens a per-ask pane and waits for its close. It must be the asking hook's own `$` call: a pending `$.ui.open` with
+ * wait stops that hook's clock (HookBudget), so the card can wait for the operator; awaiting a promise of our own would
+ * not, and the hook would be cut after its 10 s budget.
+ */
+export type AskPane = (a: { paneId: string; title: string }) => Promise<AskPaneResult>;
+
 export interface ControllerDeps {
   /** Starts the fork; a refusal comes back as deny. */
   spawn(a: { topic: string; prompt: string }): Promise<{ agentId: string } | { deny: string }>;
@@ -27,14 +36,18 @@ export interface ControllerDeps {
   send(agentId: string, text: string): Promise<{ isDelivered: boolean; reason?: string }>;
   /** Ids of the session's agents now. */
   agentIds(): Promise<string[]>;
+  /** Closes an ask pane; `value` is what its waiting open resolves with. */
+  closeAskPane(paneId: string, value: unknown): Promise<void>;
+  /** Stops the fork (TaskStop on its agent id). */
+  stopAgent(agentId: string): Promise<void>;
   /** The daemon's reply to the event; a lost reply throws. */
   postEvent(body: ThreadEventBody): Promise<{ ok: boolean; reason?: string }>;
   redraw(): void;
 }
 
 export type Verdict = { decision: "allow" | "ask" | "deny"; reason?: string };
-/** A fork's call; `signal` is the hook's next.signal, aborting when the engine abandons the call. */
-type Call = { agentId: string; tool: string; input: unknown; signal?: AbortSignal };
+/** A fork's call; `signal` is the hook's next.signal, aborting when the engine abandons the call; `askPane` uses the hook's `$`. */
+type Call = { agentId: string; tool: string; input: unknown; signal?: AbortSignal; askPane: AskPane };
 /** The pane's answer to an ask; "note" denies with the pane's input text. */
 export type AskAnswer = Exclude<PresentChoice, { deny: string }> | "note";
 
@@ -49,10 +62,15 @@ const paneIdOf = (threadId: string) => "thread-" + threadId;
 /** The pane's title. */
 export const threadTitle = (topic: string) => "Thread: " + topic;
 
+/** Rows `text` takes wrapped at `columns` cells (2 of them taken by a marker or border). */
+export const textRows = (text: string, columns: number): number => {
+  const width = Math.max(10, columns - 2);
+  return text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil((line.length + 2) / width)), 0);
+};
+
 /** The newest turns that fit `rows` rows of `columns` cells; the newest one always shows. */
 export function fitLog(log: Turn[], rows: number, columns: number): { shown: Turn[]; hidden: number } {
-  const width = Math.max(10, columns - 2);
-  const height = (t: Turn) => t.text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil((line.length + 2) / width)), 0);
+  const height = (t: Turn) => textRows(t.text, columns);
   const shown: Turn[] = [];
   let used = 0;
   for (let i = log.length - 1; i >= 0; i--) {
@@ -64,9 +82,22 @@ export function fitLog(log: Turn[], rows: number, columns: number): { shown: Tur
   return { shown, hidden: log.length - shown.length };
 }
 
+/** The title of the pane an ask waits on: one per ask, closed by the card's buttons with the answer. */
+export const askTitle = (topic: string, tool: string) => "Thread " + topic + ": OK to run " + tool + "?";
+
+/** What an ask pane's close carried, as the card's answer; anything else (a person's close carries none) is a deny. */
+function toChoice(v: unknown): PresentChoice {
+  if (v === "once" || v === "thread" || v === "deny") return v;
+  if (v && typeof v === "object" && typeof (v as { deny?: unknown }).deny === "string") return { deny: (v as { deny: string }).deny };
+  return "deny";
+}
+
 export function createThreadController(d: ControllerDeps) {
   let list: ThreadView[] = [];
-  const answers = new Map<string, { threadId: string; resolve(c: PresentChoice): void }>();
+  /** Pending asks by ask id, which is also the ask pane's id. */
+  const answers = new Map<string, { threadId: string }>();
+  /** Forks of threads that were parked, closed or lost: their reports are still taken, their calls denied. */
+  const retired = new Set<string>();
   const drafts = new Map<string, string>();
   const openCalls = new Map<string, number>();
   const hidden = new Set<string>();
@@ -78,32 +109,55 @@ export function createThreadController(d: ControllerDeps) {
   const find = (threadId: string) => list.find((t) => t.id === threadId);
   const note = (threadId: string, text: string) => set(say(list, threadId, { who: "note", text }));
 
-  const decider = makeAskDecider({
-    present: (ask) =>
-      new Promise<PresentChoice>((resolve) => {
-        answers.set(ask.id, { threadId: ask.threadId, resolve });
-        set(addAsk(list, ask.threadId, ask));
-      }),
-    withdraw: (ask) => {
-      answers.delete(ask.id);
-      set(resolveAsk(list, ask.threadId, ask.id));
-    },
-  });
-
-  /** Denies the thread's pending asks and takes their cards down now. */
-  const cancelAsks = (threadId: string) => {
-    decider.cancelAsks(threadId);
-    for (const [id, a] of answers) if (a.threadId === threadId) answers.delete(id);
-    set(list.map((t) => (t.id === threadId && t.asks.length > 0 ? { ...t, asks: [] } : t)));
+  /** Takes an ask's card down; with closePane, its pane (if still pending) is closed with a deny so the waiting hook ends. */
+  const endAsk = (threadId: string, askId: string, closePane: boolean) => {
+    const had = answers.delete(askId);
+    set(resolveAsk(list, threadId, askId));
+    if (had && closePane) d.closeAskPane(askId, "deny").catch(() => {});
   };
 
-  /** Forget the thread here and close its pane. Its pending asks are denied. */
+  const decider = makeAskDecider({
+    // The card is drawn in the thread's pane and in the ask pane; the hook holds on the ask pane's wait.
+    present: async (ask, e) => {
+      const askPane = (e as AskEvent & { askPane?: AskPane }).askPane;
+      if (!askPane) return { deny: "squadrant: this call cannot be asked about" };
+      answers.set(ask.id, { threadId: ask.threadId });
+      set(addAsk(list, ask.threadId, ask));
+      try {
+        const r = await askPane({ paneId: ask.id, title: askTitle(find(ask.threadId)?.topic ?? ask.threadId, ask.tool) });
+        if (!r.isPlaced && r.value === undefined) {
+          return { deny: "squadrant: no surface can show the thread's permission card" + (r.reason ? " (" + r.reason + ")" : "") };
+        }
+        return toChoice(r.value);
+      } finally {
+        endAsk(ask.threadId, ask.id, false);
+      }
+    },
+    withdraw: (ask) => endAsk(ask.threadId, ask.id, true),
+  });
+
+  /** Denies the thread's pending asks and takes their cards and panes down now. */
+  const cancelAsks = (threadId: string) => {
+    decider.cancelAsks(threadId);
+    for (const [id, a] of answers) if (a.threadId === threadId) endAsk(threadId, id, true);
+  };
+
+  /** Forget the thread here, stop its fork and close its pane. Its pending asks are denied; its fork is retired. */
   const drop = async (threadId: string) => {
+    const agentId = find(threadId)?.agentId;
     cancelAsks(threadId);
     drafts.delete(threadId);
     openCalls.delete(threadId);
     hidden.delete(threadId);
     set(list.filter((t) => t.id !== threadId));
+    if (agentId !== undefined) {
+      retired.add(agentId);
+      try {
+        await d.stopAgent(agentId);
+      } catch {
+        /* already ended: retired either way */
+      }
+    }
     try {
       await d.closePane(paneIdOf(threadId));
     } catch {
@@ -179,6 +233,15 @@ export function createThreadController(d: ControllerDeps) {
     threads: (): ThreadView[] => list,
     byAgent: (agentId: string | undefined) => (agentId === undefined ? undefined : list.find((t) => t.agentId === agentId)),
     byPane: (paneId: string) => list.find((t) => t.paneId === paneId),
+    /** The thread and pending ask an ask pane draws. */
+    askByPane(paneId: string): { thread: ThreadView; ask: ThreadView["asks"][number] } | undefined {
+      const a = answers.get(paneId);
+      const t = a && find(a.threadId);
+      const ask = t?.asks.find((x) => x.id === paneId);
+      return t && ask ? { thread: t, ask } : undefined;
+    },
+    /** True for the fork of a thread that was parked, closed or lost here. */
+    isRetired: (agentId: string | undefined) => agentId !== undefined && retired.has(agentId),
     draft: (threadId: string) => drafts.get(threadId) ?? "",
     setDraft(threadId: string, text: string) {
       drafts.set(threadId, text);
@@ -189,6 +252,7 @@ export function createThreadController(d: ControllerDeps) {
 
     handlers: {
       "thread.open": makeThreadOpenHandler({
+        has: (threadId) => find(threadId) !== undefined,
         spawn: (a) => d.spawn(a),
         openPane: (a) => d.openPane({ paneId: paneIdOf(a.threadId), title: threadTitle(a.topic), focus: true }),
         add: (a) => {
@@ -207,7 +271,7 @@ export function createThreadController(d: ControllerDeps) {
     async check(e: Call, verdict: Verdict, isAuto = false): Promise<Verdict> {
       const t = list.find((x) => x.agentId === e.agentId);
       if (!t || verdict.decision !== "ask") return verdict;
-      const ev: AskEvent = { threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason, signal: e.signal };
+      const ev: AskEvent & { askPane: AskPane } = { threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason, signal: e.signal, askPane: e.askPane };
       if (isAuto) return decider.isGranted(ev) ? { decision: "allow" } : verdict;
       return toVerdict(await decider.decide(ev));
     },
@@ -216,7 +280,8 @@ export function createThreadController(d: ControllerDeps) {
     async judged(e: Call, verdict: Verdict): Promise<Verdict> {
       const t = list.find((x) => x.agentId === e.agentId);
       if (!t || verdict.decision !== "ask") return verdict;
-      return toVerdict(await decider.decide({ threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason, signal: e.signal }));
+      const ev: AskEvent & { askPane: AskPane } = { threadId: t.id, tool: e.tool, input: e.input, reason: verdict.reason, signal: e.signal, askPane: e.askPane };
+      return toVerdict(await decider.decide(ev));
     },
 
     answer(threadId: string, askId: string, choice: AskAnswer) {
@@ -231,14 +296,15 @@ export function createThreadController(d: ControllerDeps) {
       }
       answers.delete(askId);
       set(resolveAsk(list, threadId, askId));
-      a.resolve(picked);
+      // Closing the ask's pane with the answer ends the hook waiting on it.
+      d.closeAskPane(askId, picked).catch(() => {});
     },
 
     callStarted(agentId: string, tool: string, input: unknown) {
       const t = list.find((x) => x.agentId === agentId);
       if (!t) return;
       openCalls.set(t.id, (openCalls.get(t.id) ?? 0) + 1);
-      set(setStatus(list, t.id, t.status, clip(askSummary(tool, input), 80)));
+      set(setStatus(list, t.id, t.status, clip(askSummary(tool, input).replace(/\s+/g, " "), 80)));
     },
 
     callEnded(agentId: string, tool: string, input: unknown, ran: { deny?: string; isError?: boolean }) {
@@ -290,7 +356,12 @@ export function createThreadController(d: ControllerDeps) {
       if (text === "/park") return parkFromPane(threadId);
       if (t.status !== "idle") return note(threadId, "The fork is " + t.status + "; wait for its answer.");
       set(say(setStatus(list, threadId, "thinking"), threadId, { who: "you", text }));
-      const sent = await d.send(t.agentId, text);
+      let sent: { isDelivered: boolean; reason?: string };
+      try {
+        sent = await d.send(t.agentId, text);
+      } catch (e) {
+        sent = { isDelivered: false, reason: errText(e) };
+      }
       if (!sent.isDelivered) await undelivered(t, sent.reason ?? "not delivered");
     },
 

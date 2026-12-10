@@ -12,8 +12,12 @@ export interface Turn {
 export interface Ask {
   id: string;
   tool: string;
+  /** What will run, up to ASK_TEXT_MAX characters. */
   summary: string;
-  key: string;
+  /** Characters of it the card could not show (0: none). */
+  more: number;
+  /** What "allow for the rest of this thread" would grant; absent: the card offers no such button. */
+  grant?: GrantScope;
   /** Claude Code's reason for asking, when it gave one. */
   reason?: string;
 }
@@ -52,24 +56,71 @@ export const addGrant = (list: ThreadView[], id: string, key: string): ThreadVie
 // ---- grants -------------------------------------------------------------------------------------
 
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-const SUBCOMMAND_CLIS = new Set(["git", "npm", "pnpm", "yarn", "npx", "squadrant", "gh", "cargo", "go", "docker", "kubectl", "make", "pytest", "vitest"]);
+/**
+ * The only Bash commands a thread grant covers by prefix: subcommands that read, build or test, never ones that push,
+ * call an API or run arbitrary code (git push, gh api, docker, kubectl, make, npx, run...). Everything else is exact.
+ */
+const BENIGN_SUBCOMMANDS: Record<string, string[]> = {
+  git: ["status", "diff", "log", "show", "add", "commit", "branch", "fetch"],
+  npm: ["test", "ls", "install"],
+  pnpm: ["test", "ls", "install"],
+  yarn: ["test", "ls", "install"],
+  cargo: ["build", "test", "check"],
+  go: ["build", "test", "vet"],
+  gh: ["pr view", "pr list", "pr status"],
+  squadrant: ["thread list", "thread read", "thread status", "crew list", "crew read", "crew status"],
+};
 const SHELL_OPERATORS = /[;&|><`\n]|\$\(/;
+/** A force-style flag (--force, -f, -D, a short cluster holding one) or an argument carrying a value with =. */
+const RISKY_ARG = (a: string) => a.includes("=") || /^--force/.test(a) || /^-[A-Za-z]*[fD]/.test(a);
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+const clipText = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-/** The key an "allow for this thread" grant is stored and matched under. A compound command only matches itself. */
-export function grantKey(tool: string, input: unknown): string {
+/** What "allow for the rest of this thread" grants: the key a grant is stored and matched under, and the button's label. */
+export interface GrantScope {
+  key: string;
+  label: string;
+}
+
+const scoped = (what: string): string => "Allow " + what + " for the rest of this thread";
+
+/** The grant an ask may offer, or undefined where none is offered (WebSearch). A compound command only matches itself. */
+export function grantScope(tool: string, input: unknown): GrantScope | undefined {
   const i = obj(input);
   if (tool === "Bash") {
     const cmd = typeof i.command === "string" ? i.command.trim() : "";
-    if (SHELL_OPERATORS.test(cmd)) return "Bash=" + cmd;
-    const [argv0, argv1] = cmd.split(/\s+/);
-    // Only a subcommand-style CLI gets a prefix grant; anything else (interpreters, wrappers, flags first, env-prefixed) is exact.
-    if (argv0 && SUBCOMMAND_CLIS.has(argv0) && argv1 && !argv1.startsWith("-")) return "Bash:" + argv0 + " " + argv1;
-    return "Bash=" + cmd;
+    const exact = { key: "Bash=" + cmd, label: scoped("this exact command") };
+    if (SHELL_OPERATORS.test(cmd)) return exact;
+    const argv = cmd.split(/\s+/);
+    for (const sub of BENIGN_SUBCOMMANDS[argv[0] ?? ""] ?? []) {
+      const words = sub.split(" ");
+      if (!words.every((w, k) => argv[k + 1] === w)) continue;
+      if (argv.slice(1 + words.length).some(RISKY_ARG)) return exact;
+      const prefix = argv[0] + " " + sub;
+      return { key: "Bash:" + prefix, label: scoped('any "' + prefix + '" command') };
+    }
+    return exact;
   }
-  if (FILE_TOOLS.has(tool) && typeof i.file_path === "string") return tool + "=" + i.file_path;
-  return tool;
+  if (tool === "WebSearch") return undefined;
+  if (tool === "WebFetch" && typeof i.url === "string") {
+    let host = "";
+    try {
+      host = new URL(i.url).host;
+    } catch {
+      /* not a URL: exact */
+    }
+    return host ? { key: "WebFetch@" + host, label: scoped("WebFetch from " + host) } : { key: "WebFetch=" + i.url, label: scoped("WebFetch of this exact URL") };
+  }
+  if (FILE_TOOLS.has(tool) && typeof i.file_path === "string") return { key: tool + "=" + i.file_path, label: scoped(tool + " of " + clipText(i.file_path, 60)) };
+  let json = "";
+  try {
+    json = JSON.stringify(input) ?? "";
+  } catch {
+    /* unserialisable: the name and nothing else would be too broad, so no grant */
+    return undefined;
+  }
+  return { key: tool + "=" + json, label: scoped("this exact " + tool + " call") };
 }
 
 // ---- action log ---------------------------------------------------------------------------------
@@ -177,13 +228,12 @@ export function mergeDecision(rec: ForkRecord | undefined, topic: string, observ
   });
 }
 
-/** What the operator sees on an ask card: what will actually run, not the action-log line. */
+/** What will actually run, whole (a Bash command as written); the card shows up to ASK_TEXT_MAX of it. */
 export function askSummary(tool: string, input: unknown): string {
   const i = obj(input);
-  const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-  if (tool === "Bash" && typeof i.command === "string") return clip(i.command.replace(/\s+/g, " ").trim(), 300);
+  if (tool === "Bash" && typeof i.command === "string") return i.command.trim();
   for (const k of ["url", "file_path", "path", "pattern"]) {
-    if (typeof i[k] === "string") return tool + " " + clip(i[k] as string, 300);
+    if (typeof i[k] === "string") return tool + " " + (i[k] as string);
   }
   let json = "";
   try {
@@ -191,7 +241,18 @@ export function askSummary(tool: string, input: unknown): string {
   } catch {
     /* unserialisable input: name only */
   }
-  return json && json !== "{}" ? tool + " " + clip(json, 200) : tool;
+  return json && json !== "{}" ? tool + " " + json : tool;
+}
+
+/** The most of an ask's text a card shows. Past it the card says how much is hidden and offers no thread grant. */
+export const ASK_TEXT_MAX = 4000;
+
+/** What a card draws beyond the text: the hidden-length note and the thread button's label (absent: no button). */
+export function askCard(ask: Pick<Ask, "more" | "grant">): { note?: string; threadLabel?: string } {
+  return {
+    ...(ask.more > 0 ? { note: "truncated, " + ask.more + " more chars" } : {}),
+    ...(ask.more === 0 && ask.grant ? { threadLabel: ask.grant.label } : {}),
+  };
 }
 
 // ---- asks ---------------------------------------------------------------------------------------
@@ -212,8 +273,8 @@ export interface AskVerdict {
 }
 export interface AskDeps {
   judge?(e: AskEvent): Promise<{ decision: string; reason?: string }>;
-  /** Shows the ask to the operator. */
-  present(ask: Ask & { threadId: string }): Promise<PresentChoice>;
+  /** Shows the ask to the operator; `e` is the call it is for. */
+  present(ask: Ask & { threadId: string }, e: AskEvent): Promise<PresentChoice>;
   /** An ask that ended with no answer (thread cancelled, call abandoned): take its card down. */
   withdraw?(ask: Ask & { threadId: string }): void;
 }
@@ -231,13 +292,20 @@ export function makeAskDecider(deps: AskDeps) {
   const decide = async (e: AskEvent): Promise<AskVerdict> => {
     if (closed.has(e.threadId) || e.signal?.aborted) return { decision: "deny" };
     try {
-      const key = grantKey(e.tool, e.input);
-      if (grants.get(e.threadId)?.has(key)) return { decision: "allow" };
+      const scope = grantScope(e.tool, e.input);
+      if (scope && grants.get(e.threadId)?.has(scope.key)) return { decision: "allow" };
       if (deps.judge) {
         const j = await deps.judge(e);
         if (j.decision === "allow" || j.decision === "deny") return { decision: j.decision, reason: j.reason };
       }
-      const ask = { id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: askSummary(e.tool, e.input), key, ...(e.reason ? { reason: e.reason } : {}) };
+      const full = askSummary(e.tool, e.input);
+      const more = Math.max(0, full.length - ASK_TEXT_MAX);
+      // A card that cannot show the whole call offers no grant for the rest of the thread.
+      const grant = more === 0 ? scope : undefined;
+      const ask = {
+        id: "ask-" + ++n, threadId: e.threadId, tool: e.tool, summary: full.slice(0, ASK_TEXT_MAX), more,
+        ...(grant ? { grant } : {}), ...(e.reason ? { reason: e.reason } : {}),
+      };
       let cancel!: () => void;
       const cancelled = new Promise<"cancelled">((r) => (cancel = () => r("cancelled")));
       let set = pending.get(e.threadId);
@@ -247,17 +315,25 @@ export function makeAskDecider(deps: AskDeps) {
       e.signal?.addEventListener("abort", onAbort);
       let choice: PresentChoice | "cancelled";
       try {
-        choice = await Promise.race([deps.present(ask), cancelled]);
+        choice = await Promise.race([deps.present(ask, e), cancelled]);
+      } catch {
+        deps.withdraw?.(ask);
+        return { decision: "deny" };
       } finally {
         set.delete(cancel);
         e.signal?.removeEventListener("abort", onAbort);
       }
       if (choice === "cancelled") deps.withdraw?.(ask);
+      // A choice that lands after the thread was cancelled (park, close, lost) is a deny and stores nothing.
+      if (closed.has(e.threadId)) return { decision: "deny" };
       if (choice === "once") return { decision: "allow" };
       if (choice === "thread") {
-        let g = grants.get(e.threadId);
-        if (!g) grants.set(e.threadId, (g = new Set()));
-        g.add(key);
+        // Only a card that offered the grant stores it; otherwise the answer counts once.
+        if (grant) {
+          let g = grants.get(e.threadId);
+          if (!g) grants.set(e.threadId, (g = new Set()));
+          g.add(grant.key);
+        }
         return { decision: "allow" };
       }
       if (typeof choice === "object") return { decision: "deny", reason: choice.deny };
@@ -279,7 +355,10 @@ export function makeAskDecider(deps: AskDeps) {
   const reopen = (threadId: string): void => void closed.delete(threadId);
 
   /** True when the operator allowed this call for the rest of its (open) thread. */
-  const isGranted = (e: AskEvent): boolean => !closed.has(e.threadId) && grants.get(e.threadId)?.has(grantKey(e.tool, e.input)) === true;
+  const isGranted = (e: AskEvent): boolean => {
+    const key = grantScope(e.tool, e.input)?.key;
+    return key !== undefined && !closed.has(e.threadId) && grants.get(e.threadId)?.has(key) === true;
+  };
 
   return { decide, cancelAsks, reopen, isGranted };
 }
@@ -287,6 +366,8 @@ export function makeAskDecider(deps: AskDeps) {
 // ---- verb handlers ------------------------------------------------------------------------------
 
 export interface ThreadOpenDeps {
+  /** True when the session already holds a thread of this id: the open is refused before any spawn. */
+  has?(threadId: string): boolean;
   /** Starts the fork. A refusal (no fork exists, or the engine denied it) comes back as deny. */
   spawn(a: { topic: string; prompt: string }): Promise<{ agentId: string; sessionId?: string } | { deny: string }>;
   /** Places the pane; false when it could not be placed. */
@@ -301,14 +382,16 @@ export function makeThreadOpenHandler(d: ThreadOpenDeps): (args: { threadId?: un
     const threadId = str(args?.threadId);
     const topic = str(args?.topic);
     const prompt = str(args?.prompt);
-    if (!threadId || !topic || !prompt) return { status: "failed", reason: "threadId, topic and prompt must be non-empty strings" };
+    // "rejected" means no fork was started (the daemon may open a tab instead); "failed" means one may have been.
+    if (!threadId || !topic || !prompt) return { status: "rejected", reason: "threadId, topic and prompt must be non-empty strings" };
+    if (d.has?.(threadId)) return { status: "rejected", reason: "thread " + threadId + " is already open in this session" };
     let spawned: Awaited<ReturnType<ThreadOpenDeps["spawn"]>>;
     try {
       spawned = await d.spawn({ topic, prompt });
     } catch (e) {
       return { status: "failed", reason: e instanceof Error ? e.message : String(e) };
     }
-    if ("deny" in spawned) return { status: "failed", reason: "fork refused: " + spawned.deny };
+    if ("deny" in spawned) return { status: "rejected", reason: "fork refused: " + spawned.deny };
     d.add({ threadId, topic, agentId: spawned.agentId, paneId: "thread-" + threadId });
     let placed = false;
     try {

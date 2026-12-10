@@ -4,12 +4,51 @@
 // Draws pane threads (#1196): a thread's pane and the band above the prompt. Rendering only: state and behaviour live
 // in thread-controller.ts. Button handlers use the render hook's `$`, so an open they ask for counts as the person's.
 import type { EngineInterface, Elements, RenderSurface } from 'claude-code'
-import { fitLog, threadTitle, type ThreadController } from './thread-controller.ts'
-import type { ThreadView } from './threads.ts'
+import { fitLog, textRows, threadTitle, type ThreadController } from './thread-controller.ts'
+import { askCard, type Ask, type ThreadView } from './threads.ts'
 
 type Els = Elements[RenderSurface]
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+
+/** Rows an ask card takes: border, title, the whole text wrapped, its notes, the buttons and the hint. */
+const cardRows = (ask: Ask, columns: number) => 5 + textRows(ask.summary, columns - 2) + (ask.reason ? 1 : 0) + (ask.more > 0 ? 1 : 0)
+
+/**
+ * An ask card: what will run (never clipped silently), and its buttons. The thread button states what it grants and is
+ * left out where the card could not show the whole call or the tool takes no grant. A press closes the ask's pane with
+ * the answer, which ends the hook waiting on it.
+ */
+function card(els: Els, c: ThreadController, t: ThreadView, ask: Ask) {
+  const { Box, Text, Button } = els
+  const { note, threadLabel } = askCard(ask)
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
+      <Text bold>The thread asks to run {ask.tool}</Text>
+      <Text>{ask.summary}</Text>
+      {note ? <Text color="yellow">{note}</Text> : null}
+      {ask.reason ? <Text dimColor>{ask.reason}</Text> : null}
+      <Box>
+        <Button key="ask-once" label="Allow once" onPress={() => c.answer(t.id, ask.id, 'once')} />
+        {threadLabel ? <Button key="ask-thread" label={threadLabel} onPress={() => c.answer(t.id, ask.id, 'thread')} /> : null}
+        <Button key="ask-deny" label="Deny" onPress={() => c.answer(t.id, ask.id, 'deny')} />
+        <Button key="ask-note" label="Deny with a note" onPress={() => c.answer(t.id, ask.id, 'note')} />
+      </Box>
+      <Text dimColor>For a note, type it in the thread pane's box first.</Text>
+    </Box>
+  )
+}
+
+/** The pane one ask waits on (its id is the ask's): the same card as in the thread's pane. */
+export function askPane(els: Els, c: ThreadController, t: ThreadView, ask: Ask, columns: number) {
+  const { Box, Text } = els
+  return (
+    <Box flexDirection="column">
+      <Text dimColor>{clip(t.topic, Math.max(10, columns - 20))}</Text>
+      {card(els, c, t, ask)}
+    </Box>
+  )
+}
 
 /** One thread's pane. `rows` and `columns` are the pane body's (e.props.scroll.bodyRows, e.props.bodyColumns). */
 export function threadPane($: EngineInterface, els: Els, c: ThreadController, t: ThreadView, size: { rows: number; columns: number }) {
@@ -17,7 +56,7 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
   const ask = t.asks[0]
   const isWorking = t.status === 'starting' || t.status === 'thinking'
   // Header, input, buttons, and the rows the activity line, ask card and permission note take.
-  const reserved = 4 + (t.activity || isWorking ? 1 : 0) + (ask ? 6 + (ask.reason ? 1 : 0) : 0) + (c.hiddenAsk(t.id) ? 1 : 0)
+  const reserved = 4 + (t.activity || isWorking ? 1 : 0) + (ask ? cardRows(ask, size.columns) : 0) + (c.hiddenAsk(t.id) ? 1 : 0)
   const { shown, hidden } = fitLog(t.log, Math.max(3, size.rows - reserved), size.columns)
   // Keys count from the start of the whole log, so a turn keeps its key as older ones scroll away.
   const first = t.log.length - shown.length
@@ -41,20 +80,7 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
         ),
       )}
       {t.activity ? <Text color="yellow">running: {t.activity}</Text> : isWorking ? <Text dimColor>thinking…</Text> : null}
-      {ask && (
-        <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
-          <Text bold>The thread asks to run {ask.tool}</Text>
-          <Text>{ask.summary}</Text>
-          {ask.reason ? <Text dimColor>{ask.reason}</Text> : null}
-          <Box>
-            <Button key="ask-once" label="Allow once" onPress={() => c.answer(t.id, ask.id, 'once')} />
-            <Button key="ask-thread" label="Allow for the rest of this thread" onPress={() => c.answer(t.id, ask.id, 'thread')} />
-            <Button key="ask-deny" label="Deny" onPress={() => c.answer(t.id, ask.id, 'deny')} />
-            <Button key="ask-note" label="Deny with a note" onPress={() => c.answer(t.id, ask.id, 'note')} />
-          </Box>
-          <Text dimColor>For a note, type it in the box below first.</Text>
-        </Box>
-      )}
+      {ask ? card(els, c, t, ask) : null}
       {c.hiddenAsk(t.id) ? <Text color="yellow">A permission prompt may be waiting in Claude Code's own dialog.</Text> : null}
       <Input
         key="say"
@@ -63,7 +89,7 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
         submitLabel="send"
         autoFocus
         onInput={value => c.setDraft(t.id, value)}
-        onSubmit={value => void c.submit(t.id, value)}
+        onSubmit={value => void c.submit(t.id, value).catch(() => {})}
       />
       <Box>
         <Button key="park" label="Park decision" onPress={() => c.parkFromPane(t.id)} />

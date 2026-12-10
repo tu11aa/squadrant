@@ -4,11 +4,23 @@ import { parseDecisionRecord } from "../../packages/core/src/threads.ts";
 
 const ref = { threadId: "t1", agentId: "a1", topic: "Pick a cache" };
 
-function fake(over: Partial<ControllerDeps> = {}) {
-  const calls = { opened: [] as any[], closed: [] as string[], sent: [] as Array<[string, string]>, posted: [] as any[], redraws: 0 };
+/** The hook's ask pane: it waits until a close carries a value (the engine's $.ui.open with wait). */
+type AskPaneResult = { isPlaced: boolean; value?: unknown };
+
+function fake(over: Partial<ControllerDeps> = {}, askPane?: (a: { paneId: string; title: string }) => Promise<AskPaneResult>) {
+  const calls = { opened: [] as any[], closed: [] as string[], sent: [] as Array<[string, string]>, posted: [] as any[], redraws: 0,
+    askPanes: [] as Array<{ paneId: string; title: string }>, askClosed: [] as Array<[string, unknown]>, stopped: [] as string[] };
   let replies: Array<{ ok: boolean; reason?: string }> = [];
   let agents = ["a1"];
+  const waits = new Map<string, (r: AskPaneResult) => void>();
+  const pane = askPane ?? ((a: { paneId: string; title: string }) => new Promise<AskPaneResult>((r) => { calls.askPanes.push(a); waits.set(a.paneId, r); }));
   const deps: ControllerDeps = {
+    closeAskPane: async (id, value) => {
+      calls.askClosed.push([id, value]);
+      waits.get(id)?.({ isPlaced: true, value });
+      waits.delete(id);
+    },
+    stopAgent: async (agentId) => void calls.stopped.push(agentId),
     spawn: async () => ({ agentId: "a1" }),
     openPane: async (a) => (calls.opened.push(a), true),
     closePane: async (id) => void calls.closed.push(id),
@@ -18,9 +30,17 @@ function fake(over: Partial<ControllerDeps> = {}) {
     redraw: () => void calls.redraws++,
     ...over,
   };
-  const c = createThreadController(deps);
+  const raw = createThreadController(deps);
+  // Every fork call carries its hook's ask pane (register.ts passes the hook's own $).
+  const c = {
+    ...raw,
+    check: (e: any, v: any, isAuto?: boolean) => raw.check({ askPane: pane, ...e }, v, isAuto),
+    judged: (e: any, v: any) => raw.judged({ askPane: pane, ...e }, v),
+  };
   return {
     c, calls,
+    /** The person closes the ask pane by hand (no value). */
+    closeByHand: (paneId: string) => { waits.get(paneId)?.({ isPlaced: true }); waits.delete(paneId); },
     reply: (...r: Array<{ ok: boolean; reason?: string }>) => void (replies = r),
     setAgents: (a: string[]) => void (agents = a),
   };
@@ -44,10 +64,18 @@ describe("thread.open", () => {
     expect(f.c.byPane("thread-t1")?.id).toBe("t1");
     expect(f.c.byAgent(undefined)).toBeUndefined();
   });
+  it("a second open of a threadId it holds is rejected before any spawn", async () => {
+    let spawns = 0;
+    const f = await opened({ spawn: async () => (spawns++, { agentId: "a" + spawns }) });
+    const r = await f.c.handlers["thread.open"]({ threadId: "t1", topic: "Again", prompt: "p" }, { id: "r2" });
+    expect(r).toMatchObject({ status: "rejected" });
+    expect(spawns).toBe(1);
+    expect(f.c.threads()).toHaveLength(1);
+  });
   it("a refused fork adds nothing", async () => {
     const f = fake({ spawn: async () => ({ deny: "no forks here" }) });
     const r = await f.c.handlers["thread.open"]({ threadId: "t1", topic: "T", prompt: "p" }, { id: "r1" });
-    expect(r).toMatchObject({ status: "failed" });
+    expect(r).toMatchObject({ status: "rejected" });
     expect(f.c.threads()).toEqual([]);
   });
 });
@@ -87,6 +115,13 @@ describe("turns", () => {
     expect(f.calls.posted).toEqual([{ kind: "thread.lost", threadId: "t1", agentId: "a1", reason: "its fork could not be reached: recipient gone" }]);
     expect(f.c.threads()).toEqual([]);
     expect(f.calls.closed).toEqual(["thread-t1"]);
+  });
+  it("a send that rejects is a note in the pane, never a thrown submit", async () => {
+    const f = await opened({ send: async () => { throw new Error("engine said no"); } });
+    await f.c.turnComplete("a1", "hi", "answer");
+    await expect(f.c.submit("t1", "go on")).resolves.toBeUndefined();
+    expect(t(f).log.at(-1)?.text).toContain("engine said no");
+    expect(t(f).status).toBe("idle");
   });
   it("a reply not delivered to a fork that still exists stays open with a note", async () => {
     const f = await opened({ send: async () => ({ isDelivered: false, reason: "a hook refused" }) });
@@ -193,7 +228,7 @@ describe("asks", () => {
     expect(t(f).asks).toEqual([]);
     expect((await v).decision).toBe("deny");
   });
-  it("closing the thread denies its pending ask", async () => {
+  it("closing the thread denies its pending ask, stops the fork and retires it", async () => {
     const f = await opened();
     const v = f.c.check(call, { decision: "ask" });
     await settle();
@@ -201,6 +236,59 @@ describe("asks", () => {
     expect((await v).decision).toBe("deny");
     expect(f.c.threads()).toEqual([]);
     expect(f.calls.closed).toEqual(["thread-t1"]);
+    expect(f.calls.stopped).toEqual(["a1"]);
+    expect(f.c.isRetired("a1")).toBe(true);
+    expect(f.c.isRetired("a2")).toBe(false);
+    expect(f.c.isRetired(undefined)).toBe(false);
+  });
+  it("a fork that cannot be stopped is still retired", async () => {
+    const f = await opened({ stopAgent: async () => { throw new Error("no such task"); } });
+    await f.c.handlers["thread.close"]({ threadId: "t1" }, { id: "r2" });
+    expect(f.c.isRetired("a1")).toBe(true);
+  });
+  it("the hook waits on an ask pane of its own; the card's press closes it with the answer", async () => {
+    const f = await opened();
+    const v = f.c.check(call, { decision: "ask" });
+    await settle();
+    const ask = t(f).asks[0]!;
+    expect(f.calls.askPanes).toEqual([{ paneId: ask.id, title: "Thread Pick a cache: OK to run Bash?" }]);
+    f.c.answer("t1", ask.id, "once");
+    expect(await v).toEqual({ decision: "allow" });
+    expect(f.calls.askClosed).toEqual([[ask.id, "once"]]);
+    expect(f.c.askByPane(ask.id)).toBeUndefined();
+  });
+  it("the person closing the ask pane by hand denies the call and takes the card down", async () => {
+    const f = await opened();
+    const v = f.c.check(call, { decision: "ask" });
+    await settle();
+    expect(f.c.askByPane(t(f).asks[0]!.id)?.thread.id).toBe("t1");
+    f.closeByHand(t(f).asks[0]!.id);
+    expect((await v).decision).toBe("deny");
+    expect(t(f).asks).toEqual([]);
+  });
+  it("no surface to place the ask pane: denied with a reason, card taken down", async () => {
+    const f = fake({}, async () => ({ isPlaced: false }));
+    await f.c.handlers["thread.open"]({ threadId: "t1", topic: "Pick a cache", prompt: "p" }, { id: "r1" });
+    const v = await f.c.check(call, { decision: "ask" });
+    expect(v.decision).toBe("deny");
+    expect(v.reason).toMatch(/no surface/);
+    expect(t(f).asks).toEqual([]);
+  });
+  it("an ask pane that fails to open denies and takes the card down", async () => {
+    const f = fake({}, async () => { throw new Error("refused"); });
+    await f.c.handlers["thread.open"]({ threadId: "t1", topic: "Pick a cache", prompt: "p" }, { id: "r1" });
+    expect((await f.c.check(call, { decision: "ask" })).decision).toBe("deny");
+    expect(t(f).asks).toEqual([]);
+  });
+  it("cancelling the thread's asks closes their ask panes with a deny", async () => {
+    const f = await opened();
+    await f.c.turnComplete("a1", "hi", "answer");
+    const v = f.c.check(call, { decision: "ask" });
+    await settle();
+    const id = t(f).asks[0]!.id;
+    await f.c.park("t1");
+    expect((await v).decision).toBe("deny");
+    expect(f.calls.askClosed).toContainEqual([id, "deny"]);
   });
   it("allow for the rest of this thread is not asked again for the same call", async () => {
     const f = await opened();
@@ -265,6 +353,8 @@ describe("park", () => {
     expect(JSON.parse(ev.decision).actions).toEqual([{ crew: "thread", action: "Write /doc.md" }]);
     expect(f.c.threads()).toEqual([]);
     expect(f.calls.closed).toEqual(["thread-t1"]);
+    expect(f.calls.stopped).toEqual(["a1"]);
+    expect(f.c.isRetired("a1")).toBe(true);
   });
   it("typing /park in the pane parks", async () => {
     const f = await idle();
