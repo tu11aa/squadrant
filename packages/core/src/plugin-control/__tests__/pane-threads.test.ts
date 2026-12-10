@@ -241,6 +241,18 @@ describe("parkPaneThread", () => {
   });
 });
 
+describe("an orphaned placeholder (open outcome unknown, fork running)", () => {
+  it("the operator's CLI park (no agentId) parks it once and offers thread.close for its id", async () => {
+    writeThread(root, rec({ agentId: undefined }));
+    const { route, offers } = fakeRoute(() => picked({ status: "done" }));
+    expect(await parkPaneThread("app", "auth-cache", DECISION, paneDeps(route).deps)).toMatchObject({ parked: true });
+    expect(readThread(root, "app", "auth-cache")?.state).toBe("parked");
+    expect(inbox("app")).toHaveLength(1);
+    expect(handoff()).toHaveLength(1);
+    expect(offers).toEqual([{ target: { role: "captain", project: "app" }, verb: "thread.close", args: { threadId: "auth-cache" } }]);
+  });
+});
+
 describe("closePaneThread", () => {
   it("marks the thread closed and offers thread.close", async () => {
     writeThread(root, rec());
@@ -326,9 +338,10 @@ describe("threadEventHandler and openPaneRecords", () => {
     expect(logs.filter((l) => l === "plugin-control: thread auth-cache lost (gone)")).toHaveLength(1);
   });
 
-  it("a placeholder (no agentId yet) takes no park or lost event", async () => {
+  it("a placeholder (no agentId yet) takes no park or lost event, and says so with its own reason", async () => {
     writeThread(root, rec({ agentId: undefined }));
-    expect((await handler()(park({ agentId: "x" }))).ok).toBe(false);
+    expect(await handler()(park({ agentId: "x" }))).toEqual({ ok: false, reason: "pane thread has no agent recorded" });
+    expect(await parkPaneThread("app", "auth-cache", DECISION, paneDeps(fakeRoute(() => picked({ status: "done" })).route).deps, "x")).toEqual({ parked: false, reason: "pane thread has no agent recorded" });
     expect((await handler()({ kind: "thread.lost", project: "app", threadId: "auth-cache", agentId: "x", reason: "r", isNewest: true })).ok).toBe(false);
     expect(readThread(root, "app", "auth-cache")?.state).toBe("open");
     expect(inbox("app")).toEqual([]);

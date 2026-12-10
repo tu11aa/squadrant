@@ -249,6 +249,9 @@ export const register: Register = on => {
               stopAgent: async agentId => {
                 await $.tool.call({ tool: 'TaskStop', task_id: agentId })
               },
+              sleep: ms => new Promise<void>(r => $.clock.after(ms, () => r())),
+              log: line => $.ui.log(line, { to: 'debug' }),
+              project: hello.project,
               send: (agentId, text) => $.session.send({ to: { agentId }, text }),
               agentIds: async () => (await $.agent.list()).map(a => a.id),
               postEvent,

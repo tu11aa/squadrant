@@ -9,7 +9,7 @@ type AskPaneResult = { isPlaced: boolean; value?: unknown };
 
 function fake(over: Partial<ControllerDeps> = {}, askPane?: (a: { paneId: string; title: string }) => Promise<AskPaneResult>) {
   const calls = { opened: [] as any[], closed: [] as string[], sent: [] as Array<[string, string]>, posted: [] as any[], redraws: 0,
-    askPanes: [] as Array<{ paneId: string; title: string }>, askClosed: [] as Array<[string, unknown]>, stopped: [] as string[] };
+    askPanes: [] as Array<{ paneId: string; title: string }>, askClosed: [] as Array<[string, unknown]>, stopped: [] as string[], logs: [] as string[] };
   let replies: Array<{ ok: boolean; reason?: string }> = [];
   let agents = ["a1"];
   const waits = new Map<string, (r: AskPaneResult) => void>();
@@ -21,6 +21,9 @@ function fake(over: Partial<ControllerDeps> = {}, askPane?: (a: { paneId: string
       waits.delete(id);
     },
     stopAgent: async (agentId) => void calls.stopped.push(agentId),
+    sleep: () => new Promise<void>((r) => setTimeout(r, 0)),
+    log: (line) => void calls.logs.push(line),
+    project: "app",
     spawn: async () => ({ agentId: "a1" }),
     openPane: async (a) => (calls.opened.push(a), true),
     closePane: async (id) => void calls.closed.push(id),
@@ -241,6 +244,15 @@ describe("asks", () => {
     expect(f.c.isRetired("a2")).toBe(false);
     expect(f.c.isRetired(undefined)).toBe(false);
   });
+  it("a stop that hangs is given up after a bound: the pane closes anyway and it is logged", async () => {
+    let slept = 0;
+    const f = await opened({ stopAgent: () => new Promise(() => {}), sleep: async (ms) => void (slept = ms) });
+    await f.c.handlers["thread.close"]({ threadId: "t1" }, { id: "r2" });
+    expect(slept).toBe(5000);
+    expect(f.calls.closed).toEqual(["thread-t1"]);
+    expect(f.c.isRetired("a1")).toBe(true);
+    expect(f.calls.logs.join("\n")).toMatch(/a1.*not stopped within 5 s/);
+  });
   it("a fork that cannot be stopped is still retired", async () => {
     const f = await opened({ stopAgent: async () => { throw new Error("no such task"); } });
     await f.c.handlers["thread.close"]({ threadId: "t1" }, { id: "r2" });
@@ -366,6 +378,25 @@ describe("park", () => {
     f.reply({ ok: false, reason: "not open" });
     await f.c.park("t1");
     await f.c.turnComplete("a1", record, "answer");
+    expect(f.c.threads()).toEqual([]);
+  });
+  it("a placeholder refusal keeps the pane, shows the decision and the CLI command that records it", async () => {
+    const f = await idle();
+    f.reply({ ok: false, reason: "pane thread has no agent recorded" });
+    await f.c.park("t1");
+    await f.c.turnComplete("a1", record, "answer");
+    expect(f.c.threads()).toHaveLength(1);
+    expect(f.calls.closed).toEqual([]);
+    expect(f.calls.stopped).toEqual([]);
+    expect(t(f).status).toBe("idle");
+    const text = t(f).log.slice(-2).map((x) => x.text).join("\n");
+    expect(text).toContain("squadrant thread park app t1 --decision-file -");
+    expect(text).toContain('"decision": "Redis"');
+  });
+  it("thread.close for a thread it holds stops that fork (the CLI park of a placeholder ends here)", async () => {
+    const f = await idle();
+    expect(await f.c.handlers["thread.close"]({ threadId: "t1" }, { id: "r" })).toEqual({ status: "done" });
+    expect(f.calls.stopped).toEqual(["a1"]);
     expect(f.c.threads()).toEqual([]);
   });
   it("any other refusal leaves the pane open with a note and the thread usable", async () => {

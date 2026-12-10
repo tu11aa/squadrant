@@ -40,6 +40,12 @@ export interface ControllerDeps {
   closeAskPane(paneId: string, value: unknown): Promise<void>;
   /** Stops the fork (TaskStop on its agent id). */
   stopAgent(agentId: string): Promise<void>;
+  /** A timer: bounds the wait on stopAgent. */
+  sleep(ms: number): Promise<void>;
+  /** A line for the debug log. */
+  log?(line: string): void;
+  /** The captain's project, for the CLI command the pane suggests. */
+  project?: string;
   /** The daemon's reply to the event; a lost reply throws. */
   postEvent(body: ThreadEventBody): Promise<{ ok: boolean; reason?: string }>;
   redraw(): void;
@@ -53,6 +59,14 @@ export type AskAnswer = Exclude<PresentChoice, { deny: string }> | "note";
 
 /** The daemon's park replies that mean the record is no longer this thread's to park: close the pane. */
 const PARKED_ELSEWHERE = new Set(["not open", "not an open pane thread of this agent"]);
+/**
+ * The daemon's reply for a placeholder: the open's outcome was unknown, so no agentId was recorded and the module's
+ * park is refused. Mirrors NO_AGENT_RECORDED in packages/core/src/plugin-control/pane-threads.ts. Not parked
+ * elsewhere: the pane stays, with the decision and the CLI command that records it.
+ */
+const NO_AGENT_RECORDED = "pane thread has no agent recorded";
+/** How long a drop waits for the fork to stop before it closes the pane anyway. */
+const STOP_WAIT_MS = 5_000;
 
 const toVerdict = (v: { decision: "allow" | "deny"; reason?: string }): Verdict =>
   v.decision === "allow" ? { decision: "allow" } : { decision: "deny", reason: v.reason ?? "denied in the thread's pane" };
@@ -152,11 +166,15 @@ export function createThreadController(d: ControllerDeps) {
     set(list.filter((t) => t.id !== threadId));
     if (agentId !== undefined) {
       retired.add(agentId);
-      try {
-        await d.stopAgent(agentId);
-      } catch {
-        /* already ended: retired either way */
-      }
+      // Bounded: a stop that hangs must not keep the pane open. Retired either way, so its calls are denied.
+      const stopped = await Promise.race([
+        d.stopAgent(agentId).then(
+          () => "stopped" as const,
+          (e) => (d.log?.("squadrant: fork " + agentId + " of thread " + threadId + " could not be stopped: " + errText(e)), "failed" as const),
+        ),
+        d.sleep(STOP_WAIT_MS).then(() => "timeout" as const),
+      ]);
+      if (stopped === "timeout") d.log?.("squadrant: fork " + agentId + " of thread " + threadId + " not stopped within 5 s; closing its pane anyway");
     }
     try {
       await d.closePane(paneIdOf(threadId));
@@ -215,6 +233,23 @@ export function createThreadController(d: ControllerDeps) {
     const decision = mergeDecision(parseForkRecord(answer), t.topic, t.actions);
     const r = await post({ kind: "thread.park", threadId: t.id, agentId: t.agentId, decision });
     if (r.ok || PARKED_ELSEWHERE.has(r.reason ?? "")) return drop(t.id);
+    if (r.reason === NO_AGENT_RECORDED) {
+      // The thread's open was never confirmed, so the daemon does not know this fork. The operator's CLI park needs no
+      // agent id: it parks the record and asks this module to close the thread, which stops the fork.
+      decider.reopen(t.id);
+      let pretty = decision;
+      try {
+        pretty = JSON.stringify(JSON.parse(decision), null, 2);
+      } catch {
+        /* keep it as it is */
+      }
+      const cmd = "squadrant thread park " + (d.project ?? "<project>") + " " + t.id + " --decision-file -";
+      set(say(say(setStatus(list, t.id, "idle"), t.id, {
+        who: "note",
+        text: "Park not recorded: the daemon has no agent recorded for this thread (its open was never confirmed). The pane stays open. Record the decision below by running " + cmd + " and pasting it on stdin; that parks the thread and stops this fork.",
+      }), t.id, { who: "note", text: pretty }));
+      return;
+    }
     retry("Park not recorded: " + (r.reason ?? "refused") + ".");
   };
 

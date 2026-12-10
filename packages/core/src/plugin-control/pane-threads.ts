@@ -35,6 +35,12 @@ export interface PaneThreadDeps {
 }
 
 const isOpenPane = (rec: ThreadRecord | undefined): rec is ThreadRecord => rec?.surface === "pane" && rec.state === "open";
+/**
+ * The module's park of a placeholder (an open whose outcome was unknown, so no agentId was recorded) is refused with
+ * this reason. The module keeps the pane and shows the decision, and the operator parks it with the CLI, which needs
+ * no agentId. Exported: the module must not read it as "parked elsewhere".
+ */
+export const NO_AGENT_RECORDED = "pane thread has no agent recorded";
 
 const locks = new Map<string, Promise<unknown>>();
 /** Serialise work per project/thread so a double park delivers once. */
@@ -161,6 +167,7 @@ export function parkPaneThread(project: string, id: string, decisionRaw: string,
       const decision = parseDecisionRecord(decisionRaw, deps.now().toISOString());
       const cur = readThread(deps.stateRoot, project, id);
       if (!isOpenPane(cur)) return { parked: false as const, reason: "not open" };
+      if (expectAgentId !== undefined && cur.agentId === undefined) return { parked: false as const, reason: NO_AGENT_RECORDED };
       if (expectAgentId !== undefined && cur.agentId !== expectAgentId) return { parked: false as const, reason: "not an open pane thread of this agent" };
       const { seq } = await parkThread(project, id, decision, deps);
       offerClose(project, id, deps);
@@ -226,6 +233,7 @@ export function threadEventHandler(deps: Omit<PaneThreadDeps, "workspaceDir"> & 
     } catch {
       return { ok: false, reason: "no such thread" };
     }
+    if (isOpenPane(rec) && rec.agentId === undefined) return { ok: false, reason: NO_AGENT_RECORDED };
     if (!isOpenPane(rec) || rec.agentId !== ev.agentId) return { ok: false, reason: "not an open pane thread of this agent" };
     const d: PaneThreadDeps = { ...deps, workspaceDir: deps.workspaceDir(ev.project) };
     if (ev.kind === "thread.park") {
