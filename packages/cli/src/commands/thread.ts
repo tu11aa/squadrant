@@ -167,9 +167,12 @@ export async function runThreadResume(project: string, id: string): Promise<{ th
  */
 export async function runThreadPark(project: string, id: string, decisionRaw?: string, io: ThreadIo = {}): Promise<string> {
   const root = stateRoot();
-  const isPane = readThread(root, project, id)?.surface === "pane";
+  const rec = readThread(root, project, id);
+  const isPane = rec?.surface === "pane";
   let paneWarning = "";
   if (decisionRaw === undefined && isPane) {
+    // Same refusal as the tab path (assertTransition): a parked or closed thread has nothing to ask.
+    if (rec!.state !== "open") throw new Error(`Thread '${id}' is ${rec!.state}; cannot move to parked.`);
     await pluginThreadParkRequest(io.call ?? squadrantdCall, project, id);
     return `✔ Asked thread '${id}' to write its decision record and park.`;
   }

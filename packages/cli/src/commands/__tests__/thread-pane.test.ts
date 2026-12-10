@@ -67,6 +67,21 @@ describe("runThreadOpen", () => {
   });
 });
 
+describe("runThreadPark: park request on a pane thread that is not open", () => {
+  it("fails like the tab path, without asking the module", async () => {
+    core.readThread.mockReturnValue({ ...paneRec, state: "parked" });
+    const call = vi.fn(async () => ({ picked: true }));
+    await expect(runThreadPark("p", "t1", undefined, { call })).rejects.toThrow("Thread 't1' is parked; cannot move to parked.");
+    expect(call).not.toHaveBeenCalled();
+  });
+  it("an open pane thread still asks the module", async () => {
+    core.readThread.mockReturnValue(paneRec);
+    const call = vi.fn(async () => ({ picked: true }));
+    expect(await runThreadPark("p", "t1", undefined, { call })).toContain("Asked thread 't1'");
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("runThreadPark", () => {
   it("decision on a pane record goes through the daemon", async () => {
     core.readThread.mockReturnValue(paneRec);
