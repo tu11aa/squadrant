@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-10
+
+Squadrant stops typing into Claude sessions. A small module inside each Claude session (part of the squadrant plugin) now runs compact, message delivery and threads from within the session. Typing into the pane stays as the fallback. Threads open as a pane beside the captain's chat instead of a new tab. Epic #1243, PRs #1247–#1250.
+
+**Upgrade:** run `squadrant update`. The daemon restarts. A session that hasn't loaded the module keeps using the typed path; relaunch it to load the module. To turn it off, set `defaults.pluginControl: "off"`.
+
+### Added
+
+- **Claude plugin control.** The daemon serves a private unix socket (`<stateRoot>/plugin-control/control.sock`), and the in-session module long-polls it. A request is typed only when no module has polled within 30 s or none picks it up within 5 s. Once a module picks a request up, it is never typed. `defaults.pluginControl` (`on` | `off`, default `on`, read per request) is the switch (#1244, #1247).
+- **Compact through the module.** Crew and captain `/compact` run inside the session, so a long `--keep` is no longer pasted as content and left unsent. `crew compact --cancel` on a compact the module already runs says it is running and cannot be cancelled (#1245, #1248).
+- **Messages through the module.** Captain mailbox delivery, `crew send`, a crew's first turn, and side and thread sends go through the module first. A draft or dialog the module reports only defers typing; "empty" never authorises it. The CLI types only when it knows for sure the module did not take the message; a timeout counts as unknown and is never typed. A message the module picked up but could not submit is reported to the captain as `MESSAGE NOT DELIVERED [<label>] — <reason>`, never retyped. Captain compact and restart read idle from the module's session state, not the screen (#1246, #1249).
+- **Threads in a pane.** With a Claude captain whose module answers, `squadrant thread open` runs the thread as a fork of the captain's own session in a pane beside the chat. A band under the chat lists open threads, and several threads show as tabs. The thread has full captain power. Its permission asks appear in its own pane with Allow once, Allow for the rest of this thread, Deny, and Deny with a note. A thread-wide grant covers a prefix only for listed read, build and test commands with plain arguments; anything else is the exact command, and the grant is never saved. `/park` (or the Park button, or `squadrant thread park`) delivers one decision exactly once; Hide pane only hides it. Open pane threads re-attach after a captain restart into the same session; a new session marks them lost. Tab threads stay the fallback for other agents, `pluginControl: off`, or a module that doesn't answer (#1196, #1250).
+
+### Fixed
+
+- **Dev captains stay isolated.** `squadrant dev` sessions now carry `SQUADRANT_WORKSPACE_DIR`, so a dev captain no longer writes its session registry into the real workspace (#1250).
+
 ## [0.41.1] - 2026-12-07
 
 Lost sessions come back, and squadrant stops moving your focus. Side sessions and crews can be resumed after their tab or the whole workspace is closed, unfinished side sessions reopen on `squadrant launch`, and no squadrant command changes the cmux workspace you are looking at. PRs #1236–#1240.
