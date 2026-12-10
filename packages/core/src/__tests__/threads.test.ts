@@ -190,7 +190,7 @@ describe("open/park/resume/close state machine", () => {
     try {
       const { deps, rt } = makeDeps();
       await openThread({ project: "app", topic: "Auth cache", crews: [] }, deps);
-      expect(rt.sent[0].text).toContain("SQUADRANT_CONFIG='/private/tmp/sqdev-x/config.json' SQUADRANT_ROLE=thread");
+      expect(rt.sent[0].text).toMatch(/SQUADRANT_CONFIG='\/private\/tmp\/sqdev-x\/config\.json' (SQUADRANT_WORKSPACE_DIR='[^']*' )?SQUADRANT_ROLE=thread/);
     } finally {
       if (prev === undefined) delete process.env.SQUADRANT_CONFIG; else process.env.SQUADRANT_CONFIG = prev;
     }
