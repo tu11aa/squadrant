@@ -58,21 +58,29 @@ export const addGrant = (list: ThreadView[], id: string, key: string): ThreadVie
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 /**
  * The only Bash commands a thread grant covers by prefix: subcommands that read, build or test, never ones that push,
- * call an API or run arbitrary code (git push, gh api, docker, kubectl, make, npx, run...). Everything else is exact.
+ * install, call an API or run arbitrary code (git push, npm install, gh api, docker, kubectl, make, npx, run...).
+ * Everything else is exact.
  */
 const BENIGN_SUBCOMMANDS: Record<string, string[]> = {
   git: ["status", "diff", "log", "show", "add", "commit", "branch", "fetch"],
-  npm: ["test", "ls", "install"],
-  pnpm: ["test", "ls", "install"],
-  yarn: ["test", "ls", "install"],
+  npm: ["test", "ls"],
+  pnpm: ["test", "ls"],
+  yarn: ["test", "ls"],
   cargo: ["build", "test", "check"],
   go: ["build", "test", "vet"],
   gh: ["pr view", "pr list", "pr status"],
   squadrant: ["thread list", "thread read", "thread status", "crew list", "crew read", "crew status"],
 };
+/** The only flags a prefix grant lets through after the subcommand; any other flag keys the call exactly. */
+const ALLOWED_FLAGS: Record<string, Set<string>> = {
+  git: new Set(["--oneline", "-s", "--stat", "--name-only", "-n"]),
+};
 const SHELL_OPERATORS = /[;&|><`\n]|\$\(/;
-/** A force-style flag (--force, -f, -D, a short cluster holding one) or an argument carrying a value with =. */
-const RISKY_ARG = (a: string) => a.includes("=") || /^--force/.test(a) || /^-[A-Za-z]*[fD]/.test(a);
+/** Options that take a command or a file to write: never under a prefix grant (already caught as unlisted flags; named for clarity). */
+const COMMAND_OPTIONS = /^--?(exec|toolexec|upload-pack|output|c)(=|$)/;
+/** An argument that keys the call exactly: a flag not on the CLI's list, an option taking a command, or a value with =. */
+const riskyArg = (cli: string) => (a: string) =>
+  a.includes("=") || COMMAND_OPTIONS.test(a) || (a.startsWith("-") && !(ALLOWED_FLAGS[cli]?.has(a) ?? false));
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const clipText = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
@@ -96,7 +104,7 @@ export function grantScope(tool: string, input: unknown): GrantScope | undefined
     for (const sub of BENIGN_SUBCOMMANDS[argv[0] ?? ""] ?? []) {
       const words = sub.split(" ");
       if (!words.every((w, k) => argv[k + 1] === w)) continue;
-      if (argv.slice(1 + words.length).some(RISKY_ARG)) return exact;
+      if (argv.slice(1 + words.length).some(riskyArg(argv[0]!))) return exact;
       const prefix = argv[0] + " " + sub;
       return { key: "Bash:" + prefix, label: scoped('any "' + prefix + '" command') };
     }
