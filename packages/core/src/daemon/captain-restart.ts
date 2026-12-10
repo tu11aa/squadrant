@@ -23,6 +23,8 @@ import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js"
 import { shellQuote } from "../crew-protocol.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS } from "./captain-idle.js";
 import type { CaptainHold } from "./captain-hold.js";
+import type { PluginRoute } from "../plugin-control/types.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 
 export const RESTART_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** `/exit` typed → session ended. Past this the pid gets SIGTERM. */
@@ -66,6 +68,8 @@ export interface CaptainRestartDeps {
   /** The captain's tracked session (#1178), undefined when untracked. */
   activity: (project: string) => SessionActivity | undefined;
   agentFor: (project: string) => string | undefined;
+  /** #1246: the in-session module; its draft/dialog report defers the typed /exit. */
+  plugin?: PluginRoute;
   /** SIGTERM the pid. */
   signal: (pid: number) => void;
   /** A live peer socket is part of "the new session is up" (captain channel on/shadow for this agent). */
@@ -201,7 +205,9 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     // A missing surface may be a cmux read error: never treat it as gone (a launch would add a second captain).
     if (!surface) { job.idlePolls = 0; job.lastReason = "no-surface"; return; }
     const a = deps.activity(project);
-    const verdict = captainIdleVerdict({ activity: a, screen: await deps.cmux.readPaneScreen(surface) });
+    // #1246: a live module's own session state is the idle truth; the screen is only read without it.
+    const module = deps.plugin?.moduleState?.({ role: "captain", project })?.session;
+    const verdict = captainIdleVerdict({ activity: a, screen: module ? null : await deps.cmux.readPaneScreen(surface), module });
     if (!verdict.idle) {
       job.idlePolls = 0;
       if (verdict.reason !== job.lastReason) log(`captain-restart ${project}: not idle: ${verdict.reason}`);
@@ -221,6 +227,8 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     }
     const adapter = CAPTAIN_STOP_ADAPTERS[deps.agentFor(project) ?? "claude"];
     try {
+      const busy = (deps.agentFor(project) ?? "claude") === "claude" ? moduleInputDefer(deps.plugin, { role: "captain", project }) : undefined;
+      if (busy) throw busy;
       await deps.cmux.send(surface, adapter.exitCommand, { agent: "claude" });
     } catch (e) {
       // An unconfirmed Enter may still have landed (the box vanishes as the agent exits): go on to the

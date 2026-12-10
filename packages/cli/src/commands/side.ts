@@ -1,9 +1,8 @@
 import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import chalk from "chalk";
-import { loadConfig, stateRoot, type SquadrantConfig } from "@squadrant/shared";
+import { loadConfig, runtimeDir, stateRoot, type SquadrantConfig } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { PaneRef, PanePlacement } from "@squadrant/workspaces";
 import {
@@ -38,7 +37,7 @@ import {
 
 export { buildSideFirstTurn, type SideSpawnInput };
 
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 /** CLI-edge deps for one side session — shared by spawn and resume so a resume launches exactly like a spawn (#1065). */
 function sideDeps(project: string, agentName: string, role: string, topic: string): { config: SquadrantConfig; deps: SideSpawnDeps } {
@@ -152,7 +151,11 @@ export async function runSideSend(
   message: string,
 ): Promise<SessionDelivery> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
-  return withSessionDelivery(runtime, (delivery) => coreRunSideSend(runtime, workspaceId, project, name, message, delivery));
+  // #1246: only a claude side session has the in-session module.
+  const plugin = readSideRecord(stateRoot(), project, name)?.agent === "claude"
+    ? { target: { role: "side" as const, project, name }, label: `side ${project}/${name}` }
+    : undefined;
+  return withSessionDelivery(runtime, (delivery) => coreRunSideSend(runtime, workspaceId, project, name, message, delivery), plugin);
 }
 
 export async function runSideList(

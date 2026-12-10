@@ -15,6 +15,7 @@ vi.mock("@squadrant/shared", () => ({
   resolveHome: (p: string) => p,
   DAEMON_SOCK_PATH: "/tmp/mock.sock",
   CONFIG_DIR: "/tmp/squadrant",
+  runtimeDir: () => "/tmp/squadrant",
 }));
 
 import { dispatchToSibling, isCaptainAlive, probeCaptainChannel, projectForPath, resolveCurrentProject } from "../group-dispatch.js";

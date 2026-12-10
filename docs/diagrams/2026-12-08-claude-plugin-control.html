@@ -63,13 +63,13 @@
 <tr><th>Action today</th><th>File</th><th>Claude with the module</th><th>Stage</th></tr>
 <tr data-st="1"><td>crew compact types <code>/compact &lt;keep&gt;</code></td><td><code>daemon/crew-compact.ts</code></td><td><code>compact</code> verb → <code>$.session.compact</code></td><td>1</td></tr>
 <tr data-st="1"><td>captain compact types <code>/compact &lt;focus&gt;</code></td><td><code>daemon/captain-compact.ts</code></td><td><code>compact</code> verb</td><td>1</td></tr>
-<tr data-st="2"><td>draft / dialog check: screen parse, input_state, #302 backspace probe</td><td><code>runtimes/cmux.ts</code>, <code>crew-pane.ts</code></td><td>input-state event from <code>$.prompt.read()</code> + <code>prompt.suggest</code> + <code>session.state</code></td><td>2</td></tr>
-<tr data-st="2"><td>idle check by screen spinner</td><td><code>daemon/captain-idle.ts</code></td><td><code>session.state</code> event (busy / waiting / idle)</td><td>2</td></tr>
-<tr data-st="2"><td>captain delivery by pane (peer off / gone)</td><td><code>delivery/captain-delivery.ts</code></td><td><code>submit</code> verb → <code>$.prompt.submit</code></td><td>2</td></tr>
-<tr data-st="2"><td>crew send pane fallback</td><td><code>crew-spawn.ts</code></td><td><code>submit</code> verb</td><td>2</td></tr>
-<tr data-st="2"><td>first-turn paste fallback + daemon resend</td><td><code>crew-pane.ts</code></td><td><code>submit</code> once the module said hello</td><td>2</td></tr>
-<tr data-st="2"><td>side / thread send to an unpinned session</td><td><code>session-delivery.ts</code></td><td><code>submit</code> verb</td><td>2</td></tr>
-<tr data-st="3"><td>thread opened as a tab</td><td><code>threads.ts</code></td><td>pane thread (fork + pane)</td><td>3</td></tr>
+<tr data-st="2"><td>draft / dialog check: screen parse, input_state, #302 backspace probe</td><td><code>runtimes/cmux.ts</code>, <code>crew-pane.ts</code></td><td>input-state event from <code>$.prompt.read()</code> (no ghost suggestion) + <code>session.state</code>; defers daemon typing only</td><td>2 (implemented)</td></tr>
+<tr data-st="2"><td>idle check by screen spinner</td><td><code>daemon/captain-idle.ts</code></td><td><code>session.state</code> event (busy / waiting / idle)</td><td>2 (implemented)</td></tr>
+<tr data-st="2"><td>captain delivery by pane (peer off / gone)</td><td><code>delivery/captain-delivery.ts</code></td><td><code>submit</code> verb → <code>$.prompt.submit</code></td><td>2 (implemented)</td></tr>
+<tr data-st="2"><td>crew send pane fallback</td><td><code>crew-spawn.ts</code></td><td><code>submit</code> verb</td><td>2 (implemented)</td></tr>
+<tr data-st="2"><td>first-turn paste fallback + daemon resend</td><td><code>crew-pane.ts</code></td><td><code>submit</code> once the module said hello</td><td>2 (implemented)</td></tr>
+<tr data-st="2"><td>side / thread send to an unpinned session</td><td><code>session-delivery.ts</code></td><td><code>submit</code> verb</td><td>2 (implemented)</td></tr>
+<tr data-st="3"><td>thread opened as a tab</td><td><code>threads.ts</code></td><td>pane thread (fork + pane)</td><td>3 (implemented)</td></tr>
 <tr data-st="stay"><td>captain restart types <code>/exit</code></td><td><code>daemon/captain-restart.ts</code></td><td>stays typed: no exit API; SIGTERM fallback exists</td><td>—</td></tr>
 <tr data-st="stay"><td>folder-trust keypress at boot</td><td><code>cli/lib/first-turn-peer.ts</code></td><td>stays: before the module loads</td><td>—</td></tr>
 <tr data-st="stay"><td>crew answer (AskUserQuestion / permission dialog)</td><td><code>crew-answer.ts</code></td><td>stays: Claude Code draws consent dialogs alone</td><td>—</td></tr>
@@ -130,12 +130,12 @@ function term(){
  const body=p==='none'
   ? 'fork: Framing — JSON vs SQLite …<br>⚙ Bash: sqlite3 shop.db "select …" <span class="ok">(allowed by your rules)</span>'
   : (answered ? 'fork: … <span class="'+(answered.startsWith('Deny')?'bad':'ok')+'">'+answered+'</span>'
-     : 'fork wants to run:<div class="ask"><b class="warn">Bash</b> git push origin feat/x<br><span class="dim">Claude Code: needs approval (not covered by a rule; auto-mode classifier asked first)</span><br>'+['Allow once','Allow for the rest of this thread','Deny','Deny with a note'].map(t=>'<span class="pbtn" data-a="'+t+'">'+t+'</span>').join('')+'</div>');
+     : 'fork wants to run:<div class="ask"><b class="warn">Bash</b> git push origin feat/x<br><span class="dim">Claude Code: needs approval (not covered by a rule; auto-mode classifier asked first)</span><br>'+['Allow once','Allow this exact command for the rest of this thread','Deny','Deny with a note'].map(t=>'<span class="pbtn" data-a="'+t+'">'+t+'</span>').join('')+'</div>');
  $('paneBody').innerHTML=body;
  $('band').textContent='💬 1 open thread: [ store format ]'+(p==='ask'&&!answered?'  ⚠ store format waits for your OK':'');
  $('permWhy').textContent=p==='none'?'tool.check: Claude Code\'s verdict allow/deny passes through unchanged. No read-only gate (decision 3).':
   answered?'The hook returned '+(answered.startsWith('Deny')?'deny':'allow')+(answered.includes('rest')?'; held for this thread only, never saved to settings, gone at park/close.':'.'):
-  'tool.check got "ask" for a call whose agentId is this thread: drawn here, not in the main chat. No timeout while open; denied if the thread parks or closes; a broken hook denies.';
+  'tool.check got "ask" for a call whose agentId is this thread: drawn here, not in the main chat. The hook waits on an ask pane opened with wait: true (counted as the person\'s time, so no hook timeout) until a button closes it with the answer; the whole command is shown (up to 4000 chars); git push is only ever granted as the exact command; denied if the thread parks, closes or is lost (the fork is then stopped); a broken hook denies; the main conversation never reaches this hook (matched on agentId).';
  document.querySelectorAll('.pbtn').forEach(b=>b.onclick=()=>{answered=b.dataset.a;term()});
 }
 document.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-w]').forEach(x=>x.classList.remove('on'));b.classList.add('on');w=b.dataset.w;term()});

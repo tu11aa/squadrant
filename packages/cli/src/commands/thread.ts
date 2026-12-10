@@ -4,10 +4,9 @@
 import { Command } from "commander";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import chalk from "chalk";
-import { loadConfig, stateRoot, workspacePath, resolveTextInput, threadSessionName } from "@squadrant/shared";
+import { loadConfig, runtimeDir, stateRoot, workspacePath, resolveTextInput, threadSessionName } from "@squadrant/shared";
 import type { SquadrantConfig } from "@squadrant/shared";
 import {
   createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver,
@@ -16,7 +15,7 @@ import {
 import { resolveCaptainWorkspace, sendFirstTurnWhenReady } from "@squadrant/workspaces";
 import {
   openThread, requestPark, parkThread, resumeThread, closeThread,
-  listThreads, requireThread, parseDecisionRecord, formatDecisionMessage,
+  listThreads, requireThread, readThread, parseDecisionRecord, formatDecisionMessage,
   DEFAULT_MAX_THREADS, threadTitleFor, threadsDir, roleEnvPrefix,
   type ThreadDeps, type ThreadLaunch, type ThreadRecord,
 } from "@squadrant/core";
@@ -25,8 +24,10 @@ import { resolveLaunchAgent } from "../lib/launch-agent-resolve.js";
 import { resolveCaptainAgent } from "../lib/captain-channel-factory.js";
 import { withSessionDelivery } from "../lib/session-delivery-factory.js";
 import { compactLedgerContext } from "./hooks.js";
+import { squadrantdCall } from "./crew-control.js";
+import { pluginThreadOpen, pluginThreadPark, pluginThreadClose, pluginThreadParkRequest } from "../lib/plugin-thread.js";
 
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 function registry(): CapabilityRegistry {
   return new CapabilityRegistry({
@@ -133,9 +134,26 @@ async function captainWorkspaceOrNull(project: string) {
   }
 }
 
-/** `thread open`: fork the captain into a new tab for one topic. */
-export async function runThreadOpen(project: string, topic: string, crews: string[] = []): Promise<{ thread: ThreadRecord; note?: string }> {
-  return openThread({ project, topic: topic.trim(), crews }, await threadDeps(project));
+/** The module opened the pane undrawn (it opens unasked, so a narrow terminal holds it back). */
+const PANE_NOT_DRAWN = "opened, but not drawn: press its button in the band above the prompt, or widen the terminal";
+
+/** Test seams: the thread deps and the daemon call. */
+export interface ThreadIo {
+  deps?: ThreadDeps;
+  call?: (msg: object, opts: { timeoutMs: number }) => Promise<unknown>;
+}
+
+/**
+ * `thread open`: a claude captain with a known session opens it as an agent in its own pane (#1196, through the
+ * daemon); otherwise, or when the daemon positively did not open it, fork the captain into a new tab.
+ */
+export async function runThreadOpen(project: string, topic: string, crews: string[] = [], io: ThreadIo = {}): Promise<{ thread: ThreadRecord; note?: string }> {
+  const deps = io.deps ?? await threadDeps(project);
+  if (deps.agent === "claude" && deps.captainSessionId) {
+    const r = await pluginThreadOpen(io.call ?? squadrantdCall, { project, topic: topic.trim(), crews, captainSessionId: deps.captainSessionId });
+    if (r.kind === "pane") return { thread: r.thread, ...(r.placed === false ? { note: PANE_NOT_DRAWN } : {}) };
+  }
+  return openThread({ project, topic: topic.trim(), crews }, deps);
 }
 
 /** `thread resume`: reopen a parked thread. */
@@ -147,11 +165,31 @@ export async function runThreadResume(project: string, id: string): Promise<{ th
  * `thread park`. Without a decision record: ask the thread to write its record. With one (raw JSON): deliver it to the
  * captain and close the tab. Returns the confirmation line.
  */
-export async function runThreadPark(project: string, id: string, decisionRaw?: string): Promise<string> {
+export async function runThreadPark(project: string, id: string, decisionRaw?: string, io: ThreadIo = {}): Promise<string> {
   const root = stateRoot();
+  const rec = readThread(root, project, id);
+  const isPane = rec?.surface === "pane";
+  let paneWarning = "";
+  if (decisionRaw === undefined && isPane) {
+    // Same refusal as the tab path (assertTransition): a parked or closed thread has nothing to ask.
+    if (rec!.state !== "open") throw new Error(`Thread '${id}' is ${rec!.state}; cannot move to parked.`);
+    await pluginThreadParkRequest(io.call ?? squadrantdCall, project, id);
+    return `✔ Asked thread '${id}' to write its decision record and park.`;
+  }
+  if (decisionRaw !== undefined && isPane) {
+    const r = await pluginThreadPark(io.call ?? squadrantdCall, project, id, decisionRaw);
+    if (r.kind === "parked") return `✔ Thread '${id}' parked; decision queued to the captain (seq=${r.seq}) and added to the handoff.`;
+    if (r.kind === "refused") throw new Error(`Thread '${id}' not parked: ${r.reason}`);
+    // local: the daemon is down, so the record is parked below but nothing can end the pane's agent.
+    paneWarning = `\n  warning: the daemon is not reachable; thread '${id}' stays open in the pane until the captain restarts or you run /park there.`;
+  }
   if (decisionRaw === undefined) {
     const ws = await resolveCaptainWorkspace(project);
-    const delivery = await withSessionDelivery(ws.runtime, (d) => requestPark(project, id, { stateRoot: root, workspaceId: ws.workspaceId, delivery: d }));
+    // #1246: only a claude thread has the in-session module.
+    const plugin = readThread(root, project, id)?.agent === "claude"
+      ? { target: { role: "thread" as const, project, threadId: id }, label: `thread ${project}/${id}` }
+      : undefined;
+    const delivery = await withSessionDelivery(ws.runtime, (d) => requestPark(project, id, { stateRoot: root, workspaceId: ws.workspaceId, delivery: d }), plugin);
     return `✔ Asked thread '${id}' to write its decision record and park (${delivery.detail}).`;
   }
   const now = new Date();
@@ -165,7 +203,16 @@ export async function runThreadPark(project: string, id: string, decisionRaw?: s
     workspaceDir: workspacePath(project),
     now: () => now,
   });
-  return `✔ Thread '${thread.id}' parked; decision queued to the captain (seq=${seq}) and added to the handoff.`;
+  return `✔ Thread '${thread.id}' parked; decision queued to the captain (seq=${seq}) and added to the handoff.${paneWarning}`;
+}
+
+/** `thread close`: a pane thread closes through the daemon (the captain module then stops its agent); a tab, or an unreachable daemon, closes directly. */
+export async function runThreadClose(project: string, id: string, io: ThreadIo = {}): Promise<string> {
+  const done = `✔ Thread '${id}' closed.`;
+  if (readThread(stateRoot(), project, id)?.surface === "pane" && await pluginThreadClose(io.call ?? squadrantdCall, project, id) === "closed") return done;
+  const ws = await captainWorkspaceOrNull(project);
+  await closeThread(project, id, { stateRoot: stateRoot(), now: () => new Date(), runtime: ws?.runtime, workspaceId: ws?.workspaceId });
+  return done;
 }
 
 /** `thread list`: one entry per thread (closed ones only with `all`). */
@@ -179,8 +226,9 @@ function fail(err: unknown): never {
 }
 
 export function formatOpened(project: string, thread: ThreadRecord, note?: string): { head: string; note?: string } {
+  const where = thread.surface === "pane" ? "in a pane" : `in tab "${threadTitleFor(project, thread.id)}"`;
   return {
-    head: `✔ Thread '${thread.id}' open in tab "${threadTitleFor(project, thread.id)}" (${thread.mode}, ${thread.agent})`,
+    head: `✔ Thread '${thread.id}' open ${where} (${thread.mode}, ${thread.agent})`,
     ...(note ? { note: `  note: ${note}` } : {}),
   };
 }
@@ -193,7 +241,7 @@ function printOpened(project: string, thread: ThreadRecord, note?: string): void
 
 export function formatThreadLine(t: ThreadRecord): string {
   const last = t.decisions.at(-1);
-  return `  ${t.id.padEnd(28)} ${t.state.padEnd(7)} ${t.topic}${t.crews.length ? `  [${t.crews.join(", ")}]` : ""}${last ? `\n      ↳ ${last.decision}` : ""}`;
+  return `  ${t.id.padEnd(28)} ${t.state.padEnd(7)} ${t.surface === "pane" ? (t.agentId ? "[pane] " : "[pane, opening] ") : ""}${t.topic}${t.crews.length ? `  [${t.crews.join(", ")}]` : ""}${last ? `\n      ↳ ${last.decision}` : ""}`;
 }
 
 export const threadCommand = new Command("thread").description(
@@ -255,9 +303,7 @@ threadCommand
   .argument("<id>", "Thread id")
   .action(async (project: string, id: string) => {
     try {
-      const ws = await captainWorkspaceOrNull(project);
-      await closeThread(project, id, { stateRoot: stateRoot(), now: () => new Date(), runtime: ws?.runtime, workspaceId: ws?.workspaceId });
-      console.log(chalk.green(`✔ Thread '${id}' closed.`));
+      console.log(chalk.green(await runThreadClose(project, id)));
     } catch (err) {
       fail(err);
     }
@@ -295,7 +341,7 @@ threadCommand
         return;
       }
       console.log(formatThreadLine(t));
-      console.log(`  mode=${t.mode} agent=${t.agent} session=${t.sessionId ?? "-"} forkedAt=${t.forkedAt} lastActiveAt=${t.lastActiveAt}`);
+      console.log(`  mode=${t.mode} agent=${t.agent} surface=${t.surface ?? "tab"}${t.agentId ? ` agentId=${t.agentId}` : ""} session=${t.sessionId ?? "-"} forkedAt=${t.forkedAt} lastActiveAt=${t.lastActiveAt}`);
       for (const d of t.decisions) console.log(`\n${formatDecisionMessage(t, d)}`);
     } catch (err) {
       fail(err);

@@ -1,9 +1,8 @@
 import { Command } from "commander";
 import { execSync } from "node:child_process";
 import path from "node:path";
-import os from "node:os";
 import chalk from "chalk";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, runtimeDir } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { PaneRef } from "@squadrant/workspaces";
 import {
@@ -16,7 +15,7 @@ import {
 import { resolveCmuxBin } from "@squadrant/shared";
 import { roleEnvPrefix } from "@squadrant/core";
 
-const TEMPLATES_DIR = path.join(os.homedir(), ".config", "squadrant", "templates");
+const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 type CommandTask = "briefing" | "learnings-review" | "wiki-aggregate";
 

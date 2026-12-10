@@ -19,6 +19,7 @@ import {
   meterTask,
   runCrewAnswer as coreRunCrewAnswer,
   buildRouterCredentialsRequest,
+  FIRST_TURN_PLUGIN_WAIT_MS,
   readMailboxEntry,
   fullEntryText,
   type CrewSpawnInput,
@@ -31,9 +32,10 @@ import { buildDispatchRequest, buildStatusRequest, squadrantdCall, sendCodexFirs
 import { sendClaudeFirstTurnViaPeer, watchClaudeCrewBoot } from "../lib/first-turn-peer.js";
 import { ensureStateRootTrust } from "../lib/claude-trust.js";
 import { createCliReceiptListener } from "../lib/captain-channel-factory.js";
+import { pluginSubmitOrType, pluginSubmitViaDaemon } from "../lib/plugin-submit.js";
 import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
-import { requestCrewCompact, cancelCrewCompact, waitForCrewCompact } from "../lib/crew-compact.js";
+import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCrewCompact } from "../lib/crew-compact.js";
 import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
@@ -118,6 +120,9 @@ export async function runCrewSpawn(
               (await squadrantdCall(buildStatusRequest(o.project, o.taskId)).catch(() => undefined)) as TaskRecord | undefined),
         }
       : {}),
+    // #1246: before the pane, the crew's in-session module (waits for it to say hello).
+    sendFirstTurnPlugin: (o: { taskId: string; project: string; name: string; message: string }) =>
+      pluginSubmitViaDaemon(squadrantdCall, { role: "crew", taskId: o.taskId }, o.message, `${o.project}:${o.name}`, FIRST_TURN_PLUGIN_WAIT_MS),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
     getFreePort,
     sendCodexFirstTurn,
@@ -237,6 +242,7 @@ export async function runCrewSend(project: string, name: string, message: string
       controlChannels,
       controlChannelMode: (agent) => resolveControlChannelMode(cfg.defaults.controlChannel, agent),
       onChannelLog: (m) => console.error(chalk.dim(m)),
+      pluginSubmit: (target, text, label) => pluginSubmitOrType(squadrantdCall, target, text, label),
     }, opts);
   } finally {
     receipts.stop();
@@ -524,8 +530,9 @@ crewCommand
   .action(async (project: string, name: string, opts: { keep?: string; cancel?: boolean }) => {
     try {
       if (opts.cancel) {
-        const { cancelled } = await cancelCrewCompact(project, name, squadrantdCall);
-        console.log(cancelled ? chalk.green(`✔ Compact cancelled for ${project}:${name} — sends to it are no longer held.`) : chalk.dim(`No compact queued for ${project}:${name}.`));
+        const r = await cancelCrewCompact(project, name, squadrantdCall);
+        const line = crewCompactCancelLine(project, name, r);
+        console.log(r.cancelled ? chalk.green(`✔ ${line}`) : chalk.dim(line));
         return;
       }
       const { agent, joined } = await requestCrewCompact(project, name, opts.keep, squadrantdCall);

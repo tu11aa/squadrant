@@ -966,7 +966,7 @@ describe("squadrant crew send/read/close/list", () => {
 
     // The list to check state, then task.started (marks the next turn-end as the reply); never a reopen.
     // (#1051: the compact-hold probe comes first and is not part of the state transition.)
-    const calls = (squadrantdCall.mock.calls as Array<[{ kind: string; event?: { type: string } }]>).map(([req]) => req).filter((r) => r.kind !== "crew-compact-state");
+    const calls = (squadrantdCall.mock.calls as Array<[{ kind: string; event?: { type: string } }]>).map(([req]) => req).filter((r) => r.kind !== "crew-compact-state" && r.kind !== "plugin-submit");
     expect(calls.map((r) => r.kind)).toEqual(["list", "event"]);
     expect(calls[1].event?.type).toBe("task.started");
     expect(sendToPane).toHaveBeenCalledWith(

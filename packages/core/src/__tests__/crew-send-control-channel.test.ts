@@ -22,6 +22,9 @@ function harness(opts: {
   channel?: ControlChannel;
   paneDelivered?: boolean;
   paneReason?: "no-agent";
+  provider?: string;
+  pluginSubmit?: (target: unknown, text: string, label: string) => Promise<boolean>;
+  noTask?: boolean;
 } = {}) {
   const logs: string[] = [];
   const sendToPane = vi.fn(async () => ({ delivered: opts.paneDelivered ?? true, ...(opts.paneReason ? { reason: opts.paneReason } : {}) }));
@@ -32,13 +35,14 @@ function harness(opts: {
     readPaneScreen: async () => "",
   } as never;
   const deps = {
-    listTasks: async () => [{ id: "t1", name: NAME, project: PROJECT, state: "working",
-                              provider: "opencode", createdAt: 1, serverPort: 4096 }],
+    listTasks: async () => opts.noTask ? [] : [{ id: "t1", name: NAME, project: PROJECT, state: "working",
+                              provider: opts.provider ?? "opencode", createdAt: 1, serverPort: 4096 }],
     emitEvent: async () => {},
     sendToPane,
     controlChannels: [opts.channel ?? makeChannel()],
     controlChannelMode: () => opts.mode ?? "off",
     onChannelLog: (m: string) => logs.push(m),
+    ...(opts.pluginSubmit ? { pluginSubmit: opts.pluginSubmit } : {}),
   } as never;
   return { runtime, deps, sendToPane, logs };
 }
@@ -264,5 +268,56 @@ describe("runCrewSend — sender frame (#1029)", () => {
     await runCrewSend(PROJECT, NAME, "📨 crew:x → done", runtime, "ws", deps);
     const sent = (sendToPane.mock.calls as unknown as Array<[unknown, string]>)[0][1];
     expect(sent.split("\n").filter((l) => l.startsWith("📨"))).toHaveLength(1);
+  });
+});
+
+describe("runCrewSend — in-session module (#1246)", () => {
+  const claudeChannel = () => makeChannel({ name: "claude-peer", agent: "claude" });
+
+  it("channel gone: module takes it, no pane paste, framed text", async () => {
+    const pluginSubmit = vi.fn(async () => true);
+    const { runtime, deps, sendToPane } = harness({ mode: "on", provider: "claude", channel: claudeChannel(), pluginSubmit });
+    (deps as any).controlChannels = [makeChannel({ name: "claude-peer", agent: "claude", send: async () => ({ status: "gone" }) as DeliveryOutcome })];
+    await runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
+    expect(pluginSubmit).toHaveBeenCalledWith({ role: "crew", taskId: "t1" }, expect.stringMatching(/^📨 captain:proj → crew\.send[^\n]*\nhi$/), "proj:crew-1");
+    expect(sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("mode off: module tried first", async () => {
+    const pluginSubmit = vi.fn(async () => true);
+    const { runtime, deps, sendToPane } = harness({ mode: "off", provider: "claude", pluginSubmit });
+    await runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
+    expect(pluginSubmit).toHaveBeenCalledOnce();
+    expect(sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("module false: pane path as today", async () => {
+    const pluginSubmit = vi.fn(async () => false);
+    const { runtime, deps, sendToPane } = harness({ mode: "off", provider: "claude", pluginSubmit });
+    await runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
+    expect(sendToPane).toHaveBeenCalledOnce();
+  });
+
+  it("no task record: module not tried", async () => {
+    const pluginSubmit = vi.fn(async () => true);
+    const { runtime, deps, sendToPane } = harness({ mode: "off", noTask: true, pluginSubmit });
+    await runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
+    expect(pluginSubmit).not.toHaveBeenCalled();
+    expect(sendToPane).toHaveBeenCalledOnce();
+  });
+
+  it("non-claude provider: module not tried", async () => {
+    const pluginSubmit = vi.fn(async () => true);
+    const { runtime, deps } = harness({ mode: "off", provider: "opencode", pluginSubmit });
+    await runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
+    expect(pluginSubmit).not.toHaveBeenCalled();
+  });
+
+  it("channel held: still throws, module not tried", async () => {
+    const pluginSubmit = vi.fn(async () => true);
+    const { runtime, deps } = harness({ mode: "on", provider: "claude", pluginSubmit });
+    (deps as any).controlChannels = [makeChannel({ name: "claude-peer", agent: "claude", send: async () => ({ status: "held", via: "claude-peer", reason: "awaiting approval" }) as DeliveryOutcome })];
+    await expect(runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps)).rejects.toThrow(/held/);
+    expect(pluginSubmit).not.toHaveBeenCalled();
   });
 });

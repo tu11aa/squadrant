@@ -9,6 +9,8 @@ import type { DaemonSnapshotInputs } from "../snapshot.js";
 import type { DaemonContext } from "./context.js";
 import { resolveRouterCredentials } from "../router/credentials.js";
 import { reloadDaemonConfig } from "./config-reload.js";
+import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
+import { parseThreadRef } from "../plugin-control/thread-rpc.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
@@ -108,6 +110,42 @@ export function createServer(
       if (msg.kind === "crew-compact-done") {
         ctx.crewCompactDone?.(msg.taskId as string);
         return { ok: true };
+      }
+      // #1246: a CLI sender asks the daemon to try the in-session module before its own typed path.
+      if (msg.kind === "plugin-submit") {
+        const target = parseSubmitTarget(msg.target);
+        const text = parseSubmitText(msg.text);
+        if (!ctx.pluginSubmit) return { sent: false, why: "not-answering" };
+        const wait = typeof msg.waitAnsweringMs === "number" && msg.waitAnsweringMs > 0 ? msg.waitAnsweringMs : undefined;
+        return ctx.pluginSubmit(target, text, typeof msg.label === "string" && msg.label ? msg.label : "plugin-submit", wait);
+      }
+      // #1196: pane threads run as agents inside the captain's own session.
+      if (msg.kind === "plugin-thread-open") {
+        const project = parseThreadRef(msg, "project");
+        const topic = parseThreadRef(msg, "topic");
+        if (!ctx.pluginThread) return { opened: false, why: "not-answering" };
+        const crews = Array.isArray(msg.crews) ? msg.crews.filter((c: unknown): c is string => typeof c === "string") : [];
+        const captainSessionId = typeof msg.captainSessionId === "string" && msg.captainSessionId ? msg.captainSessionId : null;
+        return ctx.pluginThread.open({ project, topic, crews, captainSessionId });
+      }
+      if (msg.kind === "plugin-thread-park") {
+        const project = parseThreadRef(msg, "project");
+        const id = parseThreadRef(msg, "id");
+        if (typeof msg.decision !== "string") throw new Error("plugin-thread-park: decision must be a string");
+        if (!ctx.pluginThread) throw new Error("plugin-thread-park: plugin control is not running in this daemon");
+        return ctx.pluginThread.park(project, id, msg.decision);
+      }
+      if (msg.kind === "plugin-thread-close") {
+        const project = parseThreadRef(msg, "project");
+        const id = parseThreadRef(msg, "id");
+        if (!ctx.pluginThread) throw new Error("plugin-thread-close: plugin control is not running in this daemon");
+        return ctx.pluginThread.close(project, id);
+      }
+      if (msg.kind === "plugin-thread-park-request") {
+        const project = parseThreadRef(msg, "project");
+        const id = parseThreadRef(msg, "id");
+        if (!ctx.pluginThread) return { picked: false, why: "not-answering" };
+        return ctx.pluginThread.parkRequest(project, id);
       }
       // Live config reload: `projects add` etc. apply without bouncing the daemon.
       if (msg.kind === "config-reload") {

@@ -333,6 +333,11 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
   if (!sid) return;
   const { stateRoot, project } = o;
   const now = o.now ?? Date.now();
+  // #1196: a fork's or subagent's own events carry agent_id and are not the captain's turn; only its tool calls
+  // (below) keep refreshing busy. Its permission dialog is the exception: it shows on the captain's screen (#1218).
+  // A non-empty string, as decideSubagentCrewSignal reads it.
+  const isSubagent = typeof p?.agent_id === "string" && p.agent_id !== "";
+  if (isSubagent && o.sub !== "pre-tool-use" && o.sub !== "permission-request") return;
   switch (o.sub) {
     case "session-start":
       await setGeneration(stateRoot, project, sid);
@@ -347,7 +352,7 @@ export async function recordCaptainHook(o: { stateRoot: string; project: string;
       for (const seq of extractFramedSeqs(p?.prompt)) await ackReceipt({ stateRoot, project, seq, gen: sid, now });
       return;
     case "pre-tool-use":
-      await setCaptainBusy(stateRoot, project, true, now, sid, p?.agent_id === undefined ? p?.tool_name === "AskUserQuestion" : undefined);
+      await setCaptainBusy(stateRoot, project, true, now, sid, !isSubagent ? p?.tool_name === "AskUserQuestion" : undefined);
       return;
     case "permission-request":
       await setCaptainBusy(stateRoot, project, true, now, sid, true);

@@ -11,6 +11,7 @@ import { startDaemon } from "@squadrant/core";
 import { shellQuote } from "@squadrant/core";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { captainTranscriptPath } from "./lib/captain-context.js";
+import { resendFirstTurnViaModule } from "./lib/first-turn-resend.js";
 import { appendCaptainMessage, readCursor, createTelegramClient, createTelegramBridge, createEnsureCaptainAlive, writeExitMarker, createRouterService, shouldBuildRouterService, createInboundLifecycle, createCaptainPaneReader, notePaneScreen } from "@squadrant/core";
 import { reduceLifecycle } from "@squadrant/core";
 import type { TelegramBridge } from "@squadrant/core";
@@ -451,7 +452,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     // crews (or a spawn that fell back to a first-turn send) get the brief.
     // rec.task is a title: without init.md the brief comes from brief.md / the dispatch entry (old records hold it whole).
     const message = await firstTurnResendMessage(ctx.stateRoot, rec);
-    return resendCrewFirstTurn(resendRuntime, captainName, rec.project, rec.name, message);
+    return resendFirstTurnViaModule(rec, message, ctx.pluginSubmit, () =>
+      resendCrewFirstTurn(resendRuntime, captainName, rec.project, rec.name!, message));
   });
 
   // ── launchHeadless default ────────────────────────────────────────────────

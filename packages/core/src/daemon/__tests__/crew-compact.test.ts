@@ -5,6 +5,7 @@ import { createCrewCompact } from "../crew-compact.js";
 import { reduce } from "../../state-machine.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
+import { REGISTRY_CLOSED, type PluginOffer, type PluginResult, type PluginRoute } from "../../plugin-control/types.js";
 
 const SURFACE = { workspaceId: "w", surfaceId: "s", title: "🔧 demo:crew-1" };
 const BUSY = "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)\n╭──╮\n│ > │\n╰──╯";
@@ -13,7 +14,7 @@ const IDLE = "╭──╮\n│ > │\n╰──╯\n  ⏵⏵ accept edits on";
 const rec = (o: Partial<TaskRecord> = {}): TaskRecord =>
   ({ id: "t1", project: "demo", name: "crew-1", provider: "claude", state: "awaiting-input", createdAt: 1, ...o }) as TaskRecord;
 
-function harness(o: { task?: Partial<TaskRecord>; screens?: string[]; send?: () => Promise<void>; holdMs?: number; surface?: boolean; hangSurface?: boolean; notify?: (p: string, t: string) => void } = {}) {
+function harness(o: { task?: Partial<TaskRecord>; screens?: string[]; send?: () => Promise<void>; holdMs?: number; surface?: boolean; hangSurface?: boolean; notify?: (p: string, t: string) => void; plugin?: PluginRoute } = {}) {
   let t = 1000;
   const logs: string[] = [];
   const task = rec({ attempts: [], ...o.task });
@@ -27,7 +28,7 @@ function harness(o: { task?: Partial<TaskRecord>; screens?: string[]; send?: () 
   } as unknown as DaemonSurfaceDriver;
   // #1089: endTurn runs the real reducer over the shared record, as the daemon's ingest does.
   const c = createCrewCompact({
-    cmux, log: (l) => logs.push(l), now: () => t, holdMs: o.holdMs, notify: o.notify,
+    cmux, log: (l) => logs.push(l), now: () => t, holdMs: o.holdMs, notify: o.notify, plugin: o.plugin,
     endTurn: (_p, id) => { Object.assign(task, reduce(task, { type: "task.turn.completed", id, turnId: "compact" }, t)); },
     tasks: () => [task], captainTitle: () => "demo-captain",
     injectedSurfaces: o.surface === false ? {} : { "demo:crew-1": SURFACE },
@@ -396,5 +397,230 @@ describe("crew compact", () => {
     h.c.compactBegin("demo", "t1");
     h.c.compactDone("t1");
     expect(h.task.state).toBe("blocked");
+  });
+});
+
+// #1245: crew compact through the in-session plugin module; the typed path is the fallback.
+describe("crew compact via the plugin module", () => {
+  function route(offer: PluginOffer | (() => Promise<PluginOffer>)) {
+    const offer_ = vi.fn(async (..._a: unknown[]) => (typeof offer === "function" ? offer() : offer));
+    return { plugin: { offer: offer_ } as unknown as PluginRoute, offer: offer_ };
+  }
+  const picked = () => {
+    let settle!: (r: PluginResult) => void;
+    const result = new Promise<PluginResult>((r) => { settle = r; });
+    return { offer: { picked: true, result } as PluginOffer, settle };
+  };
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+  it("module path: no cmux.send, hold set, DONE notice after result done", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const r = route(p.offer);
+    const h = harness({ plugin: r.plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1", "keep PR 7");
+    await h.c.tick(); // idle poll 1
+    expect(r.offer).not.toHaveBeenCalled();
+    await h.c.tick(); // idle poll 2 -> offer
+    expect(r.offer).toHaveBeenCalledWith({ role: "crew", taskId: "t1" }, { verb: "compact", args: { instructions: "keep PR 7" } });
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(0);
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(true);
+    expect(h.logs.some((l) => l.endsWith("sent via plugin"))).toBe(true);
+    p.settle({ status: "done" });
+    await flush();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    expect(notices.some((n) => n.startsWith("CREW COMPACT DONE"))).toBe(true);
+  });
+
+  it("long keep goes to the module verbatim", async () => {
+    const keep = "k".repeat(1600);
+    const r = route(picked().offer);
+    const h = harness({ plugin: r.plugin });
+    await h.c.request("demo", "crew-1", keep);
+    await h.c.tick(); await h.c.tick();
+    expect((r.offer.mock.calls[0][1] as { args: { instructions: string } }).args.instructions).toBe(keep);
+  });
+
+  it("a keep over the module limit is refused at request", async () => {
+    const h = harness({ plugin: route(picked().offer).plugin });
+    await expect(h.c.request("demo", "crew-1", "k".repeat(20_001))).rejects.toThrow("keep text too long (max 20000 chars)");
+  });
+
+  it("rejected => NOT RUN notice, hold released, no typed send, no lapse notice", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    p.settle({ status: "rejected", reason: "busy" });
+    await flush();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(notices).toEqual(["CREW COMPACT NOT RUN [demo:crew-1] — busy. The crew was NOT compacted; re-run 'squadrant crew compact demo crew-1' when you want it."]);
+    h.advance(60 * 60_000);
+    await h.c.tick();
+    expect(notices).toHaveLength(1);
+  });
+
+  it("a done result after SessionStart(compact) already released the hold sends nothing more", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.c.compactDone("t1"); // SessionStart(compact) first
+    notices.length = 0;
+    p.settle({ status: "done" });
+    await flush();
+    expect(notices).toEqual([]);
+  });
+
+  it("a failed result after SessionStart(compact) released the hold sends no contradicting NOT RUN", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.c.compactDone("t1");
+    notices.length = 0;
+    p.settle({ status: "failed", reason: "late." });
+    await flush();
+    expect(notices).toEqual([]);
+  });
+
+  it("a done result after the hold lapsed sends one DONE (late) correction", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, holdMs: 1000, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.advance(2000);
+    await h.c.tick(); // lapses
+    expect(notices.some((n) => n.startsWith("CREW COMPACT UNCONFIRMED"))).toBe(true);
+    notices.length = 0;
+    p.settle({ status: "done" });
+    await flush();
+    expect(notices).toEqual(["CREW COMPACT DONE (late) [demo:crew-1] — the module finished after the hold lapsed."]);
+  });
+
+  it("a rejected result after the hold lapsed sends the NOT RUN notice", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, holdMs: 1000, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.advance(2000);
+    await h.c.tick();
+    notices.length = 0;
+    p.settle({ status: "rejected", reason: "busy" });
+    await flush();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/^CREW COMPACT NOT RUN \[demo:crew-1\] — busy\. The crew was NOT compacted/);
+  });
+
+  it("a registry-closed result sends no notice", async () => {
+    const notices: string[] = [];
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    p.settle({ status: "failed", reason: REGISTRY_CLOSED });
+    await flush();
+    expect(notices).toEqual([]);
+    expect(h.logs.some((l) => l.includes("plugin control closed"))).toBe(true);
+  });
+
+  it("cancel does not stop a compact the module already picked up", async () => {
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(h.c.cancel("demo", "crew-1")).toEqual({ cancelled: false, running: true });
+    expect(h.logs.some((l) => l.includes("already running in the session — cannot be cancelled"))).toBe(true);
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(true);
+  });
+
+  it("with the module not answering, the typed path still needs two idle screen reads", async () => {
+    const h = harness({ plugin: route({ picked: false, why: "not-answering" }).plugin, screens: [IDLE] });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); // module poll 1
+    await h.c.tick(); // module poll 2 -> not answering -> typed: idle screen read 1
+    expect(h.send).not.toHaveBeenCalled();
+    await h.c.tick(); // idle screen read 2
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("not-picked => typed /compact in the same tick", async () => {
+    const h = harness({ plugin: route({ picked: false, why: "not-picked" }).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick();
+    await h.c.tick();
+    await h.c.tick(); // typed path keeps its own two idle screen reads
+    expect(h.send).toHaveBeenCalledWith(SURFACE, "/compact", { agent: "claude" });
+    expect(h.logs.some((l) => l.includes("plugin not-picked — typed path"))).toBe(true);
+  });
+
+  it("not-answering => typed path unchanged", async () => {
+    const h = harness({ plugin: route({ picked: false, why: "not-answering" }).plugin });
+    await h.c.request("demo", "crew-1", "x");
+    await h.c.tick(); await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledWith(SURFACE, "/compact x", { agent: "claude" });
+  });
+
+  it("an offer that throws falls through to the typed path", async () => {
+    const h = harness({ plugin: route(async () => { throw new Error("boom"); }).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(h.logs.some((l) => l.includes("plugin offer failed (boom)"))).toBe(true);
+  });
+
+  it("opencode crew is never offered", async () => {
+    const r = route(picked().offer);
+    const h = harness({ plugin: r.plugin, task: { provider: "opencode" } });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(r.offer).not.toHaveBeenCalled();
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1089: turn closed after done even without PreCompact", async () => {
+    const p = picked();
+    const h = harness({ plugin: route(p.offer).plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    h.task.state = "working";
+    p.settle({ status: "done" });
+    await flush();
+    expect(h.task.state).toBe("awaiting-input");
+  });
+});
+
+// backlog N-compact-idle-screen: the module path never reads the screen, so a spinner-like footer cannot drop it.
+describe("crew compact module path ignores the screen", () => {
+  it("module path ignores a working-spinner footer on screen", async () => {
+    const offer = vi.fn(async (): Promise<PluginOffer> => ({ picked: true, result: new Promise<PluginResult>(() => {}), dropped: new Promise<string>(() => {}) }));
+    const h = harness({ screens: [BUSY], plugin: { offer } as unknown as PluginRoute });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(offer).toHaveBeenCalledTimes(1);
+    expect(h.logs.some((l) => l.endsWith("sent via plugin"))).toBe(true);
+  });
+});
+
+// #1246: the module's draft report defers the typed /compact.
+describe("crew compact typed path with the module's input state", () => {
+  it("module draft defers the typed /compact; empty does not skip the guarded send", async () => {
+    const state = { input: "draft" };
+    const plugin = { offer: async () => ({ picked: false, why: "not-answering" }), moduleState: () => state } as unknown as PluginRoute;
+    const h = harness({ plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick(); await h.c.tick();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.c.pendingCount()).toBe(1);
+    state.input = "empty";
+    await h.c.tick(); await h.c.tick();
+    expect(h.send).toHaveBeenCalledTimes(1);
   });
 });
