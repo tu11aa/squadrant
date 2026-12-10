@@ -206,6 +206,18 @@ describe("claude driver — #759 --messaging-socket-path ordering", () => {
       expect(() => driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew", settingsPath: "/tmp/r.json" })).toThrow(/#1046/);
     });
 
+    it("#1245 loads plugin dirs from the isolated runtime dir", () => {
+      process.env.SQUADRANT_CONFIG = "/tmp/sq-dev/config.json";
+      expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew" })).toContain("--plugin-dir /tmp/sq-dev/plugin-crew");
+      expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "command" })).toContain("--plugin-dir /tmp/sq-dev/plugin");
+    });
+
+    it("#1245 default config keeps the production plugin dir byte-identical", () => {
+      delete process.env.SQUADRANT_CONFIG;
+      const home = process.env.HOME;
+      expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew" })).toContain(`--plugin-dir ${home}/.config/squadrant/plugin-crew`);
+    });
+
     it("default config adds no flags", () => {
       delete process.env.SQUADRANT_CONFIG;
       expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew" })).not.toContain("--setting-sources");

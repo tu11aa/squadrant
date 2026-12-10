@@ -142,9 +142,9 @@ export async function runCrewTakeover(
   return target;
 }
 
-export async function squadrantdCall(req: unknown): Promise<unknown> {
+export async function squadrantdCall(req: unknown, opts: { timeoutMs?: number } = {}): Promise<unknown> {
   try {
-    return await sendRequest(SOCK, req);
+    return await sendRequest(SOCK, req, opts.timeoutMs);
   } catch (e) {
     // Only an unreachable socket means the request never landed: then re-sending is safe and
     // starting a down daemon helps. A timeout (busy daemon) or a daemon-reported error means it
@@ -156,8 +156,11 @@ export async function squadrantdCall(req: unknown): Promise<unknown> {
     let lastErr: unknown;
     for (let i = 0; i < 3; i++) {
       try {
-        return await sendRequest(SOCK, req);
+        return await sendRequest(SOCK, req, opts.timeoutMs);
       } catch (e) {
+        // Only a still-unreachable socket is retried. A retry that reached the daemon (its error reply, a timeout, a
+        // lost connection) may have been acted on: stop, never re-send it.
+        if (!isSocketUnreachableError(e)) throw e;
         lastErr = e;
         await new Promise((r) => setTimeout(r, 200));
       }

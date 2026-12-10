@@ -91,6 +91,11 @@ function mirrorPluginSubset(src: string, dest: string, skills: string[]): void {
   fs.mkdirSync(dest, { recursive: true });
   mirrorDir(path.join(src, ".claude-plugin"), path.join(dest, ".claude-plugin"));
 
+  const hooksSrc = path.join(src, "hooks");
+  const hooksDest = path.join(dest, "hooks");
+  if (fs.existsSync(hooksSrc)) mirrorDir(hooksSrc, hooksDest);
+  else fs.rmSync(hooksDest, { recursive: true, force: true });
+
   const skillsDest = path.join(dest, "skills");
   fs.mkdirSync(skillsDest, { recursive: true });
   for (const name of skills) {

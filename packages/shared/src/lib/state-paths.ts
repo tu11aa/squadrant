@@ -20,6 +20,14 @@ export function isolatedConfigDir(): string | null {
 }
 
 /**
+ * #1245: where session launches read the runtime copy (plugin, plugin-crew,
+ * templates): the isolated config dir under a dev daemon, else ~/.config/squadrant.
+ */
+export function runtimeDir(): string {
+  return isolatedConfigDir() ?? defaultConfigDir();
+}
+
+/**
  * #1046: an isolated daemon's own claude settings file, used in place of the
  * user's global ~/.claude/settings.json (which only the production daemon
  * manages). null for the default config.
@@ -43,7 +51,9 @@ export function isolatedSessionEnvPrefix(): string {
   if (!dir) return "";
   const bin = join(dir, "bin");
   const path = existsSync(join(bin, "squadrant")) ? `PATH=${shq(bin)}:"$PATH" ` : "";
-  return `${path}SQUADRANT_CONFIG=${shq(resolve(process.env.SQUADRANT_CONFIG!))} `;
+  // A dev daemon's workspace dir too: session hooks (captain session registry, handoff) would otherwise write the real one.
+  const ws = process.env.SQUADRANT_WORKSPACE_DIR ? `SQUADRANT_WORKSPACE_DIR=${shq(resolve(process.env.SQUADRANT_WORKSPACE_DIR))} ` : "";
+  return `${path}SQUADRANT_CONFIG=${shq(resolve(process.env.SQUADRANT_CONFIG!))} ${ws}`;
 }
 
 /** The user-scope `squadrant mcp` registration, re-added for isolated sessions. */
@@ -77,6 +87,11 @@ export function stateRoot(): string {
   const isolated = isolatedConfigDir();
   if (isolated) return join(isolated, "state");
   return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "squadrant");
+}
+
+/** #1245: the daemon's plugin control socket; `root` defaults to stateRoot(). */
+export function pluginControlSocketPath(root: string = stateRoot()): string {
+  return join(root, "plugin-control", "control.sock");
 }
 
 /** Daemon log directory; follows stateRoot(). */

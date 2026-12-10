@@ -21,6 +21,8 @@ import type { PaneRef } from "@squadrant/shared";
 import type { Store } from "../store.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import type { DaemonContext } from "./context.js";
+import { offerSubmit } from "../plugin-control/submit.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 import type { LivenessRegistry } from "./liveness-registry.js";
 
 const CURSOR_SUBSCRIBER = "captain";
@@ -577,6 +579,16 @@ export function createDelivery(
             ? (agent ? ctx.captainChannels?.[agent] : undefined)
             : ctx.captainChannel;
           const mode = ctx.captainChannelMode?.() ?? "off";
+          // #1246: a Claude (or legacy, unresolved) captain can take the message through its in-session
+          // module. Only a pickup counts; the controller's ruling is to ack on pickup, since a re-offer
+          // would submit twice and the typed path never runs after pickup.
+          const moduleCapable = !ctx.captainAgentFor || agent === "claude";
+          const offerModule = async (): Promise<boolean> => {
+            if (!moduleCapable) return false;
+            const r = await offerSubmit(ctx.plugin, { role: "captain", project }, text, { label: `captain ${project}`, log });
+            if (r.sent) ackNow = true;
+            return r.sent;
+          };
 
           if (picked) {
             // #667 slice 4: try the native channel first. A throw here must never
@@ -612,12 +624,18 @@ export function createDelivery(
                 log(`captain-channel ${project}: no live opencode server — falling back to pane`);
               }
             }
-            // claude with a channel: fall through to the pane, unchanged.
+            // claude with a channel: the in-session module, else the pane, unchanged.
+            if (await offerModule()) return;
           } else if (ctx.captainAgentFor && (agent === "claude" || agent === "opencode")) {
             // #786: the daemon knows the agent, and it needs a channel it does not
             // have. Never guess at a pane.
+            if (await offerModule()) return;
             if (mode !== "off") throw new DeferDelivery(null, "no-channel");
           }
+
+          if (!picked && !ctx.captainAgentFor && (await offerModule())) return;
+          // #1246: the module may know the box holds a draft or a dialog; that only defers.
+          if (moduleCapable) { const d = moduleInputDefer(ctx.plugin, { role: "captain", project }); if (d) throw d; }
 
           // #786: carry the captain's agent into the pane path so it picks the
           // right input-box grammar — the opencode gate vs the claude parser.

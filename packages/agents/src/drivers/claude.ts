@@ -1,7 +1,7 @@
 import { execSync } from "node:child_process";
 import type { AgentDriver, AgentProbeResult, AgentSession, SpawnOptions, AgentResult } from "./types.js";
 import { listClaudeSessions } from "../sessions/claude-sessions.js";
-import { isolatedClaudeFlags } from "@squadrant/shared";
+import { isolatedClaudeFlags, runtimeDir } from "@squadrant/shared";
 import { styledPromptFile } from "@squadrant/core";
 
 export function createClaudeDriver(): AgentDriver {
@@ -83,7 +83,7 @@ export function createClaudeDriver(): AgentDriver {
       // synced by ensureRuntimeSynced — the harness lists only skills that
       // role actually needs, instead of all 16 squadrant ships.
       const pluginSubdir = opts.role === "crew" ? "plugin-crew" : "plugin";
-      const pluginDir = `${process.env.HOME}/.config/squadrant/${pluginSubdir}`;
+      const pluginDir = `${runtimeDir()}/${pluginSubdir}`;
       cmd += ` --plugin-dir ${pluginDir}`;
 
       // `--add-dir <dir>` is variadic and would swallow a following positional

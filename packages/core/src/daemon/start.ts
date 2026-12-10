@@ -15,6 +15,11 @@ import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import { readCaptainAddress } from "../captain-record.js";
 import { createCrewCompact } from "./crew-compact.js";
+import { createPluginControl, type PluginControl } from "../plugin-control/index.js";
+import { createPluginSubmit } from "../plugin-control/submit.js";
+import { createPluginThread } from "../plugin-control/thread-rpc.js";
+import { openPaneRecords, threadEventHandler } from "../plugin-control/pane-threads.js";
+import { DEFAULT_MAX_THREADS } from "../threads.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
 import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
@@ -27,7 +32,7 @@ import { projectHealth, deriveCaptainState, type ComponentHealth } from "../live
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   loadConfig, TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, daemonLogPath, legacyDaemonLogPath, resolveReadPath,
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, daemonLogPath, legacyDaemonLogPath, resolveReadPath,
 } from "@squadrant/shared";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
@@ -415,7 +420,25 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   }
 
   let compactTimer: NodeJS.Timeout | undefined;
+  let pluginControl: PluginControl | undefined;
   if (daemonCmux) {
+    // #1245: the in-session module's control socket; mode is read per offer (no bounce).
+    pluginControl = createPluginControl({
+      socketPath: pluginControlSocketPath(stateRoot),
+      log,
+      mode: () => resolvePluginControlMode(loadConfig().defaults),
+      // #1196: pane-thread hello list and park/lost events; the registry exists once createPluginControl returns.
+      threads: {
+        openPane: (project) => openPaneRecords(stateRoot, project),
+        onEvent: (ev) => threadEventHandler({
+          route: pluginControl!.registry, stateRoot, workspaceDir: (project) => workspacePath(project), now: () => new Date(), log,
+        })(ev),
+      },
+    });
+    const captainNotify = async (project: string, text: string) => {
+      await Promise.resolve(ctx.notifyFault(project, text));
+      ctx.telegramBridge?.pushRaw(project, text);
+    };
     // #1179: one delivery hold, shared by compact and restart.
     const captainHold = createCaptainHold();
     const captainActivity = (project: string) => ctx.activity.get(`captain:${project}`);
@@ -425,6 +448,8 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       hold: captainHold,
       activity: captainActivity,
       injectedSurfaces: ctx.opts.captainSurfaces,
+      plugin: pluginControl.registry,
+      notify: captainNotify,
       undeliveredCount: (project) => compactBacklogCount(stateRoot, project),
       deliveryBusy: (project) => ctx.deliveryBusy?.(project) ?? false,
       // #1038: straight over the peer channel (not the mailbox — the compact hold gates that, and a
@@ -435,6 +460,21 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
         const r = await deliverToCaptain(project, frameMessage({ from: "daemon", project, kind: "compact.resume" }, COMPACT_RESUME_TEXT), { channel, mode: ctx.captainChannelMode?.() ?? "off", log });
         if (!r.handled) log(`captain-compact ${project}: resume message not sent — no captain channel`);
       },
+    });
+    ctx.plugin = pluginControl.registry;
+    ctx.pluginSubmit = createPluginSubmit({
+      route: pluginControl.registry,
+      log,
+      notify: captainNotify,
+      projectOfTask: (id) => store.listAll().find((t) => t.id === id)?.project,
+    });
+    ctx.pluginThread = createPluginThread({
+      route: pluginControl.registry,
+      stateRoot,
+      maxThreads: () => loadConfig().defaults.maxThreads ?? DEFAULT_MAX_THREADS,
+      workspaceDir: (project) => workspacePath(project),
+      now: () => new Date(),
+      log,
     });
     ctx.requestCaptainCompact = compact.request;
     ctx.captainDeliveryHeld = captainHold.held;
@@ -449,14 +489,12 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       resolveSurface: compact.resolveSurface,
       activity: captainActivity,
       agentFor: captainAgent,
+      plugin: pluginControl.registry,
       signal: (pid) => { process.kill(pid, "SIGTERM"); },
       channelExpected: (project) => (captainAgent(project) ?? "claude") === "claude" && (ctx.captainChannelMode?.() ?? "off") !== "off",
       host: () => ctx.captainRestartHost,
       deliveryBusy: (project) => ctx.deliveryBusy?.(project) ?? false,
-      notify: async (project, text) => {
-        await Promise.resolve(ctx.notifyFault(project, text));
-        ctx.telegramBridge?.pushRaw(project, text);
-      },
+      notify: captainNotify,
     });
     ctx.requestCaptainRestart = restart.request;
     ctx.captainRestartState = restart.state;
@@ -466,6 +504,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       tasks: (project) => store.list(project),
       notify: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon" }),
       endTurn: (project, id) => ingest(project)({ type: "task.turn.completed", id, turnId: "compact" }),
+      plugin: pluginControl.registry,
     });
     crewHasPane = crewCompact.hasPane;
     ctx.requestCrewCompact = crewCompact.request;
@@ -585,6 +624,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       try { ctx.telegramBridge?.stop(); } catch { /* best-effort */ }
       try { ctx.codexDriver.stop?.(); } catch { /* best-effort */ }
       for (const kill of ctx.activeHeadlessKills) kill();
+      try { await pluginControl?.close(); } catch { /* best-effort */ }
       try { await ctx.routerService?.stop(); } catch { /* best-effort */ }
       return new Promise<void>((resolve) => server.close(() => { log(`exit-complete pid=${process.pid}`); resolve(); }));
     },
