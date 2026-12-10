@@ -57,4 +57,18 @@ describe("squadrantdCall after the request was written", () => {
     await expect(squadrantdCall({ kind: "plugin-submit" })).rejects.toThrow(/timed out/);
     expect(sendRequest).toHaveBeenCalledTimes(2);
   });
+
+  it("a retry the daemon answered with an error is thrown at once, never re-sent (#1196: plugin-thread-*)", async () => {
+    vi.mocked(sendRequest)
+      .mockRejectedValueOnce(UNREACHABLE)
+      .mockRejectedValueOnce(new Error("thread x: something failed after pickup"));
+    await expect(squadrantdCall({ kind: "plugin-thread-open" })).rejects.toThrow(/after pickup/);
+    expect(sendRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries only while the socket stays unreachable", async () => {
+    vi.mocked(sendRequest).mockRejectedValueOnce(UNREACHABLE).mockRejectedValueOnce(UNREACHABLE).mockResolvedValueOnce("ok");
+    await expect(squadrantdCall({ kind: "list" })).resolves.toBe("ok");
+    expect(sendRequest).toHaveBeenCalledTimes(3);
+  });
 });

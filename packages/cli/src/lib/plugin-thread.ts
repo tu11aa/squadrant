@@ -13,7 +13,8 @@ const REPLY_MARGIN_MS = 10_000;
 const OPEN_TIMEOUT_MS = 120_000 + PICKUP_MS + REPLY_MARGIN_MS;
 const SHORT_TIMEOUT_MS = PICKUP_MS + REPLY_MARGIN_MS;
 
-const UNKNOWN_KIND = /(unknown|unhandled).*kind/i; // an older daemon's reply to a kind it does not have (daemon.test.ts)
+/** An older daemon's reply to a kind it does not have: reduce.ts's exact text. */
+const UNKNOWN_KIND = /^unhandled request kind$/;
 const PLUGIN_OFF = /plugin control is not running/;
 /** Errors the daemon raises before it acts (threads.ts, thread-rpc.ts): their own message is the answer. */
 const PRE_ACTION = /^Thread cap reached|^No thread '|^Thread '[^']*' is \w+; cannot move to|^invalid (project|thread id)|must be a non-empty string$/;
