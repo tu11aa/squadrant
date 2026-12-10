@@ -12,7 +12,7 @@ type Els = Elements[RenderSurface]
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 /** Rows an ask card takes: border, title, the whole text wrapped, its notes, the buttons and the hint. */
-const cardRows = (ask: Ask, columns: number) => 5 + textRows(ask.summary, columns - 2) + (ask.reason ? 1 : 0) + (ask.more > 0 ? 1 : 0)
+const cardRows = (ask: Ask, columns: number) => 7 + textRows(ask.summary, columns - 2) + (ask.reason ? 1 : 0) + (ask.more > 0 ? 1 : 0)
 
 /**
  * An ask card: what will run (never clipped silently), and its buttons. The thread button states what it grants and is
@@ -28,7 +28,7 @@ function card(els: Els, c: ThreadController, t: ThreadView, ask: Ask) {
       <Text>{ask.summary}</Text>
       {note ? <Text color="yellow">{note}</Text> : null}
       {ask.reason ? <Text dimColor>{ask.reason}</Text> : null}
-      <Box>
+      <Box flexWrap="wrap">
         <Button key="ask-once" label="Allow once" onPress={() => c.answer(t.id, ask.id, 'once')} />
         {threadLabel ? <Button key="ask-thread" label={threadLabel} onPress={() => c.answer(t.id, ask.id, 'thread')} /> : null}
         <Button key="ask-deny" label="Deny" onPress={() => c.answer(t.id, ask.id, 'deny')} />
@@ -83,7 +83,7 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
       {ask ? card(els, c, t, ask) : null}
       {c.hiddenAsk(t.id) ? <Text color="yellow">A permission prompt may be waiting in Claude Code's own dialog.</Text> : null}
       <Input
-        key="say"
+        key={ask ? 'say-ask' : 'say'}
         value={c.draft(t.id)}
         placeholder="Reply to the thread · /park to decide"
         submitLabel="send"
