@@ -15,6 +15,8 @@ export const TOOL_STALL_BUDGET_MS = 10 * 60 * 1000;
 /**
  * #594a: how long a registered background Monitor watch may sit outstanding
  * before the daemon gives up on the exemption and treats it as abandoned.
+ * #961: equal to the highest timeout_ms the Monitor tool accepts (1h), so past
+ * it the watch has expired for certain — the marker is dropped, never stalled.
  * Deliberately generous — well above Monitor's own documented max timeout_ms
  * (1h) for a non-persistent watch — so a legitimate long CI/deploy poll is
  * never false-stalled mid-watch. This is a backstop, not the primary fix: it
@@ -35,8 +37,9 @@ export const MONITOR_STALL_BUDGET_MS = 60 * 60 * 1000;
  *    PostToolUse is a hung tool call (we know which tool). Recoverable: the next
  *    PostToolUse recovers it to `working` (state-machine / recoverStall).
  *  - interactive with NO tool in flight but a Monitor armed (pendingMonitor) →
- *    'stalled' once that watch has been outstanding past `monitorStallMs`
- *    (#594a backstop against permanent suppression — see MONITOR_STALL_BUDGET_MS).
+ *    once that watch has been outstanding past `monitorStallMs` it has expired
+ *    (#961): the marker is dropped and the record stays 'working' (or goes to
+ *    'awaiting-input' if a turn-end was vetoed by it). Never 'stalled'.
  *  - interactive with neither in flight → null. A quiet thinking turn is alive,
  *    not stalled and NOT awaiting-input (the turn never ended — real CREW IDLE
  *    comes only from the Stop hook). The daemon sweep surfaces this as a
@@ -82,7 +85,14 @@ export function evaluateStall(
     }
     if (rec.pendingMonitor) {
       if (elapsed(rec.pendingMonitor.since, now) <= monitorStallMs) return null;
-      return { ...rec, state: "stalled", lastEvent: "watchdog.monitor-stall" };
+      // #961: no Monitor outlives its own timeout (at most MONITOR_STALL_BUDGET_MS),
+      // so the watch is over, not hung. Drop the marker instead of stalling — a
+      // stall here re-fired "still running Monitor ~Nmin" for a watch long gone.
+      // A turn-end the marker vetoed (#594a) is now trusted, as in #542.
+      if (rec.lastEvent === "task.turn.completed") {
+        return { ...rec, state: "awaiting-input", pendingMonitor: undefined, lastEvent: "watchdog.monitor-expired" };
+      }
+      return { ...rec, pendingMonitor: undefined, lastEvent: "watchdog.monitor-expired" };
     }
     // Neither a hung tool nor a Monitor watch — a quiet thinking turn is alive
     // and handled by the sweep's CREW QUIET path.

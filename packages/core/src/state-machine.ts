@@ -83,9 +83,19 @@ function nextPendingMonitor(
 }
 
 /**
+ * #961: a terminal record carries no open tool window. The signal tool that ends a
+ * task (e.g. crew_signal_done) terminalizes it before its own PostToolUse, which a
+ * terminal record then absorbs — so the transition itself must drop the markers.
+ */
+export const CLEAR_TOOL_MARKERS = { pendingTool: undefined, pendingMonitor: undefined } as const;
+
+/**
  * Pure transition. `now` is injected (epoch ms) so callers control time.
  * Returns a new record; never mutates the input.
  */
+/** The `reason` of a task.blocked raised by an explicit `squadrant crew signal blocked`. */
+export const EXPLICIT_BLOCK_REASON = "crew signaled blocked";
+
 export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskRecord {
   // task.reopened is the ONE event allowed to escape a terminal state.
   // From ANY state (done/failed/stalled/awaiting-input/working) → working, or
@@ -165,8 +175,18 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       // task.blocked on an already-blocked task. Treat a repeat block as a
       // no-op so the FIRST (explicit) question wins and no duplicate CREW
       // BLOCKED fires. Terminal states are already absorbed above.
-      if (rec.state === "blocked") return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
-      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission };
+      // #1100: a DIFFERENT question from an explicit `crew signal blocked` is new information the
+      // captain must get (firePush notifies on the changed question; the state stays blocked).
+      // Auto-detected, permission and re-nudge blocks keep the #174 rule: they are echoes of the
+      // block already reported, worded differently.
+      if (rec.state === "blocked") {
+        const q = (ev.question ?? "").trim();
+        if (ev.reason === EXPLICIT_BLOCK_REASON && q && q !== (rec.question ?? "").trim()) {
+          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+        }
+        return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
+      }
+      return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission, blockedRenudgedFor: undefined };
     case "task.review":
       // #599: review-gate checkpoint. Not terminal — `crew send` (feedback)
       // or `crew approve` (task.done) are the only ways out.
@@ -186,6 +206,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       return {
         ...base,
         state: "done",
+        ...CLEAR_TOOL_MARKERS,
         resultRef: ev.resultRef,
         parseWarning: ev.parseWarning,
         // #1015: only the approve-sourced done carries a PR; record it so the ledger
@@ -195,14 +216,14 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
           : {}),
       };
     case "task.failed":
-      return { ...base, state: "failed", error: ev.error, exitCode: ev.exitCode };
+      return { ...base, ...CLEAR_TOOL_MARKERS, state: "failed", error: ev.error, exitCode: ev.exitCode };
     case "task.cancelled":
-      return { ...base, state: "cancelled" };
+      return { ...base, ...CLEAR_TOOL_MARKERS, state: "cancelled" };
     case "task.session.ended":
       // #139: the claude crew session ended (SessionEnd hook). The process is
       // gone, so terminalize instead of resuming 'working'. Reuses the silent
       // 'cancelled' state — no alarming push, just a clean terminal record.
-      return { ...base, state: "cancelled" };
+      return { ...base, ...CLEAR_TOOL_MARKERS, state: "cancelled" };
     case "task.session":
       return stampAttempt(base, { resumeRef: ev.resumeRef }, now);
     case "task.turn.started":
@@ -255,7 +276,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       return stampAttempt(base, {}, now);  // heartbeat-only
     case "task.input.requested":
     case "task.approval.requested":
-      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined };
+      return { ...stampAttempt(base, {}, now), state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
     case "task.reattached":
       return stampAttempt(base, {}, now);
     case "task.first-turn.confirmed":
@@ -271,6 +292,7 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
     case "task.quiet":
     case "task.warn":
     case "task.timeout":
+    case "task.overtime":
     case "task.reconcile-failed":
       // Synthetic notify-only events; the daemon has already updated state
       // directly via the watchdog/reconcile paths (task.quiet carries no state

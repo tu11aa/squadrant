@@ -1,7 +1,7 @@
 // #1112 replay: the 2026-11-09 night. Laptop lid closed ~17h, 61 dark wakes (~15 min
 // asleep, ~2 min awake each). Two Claude crews print network/sleep errors on every
 // wake. Assert: the captain gets at most one alert per crew per error class, and no
-// live crew is cancelled by the wall-clock ceiling.
+// live crew is cancelled by the wall-clock ceiling (spec D11: never, even on wall time).
 import { describe, it, expect } from "vitest";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -97,7 +97,7 @@ describe("sleep-night replay (#1112)", () => {
     expect(perKey.size).toBeGreaterThan(0);
     for (const [k, n] of perKey) expect(n, k).toBe(1);
     expect(warns.some((w) => /Retrying/.test(w.message))).toBe(false);
-    expect(alerts.filter((a) => a.type === "task.timeout")).toEqual([]);
+    expect(alerts.filter((a) => a.type === "task.timeout" || a.type === "task.overtime")).toEqual([]);
     expect(states).toEqual({ a: "working", b: "working" });
   });
 
@@ -114,9 +114,10 @@ describe("sleep-night replay (#1112)", () => {
     expect(statusFile.suspensions.length).toBeGreaterThan(0);
   });
 
-  it("control: without the suspension clock the same night cancels the live crews", async () => {
+  it("control: without the suspension clock the same night reaches the ceiling — CREW OVERTIME, never a cancel (D11)", async () => {
     const { alerts, states } = await replayNight(false);
-    expect(alerts.some((a) => a.type === "task.timeout")).toBe(true);
-    expect(states.a).toBe("cancelled");
+    expect(alerts.filter((a) => a.type === "task.overtime" && a.id === "a")).toHaveLength(1);
+    expect(alerts.some((a) => a.type === "task.timeout")).toBe(false);
+    expect(states.a).toBe("working");
   });
 });

@@ -18,6 +18,10 @@ async function runTick(opts: {
   outcome?: DeliveryOutcome;
   throws?: Error;
   paneDefers?: boolean;
+  /** #1100: the host is still building the captain channels. */
+  building?: boolean;
+  /** No channel and not building: the state after a failed first build attempt. */
+  noChannel?: boolean;
 }) {
   const stateRoot = freshState();
   const project = "demo";
@@ -63,12 +67,14 @@ async function runTick(opts: {
     isPidAlive: () => true,
     opts: {},
     captainChannelMode: () => opts.mode,
-    captainChannel: {
-      name: "claude-peer",
-      agent: "claude",
-      send: channelSend,
-      probe: vi.fn().mockResolvedValue({ status: "reachable", via: "claude-peer" }),
-    } as any,
+    ...(opts.building ? { captainChannelBuilding: true } : opts.noChannel ? {} : {
+      captainChannel: {
+        name: "claude-peer",
+        agent: "claude",
+        send: channelSend,
+        probe: vi.fn().mockResolvedValue({ status: "reachable", via: "claude-peer" }),
+      } as any,
+    }),
   } as any, cmux as any);
 
   let cursorAdvanced = false;
@@ -112,6 +118,17 @@ describe("captain delivery via the control channel (#667 slice 4)", () => {
 
   it("a channel throw never breaks the loop — it falls back to the pane", async () => {
     const { paneSend } = await runTick({ mode: "on", throws: new Error("socket exploded") });
+    expect(paneSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1100: while the channel is still being built, delivery waits — no pane typing, cursor holds", async () => {
+    const { paneSend, cursorAdvanced } = await runTick({ mode: "on", building: true });
+    expect(paneSend).not.toHaveBeenCalled();
+    expect(cursorAdvanced).toBe(false);
+  });
+
+  it("#1100: once the build flag is cleared (first attempt failed), delivery falls back to the pane", async () => {
+    const { paneSend } = await runTick({ mode: "on", noChannel: true });
     expect(paneSend).toHaveBeenCalledTimes(1);
   });
 

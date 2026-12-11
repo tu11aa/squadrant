@@ -1,7 +1,7 @@
 // #667 slice 2: flag-position behaviour of the control channel inside runCrewSend.
 // Everything is injected — no runtime, no daemon, no HTTP.
 import { describe, it, expect, vi } from "vitest";
-import { runCrewSend } from "../crew-spawn.js";
+import { runCrewSend, crewSendLine } from "../crew-spawn.js";
 import type { ControlChannel, DeliveryOutcome } from "../control-channel.js";
 
 const PROJECT = "proj";
@@ -119,6 +119,25 @@ describe("runCrewSend — mode: on", () => {
     });
     await runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
     expect(sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("#1073: reports the delivery state — queued and unconfirmed are not confirmed", async () => {
+    const run = async (outcome: DeliveryOutcome) => {
+      const { runtime, deps } = harness({ mode: "on", channel: makeChannel({ send: async () => outcome }) });
+      return runCrewSend(PROJECT, NAME, "hi", runtime, "ws", deps);
+    };
+    expect((await run({ status: "queued", via: "opencode-http" })).delivery).toBe("queued");
+    expect((await run({ status: "accepted", via: "opencode-http", confirmed: false })).delivery).toBe("unconfirmed");
+    expect((await run({ status: "accepted", via: "opencode-http", confirmed: true })).delivery).toBeUndefined();
+    expect((await run({ status: "accepted", via: "opencode-http" })).delivery).toBeUndefined();
+  });
+
+  it("#1073: the three success lines differ", () => {
+    const lines = [crewSendLine("p", "c"), crewSendLine("p", "c", "queued"), crewSendLine("p", "c", "unconfirmed")];
+    expect(new Set(lines).size).toBe(3);
+    expect(lines[0]).toBe("✔ Sent to p:c");
+    expect(lines[1]).toMatch(/Queued.*mid-turn/);
+    expect(lines[2]).toMatch(/not confirmed/);
   });
 
   it("falls back to the pane exactly once on gone, and logs why", async () => {

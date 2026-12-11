@@ -37,11 +37,20 @@ describe("role scoping", () => {
     expect(mcpToolList({ ...CAPTAIN, ...CREW }).map((t) => t.name)).not.toContain("crew_spawn");
   });
 
-  it("any other session gets no captain tools", () => {
+  it("thread, side, unset and unrecognised sessions list no tools (#1103)", () => {
     for (const env of [{}, { SQUADRANT_ROLE: "thread" }, { SQUADRANT_ROLE: "side" }, { SQUADRANT_ROLE: "Captain" }] as NodeJS.ProcessEnv[]) {
-      const names = mcpToolList(env).map((t) => t.name);
-      expect(names.every((n) => n.startsWith("crew_signal_"))).toBe(true);
+      expect(mcpRole(env)).toBe("other");
+      expect(mcpToolList(env)).toEqual([]);
     }
+  });
+
+  it("a crew_signal_* call from a non-crew session is refused and never reaches the daemon (#1103)", async () => {
+    for (const env of [{}, { SQUADRANT_ROLE: "thread" }, { SQUADRANT_ROLE: "side" }] as NodeJS.ProcessEnv[]) {
+      const r = await call("crew_signal_done", { task_id: "t1", project: "p", message: "x" }, fakes(), env);
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("not available");
+    }
+    expect(signalDeps.call).not.toHaveBeenCalled();
   });
 
   it("a hidden tool cannot be called outside a captain session", async () => {
@@ -90,6 +99,13 @@ describe("tools call the shared function", () => {
     expect(d.runCrewSend).toHaveBeenCalledWith("p", "crew-1", "hi");
     expect(d.crewSendGuard).toHaveBeenCalledWith("p", "crew-1", { noCompact: false });
     expect(r.text).toBe("⚠ ctx high\n↻ Task was terminal — reopened to working\n✔ Sent to p:crew-1");
+  });
+
+  it("crew_send says queued / unconfirmed instead of a bare Sent (#1073)", async () => {
+    const q = await call("crew_send", { project: "p", name: "crew-1", message: "hi" }, fakes({ runCrewSend: vi.fn().mockResolvedValue({ reopened: false, delivery: "queued" }) }));
+    expect(q.text).toMatch(/^✔ Queued for p:crew-1/);
+    const u = await call("crew_send", { project: "p", name: "crew-1", message: "hi" }, fakes({ runCrewSend: vi.fn().mockResolvedValue({ reopened: false, delivery: "unconfirmed" }) }));
+    expect(u.text).toMatch(/^✔ Accepted by p:crew-1.*not confirmed/);
   });
 
   it("crew_send is refused by the context gate and no_compact overrides it (#1126)", async () => {

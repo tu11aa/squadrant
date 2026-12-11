@@ -125,9 +125,19 @@ export interface TaskRecord {
    *  captain — it will self-resume on its own notification — so the
    *  turn.completed veto treats pendingMonitor the same as pendingTool. Cleared
    *  only by a genuine new turn boundary (task.started/blocked/review/
-   *  turn.started/input-approval-requested), or by the watchdog once it has been
-   *  outstanding past MONITOR_STALL_BUDGET_MS (treated as abandoned). */
+   *  turn.started/input-approval-requested), by a terminal transition or reopen
+   *  (#961), or by the watchdog once it has been outstanding past
+   *  MONITOR_STALL_BUDGET_MS — the longest timeout a Monitor can have, so the
+   *  watch is over by then (#961: cleared, never a stall). */
   pendingMonitor?: { since: number };
+  /** #997: the question of the current blocked episode that already got its one
+   *  CREW BLOCKED REMINDER (#857). Persisted so a daemon restart does not remind
+   *  again; cleared each time the task enters 'blocked'. */
+  blockedRenudgedFor?: string;
+  /** #1112 (spec D11): the working stretch (workingStretchStartedAt, else
+   *  createdAt) that already got its CREW OVERTIME. Persisted so it fires once
+   *  per stretch, across restarts. */
+  overtimeNotifiedFor?: number;
   /** #1226: the current `blocked` came from a permission prompt (not a crew question), so an
    *  idle_prompt (denied/cancelled prompt, crew idle at its input) may clear it. */
   blockedOnPermission?: true;
@@ -222,7 +232,12 @@ export type ControlEvent =
   | { type: "task.warn"; id: string; message: string }
   // #225: emitted by the sweep when a task's wall-clock age exceeds the ceiling.
   // Notify-only (detect-first, #77); reducer is a no-op.
+  // Since #1112 (spec D11) only a headless task is cancelled on timeout; a live
+  // interactive crew gets task.overtime instead.
   | { type: "task.timeout"; id: string; taskTimeoutMs: number }
+  // #1112 (spec D11): an interactive crew past the ceiling whose surface is alive
+  // (or cannot be checked). Notify-only: no state change, the captain decides.
+  | { type: "task.overtime"; id: string; taskTimeoutMs: number }
   | { type: "task.reconcile-failed"; id: string; reason: string }
   // Emitted by runCrewClose before closing the pane; transitions a non-terminal
   // task to the absorbing 'cancelled' state. Silent: captain initiated the close

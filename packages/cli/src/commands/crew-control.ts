@@ -230,6 +230,57 @@ function defaultGetCommitSubject(cwd: string): string {
   }
 }
 
+/** #748: what exists for the crew branch before approve pushes anything. */
+export interface BranchInspection {
+  /** URL of an open PR whose head is the crew branch. */
+  openPrUrl?: string;
+  /** URL of a merged PR whose head is the crew branch. */
+  mergedPrUrl?: string;
+  /** Commits on the crew branch not reachable from the base. */
+  aheadOfBase: number;
+  /** Commits on the local crew branch not on origin/<branch> (open-PR case). */
+  aheadOfRemote?: number;
+  /** Head commit of the merged PR, and the local crew branch HEAD, to tell "crew kept working after the merge". */
+  mergedPrHeadOid?: string;
+  localHead?: string;
+}
+
+export type ApproveResult =
+  | { outcome: "opened"; prUrl: string }
+  | { outcome: "reused"; prUrl: string }
+  | { outcome: "already-merged"; prUrl: string }
+  | { outcome: "nothing-new"; reportedPrs: string[] };
+
+/** Default inspection: `gh pr list --head` for open/merged PRs plus `git rev-list --count` against the base. */
+function defaultInspectBranch(cwd: string, branch: string, base: string): BranchInspection {
+  const run = (cmd: string, args: string[]) =>
+    execFileSync(cmd, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const prs = JSON.parse(run("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "url,state,headRefOid"]) || "[]") as
+    Array<{ url: string; state: string; headRefOid?: string }>;
+  const out = (args: string[]) => { try { return run("git", args); } catch { return undefined; } };
+  out(["fetch", "origin", branch]);
+  const remoteAhead = out(["rev-list", "--count", `origin/${branch}..${branch}`]);
+  let aheadOfBase = 1; // unknown → assume work exists, i.e. the normal path
+  try { run("git", ["fetch", "origin", base]); } catch { /* offline: fall back to the local ref */ }
+  for (const ref of [`origin/${base}`, base]) {
+    try { aheadOfBase = Number(run("git", ["rev-list", "--count", `${ref}..${branch}`])); break; } catch { /* try next ref */ }
+  }
+  const merged = prs.find((p) => p.state === "MERGED");
+  return {
+    openPrUrl: prs.find((p) => p.state === "OPEN")?.url,
+    mergedPrUrl: merged?.url,
+    mergedPrHeadOid: merged?.headRefOid,
+    localHead: out(["rev-parse", branch]),
+    aheadOfBase,
+    aheadOfRemote: remoteAhead === undefined ? undefined : Number(remoteAhead),
+  };
+}
+
+/** #748: PR URLs the crew mentioned in its review note, in order, deduplicated. */
+function reportedPrUrls(note: string | undefined): string[] {
+  return [...new Set(note?.match(/https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+/g) ?? [])];
+}
+
 /** #1015: the PR number from the URL `gh pr create` prints (`…/pull/<n>`), if it has one. */
 function parsePrNumber(url: string): number | undefined {
   const m = /\/pull\/(\d+)/.exec(url);
@@ -252,8 +303,9 @@ export async function runCrewApprove(
     pushBranch?: (cwd: string, branch: string) => void;
     createPr?: (cwd: string, o: { base: string; branch: string; title: string; body: string }) => string;
     getCommitSubject?: (cwd: string) => string;
+    inspectBranch?: (cwd: string, branch: string, base: string) => BranchInspection;
   },
-): Promise<string> {
+): Promise<ApproveResult> {
   const config = loadConfig();
   const proj = config.projects[project];
   if (!proj) throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
@@ -279,18 +331,44 @@ export async function runCrewApprove(
   const taskFirstLine = (task.task ?? branch).split(/\r?\n/)[0].trim();
   const title = (commitSubject || reviewNoteFirstLine || taskFirstLine).slice(0, 100);
 
+  const terminalize = (message: string, prUrl?: string) =>
+    deps.call({
+      kind: "event",
+      project,
+      event: {
+        type: "task.done", id: task.id, resultRef: "", message, source: "approve",
+        ...(prUrl ? { pr: { url: prUrl, number: parsePrNumber(prUrl), branch } } : {}),
+      },
+    });
+
+  // #748: look before pushing — the crew may already have a PR, or shipped through other branches.
+  const found = (deps.inspectBranch ?? defaultInspectBranch)(cwd, branch, base);
   const pushBranch = deps.pushBranch ?? defaultPushBranch;
+  if (found.openPrUrl) {
+    if ((found.aheadOfRemote ?? 0) > 0) {
+      try { pushBranch(cwd, branch); } catch (e) {
+        throw new Error(`${branch} has commits not on its remote branch and a plain push failed (not a fast-forward?); approve never force-pushes. Resolve it, then re-run. ${(e as Error).message}`);
+      }
+    }
+    await terminalize(`Approved — PR already open: ${found.openPrUrl}`, found.openPrUrl);
+    return { outcome: "reused", prUrl: found.openPrUrl };
+  }
+  // Merged counts only if the crew did not keep working after the merge (squash merges leave aheadOfBase > 0, so compare heads).
+  if (found.mergedPrUrl && (found.aheadOfBase === 0 || (found.localHead !== undefined && found.localHead === found.mergedPrHeadOid))) {
+    await terminalize(`Approved — PR already merged: ${found.mergedPrUrl}`, found.mergedPrUrl);
+    return { outcome: "already-merged", prUrl: found.mergedPrUrl };
+  }
+  if (found.aheadOfBase === 0) {
+    const reportedPrs = reportedPrUrls(task.reviewNote);
+    await terminalize(`Approved — ${branch} has no commits beyond ${base}; nothing to push${reportedPrs.length ? ` (reported PRs: ${reportedPrs.join(", ")})` : ""}`);
+    return { outcome: "nothing-new", reportedPrs };
+  }
+
   const createPr = deps.createPr ?? defaultCreatePr;
   pushBranch(cwd, branch);
   const prUrl = createPr(cwd, { base, branch, title, body });
-
-  await deps.call({
-    kind: "event",
-    project,
-    event: { type: "task.done", id: task.id, resultRef: "", message: `Approved — PR opened: ${prUrl}`, source: "approve", pr: { url: prUrl, number: parsePrNumber(prUrl), branch } },
-  });
-
-  return prUrl;
+  await terminalize(`Approved — PR opened: ${prUrl}`, prUrl);
+  return { outcome: "opened", prUrl };
 }
 
 /**
@@ -502,8 +580,13 @@ export function addControlPlaneCrewCommands(crew: Command): void {
     .description("Approve a crew's reviewed work: push crew/<name> + open a PR, then terminalize DONE (#599)")
     .action(async (project: string, crewName: string) => {
       try {
-        const prUrl = await runCrewApprove(project, crewName, { call: squadrantdCall });
-        process.stdout.write(`✔ Approved ${crewBranch(crewName)} — pushed + PR opened: ${prUrl}\n`);
+        const res = await runCrewApprove(project, crewName, { call: squadrantdCall });
+        const b = crewBranch(crewName);
+        const line = res.outcome === "opened" ? `pushed + PR opened: ${res.prUrl}`
+          : res.outcome === "reused" ? `PR already open, nothing pushed: ${res.prUrl}`
+          : res.outcome === "already-merged" ? `PR already merged, nothing pushed: ${res.prUrl}`
+          : `no commits beyond base, nothing pushed${res.reportedPrs.length ? `; reported PRs: ${res.reportedPrs.join(", ")}` : ""}`;
+        process.stdout.write(`✔ Approved ${b} — ${line}\n`);
       } catch (e) {
         process.stderr.write(`${(e as Error).message}\n`);
         process.exit(1);

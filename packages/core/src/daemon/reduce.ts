@@ -2,7 +2,7 @@
 import type { Store } from "../store.js";
 import type { ControlEvent, TaskRecord, TaskState } from "@squadrant/shared";
 import { TERMINAL_STATES, appliedKeyFor } from "@squadrant/shared";
-import { reduce, isStickyAttention } from "../state-machine.js";
+import { reduce, isStickyAttention, CLEAR_TOOL_MARKERS } from "../state-machine.js";
 import { evaluateStall, recoverStall } from "../watchdog.js";
 import { isAddressedTurnEnd } from "./captain-noise.js";
 import { taskTitle } from "../task-brief.js";
@@ -61,6 +61,8 @@ export interface DaemonDeps {
    * #225 hard crew task-timeout: wall-clock ceiling in ms. When a non-terminal
    * task's age (now - createdAt) exceeds this, the sweep fires a CREW TIMEOUT
    * escalation via the notify hook. Defaults to DEFAULT_TASK_TIMEOUT_MS (8h).
+   * #1112 (spec D11): only a headless task, or an interactive one whose surface
+   * is gone, is cancelled; a live interactive crew gets CREW OVERTIME instead.
    * Distinct from the per-task heartbeat budget (stall detection).
    */
   taskTimeoutMs?: number;
@@ -275,6 +277,11 @@ function formatDelegationReport(rec: TaskRecord, originProject: string, targetPr
     case "blocked":
       return `⛔ Cross-project task → ${targetProject} (${task}): blocked — ${(rec.question ?? "(no question)").trim()}`;
     case "failed":
+      // #585: reconcile fails a headless record whose exit it never saw. That is
+      // "unknown", not a failure — the target crew may be alive or already done.
+      if (rec.lastEvent === "reconcile") {
+        return `❔ Cross-project task → ${targetProject} (${task}): status unknown after a daemon restart (exit not observed) — re-verify in ${targetProject} before acting; do NOT re-dispatch.`;
+      }
       return `⛔ Cross-project task → ${targetProject} (${task}): failed — ${(rec.error ?? "(no error)").trim()}`;
     case "stalled":
       return `⚠️ Cross-project task → ${targetProject} (${task}): stalled (no heartbeat in ${rec.heartbeatBudgetMs}ms)`;
@@ -301,7 +308,14 @@ function firePush(
     next.state === "blocked" &&
     prevRec != null &&
     (prevRec.question ?? "").trim() !== (next.question ?? "").trim();
-  if (prev === next.state && !questionChanged) return;
+  // #1100: same for a repeated `review` signal carrying a different note — the crew revised what it
+  // wants the captain to look at; an identical repeat stays suppressed.
+  const reviewNoteChanged =
+    prev === "review" &&
+    next.state === "review" &&
+    prevRec != null &&
+    (prevRec.reviewNote ?? "").trim() !== (next.reviewNote ?? "").trim();
+  if (prev === next.state && !questionChanged && !reviewNoteChanged) return;
   if (!ATTENTION_STATES.has(next.state)) return;
 
   // #649: the operator is driving this tab. Any attention state now reflects
@@ -368,7 +382,7 @@ const KNOWN_EVENT_TYPES: ReadonlySet<string> = new Set([
   "task.session", "task.turn.started", "task.turn.completed", "task.turn.failed",
   "task.delta", "task.input.requested", "task.approval.requested",
   "task.reattached", "task.reopened",
-  "task.stalled", "task.idle", "task.quiet", "task.warn", "task.timeout", "task.reconcile-failed",
+  "task.stalled", "task.idle", "task.quiet", "task.warn", "task.timeout", "task.overtime", "task.reconcile-failed",
   "task.cancelled", "task.session.ended",
   "task.first-turn.confirmed",  // #466: delivery confirmation
   "crew.takeover.started", "crew.takeover.ended", // #649: operator takeover
@@ -385,11 +399,6 @@ export function createDaemon(deps: DaemonDeps) {
   // the quiet episode so exactly one QUIET fires per episode; when the crew shows
   // activity again, liveness advances and a later quiet episode re-notifies.
   const quietNotifiedAt = new Map<string, number>();
-  // #857: per-task marker for the CURRENT blocked episode's one CREW BLOCKED
-  // REMINDER — the stored value is the question the reminder was sent for.
-  // A different question (a new episode) may nudge again; leaving 'blocked'
-  // clears the marker entirely. A long block nudges once, never spams.
-  const blockedRenudgedFor = new Map<string, string>();
   // #1017: one CREW STALLED per stall episode (per task, keyed by the hung tool),
   // plus one hard escalation. An episode ends when the crew leaves working/stalled
   // (turn boundary, blocked, terminal) — see applyEvent.
@@ -673,11 +682,9 @@ export function createDaemon(deps: DaemonDeps) {
       // the end so the loop below never blocks on a slow pane round-trip.
       const recoveryPromises: Promise<void>[] = [];
 
-      for (const r of store.listAll()) {
-        // #857: leaving 'blocked' ends the re-nudge episode — a later block
-        // starts a fresh one. Done before any early `continue` below so the
-        // marker never outlives the episode.
-        if (r.state !== "blocked") blockedRenudgedFor.delete(r.id);
+      // `let`: a branch that persists a marker (overtime, re-nudge) rebinds r so a
+      // later store.put in this iteration cannot write the stale copy back.
+      for (let r of store.listAll()) {
         // #378: GC terminal records whose last heartbeat is older than the TTL.
         if (TERMINAL_STATES.has(r.state) && t - r.lastHeartbeat > TERMINAL_RECORD_TTL_MS) {
           store.delete(r.project, r.id);
@@ -727,35 +734,47 @@ export function createDaemon(deps: DaemonDeps) {
           const ceiling = deps.taskTimeoutMs ?? DEFAULT_TASK_TIMEOUT_MS;
           const refTime = r.workingStretchStartedAt ?? r.createdAt;
           if (!paused && elapsed(refTime, t) > ceiling) {
-            const prevState = r.state; // capture BEFORE terminalization (shown in message)
             const tag = crewTag(r);
             const hrs = Math.round(ceiling / 3_600_000);
-            const msg = `CREW TIMEOUT ${tag}: wall-clock exceeded ${hrs}h (id: ${r.id}, state: ${prevState})`;
-            const synthEvent: ControlEvent = { type: "task.timeout", id: r.id, taskTimeoutMs: ceiling };
-            // Terminalize first — persisted to store so any future daemon instance
-            // sees a terminal record and skips it (flood-proof across restarts).
-            const cancelled: TaskRecord = { ...r, state: "cancelled", lastEvent: "sweep.task-timeout" };
-            store.put(cancelled);
-            // #457: suppress ghost CREW TIMEOUT for interactive tasks whose surface
-            // is provably gone — they were already abandoned; terminalize silently.
-            // Headless tasks have no cmux surface so always notify.
-            // "unknown" (cmux down / transient) → notify conservatively.
-            let shouldNotify = true;
-            if (r.mode === "interactive") {
-              const liveness = await surfaceAlive(r);
-              if (liveness === "gone") shouldNotify = false;
-            }
-            if (deps.notify && shouldNotify) {
-              try {
-                const p = deps.notify({ project: r.project, message: msg, record: cancelled, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") {
-                  (p as Promise<void>).catch(() => {});
+            // #1112 (spec D11): check liveness first. A live interactive crew is
+            // never cancelled by the clock — cancelling it refused its own done
+            // signal later. "unknown" (cmux down) counts as live.
+            const liveness = r.mode === "interactive" ? await surfaceAlive(r) : null;
+            if (liveness === "alive" || liveness === "unknown") {
+              // CREW OVERTIME: notify-only, once per working stretch (persisted).
+              if (r.overtimeNotifiedFor !== refTime) {
+                r = { ...r, overtimeNotifiedFor: refTime };
+                store.put(r);
+                const msg = `CREW OVERTIME ${tag}: working past the ${hrs}h ceiling (id: ${r.id}, state: ${r.state}) — still running, not cancelled. Check on it; close it yourself if it is stuck.`;
+                const synthEvent: ControlEvent = { type: "task.overtime", id: r.id, taskTimeoutMs: ceiling };
+                if (deps.notify) {
+                  try {
+                    const p = deps.notify({ project: r.project, message: msg, record: r, event: synthEvent });
+                    if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
+                  } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
                 }
-              } catch {
-                // swallowed — a flaky notifier must never trip the sweep
               }
+            } else {
+              const msg = `CREW TIMEOUT ${tag}: wall-clock exceeded ${hrs}h (id: ${r.id}, state: ${r.state})`;
+              const synthEvent: ControlEvent = { type: "task.timeout", id: r.id, taskTimeoutMs: ceiling };
+              // Terminalize first — persisted to store so any future daemon instance
+              // sees a terminal record and skips it (flood-proof across restarts).
+              const cancelled: TaskRecord = { ...r, ...CLEAR_TOOL_MARKERS, state: "cancelled", lastEvent: "sweep.task-timeout" };
+              store.put(cancelled);
+              // #457: an interactive crew whose surface is provably gone was already
+              // abandoned — terminalize silently. Headless tasks always notify.
+              if (deps.notify && liveness !== "gone") {
+                try {
+                  const p = deps.notify({ project: r.project, message: msg, record: cancelled, event: synthEvent });
+                  if (p && typeof (p as Promise<void>).catch === "function") {
+                    (p as Promise<void>).catch(() => {});
+                  }
+                } catch {
+                  // swallowed — a flaky notifier must never trip the sweep
+                }
+              }
+              continue; // #378: skip remaining sweep body — stale `r` must not clobber just-written terminal state
             }
-            continue; // #378: skip remaining sweep body — stale `r` must not clobber just-written terminal state
           }
         }
         // #139 backstop: reap interactive records whose backing surface is
@@ -769,7 +788,7 @@ export function createDaemon(deps: DaemonDeps) {
         if (r.mode === "interactive" && REAPABLE_SURFACE_STATES.has(r.state)) {
           const liveness = await surfaceAlive(r);
           if (liveness === "gone") {
-            store.put({ ...r, state: "cancelled", lastEvent: "sweep.surface-gone" });
+            store.put({ ...r, ...CLEAR_TOOL_MARKERS, state: "cancelled", lastEvent: "sweep.surface-gone" });
             continue;
           }
         }
@@ -782,8 +801,10 @@ export function createDaemon(deps: DaemonDeps) {
           const threshold = deps.blockedRenudgeMs ?? DEFAULT_BLOCKED_RENUDGE_MS;
           const blockedFor = elapsed(r.lastHeartbeat, t);
           const episodeKey = r.question ?? "";
-          if (blockedFor > threshold && blockedRenudgedFor.get(r.id) !== episodeKey) {
-            blockedRenudgedFor.set(r.id, episodeKey);
+          // #997: the marker lives on the record, so a daemon restart does not remind again.
+          if (blockedFor > threshold && r.blockedRenudgedFor !== episodeKey) {
+            r = { ...r, blockedRenudgedFor: episodeKey };
+            store.put(r);
             if (deps.notify) {
               const tag = crewTag(r);
               const mins = Math.max(1, Math.round(blockedFor / 60000));
@@ -815,6 +836,8 @@ export function createDaemon(deps: DaemonDeps) {
         const idle = paused ? null : evaluateStall(r, t, undefined, undefined, elapsed);
         if (idle) {
           store.put(idle);
+          // #961: an expired Monitor marker was dropped — nothing to announce.
+          if (idle.state === "working") continue;
           if (idle.state === "awaiting-input") {
             // #542: evaluateStall recovered a stale pendingTool using positive
             // idle evidence (a Stop the #492 veto had deferred acting on)
@@ -920,7 +943,7 @@ export function createDaemon(deps: DaemonDeps) {
           if (r.pid != null && alive(r.pid)) continue; // still running, keep watching
           if (deps.isHeadlessInFlight?.(r.id)) continue; // #259: launch in-flight, pid not yet set
           const failed: TaskRecord = {
-            ...r, state: "failed", lastEvent: "reconcile",
+            ...r, ...CLEAR_TOOL_MARKERS, state: "failed", lastEvent: "reconcile",
             error: "orphaned by daemon restart; exit unobserved (conservative fail)",
           };
           store.put(failed);
@@ -938,7 +961,7 @@ export function createDaemon(deps: DaemonDeps) {
           // is provably gone; alive/unknown stay working (sweep re-checks later).
           const liveness = await surfaceAlive(r);
           if (liveness === "gone") {
-            store.put({ ...r, state: "cancelled", lastEvent: "reconcile.surface-gone" });
+            store.put({ ...r, ...CLEAR_TOOL_MARKERS, state: "cancelled", lastEvent: "reconcile.surface-gone" });
             // silent — the crew is gone; no alarming push (consistent with close).
           }
         }
