@@ -68,6 +68,7 @@ describe("runCrewApprove (#599)", () => {
       pushBranch: vi.fn(),
       createPr: vi.fn().mockReturnValue("https://github.com/x/y/pull/1"),
       getCommitSubject: vi.fn().mockReturnValue(""),
+      inspectBranch: vi.fn().mockReturnValue({ aheadOfBase: 3 }),
       ...deps,
     });
   }
@@ -116,7 +117,7 @@ describe("runCrewApprove (#599)", () => {
       project: "brove",
       event: { type: "task.done", id: "t1", resultRef: "", message: "Approved — PR opened: https://github.com/x/y/pull/42", source: "approve", pr: { url: "https://github.com/x/y/pull/42", number: 42, branch: "crew/fix-579" } },
     });
-    expect(prUrl).toBe("https://github.com/x/y/pull/42");
+    expect(prUrl).toEqual({ outcome: "opened", prUrl: "https://github.com/x/y/pull/42" });
   });
 
   it("falls back to the task text as the PR body when the crew gave no review note", async () => {
@@ -205,5 +206,93 @@ describe("runCrewApprove (#599)", () => {
     const pushBranch = vi.fn().mockImplementation(() => { throw new Error("push rejected"); });
     await expect(runAction("brove", "fix-579", { call, pushBranch })).rejects.toThrow("push rejected");
     expect(call).toHaveBeenCalledTimes(1); // only the initial list — no task.done emitted
+  });
+
+  describe("existing PR / nothing new (#748)", () => {
+    const review = (extra: Record<string, unknown> = {}) => [
+      { id: "t1", name: "fix-579", state: "review", cwd: "/repo/wt", task: "x", createdAt: 1, ...extra },
+    ];
+
+    it("reuses an open PR: no push, no new PR, terminalizes with that PR", async () => {
+      const call = vi.fn().mockResolvedValueOnce(review()).mockResolvedValueOnce(undefined);
+      const pushBranch = vi.fn();
+      const createPr = vi.fn();
+      const inspectBranch = vi.fn().mockReturnValue({ openPrUrl: "https://github.com/x/y/pull/7", aheadOfBase: 2 });
+      const res = await runAction("brove", "fix-579", { call, pushBranch, createPr, inspectBranch });
+      expect(pushBranch).not.toHaveBeenCalled();
+      expect(createPr).not.toHaveBeenCalled();
+      expect(res).toEqual({ outcome: "reused", prUrl: "https://github.com/x/y/pull/7" });
+      expect(call).toHaveBeenLastCalledWith(expect.objectContaining({
+        event: expect.objectContaining({ type: "task.done", source: "approve", pr: { url: "https://github.com/x/y/pull/7", number: 7, branch: "crew/fix-579" } }),
+      }));
+    });
+
+    it("an already-merged PR just terminalizes: nothing pushed or opened", async () => {
+      const call = vi.fn().mockResolvedValueOnce(review()).mockResolvedValueOnce(undefined);
+      const pushBranch = vi.fn();
+      const createPr = vi.fn();
+      const inspectBranch = vi.fn().mockReturnValue({ mergedPrUrl: "https://github.com/x/y/pull/9", aheadOfBase: 0 });
+      const res = await runAction("brove", "fix-579", { call, pushBranch, createPr, inspectBranch });
+      expect(pushBranch).not.toHaveBeenCalled();
+      expect(createPr).not.toHaveBeenCalled();
+      expect(res).toEqual({ outcome: "already-merged", prUrl: "https://github.com/x/y/pull/9" });
+      expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it("no commits beyond base: terminalizes and lists the PRs the crew reported", async () => {
+      const call = vi.fn()
+        .mockResolvedValueOnce(review({ reviewNote: "shipped via https://github.com/x/y/pull/11 and https://github.com/x/y/pull/12." }))
+        .mockResolvedValueOnce(undefined);
+      const pushBranch = vi.fn();
+      const createPr = vi.fn();
+      const res = await runAction("brove", "fix-579", { call, pushBranch, createPr, inspectBranch: vi.fn().mockReturnValue({ aheadOfBase: 0 }) });
+      expect(pushBranch).not.toHaveBeenCalled();
+      expect(createPr).not.toHaveBeenCalled();
+      expect(res).toEqual({
+        outcome: "nothing-new",
+        reportedPrs: ["https://github.com/x/y/pull/11", "https://github.com/x/y/pull/12"],
+      });
+      expect(call).toHaveBeenLastCalledWith(expect.objectContaining({
+        event: expect.objectContaining({ type: "task.done", source: "approve" }),
+      }));
+    });
+
+    it("open PR + local commits not on the remote branch: plain push first, then reuse the PR", async () => {
+      const call = vi.fn().mockResolvedValueOnce(review()).mockResolvedValueOnce(undefined);
+      const pushBranch = vi.fn();
+      const createPr = vi.fn();
+      const inspectBranch = vi.fn().mockReturnValue({ openPrUrl: "https://github.com/x/y/pull/7", aheadOfBase: 2, aheadOfRemote: 1 });
+      const res = await runAction("brove", "fix-579", { call, pushBranch, createPr, inspectBranch });
+      expect(pushBranch).toHaveBeenCalledWith("/repo/wt", "crew/fix-579");
+      expect(createPr).not.toHaveBeenCalled();
+      expect(res).toEqual({ outcome: "reused", prUrl: "https://github.com/x/y/pull/7" });
+    });
+
+    it("open PR + non-fast-forward push: fails clearly and never terminalizes", async () => {
+      const call = vi.fn().mockResolvedValueOnce(review());
+      const pushBranch = vi.fn().mockImplementation(() => { throw new Error("! [rejected] (non-fast-forward)"); });
+      const inspectBranch = vi.fn().mockReturnValue({ openPrUrl: "https://github.com/x/y/pull/7", aheadOfBase: 2, aheadOfRemote: 1 });
+      await expect(runAction("brove", "fix-579", { call, pushBranch, inspectBranch })).rejects.toThrow(/crew\/fix-579.*not.*fast-forward|non-fast-forward/);
+      expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it("merged PR but the crew kept working (HEAD != merged head): normal path, push + new PR", async () => {
+      const call = vi.fn().mockResolvedValueOnce(review()).mockResolvedValueOnce(undefined);
+      const pushBranch = vi.fn();
+      const createPr = vi.fn().mockReturnValue("https://github.com/x/y/pull/20");
+      const inspectBranch = vi.fn().mockReturnValue({ mergedPrUrl: "https://github.com/x/y/pull/9", mergedPrHeadOid: "aaa", localHead: "bbb", aheadOfBase: 2 });
+      const res = await runAction("brove", "fix-579", { call, pushBranch, createPr, inspectBranch });
+      expect(pushBranch).toHaveBeenCalled();
+      expect(res).toEqual({ outcome: "opened", prUrl: "https://github.com/x/y/pull/20" });
+    });
+
+    it("merged PR whose head equals local HEAD (squash-merged): already-merged", async () => {
+      const call = vi.fn().mockResolvedValueOnce(review()).mockResolvedValueOnce(undefined);
+      const pushBranch = vi.fn();
+      const inspectBranch = vi.fn().mockReturnValue({ mergedPrUrl: "https://github.com/x/y/pull/9", mergedPrHeadOid: "aaa", localHead: "aaa", aheadOfBase: 3 });
+      const res = await runAction("brove", "fix-579", { call, pushBranch, inspectBranch });
+      expect(pushBranch).not.toHaveBeenCalled();
+      expect(res).toEqual({ outcome: "already-merged", prUrl: "https://github.com/x/y/pull/9" });
+    });
   });
 });
