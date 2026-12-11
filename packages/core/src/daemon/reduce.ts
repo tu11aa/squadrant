@@ -277,6 +277,11 @@ function formatDelegationReport(rec: TaskRecord, originProject: string, targetPr
     case "blocked":
       return `⛔ Cross-project task → ${targetProject} (${task}): blocked — ${(rec.question ?? "(no question)").trim()}`;
     case "failed":
+      // #585: reconcile fails a headless record whose exit it never saw. That is
+      // "unknown", not a failure — the target crew may be alive or already done.
+      if (rec.lastEvent === "reconcile") {
+        return `❔ Cross-project task → ${targetProject} (${task}): status unknown after a daemon restart (exit not observed) — re-verify in ${targetProject} before acting; do NOT re-dispatch.`;
+      }
       return `⛔ Cross-project task → ${targetProject} (${task}): failed — ${(rec.error ?? "(no error)").trim()}`;
     case "stalled":
       return `⚠️ Cross-project task → ${targetProject} (${task}): stalled (no heartbeat in ${rec.heartbeatBudgetMs}ms)`;
