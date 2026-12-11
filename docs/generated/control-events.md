@@ -74,7 +74,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-signal.ts:72
 - `task.done`
   - packages/agents/src/headless-launcher.ts:92
-  - packages/cli/src/commands/crew-control.ts:290
+  - packages/cli/src/commands/crew-control.ts:327
   - packages/core/src/crew-signal.ts:62
   - packages/core/src/telegram/bridge.test.ts:201
 - `task.failed`
