@@ -4,15 +4,12 @@ const newPane = vi.hoisted(() => vi.fn());
 const sendToPane = vi.hoisted(() => vi.fn());
 const buildCommand = vi.hoisted(() => vi.fn());
 const probe = vi.hoisted(() => vi.fn());
-const execSyncMock = vi.hoisted(() => vi.fn());
-
-vi.mock("node:child_process", () => ({
-  execSync: execSyncMock,
-}));
+const currentWorkspaceRef = vi.hoisted(() => vi.fn());
 
 vi.mock("@squadrant/core", () => ({ roleEnvPrefix: () => "" }));
 
 vi.mock("@squadrant/workspaces", () => ({
+  currentWorkspaceRef,
   createCmuxDriver: () => ({
     name: "cmux",
     probe,
@@ -69,7 +66,7 @@ describe("squadrant command", () => {
     sendToPane.mockReset();
     buildCommand.mockReset();
     loadConfig.mockReset();
-    execSyncMock.mockReset();
+    currentWorkspaceRef.mockReset();
     loadConfig.mockReturnValue({
       commandName: "command",
       hubVault: "~/hub",
@@ -77,7 +74,7 @@ describe("squadrant command", () => {
       defaults: { maxCrew: 5, worktreeDir: ".worktrees", teammateMode: "in-process", permissions: {} },
       metrics: { enabled: false, path: "" },
     });
-    execSyncMock.mockReturnValue("workspace:42 something");
+    currentWorkspaceRef.mockReturnValue("workspace:42");
     newPane.mockResolvedValue({ workspaceId: "workspace:42", surfaceId: "surface:9" });
     buildCommand.mockReturnValue('claude --append-system-prompt-file /tmp/command.md "do briefing"');
   });
@@ -85,10 +82,7 @@ describe("squadrant command", () => {
   it("spawns a split pane in the current cmux workspace with the briefing prompt", async () => {
     const result = await runCommandSpawn({ task: "briefing" });
 
-    expect(execSyncMock).toHaveBeenCalledWith(
-      expect.stringContaining("current-workspace"),
-      expect.anything(),
-    );
+    expect(currentWorkspaceRef).toHaveBeenCalled();
     expect(newPane).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: "workspace:42",
       direction: "right",
@@ -130,7 +124,7 @@ describe("squadrant command", () => {
   });
 
   it("throws when current cmux workspace cannot be detected", async () => {
-    execSyncMock.mockReturnValue("garbage");
+    currentWorkspaceRef.mockImplementation(() => { throw new Error("no workspace"); });
     await expect(runCommandSpawn({ task: "briefing" }))
       .rejects.toThrow(/current cmux workspace/i);
   });

@@ -1,9 +1,8 @@
 import { Command } from "commander";
-import { execSync } from "node:child_process";
 import path from "node:path";
 import chalk from "chalk";
 import { loadConfig, runtimeDir } from "@squadrant/shared";
-import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
+import { createCmuxDriver, RuntimeRegistry, currentWorkspaceRef } from "@squadrant/workspaces";
 import type { PaneRef } from "@squadrant/workspaces";
 import {
   createClaudeDriver,
@@ -12,7 +11,6 @@ import {
   createOpencodeDriver,
   CapabilityRegistry,
 } from "@squadrant/agents";
-import { resolveCmuxBin } from "@squadrant/shared";
 import { roleEnvPrefix } from "@squadrant/core";
 
 const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
@@ -35,12 +33,11 @@ export interface CommandSpawnInput {
 }
 
 function detectCurrentWorkspace(): string {
-  const out = execSync(`"${resolveCmuxBin()}" current-workspace`, { encoding: "utf-8" }).trim();
-  const match = out.match(/workspace:\d+/);
-  if (!match) {
+  try {
+    return currentWorkspaceRef();
+  } catch {
     throw new Error("Could not detect current cmux workspace. Run `squadrant command` from inside a cmux workspace.");
   }
-  return match[0];
 }
 
 export async function runCommandSpawn(input: CommandSpawnInput): Promise<PaneRef> {
