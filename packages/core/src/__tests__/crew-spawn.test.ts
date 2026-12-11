@@ -1193,6 +1193,24 @@ describe("runCrewSpawn", () => {
       expect(deps.sendCodexFirstTurn).toHaveBeenCalledWith("task-001", `📨 captain:${PROJECT} → task · taskId: task-001\ndo work`);
     });
 
+    it("#1100: awaits the first turn and reports a miss instead of dropping it", async () => {
+      const config = makeConfig();
+      const runtime = makeRuntime();
+      const agent = makeAgent("codex");
+      const deps = makeSpawnDeps(runtime, agent);
+      deps.resolveAgent = vi.fn().mockReturnValue(agent);
+      deps.sendCodexFirstTurn = vi.fn().mockImplementation(() => new Promise((_, rej) => setTimeout(() => rej(new Error("socket closed")), 20)));
+      const written: string[] = [];
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
+      try {
+        await runCrewSpawn({ project: PROJECT, task: "do work", agent: "codex", agentExplicit: true }, config, deps);
+      } finally {
+        spy.mockRestore();
+      }
+      // The warning exists by the time the spawn resolves (a fire-and-forget send lost it at CLI exit).
+      expect(written.join("")).toMatch(/First turn not delivered.*socket closed.*crew send/);
+    });
+
     it("sends short Read first-turn to codex when taskFile is set for isolated worktree", async () => {
       const config = makeConfig();
       const runtime = makeRuntime();

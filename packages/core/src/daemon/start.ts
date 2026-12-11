@@ -10,7 +10,7 @@ import { createProbes, buildSurfaceProbe } from "./probes.js";
 import { createDelivery } from "./delivery-loop.js";
 import { deliverToCaptain } from "../captain-channel.js";
 import { frameMessage } from "../squadrant-message.js";
-import { createCaptainCompact, compactBacklogCount, COMPACT_RESUME_TEXT } from "./captain-compact.js";
+import { createCaptainCompact, compactBacklogCount, deliverCompactResume, COMPACT_RESUME_TEXT } from "./captain-compact.js";
 import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import { readCaptainAddress } from "../captain-record.js";
@@ -457,8 +457,11 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       resume: async (project) => {
         const agent = ctx.captainAgentFor?.(project);
         const channel = ctx.captainAgentFor ? (agent ? ctx.captainChannels?.[agent] : undefined) : ctx.captainChannel;
-        const r = await deliverToCaptain(project, frameMessage({ from: "daemon", project, kind: "compact.resume" }, COMPACT_RESUME_TEXT), { channel, mode: ctx.captainChannelMode?.() ?? "off", log });
-        if (!r.handled) log(`captain-compact ${project}: resume message not sent — no captain channel`);
+        await deliverCompactResume(project, COMPACT_RESUME_TEXT, {
+          sendOverChannel: () => deliverToCaptain(project, frameMessage({ from: "daemon", project, kind: "compact.resume" }, COMPACT_RESUME_TEXT), { channel, mode: ctx.captainChannelMode?.() ?? "off", log }),
+          enqueue: (p, text) => appendCaptainMessage({ stateRoot, project: p, text, source: "daemon" }),
+          log,
+        });
       },
     });
     ctx.plugin = pluginControl.registry;

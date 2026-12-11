@@ -398,7 +398,11 @@ async function spawnThreadTab(rec: ThreadRecord, launch: ThreadLaunch, firstTurn
   prepareSessionSocket(socketPath);
   rec.socketPinned = rec.agent === "claude";
   await deps.runtime.sendToPane(pane, `cd ${shellQuote(deps.cwd)} && ${env} ${deps.agentCommand(launch, rec.id, socketPath)}`);
-  await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(firstTurn, `thread-${rec.id}`), { project: rec.project, kind: launch.kind === "resume" ? "thread.resume" : "thread.open" }), preLaunchScreen);
+  const sent = await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(firstTurn, `thread-${rec.id}`), { project: rec.project, kind: launch.kind === "resume" ? "thread.resume" : "thread.open" }), preLaunchScreen);
+  // #1100: the tab is open, but a miss must not look like a delivered topic.
+  if (!sent.delivered) {
+    process.stderr.write(`⚠️  First turn not delivered to thread '${rec.id}' — the session is open but has not seen its topic; tell it in the tab, or 'squadrant thread close ${rec.project} ${rec.id}' and open it again.\n`);
+  }
   return pane;
 }
 

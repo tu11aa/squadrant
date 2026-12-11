@@ -70,6 +70,30 @@ export interface CaptainCompactDeps {
 /** #1038: the captain message that starts the post-compact turn. */
 export const COMPACT_RESUME_TEXT = "Compact finished — continue from the handoff nextSteps.";
 
+/**
+ * #1100: hand the resume message to the captain over the peer channel; when the channel does not
+ * take it (no channel yet, gone, off) put it in the mailbox instead of only logging — the mailbox
+ * is held during the compact and drains into the captain when the hold ends, so it is delivered
+ * after the compact, never typed over it.
+ */
+export async function deliverCompactResume(
+  project: string,
+  text: string,
+  deps: {
+    sendOverChannel(): Promise<{ handled: boolean }>;
+    enqueue(project: string, text: string): Promise<unknown>;
+    log(line: string): void;
+  },
+): Promise<void> {
+  const r = await deps.sendOverChannel().catch((e: unknown) => {
+    deps.log(`captain-compact ${project}: resume message channel threw — ${(e as Error).message}`);
+    return { handled: false };
+  });
+  if (r.handled) return;
+  deps.log(`captain-compact ${project}: resume message not taken by the captain channel — queued in the mailbox`);
+  await deps.enqueue(project, text);
+}
+
 export function createCaptainCompact(deps: CaptainCompactDeps) {
   const { cmux, log } = deps;
   const now = deps.now ?? Date.now;

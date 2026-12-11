@@ -417,6 +417,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       // one-shot .catch — never take the daemon down with us either way.
       // #786: build BOTH agent channels (claude peer + opencode http) and the
       // agent resolver, so captain-bound delivery routes by the captain's agent.
+      ctx.captainChannelBuilding = true;
       void buildCaptainChannelsWithRetry({
         stateRoot: ctx.stateRoot,
         configAgent: loadConfig().defaults.roles?.captain?.agent,
@@ -432,7 +433,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
         })
         // The retry loop itself only stops by resolving; this only guards a
         // throwing `log` from escaping as an unhandled rejection.
-        .catch((e) => log(`captain-channel: unexpected retry-loop error: ${(e as Error).message}`));
+        .catch((e) => log(`captain-channel: unexpected retry-loop error: ${(e as Error).message}`))
+        .finally(() => { ctx.captainChannelBuilding = false; });
     }
   }
 

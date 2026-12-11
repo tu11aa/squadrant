@@ -101,6 +101,13 @@ describe("tools call the shared function", () => {
     expect(r.text).toBe("⚠ ctx high\n↻ Task was terminal — reopened to working\n✔ Sent to p:crew-1");
   });
 
+  it("crew_send says queued / unconfirmed instead of a bare Sent (#1073)", async () => {
+    const q = await call("crew_send", { project: "p", name: "crew-1", message: "hi" }, fakes({ runCrewSend: vi.fn().mockResolvedValue({ reopened: false, delivery: "queued" }) }));
+    expect(q.text).toMatch(/^✔ Queued for p:crew-1/);
+    const u = await call("crew_send", { project: "p", name: "crew-1", message: "hi" }, fakes({ runCrewSend: vi.fn().mockResolvedValue({ reopened: false, delivery: "unconfirmed" }) }));
+    expect(u.text).toMatch(/^✔ Accepted by p:crew-1.*not confirmed/);
+  });
+
   it("crew_send is refused by the context gate and no_compact overrides it (#1126)", async () => {
     const guard = vi.fn().mockRejectedValueOnce(new Error("crew crew-1 is at 300k ctx; compact first")).mockResolvedValueOnce(undefined);
     const d = fakes({ crewSendGuard: guard, runCrewSend: vi.fn().mockResolvedValue({ reopened: true }) });
