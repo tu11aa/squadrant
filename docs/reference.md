@@ -1353,7 +1353,7 @@ The squadrant plugin (`plugin/`, loaded by every Claude session squadrant launch
 
 ## MCP server (`squadrant mcp`, #1029)
 
-`squadrant mcp` is a stdio [MCP](https://modelcontextprotocol.io) server (agent → squadrant only). Slice A: the crew signal tools, so a crew signals through a typed tool call instead of a Bash command (no Bash approval, no shell quoting, a structured result). Slice B: the captain-side tools (below), so a captain drives squadrant without shelling out. Which tools a session sees depends on its role.
+`squadrant mcp` is a stdio [MCP](https://modelcontextprotocol.io) server (agent → squadrant only). Slice A: the crew signal tools, so a crew signals through a typed tool call instead of a Bash command (no Bash approval, no shell quoting, a structured result). Slice B: the captain-side tools (below), so a captain drives squadrant without shelling out. Which tools a session sees depends on its role: a crew (`SQUADRANT_CREW_TASK_ID`) sees only `crew_signal_*`, a captain (`SQUADRANT_ROLE=captain`) only the captain tools, and a thread, side or plain session sees no tools; a call to a tool that is not in the session's list is refused with `isError` (#1103).
 
 | Tool | Same as | Args (all optional strings) |
 |---|---|---|

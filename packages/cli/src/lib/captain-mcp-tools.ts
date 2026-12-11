@@ -1,6 +1,6 @@
 // Captain-side tools of `squadrant mcp` (#1029). Each tool calls the same function its CLI command runs; this file is
 // only the tool table, the argument plumbing and the role filter. Tools are listed only to a captain session
-// (SQUADRANT_ROLE=captain, no crew id): crews see `crew_signal_*` alone and every other session sees nothing new.
+// (SQUADRANT_ROLE=captain, no crew id): crews see `crew_signal_*` alone; thread, side and plain sessions see no tools (#1103).
 // Deliberately absent (operator in the loop): crew approve/merge, crew answer, crew close --force, config/profile edits.
 import { stripVTControlCharacters } from "node:util";
 import { loadConfig, stateRoot } from "@squadrant/shared";
@@ -23,7 +23,7 @@ import { tailLines } from "../commands/crew-output.js";
 
 export type McpRole = "crew" | "captain" | "other";
 
-/** Crew wins over captain; anything unrecognised is "other" and gets no captain tools. */
+/** Crew wins over captain; anything unrecognised (thread, side, plain) is "other" and gets no tools. */
 export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
   if (env.SQUADRANT_CREW_TASK_ID) return "crew";
   return env.SQUADRANT_ROLE === "captain" ? "captain" : "other";
@@ -292,9 +292,11 @@ export function createCaptainTools(): CaptainTool[] {
 
 const CAPTAIN_TOOLS = createCaptainTools();
 
-/** The `tools/list` payload for this session's role. Captain tools all carry alwaysLoad; the crew and "other" lists are the existing crew-signal list. */
+/** The `tools/list` payload for this session's role. Captain tools all carry alwaysLoad; the crew list is the crew-signal list; "other" gets none. */
 export function mcpToolList(env: NodeJS.ProcessEnv = process.env) {
-  if (mcpRole(env) !== "captain") return crewSignalToolList(env);
+  const role = mcpRole(env);
+  if (role === "other") return [];
+  if (role === "crew") return crewSignalToolList(env);
   return CAPTAIN_TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
@@ -307,7 +309,7 @@ export function mcpToolList(env: NodeJS.ProcessEnv = process.env) {
   }));
 }
 
-/** Route a call: a captain session reaches only the captain tools, any other role only the crew-signal tools. */
+/** Route a call: a captain session reaches only the captain tools, a crew only the crew-signal tools, any other session nothing. */
 export async function callMcpTool(
   name: string,
   args: Args,
@@ -315,7 +317,9 @@ export async function callMcpTool(
   env: NodeJS.ProcessEnv = process.env,
   deps: CaptainDeps = realDeps,
 ): Promise<CrewSignalToolResult> {
-  if (mcpRole(env) !== "captain") return callCrewSignalTool(name, args, signalDeps);
+  const role = mcpRole(env);
+  if (role === "crew") return callCrewSignalTool(name, args, signalDeps);
+  if (role === "other") return { text: `tool '${name}' is not available in this session`, isError: true };
   const tool = CAPTAIN_TOOLS.find((t) => t.name === name);
   if (!tool) return { text: `unknown tool '${name}'`, isError: true };
   try {
