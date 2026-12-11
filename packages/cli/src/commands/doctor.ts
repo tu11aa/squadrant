@@ -13,6 +13,7 @@ import { checkToolCompat } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, createCmuxNotifier, NotifierRegistry, createObsidianDriver, WorkspaceRegistry } from "@squadrant/workspaces";
 import { queryHealth, printServiceHealth } from "./health-view.js";
 import { ensureIndexCache } from "./knowledge-doctor.js";
+import { claudeMemDoctorLines, defaultProbe, fixClaudeMem, type ClaudeMemProbe } from "./claude-mem-doctor.js";
 import { migrateKb } from "../lib/migrate-kb.js";
 import { danglingRefs, refSites, type DanglingRef } from "../lib/ref-sweep.js";
 import {
@@ -316,10 +317,29 @@ export function refDoctorLines(refs: DanglingRef[], limit = 5): { label: string;
   });
 }
 
+/** #884: WARN lines for an installed-but-broken claude-mem; a PASS line when healthy. Exported for unit testing. */
+export async function printClaudeMemHealth(probe: ClaudeMemProbe): Promise<void> {
+  const lines = await claudeMemDoctorLines(probe);
+  if (lines.length === 0) console.log(`  ${chalk.green("✔ PASS")}  claude-mem healthy (Bun, database, worker)`);
+  for (const l of lines) {
+    console.log(`  ${chalk.yellow("⚠ WARN")}  ${l.label}`);
+    console.log(`         ${chalk.cyan("→")} ${chalk.dim(l.hint)}`);
+  }
+  if (lines.some((l) => l.label.includes("Bun runtime"))) {
+    console.log(`         ${chalk.cyan("→")} ${chalk.dim("or opt in: squadrant doctor --fix claude-mem")}`);
+  }
+}
+
 export const doctorCommand = new Command("doctor")
   .description("Check system health and prerequisites")
   .option("-v, --verbose", "list every dangling path reference, not just the first 5 per site")
-  .action(async (opts: { verbose?: boolean }) => {
+  .option("--fix <what>", "opt-in fix; only 'claude-mem' (installs Bun via Homebrew if missing)")
+  .action(async (opts: { verbose?: boolean; fix?: string }) => {
+    if (opts.fix !== undefined) {
+      if (opts.fix !== "claude-mem") { console.error("--fix supports only: claude-mem"); process.exit(1); }
+      fixClaudeMem(defaultProbe(), console.log);
+      return;
+    }
     console.log(chalk.bold("\nSquadrant Doctor\n"));
 
     // #1150: below the release's minSafe floor (cached; no network).
@@ -347,8 +367,9 @@ export const doctorCommand = new Command("doctor")
     );
     checkOptional("Plugin: superpowers", pluginInstalled("superpowers@claude-plugins-official"),
       "enables the systematic-debugging skill used by side.debug sessions", OPTIONAL_PLUGIN_HINTS.superpowers);
-    checkOptional("Plugin: claude-mem", pluginInstalled("claude-mem@thedotmack"),
+    const claudeMemOn = checkOptional("Plugin: claude-mem", pluginInstalled("claude-mem@thedotmack"),
       "adds a claude-mem tier to `squadrant handoff facts`", OPTIONAL_PLUGIN_HINTS.claudeMem);
+    if (claudeMemOn) await printClaudeMemHealth(defaultProbe());
     checkOptional("Plugin: context7", pluginInstalled("context7@claude-plugins-official"),
       "library docs lookup inside Claude Code", OPTIONAL_PLUGIN_HINTS.context7);
 
