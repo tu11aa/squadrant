@@ -140,7 +140,7 @@ describe("awake time drives the timer-based actions (#1112)", () => {
     expect(evaluateStall(r, now, undefined, undefined, awake)).toBeNull();
   });
 
-  it("ceiling: 14h of sleep does not cancel a live crew, 8h of awake time still does", async () => {
+  it("ceiling: 14h of sleep does not reach a live crew's ceiling, 8h of awake time does (CREW OVERTIME, #1112 D11)", async () => {
     const d1 = dir();
     try {
       const store = createStore(d1);
@@ -155,7 +155,8 @@ describe("awake time drives the timer-based actions (#1112)", () => {
       const later = now + 8 * HOUR;
       const d2 = createDaemon({ store, now: () => later, taskTimeoutMs: 8 * HOUR, awakeElapsed: awake, timersPaused: () => false, notify: async (a) => { calls.push(a); } });
       await d2.sweep();
-      expect(store.get("p", "t1")?.state).toBe("cancelled");
+      expect(store.get("p", "t1")?.state).not.toBe("cancelled");
+      expect(calls.filter((c) => /CREW OVERTIME/.test(c.message))).toHaveLength(1);
     } finally { rmSync(d1, { recursive: true, force: true }); }
   });
 

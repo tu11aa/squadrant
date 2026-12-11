@@ -36,11 +36,12 @@ export const SESSION_START_GRACE_MS = 30_000;
 
 // Must-deliver event kinds that bypass the stale-skip path (#474 D1).
 // Includes terminal transitions (done/failed/cancelled), task.blocked, task.timeout (a silent
-// reaper cancel must always reach the captain, #1112), AND task.review:
+// reaper cancel must always reach the captain, #1112), task.overtime (D11's replacement for
+// cancelling a live crew, #1112), AND task.review:
 // a dropped task.blocked leaves the captain waiting forever on a crew question, and a
 // dropped task.review leaves the crew waiting forever on the captain's diff review (#1073).
 // Coalescing (#890) still skips a review superseded by a later review/terminal event.
-const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "task.blocked", "task.review", "task.timeout"]);
+const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "task.blocked", "task.review", "task.timeout", "task.overtime"]);
 
 // #714: the DELIVERY STUCK alert must name the reason that actually fired —
 // a binary modal-vs-everything-else text sent the operator hunting for a draft

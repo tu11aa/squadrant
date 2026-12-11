@@ -1174,7 +1174,7 @@ describe("sweep: task-timeout (#225)", () => {
     // lastHeartbeat=1990 → heartbeat age 10ms < 24h budget → NOT stalled: proves
     // this catches the heartbeating-but-stuck scenario the stall watchdog misses
     store.put(rec("t225a", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1210,7 +1210,7 @@ describe("sweep: task-timeout (#225)", () => {
     // ceiling is 8h
     // workingStretchStartedAt is now - 10h (stuck for 10h)
     store.put(rec("t664b", {
-      state: "working", createdAt: 0, workingStretchStartedAt: now - 10 * 3_600_000,
+      state: "working", mode: "headless", createdAt: 0, workingStretchStartedAt: now - 10 * 3_600_000,
       lastHeartbeat: now - 1000, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => now, taskTimeoutMs: 8 * 3_600_000, notify: async (a) => { calls.push(a); } });
@@ -1223,7 +1223,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225b", {
-      state: "working", name: "my-crew", createdAt: 0,
+      state: "working", mode: "headless", name: "my-crew", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1237,7 +1237,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225c", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1276,7 +1276,7 @@ describe("sweep: task-timeout (#225)", () => {
     const calls: any[] = [];
     const NINE_HOURS = 9 * 60 * 60 * 1000;
     store.put(rec("t225f", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: NINE_HOURS - 100, heartbeatBudgetMs: 86_400_000,
     }));
     // No taskTimeoutMs → should use 8h default; 9h age exceeds it
@@ -1302,7 +1302,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225h", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1321,7 +1321,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225i", {
-      state: "stalled", createdAt: 0,
+      state: "stalled", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1335,7 +1335,7 @@ describe("sweep: task-timeout (#225)", () => {
     const calls: any[] = [];
     const notify = async (a: any) => { calls.push(a); };
     store.put(rec("t225j", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
 
@@ -1372,7 +1372,8 @@ describe("sweep: task-timeout (#225)", () => {
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
       pendingTool: { name: "Bash", since: now - TOOL_STALL_BUDGET_MS - 1000 },
     }));
-    const d = createDaemon({ store, now: () => now, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
+    // #1112 D11: only a gone surface still cancels an interactive crew on timeout.
+    const d = createDaemon({ store, now: () => now, taskTimeoutMs: 1_000, isSurfaceAlive: async () => "gone" as const, notify: async (a) => { calls.push(a); } });
     await d.sweep();
     // Terminal state must survive — evaluateStall must not clobber it
     const r = store.get("p", "t378a");
@@ -1386,7 +1387,7 @@ describe("sweep: task-timeout (#225)", () => {
     const TOOL_STALL_BUDGET_MS = 10 * 60 * 1000;
     const now = 2000;
     store.put(rec("t378b", {
-      state: "working", mode: "interactive", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
       pendingTool: { name: "Bash", since: now - TOOL_STALL_BUDGET_MS - 1000 },
     }));
@@ -1437,7 +1438,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t629c", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1950,7 +1951,8 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
     expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(0);
   });
 
-  it("interactive task with ALIVE surface: task is cancelled AND notify IS called", async () => {
+  // #1112 (spec D11): a live (or unverifiable) crew is never cancelled by the clock — CREW OVERTIME instead.
+  it("interactive task with ALIVE surface: NOT cancelled; CREW OVERTIME is notified", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("ghost-alive", {
@@ -1963,11 +1965,12 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
       notify: async (a) => { calls.push(a); },
     });
     await d.sweep();
-    expect(store.get("p", "ghost-alive")?.state).toBe("cancelled");
-    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(1);
+    expect(store.get("p", "ghost-alive")?.state).toBe("working");
+    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(0);
+    expect(calls.filter((c) => c.message.includes("CREW OVERTIME"))).toHaveLength(1);
   });
 
-  it("interactive task with UNKNOWN surface liveness: task is cancelled AND notify IS called (conservative)", async () => {
+  it("interactive task with UNKNOWN surface liveness: NOT cancelled; CREW OVERTIME is notified (conservative)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("ghost-unknown", {
@@ -1980,8 +1983,8 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
       notify: async (a) => { calls.push(a); },
     });
     await d.sweep();
-    expect(store.get("p", "ghost-unknown")?.state).toBe("cancelled");
-    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(1);
+    expect(store.get("p", "ghost-unknown")?.state).toBe("working");
+    expect(calls.filter((c) => c.message.includes("CREW OVERTIME"))).toHaveLength(1);
   });
 
   it("HEADLESS task: notify IS called regardless of isSurfaceAlive (headless has no cmux surface)", async () => {

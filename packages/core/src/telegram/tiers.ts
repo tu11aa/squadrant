@@ -10,6 +10,7 @@ const ALERTS = new Set([
   "task.approval.requested",
   "task.input.requested",
   "task.timeout",
+  "task.overtime",
 ]);
 
 export function tierIncludes(tier: CrewTier, eventType: string): boolean {
