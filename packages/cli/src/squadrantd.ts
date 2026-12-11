@@ -423,6 +423,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
         configAgent: loadConfig().defaults.roles?.captain?.agent,
         socketFor: captainSocketFor,
         log,
+        // #1100: wait for the channel only during the first attempt; a failing build must not
+        // leave captain delivery waiting forever — the pane fallback applies while retries go on.
+        onAttemptFailed: () => { ctx.captainChannelBuilding = false; },
       })
         .then(({ channels, agentFor }) => {
           ctx.captainChannels = channels;

@@ -1678,7 +1678,7 @@ The full pass also reports duplicate candidates, usage findings from the audit l
 
 - **`crew send` wording.** The success line says what happened: `✔ Sent` (delivered, confirmed), `✔ Queued for <crew> — the crew is mid-turn; it handles the message when its turn ends` (control channel `queued`), `✔ Accepted by <crew> — receipt not confirmed` (channel `accepted` with `confirmed: false`). Same for the `crew_send` MCP tool.
 - **First turns.** The codex first turn is awaited; a side or thread first turn that was not delivered prints a `⚠️ First turn not delivered …` line (the tab stays open).
-- **Captain channel at boot.** While the daemon is still building the captain peer channels (`captainChannelBuilding`), captain delivery waits instead of typing into the pane.
+- **Captain channel at boot.** Captain delivery waits (`captainChannelBuilding`) until the first build attempt of the captain peer channels finishes, instead of typing into the pane; after a failed attempt (#712 retries go on) delivery falls back to the pane as before.
 - **Compact resume.** A resume message the captain channel does not take is appended to the mailbox (delivered after the compact hold) instead of only logged.
 - **Telegram inbound.** A throw in the inbound delivery is logged and the message goes to the mailbox; later updates are no longer blocked.
 - **Changed text.** An explicit `crew signal blocked` with a different question on an already blocked crew, and a repeated `review` with a different note, push a fresh CREW BLOCKED / CREW REVIEW line (state unchanged). Auto-detected, permission and re-nudge blocks keep the first-question-wins rule (#174); an identical repeat stays suppressed.

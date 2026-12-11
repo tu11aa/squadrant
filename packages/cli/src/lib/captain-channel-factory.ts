@@ -222,6 +222,8 @@ export interface CaptainChannelRetryOpts {
   log?: (m: string) => void;
   initialDelayMs?: number;
   maxDelayMs?: number;
+  /** #1100: called after every failed attempt, before the backoff sleep. */
+  onAttemptFailed?: () => void;
 }
 
 /** #786: one channel per agent that has one. `agentFor` lets the daemon choose. */
@@ -265,6 +267,7 @@ async function retryForever<T>(build: () => Promise<T>, opts: CaptainChannelRetr
     try {
       return await build();
     } catch (e) {
+      opts.onAttemptFailed?.();
       log(`captain-channel init failed (retrying in ${delay}ms), pane delivery only for now: ${(e as Error).message}`);
       await sleep(delay);
       delay = Math.min(delay * 2, maxDelayMs);

@@ -20,6 +20,8 @@ async function runTick(opts: {
   paneDefers?: boolean;
   /** #1100: the host is still building the captain channels. */
   building?: boolean;
+  /** No channel and not building: the state after a failed first build attempt. */
+  noChannel?: boolean;
 }) {
   const stateRoot = freshState();
   const project = "demo";
@@ -65,7 +67,7 @@ async function runTick(opts: {
     isPidAlive: () => true,
     opts: {},
     captainChannelMode: () => opts.mode,
-    ...(opts.building ? { captainChannelBuilding: true } : {
+    ...(opts.building ? { captainChannelBuilding: true } : opts.noChannel ? {} : {
       captainChannel: {
         name: "claude-peer",
         agent: "claude",
@@ -123,6 +125,11 @@ describe("captain delivery via the control channel (#667 slice 4)", () => {
     const { paneSend, cursorAdvanced } = await runTick({ mode: "on", building: true });
     expect(paneSend).not.toHaveBeenCalled();
     expect(cursorAdvanced).toBe(false);
+  });
+
+  it("#1100: once the build flag is cleared (first attempt failed), delivery falls back to the pane", async () => {
+    const { paneSend } = await runTick({ mode: "on", noChannel: true });
+    expect(paneSend).toHaveBeenCalledTimes(1);
   });
 
   it("existing defer behaviour is preserved when the pane defers", async () => {
