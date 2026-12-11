@@ -62,10 +62,12 @@ describe("evaluateStall", () => {
     expect(out).toBeNull();
   });
 
-  it("working INTERACTIVE with a Monitor armed past the monitor-stall budget → stalled", () => {
+  // #961: past the budget (= the longest Monitor timeout) the watch has expired — drop the marker, never stall.
+  it("working INTERACTIVE with a Monitor armed past the monitor-stall budget → marker dropped, not stalled (#961)", () => {
     const out = evaluateStall(rec({ mode: "interactive", pendingMonitor: { since: 0 } }), 61 * 60_000);
-    expect(out?.state).toBe("stalled");
-    expect(out?.lastEvent).toBe("watchdog.monitor-stall");
+    expect(out?.state).toBe("working");
+    expect(out?.pendingMonitor).toBeUndefined();
+    expect(out?.lastEvent).toBe("watchdog.monitor-expired");
   });
 
   // ── #542: stale pendingTool with corroborating idle evidence recovers ──────
