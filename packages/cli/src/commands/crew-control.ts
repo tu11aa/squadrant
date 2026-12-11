@@ -238,6 +238,11 @@ export interface BranchInspection {
   mergedPrUrl?: string;
   /** Commits on the crew branch not reachable from the base. */
   aheadOfBase: number;
+  /** Commits on the local crew branch not on origin/<branch> (open-PR case). */
+  aheadOfRemote?: number;
+  /** Head commit of the merged PR, and the local crew branch HEAD, to tell "crew kept working after the merge". */
+  mergedPrHeadOid?: string;
+  localHead?: string;
 }
 
 export type ApproveResult =
@@ -250,17 +255,24 @@ export type ApproveResult =
 function defaultInspectBranch(cwd: string, branch: string, base: string): BranchInspection {
   const run = (cmd: string, args: string[]) =>
     execFileSync(cmd, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const prs = JSON.parse(run("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "url,state"]) || "[]") as
-    Array<{ url: string; state: string }>;
+  const prs = JSON.parse(run("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "url,state,headRefOid"]) || "[]") as
+    Array<{ url: string; state: string; headRefOid?: string }>;
+  const out = (args: string[]) => { try { return run("git", args); } catch { return undefined; } };
+  out(["fetch", "origin", branch]);
+  const remoteAhead = out(["rev-list", "--count", `origin/${branch}..${branch}`]);
   let aheadOfBase = 1; // unknown → assume work exists, i.e. the normal path
   try { run("git", ["fetch", "origin", base]); } catch { /* offline: fall back to the local ref */ }
   for (const ref of [`origin/${base}`, base]) {
     try { aheadOfBase = Number(run("git", ["rev-list", "--count", `${ref}..${branch}`])); break; } catch { /* try next ref */ }
   }
+  const merged = prs.find((p) => p.state === "MERGED");
   return {
     openPrUrl: prs.find((p) => p.state === "OPEN")?.url,
-    mergedPrUrl: prs.find((p) => p.state === "MERGED")?.url,
+    mergedPrUrl: merged?.url,
+    mergedPrHeadOid: merged?.headRefOid,
+    localHead: out(["rev-parse", branch]),
     aheadOfBase,
+    aheadOfRemote: remoteAhead === undefined ? undefined : Number(remoteAhead),
   };
 }
 
@@ -331,11 +343,18 @@ export async function runCrewApprove(
 
   // #748: look before pushing — the crew may already have a PR, or shipped through other branches.
   const found = (deps.inspectBranch ?? defaultInspectBranch)(cwd, branch, base);
+  const pushBranch = deps.pushBranch ?? defaultPushBranch;
   if (found.openPrUrl) {
+    if ((found.aheadOfRemote ?? 0) > 0) {
+      try { pushBranch(cwd, branch); } catch (e) {
+        throw new Error(`${branch} has commits not on its remote branch and a plain push failed (not a fast-forward?); approve never force-pushes. Resolve it, then re-run. ${(e as Error).message}`);
+      }
+    }
     await terminalize(`Approved — PR already open: ${found.openPrUrl}`, found.openPrUrl);
     return { outcome: "reused", prUrl: found.openPrUrl };
   }
-  if (found.mergedPrUrl) {
+  // Merged counts only if the crew did not keep working after the merge (squash merges leave aheadOfBase > 0, so compare heads).
+  if (found.mergedPrUrl && (found.aheadOfBase === 0 || (found.localHead !== undefined && found.localHead === found.mergedPrHeadOid))) {
     await terminalize(`Approved — PR already merged: ${found.mergedPrUrl}`, found.mergedPrUrl);
     return { outcome: "already-merged", prUrl: found.mergedPrUrl };
   }
@@ -345,7 +364,6 @@ export async function runCrewApprove(
     return { outcome: "nothing-new", reportedPrs };
   }
 
-  const pushBranch = deps.pushBranch ?? defaultPushBranch;
   const createPr = deps.createPr ?? defaultCreatePr;
   pushBranch(cwd, branch);
   const prUrl = createPr(cwd, { base, branch, title, body });
