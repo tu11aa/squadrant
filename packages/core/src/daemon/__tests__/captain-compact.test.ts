@@ -1,6 +1,6 @@
 // #1010: captain compact types /compact only into an idle, clear pane, and times out cleanly.
 import { describe, it, expect, vi } from "vitest";
-import { createCaptainCompact, DEFAULT_COMPACT_FOCUS, DELIVERY_WAIT_MS } from "../captain-compact.js";
+import { createCaptainCompact, deliverCompactResume, DEFAULT_COMPACT_FOCUS, DELIVERY_WAIT_MS } from "../captain-compact.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../../delivery/defer-delivery.js";
 import type { DaemonSurfaceDriver } from "../../interfaces.js";
 import { createCaptainHold } from "../captain-hold.js";
@@ -655,5 +655,28 @@ describe("captain compact typed path with the module's input state", () => {
     state.input = "empty";
     await h.c.tick(); await h.c.tick();
     expect(h.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("deliverCompactResume (#1100)", () => {
+  const mk = (sendOverChannel: () => Promise<{ handled: boolean }>) => ({ sendOverChannel, enqueue: vi.fn(async () => 1), log: vi.fn() });
+
+  it("a channel that takes the message leaves the mailbox alone", async () => {
+    const d = mk(async () => ({ handled: true }));
+    await deliverCompactResume("p", "resume", d);
+    expect(d.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("a channel that does not take it puts it in the mailbox instead of only logging", async () => {
+    const d = mk(async () => ({ handled: false }));
+    await deliverCompactResume("p", "resume", d);
+    expect(d.enqueue).toHaveBeenCalledWith("p", "resume");
+  });
+
+  it("a channel that throws falls back to the mailbox too", async () => {
+    const d = mk(async () => { throw new Error("socket reset"); });
+    await deliverCompactResume("p", "resume", d);
+    expect(d.enqueue).toHaveBeenCalledWith("p", "resume");
+    expect(d.log).toHaveBeenCalledWith(expect.stringContaining("socket reset"));
   });
 });

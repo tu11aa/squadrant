@@ -660,9 +660,16 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
     let handled = false;
     let outcome: DeliveryOutcome | undefined;
     if (opts.deliverInbound) {
-      const res = await opts.deliverInbound(resolved.project, frameMessage({ from: sender, project: resolved.project, kind: "captain.message" }, formatInbound(text)));
-      handled = res.handled;
-      outcome = res.outcome;
+      // #1100: a throw here left the update un-acked, so the poller re-fetched it forever and
+      // every later update behind it. Treat it as "channel did not handle" — the mailbox append
+      // below is the fallback that still delivers it.
+      try {
+        const res = await opts.deliverInbound(resolved.project, frameMessage({ from: sender, project: resolved.project, kind: "captain.message" }, formatInbound(text)));
+        handled = res.handled;
+        outcome = res.outcome;
+      } catch (e) {
+        log(`telegram inbound delivery threw project=${resolved.project}: ${(e as Error).message} — queued in the mailbox`);
+      }
     }
 
     // #838 stage 2 — "captain received" must mean the message is genuinely with

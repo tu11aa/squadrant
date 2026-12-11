@@ -634,7 +634,12 @@ export function createDelivery(
             if (mode !== "off") throw new DeferDelivery(null, "no-channel");
           }
 
-          if (!picked && !ctx.captainAgentFor && (await offerModule())) return;
+          if (!picked && !ctx.captainAgentFor) {
+            if (await offerModule()) return;
+            // #1100: the peer channel is still being built at boot — wait for it instead of typing
+            // into the pane (the pane path re-enters draft/ghost/modal deferral and is not a receipt).
+            if (ctx.captainChannelBuilding) throw new DeferDelivery(null, "no-channel");
+          }
           // #1246: the module may know the box holds a draft or a dialog; that only defers.
           if (moduleCapable) { const d = moduleInputDefer(ctx.plugin, { role: "captain", project }); if (d) throw d; }
 

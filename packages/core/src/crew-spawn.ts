@@ -407,12 +407,14 @@ async function runCodexInteractiveSpawn(o: {
   await o.runtime.sendToPane(pane, `squadrant crew attach ${rec.id}`);
   // Match the claude UX where the task arg becomes the first turn. The codex
   // dispatch only opens the thread; the task text never reaches the model
-  // unless we send it. Fire-and-forget: the renderer in the tab picks up
+  // unless we send it. The renderer in the tab picks up
   // streamed deltas once it attaches.
+  // #1100: awaited — the CLI exits right after the spawn, which used to drop both
+  // the send and its failure notice; a miss is now reported like the other agents' (#466).
   const firstTurnText = o.firstTurn ?? o.task;
   if (firstTurnText && firstTurnText !== "(interactive)") {
-    void o.sendCodexFirstTurn(rec.id, frameFirstTurn(firstTurnText, { project: o.project, taskId: rec.id })).catch((e: unknown) => {
-      process.stderr.write(`(first-turn delivery failed: ${(e as Error).message})\n`);
+    await o.sendCodexFirstTurn(rec.id, frameFirstTurn(firstTurnText, { project: o.project, taskId: rec.id })).catch((e: unknown) => {
+      process.stderr.write(`⚠️  First turn not delivered for crew '${o.name}' (${(e as Error).message}) — use 'squadrant crew send ${o.project} ${o.name}' to re-send the task.\n`);
     });
   }
   return { ...pane, title };
@@ -1111,6 +1113,16 @@ function pickMostRecentTask(tasks: TaskRecord[]): TaskRecord {
   return tasks.reduce((a, b) => ((b.createdAt ?? 0) > (a.createdAt ?? 0) ? b : a));
 }
 
+/** #1073: how far a `crew send` got. Absent = delivered and confirmed. */
+export type SendDelivery = "queued" | "unconfirmed";
+
+/** The success line for `crew send` / `crew_send`; the wording names the delivery state honestly. */
+export function crewSendLine(project: string, name: string, delivery?: SendDelivery): string {
+  if (delivery === "queued") return `✔ Queued for ${project}:${name} — the crew is mid-turn; it handles the message when its turn ends`;
+  if (delivery === "unconfirmed") return `✔ Accepted by ${project}:${name} — receipt not confirmed (no turn observed yet)`;
+  return `✔ Sent to ${project}:${name}`;
+}
+
 export async function runCrewSend(
   project: string,
   name: string,
@@ -1146,7 +1158,7 @@ export async function runCrewSend(
     pluginSubmit?: (target: { role: "crew"; taskId: string }, text: string, label: string) => Promise<boolean>;
   },
   opts?: { force?: boolean }
-): Promise<{ reopened: boolean; stateWarning?: string }> {
+): Promise<{ reopened: boolean; stateWarning?: string; delivery?: SendDelivery }> {
   const crew = await findCrewPane(runtime, workspaceId, project, name);
   if (!crew) {
     throw new Error(`Crew '${name}' not found for ${project}. Run 'squadrant crew list ${project}'.`);
@@ -1280,7 +1292,10 @@ export async function runCrewSend(
     }
     if (!fallsBackToPane(outcome)) {
       // accepted / queued: it reached the agent. Done — do NOT also use the pane.
-      return { reopened, ...(stateWarning ? { stateWarning } : {}) };
+      // #1073: say which — a queued or unconfirmed message is not a confirmed one.
+      const delivery: SendDelivery | undefined =
+        outcome.status === "queued" ? "queued" : outcome.status === "accepted" && outcome.confirmed === false ? "unconfirmed" : undefined;
+      return { reopened, ...(stateWarning ? { stateWarning } : {}), ...(delivery ? { delivery } : {}) };
     }
     // gone / unsupported: fall back to the pane ONCE, already logged above.
   }

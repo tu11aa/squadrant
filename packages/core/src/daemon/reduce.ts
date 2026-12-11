@@ -308,7 +308,14 @@ function firePush(
     next.state === "blocked" &&
     prevRec != null &&
     (prevRec.question ?? "").trim() !== (next.question ?? "").trim();
-  if (prev === next.state && !questionChanged) return;
+  // #1100: same for a repeated `review` signal carrying a different note — the crew revised what it
+  // wants the captain to look at; an identical repeat stays suppressed.
+  const reviewNoteChanged =
+    prev === "review" &&
+    next.state === "review" &&
+    prevRec != null &&
+    (prevRec.reviewNote ?? "").trim() !== (next.reviewNote ?? "").trim();
+  if (prev === next.state && !questionChanged && !reviewNoteChanged) return;
   if (!ATTENTION_STATES.has(next.state)) return;
 
   // #649: the operator is driving this tab. Any attention state now reflects

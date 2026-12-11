@@ -93,6 +93,9 @@ export const CLEAR_TOOL_MARKERS = { pendingTool: undefined, pendingMonitor: unde
  * Pure transition. `now` is injected (epoch ms) so callers control time.
  * Returns a new record; never mutates the input.
  */
+/** The `reason` of a task.blocked raised by an explicit `squadrant crew signal blocked`. */
+export const EXPLICIT_BLOCK_REASON = "crew signaled blocked";
+
 export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskRecord {
   // task.reopened is the ONE event allowed to escape a terminal state.
   // From ANY state (done/failed/stalled/awaiting-input/working) → working, or
@@ -172,7 +175,17 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       // task.blocked on an already-blocked task. Treat a repeat block as a
       // no-op so the FIRST (explicit) question wins and no duplicate CREW
       // BLOCKED fires. Terminal states are already absorbed above.
-      if (rec.state === "blocked") return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
+      // #1100: a DIFFERENT question from an explicit `crew signal blocked` is new information the
+      // captain must get (firePush notifies on the changed question; the state stays blocked).
+      // Auto-detected, permission and re-nudge blocks keep the #174 rule: they are echoes of the
+      // block already reported, worded differently.
+      if (rec.state === "blocked") {
+        const q = (ev.question ?? "").trim();
+        if (ev.reason === EXPLICIT_BLOCK_REASON && q && q !== (rec.question ?? "").trim()) {
+          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+        }
+        return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
+      }
       return { ...base, state: "blocked", question: ev.question, pendingTool: undefined, pendingMonitor: undefined, blockedOnPermission: ev.permission, blockedRenudgedFor: undefined };
     case "task.review":
       // #599: review-gate checkpoint. Not terminal — `crew send` (feedback)

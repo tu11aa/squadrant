@@ -4,7 +4,7 @@
 // Deliberately absent (operator in the loop): crew approve/merge, crew answer, crew close --force, config/profile edits.
 import { stripVTControlCharacters } from "node:util";
 import { loadConfig, stateRoot } from "@squadrant/shared";
-import { resolveCurrentProject, readUndelivered, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
+import { resolveCurrentProject, readUndelivered, crewSendLine, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
   runCrewResume, crewResumedLine,
@@ -96,9 +96,9 @@ export function createCaptainTools(): CaptainTool[] {
       async run(a, p, d) {
         const name = need(a, "name");
         const hint = await d.crewSendGuard(p, name, { noCompact: bool(a, "no_compact") });
-        const { reopened, stateWarning } = await d.runCrewSend(p, name, need(a, "message"));
+        const { reopened, stateWarning, delivery } = await d.runCrewSend(p, name, need(a, "message"));
         if (stateWarning) throw new Error(`Sent to ${p}:${name}, but ${stateWarning}`);
-        return [hint ? `⚠ ${hint}` : "", reopened ? "↻ Task was terminal — reopened to working" : "", `✔ Sent to ${p}:${name}`].filter(Boolean).join("\n");
+        return [hint ? `⚠ ${hint}` : "", reopened ? "↻ Task was terminal — reopened to working" : "", crewSendLine(p, name, delivery)].filter(Boolean).join("\n");
       },
     },
     {

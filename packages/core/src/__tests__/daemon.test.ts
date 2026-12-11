@@ -969,6 +969,19 @@ describe("daemon – blocked crew resume path (#183)", () => {
       expect(calls[0].message).toContain("addressed feedback");
     });
 
+    it("a repeated task.review with a CHANGED note notifies again; an identical repeat does not (#1100)", async () => {
+      const store = createStore(dir);
+      store.put(rec("t-rv5", { state: "review", reviewNote: "first pass" }));
+      const calls: any[] = [];
+      const d = createDaemon({ store, now: () => 2000, notify: async (a) => { calls.push(a); } });
+      await d.handle({ kind: "event", project: "p", event: { type: "task.review", id: "t-rv5", message: "first pass" } });
+      expect(calls).toHaveLength(0);
+      await d.handle({ kind: "event", project: "p", event: { type: "task.review", id: "t-rv5", message: "second pass, now with tests" } });
+      expect(store.get("p", "t-rv5")?.state).toBe("review");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].message).toContain("second pass, now with tests");
+    });
+
     it("approve path: task.done with source:'approve' from 'review' terminalizes to done and fires CREW DONE, not CREW REVIEW", async () => {
       const store = createStore(dir);
       store.put(rec("t-rv4", { state: "review", reviewNote: "ready" }));
@@ -2097,6 +2110,30 @@ describe("daemon – blocked re-notification (#857)", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].message).toContain("CREW BLOCKED");
     expect(calls[0].message).toContain("second question?");
+  });
+
+  // #1100: the crew's own second task.blocked with a different question is delivered; the state stays blocked.
+  it("a DIFFERENT question on a repeated EXPLICIT task.blocked fires a fresh CREW BLOCKED (#1100)", async () => {
+    const store = createStore(dir);
+    store.put(rec("t-q4", { state: "blocked", question: "first question?" }));
+    const calls: any[] = [];
+    const d = createDaemon({ store, now: () => 2000, notify: async (a) => { calls.push(a); } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q4", reason: "crew signaled blocked", question: "second question?" } });
+    expect(store.get("p", "t-q4")?.state).toBe("blocked");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].message).toContain("second question?");
+  });
+
+  it("the SAME explicit question stays suppressed, and auto-detect/permission echoes never replace a block's text (#1100, #174)", async () => {
+    const store = createStore(dir);
+    store.put(rec("t-q5", { state: "blocked", question: "same?" }));
+    const calls: any[] = [];
+    const d = createDaemon({ store, now: () => 2000, notify: async (a) => { calls.push(a); } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q5", reason: "crew signaled blocked", question: "same?" } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q5", reason: "crew asked a question (auto-detected)", question: "worded differently?" } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q5", reason: "perm", question: "Claude needs permission to run Bash", permission: true } });
+    expect(calls).toHaveLength(0);
+    expect(store.get("p", "t-q5")?.question).toBe("same?");
   });
 
   // B1: the SAME question re-emitted is still a no-op (#174 preserved).
