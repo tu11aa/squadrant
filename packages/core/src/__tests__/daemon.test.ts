@@ -57,6 +57,32 @@ describe("daemon handler", () => {
     expect(store.get("p", "h1")?.error).toMatch(/orphan|daemon restart/i);
   });
 
+  it("reconcile: orphaned cross-project dispatch reports 'unknown — re-verify', not failed (#585)", async () => {
+    const store = createStore(dir);
+    store.put(rec("h2", { state: "working", mode: "headless", pid: 999999, project: "b", originProject: "a" }));
+    const notify = vi.fn();
+    const d = createDaemon({ store, now: () => 5000, isPidAlive: () => false, notify });
+    await d.reconcile();
+    const msgs = notify.mock.calls.filter((c) => c[0].project === "a").map((c) => c[0].message as string);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatch(/unknown/i);
+    expect(msgs[0]).toMatch(/re-verify/i);
+    expect(msgs[0]).toMatch(/do NOT re-dispatch/);
+    expect(msgs[0]).not.toContain("⛔");
+    expect(msgs[0]).not.toMatch(/failed/);
+  });
+
+  it("an observed failure of a cross-project dispatch still reports failed (#585)", async () => {
+    const store = createStore(dir);
+    store.put(rec("h3", { state: "working", mode: "headless", project: "b", originProject: "a" }));
+    const notify = vi.fn();
+    const d = createDaemon({ store, now: () => 5000, notify });
+    await d.handle({ kind: "event", project: "b", event: { type: "task.failed", id: "h3", error: "boom" } });
+    const msgs = notify.mock.calls.filter((c) => c[0].project === "a").map((c) => c[0].message as string);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatch(/⛔.*failed — boom/);
+  });
+
   // #139: on daemon restart a LIVE interactive crew's cmux pane survives the
   // bounce, so it must NOT be moved to 'stalled' (the old behavior false-stalled
   // it AND fired CREW STALLED). Only a PROVABLY-gone surface is terminalized.
