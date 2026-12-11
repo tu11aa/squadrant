@@ -37,11 +37,20 @@ describe("role scoping", () => {
     expect(mcpToolList({ ...CAPTAIN, ...CREW }).map((t) => t.name)).not.toContain("crew_spawn");
   });
 
-  it("any other session gets no captain tools", () => {
+  it("thread, side, unset and unrecognised sessions list no tools (#1103)", () => {
     for (const env of [{}, { SQUADRANT_ROLE: "thread" }, { SQUADRANT_ROLE: "side" }, { SQUADRANT_ROLE: "Captain" }] as NodeJS.ProcessEnv[]) {
-      const names = mcpToolList(env).map((t) => t.name);
-      expect(names.every((n) => n.startsWith("crew_signal_"))).toBe(true);
+      expect(mcpRole(env)).toBe("other");
+      expect(mcpToolList(env)).toEqual([]);
     }
+  });
+
+  it("a crew_signal_* call from a non-crew session is refused and never reaches the daemon (#1103)", async () => {
+    for (const env of [{}, { SQUADRANT_ROLE: "thread" }, { SQUADRANT_ROLE: "side" }] as NodeJS.ProcessEnv[]) {
+      const r = await call("crew_signal_done", { task_id: "t1", project: "p", message: "x" }, fakes(), env);
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("not available");
+    }
+    expect(signalDeps.call).not.toHaveBeenCalled();
   });
 
   it("a hidden tool cannot be called outside a captain session", async () => {
