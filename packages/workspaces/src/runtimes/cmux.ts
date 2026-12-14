@@ -37,6 +37,44 @@ export function cmuxLocal(args: string[]): string {
   }).trim();
 }
 
+/**
+ * #1167: the ref of the workspace that holds surface `surfaceId` in a
+ * `cmux tree --all --json --id-format both` payload, or undefined. A cmux
+ * workspace move gives the workspace a new id but the surface id survives.
+ */
+export function workspaceRefOfSurface(treeJson: string, surfaceId: string): string | undefined {
+  try {
+    const tree = JSON.parse(treeJson) as {
+      windows?: Array<{ workspaces?: Array<{ ref?: string; panes?: Array<{ surfaces?: Array<{ id?: string }> }> }> }>;
+    };
+    const want = surfaceId.toLowerCase();
+    for (const ws of tree.windows?.flatMap((w) => w.workspaces ?? []) ?? []) {
+      const has = (ws.panes ?? []).some((p) => (p.surfaces ?? []).some((s) => s.id?.toLowerCase() === want));
+      if (has && ws.ref) return ws.ref;
+    }
+  } catch { /* fall through */ }
+  return undefined;
+}
+
+/**
+ * #1167: the caller's live workspace ref. `cmux current-workspace` trusts the
+ * pane's launch-time CMUX_WORKSPACE_ID, which is dead after a workspace move,
+ * so resolve through CMUX_SURFACE_ID first and use current-workspace only when
+ * the surface id is unset or not found.
+ */
+export function currentWorkspaceRef(): string {
+  const surfaceId = process.env.CMUX_SURFACE_ID;
+  if (surfaceId) {
+    try {
+      const ref = workspaceRefOfSurface(cmuxLocal(["tree", "--all", "--json", "--id-format", "both"]), surfaceId);
+      if (ref) return ref;
+    } catch { /* fall back */ }
+  }
+  const match = cmuxLocal(["current-workspace"]).match(/workspace:\d+/);
+  if (!match) throw new Error("Could not detect current cmux workspace.");
+  return match[0];
+}
+
 // Invoke cmux with an argv array and NO shell. Every element (especially crew
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.

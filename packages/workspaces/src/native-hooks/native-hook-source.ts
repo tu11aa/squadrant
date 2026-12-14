@@ -98,6 +98,27 @@ function removeStaleOwnedHandlers(entries: unknown[], sub: string, keep: string)
   return removed;
 }
 
+/** #1141: drop repeat copies of the exact squadrant command `keep`, leaving the first. Returns how many were removed. */
+function dedupeOwnedHandlers(entries: unknown[], keep: string): number {
+  let seen = false;
+  let dropped = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] as { hooks?: unknown[] };
+    if (!Array.isArray(entry?.hooks)) continue;
+    entry.hooks = entry.hooks.filter((h) => {
+      if ((h as { command?: unknown })?.command !== keep) return true;
+      if (!seen) { seen = true; return true; }
+      dropped++;
+      return false;
+    });
+  }
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const hooks = (entries[i] as { hooks?: unknown[] })?.hooks;
+    if (Array.isArray(hooks) && hooks.length === 0) entries.splice(i, 1);
+  }
+  return dropped;
+}
+
 /**
  * Remove every handler whose `command` exactly matches `command` from a hook
  * event's entry list. Drops entries left with no handlers. Returns true if
@@ -255,6 +276,7 @@ export function installClaudeHooks(opts: ClaudeHooksInstallOpts = {}): string {
   const repaired: string[] = [];
   const migrated: string[] = [];
   const repointed: string[] = [];
+  let collapsed = 0;
   for (const [eventName, sub, matcher] of CLAUDE_HOOK_EVENTS) {
     if (!Array.isArray(hooks[eventName])) {
       hooks[eventName] = [];
@@ -304,6 +326,11 @@ export function installClaudeHooks(opts: ClaudeHooksInstallOpts = {}): string {
     // (bare name, or a stale absolute path) so the event isn't handled twice.
     const wasRepointed = removeStaleOwnedHandlers(entries, sub, command);
     if (wasRepointed) changed = true;
+    const dupes = dedupeOwnedHandlers(entries, command);
+    if (dupes > 0) {
+      changed = true;
+      collapsed += dupes;
+    }
 
     // Idempotency check: skip if our exact command is already registered.
     const alreadyPresent = entries.some(
@@ -338,6 +365,10 @@ export function installClaudeHooks(opts: ClaudeHooksInstallOpts = {}): string {
     log(
       `native-hook: migrated ${migrated.length} PermissionRequest hook(s) to the U7 permission gate in ${settingsPath} [${migrated.join(", ")}]`,
     );
+  }
+
+  if (collapsed > 0) {
+    log(`native-hook: collapsed ${collapsed} duplicate squadrant hook handler(s) in ${settingsPath} [#1141]`);
   }
 
   // #872: hooks that invoked the CLI another way now use cliCmd.

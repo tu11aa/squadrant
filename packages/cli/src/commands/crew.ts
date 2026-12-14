@@ -12,6 +12,8 @@ import {
   runCrewSpawn as coreRunCrewSpawn,
   runCrewResume as coreRunCrewResume,
   runCrewSend as coreRunCrewSend,
+  crewSendLine,
+  type SendDelivery,
   runCrewRead as coreRunCrewRead,
   runCrewClose as coreRunCrewClose,
   runCrewList as coreRunCrewList,
@@ -192,7 +194,7 @@ export async function runCrewResume(
 export const crewResumedLine = (r: { title: string; surfaceId: string; task: TaskRecord; state: string }): string =>
   `✔ Crew '${r.title}' resumed (${r.surfaceId}) — task ${r.task.id.slice(0, 8)} reopened to ${r.state}`;
 
-export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string }> {
+export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string; delivery?: SendDelivery }> {
   // #1051: a compact queued/running on this crew goes first; the message lands after it.
   await waitForCrewCompact(project, name, { call: squadrantdCall, log: (m) => console.error(chalk.dim(m)) });
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
@@ -502,7 +504,7 @@ crewCommand
       const resolvedMessage = await resolveTextInput({ positional: message, filePath: opts.messageFile, label: "message" });
       const hint = await crewSendGuard(project, name, { noCompact: opts.compact === false });
       if (hint) console.log(chalk.yellow(`⚠ ${hint}`));
-      const { reopened, stateWarning } = await runCrewSend(project, name, resolvedMessage, opts);
+      const { reopened, stateWarning, delivery } = await runCrewSend(project, name, resolvedMessage, opts);
       // #595: make the reopen outcome visible instead of a bare "✔ Sent" that
       // gave the captain no way to tell a stale terminal record was revived.
       if (reopened) console.log(chalk.cyan(`↻ Task was terminal — reopened to working`));
@@ -510,7 +512,7 @@ crewCommand
         console.error(chalk.yellow(`⚠ Sent to ${project}:${name}, but ${stateWarning}`));
         process.exit(1);
       }
-      console.log(chalk.green(`✔ Sent to ${project}:${name}`));
+      console.log(chalk.green(crewSendLine(project, name, delivery)));
     } catch (e) {
       console.error(chalk.red((e as Error).message));
       process.exit(1);

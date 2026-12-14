@@ -16,7 +16,7 @@ describe("config", () => {
     }
   });
 
-  const tmpDir = path.join(os.tmpdir(), "squadrant-test-" + Date.now());
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "squadrant-test-"));
   const configPath = path.join(tmpDir, "config.json");
 
   beforeEach(() => fs.mkdirSync(tmpDir, { recursive: true }));

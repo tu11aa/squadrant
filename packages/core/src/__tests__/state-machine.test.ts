@@ -48,6 +48,16 @@ describe("state-machine reduce", () => {
     expect(next.question).toBe("which db?");
   });
 
+  it("blocked + an EXPLICIT task.blocked with a different question takes the new question, state unchanged (#1100)", () => {
+    const next = reduce(
+      rec({ state: "blocked", question: "old?" }),
+      { type: "task.blocked", id: "t1", reason: "crew signaled blocked", question: "new?" },
+      4200,
+    );
+    expect(next.state).toBe("blocked");
+    expect(next.question).toBe("new?");
+  });
+
   it("blocked + task.blocked is idempotent — the FIRST question wins, no overwrite (#174)", () => {
     // The explicit `squadrant crew signal blocked` fires BEFORE the turn ends; the
     // auto-detect Stop hook may re-emit task.blocked afterward. The first question

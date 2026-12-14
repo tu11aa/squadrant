@@ -218,6 +218,23 @@ describe("handleUpdate routing", () => {
     bridge.stop();
   });
 
+  it("#1100: a deliverInbound that throws is queued in the mailbox and does not block later updates", async () => {
+    setTopic(stateRoot, "brove", 7);
+    const cfg = { ...baseCfg, remoteControl: true, users: [ALLOWED_USER] };
+    const deliverInbound = vi.fn()
+      .mockRejectedValueOnce(new Error("socket reset"))
+      .mockResolvedValue({ handled: true, outcome: { status: "accepted" as const, via: "claude-peer" as const, confirmed: true } });
+    const d = deps({ deliverInbound });
+    const { bridge, drained } = drive({ cfg, ...d }, [topicMsg("poison", 7), topicMsg("next", 7)]);
+    await drained;
+    // Both updates were attempted (the second was not stuck behind the first) ...
+    expect(deliverInbound).toHaveBeenCalledTimes(2);
+    // ... and the one whose channel threw still reached the captain, through the mailbox.
+    expect(d.appendCaptainMessage).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(d.appendCaptainMessage).mock.calls[0][0].text).toContain("poison");
+    bridge.stop();
+  });
+
   it("#834: a transient/unknown health state does not yield an 'unreachable' receipt", async () => {
     setTopic(stateRoot, "brove", 7);
     const cfg = { ...baseCfg, remoteControl: true, users: [ALLOWED_USER] };

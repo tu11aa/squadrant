@@ -170,6 +170,35 @@ describe("installClaudeHooks — idempotency (D4: re-run-safe)", () => {
   });
 });
 
+// ── installClaudeHooks — #1141 duplicate collapse ─────────────────────────────
+
+describe("installClaudeHooks — #1141 collapses duplicate squadrant handlers", () => {
+  it("leaves one of each squadrant hook and never touches foreign ones", () => {
+    const { opts, written } = makeInstallOpts();
+    installClaudeHooks(opts);
+    const clean = JSON.parse(written[0].content);
+    const doubled = JSON.parse(written[0].content);
+    for (const ev of Object.keys(doubled.hooks)) {
+      doubled.hooks[ev] = [...doubled.hooks[ev], ...JSON.parse(JSON.stringify(clean.hooks[ev]))];
+    }
+    const foreign = { matcher: "", hooks: [{ type: "command", command: "my-own-hook --twice" }] };
+    doubled.hooks.Stop.push(foreign, JSON.parse(JSON.stringify(foreign)));
+
+    const log = vi.fn();
+    const { opts: opts2, written: written2 } = makeInstallOpts({ existingSettings: doubled });
+    opts2.log = log;
+    installClaudeHooks(opts2);
+
+    expect(written2).toHaveLength(1);
+    const result = JSON.parse(written2[0].content);
+    for (const ev of Object.keys(clean.hooks)) {
+      const expected = ev === "Stop" ? [...clean.hooks.Stop, foreign, foreign] : clean.hooks[ev];
+      expect(result.hooks[ev]).toEqual(expected);
+    }
+    expect(log.mock.calls.filter(([m]) => /collapsed/.test(m))).toHaveLength(1);
+  });
+});
+
 // ── installClaudeHooks — #782 permission-gate migration ───────────────────────
 
 describe("installClaudeHooks — #782 permission-gate migration", () => {

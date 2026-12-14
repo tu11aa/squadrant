@@ -2,11 +2,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const newPane = vi.hoisted(() => vi.fn());
 const sendToPane = vi.hoisted(() => vi.fn());
-const execSyncMock = vi.hoisted(() => vi.fn());
+const currentWorkspaceRef = vi.hoisted(() => vi.fn());
 
-vi.mock("node:child_process", () => ({ execSync: execSyncMock, execFile: vi.fn() }));
+vi.mock("node:child_process", () => ({ execSync: vi.fn(), execFile: vi.fn() }));
 
 vi.mock("@squadrant/workspaces", () => ({
+  currentWorkspaceRef,
   createCmuxDriver: () => ({
     name: "cmux",
     probe: vi.fn(), list: vi.fn(), status: vi.fn(), spawn: vi.fn(),
@@ -110,9 +111,9 @@ describe("runDashboardPane", () => {
   beforeEach(() => {
     newPane.mockReset();
     sendToPane.mockReset();
-    execSyncMock.mockReset();
+    currentWorkspaceRef.mockReset();
     loadConfig.mockReturnValue(cfg());
-    execSyncMock.mockReturnValue("workspace:42 something");
+    currentWorkspaceRef.mockReturnValue("workspace:42");
     newPane.mockResolvedValue({ workspaceId: "workspace:42", surfaceId: "surface:9" });
   });
 
@@ -140,7 +141,7 @@ describe("runDashboardPane", () => {
   });
 
   it("throws when not inside a cmux workspace", async () => {
-    execSyncMock.mockReturnValueOnce("not a workspace");
+    currentWorkspaceRef.mockImplementationOnce(() => { throw new Error("no workspace"); });
     await expect(runDashboardPane({})).rejects.toThrow(/cmux workspace/i);
   });
 });

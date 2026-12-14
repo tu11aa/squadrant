@@ -186,6 +186,9 @@ export interface DaemonContext {
   captainChannels?: Record<string, import("../control-channel.js").ControlChannel>;
   /** #786: the captain's agent for a project (launch record, else config). */
   captainAgentFor?: (project: string) => string | undefined;
+  /** #1100: true from the moment the host starts building the captain channels until the build resolves
+   *  (they are built asynchronously at boot); delivery waits instead of falling back to the pane. */
+  captainChannelBuilding?: boolean;
   /** #1010: queue a /compact for a project's captain (set by start.ts; absent without a cmux surface driver). */
   requestCaptainCompact?: (project: string, focus?: string) => { queued: true };
   /** #1015/#1179: true while the captain's delivery is held (a compact armed/running, or a restart) — the

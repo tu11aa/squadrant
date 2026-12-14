@@ -9,6 +9,7 @@
 //   - entries for a task that has since gone terminal are annotated (or, for
 //     pure transients, dropped);
 //   - entries older than STALE_ALERT_THRESHOLD_MS carry `payload.stale` (header field `stale: <age>`);
+//   - a blocked reminder (#997) for a task no longer blocked is dropped;
 //   - daemon DELIVERY STUCK self-alerts are dropped: the loop only reaches one
 //     after the entry it was about has been acked, so it is no longer true.
 // Must-deliver kinds (#474/#531) are never dropped — at most annotated.
@@ -19,7 +20,7 @@ import { classifyTurnEnd } from "./captain-noise.js";
 
 export type BacklogDecision =
   | { action: "deliver"; entry: MailboxEntry }
-  | { action: "skip"; entry: MailboxEntry; reason: "superseded" | "task-terminal" | "moot-stuck-alert" };
+  | { action: "skip"; entry: MailboxEntry; reason: "superseded" | "task-terminal" | "moot-stuck-alert" | "moot-reminder" };
 
 // Transient kinds that any newer event for the same task makes moot.
 const TRANSIENT_KINDS = new Set(["task.quiet", "task.turn.completed"]);
@@ -85,6 +86,12 @@ function decide(
   }
 
   const state = entry.taskId ? opts.taskState(entry.taskId) : undefined;
+  // #997: a CREW BLOCKED REMINDER only says "still blocked". Once the task has left
+  // 'blocked' (answered, cancelled, done, failed) it is false — drop it. The original
+  // CREW BLOCKED stays must-deliver; only the reminder is moot.
+  if (entry.kind === "task.blocked" && entry.payload?.reason === "renudge" && state !== undefined && state !== "blocked") {
+    return { action: "skip", entry, reason: "moot-reminder" };
+  }
   const nowTerminal = state !== undefined && TERMINAL_STATES.has(state) && state !== TERMINAL_EVENT_STATE[entry.kind];
   if (nowTerminal && isTransient(entry)) return { action: "skip", entry, reason: "task-terminal" };
 
