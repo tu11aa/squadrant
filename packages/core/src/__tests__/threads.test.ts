@@ -168,6 +168,21 @@ describe("appendHandoffDecision", () => {
   });
 });
 
+describe("first turn delivery (#1100)", () => {
+  it("a first turn that was not delivered is reported, the thread is still opened", async () => {
+    const { deps } = makeDeps({ sendFirstTurn: async () => ({ delivered: false }) });
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
+    try {
+      const { thread } = await openThread({ project: "app", topic: "Auth cache", crews: [] }, deps);
+      expect(thread.state).toBe("open");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(written.join("")).toMatch(/First turn not delivered to thread 'auth-cache'/);
+  });
+});
+
 describe("open/park/resume/close state machine", () => {
   it("open forks the captain session into a titled tab with the thread prompt", async () => {
     const { deps, launches, firstTurns, rawTurns, rt } = makeDeps();

@@ -290,6 +290,17 @@ describe("buildCaptainChannelWithRetry (#712 — transient bind failure recovers
     expect(logs[0]).toMatch(/EACCES/);
   });
 
+  it("#1100: onAttemptFailed fires on the first failed attempt, before the backoff sleep", async () => {
+    const order: string[] = [];
+    let attempt = 0;
+    const build = vi.fn(async () => { if (++attempt < 2) throw new Error("listen EACCES"); return {} as ClaudePeerChannel; });
+    await buildCaptainChannelWithRetry({
+      build, log: () => {}, sleep: async () => { order.push("sleep"); },
+      onAttemptFailed: () => order.push("failed"),
+    });
+    expect(order).toEqual(["failed", "sleep"]);
+  });
+
   it("never gives up — recovers past many consecutive failures rather than latching permanently", async () => {
     let attempt = 0;
     const fakeChannel = {} as ClaudePeerChannel;

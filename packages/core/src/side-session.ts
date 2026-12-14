@@ -295,7 +295,11 @@ async function launchSideTab(
   if (o.firstTurn !== undefined && !(booted && o.initPath)) {
     // #864: same spill as the crew path (#730) — a long multi-line topic pasted
     // into the pane gets truncated mid-render; send a pointer to a temp file instead.
-    await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(o.firstTurn, `side-${rec.project}-${rec.name}`), { project: rec.project, kind: "side.open" }), preLaunchScreen);
+    const sent = await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(o.firstTurn, `side-${rec.project}-${rec.name}`), { project: rec.project, kind: "side.open" }), preLaunchScreen);
+    // #1100: the tab is open, but a miss must not look like a delivered topic.
+    if (!sent.delivered) {
+      process.stderr.write(`⚠️  First turn not delivered to side session '${rec.name}' — use 'squadrant side send ${rec.project} ${rec.name}' to send the topic.\n`);
+    }
   }
   return { ...pane, title };
 }

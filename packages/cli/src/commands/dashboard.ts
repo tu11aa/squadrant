@@ -1,10 +1,9 @@
 import { Command } from "commander";
-import { execSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
-import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
+import { createCmuxDriver, RuntimeRegistry, currentWorkspaceRef } from "@squadrant/workspaces";
 import type { PaneRef } from "@squadrant/workspaces";
 import {
   readAllStatuses,
@@ -15,17 +14,16 @@ import {
 } from "@squadrant/web";
 import type { SyncHubResult } from "@squadrant/web";
 import { squadrantdCall } from "./crew-control.js";
-import { resolveCmuxBin, DAEMON_SOCK_PATH } from "@squadrant/shared";
+import { DAEMON_SOCK_PATH } from "@squadrant/shared";
 
 const SOCK = DAEMON_SOCK_PATH;
 
 function detectCurrentWorkspace(): string {
-  const out = execSync(`"${resolveCmuxBin()}" current-workspace`, { encoding: "utf-8" }).trim();
-  const match = out.match(/workspace:\d+/);
-  if (!match) {
+  try {
+    return currentWorkspaceRef();
+  } catch {
     throw new Error("Could not detect current cmux workspace. Run `squadrant dashboard --pane` from inside a cmux workspace.");
   }
-  return match[0];
 }
 
 export interface DashboardOnceDeps {

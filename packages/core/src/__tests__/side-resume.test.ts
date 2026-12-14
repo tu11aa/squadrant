@@ -81,6 +81,22 @@ describe("side record lifecycle (#1065)", () => {
     expect(sent[0]).toContain(`--session-id ${r.sessionId}`);
   });
 
+  it("#1100: a first turn that was not delivered is reported, not silently dropped", async () => {
+    const { runtime } = fakeRuntime();
+    const { deps, sendFirstTurn } = claudeDeps(runtime);
+    sendFirstTurn.mockResolvedValue({ delivered: false });
+    deps.watchBoot = vi.fn(async () => ({ booted: false }));
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
+    try {
+      await runSideSpawn({ project: "p", topic: "t", role: "research", name: "r9", agent: "claude" }, config(), deps);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(sendFirstTurn).toHaveBeenCalledOnce();
+    expect(written.join("")).toMatch(/First turn not delivered to side session 'r9'.*side send p r9/);
+  });
+
   it("an agent without a boot watcher (no resume) is recorded without a session id", async () => {
     const { runtime } = fakeRuntime();
     const { deps } = claudeDeps(runtime);
