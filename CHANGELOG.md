@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-14
+
+Bug sweep. A crew that runs past its time limit is no longer cancelled, stale and repeated crew alerts stop, `crew approve` stops opening duplicate PRs, and MCP tools are scoped to the session's role. PRs #1254–#1261 (via #1262).
+
+**Upgrade:** run `squadrant update`. The daemon restarts. The hook installer tidies duplicate squadrant hook entries in `~/.claude/settings.json` on that boot.
+
+### Changed
+
+- **A live crew past its time limit is no longer cancelled.** A live interactive crew past `defaults.taskTimeoutMs` (8h by default) now sends the captain one CREW OVERTIME per working stretch and keeps running. Headless tasks, and crews whose surface is gone, are still cancelled with CREW TIMEOUT (#1112, #1257).
+- **MCP tools follow the session's role.** Captains see the captain tools, crews see only the `crew_signal_*` tools, and thread, side and plain sessions see none (their calls are refused) (#1103, #1067, #1255).
+- **A changed question or note pings again.** An explicit `crew signal blocked` with a different question on a crew that is already blocked pushes a new CREW BLOCKED, and a repeated `review` with a changed note pushes a new CREW REVIEW. Auto-detected, permission and re-nudge blocks keep the first question (#1100, #1261).
+- **`crew send` tells you what it knows.** It prints `✔ Queued for …` or `✔ Accepted by … receipt not confirmed` instead of always printing `✔ Sent` (#1073, #1261).
+- **`doctor` checks claude-mem.** It WARNs when claude-mem is installed but Bun, its database or its worker is broken. `--fix claude-mem` installs Bun with brew (opt-in) (#884, #1260).
+
+### Fixed
+
+- **`crew approve` reuses an open PR.** It pushes unpushed commits to the existing PR, reports a merged PR with nothing new as such, and never opens a duplicate (#748, #1256).
+- **No more stale crew alerts.** A CREW BLOCKED REMINDER for a crew that is no longer blocked is dropped, and a reminder is sent once per question even across daemon restarts (#997). Tool markers are cleared when a task ends, and a Monitor marker older than 60 minutes is dropped, so a crew with a long-running Monitor shows idle instead of stalled (#961) (#1257).
+- **Duplicate hook entries are collapsed.** The hook installer folds duplicate copies of a squadrant hook command in `~/.claude/settings.json` into one and logs how many it dropped. Handlers that are not squadrant's are untouched (#1141, #1254).
+- **`squadrant command` and `dashboard` find the right workspace** from the caller's surface id instead of a stale `CMUX_WORKSPACE_ID` (#1167, #1258).
+- **A dispatch cut by a daemon restart reads "status unknown".** A cross-project dispatch whose exit was not seen because of a restart is reported as "❔ status unknown … do NOT re-dispatch", not "failed" (#585, #1259).
+- **Delivery gaps closed.** Captain delivery waits during the first captain-channel build at daemon boot and falls back to the pane after a failed attempt. A compact-resume message the captain channel does not take goes to the mailbox. A Telegram inbound delivery that throws goes to the mailbox and the update is acked, so later updates are not blocked. The codex first turn is awaited, and a side or thread first turn that is not delivered prints a warning (#1100, #1261).
+- **Temp dirs use `mkdtemp`** (#572, #1255).
+
 ## [0.42.0] - 2026-12-10
 
 Squadrant stops typing into Claude sessions. A small module inside each Claude session (part of the squadrant plugin) now runs compact, message delivery and threads from within the session. Typing into the pane stays as the fallback. Threads open as a pane beside the captain's chat instead of a new tab. Epic #1243, PRs #1247–#1250.
