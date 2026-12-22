@@ -240,7 +240,8 @@ const shq=s=>"'"+s.replace(/'/g,"'\\''")+"'";
 const color=g=>{const c=D.groups[g].color;return c.startsWith("--")?"var("+c+")":c};
 const G=Object.keys(D.groups).filter(g=>D.groups[g].kinds.length),K=D.kinds;
 const ITEMS=D.items,byId=new Map(ITEMS.map(i=>[i.id,i])),newer=new Map();
-for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.location,i.kind,i.project].concat(Object.values(i.meta)).join("\n").normalize("NFC").toLowerCase();
+const prNo=i=>i.meta.pr?"#"+i.meta.pr.replace(/^#/,""):"";
+for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.location,i.kind,i.project,prNo(i)].concat(Object.values(i.meta)).join("\n").normalize("NFC").toLowerCase();
  if(i.supersedes)newer.set(i.supersedes,i.id)}
 const live=ITEMS.filter(i=>i.status==="current"),inbox=ITEMS.filter(i=>i.inbox&&i.status!=="deleted"),dels=ITEMS.filter(i=>i.del),missing=ITEMS.filter(i=>i.missing&&i.status!=="deleted");
 const PROJECTS=[...new Set(ITEMS.map(i=>i.project))].sort();
@@ -327,7 +328,7 @@ function projects(c){
  for(const e of $$("[data-p]"))e.onchange=()=>{e.checked?st.projects.add(e.dataset.p):st.projects.delete(e.dataset.p);filter()}}
 const openDd=on=>{st.dd=on;$("#dd").classList.toggle("open",on);$("#ddb").setAttribute("aria-expanded",on)};
 
-function chips(count){
+function chips(){
  const C=[];for(const p of st.projects)C.push(["Project: "+p,()=>st.projects.delete(p)]);
  for(const g of G){const ks=D.groups[g].kinds,on=ks.filter(k=>st.kinds.has(k));
   if(on.length===ks.length)C.push([D.groups[g].label,()=>ks.forEach(k=>st.kinds.delete(k))]);else for(const k of on)C.push(["Kind: "+k,()=>st.kinds.delete(k)])}
@@ -335,7 +336,7 @@ function chips(count){
  if(st.status.size!==1||!st.status.has("current"))for(const s of st.status)C.push([STATUS.find(x=>x[0]===s)[1],()=>{st.status.delete(s);if(!st.status.size)st.status.add("current")}]);
  if(st.q)C.push(["“"+st.q+"”",()=>{st.q=$("#q").value=""}]);
  const el=$("#chips");
- el.innerHTML=C.map(([l],n)=>'<span class="chip">'+esc(l)+'<button data-rm="'+n+'" aria-label="Remove filter '+esc(l)+'">×</button></span>').join("")+(C.length?'<button class="clear">Clear all</button>':"")+'<span class="count" role="status">'+plural(count,"document")+'</span>';
+ el.innerHTML=C.map(([l],n)=>'<span class="chip">'+esc(l)+'<button data-rm="'+n+'" aria-label="Remove filter '+esc(l)+'">×</button></span>').join("")+(C.length?'<button class="clear">Clear all</button>':"")+'<span class="count" role="status"></span>';
  for(const b of $$("[data-rm]",el))b.onclick=()=>{C[b.dataset.rm][1]();filter()};
  const all=$(".clear");if(all)all.onclick=()=>{st.projects.clear();st.kinds.clear();st.status=new Set(["current"]);st.when="any";st.q=$("#q").value="";filter()}}
 
@@ -350,14 +351,16 @@ function results(rows){
  const el=$("#res"),cut=rows.slice(0,st.shown);
  el.innerHTML=!rows.length?'<div class="empty">No documents match. Remove a filter above, or clear them all.</div>':
   st.view==="tree"?treeHtml(rows):(st.view==="cards"?'<div class="grid">'+cut.map(cardHtml).join("")+'</div>':'<div class="rows">'+cut.map(i=>rowHtml(i)).join("")+'</div>')+
-  (rows.length>cut.length?'<button class="btn more" id="more">Show more ('+(rows.length-cut.length)+' left)</button>':"");
+  (rows.length>cut.length?'<button class="btn more" id="more">Show '+Math.min(PAGE,rows.length-cut.length)+' more</button>':"");
+ const n=v=>v.toLocaleString("en-GB"),paged=st.view!=="tree"&&rows.length>cut.length;
+ $("#chips .count").textContent=paged?n(cut.length)+" of "+n(rows.length)+" shown":n(rows.length)+(rows.length===1?" document":" documents");
  bindItems(el);
  const m=$("#more");if(m)m.onclick=()=>{st.shown+=PAGE;results(rows)};
  for(const b of $$("[data-all-k]",el))b.onclick=()=>{st.projects=new Set([b.dataset.allP]);st.kinds=new Set([b.dataset.allK]);setView("list");filter()}}
 function bindItems(el){for(const r of $$("[data-id]",el)){r.onclick=e=>{if(!e.target.closest("code.cmd"))openItem(r.dataset.id)};if(r.tagName!=="BUTTON")r.onkeydown=e=>{if(e.target===r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openItem(r.dataset.id)}}}}
 function setView(v){st.view=v;remember(v);for(const b of $$("[data-view]")){b.classList.toggle("on",b.dataset.view===v);b.setAttribute("aria-pressed",b.dataset.view===v)}}
 
-function filter(){st.shown=PAGE;keepFocus(()=>{const {c,rows}=compute();rail(c,rows);projects(c);chips(rows.length);results(rows)})}
+function filter(){st.shown=PAGE;keepFocus(()=>{const {c,rows}=compute();rail(c,rows);projects(c);chips();results(rows)})}
 function browse(){
  $("#main").innerHTML='<div class="layout"><aside class="rail" id="rail" aria-label="Filters"></aside><section><div class="tools"><label class="search">'+ico("search",16)+'<input id="q" type="search" aria-label="Search" placeholder="Search titles, paths and notes" value="'+esc(st.q)+'"></label>'+
  '<div class="dd" id="dd"><button class="ddbtn" id="ddb" aria-haspopup="true" aria-expanded="false">Projects: <span class="v" id="ddv"></span><span class="ar">▾</span></button><div class="ddmenu"><div class="acts"><button id="pall">Select all</button><button id="pnone">Clear</button></div><div id="ddl"></div></div></div>'+
@@ -437,6 +440,8 @@ function openItem(id){
   (i.size?row("Size",fmt(i.size)):"")+
   row(cap(pathWord),'<span class="cut" title="'+esc(i.location)+'">'+esc(shortPath(i))+'</span>',"",copyBtn("dpath",pathWord))+
   row("Id",esc(i.id),"",copyBtn("dcopy","id"))+
+  (i.meta.pr?row("PR",esc(prNo(i))):"")+
+  (i.meta.task?row("Task",esc(i.meta.task)):"")+
   (edit?row("Note",'<span class="inplace" id="en" contenteditable="plaintext-only" role="textbox" aria-label="Note" data-ph="Add a note">'+esc(note)+'</span>'):note?row("Note",esc(note)):"");
  const kind=edit?'<button class="kindbtn" id="kb" aria-expanded="false" aria-controls="km" aria-label="Kind: '+esc(i.kind)+'. Change it">'+kbg(i)+'<span class="chev"></span></button>':kbg(i);
  const sorting=!i.inbox?"":edit?ACT.sortingHtml(i):ACT?"":'<div class="sorting"><p class="lbl">Sort it</p><code class="cmd" style="white-space:normal;display:block">'+esc(cmd(i,"KIND"))+'</code></div>';
