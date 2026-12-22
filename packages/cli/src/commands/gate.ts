@@ -142,7 +142,13 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
 
   const stdout = deps.stdout ?? (() => {});
   const log = deps.log ?? ((m: string) => process.stderr.write(`[squadrant] ${m}\n`));
-  const config = deps.config ?? (deps.loadConfigFn ?? loadConfig)();
+  let config: SquadrantConfig;
+  try {
+    config = deps.config ?? (deps.loadConfigFn ?? loadConfig)();
+  } catch (e) {
+    log((e as Error).message);
+    return { decision: "yield", reason: "config unreadable" }; // fail open: Claude shows its own prompt
+  }
 
   // P6-C (#828): `mode=on + engine=auto-gate` hands the prompt to the standalone
   // package. The default (`router`) keeps the U7 path below byte-for-byte.

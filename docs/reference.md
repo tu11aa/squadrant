@@ -1514,6 +1514,8 @@ The captain coordinates crews; deep discussion with the operator happens in a **
 
 ## Config
 
+**An unreadable config is never treated as empty.** `loadConfig()` returns the defaults only when `config.json` does not exist. A file that cannot be read or parsed throws `ConfigUnreadableError` (it names the path), and `saveConfig()` refuses to write over an unparseable file. CLI commands stop with that error. The daemon keeps running on the last config it loaded (the defaults, i.e. no projects, if it booted on a broken file), logs the error once, and writes nothing back; the reactor and knowledge ticks skip, and `config-reload` reports the error. Hooks fail open. `config.json` and `~/.claude/settings.json` are written through a temp file plus rename, keeping the file mode and symlinks. A broken `settings.json` is left byte-identical.
+
 `~/.config/squadrant/config.json`
 
 ```json

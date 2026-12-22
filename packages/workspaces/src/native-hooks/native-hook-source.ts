@@ -9,9 +9,9 @@
 
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import type { LifecycleSource, LifecycleSourceDeps, LifecycleSnapshot, LifecycleState } from "@squadrant/core";
-import { isolatedClaudeSettingsPath } from "@squadrant/shared";
+import { isolatedClaudeSettingsPath, writeFileAtomicSync } from "@squadrant/shared";
 
 // ── Hook event matrix ─────────────────────────────────────────────────────────
 
@@ -250,20 +250,26 @@ export function installClaudeHooks(opts: ClaudeHooksInstallOpts = {}): string {
   const writeFile = opts.writeFile ?? defaultWriteFile;
   const log = opts.log ?? (() => {});
 
-  // Parse existing settings (start fresh if absent or malformed).
+  // Parse existing settings (start fresh only if absent). A file we cannot read or parse is never written over.
   let settings: Record<string, unknown> = {};
-  let raw = readFile(settingsPath);
-  const hadExistingSettings = raw !== undefined;
-  // #1046: seed a fresh isolated file from the user's settings so its sessions
-  // keep plugins/permissions/env; always written, even if no hook changes.
-  const seeding = isolatedPath !== null && raw === undefined;
-  if (seeding) raw = readFile(globalPath);
-  if (raw) {
-    try {
-      settings = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      log(`native-hook: failed to parse ${settingsPath} — hooks section will be reset`);
+  let hadExistingSettings = false;
+  let seeding = false;
+  let source = settingsPath;
+  try {
+    let raw = readFile(source);
+    hadExistingSettings = raw !== undefined;
+    // #1046: seed a fresh isolated file from the user's settings so its sessions
+    // keep plugins/permissions/env; always written, even if no hook changes.
+    seeding = isolatedPath !== null && raw === undefined;
+    if (seeding) raw = readFile((source = globalPath));
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not a JSON object");
+      settings = parsed as Record<string, unknown>;
     }
+  } catch (e) {
+    log(`native-hook: cannot read or parse ${source} — left untouched, hooks NOT verified (${(e as Error).message})`);
+    return settingsPath;
   }
 
   // Ensure hooks is a plain object.
@@ -637,12 +643,13 @@ function extractDetail(sub: string, payload: unknown): LifecycleSnapshot["detail
 function defaultReadFile(path: string): string | undefined {
   try {
     return readFileSync(path, "utf-8");
-  } catch {
-    return undefined;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
   }
 }
 
 function defaultWriteFile(path: string, content: string): void {
   mkdirSync(path.replace(/\/[^/]+$/, ""), { recursive: true });
-  writeFileSync(path, content, "utf-8");
+  writeFileAtomicSync(path, content);
 }
