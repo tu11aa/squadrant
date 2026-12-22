@@ -18,7 +18,7 @@ describe("fingerprint", () => {
     w.put("alpha/d/one.md", "1", 3); w.put("alpha/d/two.md", "2", 1); w.put("alpha/d/node_modules/z.js", "zzz");
     const f = fingerprint(path.join(w.ws, "alpha/d"));
     expect(f).toMatchObject({ unit: "folder", size: 2 });
-    expect(f.mtime.getTime()).toBe(fs.statSync(path.join(w.ws, "alpha/d/two.md")).mtimeMs);
+    expect(f.mtime.getTime()).toBe(Math.floor(fs.statSync(path.join(w.ws, "alpha/d/two.md")).mtimeMs));
     const big = w.put("alpha/big.bin", "");
     fs.truncateSync(big, 9 * 1024 * 1024);
     expect(fingerprint(big).hash).toMatch(/^meta:9437184:/);

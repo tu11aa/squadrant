@@ -4,6 +4,7 @@ import path from "node:path";
 import { locate, type Ctx } from "./catalog.js";
 import { fingerprint } from "./fingerprint.js";
 import type { Kinds } from "./kinds.js";
+import { writePage } from "./page.js";
 import { scan, type ScanReport } from "./scan.js";
 import type { Item } from "./types.js";
 
@@ -73,7 +74,7 @@ export function status(ctx: Ctx): CatalogStatus {
   };
 }
 
-/** The daily pass: scan, then expire or restore. Deletes nothing. */
+/** The daily pass: scan, then expire or restore, then refresh the page on disk. Deletes nothing. */
 export function reconcile(ctx: Ctx): { scan: ScanReport; expired: number; restored: number; summary: string | null } {
   // First, so a second caller that checks the time does not start another run beside this one.
   ctx.store.setState(RECONCILE_STATE_KEY, ctx.now().toISOString());
@@ -91,6 +92,7 @@ export function reconcile(ctx: Ctx): { scan: ScanReport; expired: number; restor
     ctx.store.setState(SUMMARY_KEY, line);
     return line || null;
   });
+  writePage(ctx);
   return { scan: report, expired, restored, summary };
 }
 

@@ -1,0 +1,132 @@
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { addItem, supersede } from "../catalog.js";
+import { PAGE_SCRIPT } from "../page-client.js";
+import { renderPage } from "../page.js";
+import { workspacePanel as panel } from "../panel.js";
+import { reconcile } from "../retention.js";
+import { world, type World } from "./helpers.js";
+
+let w: World;
+beforeEach(() => { w = world(); });
+afterEach(() => { w.dispose(); });
+const block = (html: string) => /<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)![1];
+const dataOf = (html: string) => JSON.parse(block(html));
+const get = async (p: string) => panel.get!(p, new URLSearchParams());
+
+describe("page", () => {
+  it("carries every item, its history and the groups; the script parses", () => {
+    const a = addItem(w.ctx, w.put("alpha/spec/a.md")), b = addItem(w.ctx, w.put("alpha/spec/b.md"));
+    supersede(w.ctx, b.id, a.id);
+    const d = dataOf(renderPage(w.ctx, w.ctx.kinds, "panel"));
+    expect(d.items.map((i: { id: string }) => i.id).sort()).toEqual([a.id, b.id].sort());
+    expect(d.items.find((i: { id: string }) => i.id === b.id)).toMatchObject({ kind: "spec", g: "plans", project: "alpha", title: "b", supersedes: a.id, href: `item/${b.id}`, del: null });
+    expect(d.events[a.id].map((e: { type: string }) => e.type)).toEqual(["created", "superseded"]);
+    expect(d.groups.plans.kinds).toEqual(["spec", "research", "proto"]);
+    expect(() => new vm.Script(PAGE_SCRIPT)).not.toThrow();
+  });
+
+  it("hostile titles and awkward paths survive, encoded where a link needs it", () => {
+    const evil = "</script><b>x <!-- $& $1";
+    const p = w.put("alpha/spec/Bài học (2) #1.md");
+    addItem(w.ctx, p, { title: evil });
+    const html = renderPage(w.ctx, w.ctx.kinds, "file");
+    expect(block(html)).not.toContain("<");
+    const [i] = dataOf(html).items;
+    expect([i.title, i.location]).toEqual([evil, p]);
+    expect(i.href).toMatch(/^file:\/\/\/.*B%C3%A0i%20h%E1%BB%8Dc%20\(2\)%20%231\.md$/);
+  });
+
+  it("makes no network request and names no outside address", () => {
+    expect(renderPage(w.ctx, w.ctx.kinds, "panel")).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|@import/);
+  });
+
+  it("no items and no catalog each say what to run; a kind taken out of the file keeps its documents", () => {
+    expect(dataOf(renderPage(w.ctx, w.ctx.kinds, "panel"))).toMatchObject({ catalog: true, items: [] });
+    expect(dataOf(renderPage(null, w.ctx.kinds, "panel"))).toMatchObject({ catalog: false, items: [] });
+    expect(PAGE_SCRIPT).toContain("squadrant workspace scan --dry-run");
+    addItem(w.ctx, w.put("alpha/log/a.md"));
+    delete w.ctx.kinds.kinds.log;
+    expect(dataOf(renderPage(w.ctx, w.ctx.kinds, "panel")).groups.unsorted.kinds).toEqual(["unsorted", "log"]);
+  });
+
+  it("says why an item is on the delete list; reconcile leaves the page on disk", () => {
+    w.put("alpha/scratch/q.txt", "x", 9);
+    reconcile(w.ctx);
+    const html = fs.readFileSync(path.join(w.ws, ".catalog/index.html"), "utf8");
+    expect(dataOf(html).items[0].del).toBe("unchanged for 9 days (rule: 7)");
+  });
+});
+
+describe("panel", () => {
+  it("with no catalog: says how to start, creates nothing", async () => {
+    w.ctx.store.close();
+    fs.rmSync(path.join(w.ws, ".catalog"), { recursive: true });
+    const s = await panel.summary();
+    expect(s.lines.join(" ")).toContain("squadrant workspace scan --dry-run");
+    expect(dataOf(await panel.page()).catalog).toBe(false);
+    expect(await get("item/wabcdefg")).toBeNull();
+    expect(fs.readdirSync(w.ws).sort()).toEqual(["alpha", "demo"]);
+    w.ctx.store = { ...w.ctx.store, close: () => {} };
+  });
+
+  it("summary: figures, one part per group, and what needs the operator with deep links", async () => {
+    w.put("alpha/spec/a.md", "12345"); w.put("demo/b.md", "12345"); w.put("alpha/scratch/q.txt", "123", 9);
+    const gone = w.put("alpha/spec/gone.md");
+    reconcile(w.ctx);
+    fs.rmSync(gone);
+    addItem(w.ctx, path.join(w.ws, "demo/b.md"), { proposeKind: "cv" });
+    reconcile(w.ctx);
+    const s = await panel.summary();
+    expect(s).toMatchObject({ level: "attention", badge: 3, lines: [] });
+    expect(s.figures).toContainEqual({ label: "Projects", value: 2 });
+    expect(s.parts).toContainEqual({ label: "Not sorted", value: 1, color: "--f-unsorted" });
+    expect(s.needs).toEqual([
+      { level: "attention", text: "Documents to sort", detail: "1 wait for a new kind", count: 1, path: "sort" },
+      { level: "attention", text: "Documents to delete", detail: "3 B you can free", count: 1, path: "del" },
+      { level: "error", text: "Documents missing", detail: "Gone from where they were", count: 1, path: "miss" },
+    ]);
+  });
+
+  it("a broken kinds.yaml is an error the shell can show", () => {
+    fs.writeFileSync(path.join(w.ws, "kinds.yaml"), "nope: 1");
+    expect(() => panel.summary()).toThrow(/nope/);
+  });
+
+  it("get serves by id only", async () => {
+    const i = addItem(w.ctx, w.put("alpha/spec/a.md", "# hi"));
+    expect(await get(`item/${i.id}`)).toEqual({ contentType: "text/plain; charset=utf-8", body: Buffer.from("# hi") });
+    const u = addItem(w.ctx, "https://example.com", { project: "alpha" });
+    for (const p of ["item/wzzzzzzz", `item/${u.id}`, "alpha/spec/a.md", "item/../a", `item/${i.id}/../x`, i.location, ""]) expect(await get(p)).toBeNull();
+    fs.rmSync(i.location);
+    expect(await get(`item/${i.id}`)).toBeNull();
+    fs.symlinkSync("/etc/hosts", i.location);
+    expect(await get(`item/${i.id}`)).toBeNull();
+  });
+
+  it("no document can run script as the dashboard", async () => {
+    const js = '<script>alert(1)</script><p title="a&quot;b">';
+    const html = addItem(w.ctx, w.put("alpha/spec/a.html", js)), folder = addItem(w.ctx, w.put("alpha/artifacts/proto/v1/index.html", js));
+    for (const i of [html, folder]) {
+      const body = String((await get(`item/${i.id}`))!.body);
+      expect(body).toContain('sandbox="allow-scripts allow-popups"');
+      expect(body).not.toContain("<script");
+      expect(body).toContain("&lt;script>alert(1)&lt;/script>&lt;p title=&quot;a&amp;quot;b&quot;>");
+    }
+    const svg = addItem(w.ctx, w.put("alpha/source/a.svg", "<svg onload='x()'/>"));
+    const body = String((await get(`item/${svg.id}`))!.body);
+    expect(body).toContain("<img");
+    expect(body).not.toContain("onload");
+    for (const [name, type] of [["a.xml", "text/plain; charset=utf-8"], ["a.xhtml", "application/octet-stream"], ["a.png", "image/png"], ["a.zip", "application/octet-stream"]]) {
+      const i = addItem(w.ctx, w.put(`alpha/source/${name}`, name));
+      expect((await get(`item/${i.id}`))!.contentType).toBe(type);
+    }
+  });
+
+  it("a folder without index.html is a list of its files", async () => {
+    const i = addItem(w.ctx, w.put("alpha/artifacts/live-check/run/shot 1.png"));
+    expect(String((await get(`item/${i.id}`))!.body)).toMatch(/1 files\n\nshot 1\.png/);
+  });
+});

@@ -107,6 +107,12 @@ describe("squadrant workspace", () => {
     expect((await run("add", p, "--meta", "novalue")).code).toBe(1);
   });
 
+  it("open --no-open writes the page and prints where", async () => {
+    expect((await run("open", "--no-open")).code).toBe(1);
+    await run("scan");
+    expect(fs.readFileSync((await run("open", "--no-open")).out.trim(), "utf8")).toContain("<h1>Documents</h1>");
+  });
+
   it("sweep --apply from a session without a terminal deletes nothing", async () => {
     const p = put("alpha/scratch/q.txt");
     fs.utimesSync(p, 1000, 1000);

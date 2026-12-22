@@ -1,10 +1,11 @@
 // squadrant workspace — the catalog of documents under the workspace root (@squadrant/workspace-catalog).
+import { execFile } from "node:child_process";
 import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
   actor, addItem, allRoots, catalogExists, closeItems, findItems, formatSize, loadKinds, newPath, openStore, reconcile, scan, showItem, snapshot,
-  status, supersede, sweep, type Ctx, type Item, type ScanReport,
+  status, supersede, sweep, writePage, type Ctx, type Item, type ScanReport,
 } from "@squadrant/workspace-catalog";
 
 /**
@@ -140,6 +141,13 @@ export function createWorkspaceCommand(): Command {
       console.log(`inbox ${s.inbox}${proposed ? `; proposed kinds: ${proposed}` : ""}; to delete ${s.deletable.count} (${formatSize(s.deletable.bytes)}); same content twice ${s.duplicates.length}`);
       console.log(s.lastReconcile ? `last reconcile ${s.lastReconcile}` : "never reconciled");
     }, { createKinds: true }));
+
+  cmd.command("open").description("Write the Documents page to a file and open it (the dashboard shows the same page)").option("--no-open", "only write it and print its path")
+    .action((o: { open: boolean }) => run("write", (ctx) => {
+      const file = writePage(ctx);
+      console.log(file);
+      if (o.open) execFile(process.platform === "darwin" ? "open" : "xdg-open", [file], (e) => { if (e) console.error(`could not open it: ${e.message}`); });
+    }));
 
   return cmd;
 }
