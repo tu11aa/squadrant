@@ -262,7 +262,11 @@ for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.locat
  if(i.supersedes)newer.set(i.supersedes,i.id)}
 const live=ITEMS.filter(i=>i.status==="current"),inbox=ITEMS.filter(i=>i.inbox&&i.status!=="deleted"),dels=ITEMS.filter(i=>i.del),missing=ITEMS.filter(i=>i.missing&&i.status!=="deleted");
 const PROJECTS=[...new Set(ITEMS.map(i=>i.project))].sort();
-const FEATURES=()=>[...new Set(ITEMS.flatMap(i=>i.features))].sort(),SOURCES=ITEMS.some(i=>i.from);
+/* The features of the chosen projects, and every ticked one. */
+const FEATURES=()=>[...new Set(ITEMS.filter(i=>!st.projects.size||st.projects.has(i.project)).flatMap(i=>i.features).concat(...st.features))].sort(),SOURCES=ITEMS.some(i=>i.from);
+/* A long list shows the ones with the most documents. Ticked ones always show; the order stays by name. */
+const FEW=8;
+const fewFeatures=(names,count,ticked)=>{const top=names.slice().sort((a,b)=>(count[b]||0)-(count[a]||0)).slice(0,FEW);return names.filter(f=>top.includes(f)||ticked.has(f))};
 /* Where documents come from: "" is the workspace, and sorts first. */
 const src=i=>i.from||"",srcName=s=>s||"Workspace",FROMS=()=>[...new Set(ITEMS.map(src))].sort();
 const total=l=>l.reduce((a,i)=>a+(i.size||0),0);
@@ -270,7 +274,7 @@ const STATUS=[["current","Current"],["superseded","Old version"],["expired","Exp
 const WHEN=[["any","Any time",()=>true],["1","Today",a=>a<1],["7","Last 7 days",a=>a<7],["30","Last 30 days",a=>a<30],["old","Older than 30 days",a=>a>=30]];
 const VIEWS=[["cards","Cards","plans"],["list","List","sort"],["tree","Tree","records"]],PAGE=120,VIEW_KEY="sq-documents-view";
 const remember=v=>{try{if(v===undefined)return localStorage.getItem(VIEW_KEY);localStorage.setItem(VIEW_KEY,v)}catch(e){return null}};
-const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),off:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE};
+const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),off:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE,allF:false};
 if(VIEWS.some(v=>v[0]===remember()))st.view=remember();
 /** The panel's actions, when this page has them (page-actions.ts); null on the page written to disk. */
 let ACT=null;
@@ -342,7 +346,7 @@ function rail(c,rows){
   f.kinds.map(k=>'<label class="opt'+(n(k)?"":" zero")+'" title="'+esc(describe(k))+'"><input type="checkbox" data-k="'+esc(k)+'" data-f="k:'+esc(k)+'"'+(st.kinds.has(k)?" checked":"")+'>'+esc(k)+'<span class="n">'+n(k)+'</span></label>').join("")+'</div></div>'}).join("");
  const size={};for(const i of rows)size[i.g]=(size[i.g]||0)+(i.size||0);
  const bars=G.map(g=>[g,size[g]||0]).sort((a,b)=>b[1]-a[1]),mx=Math.max(1,bars[0]?bars[0][1]:0);
- const F=FEATURES(),features=!F.length?"":'<div class="facet"><h4>Feature'+(st.features.size?'<button data-clear-f>Clear</button>':"")+'</h4>'+F.map(x=>'<label class="opt'+(c.f[x]?"":" zero")+'"><input type="checkbox" data-ft="'+esc(x)+'" data-f="ft:'+esc(x)+'"'+(st.features.has(x)?" checked":"")+'>'+esc(x)+'<span class="n">'+(c.f[x]||0)+'</span></label>').join("")+'</div>';
+ const F=FEATURES(),features=!F.length?"":'<div class="facet"><h4>Feature'+(st.features.size?'<button data-clear-f>Clear</button>':"")+'</h4>'+(st.allF?F:fewFeatures(F,c.f,st.features)).map(x=>'<label class="opt'+(c.f[x]?"":" zero")+'"><input type="checkbox" data-ft="'+esc(x)+'" data-f="ft:'+esc(x)+'"'+(st.features.has(x)?" checked":"")+'>'+esc(x)+'<span class="n">'+(c.f[x]||0)+'</span></label>').join("")+(F.length>FEW?'<button class="link" data-all-f data-f="ft-all" aria-expanded="'+st.allF+'">'+(st.allF?"Show fewer":"Show all "+F.length)+'</button>':"")+'</div>';
  const O=FROMS(),from=O.length<2?"":'<div class="facet"><h4>From</h4>'+O.map(x=>'<label class="opt'+(c.o[x]?"":" zero")+'"><input type="checkbox" data-from="'+esc(x)+'" data-f="o:'+esc(x)+'"'+(st.off.has(x)?"":" checked")+'>'+ico(x?"out":"docs",14)+esc(srcName(x))+'<span class="n">'+(c.o[x]||0)+'</span></label>').join("")+'</div>';
  $("#rail").innerHTML=from+'<div class="facet"><h4>Kind'+(st.kinds.size?'<button data-clear>Clear</button>':"")+'</h4>'+groups+'</div>'+features+
  '<div class="facet"><h4>Changed</h4>'+WHEN.map(([v,l])=>'<label class="opt'+(c.w[v]?"":" zero")+'"><input type="radio" name="w" value="'+v+'" data-f="w:'+v+'"'+(st.when===v?" checked":"")+'>'+l+'<span class="n">'+(c.w[v]||0)+'</span></label>').join("")+'</div>'+
@@ -356,6 +360,7 @@ function rail(c,rows){
  for(const e of $$("[data-s]"))e.onchange=()=>{toggle(st.status,e.dataset.s,e.checked);if(!st.status.size)st.status.add("current");filter()};
  for(const e of $$("input[name=w]"))e.onchange=()=>{st.when=e.value;filter()};
  for(const e of $$("[data-from]"))e.onchange=()=>{toggle(st.off,e.dataset.from,!e.checked);filter()};
+ for(const e of $$("[data-all-f]"))e.onclick=()=>{st.allF=!st.allF;filter()};
  for(const e of $$("[data-ft]"))e.onchange=()=>{toggle(st.features,e.dataset.ft,e.checked);filter()};
  for(const e of $$("[data-clear]"))e.onclick=()=>{st.kinds.clear();filter()};
  for(const e of $$("[data-clear-f]"))e.onclick=()=>{st.features.clear();filter()}}

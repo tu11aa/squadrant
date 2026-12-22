@@ -3,6 +3,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, supersede } from "../catalog.js";
+import { ACTIONS_SCRIPT } from "../page-actions.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { renderPage } from "../page.js";
 import { workspacePanel as panel } from "../panel.js";
@@ -202,5 +203,29 @@ describe("panel", () => {
   it("a folder without index.html is a list of its files", async () => {
     const i = addItem(w.ctx, w.put("alpha/artifacts/live-check/run/shot 1.png"));
     expect(String((await get(`item/${i.id}`))!.body)).toMatch(/1 files\n\nshot 1\.png/);
+  });
+});
+
+/** A piece of the page's script, run by itself with the names it reads. */
+const run = (script: string, from: string, to: string, names: Record<string, unknown>, expr: string) =>
+  vm.runInNewContext(script.slice(script.indexOf(from), script.indexOf(to)) + ";" + expr, names);
+
+describe("page script", () => {
+  const guess = (name: string) => run(ACTIONS_SCRIPT, "const featureList=", "const encode=", {
+    D: { projects: ["app", "core"], features: { app: ["mo"], core: ["mo-rule"] } }, st: { projects: new Set() }, ITEMS: [],
+  }, `guessProject(${JSON.stringify(name)})`);
+
+  it("a dropped file goes to the project with the longest feature its name starts with", () => {
+    expect(guess("mo-rule x.md")).toBe("core");
+    expect(guess("mo x.md")).toBe("app");
+  });
+
+  const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+  const few = (count: Record<string, number>, ticked: string[] = []) =>
+    [...run(PAGE_SCRIPT, "const FEW=", "const total=", { names, count, ticked: new Set(ticked) }, "fewFeatures(names,count,ticked)") as string[]];
+
+  it("the Feature filter shows the 8 with the most documents, in name order, and every ticked one", () => {
+    expect(few({ j: 5, i: 4, b: 1 })).toEqual(["a", "b", "c", "d", "e", "f", "i", "j"]);
+    expect(few({ j: 5, i: 4, b: 1 }, ["h"])).toEqual(["a", "b", "c", "d", "e", "f", "h", "i", "j"]);
   });
 });

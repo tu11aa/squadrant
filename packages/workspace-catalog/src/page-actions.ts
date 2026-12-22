@@ -15,7 +15,7 @@ async function call(action,input){
  catch(e){r={ok:false,message:"The dashboard did not answer. Refresh to see what changed."}}
  toast(r.message);flash=r.ok?r.message:null;return r}
 function reload(open){
- try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}
+ try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,allF:st.allF,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}
  /* without the #sort or #del that Home linked in with, or it would open again */
  history.replaceState(null,"",location.pathname+location.search);location.reload()}
 
@@ -91,7 +91,8 @@ function guessProject(name){
  const low=name.toLowerCase(),shown=[...st.projects].filter(p=>D.projects.includes(p));
  if(shown.length===1)return shown[0];
  const last=ITEMS.filter(i=>!i.from&&D.projects.includes(i.project)).sort((a,b)=>a.updatedAt<b.updatedAt?1:-1)[0];
- return D.projects.find(p=>low.includes(p))||D.projects.find(p=>featureIn(p,name))||(last?last.project:D.projects[0])}
+ const featured=D.projects.map(p=>[p,featureIn(p,name).length]).sort((a,b)=>b[1]-a[1])[0];
+ return D.projects.find(p=>low.includes(p))||(featured&&featured[1]?featured[0]:last?last.project:D.projects[0])}
 const encode=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=no;r.readAsDataURL(file)});
 function openDrop(files){
  dlg={type:"drop",busy:false,dirty:false,rows:files.map(f=>{const project=guessProject(f.file.name);
@@ -341,7 +342,7 @@ const yamlKind=(name,v)=>name+": { group: "+v.group+", describe: "+JSON.stringif
 /** Puts back what a reload would lose. Runs before the first render. */
 function restore(){
  let s=null;try{s=JSON.parse(sessionStorage.getItem(STATE_KEY));sessionStorage.removeItem(STATE_KEY)}catch(e){}
- if(s)Object.assign(st,{mode:s.mode,when:s.when,q:s.q,sort:s.sort,view:s.view,shown:s.shown,projects:new Set(s.projects),kinds:new Set(s.kinds),features:new Set(s.features),off:new Set(s.off),status:new Set(s.status),open:new Set(s.open)});
+ if(s)Object.assign(st,{mode:s.mode,when:s.when,q:s.q,sort:s.sort,view:s.view,shown:s.shown,allF:s.allF,projects:new Set(s.projects),kinds:new Set(s.kinds),features:new Set(s.features),off:new Set(s.off),status:new Set(s.status),open:new Set(s.open)});
  return s}
 /** Runs after the first render: reopen the document, say the confirmation again, offer Undo. */
 function after(s){
