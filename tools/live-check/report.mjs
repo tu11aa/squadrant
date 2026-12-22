@@ -21,7 +21,7 @@ export function addTake(data, take, results) {
     let status = r.status;
     if (status === "fail" && !finding) {
       finding = { id: `F${data.findings.length + 1}`, title: `${r.title}: ${r.fail?.found ?? r.text}`, found: { take: take.id, text: r.text } };
-      if (r.shot) finding.found.shot = `${r.shot}-${data.variants[0]}.png`;
+      if (r.shot) finding.found.shot = `${r.shot}-${Object.keys(r.status_by_variant ?? {})[0] ?? data.variants[0]}.png`;
       data.findings.push(finding);
       check.findings.push(finding.id);
     } else if (status === "pass" && finding) {
@@ -30,7 +30,7 @@ export function addTake(data, take, results) {
       if (r.shot) finding.fixed.shot = `${r.shot}-${data.variants[0]}.png`;
     }
     const run = { take: take.id, status, text: r.text };
-    for (const k of ["shot", "fail", "debug", "pair", "planted"]) if (r[k]) run[k] = r[k];
+    for (const k of ["shot", "status_by_variant", "fail", "debug", "pair", "planted"]) if (r[k]) run[k] = r[k];
     check.runs.push(run);
   }
 }

@@ -186,12 +186,19 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
   return result;
 }
 
-function generalResults(general, states) {
+function generalResults(general, states, results) {
   return Object.entries(GENERAL_CHECKS).map(([id, title]) => {
     const found = [...new Set(general[id] ?? [])];
     const r = { id, area: "general", kind: "measured", title, status: found.length ? "fail" : "pass", secs: 0,
       text: found.length ? found.slice(0, 5).join("; ") + (found.length > 5 ? `; and ${found.length - 5} more` : "") : `Clean across ${states} checks and their pictures.` };
-    if (found.length) r.fail = { expected: "none", found: found[0], where: found[0].split(":")[0], repeat: "node tools/live-check/run.mjs run" };
+    if (found.length) {
+      const where = found[0].split(":")[0];
+      r.fail = { expected: "none", found: found[0], where, repeat: "node tools/live-check/run.mjs run" };
+      // The picture of the first state it was seen in, opened at the widths and themes that show it.
+      const check = where.split(" ")[0], shot = results.find((x) => x.id === check)?.shot;
+      const bad = steps.VARIANTS.filter((v) => found.some((f) => f.startsWith(`${check} ${v}:`)));
+      if (shot && bad.length) Object.assign(r, { shot, status_by_variant: Object.fromEntries(bad.map((v) => [v, "fail"])) });
+    }
     return r;
   });
 }
@@ -326,7 +333,7 @@ async function run() {
   }
   if (!results.length) { console.log("FAIL zero checks ran"); return 1; }
 
-  if (!only) results.unshift(...generalResults(general, checks.length));
+  if (!only) results.unshift(...generalResults(general, checks.length, results));
   if (trial) {
     for (const r of results) console.log(`${r.status.toUpperCase()} ${r.id}: ${r.text}`);
     return results.some((r) => r.status !== "pass") ? 1 : 0;
