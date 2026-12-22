@@ -298,7 +298,6 @@ export const CHECKS = [
       return `alpha + spec gives ${want.length}; Clear brings the list back.`;
     } },
   { id: "list-needs", area: "list", title: "The three figures match the catalog and open their view",
-    frame: "document.querySelector('#main .row')?.scrollIntoView({ block: 'end' })", // the picture shows the row, not only the figures
     async run({ tab, world, snap }) {
       const all = world.items();
       same(await text(tab, '.need.sort .n'), String(all.filter((i) => i.inbox).length), "documents to sort", ".need.sort");
