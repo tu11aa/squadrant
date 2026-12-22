@@ -70,6 +70,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);di
 .h-legend span{display:flex;gap:6px;align-items:center}.h-legend i{width:10px;height:10px;border-radius:3px;display:block}
 .h-legend b{color:var(--ink)}
 .h-figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
+.h-legend+.h-figs{margin-top:12px}
 .h-fig{background:var(--s2);border-radius:10px;padding:10px 12px;color:var(--ink2);font-size:12.5px}
 .h-n{font:700 24px/1 var(--round);color:var(--ink);margin-bottom:4px}
 .h-line{color:var(--ink2);font-size:12.5px;margin-top:8px;overflow-wrap:anywhere}
