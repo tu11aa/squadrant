@@ -60,6 +60,9 @@ export interface WebServerOpts {
 
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 
+/** Served until the first tick has run; the browser asks again every second. */
+const STARTING_HTML = `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><body>starting…</body>`;
+
 function readPriorities(path: string): string | null {
   try {
     return readFileSync(path, "utf-8");
@@ -129,7 +132,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(latest ? renderHtml(latest, { port: opts.port, home }) : "<!DOCTYPE html><body>starting…</body>");
+      res.end(latest ? renderHtml(latest, { port: opts.port, home }) : STARTING_HTML);
       return;
     }
     if (req.url === "/events") {
