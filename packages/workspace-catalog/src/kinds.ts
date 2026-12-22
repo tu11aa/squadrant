@@ -38,9 +38,9 @@ kinds:
   spec: { group: plans, describe: "Design, spec or plan", retention: keep }
   research: { group: plans, describe: "Research notes and findings", retention: keep }
   proto: { group: plans, describe: "UI prototype folder", retention: keep }
-  report: { group: work, describe: "Crew report, fix report or review", retention: { fallback_days: 90, then: hide } }
+  report: { group: work, describe: "Crew report, fix report, review or side-session record", retention: { fallback_days: 90, then: hide } }
   log: { group: work, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
-  brief: { group: work, describe: "Brief or handoff between sessions", retention: { closed_days: 30, fallback_days: 60, then: delete } }
+  brief: { group: work, describe: "Brief that starts a crew or a session", retention: { closed_days: 30, fallback_days: 60, then: delete } }
   meeting: { group: records, describe: "Meeting notes", retention: keep }
   source: { group: records, describe: "Material from outside: PDF, export, sheet", retention: keep }
   link: { group: records, describe: "A link worth keeping", retention: keep }
@@ -56,7 +56,6 @@ rules:
   - { kind: proto, unit: folder, match: "*/artifacts/proto/*" }
   - { kind: brief, match: "*/artifacts/briefs/**" }
   - { kind: brief, match: "*/briefs/**" }
-  - { kind: brief, match: "*/side-handoffs/**" }
   - { kind: spec, match: "*/artifacts/specs/**" }
   - { kind: spec, match: "*/artifacts/plans/**" }
   - { kind: research, unit: folder, match: "*/artifacts/research/*" }
@@ -64,13 +63,13 @@ rules:
   - { kind: research, unit: folder, match: "*/artifacts/architecture/*" }
   - { kind: log, match: "*/artifacts/daily-logs/**" }
   - { kind: log, match: "*/artifacts/standups/**" }
-  - { kind: evidence, unit: folder, match: "*/artifacts/reports/*" }
+  - { kind: report, unit: folder, match: "*/artifacts/{reports,crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
   - { kind: report, match: "*/artifacts/reports/*" }
-  - { kind: report, unit: folder, match: "*/artifacts/{crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
   - { kind: report, match: "*/artifacts/crew-reports/**" }
   - { kind: report, match: "*/artifacts/review-guides/**" }
   - { kind: report, match: "*/artifacts/reviews/**" }
   - { kind: report, match: "*/reports/**" }
+  - { kind: report, match: "*/side-handoffs/**" }
   - { kind: evidence, unit: folder, match: "*/artifacts/live-check/*" }
   - { kind: tool, unit: folder, match: "*/tools/*" }
   - { kind: scratch, match: "*/artifacts/tmp/**" }

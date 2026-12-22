@@ -56,7 +56,14 @@ export function freshItem(at: { location: string; project: string; mode: "manage
 function titleFrom(location: string, unit: "file" | "folder"): string {
   const base = path.basename(location);
   const bare = (unit === "file" ? base.slice(0, base.length - path.extname(base).length) : base).replace(/^\d{4}-\d{2}-\d{2}-/, "");
-  return bare || base;
+  return (bare || base) + (unit === "folder" && hasFileTwin(location) ? " (files)" : "");
+}
+
+/** A report and the folder with its screenshots often share one name. */
+function hasFileTwin(folder: string): boolean {
+  try {
+    return fs.readdirSync(path.dirname(folder), { withFileTypes: true }).some((e) => e.isFile() && path.parse(e.name).name === path.basename(folder));
+  } catch { return false; } // only a title; never worth failing a scan
 }
 
 function checkKind(kinds: Kinds, kind: string): void {

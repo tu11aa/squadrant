@@ -85,14 +85,12 @@ describe("classify (default rules)", () => {
     ["alpha/artifacts/briefs/a.md", false, "brief"],
     ["alpha/artifacts/briefs/old", true, null],
     ["alpha/artifacts/briefs/old/a.md", false, "brief"],
-    ["alpha/side-handoffs/x.md", false, "brief"],
+    ["alpha/side-handoffs/x.md", false, "report"],
     ["alpha/artifacts/plans/x.md", false, "spec"],
     ["alpha/artifacts/research/topic", true, "research"],
     ["alpha/artifacts/research/topic.md", false, "research"],
     ["alpha/artifacts/daily-logs/2026-12-19.md", false, "log"],
-    ["alpha/artifacts/reports/ui-check-1", true, "evidence"],
-    ["alpha/artifacts/reports/1234-fix.md", false, "report"],
-    ...["crew-reports", "reviews", "review-guides"].flatMap((d): [string, boolean, string | null][] => [
+    ...["reports", "crew-reports", "reviews", "review-guides"].flatMap((d): [string, boolean, string | null][] => [
       [`alpha/artifacts/${d}`, true, null],
       [`alpha/artifacts/${d}/2026-12-22-topic`, true, "report"],
       [`alpha/artifacts/${d}/2026-12-22-topic.md`, false, "report"],
