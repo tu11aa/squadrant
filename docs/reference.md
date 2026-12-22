@@ -103,7 +103,7 @@ guided first run — come back here when you need the details.
 
 ## Web dashboard
 
-`squadrant dashboard --web` serves one page on 127.0.0.1: read-only, GET only, and no page makes a network request. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)); no panel shipped today has one, so the dashboard is read-only for now. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
 
@@ -115,8 +115,28 @@ A module adds a tab by exporting one `DashboardPanel` from the type in `@squadra
 |---|---|
 | `GET /panel/<id>/` | the panel's `page()`, shown in an iframe |
 | `GET /panel/<id>/<path>` | the panel's `get(path, query)`; `null` is 404 |
+| `POST /panel/<id>/act` | the panel's `act(action, input)`; see below |
 
 A `summary()`, `page()` or `get()` that throws, or has not answered after 3 seconds, shows an error in that panel's tab and card only. A synchronous endless loop cannot be interrupted. `path` comes from the URL: a panel must look it up, never use it as a file path.
+
+### Panel actions
+
+A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
+
+| Refused before `act` runs | Status |
+|---|---|
+| `Host` is not a loopback name | 403 |
+| `Origin` is not exactly `http://<Host>` (missing and `null` too) | 403 |
+| content type is not `application/json` | 415 |
+| unknown panel, or a panel without `act` | 404 |
+| body over 64 KB | 413 |
+| not a JSON object with a string `action` | 400 |
+
+An `act` that throws is 500. One that has not answered after 30 seconds is 504 with "it may still finish": the work is not cancelled.
+
+**Protected:** another website (it sends its own `Origin`, and no CORS headers are sent, so a JSON preflight fails), a DNS rebinding page (`Host`), and HTML files a panel serves through `get()` (their CSP blocks requests, and a sandboxed page sends `Origin: null`).
+
+**Not protected:** another program or user on this machine can send any headers, and there is no login or token. A script injected into a panel's own page runs with the dashboard's origin and would be accepted. PDFs are served without a CSP so the browser's viewer can open them; in headless Chrome a PDF's script ran and got no request to the server, but other viewers and click-to-submit PDF forms are not tested. `scripts/dashboard-act-browser-check.mjs` repeats the browser checks (needs Chrome, not part of CI).
 
 ## Monorepo structure
 
@@ -128,7 +148,7 @@ Six internal packages in a one-way dependency DAG. All are private (not publishe
 | `@squadrant/core` | Daemon logic, state-machine, protocol, `AgentDriver` interface, task/crew bus | No concrete drivers — pure interfaces + orchestration |
 | `@squadrant/agents` | AI driver seam — `claude`, `codex`, `opencode`, `gemini` drivers + registry | Implements `AgentDriver`. Add a new AI agent here. |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier (cmux) drivers + registries | Implements surface/workspace/notifier seams |
-| `@squadrant/web` | Observability dashboard and module panel shell — bundled HTML/JS served by CLI | Read-only UI; inlined by CLI's tsup build |
+| `@squadrant/web` | Observability dashboard and module panel shell — bundled HTML/JS served by CLI | Changes go only through a panel's `act()`; inlined by CLI's tsup build |
 | `@squadrant/cli` | Commands, bin entry, daemon host, templates, plugin dir | Root — depends on all other packages |
 
 **Dependency DAG:** `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`
