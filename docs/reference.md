@@ -114,7 +114,7 @@ guided first run — come back here when you need the details.
 
 ## Web dashboard
 
-`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)); no panel shipped today has one, so the dashboard is read-only for now. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab has them ([below](#documents-tab-actions)); Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
 
@@ -826,8 +826,8 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 |---|---|
 | `.catalog/catalog.db` | SQLite: one row per document, and a log of every change with time and author. The history stays after a file is gone. |
 | `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
-| `kinds.yaml` | Yours. Written once with the defaults; after that only `kinds --apply` replaces it, and only when you ask. |
-| `.catalog/kinds-backup/` | The file as it was before each `kinds --apply`. |
+| `kinds.yaml` | Yours. Written once with the defaults; after that it changes only when you ask: `kinds --apply`, or a new kind or folder rule from the dashboard. |
+| `.catalog/kinds-backup/` | The file as it was before each such change. |
 
 **`kinds.yaml`** has four parts: `groups` (how the dashboard groups kinds), `kinds` (the closed list, each with a retention), `rules` (ordered, first match wins: path pattern → kind) and `roots` (folders outside the workspace, catalogued in place and never deleted by `sweep`). `unit: folder` makes a whole folder one document. A file under `<project>/<kind>/` needs no rule. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. To take the documents along instead, use `kinds --replace` (below). A link is filed as `link`, or as `unsorted` when the file has no such kind.
 
@@ -867,6 +867,25 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 **Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart.
 
 **Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
+
+#### Documents tab actions
+
+In `squadrant dashboard --web` the Documents tab also sorts and corrects. The page `workspace open` writes to disk only reads. Every change is recorded in the document's history as `by dashboard`.
+
+| In the page | What it does |
+|---|---|
+| Sort (dialog, or one click in the drawer) | gives one or several documents a kind, with a title and a note for one |
+| "Do the same for everything directly in …" | also adds a rule `<project>/<folder>/*` above the first `unsorted` rule. Files in subfolders are not matched. No rule when the folder's name has `* ? { } [ ] ,` or an earlier rule already covers it |
+| New kind | adds one line to `kinds.yaml` above `unsorted`; documents that proposed the name are sorted |
+| Add link | records a web address; nothing is downloaded |
+| Kind badge, title, note in the drawer | change in place; a kind change offers Undo. A kind that puts the document on the delete list asks first |
+| Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
+
+Nothing in the page deletes a file: the delete list shows the `sweep --apply` command to run yourself. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
+
+The drawer shows a glance at the file: the first paragraph, the first rows of a table, or the picture (up to 8 MB). Only the first 32 KB of a text file are read. HTML files and prototype folders get none, since a picture of them would need a headless browser. The dates in the drawer are the catalog's own.
+
+Menus, the drawer and the dialogs close on a click outside them. A title or note being edited is saved first; a dialog stays while something in it was typed or chosen.
 
 ### Knowledge System (opt-in writes)
 

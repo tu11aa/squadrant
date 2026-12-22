@@ -13,6 +13,9 @@ Imports `@squadrant/shared` and `js-yaml`, nothing else from the monorepo.
 | `scan.ts` | the whole disk against the catalog |
 | `retention.ts` | expiry, `reconcile`, `sweep`, `status` |
 | `page.ts`, `page-client.ts`, `panel.ts` | the Documents page and its `DashboardPanel` |
+| `actions.ts`, `page-actions.ts` | what the dashboard's page may change, and its dialogs (the page on disk gets none of it) |
+| `preview.ts` | the glance at a file shown in the drawer and the sort dialog |
+| `kinds-change.ts` | changing `kinds.yaml` with its documents: a whole draft, or one added kind or rule |
 
 The CLI adds the command (`commands/workspace.ts`), the Write hook (`lib/workspace-hook.ts`) and the daemon's daily pass (`lib/workspace-tick.ts`).
 
@@ -20,7 +23,8 @@ The CLI adds the command (`commands/workspace.ts`), the Write hook (`lib/workspa
 
 - Only `sweep` with `apply` on a terminal removes a catalogued file. Nothing else edits, moves or deletes one.
 - Only `scan` and `reconcile` may create `catalog.db`. Everything else checks `catalogExists()` first.
-- `kinds.yaml` belongs to the operator: written once, never rewritten, and a mistake in it is an error, never a silent default.
+- `kinds.yaml` belongs to the operator: it changes only when they ask, always through `applyKinds` (backup kept), and a mistake in it is an error, never a silent default.
+- A file's text reaches a page only escaped, and a catalogued file never runs with the dashboard's origin.
 - A change to the tables or to the `kinds.yaml` format must still open a catalog made by an earlier build, with a test that proves it.
 - `panel.ts`: `summary()` runs every few seconds; keep it cheap.
 

@@ -87,7 +87,8 @@ const PANELS: DashboardPanel[] = [workspacePanel];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from
- * the daemon (crash-isolated, read-only socket client). Keeps running until the
+ * the daemon (crash-isolated, read-only socket client; panel actions write through
+ * the panel's module, not the daemon). Keeps running until the
  * process is killed; the HTTP server + tick loop hold the event loop open.
  */
 export async function runDashboardWeb(input: DashboardWebInput): Promise<void> {
@@ -99,7 +100,7 @@ export async function runDashboardWeb(input: DashboardWebInput): Promise<void> {
     panels: PANELS,
   });
   console.log(chalk.green(`✔ Squadrant system dashboard → http://127.0.0.1:${handle.port}`));
-  console.log(chalk.dim(`  polling the daemon every ${input.interval}s · localhost only · read-only · Ctrl-C to stop`));
+  console.log(chalk.dim(`  polling the daemon every ${input.interval}s · localhost only · the Documents tab can change the catalog · Ctrl-C to stop`));
 }
 
 export const dashboardCommand = new Command("dashboard")
