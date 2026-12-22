@@ -428,7 +428,7 @@ crewCommand
   .argument("[task]", "Initial task prompt for the crew session (omit with --task-file)")
   .option("--name <name>", "Crew name (default: auto-generated crew-N)")
   .option("--direction <dir>", "Placement: tab (default) or split direction (right|left|up|down)", "tab")
-  .option("--agent <name>", "Agent CLI to use (claude|codex|gemini|opencode)", "claude")
+  .option("--agent <name>", "Agent CLI to use (claude|codex|opencode)", "claude")
   .option("--approval", "gate risky tools so the captain approves them (codex: approvalPolicy='untrusted'; opencode: bash:'ask')", false)
   .option("--shared", "run the crew in the root checkout instead of an isolated worktree (for small/one-off tasks)", false)
   .option("--task-file <path>", "Read task prompt from file instead of positional arg ('-' for stdin)")

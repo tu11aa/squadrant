@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { posixQuote } from "./posix-quote.js";
 import type { AgentDriver, AgentProbeResult, SpawnOptions, AgentResult } from "./types.js";
 
 export function createGeminiDriver(): AgentDriver {
@@ -20,7 +21,7 @@ export function createGeminiDriver(): AgentDriver {
     },
 
     buildCommand(opts: SpawnOptions): string {
-      let cmd = `gemini -p "${opts.prompt.replace(/"/g, '\\"')}"`;
+      let cmd = `gemini -p ${posixQuote(opts.prompt)}`;
       if (opts.autoApprove) cmd += " --yolo";
       if (opts.jsonOutput) cmd += " --output-format json";
       return cmd;

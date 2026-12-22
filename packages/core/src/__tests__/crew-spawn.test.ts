@@ -1695,17 +1695,17 @@ describe("runCrewSpawn", () => {
     it("selects a non-claude harness from a rule while a router is configured (option, not lock-in)", async () => {
       const config = makeConfig({
         router,
-        crewRouting: { rules: [{ tier: "cheap", match: "cheap work", agent: "gemini" }] },
+        crewRouting: { rules: [{ tier: "cheap", match: "cheap work", agent: "opencode" }] },
       });
       const runtime = makeRuntime();
-      const agent = makeAgent("gemini");
+      const agent = makeAgent("opencode");
       const deps = makeSpawnDeps(runtime, agent);
       deps.resolveAgent = vi.fn().mockReturnValue(agent);
       deps.onBackendResolved = vi.fn();
 
       await runCrewSpawn({ project: PROJECT, task: "cheap work" }, config, deps);
 
-      expect(deps.resolveAgent).toHaveBeenCalledWith("gemini");
+      expect(deps.resolveAgent).toHaveBeenCalledWith("opencode");
       expect(deps.onBackendResolved).toHaveBeenCalledWith({ backend: "native" });
     });
 
@@ -1763,8 +1763,8 @@ describe("runCrewSpawn", () => {
       expect(deps.routerCredentials).not.toHaveBeenCalled();
     });
 
-    it("carries no ANTHROPIC env for native codex and gemini spawns", async () => {
-      for (const harness of ["codex", "gemini"] as const) {
+    it("carries no ANTHROPIC env for native codex spawns", async () => {
+      for (const harness of ["codex"] as const) {
         const config = makeConfig({ router });
         const runtime = makeRuntime();
         const agent = makeAgent(harness);
@@ -2546,5 +2546,19 @@ describe("runCrewSpawn — agent not installed (#892)", () => {
       PROJECT,
       expect.objectContaining({ type: "task.failed" }),
     );
+  });
+});
+
+describe("runCrewSpawn — agent without a crew launcher", () => {
+  it.each([
+    ["explicit --agent", { agent: "gemini", agentExplicit: true }, makeConfig()],
+    ["routing rule", {}, makeConfig({ crewRouting: { rules: [{ tier: "cheap", match: "cheap work", agent: "gemini" }] } } as never)],
+  ])("fails before any worktree or tab is created (%s)", async (_label, extra, config) => {
+    const runtime = makeRuntime();
+    const deps = makeSpawnDeps(runtime, makeAgent("gemini"));
+    await expect(runCrewSpawn({ project: PROJECT, task: "cheap work", ...extra }, config, deps)).rejects.toThrow(/gemini.*no crew launcher/);
+    expect(addWorktreeMock).not.toHaveBeenCalled();
+    expect(runtime.newPane).not.toHaveBeenCalled();
+    expect(deps.dispatchCrew).not.toHaveBeenCalled();
   });
 });

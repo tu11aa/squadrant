@@ -191,7 +191,7 @@ Each rule has the shape:
 {
   "tier":  "<label>",      // human label, e.g. "extreme" / "hard" / "daily"
   "match": "<regex>",      // case-insensitive regex tested against the task text
-  "agent": "claude|codex|gemini|opencode",
+  "agent": "claude|codex|opencode",
   "model": "opus|sonnet"   // omit for codex/opencode (they use their own defaults)
 }
 ```
@@ -210,7 +210,7 @@ Rules are evaluated in order; the **first match wins**.
 3. Build the new rule object. Validate:
    - `tier` is a non-empty string
    - `match` is a valid regex (test it mentally against a sample task string)
-   - `agent` is one of `claude`, `codex`, `gemini`, `opencode`
+   - `agent` is one of `claude`, `codex`, `opencode` (gemini has no crew launcher; a rule naming it makes the spawn fail)
    - `model` is only set for claude rules (`opus` or `sonnet`); omit for other agents
 
 4. Insert the rule at the correct position — **rules are evaluated in order**.
@@ -362,7 +362,7 @@ A crew is an **interactive Claude sub-session** running in a tab inside your wor
 squadrant crew spawn <project> "<task description>" \
     [--name <name>] \
     [--direction tab|right|left|up|down] \
-    [--agent claude|codex|gemini|opencode]
+    [--agent claude|codex|opencode]
 ```
 
 What it does:
@@ -507,7 +507,7 @@ Structure non-trivial task prompts into load-bearing markdown sections:
 - **For complex multi-step tasks** (3+ steps, multiple files), tell the crew to use GSD inside the task prompt: *"This is a complex task. Use `/gsd:plan-phase` and `/gsd:execute-phase` for wave-based execution with fresh context per step."*
 - **For simple tasks**, don't mention GSD — the crew will handle it directly.
 
-> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini currently still launches in print-mode (one-shot) rather than as an interactive session; `send` won't reach it yet.
+> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini has no crew launcher: `crew spawn --agent gemini` (or a routing rule naming it) fails with an error before any worktree or tab is created.
 
 ## Task Coordination
 
@@ -626,7 +626,7 @@ Right now → <one sentence: what just happened and what it unblocks>
 - **Live data only.** Run the commands above; do not recall from memory. A stale board is worse than no board.
 - **~20–35 lines total.** Omit rows with nothing to say — an empty ⏳ section is just noise.
 - **One punchline.** The `Right now →` line is one sentence capturing the net state change.
-- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex, opencode, and gemini crews alike.
+- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex and opencode crews alike.
 
 ### Replying to Telegram-originated tasks
 
