@@ -140,7 +140,7 @@ export function createWorkspaceCommand(): Command {
       for (const i of [...r.items].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))) console.log(`${formatSize(i.size ?? 0).padStart(8)}  ${line(i)}`);
       const n = r.items.length, items = n === 1 ? "item" : "items";
       if (!o.apply) return console.log(`${n} ${items}, ${formatSize(r.bytes)}. Delete them with: squadrant workspace sweep --apply`);
-      if (!(await confirm(`Delete these ${n} ${items} (${formatSize(r.bytes)})? This cannot be undone. [y/N] `))) return console.log("nothing was deleted");
+      if (!(await confirm(`Delete ${n} ${items} (${formatSize(r.bytes)})? This cannot be undone. [y/N] `))) return console.log("nothing was deleted");
       const done = sweep(ctx, { apply: true, isTTY, only: new Set(r.items.map((i) => i.id)) });
       console.log(`deleted ${done.deleted} of ${n}`);
     }));

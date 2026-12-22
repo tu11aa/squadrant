@@ -141,7 +141,7 @@ describe("squadrant workspace", () => {
     process.stdin.isTTY = true;
     try {
       const r = await run("sweep", "--apply");
-      expect(answer.asked).toEqual(["Delete these 2 items (2 KB)? This cannot be undone. [y/N] "]);
+      expect(answer.asked).toEqual(["Delete 2 items (2 KB)? This cannot be undone. [y/N] "]);
       expect(r.out).toContain("a.txt");
       expect(r.out).toContain(deletes ? "deleted 2 of 2" : "nothing was deleted");
     } finally { process.stdin.isTTY = tty; }
