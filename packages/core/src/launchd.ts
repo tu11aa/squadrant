@@ -595,8 +595,10 @@ export function isReadOnlyCrewCommand(argv: readonly string[]): boolean {
  * #1029: `mcp` is started by every Claude session on the machine (user-scope registration), so with
  * SQUADRANT_ROLE=captain a reconcile here would restart the daemon under live crews on a session start.
  * Its tools reach the daemon through requireDaemon / squadrantdCall and report when it is down.
+ *
+ * #1268: `workspace` works on the document catalog only, and the daemon itself starts its daily reconcile.
  */
-export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp"]);
+export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "workspace"]);
 
 /** Pure: is this invocation one of the read-only top-level commands above? */
 export function isReadOnlyTopLevelCommand(argv: readonly string[]): boolean {
