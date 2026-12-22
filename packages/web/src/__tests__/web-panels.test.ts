@@ -28,7 +28,10 @@ const good: DashboardPanel = {
     lines: ["<img src=x onerror=alert(1)>"],
     figures: [{ label: "Docs", value: 12 }],
     parts: [{ label: "Plans", value: 3, color: "--f-plans" }],
-    needs: [{ level: "attention", text: "Sort 4 <documents>", count: 4, path: "sort" }],
+    needs: [
+      { level: "attention", text: "Sort 4 <documents>", count: 4, path: "sort", detail: "<271 MB> to free" },
+      { level: "info", text: "No second line" },
+    ],
   }),
   page: () => `<!DOCTYPE html><html lang="en"><style>${PANEL_CSS}</style><p>good page</p></html>`,
   get: (path, query) =>
@@ -67,9 +70,9 @@ describe("dashboard panels", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function call(path: string, method = "GET") {
+  function call(path: string, method = "GET", headers?: Record<string, string>) {
     return new Promise<{ status: number; body: string; headers: Record<string, unknown> }>((resolve, reject) => {
-      request({ host: "127.0.0.1", port: handle.port, path, method }, (res) => {
+      request({ host: "127.0.0.1", port: handle.port, path, method, headers, setHost: !headers || "Host" in headers }, (res) => {
         let body = "";
         res.setEncoding("utf-8");
         res.on("data", (c) => (body += c));
@@ -87,6 +90,8 @@ describe("dashboard panels", () => {
     expect(body).not.toContain("<img src=x");
     expect(body).toContain("Sort 4 &lt;documents&gt;");
     expect(body).toContain('data-path="sort"');
+    expect(body).toContain('<span class="h-detail">&lt;271 MB&gt; to free</span>');
+    expect(body).toContain('<span class="h-l">No second line</span></span>');
     expect(body).toContain("var(--f-plans)");
     expect(body).toContain("The panel failed: database is &lt;locked&gt;");
     expect(body).toContain("The panel failed: no answer after 0.05 seconds");
@@ -123,6 +128,18 @@ describe("dashboard panels", () => {
     expect((await call("/panel/slow/")).status).toBe(504);
     expect((await call("/panel/broken/x")).status).toBe(500);
     expect((await call("/panel/good/")).status).toBe(200);
+  });
+
+  it("answers only to a loopback Host header", async () => {
+    for (const path of ["/", "/events", "/logs", "/panel/good/item/1"]) {
+      for (const Host of ["evil.example", "127.0.0.1.evil.example:80"]) {
+        expect((await call(path, "GET", { Host })).status, `${Host} ${path}`).toBe(403);
+      }
+    }
+    expect((await call("/", "GET", {})).status).toBe(403);
+    for (const Host of ["localhost:7878", "127.0.0.1:1", "[::1]:7878", "localhost"]) {
+      expect((await call("/panel/good/item/1", "GET", { Host })).status, Host).toBe(200);
+    }
   });
 
   it("refuses non-GET requests", async () => {

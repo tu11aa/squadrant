@@ -56,6 +56,8 @@ export interface WebServerOpts {
   panelTimeoutMs?: number;
 }
 
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
 function readPriorities(path: string): string | null {
   try {
     return readFileSync(path, "utf-8");
@@ -111,7 +113,10 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
     }
   }
 
-  const server: Server = createServer((req, res) => {
+  // Only loopback names: a foreign Host means a page on another site reached us
+  // through DNS rebinding. requireHostHeader off so a missing one gets 403 too.
+  const server: Server = createServer({ requireHostHeader: false }, (req, res) => {
+    if (!LOCAL_HOST.test(req.headers.host ?? "")) { res.writeHead(403).end(); return; }
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });

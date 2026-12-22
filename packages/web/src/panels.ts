@@ -46,7 +46,7 @@ function checked(s: PanelSummary): PanelSummary {
     lines: s.lines.slice(0, 5).map(String),
     figures: s.figures?.map((f) => ({ label: String(f.label), value: String(f.value) })),
     parts: s.parts?.map((p) => ({ label: String(p.label), value: Number(p.value) || 0, color: p.color })),
-    needs: s.needs?.map((n) => ({ level: n.level, text: String(n.text), count: n.count, path: n.path })),
+    needs: s.needs?.map((n) => ({ level: n.level, text: String(n.text), detail: n.detail === undefined ? undefined : String(n.detail), count: n.count, path: n.path })),
   };
 }
 

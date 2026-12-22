@@ -82,7 +82,8 @@ function needRow(n: Need): string {
   const level = n.level === "info" || n.level === "error" ? n.level : "attention";
   const path = n.path ? ` data-path="${esc(n.path)}"` : "";
   const count = n.count === undefined ? "" : `<span class="h-count">${esc(String(n.count))}</span>`;
-  return `<button class="h-need" data-go="${esc(n.go)}"${path}><span class="h-ic ${level}">${icon(level, 20)}</span><span class="h-l">${esc(n.text)}</span><span class="h-from">${count}${esc(n.from)}</span></button>`;
+  const detail = n.detail ? `<span class="h-detail">${esc(n.detail)}</span>` : "";
+  return `<button class="h-need" data-go="${esc(n.go)}"${path}><span class="h-ic ${level}">${icon(level, 20)}</span><span><span class="h-l">${esc(n.text)}</span>${detail}</span><span class="h-from">${count}${esc(n.from)}</span></button>`;
 }
 
 const MAX_PRIORITIES = 8;
