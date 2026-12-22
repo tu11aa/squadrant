@@ -29,6 +29,8 @@ export interface PanelPart {
 export interface PanelNeed {
   level: "info" | "attention" | "error";
   text: string;
+  /** One short plain-text second line under the row. */
+  detail?: string;
   count?: number;
   /** Deep link into the panel; delivered to the page as location.hash. */
   path?: string;

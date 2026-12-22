@@ -2,7 +2,7 @@ import { Command } from "commander";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, type DashboardPanel } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, currentWorkspaceRef } from "@squadrant/workspaces";
 import type { PaneRef } from "@squadrant/workspaces";
 import {
@@ -81,6 +81,9 @@ export interface DashboardWebInput {
   interval: number; // seconds
 }
 
+/** Module panels shown by `dashboard --web`, one tab each. */
+const PANELS: DashboardPanel[] = [];
+
 /**
  * Start the localhost-only observability web dashboard. Separate process from
  * the daemon (crash-isolated, read-only socket client). Keeps running until the
@@ -92,6 +95,7 @@ export async function runDashboardWeb(input: DashboardWebInput): Promise<void> {
     intervalMs: input.interval * 1000,
     sockPath: SOCK,
     runners: defaultProbeRunners(),
+    panels: PANELS,
   });
   console.log(chalk.green(`✔ Squadrant system dashboard → http://127.0.0.1:${handle.port}`));
   console.log(chalk.dim(`  polling the daemon every ${input.interval}s · localhost only · read-only · Ctrl-C to stop`));
