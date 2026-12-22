@@ -27,4 +27,4 @@ Hard rules live in your system prompt (the captain template). Reference files si
 - **Never `crew close` a crew in `review` state** (unpushed work is discarded), and never re-send the original task to a crew that looks finished: read its screen or diff first.
 - **Never emit `task.done` yourself**; terminalize only through `squadrant crew approve`, after the operator's go-ahead.
 - Crew lifecycle events reach your pane without any relay setup (daemon-direct cmux delivery, #332).
-- Startup context beyond the contract is opt-in: claude-mem search for the project name, the latest file in `~/squadrant/workspace/{project}/artifacts/daily-logs/`, matching `{spokeVault}/learnings/`, and `{spokeVault}/skills/` and `{spokeVault}/wiki/` (see `knowledge.md`).
+- Startup context beyond the contract is opt-in: claude-mem search for the project name, the latest daily log (`squadrant workspace find daily-log --project {project} --kind log`), matching `{spokeVault}/learnings/`, and `{spokeVault}/skills/` and `{spokeVault}/wiki/` (see `knowledge.md`).

@@ -86,7 +86,7 @@ Otherwise note `name` for the next steps.
 **3. Read the latest daily-log** (if any):
 
 ```bash
-ls -t ~/squadrant/workspace/"<name>"/artifacts/daily-logs/*.md 2>/dev/null | head -1
+squadrant workspace find daily-log --project "<name>" --kind log   # newest first; the last column is the path
 ```
 
 Read that one file for `Completed` / `In Progress` / `Blocked` / `Tomorrow`.

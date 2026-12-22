@@ -6,8 +6,8 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, applyKinds, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, reconcile, scan,
-  showItem, snapshot, status, supersede, sweep, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
+  actor, addItem, allRoots, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
+  showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
 import { quote } from "../lib/workspace-hook.js";
 
@@ -137,6 +137,27 @@ export function createWorkspaceCommand(): Command {
 
   cmd.command("snapshot").description("Keep a copy of the current content before a large rewrite. Prints the copy's path").argument("<id>")
     .action((id: string) => run("write", (ctx) => console.log(snapshot(ctx, id))));
+
+  cmd.command("move").description("Move documents on disk and in the catalog. Shows what it would do; --apply does it and writes an undo list")
+    .argument("[from]", "a path, or one from the workspace root on").argument("[to]", "the new path; with a slash at the end: into that folder")
+    .option("--list <file>", "many at once: <old path><tab><new path> per line").option("--undo <list>", "put back what --apply moved").option("--apply")
+    .option("--recent", `also move what changed in the last ${RECENT_MINUTES} minutes`)
+    .action((from: string | undefined, to: string | undefined, o: { list?: string; undo?: string; apply?: boolean; recent?: boolean }) => run(o.apply || o.undo ? "write" : "read", (ctx) => {
+      const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+      if ([from, o.list, o.undo].filter((x) => x !== undefined).length !== 1 || (from === undefined) !== (to === undefined)) throw new Error("give <from> <to>, --list <file> or --undo <list>");
+      if (o.undo) {
+        const r = undoMoves(ctx, o.undo);
+        return console.log(`put back ${count(r.moved, "path")} with ${count(r.documents, "document")}${r.skipped ? `; ${r.skipped} were back already` : ""}`);
+      }
+      const moves = o.list ? readMoves(o.list) : [toMove(from!, to!)];
+      if (o.apply) {
+        const r = applyMoves(ctx, moves, o);
+        return console.log(`moved ${count(r.moved, "path")} with ${count(r.documents, "document")}\nput them back with: squadrant workspace move --undo ${quote(r.list)}`);
+      }
+      const plan = planMoves(ctx, moves, o), bad = plan.filter((p) => p.problem).length;
+      for (const p of plan) console.log(`${p.problem ? "NO " : "ok "} ${p.from} -> ${p.to} (${count(p.documents, "document")})${p.problem ? `: ${p.problem}` : ""}`);
+      console.log(bad ? `${count(bad, "problem")}; nothing would be moved until they are solved` : `nothing was moved. ${count(plan.length, "path")} would be; add --apply to do it`);
+    }));
 
   cmd.command("scan").description("Bring the catalog in line with the disk. Changes no document")
     .option("--dry-run", "report only; writes nothing").option("--project <project>").option("--json")

@@ -5,6 +5,7 @@ import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
 import { fingerprint, innerOf, listFiles, type Fingerprint, type Inner } from "./fingerprint.js";
 import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, unitOf, type Kinds, type Root } from "./kinds.js";
+import { movedOutOf, movedTo } from "./move.js";
 import { catalogDir, mintId, type Store } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
 
@@ -234,10 +235,14 @@ export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project
       return false; // gone or unreadable since the last scan
     }
   };
+  // A path from before a move, in full or from the workspace root on, still finds the document.
+  const asPath = words.length === 1 && words[0].includes("/") ? path.resolve(workspaceRoot(), words[0]) : null;
+  const now = asPath && movedTo(ctx, asPath), cameFrom = asPath ? movedOutOf(ctx, asPath) : new Set<string>();
+  const movedHere = (i: Item) => i.mode !== "url" && (cameFrom.has(i.id) || (now !== null && inside(i.location, now)));
   const items: Item[] = [];
   const hidden = { superseded: 0, expired: 0, missing: 0 };
   for (const i of ctx.store.list({ kind: o.kind, project: o.project })) {
-    if ((o.feature !== undefined && !featuresOf(ctx.kinds, i).includes(o.feature)) || !matches(i)) continue;
+    if ((o.feature !== undefined && !featuresOf(ctx.kinds, i).includes(o.feature)) || !(matches(i) || movedHere(i))) continue;
     if (o.all || (i.status === "current" && !i.missing)) items.push(i);
     else if (i.missing) hidden.missing++;
     else if (i.status !== "deleted" && i.status !== "current") hidden[i.status]++;

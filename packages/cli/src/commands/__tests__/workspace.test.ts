@@ -195,6 +195,22 @@ describe("squadrant workspace", () => {
     expect((await p("--feature", "nope")).err).toContain("features: order");
   });
 
+  it("move shows the plan, --apply moves and prints the undo command, --undo puts back", async () => {
+    const p = put("alpha/tools/check/a.mjs");
+    fs.utimesSync(p, 1000, 1000);
+    await run("scan");
+    const args = ["move", "alpha/tools/check", "alpha/artifacts/tools/"];
+    expect((await run(...args)).out).toMatch(/ok {2}.*tools\/check -> .*artifacts\/tools\/check \(1 document\)[\s\S]*nothing was moved/);
+    expect(fs.existsSync(p)).toBe(true);
+    const list = /--undo (\S+)/.exec((await run(...args, "--apply")).out)![1];
+    expect(fs.existsSync(path.join(ws, "alpha/artifacts/tools/check/a.mjs"))).toBe(true);
+    expect((await run("find", "alpha/tools/check")).out).toContain("artifacts/tools/check");
+    expect((await run(...args, "--apply")).err).toContain("no such file");
+    expect((await run("move", "--undo", list)).out).toContain("put back 1 path with 1 document");
+    expect(fs.existsSync(p)).toBe(true);
+    expect((await run("move", "alpha/a.md")).err).toContain("give <from> <to>");
+  });
+
   it("status and the page suggest a tidy at 25 to sort or 5 in one folder", async () => {
     for (let n = 0; n < 4; n++) put(`alpha/x/${n}.md`);
     await run("scan");

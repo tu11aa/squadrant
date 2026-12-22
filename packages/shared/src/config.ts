@@ -372,6 +372,8 @@ export interface SquadrantConfig {
     pluginControl?: PluginControlMode;
     /** #1268: "off" stops the note a session gets when a document it wrote could not be sorted. Unset ⇒ "on". Read per write. */
     documentSuggestions?: "off" | "on";
+    /** #1268: "off" stops the one question at a turn end about new documents that have no place. Unset ⇒ "on". Read per turn. */
+    documentTurnCheck?: "off" | "on";
     /** #667 per-agent control-channel rollout. Absent ⇒ every agent "off".
      *  Read per send, so flipping a position needs no daemon restart.
      *    off     unchanged behaviour — the channel code path is not entered
