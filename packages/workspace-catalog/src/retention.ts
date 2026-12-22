@@ -96,12 +96,12 @@ export function reconcile(ctx: Ctx): { scan: ScanReport; expired: number; restor
   return { scan: report, expired, restored, summary };
 }
 
-/** Lists what may go; with apply, in a terminal, deletes it. The only code in the package that removes a catalogued file. */
-export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean }): { items: Item[]; bytes: number; deleted: number } {
+/** Lists what may go; with apply, in a terminal, deletes it (only: just these ids, the ones the operator saw). The only code in the package that removes a catalogued file. */
+export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean; only?: ReadonlySet<string> }): { items: Item[]; bytes: number; deleted: number } {
   if (o.apply && !o.isTTY) throw new Error("sweep --apply must be run by the operator in a terminal");
   const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
   const holdsAnother = (i: Item) => i.unit === "folder" && live.some((x) => x.id !== i.id && x.location.startsWith(i.location + path.sep));
-  const items = live.filter((i) => isDeletable(ctx, i) && !holdsAnother(i) && untouchedOnDisk(ctx, i));
+  const items = live.filter((i) => (!o.only || o.only.has(i.id)) && isDeletable(ctx, i) && !holdsAnother(i) && untouchedOnDisk(ctx, i));
   let deleted = 0;
   if (o.apply) {
     for (const i of items) {

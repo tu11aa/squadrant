@@ -7,6 +7,10 @@ vi.mock("@squadrant/shared", async (orig) => ({
   ...(await orig<typeof import("@squadrant/shared")>()),
   loadConfig: () => ({ projects: { alpha: {}, demo: {} } }),
 }));
+const answer = vi.hoisted(() => ({ text: "", asked: [] as string[] }));
+vi.mock("node:readline/promises", () => ({
+  default: { createInterface: () => ({ question: async (q: string) => { answer.asked.push(q); return answer.text; }, once: () => {}, close: () => {} }) },
+}));
 import { createWorkspaceCommand } from "../workspace.js";
 
 let ws: string, before: string | undefined;
@@ -125,5 +129,22 @@ describe("squadrant workspace", () => {
       expect([r.code, r.err]).toEqual([1, expect.stringContaining("in a terminal")]);
     } finally { process.stdin.isTTY = tty; }
     expect(fs.existsSync(p)).toBe(true);
+    expect(answer.asked).toEqual([]);
+  });
+
+  it.each([["y", true], ["Yes", true], ["n", false], ["", false], ["yep", false]])("sweep --apply asks once; the answer %j deletes: %s", async (text, deletes) => {
+    const files = ["a", "b"].map((n) => put(`alpha/scratch/${n}.txt`, "x".repeat(1024)));
+    for (const f of files) fs.utimesSync(f, 1000, 1000);
+    await run("reconcile");
+    Object.assign(answer, { text, asked: [] });
+    const tty = process.stdin.isTTY;
+    process.stdin.isTTY = true;
+    try {
+      const r = await run("sweep", "--apply");
+      expect(answer.asked).toEqual(["Delete these 2 items (2 KB)? This cannot be undone. [y/N] "]);
+      expect(r.out).toContain("a.txt");
+      expect(r.out).toContain(deletes ? "deleted 2 of 2" : "nothing was deleted");
+    } finally { process.stdin.isTTY = tty; }
+    expect(files.map((f) => fs.existsSync(f))).toEqual([!deletes, !deletes]);
   });
 });

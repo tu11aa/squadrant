@@ -66,6 +66,7 @@ rules:
   - { kind: log, match: "*/artifacts/standups/**" }
   - { kind: evidence, unit: folder, match: "*/artifacts/reports/*" }
   - { kind: report, match: "*/artifacts/reports/*" }
+  - { kind: report, unit: folder, match: "*/artifacts/{crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
   - { kind: report, match: "*/artifacts/crew-reports/**" }
   - { kind: report, match: "*/artifacts/review-guides/**" }
   - { kind: report, match: "*/artifacts/reviews/**" }

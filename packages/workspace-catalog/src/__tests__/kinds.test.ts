@@ -92,7 +92,11 @@ describe("classify (default rules)", () => {
     ["alpha/artifacts/daily-logs/2026-12-19.md", false, "log"],
     ["alpha/artifacts/reports/ui-check-1", true, "evidence"],
     ["alpha/artifacts/reports/1234-fix.md", false, "report"],
-    ["alpha/artifacts/crew-reports/a/b.md", false, "report"],
+    ...["crew-reports", "reviews", "review-guides"].flatMap((d): [string, boolean, string | null][] => [
+      [`alpha/artifacts/${d}`, true, null],
+      [`alpha/artifacts/${d}/2026-12-22-topic`, true, "report"],
+      [`alpha/artifacts/${d}/2026-12-22-topic.md`, false, "report"],
+    ]),
     ["alpha/artifacts/live-check/run-1", true, "evidence"],
     ["alpha/tools/mm-check", true, "tool"],
     ["alpha/artifacts/tmp/q.txt", false, "scratch"],

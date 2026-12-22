@@ -1,5 +1,6 @@
 // squadrant workspace — the catalog of documents under the workspace root (@squadrant/workspace-catalog).
 import { execFile } from "node:child_process";
+import readline from "node:readline/promises";
 import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
@@ -24,14 +25,23 @@ export function buildCtx(access: Access, o: { createKinds?: boolean } = {}): Ctx
 }
 
 /** Runs one command body; every error is one line on stderr and exit 1. */
-function run(access: Access, body: (ctx: Ctx) => void, o: { createKinds?: boolean } = {}): void {
+async function run(access: Access, body: (ctx: Ctx) => void | Promise<void>, o: { createKinds?: boolean } = {}): Promise<void> {
   try {
     const ctx = buildCtx(access, o);
-    try { body(ctx); } finally { ctx.store.close(); }
+    try { await body(ctx); } finally { ctx.store.close(); }
   } catch (e) {
     console.error(chalk.red((e as Error).message));
     process.exit(1);
   }
+}
+
+/** Anything but y or yes is a no, and so is closing the input. */
+async function confirm(question: string): Promise<boolean> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const closed = new Promise<string>((done) => rl.once("close", () => done("")));
+    return /^y(es)?$/i.test((await Promise.race([rl.question(question), closed])).trim());
+  } finally { rl.close(); }
 }
 
 const json = (v: unknown) => console.log(JSON.stringify(v, null, 2));
@@ -121,12 +131,18 @@ export function createWorkspaceCommand(): Command {
       console.log(r.summary ?? "nothing needs you");
     }));
 
-  cmd.command("sweep").description("List what may be deleted; --apply deletes it, only from your own terminal").option("--apply")
-    .action((o: { apply?: boolean }) => run(o.apply ? "write" : "read", (ctx) => {
-      const r = sweep(ctx, { apply: Boolean(o.apply), isTTY: Boolean(process.stdin.isTTY) });
+  cmd.command("sweep").description("List what may be deleted; --apply asks, then deletes it, only from your own terminal").option("--apply")
+    .action((o: { apply?: boolean }) => run(o.apply ? "write" : "read", async (ctx) => {
+      const isTTY = Boolean(process.stdin.isTTY);
+      if (o.apply && !isTTY) sweep(ctx, { apply: true, isTTY }); // refuses
+      const r = sweep(ctx, { apply: false, isTTY });
       if (!r.items.length) return console.log("Nothing to delete");
       for (const i of [...r.items].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))) console.log(`${formatSize(i.size ?? 0).padStart(8)}  ${line(i)}`);
-      console.log(o.apply ? `deleted ${r.deleted} of ${r.items.length}` : `${r.items.length} items, ${formatSize(r.bytes)}. Delete them with: squadrant workspace sweep --apply`);
+      const n = r.items.length, items = n === 1 ? "item" : "items";
+      if (!o.apply) return console.log(`${n} ${items}, ${formatSize(r.bytes)}. Delete them with: squadrant workspace sweep --apply`);
+      if (!(await confirm(`Delete these ${n} ${items} (${formatSize(r.bytes)})? This cannot be undone. [y/N] `))) return console.log("nothing was deleted");
+      const done = sweep(ctx, { apply: true, isTTY, only: new Set(r.items.map((i) => i.id)) });
+      console.log(`deleted ${done.deleted} of ${n}`);
     }));
 
   cmd.command("status").description("Counts per kind and status, inbox, proposed kinds, delete list").option("--json")
