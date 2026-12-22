@@ -17,13 +17,14 @@ Current references that stay accurate as the project evolves.
 | [../AGENTS.md](../AGENTS.md) | Canonical multi-agent instructions (canonical per multi-agent direction) | Active |
 | [architecture.html](architecture.html) | Detailed architecture reference — roles, daemon, driver seams, projection | Active (refreshed 2026-06-18) |
 | [architecture.vi.html](architecture.vi.html) | Vietnamese companion to architecture.html | Active (refreshed 2026-06-18) |
-| [diagrams/2026-08-22-squadrant-architecture.html](diagrams/2026-08-22-squadrant-architecture.html) | **Current** — 6-package DAG + daemon + 3 driver seams + lifecycle sources + control/captain channel (#667) | Active |
+| [diagrams/2026-08-22-squadrant-architecture.html](diagrams/2026-08-22-squadrant-architecture.html) | **Current** — 7-package DAG + daemon + 3 driver seams + lifecycle sources + control/captain channel (#667) | Active |
 | [diagrams/2026-06-18-squadrant-monorepo-architecture.html](diagrams/2026-06-18-squadrant-monorepo-architecture.html) | Superseded by the 2026-08-22 diagram — package/DAG layout only, predates #667. Kept for history. | Superseded |
 | [diagrams/2026-06-18-squadrant-monorepo-architecture.vi.html](diagrams/2026-06-18-squadrant-monorepo-architecture.vi.html) | Vietnamese companion to the 2026-06-18 diagram | Superseded |
 | [diagrams/2026-06-23-telegram-daemon-architecture.html](diagrams/2026-06-23-telegram-daemon-architecture.html) | Telegram bridge ⇄ daemon architecture | Active |
 | [diagrams/2026-07-01-lifecycle-and-delivery-flow.html](diagrams/2026-07-01-lifecycle-and-delivery-flow.html) | Crew lifecycle & delivery flow (pre-#667 semantic-heartbeat model) | Active |
 | [diagrams/2026-07-24-cmux-session-tracking-swimlane.html](diagrams/2026-07-24-cmux-session-tracking-swimlane.html) | cmux session tracking swimlane | Active |
 | [diagrams/2026-07-24-cmux-session-tracking-swimlane-vi.html](diagrams/2026-07-24-cmux-session-tracking-swimlane-vi.html) | Vietnamese companion | Active |
+| [diagrams/2026-12-20-workspace-catalog.html](diagrams/2026-12-20-workspace-catalog.html) | Workspace catalog: how documents get in, are found, expire and are deleted (#1268) | Active |
 | [diagrams/2026-08-13-agent-control-channel.html](diagrams/2026-08-13-agent-control-channel.html) | Agent control channel design (#667) — claude/opencode native APIs as ground truth | Active |
 | [testing/crew-lifecycle-checklist.md](testing/crew-lifecycle-checklist.md) | Regression checklist — crew/daemon/delivery/template changes | Active (living) |
 
@@ -52,6 +53,7 @@ Specs for features currently in progress or governing active systems.
 | [specs/2026-07-29-provider-independence-two-phase-plan.md](specs/2026-07-29-provider-independence-two-phase-plan.md) | Provider-independence two-phase plan | Approved direction — not started |
 | [specs/2026-08-06-crew-operator-takeover.md](specs/2026-08-06-crew-operator-takeover.md) | Crew operator takeover (`/takeover`, `/handback`) | Shipped — #649, v0.18.0 |
 | [specs/2026-08-13-agent-control-channel-design.md](specs/2026-08-13-agent-control-channel-design.md) | Agent control channel — native agent APIs as ground truth | Live — #667, `captainChannel=on` for claude (cutover 2026-08-20); opencode still shadow/off |
+| [specs/2026-12-20-workspace-module-design.md](specs/2026-12-20-workspace-module-design.md) | Workspace catalog design (`squadrant workspace`, Documents tab) | Built — #1268 |
 | [superpowers/specs/2026-06-18-docs-cleanup-and-refresh-design.md](superpowers/specs/2026-06-18-docs-cleanup-and-refresh-design.md) | Docs cleanup & refresh design | Shipped — superseded by this 2026-08-22 refresh pass |
 
 ---

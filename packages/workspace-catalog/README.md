@@ -1,6 +1,33 @@
 # @squadrant/workspace-catalog
 
-Catalog of the documents under the workspace root: one SQLite file (`.catalog/catalog.db`) and one hand-edited `kinds.yaml`.
-Files stay where they are; the catalog records what each one is, its history, and when it may go.
+The document catalog behind `squadrant workspace` and the dashboard's Documents tab (#1268). For users: [reference](../../docs/reference.md#workspace-catalog-1268). Why it is built this way: [design](../../docs/specs/2026-12-20-workspace-module-design.md).
 
-Leaf package: imports `@squadrant/shared` and `js-yaml`, nothing else from the repo. The `squadrant workspace` command is its only caller.
+Imports `@squadrant/shared` and `js-yaml`, nothing else from the monorepo.
+
+| File | Holds |
+|---|---|
+| `store.ts` | `.catalog/catalog.db`: items, the event log, a key/value state table |
+| `kinds.ts` | `kinds.yaml`: defaults, parsing, and `classify` (path → kind) |
+| `fingerprint.ts` | how a file or folder is recognised after a move |
+| `catalog.ts` | one document at a time: add, find, show, supersede, close, snapshot, new path |
+| `scan.ts` | the whole disk against the catalog |
+| `retention.ts` | expiry, `reconcile`, `sweep`, `status` |
+| `page.ts`, `page-client.ts`, `panel.ts` | the Documents page and its `DashboardPanel` |
+
+The CLI adds the command (`commands/workspace.ts`), the Write hook (`lib/workspace-hook.ts`) and the daemon's daily pass (`lib/workspace-tick.ts`).
+
+## Rules to keep
+
+- Only `sweep` with `apply` on a terminal removes a catalogued file. Nothing else edits, moves or deletes one.
+- Only `scan` and `reconcile` may create `catalog.db`. Everything else checks `catalogExists()` first.
+- `kinds.yaml` belongs to the operator: written once, never rewritten, and a mistake in it is an error, never a silent default.
+- A change to the tables or to the `kinds.yaml` format must still open a catalog made by an earlier build, with a test that proves it.
+- `panel.ts`: `summary()` runs every few seconds; keep it cheap.
+
+## Tests
+
+```bash
+pnpm vitest run packages/workspace-catalog
+```
+
+To try it by hand, set `SQUADRANT_WORKSPACE_DIR` and `SQUADRANT_CONFIG` to a temp folder first.

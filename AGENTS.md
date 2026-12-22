@@ -12,11 +12,12 @@ Full direction statement: [`docs/specs/2026-04-24-multi-agent-direction.md`](doc
 
 ## Repository layout
 
-Six packages in a one-way DAG: `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`
+Seven packages in a one-way DAG: `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`, and `shared ◄ workspace-catalog ◄ cli`
 
 | Package | Owns |
 |---|---|
 | `@squadrant/shared` | Config schema, types, constants — leaf, zero internal deps |
+| `@squadrant/workspace-catalog` | Document catalog behind `squadrant workspace` (imports `shared` only) |
 | `@squadrant/core` | Daemon, state-machine, protocol, `AgentDriver` interface |
 | `@squadrant/agents` | AI driver seam: claude / codex / opencode / gemini |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier drivers |
@@ -35,7 +36,7 @@ Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`
 
 squadrant owns and reconciles `~/.claude/settings.json` via `installClaudeHooks` (`packages/workspaces/src/native-hooks/native-hook-source.ts`), called by `NativeHookSource.install()` on every daemon boot. It is idempotent and non-clobbering — unrelated top-level fields and non-squadrant hook entries (yours, cmux's, etc.) are always preserved.
 
-- **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd`) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
+- **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd` / `PostToolUse` on `Read` (rules) and on `Write` (workspace catalog)) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
 - **`env` overlay — opt-in only, `defaults.claudeEnv`.** Set `defaults.claudeEnv` in `~/.config/squadrant/config.json` to deep-merge extra keys into settings.json's `env` block. Absent ⇒ nothing is written to `env`. The merge is non-clobbering: a key already present with a different value is never overwritten, just logged.
 
   ```json
@@ -53,6 +54,10 @@ Squadrant is replacing screen-scraped liveness/delivery inference with native ag
 - **`captainChannel`** — defaults to `on` when unset (#887; existing captains must be relaunched to get the peer socket). `on` routes captain-bound delivery over the native peer socket, bypassing the pane-defer machine entirely. `shadow` probes but never sends: it logs and discards the probe result, provides no liveness of its own, and falls back to pane delivery — which re-enters draft/ghost/modal/`no-box` deferral. Prefer `on`; `shadow` is a verification aid, not a safe fallback. (Crew wrapper/receipt text visible in `on` mode is a sender-identity artifact tracked separately in #711, not an inherent property of the channel.) Design doc: [`docs/specs/2026-08-13-agent-control-channel-design.md`](docs/specs/2026-08-13-agent-control-channel-design.md). Diagram: [`docs/diagrams/2026-08-13-agent-control-channel.html`](docs/diagrams/2026-08-13-agent-control-channel.html).
 - **opencode captains (#786)** are addressable too: squadrant launches them with `--port` and resumes by explicit `--session <id>` (never `-c`), persisting the address in `<stateRoot>/<project>/captain.json`. A captain without a control channel produces one actionable `no-channel` alert instead of an unbounded `no-box` deferral.
 - Scope is deliberately fixed to `claude` and `opencode` only — both expose a native control API that's been exercised live; `pi`/`gemini`/ACP agents don't fit this model and are out of scope (see the design doc's Appendix A).
+
+## Workspace catalog (#1268)
+
+`squadrant workspace` catalogues the documents under the workspace root: `find` before you write, `new` for the path, `supersede` instead of deleting. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268). Never run `sweep --apply`: only the operator deletes. Claude sessions are recorded by a `PostToolUse` hook on `Write`; other agents register files with `add`, or the daily scan finds them.
 
 ## Coding Discipline: Karpathy Principles
 
