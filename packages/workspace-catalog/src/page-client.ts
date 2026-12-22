@@ -452,7 +452,7 @@ function openItem(id){
  (chain.length>1?'<p class="lbl">Versions, newest first</p><div class="versions">'+chain.map(c=>c===i?'<span class="me">'+esc(c.title)+' (this one)</span>':'<button data-v="'+c.id+'">'+esc(c.title)+(c.status==="superseded"?" (old)":"")+'</button>').join("")+'</div>':"")+
  (events.length?'<h3>History</h3><div class="hist">'+events.slice(0,3).map(hist).join("")+'</div>'+(events.length>3?'<div class="hist" id="hrest" hidden>'+events.slice(3).map(hist).join("")+'</div><button class="link" id="hall" aria-expanded="false">Show all '+events.length+'</button>':""):"")+
  (ACT?ACT.moreHtml(i):"");
- if(!d.classList.contains("open"))back=document.activeElement;
+ if(!d.classList.contains("open")||!d.contains(document.activeElement))back=document.activeElement;
  d.classList.add("open");d.scrollTop=0;$("#dx").onclick=closeItem;$("#dx").focus();
  const q=s=>d.querySelector(s);
  q("#dpath").onclick=()=>copy(i.location,"Copied");
@@ -460,7 +460,20 @@ function openItem(id){
  for(const b of $$("[data-v]",d))b.onclick=()=>openItem(b.dataset.v);
  if(q("#hall"))q("#hall").onclick=e=>{const on=q("#hrest").hidden;q("#hrest").hidden=!on;e.target.textContent=on?"Show fewer":"Show all "+events.length;e.target.setAttribute("aria-expanded",on)};
  if(ACT)ACT.wireDrawer(i,edit)}
-function closeItem(){const d=$("#drawer");if(!d.classList.contains("open"))return;d.classList.remove("open");if(back&&back.isConnected)back.focus()}
+function closeItem(){const d=$("#drawer");if(!d.classList.contains("open"))return;d.classList.remove("open");const a=document.activeElement;if(back&&back.isConnected&&(!a||a===document.body||d.contains(a)))back.focus()}
+
+/* A click outside the drawer closes it: not one that started inside (a selection dragged out), and not one on a
+   document, which switches the drawer to it. */
+let downPath=null;
+document.addEventListener("pointerdown",e=>{downPath=e.composedPath()},true);
+document.addEventListener("click",e=>{
+ const d=$("#drawer"),keep=x=>x===d||(x.matches&&x.matches("[data-id],#toast,.layer"));
+ const from=downPath||e.composedPath();downPath=null;
+ if(!from.some(keep)&&!e.composedPath().some(keep))closeItem()});
+/* The dashboard's own bar is outside too: it closes an open menu, else the drawer. */
+try{if(parent!==window){
+ const outer=()=>{const m=$("#km");if(m&&!m.hidden)return $("#kb").click();if(st.dd&&$("#dd"))return openDd(false);const d=$("#drawer"),a=document.activeElement;if(d.contains(a))a.blur();closeItem()};
+ parent.document.addEventListener("click",outer);addEventListener("pagehide",()=>parent.document.removeEventListener("click",outer))}}catch(e){}
 
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(st.dd)openDd(false);else closeItem()}});
 document.addEventListener("click",e=>{const c=e.target.closest("code.cmd");if(c)copy(c.textContent,"Copied");if(st.dd&&$("#dd")&&!e.composedPath().some(x=>x.id==="dd"))openDd(false)});

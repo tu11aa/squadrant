@@ -22,7 +22,12 @@ function reload(open){
 const layer=document.createElement("div");layer.className="layer";layer.hidden=true;document.body.appendChild(layer);
 let dlg=null;
 function closeDialog(){const dirty=dlg&&dlg.dirty;dlg=null;layer.hidden=true;layer.innerHTML="";if(dirty)reload()}
-layer.addEventListener("mousedown",e=>{if(e.target===layer)closeDialog()});
+/* A click on the backdrop closes a dialog, unless something in it was typed or chosen. */
+let downOn=null;
+const started=()=>dlg&&(dlg.typed||dlg.kind||dlg.all||dlg.title||dlg.note||(dlg.sel&&dlg.sel.size));
+layer.addEventListener("pointerdown",e=>{downOn=e.target});
+layer.addEventListener("input",e=>{if(dlg&&e.target.closest("form"))dlg.typed=true});
+layer.addEventListener("click",e=>{if(e.target===layer&&downOn===layer&&!started())closeDialog()});
 
 /* ---------- consequence of a kind, in plain words ---------- */
 function consequence(kind,list){
@@ -132,7 +137,7 @@ function drawSort(){
  const on=q(".qi.on");if(on)on.scrollIntoView({block:"nearest"});
  if(!el.contains(document.activeElement)){el.tabIndex=-1;el.focus()}
 }
-function newKindInSort(preset){dlg.form=true;const pane=layer.querySelector(".pane");const d=dlg;
+function newKindInSort(preset){dlg.form=true;dlg.typed=false;const pane=layer.querySelector(".pane");const d=dlg;
  kindForm(pane,name=>{d.form=false;d.dirty=true;d.queue=d.queue.filter(i=>i.inbox);d.kind=d.queue.length&&d.queue[Math.min(d.cur,d.queue.length-1)].inbox?name:null;d.sel.clear();d.all=false;drawSort()},()=>{d.form=false;drawSort()},preset)}
 function move(n){dlg.cur=Math.max(0,Math.min(dlg.queue.length-1,n));dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";drawSort()}
 function tick(id,range,n){
@@ -172,6 +177,11 @@ document.addEventListener("keydown",e=>{
 },true);
 
 /* ---------- the drawer's changes ---------- */
+/* After a save in place: reload once the click that ended the edit is over, on whatever that click opened. */
+let held=false;
+document.addEventListener("pointerdown",()=>{held=true},true);
+document.addEventListener("pointerup",()=>{held=false},true);
+const settle=fn=>held?document.addEventListener("pointerup",()=>setTimeout(fn,150),{once:true}):setTimeout(fn,150);
 const label=x=>x.title+" ("+x.project+", "+x.id+")";
 const newerOptions=i=>ITEMS.filter(x=>x!==i&&x.status==="current"&&!x.inbox&&!x.supersedes).sort((a,b)=>(a.project!==i.project)-(b.project!==i.project)||a.title.localeCompare(b.title));
 /** "Replaced by" and "Close it", folded away. */
@@ -226,7 +236,7 @@ function wireDrawer(i,edit){
   el.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();el.blur()}else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();el.textContent=was;el.blur()}};
   el.onblur=async()=>{const v=el.textContent.trim();if(v===was){el.textContent=was;return}
    const res=await call("edit",{id:i.id,[field]:v});if(!res.ok){el.textContent=was;return}
-   setTimeout(()=>reload(d.classList.contains("open")?i.id:null),150)}}
+   settle(()=>{if(dlg){dlg.dirty=true;return}reload(d.classList.contains("open")?d.dataset.id:null)})}}
 
  const after=async(action,input)=>{if(busy)return;busy=true;const res=await call(action,input);busy=false;if(!res.ok){q("#xe").textContent=res.message;return}reload(i.id)};
  if(q("#rb"))q("#ro").oninput=()=>{const b=q("#rb");delete b.dataset.sure;b.textContent="Mark replaced";b.classList.remove("sure")};
@@ -245,8 +255,10 @@ function closeMenu(){const m=openMenu();if(!m)return;m.hidden=true;$("#kb").setA
  if(!document.activeElement||document.activeElement===document.body||m.contains(document.activeElement))m.from.focus()}
 /* capture phase: Escape closes the menu before it can close the drawer */
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&openMenu()){e.stopPropagation();closeMenu()}},true);
-document.addEventListener("click",e=>{const m=openMenu();if(m&&!m.contains(e.target)&&!m.from.contains(e.target)&&!$("#kb").contains(e.target))closeMenu()});
-document.addEventListener("focusout",e=>{const m=openMenu(),to=e.relatedTarget;if(m&&to&&!m.contains(to)&&to!==m.from)closeMenu()});
+/* The first click outside an open menu only closes it. */
+document.addEventListener("click",e=>{const m=openMenu();if(!m||m.contains(e.target)||m.from.contains(e.target)||$("#kb").contains(e.target))return;e.preventDefault();e.stopPropagation();closeMenu()},true);
+/* Tabbing away closes it; a mouse press is left to the click below. */
+document.addEventListener("focusout",e=>{const m=held?null:openMenu(),to=e.relatedTarget;if(m&&to&&!m.contains(to)&&to!==m.from)closeMenu()});
 $("#drawer").addEventListener("scroll",()=>{const m=openMenu();if(m)placeMenu(m)});
 addEventListener("resize",()=>{const m=openMenu();if(m)placeMenu(m)});
 
