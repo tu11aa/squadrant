@@ -196,7 +196,7 @@ try {
   other.close();
   other.closeAllConnections();
   await handle.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 }
 console.log(failed.length ? `${failed.length} failed` : "all checks passed");
 process.exit(failed.length ? 1 : 0);

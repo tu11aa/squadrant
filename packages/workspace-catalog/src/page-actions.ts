@@ -202,8 +202,8 @@ function short(k,i){
  if(i.mode==="linked")return "Never deleted, it is outside the workspace";
  return "Delete list after "+r.fallback_days+" days"+(r.closed_days?", or "+r.closed_days+" after its work closes":"");
 }
-const LIKELY={md:["spec","research","report","log","meeting"],txt:["scratch","meeting","research"],png:["evidence","source"],jpg:["evidence","source"],csv:["source","scratch"],sql:["source","scratch","tool"],json:["source","tool","scratch"]};
-const likely=i=>{const l=i.unit==="url"?["link"]:LIKELY[(i.location.match(/\.(\w+)$/)||[])[1]]||["evidence","source","proto"];return [...new Set([i.proposed,...l])].filter(k=>k&&K[k]&&k!=="unsorted").slice(0,4)};
+const LIKELY={md:["spec","research","report","log","meeting"],txt:["scratch","meeting","research"],png:["live-check","source"],jpg:["live-check","source"],csv:["source","scratch"],sql:["source","scratch","tool"],json:["source","tool","scratch"]};
+const likely=i=>{const l=i.unit==="url"?["link"]:LIKELY[(i.location.match(/\.(\w+)$/)||[])[1]]||["live-check","source","proto"];return [...new Set([i.proposed,...l])].filter(k=>k&&K[k]&&k!=="unsorted").slice(0,4)};
 /** What the drawer can change. Called after it is drawn; edit is false for a missing or deleted document. */
 function wireDrawer(i,edit){
  const d=$("#drawer"),q=s=>d.querySelector(s),note=i.meta.note||"";
