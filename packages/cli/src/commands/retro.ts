@@ -46,13 +46,15 @@ async function getProjectRetro(
   const blocked: string[] = [];
   const decisions: string[] = [];
 
-  for (const day of enumerateDays(new Date(fromStr), new Date(toStr))) {
+  // A bare YYYY-MM-DD parses as UTC midnight; the time part makes it the local day.
+  for (const day of enumerateDays(new Date(`${fromStr}T12:00:00`), new Date(`${toStr}T12:00:00`))) {
     const log = await readProjectDailyLog(name, config, day);
     if (!log) continue;
     shipped.push(...parseSection(log.content, "Completed"));
     inProgress.push(...parseSection(log.content, "In Progress"));
     blocked.push(...log.blockers);
-    decisions.push(...parseSection(log.content, "Decisions"));
+    // The daily-log skill writes "Key Decisions"; older logs have "Decisions".
+    decisions.push(...parseSection(log.content, "Key Decisions"), ...parseSection(log.content, "Decisions"));
   }
 
   const commits = getGitCommitsInRange(

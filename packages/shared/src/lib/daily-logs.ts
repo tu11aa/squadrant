@@ -5,8 +5,9 @@ import matter from "gray-matter";
 import { resolveHome } from "../config.js";
 import type { WorkspaceDriver } from "../types/workspaces.js";
 
+/** The local calendar day (YYYY-MM-DD): daily logs are named by it, so never format these in UTC. */
 export function iso(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export function daysAgo(n: number): Date {
@@ -18,9 +19,9 @@ export function daysAgo(n: number): Date {
 export function enumerateDays(from: Date, to: Date): string[] {
   const out: string[] = [];
   const cur = new Date(from);
-  cur.setHours(0, 0, 0, 0);
+  cur.setHours(12, 0, 0, 0); // noon: a DST change at midnight cannot skip or drop a day
   const end = new Date(to);
-  end.setHours(0, 0, 0, 0);
+  end.setHours(12, 0, 0, 0);
   while (cur <= end) {
     out.push(iso(cur));
     cur.setDate(cur.getDate() + 1);
