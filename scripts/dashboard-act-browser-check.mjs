@@ -196,7 +196,9 @@ try {
   other.close();
   other.closeAllConnections();
   await handle.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  // Chrome's helpers can still be writing for a moment after it exits; a temp folder left behind fails no check.
+  await sleep(1000);
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); } catch (e) { console.log("info left behind: " + dir + " (" + e.code + ")"); }
 }
 console.log(failed.length ? `${failed.length} failed` : "all checks passed");
 process.exit(failed.length ? 1 : 0);
