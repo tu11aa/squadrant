@@ -157,6 +157,7 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
     for (const v of steps.VARIANTS) {
       await tab.variant(v);
       await sweep(tab, `${check.id} ${v}`, general); // first: it scrolls an overflow into the picture
+      if (check.frame) await tab.eval(check.frame); // what the picture must show, placed again at every width
       await tab.save(path.join(out, "shots", `${name}-${v}.png`));
       counters.shots++;
     }

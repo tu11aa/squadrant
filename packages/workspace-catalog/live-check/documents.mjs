@@ -268,12 +268,11 @@ export const CHECKS = [
       return "120 rows.";
     } },
   { id: "view-tree", area: "list", title: "Tree view groups the documents",
+    // The long unbroken title is what has broken this view before: keep it at the top of the picture.
+    frame: "[...document.querySelectorAll('.tree .leaf')].find((e) => e.textContent.includes('a-very-long-title'))?.scrollIntoView({ block: 'start' })",
     async run({ tab, snap }) {
       await view(tab, "tree");
-      ok(await count(tab, "#main .tree details") >= 3, "the tree to have its projects", await count(tab, "#main .tree details"), "#main .tree");
-      // The long unbroken title is what has broken this view before: show it in the picture.
-      await tab.eval("[...document.querySelectorAll('.tree .leaf')].find((e) => e.textContent.includes('a-very-long-title'))?.scrollIntoView({ block: 'center' })");
-      await snap();
+      ok(await count(tab, "#main .tree details") >= 3, "the tree to have its projects", await count(tab, "#main .tree details"), "#main .tree");      await snap();
       return "Grouped tree shown.";
     } },
   { id: "list-search", area: "list", title: "Search narrows to the matching documents",
