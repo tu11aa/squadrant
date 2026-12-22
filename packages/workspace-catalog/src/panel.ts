@@ -39,7 +39,7 @@ function summary(ctx: Ctx | null, kinds: Kinds): PanelSummary {
   for (const i of live) parts.get(groupOf(kinds, i.kind).id)!.value++;
   const waiting = Object.values(s.proposedKinds).reduce((a, n) => a + n, 0);
   const needs: PanelNeed[] = [];
-  if (s.inbox) needs.push({ level: "attention", text: "Documents to sort", detail: waiting ? `${waiting} wait for a new kind` : "No kind yet", count: s.inbox, path: "sort" });
+  if (s.inbox) needs.push({ level: "attention", text: "Documents to sort", detail: waiting ? `${waiting} ${waiting === 1 ? "waits" : "wait"} for a new kind` : "No kind yet", count: s.inbox, path: "sort" });
   if (s.deletable.count) needs.push({ level: "attention", text: "Documents to delete", detail: `${formatSize(s.deletable.bytes)} you can free`, count: s.deletable.count, path: "del" });
   if (missing) needs.push({ level: "error", text: "Documents missing", detail: "Gone from where they were", count: missing, path: "miss" });
   return {

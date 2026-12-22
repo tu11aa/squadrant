@@ -81,6 +81,8 @@ select.sort{font:inherit;color:var(--ink);background:var(--s1);border:1px solid 
 .kind{color:var(--ink)}.proj{background:var(--s2);border:1px solid var(--line);border-radius:6px;padding:0 6px}
 .row .r{text-align:right;color:var(--ink2);font-size:12.5px;white-space:nowrap}
 .tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;border-radius:6px;padding:1px 7px}
+/* A badge never gives way to the title beside it, so its words stay whole; two of them stack on a narrow screen. */
+.tag{flex:none;max-width:100%}.tags{flex:none;display:flex;gap:10px}@media(max-width:600px){.tags{flex-direction:column;align-items:flex-start;gap:4px}}
 .tag.old{background:var(--s2);color:var(--ink2)}.tag.miss{background:color-mix(in srgb,var(--crit) 14%,transparent);color:var(--crit)}
 .tag.gone{background:var(--s2);color:var(--ink3);text-decoration:line-through}
 .row.faded .t{color:var(--ink2)}
@@ -292,9 +294,10 @@ if(D.lastScan){const s=D.lastScan,parts=[["created","new"],["updated","changed"]
  $("#okic").innerHTML=ico("check",16);$("#recon").textContent="Checked "+ago(s.at).toLowerCase()+" at "+clock(s.at)+", "+(parts.join(", ")||"no changes")}
 $("#refresh").onclick=()=>location.reload();
 
+const newKindLine=n=>n+(n===1?" waits":" wait")+" for a new kind";
 function needs(){
  const waiting=inbox.filter(i=>i.proposed).length;
- const N=[["sort","sort",inbox.length,"to sort",!inbox.length?"Everything has a kind":waiting?waiting+" wait for a new kind":"No kind yet"],
+ const N=[["sort","sort",inbox.length,"to sort",!inbox.length?"Everything has a kind":waiting?newKindLine(waiting):"No kind yet"],
   ["del","trash",dels.length,"to delete",dels.length?(fmt(total(dels))||"0 B")+" you can free":"Nothing is past its time"],
   ["miss","missing",missing.length,"missing",missing.length?"Gone from where they were":"All where they should be"]];
  $("#needs").innerHTML=N.map(([k,ic,n,l,h])=>'<button class="need '+k+(n?"":" none")+(st.mode===k?" on":"")+'" data-m="'+k+'" data-f="m:'+k+'" aria-pressed="'+(st.mode===k)+'"><span class="ic">'+ico(ic,22)+'</span><span><span class="n">'+n+'</span> <span class="l">'+l+'</span><div class="h">'+h+'</div></span></button>').join("");
@@ -390,7 +393,7 @@ function treeHtml(rows){
  const by=(l,f)=>{const m=new Map();for(const i of l){const k=f(i);m.has(k)?m.get(k).push(i):m.set(k,[i])}return m};
  return '<div class="tree">'+[...by(rows,i=>i.project)].map(([p,pr])=>'<details open><summary><span class="lvl1">'+esc(p)+'</span><span class="n">'+pr.length+'</span></summary>'+
   [...by(pr,i=>i.g)].sort((a,b)=>G.indexOf(a[0])-G.indexOf(b[0])).map(([g,gr])=>'<details'+(gr.length<=6?" open":"")+' style="--c:'+color(g)+'"><summary class="lvl2">'+ico(D.groups[g].icon,15)+esc(D.groups[g].label)+'<span class="n">'+gr.length+'</span></summary>'+
-   [...by(gr,i=>i.kind)].map(([k,kr])=>'<details open><summary>'+esc(k)+'<span class="n">'+kr.length+'</span></summary>'+kr.slice(0,LEAVES).map(i=>'<button '+attrs(i,"leaf")+'>'+badge(i,14)+esc(i.title)+tags(i)+foundIn(i)+'<span class="r">'+ago(i.updatedAt)+'</span></button>').join("")+
+   [...by(gr,i=>i.kind)].map(([k,kr])=>'<details open><summary>'+esc(k)+'<span class="n">'+kr.length+'</span></summary>'+kr.slice(0,LEAVES).map(i=>'<button '+attrs(i,"leaf")+'>'+badge(i,14)+esc(i.title)+(tags(i)?'<span class="tags">'+tags(i)+'</span>':"")+foundIn(i)+'<span class="r">'+ago(i.updatedAt)+'</span></button>').join("")+
     (kr.length>LEAVES?'<button class="btn more" data-all-p="'+esc(p)+'" data-all-k="'+esc(k)+'">Show all '+kr.length+' as a list</button>':"")+'</details>').join("")+'</details>').join("")+'</details>').join("")+'</div>'}
 function results(rows){
  const el=$("#res"),cut=rows.slice(0,st.shown);
