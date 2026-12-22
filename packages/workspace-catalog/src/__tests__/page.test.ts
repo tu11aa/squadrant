@@ -6,7 +6,7 @@ import { addItem, supersede } from "../catalog.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { renderPage } from "../page.js";
 import { workspacePanel as panel } from "../panel.js";
-import { reconcile } from "../retention.js";
+import { expiresAt, reconcile } from "../retention.js";
 import { world, type World } from "./helpers.js";
 
 let w: World;
@@ -46,8 +46,24 @@ describe("page", () => {
     expect(renderPage(w.ctx, w.ctx.kinds, "panel")).toContain("Worth a tidy: 5 to sort, 5 of them in one folder.");
   });
 
-  it("makes no network request and names no outside address", () => {
-    expect(renderPage(w.ctx, w.ctx.kinds, "panel")).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|@import/);
+  it("names no outside address; the page on disk has no action code, the panel page only asks its own server", () => {
+    addItem(w.ctx, w.put("alpha/x/a.md"));
+    const file = renderPage(w.ctx, w.ctx.kinds, "file"), live = renderPage(w.ctx, w.ctx.kinds, "panel");
+    expect(file).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|@import|addLink|id="al"/);
+    expect(live).not.toMatch(/https?:\/\/[a-z0-9]|XMLHttpRequest|@import/);
+    expect([...live.matchAll(/fetch\(([^,)]*)/g)].map((m) => m[1]).sort()).toEqual(['"act"', '"preview/"+encodeURIComponent(id']);
+    expect([dataOf(file).actions, dataOf(live).actions]).toEqual([false, true]);
+  });
+
+  it("carries what the page needs to act: dates from expiresAt, the folder rule, the projects; every script parses", () => {
+    const a = addItem(w.ctx, w.put("alpha/x/a.md", "a", 3)), b = addItem(w.ctx, w.put("alpha/scratch/q.txt", "q", 2));
+    const html = renderPage(w.ctx, w.ctx.kinds, "panel"), d = dataOf(html);
+    const of = (id: string) => d.items.find((i: { id: string }) => i.id === id);
+    expect(of(a.id)).toMatchObject({ mode: "managed", rule: "alpha/x/*", ends: null, quiet: 3 });
+    expect(of(b.id)).toMatchObject({ rule: null, ends: expiresAt(b, w.ctx.kinds)!.toISOString(), quiet: 2 });
+    expect(d.projects).toEqual(["alpha", "demo"]);
+    expect(d.kinds.scratch).toMatchObject({ group: "short", retention: { fallback_days: 7, then: "delete" } });
+    for (const s of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new vm.Script(s[1])).not.toThrow();
   });
 
   it("no items and no catalog each say what to run; a kind taken out of the file keeps its documents", () => {
@@ -100,6 +116,22 @@ describe("panel", () => {
   it("a broken kinds.yaml is an error the shell can show", () => {
     fs.writeFileSync(path.join(w.ws, "kinds.yaml"), "nope: 1");
     expect(() => panel.summary()).toThrow(/nope/);
+  });
+
+  it("get gives a preview by id as JSON", async () => {
+    const i = addItem(w.ctx, w.put("alpha/spec/a.md", "# T\n\nWords."));
+    const r = (await get(`preview/${i.id}`))!;
+    expect(r.contentType).toBe("application/json");
+    expect(JSON.parse(String(r.body)).para).toBe("Words.");
+    expect(await get("preview/wzzzzzzz")).toBeNull();
+  });
+
+  it("act refuses with no catalog and creates none", async () => {
+    w.ctx.store.close();
+    fs.rmSync(path.join(w.ws, ".catalog"), { recursive: true });
+    expect(await panel.act!("edit", { id: "w" })).toEqual({ ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" });
+    expect(fs.existsSync(path.join(w.ws, ".catalog"))).toBe(false);
+    w.ctx.store = { ...w.ctx.store, close: () => {} };
   });
 
   it("get serves by id only", async () => {

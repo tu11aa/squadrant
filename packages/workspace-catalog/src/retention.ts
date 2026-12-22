@@ -19,8 +19,11 @@ export function expiresAt(item: Item, kinds: Kinds): Date | null {
   const r = retentionOf(kinds, item.kind);
   if (r === "keep") return null;
   if (item.closedAt && r.closed_days !== undefined) return new Date(Date.parse(item.closedAt) + r.closed_days * DAY);
-  return new Date(Math.max(Date.parse(item.createdAt), Date.parse(item.updatedAt)) + r.fallback_days * DAY);
+  return new Date(countsFrom(item) + r.fallback_days * DAY);
 }
+
+/** The moment an item that was never closed counts its days from. */
+export const countsFrom = (item: Item) => Math.max(Date.parse(item.createdAt), Date.parse(item.updatedAt));
 
 /** Past its time, and not touched since: someone who edits an expired document still wants it. */
 function isOver(ctx: Ctx, item: Item): boolean {

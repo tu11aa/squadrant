@@ -1,0 +1,273 @@
+// What the panel's Documents page adds to the reading page: the sort, new kind and link dialogs, and the drawer's
+// changes. Appended inside page-client.ts's closure; `workspace open` gets none of it. Its requests go to its own panel.
+
+export const ACTIONS_SCRIPT = String.raw`
+const KEYS="1234567890qwertyuiop".split("");
+const kindNames=()=>Object.keys(K).filter(k=>k!=="unsorted").sort((a,b)=>G.indexOf(K[a].group)-G.indexOf(K[b].group));
+const fileOrder=()=>Object.keys(K).filter(k=>k!=="unsorted");
+const folderOf=i=>i.unit==="url"?"":rel(i.location.slice(0,i.location.lastIndexOf("/")));
+/* What survives the reload after a change: filters, the open document, the confirmation and its Undo. */
+const STATE_KEY="sq-documents-state";
+let flash=null,undo=null;
+async function call(action,input){
+ let r;
+ try{r=await (await fetch("act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input})})).json()}
+ catch(e){r={ok:false,message:"The dashboard did not answer. Refresh to see what changed."}}
+ toast(r.message);flash=r.ok?r.message:null;return r}
+function reload(open){
+ try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}
+ /* without the #sort or #del that Home linked in with, or it would open again */
+ history.replaceState(null,"",location.pathname+location.search);location.reload()}
+
+const layer=document.createElement("div");layer.className="layer";layer.hidden=true;document.body.appendChild(layer);
+let dlg=null;
+function closeDialog(){const dirty=dlg&&dlg.dirty;dlg=null;layer.hidden=true;layer.innerHTML="";if(dirty)reload()}
+layer.addEventListener("mousedown",e=>{if(e.target===layer)closeDialog()});
+
+/* ---------- consequence of a kind, in plain words ---------- */
+function consequence(kind,list){
+ const r=K[kind].retention,linked=list.filter(i=>i.mode==="linked").length;
+ if(r==="keep")return "<b>Kept.</b> It stays for good.";
+ if(r.then==="hide")return "<b>Hidden after "+r.fallback_days+" days</b> without a change. The file stays on disk.";
+ return "<b>On the delete list after "+r.fallback_days+" days</b> without a change"+(r.closed_days?", or "+r.closed_days+" days after its work closes":"")+". Nothing is deleted until you run sweep."+oldWarn(r,list)+(linked?" Files outside the workspace are never deleted.":"");
+}
+/** Retention counts from the last change, so old files are due as soon as they get a delete kind. */
+function oldWarn(r,list){
+ const over=list.filter(i=>i.quiet>r.fallback_days).length;
+ return over?' <span class="warnline">'+(list.length===1?"This one is already "+list[0].quiet+" days old":over+" of "+list.length+" are already older than that")+': on the list at the next daily check.</span>':"";
+}
+
+/* ---------- kind form (header button and inside the sort dialog) ---------- */
+function kindForm(el,done,cancel,preset){
+ const waiting=n=>ITEMS.filter(i=>i.inbox&&i.proposed===n);
+ el.innerHTML='<h2>New kind</h2><form class="f" id="kf">'+
+ '<label>Name<input id="kn" autocomplete="off" placeholder="dataset" value="'+esc(preset||"")+'"></label>'+
+ '<label>What it is<input id="kd" autocomplete="off" placeholder="Data files you work from"></label>'+
+ '<label>Group<select id="kg">'+G.concat(Object.keys(D.groups).filter(g=>!G.includes(g))).filter(g=>g!=="unsorted").map(g=>'<option value="'+g+'"'+(g==="records"?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
+ '<label>How long to keep<span class="row2"><select id="kr"><option value="keep">Keep for good</option><option value="hide">Hide from search after</option><option value="delete">Put on the delete list after</option></select><input id="ky" type="number" min="1" value="30" hidden><span id="kyl" hidden>days</span></span></label>'+
+ '<p class="sub" id="kwt" hidden></p>'+
+ '<div class="line">Adds this line to kinds.yaml:<code id="kp"></code></div>'+
+ '<div class="err" id="ke" role="alert"></div><div class="foot"><button type="button" class="btn" id="kx">Cancel</button><button class="btn primary">Add kind</button></div></form>';
+ const q=s=>el.querySelector(s);
+ const value=()=>({name:q("#kn").value.trim(),describe:q("#kd").value.trim(),group:q("#kg").value,retention:q("#kr").value==="keep"?"keep":{fallback_days:Math.max(1,+q("#ky").value||1),then:q("#kr").value}});
+ const sync=()=>{const v=value();q("#ky").hidden=q("#kyl").hidden=v.retention==="keep";q("#kp").textContent=yamlKind(v.name||"name",v);const w=v.name?waiting(v.name):[];q("#kwt").hidden=!w.length;q("#kwt").innerHTML=plural(w.length,"document")+" waiting for this kind will be sorted as it."+(v.retention.then==="delete"?oldWarn(v.retention,w):"")};
+ el.querySelector("#kf").oninput=sync;sync();
+ let busy=false;
+ q("#kf").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const v=value(),r=await call("newKind",v);busy=false;if(!r.ok){q("#ke").textContent=r.message;return}
+  K[v.name]={describe:v.describe,retention:v.retention,group:v.group};D.groups[v.group].kinds.push(v.name);if(!G.includes(v.group))G.push(v.group);
+  for(const i of ITEMS.filter(i=>i.inbox&&i.proposed===v.name)){i.inbox=false;i.kind=v.name;i.g=v.group}
+  done(v.name)};
+ q("#kx").onclick=cancel;q("#kn").focus();
+}
+function modal(html){layer.innerHTML='<div class="modal" role="dialog" aria-modal="true">'+html+'</div>';layer.hidden=false;return layer.firstChild}
+function openKind(preset){dlg={type:"kind"};kindForm(modal(""),()=>{closeDialog();reload()},closeDialog,typeof preset==="string"?preset:"")}
+
+/* ---------- add link ---------- */
+function openLink(){
+ dlg={type:"link"};
+ const el=modal('<h2>Add link</h2><form class="f" id="lf"><label>URL<input id="lu" placeholder="https://" autocomplete="off"></label><label>Project<select id="lp"><option value="">Pick one</option>'+D.projects.map(p=>'<option>'+esc(p)+'</option>').join("")+'</select></label>'+
+  '<label>Title<input id="lt" autocomplete="off" placeholder="Shown instead of the address"></label><label>Note<input id="ln" autocomplete="off"></label><p class="sub">Only the address is saved. Nothing is downloaded.</p><div class="err" id="le" role="alert"></div><div class="foot"><button type="button" class="btn" id="lx">Cancel</button><button class="btn primary">Save link</button></div></form>');
+ const q=s=>el.querySelector(s);
+ let busy=false;
+ q("#lf").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const r=await call("addLink",{url:q("#lu").value.trim(),project:q("#lp").value,title:q("#lt").value.trim(),note:q("#ln").value.trim()});busy=false;if(!r.ok){q("#le").textContent=r.message;return}closeDialog();reload()};
+ q("#lx").onclick=closeDialog;q("#lu").focus();
+}
+
+/* ---------- sort dialog ---------- */
+function openSort(id){
+ const queue=ITEMS.filter(i=>i.inbox&&i.status!=="deleted").sort((a,b)=>(a.project+folderOf(a)).localeCompare(b.project+folderOf(b))||a.title.localeCompare(b.title,undefined,{numeric:true}));
+ if(!queue.length){toast("Nothing left to sort");return}
+ dlg={type:"sort",queue,cur:Math.max(0,queue.findIndex(i=>i.id===id)),sel:new Set(),kind:null,all:false,title:"",note:"",sorted:0,skipped:0,dirty:false,form:false};
+ modal("").classList.add("big");drawSort();
+}
+const cur=()=>dlg.queue[dlg.cur];
+const inFolder=()=>dlg.queue.filter(i=>folderOf(i)===folderOf(cur())&&i.unit===cur().unit);
+const targets=()=>dlg.all?inFolder():dlg.sel.size?dlg.queue.filter(i=>dlg.sel.has(i.id)):[cur()];
+const guess=()=>{const g=cur().proposed;return g&&K[g]&&g!=="unsorted"?g:null};
+/** "folder/*" for the files directly in the folder; the catalog says when a folder can have no such rule. */
+const rulePattern=()=>cur().rule;
+/* A glance at a file: asked for once, filled in when it arrives. */
+const seen=new Map();
+function loadPreview(id){
+ if(!seen.has(id))seen.set(id,fetch("preview/"+encodeURIComponent(id)).then(r=>r.ok?r.json():{}).catch(()=>({})));
+ return seen.get(id)}
+const picture=i=>'<img class="pic" src="item/'+i.id+'" alt="Picture of '+esc(i.title)+'">';
+function paneHtml(i,p){
+ if(p.files)return '<pre class="pv">'+esc(p.files.join("\n")+(p.total>p.files.length?"\nand "+(p.total-p.files.length)+" more":""))+'</pre>';
+ if(p.image)return '<div class="pv img">'+picture(i)+'</div>';
+ return '<pre class="pv">'+(p.head?esc(p.head):"No preview for this type. Use Open.")+'</pre>'}
+function preview(i){
+ loadPreview(i.id).then(p=>{const at=layer.querySelector('[data-pv="'+i.id+'"]');if(at)at.innerHTML=paneHtml(i,p)});
+ return '<div class="pvw" data-pv="'+i.id+'"><pre class="pv"></pre></div>'}
+function drawSort(){
+ if(dlg.form)return;
+ const el=layer.firstChild;
+ if(!dlg.queue.length){el.innerHTML='<div class="done">'+ico("check",40)+'<h2>Nothing left to sort</h2><p>'+dlg.sorted+' sorted, '+dlg.skipped+' skipped.</p><button class="btn primary" id="sx">Close</button></div>';el.querySelector("#sx").onclick=closeDialog;el.querySelector("#sx").focus();return}
+ dlg.cur=Math.min(dlg.cur,dlg.queue.length-1);
+ const i=cur(),list=targets(),one=list.length===1,kind=dlg.kind||guess(),pat=rulePattern();
+ let last=null,rows="";
+ dlg.queue.forEach((x,n)=>{const f=folderOf(x)||"Links";if(f!==last){last=f;rows+='<div class="qf">'+esc(f)+'</div>'}
+  rows+='<div class="qi'+(n===dlg.cur?" on":"")+'" data-n="'+n+'"><input type="checkbox" tabindex="-1" data-x="'+x.id+'" aria-label="Select '+esc(x.title)+'"'+(list.includes(x)&&(dlg.all||dlg.sel.size)?" checked":"")+'><span>'+esc(x.title)+'</span></div>'});
+ el.innerHTML='<div class="shead"><h2>Sort</h2><span class="sub">'+dlg.queue.length+' left'+(dlg.sorted?", "+dlg.sorted+" sorted":"")+'</span><button class="btn" id="sx">Close <kbd>Esc</kbd></button></div>'+
+ '<div class="sbody"><div class="queue">'+rows+'</div><div class="pane">'+
+ '<h3>'+(one?esc(i.title):list.length+" documents")+'</h3>'+
+ (one?'<div class="meta"><span class="proj">'+esc(i.project)+'</span><span>'+(fmt(i.size)||"")+'</span><span>changed '+ago(i.updatedAt).toLowerCase()+'</span></div><div class="path">'+esc(i.location)+'</div>'+preview(i)
+   :'<div class="meta">'+plural(new Set(list.map(x=>folderOf(x))).size,"folder")+', '+fmt(total(list))+'</div><pre class="pv">'+esc(list.slice(0,8).map(x=>x.title).join("\n")+(list.length>8?"\nand "+(list.length-8)+" more":""))+'</pre>')+
+ (i.proposed&&one?'<div class="sub">Guessed: <b>'+esc(i.proposed)+'</b>'+(K[i.proposed]?"":' — no such kind yet. <button class="link" id="mk">Add it</button>')+'</div>':"")+
+ '<div class="kinds">'+G.filter(g=>g!=="unsorted").map(g=>'<div class="kg" style="--c:'+color(g)+'"><span class="kgl">'+esc(D.groups[g].label)+'</span>'+kindNames().filter(k=>K[k].group===g).map(k=>'<button class="kb'+(k===kind?" on":"")+'" data-k="'+k+'" title="'+esc(K[k].describe)+'"><kbd>'+(KEYS[fileOrder().indexOf(k)]||"")+'</kbd>'+ico(D.groups[g].icon,13)+'<span><b>'+esc(k)+'</b><small>'+esc(K[k].describe)+'</small></span></button>').join("")+'</div>').join("")+
+ '<button class="link" id="nk">+ New kind <kbd>n</kbd></button></div>'+
+ '<div class="cons">'+(kind?consequence(kind,list):"Pick a kind to see what happens to "+(one?"this document":"these documents")+".")+'</div>'+
+ (one?'<div class="row2"><input id="st" placeholder="Title (optional)" value="'+esc(dlg.title)+'"><input id="sn" placeholder="Note (optional)" value="'+esc(dlg.note)+'"></div>':"")+
+ (inFolder().length>1||pat?'<label class="chk"><input type="checkbox" id="sa"'+(dlg.all?" checked":"")+'><span>Do the same for everything directly in <b>'+esc(folderOf(i))+'</b> ('+inFolder().length+' here'+(pat?", and new files later":"")+'; not subfolders) <kbd>a</kbd></span></label>':"")+
+ (dlg.all&&pat&&kind?'<div class="line">Adds this rule to kinds.yaml:<code>'+esc("- { kind: "+kind+", match: "+JSON.stringify(pat)+" }")+'</code></div>':"")+
+ '<div class="foot"><span class="hint"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>x</kbd> select <kbd>1</kbd>… kind</span><button class="btn" id="sk">Skip <kbd>s</kbd></button><button class="btn primary" id="sv"'+(kind?"":" disabled")+'>Save and next <kbd>↵</kbd></button></div>'+
+ '</div></div>';
+ const q=s=>el.querySelector(s);
+ q("#sx").onclick=closeDialog;q("#sk").onclick=skip;q("#sv").onclick=saveSort;q("#nk").onclick=()=>newKindInSort("");
+ if(q("#mk"))q("#mk").onclick=()=>newKindInSort(i.proposed);
+ if(q("#st")){q("#st").oninput=e=>dlg.title=e.target.value;q("#sn").oninput=e=>dlg.note=e.target.value}
+ if(q("#sa"))q("#sa").onchange=e=>{dlg.all=e.target.checked;drawSort()};
+ for(const b of el.querySelectorAll(".kb"))b.onclick=()=>{dlg.kind=b.dataset.k;drawSort()};
+ for(const r of el.querySelectorAll(".qi"))r.onclick=e=>{const x=e.target.dataset.x;if(x){tick(x,e.shiftKey,+r.dataset.n)}else{move(+r.dataset.n)}};
+ const on=q(".qi.on");if(on)on.scrollIntoView({block:"nearest"});
+ if(!el.contains(document.activeElement)){el.tabIndex=-1;el.focus()}
+}
+function newKindInSort(preset){dlg.form=true;const pane=layer.querySelector(".pane");const d=dlg;
+ kindForm(pane,name=>{d.form=false;d.dirty=true;d.queue=d.queue.filter(i=>i.inbox);d.kind=d.queue.length&&d.queue[Math.min(d.cur,d.queue.length-1)].inbox?name:null;d.sel.clear();d.all=false;drawSort()},()=>{d.form=false;drawSort()},preset)}
+function move(n){dlg.cur=Math.max(0,Math.min(dlg.queue.length-1,n));dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";drawSort()}
+function tick(id,range,n){
+ const v=!dlg.sel.has(id);
+ const ids=range&&dlg.anchor!==undefined?dlg.queue.slice(Math.min(dlg.anchor,n),Math.max(dlg.anchor,n)+1).map(i=>i.id):[id];
+ for(const x of ids)v?dlg.sel.add(x):dlg.sel.delete(x);
+ dlg.anchor=n;dlg.all=false;drawSort()}
+function skip(){dlg.skipped++;dlg.sel.clear();if(dlg.cur>=dlg.queue.length-1)toast("That was the last one");move(dlg.cur+1)}
+async function saveSort(){
+ const kind=dlg.kind||guess();if(!kind)return;
+ const d=dlg;if(d.busy)return;d.busy=true;
+ const list=targets(),r=await call("sort",{ids:list.map(i=>i.id),kind,title:d.title.trim(),note:d.note.trim(),rule:d.all&&!!rulePattern()});
+ d.busy=false;if(!r.ok)return;
+ if(dlg!==d){reload();return}
+ const gone=new Set(list.map(i=>i.id)),before=dlg.queue.slice(0,dlg.cur).filter(i=>!gone.has(i.id)).length;
+ dlg.queue=dlg.queue.filter(i=>!gone.has(i.id));dlg.cur=before;dlg.sorted+=list.length;dlg.sel.clear();dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";dlg.dirty=true;dlg.anchor=undefined;
+ drawSort();
+}
+
+document.addEventListener("keydown",e=>{
+ if(!dlg)return;
+ if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();if(dlg.form){dlg.form=false;drawSort()}else closeDialog();return}
+ if(dlg.type!=="sort"||dlg.form||e.metaKey||e.ctrlKey||e.altKey)return;
+ const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&e.target.type!=="checkbox";
+ if(e.key==="Enter"){if(e.target.tagName==="BUTTON"&&!e.target.classList.contains("kb"))return;e.preventDefault();saveSort();return}
+ if(typing||!dlg.queue.length)return;
+ const k=e.key.toLowerCase(),n=KEYS.indexOf(k);
+ if(k==="arrowdown"||k==="j")move(dlg.cur+1);
+ else if(k==="arrowup"||k==="k")move(dlg.cur-1);
+ else if(k==="x"||k===" "){tick(cur().id,false,dlg.cur)}
+ else if(k==="s")skip();
+ else if(k==="a"){if(inFolder().length>1||rulePattern()){dlg.all=!dlg.all;drawSort()}}
+ else if(k==="n")newKindInSort("");
+ else if(n>=0&&fileOrder()[n]){dlg.kind=fileOrder()[n];drawSort()}
+ else return;
+ e.preventDefault();
+},true);
+
+/* ---------- the drawer's changes ---------- */
+const label=x=>x.title+" ("+x.project+", "+x.id+")";
+const newerOptions=i=>ITEMS.filter(x=>x!==i&&x.status==="current"&&!x.inbox&&!x.supersedes).sort((a,b)=>(a.project!==i.project)-(b.project!==i.project)||a.title.localeCompare(b.title));
+/** "Replaced by" and "Close it", folded away. */
+function moreHtml(i){
+ const r=K[i.kind]&&K[i.kind].retention,edit=!i.missing&&i.status!=="deleted";
+ const more=(!i.inbox&&i.status!=="superseded"&&i.status!=="deleted"?'<p class="lbl">Replaced by a newer one?</p><div class="row2"><input id="ro" list="rl" placeholder="Type to find the newer document" aria-label="Newer document" autocomplete="off"><datalist id="rl">'+newerOptions(i).map(x=>'<option value="'+esc(label(x))+'">').join("")+'</datalist><button class="btn" id="rb">Mark replaced</button></div>':"")+
+  (edit&&r&&r!=="keep"&&r.closed_days&&!i.closedAt?'<p class="lbl">Work finished? It goes on the delete list '+r.closed_days+' days after closing. No undo.</p><button class="btn" id="cl">Close it</button>':"");
+ return more?'<details class="fold"><summary>More</summary>'+more+'<div class="err" id="xe" role="alert"></div></details>':""}
+/** An unsorted document: the likely kinds, one click each. */
+function sortingHtml(i){
+ const chip=k=>'<button class="pick" data-pick="'+k+'" style="--c:'+color(K[k].group)+'">'+ico(D.groups[K[k].group].icon,13)+esc(k)+(k===i.proposed?' <small>guess</small>':"")+'</button>';
+ return '<div class="sorting">'+(i.proposed&&!K[i.proposed]?'<p>Guessed: <b>'+esc(i.proposed)+'</b>. No such kind yet. <button class="link" id="mk">Add it</button></p>':"")+'<p class="lbl">What is it?</p><div class="picks">'+likely(i).map(chip).join("")+'<button class="link" id="allk">All kinds</button></div><div id="sc"></div></div>'}
+/** One line per kind for the list in the drawer. */
+function short(k,i){
+ const r=K[k].retention;
+ if(r==="keep")return "Kept for good";
+ if(r.then==="hide")return "Hidden after "+r.fallback_days+" days without a change";
+ if(i.mode==="linked")return "Never deleted, it is outside the workspace";
+ return "Delete list after "+r.fallback_days+" days"+(r.closed_days?", or "+r.closed_days+" after its work closes":"");
+}
+const LIKELY={md:["spec","research","report","log","meeting"],txt:["scratch","meeting","research"],png:["evidence","source"],jpg:["evidence","source"],csv:["source","scratch"],sql:["source","scratch","tool"],json:["source","tool","scratch"]};
+const likely=i=>{const l=i.unit==="url"?["link"]:LIKELY[(i.location.match(/\.(\w+)$/)||[])[1]]||["evidence","source","proto"];return [...new Set([i.proposed,...l])].filter(k=>k&&K[k]&&k!=="unsorted").slice(0,4)};
+/** What the drawer can change. Called after it is drawn; edit is false for a missing or deleted document. */
+function wireDrawer(i,edit){
+ const d=$("#drawer"),q=s=>d.querySelector(s),note=i.meta.note||"";
+ if(i.unit!=="url"&&!i.missing&&i.status!=="deleted")loadPreview(i.id).then(p=>{
+  const at=q(".ov");if(!at||d.dataset.id!==i.id)return;
+  const html=p.image?picture(i):p.rows?'<table>'+p.rows.map((r,n)=>'<tr>'+r.map(c=>(n?'<td>':'<th>')+esc(c)).join("")).join("")+'</table>':p.para?'<p>'+esc(p.para)+'</p>':"";
+  at.innerHTML=html;at.hidden=!html});
+ /* change the kind: one click and Undo; a kind that deletes says so first */
+ let busy=false;
+ const apply=async k=>{if(busy)return;busy=true;const res=await call("edit",{id:i.id,kind:k});busy=false;if(!res.ok)return;flash="Now "+k+". ";undo={id:i.id,kind:i.kind,proposed:i.proposed};reload(i.id)};
+ const pick=(k,box)=>{
+  const old=d.querySelector(".confirm");if(old)old.remove();
+  const rk=K[k].retention;
+  if(rk==="keep"||rk.then!=="delete"||i.mode==="linked")return apply(k);
+  box.insertAdjacentHTML("afterend",'<div class="confirm" role="alert"><p>'+consequence(k,[i])+'</p><div class="row2"><button class="btn sure" id="yes">Set as '+esc(k)+'</button><button class="btn" id="no">Cancel</button></div></div>');
+  q("#yes").onclick=()=>apply(k);q("#no").onclick=()=>{q(".confirm").remove();box.focus()};q("#yes").focus()};
+ const menu=(open,from)=>{const m=q("#km"),b=q("#kb");if(!m)return;m.hidden=!open;b.setAttribute("aria-expanded",open);
+  if(!open)return;
+  m.from=from||b;
+  m.innerHTML=kindNames().map(k=>'<button class="kopt'+(k===i.kind?" on":"")+'" data-k="'+k+'" style="--c:'+color(K[k].group)+'"'+(k===i.kind?' aria-current="true"':"")+'>'+ico(D.groups[K[k].group].icon,15)+'<span><b>'+esc(k)+'</b><small>'+esc(short(k,i))+'</small></span></button>').join("");
+  for(const o of $$(".kopt",m))o.onclick=()=>o.dataset.k===i.kind?menu(false):pick(o.dataset.k,o);
+  placeMenu(m);(m.querySelector(".on")||m.firstChild).focus()};
+ if(q("#kb"))q("#kb").onclick=()=>menu(q("#km").hidden);
+ if(q("#allk"))q("#allk").onclick=()=>menu(q("#km").hidden,q("#allk"));
+ for(const b of $$("[data-pick]",d))b.onclick=()=>pick(b.dataset.pick,b);
+ if(q("#mk"))q("#mk").onclick=()=>{closeItem();openKind(i.proposed)};
+
+ /* title and note change where they are */
+ for(const [el,field,was] of [[q("#et"),"title",i.title],[q("#en"),"note",note]]){if(!el)continue;
+  el.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();el.blur()}else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();el.textContent=was;el.blur()}};
+  el.onblur=async()=>{const v=el.textContent.trim();if(v===was){el.textContent=was;return}
+   const res=await call("edit",{id:i.id,[field]:v});if(!res.ok){el.textContent=was;return}
+   setTimeout(()=>reload(d.classList.contains("open")?i.id:null),150)}}
+
+ const after=async(action,input)=>{if(busy)return;busy=true;const res=await call(action,input);busy=false;if(!res.ok){q("#xe").textContent=res.message;return}reload(i.id)};
+ if(q("#rb"))q("#ro").oninput=()=>{const b=q("#rb");delete b.dataset.sure;b.textContent="Mark replaced";b.classList.remove("sure")};
+ if(q("#rb"))q("#rb").onclick=e=>{const others=newerOptions(i),x=others.find(x=>label(x)===q("#ro").value);if(x&&!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent="Yes, replace it";e.target.classList.add("sure");return}after("replace",{old:i.id,by:x&&x.id})};
+ if(q("#cl"))q("#cl").onclick=e=>{if(e.target.dataset.sure)return after("close",{id:i.id});e.target.dataset.sure=1;e.target.textContent="Yes, close it";e.target.classList.add("sure")};
+};
+
+/* The kind menu floats above the drawer: next to its button, up or down, whichever has room. */
+const openMenu=()=>{const m=$("#km");return m&&!m.hidden?m:null};
+function placeMenu(m){
+ const a=m.from.getBoundingClientRect(),c=$("#drawer .dbadges").getBoundingClientRect(),below=innerHeight-a.bottom-16,above=a.top-16;
+ m.style.maxHeight="320px";const up=below<Math.min(m.scrollHeight+2,320)&&above>below;
+ m.style.left=c.left+"px";m.style.width=c.width+"px";m.style.top=up?"auto":a.bottom+8+"px";m.style.bottom=up?innerHeight-a.top+8+"px":"auto";
+ m.style.maxHeight=Math.min(320,up?above:below)+"px"}
+function closeMenu(){const m=openMenu();if(!m)return;m.hidden=true;$("#kb").setAttribute("aria-expanded",false);
+ if(!document.activeElement||document.activeElement===document.body||m.contains(document.activeElement))m.from.focus()}
+/* capture phase: Escape closes the menu before it can close the drawer */
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&openMenu()){e.stopPropagation();closeMenu()}},true);
+document.addEventListener("click",e=>{const m=openMenu();if(m&&!m.contains(e.target)&&!m.from.contains(e.target)&&!$("#kb").contains(e.target))closeMenu()});
+document.addEventListener("focusout",e=>{const m=openMenu(),to=e.relatedTarget;if(m&&to&&!m.contains(to)&&to!==m.from)closeMenu()});
+$("#drawer").addEventListener("scroll",()=>{const m=openMenu();if(m)placeMenu(m)});
+addEventListener("resize",()=>{const m=openMenu();if(m)placeMenu(m)});
+
+/** The line "New kind" adds, as the catalog writes it. */
+const yamlKind=(name,v)=>name+": { group: "+v.group+", describe: "+JSON.stringify(v.describe)+", retention: "+(v.retention==="keep"?"keep":"{ fallback_days: "+v.retention.fallback_days+", then: "+v.retention.then+" }")+" }";
+/* ---------- wiring ---------- */
+/** Puts back what a reload would lose. Runs before the first render. */
+function restore(){
+ let s=null;try{s=JSON.parse(sessionStorage.getItem(STATE_KEY));sessionStorage.removeItem(STATE_KEY)}catch(e){}
+ if(s)Object.assign(st,{mode:s.mode,when:s.when,q:s.q,sort:s.sort,view:s.view,shown:s.shown,projects:new Set(s.projects),kinds:new Set(s.kinds),status:new Set(s.status),open:new Set(s.open)});
+ return s}
+/** Runs after the first render: reopen the document, say the confirmation again, offer Undo. */
+function after(s){
+ if($("#al")){$("#al").onclick=openLink;$("#ak").onclick=openKind}
+ if(!s)return;
+ scrollTo(0,s.y);if(s.drawer)openItem(s.drawer);
+ if(s.flash){toast(s.flash);clearTimeout(toast.t);toast.t=setTimeout(()=>$("#toast").classList.remove("on"),4000)}
+ const u=s.undo,t=$("#toast"),off=()=>t.classList.remove("on","act");
+ if(!u)return;
+ const b=document.createElement("button");b.id="undo";b.textContent="Undo";t.classList.add("act");t.appendChild(b);
+ clearTimeout(toast.t);toast.t=setTimeout(off,8000);
+ b.onclick=async()=>{off();const r=await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
+ACT={openSort,sortingHtml,moreHtml,wireDrawer,restore,after};
+`;

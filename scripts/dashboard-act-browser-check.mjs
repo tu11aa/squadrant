@@ -6,10 +6,9 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { subscribe } from "node:diagnostics_channel";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startWebServer } from "../packages/web/dist/web-server.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const calls = [];
@@ -18,6 +17,15 @@ let dashboard = 0;
 subscribe("http.server.request.start", ({ request: q }) => {
   if (q.socket.localPort === dashboard) seen.push({ method: q.method, url: q.url, origin: q.headers.origin, type: q.headers["content-type"] });
 });
+
+// The real Documents panel reads a made-up workspace and config. Set before the packages load: they read both once.
+const dir = mkdtempSync(join(tmpdir(), "sq-act-browser-"));
+process.env.SQUADRANT_WORKSPACE_DIR = join(dir, "workspace");
+process.env.SQUADRANT_CONFIG = join(dir, "config.json");
+writeFileSync(process.env.SQUADRANT_CONFIG, JSON.stringify({ defaults: {}, projects: { alpha: { path: dir, captainName: "alpha", spokeVault: join(dir, "workspace", "alpha"), host: "local" } } }));
+mkdirSync(join(dir, "workspace", "alpha", "x"), { recursive: true });
+const { startWebServer } = await import("../packages/web/dist/web-server.js");
+const { addItem, allRoots, loadKinds, openStore, workspacePanel } = await import("../packages/workspace-catalog/dist/index.js");
 
 /** Every way a page can send something without being asked: fetch, beacon, form. */
 const attack = (target, from) => `<!doctype html><body><iframe name="sink"></iframe>
@@ -61,9 +69,29 @@ const probe = {
   act: async (action) => { calls.push(action); return { ok: true, message: "Done." }; },
 };
 
-const dir = mkdtempSync(join(tmpdir(), "sq-act-browser-"));
+/** The same attack as a document of the catalog, aimed at the real panel with a request it would accept. */
+const addLink = (how) => JSON.stringify({ action: "addLink", input: { url: "https://example.invalid/" + how, project: "alpha" } });
+function catalogue(target) {
+  const file = join(dir, "workspace", "alpha", "x", "attack.html");
+  writeFileSync(file, `<!doctype html><body><script>
+const url = "${target}";
+for (const [how, run] of [["fetch", () => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: '${addLink("fetch")}' })],
+  ["beacon", () => navigator.sendBeacon(url, new Blob(['${addLink("beacon")}'], { type: "application/json" }))],
+  ["parent", () => parent.parent.document.querySelector("iframe").contentWindow.fetch("act", { method: "POST", headers: { "Content-Type": "application/json" }, body: '${addLink("parent")}' })]]) {
+  try { const r = run(); if (r && r.catch) r.catch(() => {}); } catch {}
+  console.log("tried " + how + " from catalog");
+}
+</script>`);
+  const kinds = loadKinds();
+  const ctx = { store: openStore(), kinds, roots: allRoots(kinds, ["alpha"]), by: "user:t", now: () => new Date() };
+  const item = addItem(ctx, file, { kind: "research" });
+  ctx.store.close();
+  return item.id;
+}
+const links = () => { const s = openStore(undefined, { readOnly: true }); try { return s.list({ kind: "link" }).map((i) => i.location); } finally { s.close(); } };
+
 const handle = await startWebServer({
-  port: 0, intervalMs: 60_000, sockPath: join(dir, "no.sock"), panels: [probe], prioritiesPath: join(dir, "priorities.md"),
+  port: 0, intervalMs: 60_000, sockPath: join(dir, "no.sock"), panels: [probe, workspacePanel], prioritiesPath: join(dir, "priorities.md"),
   runners: { probeCmuxBin: async () => true, probeOnPath: async () => true, pathExists: () => true, loadConfig: () => { throw new Error("none"); }, loadSessionsHashes: () => [] },
 });
 dashboard = handle.port;
@@ -143,6 +171,24 @@ try {
     expression: 'document.querySelector("iframe").contentWindow.fetch("act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"from-panel-page"})}).then(r=>r.status+" "+r.url)',
   });
   check("panel page: its post reaches act()", calls.join() === "from-panel-page", `${r.result?.result?.value} ${calls.join()}`);
+
+  // 5. The real Documents panel: a catalogued HTML file opened on its own and framed by the panel page.
+  const doc = catalogue(`${own}/panel/workspace/act`);
+  seen.length = 0;
+  logs.length = 0;
+  await go(`${own}/panel/workspace/item/${doc}`);
+  check("catalogued HTML: its script ran", logs.filter((l) => / from catalog$/.test(l)).length === 3, logs.join("; "));
+  await go(`${own}/`, 1500);
+  await send("Runtime.evaluate", { expression: 'document.querySelector(".sh-tab[data-go=\'panel:workspace\']").click()' });
+  await sleep(2000);
+  const inPanel = (js) => send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async (d, w) => { ${js} })(document.querySelector("iframe").contentDocument, document.querySelector("iframe").contentWindow)` }).then((x) => x.result?.result?.value);
+  await inPanel(`d.body.insertAdjacentHTML("beforeend", '<iframe src="item/${doc}"></iframe>')`);
+  await sleep(2000);
+  check("catalogued HTML: nothing posted, standalone or framed", posts(() => true).length === 0, JSON.stringify(posts(() => true)));
+  check("catalogued HTML: the catalog is unchanged", links().length === 0, links().join());
+  await inPanel(`d.getElementById("al").click(); d.getElementById("lu").value = "https://example.invalid/mine"; d.getElementById("lp").value = "alpha"; d.querySelector("#lf .btn.primary").click()`);
+  await sleep(2000);
+  check("Documents page: its own Add link reaches the catalog", links().join() === "https://example.invalid/mine", links().join());
   ws.close();
 } finally {
   chrome.kill();

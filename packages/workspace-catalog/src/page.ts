@@ -5,8 +5,10 @@ import { pathToFileURL } from "node:url";
 import { PANEL_CSS, workspaceRoot } from "@squadrant/shared";
 import type { Ctx } from "./catalog.js";
 import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
-import { PAGE_SCRIPT, PAGE_STYLE } from "./page-client.js";
-import { expiresAt, isDeletable, status } from "./retention.js";
+import { folderRule } from "./actions.js";
+import { ACTIONS_SCRIPT } from "./page-actions.js";
+import { PAGE_STYLE, pageScript } from "./page-client.js";
+import { countsFrom, expiresAt, isDeletable, status } from "./retention.js";
 import { SCAN_STATE_KEY } from "./scan.js";
 import { catalogDir } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
@@ -40,7 +42,7 @@ export function writePage(ctx: Ctx): string {
 /**
  * ctx null = there is no catalog yet; the page then says how to start one.
  * links: how "Open" reaches a file. "panel" asks the panel by item id, because a page served over http cannot open
- * file:// links; "file" is for the page written to disk.
+ * file:// links; "file" is for the page written to disk. Only the panel's page can change anything.
  */
 export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file"): string {
   const items = ctx?.store.list() ?? [];
@@ -59,12 +61,18 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
     : links === "file" ? pathToFileURL(i.location).href : `item/${i.id}`);
   const tidy = ctx && status(ctx).tidy;
   const lastScan = ctx?.store.getState(SCAN_STATE_KEY);
+  const actions = links === "panel";
   const data = {
+    actions, projects: [...new Set(ctx?.roots.map((r) => r.project) ?? [])].sort(),
     catalog: ctx !== null, root: workspaceRoot(), kindsFile: kindsFile(), groups, events, lastScan: lastScan ? JSON.parse(lastScan) : null,
-    kinds: Object.fromEntries(Object.entries(kinds.kinds).map(([k, d]) => [k, { describe: d.describe, kept: keptText(d.retention) }])),
-    items: items.map(({ hash: _hash, mode: _mode, ...i }, n) => ({
+    kinds: Object.fromEntries(Object.entries(kinds.kinds).map(([k, d]) => [k, { describe: d.describe, kept: keptText(d.retention), retention: d.retention, group: groupOf(kinds, k).id }])),
+    items: items.map(({ hash: _hash, ...i }, n) => ({
       ...i, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
       del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
+      ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
+      // Whole days it has counted so far, and the folder a rule could name: for what the sort dialog says before saving.
+      quiet: Math.floor((now.getTime() - countsFrom(items[n])) / DAY),
+      rule: actions && ctx && i.inbox ? folderRule(ctx, items[n])?.match ?? null : null,
     })),
   };
   return `<!doctype html>
@@ -72,13 +80,13 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
 <style>${PANEL_CSS}${PAGE_STYLE}</style></head><body>
 <div class="wrap">
 <div class="head"><div><h1>Documents</h1><p class="sub" id="totals"></p></div>
-<div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div></div>
+<div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div>${actions && ctx ? '<span class="adds"><button class="btn" id="al">+ Add link</button><button class="btn" id="ak">+ New kind</button></span>' : ""}</div>
 <div class="needs" id="needs"></div>
 ${tidy ? `<p class="note">${tidy}</p>\n` : ""}<div id="main"></div>
 </div>
 <div class="drawer" id="drawer" role="dialog" aria-label="Document details"></div><div class="toast" id="toast" role="status"></div><div class="tip" id="tip"></div>
 <script type="application/json" id="data">${embed(data)}</script>
-<script>${PAGE_SCRIPT}</script>
+<script>${pageScript(actions ? ACTIONS_SCRIPT : "")}</script>
 </body></html>
 `;
 }

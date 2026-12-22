@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
-import { classify, decide, DEFAULT_KINDS_YAML, isFolderKind, kindsFile, parseKinds, type Kinds, type Rule } from "./kinds.js";
+import { classify, decide, DEFAULT_KINDS_YAML, isFolderKind, kindsFile, parseKinds, type Kinds, type Retention, type Rule } from "./kinds.js";
 import { keptText } from "./page.js";
 import { expiresAt } from "./retention.js";
 import { scan } from "./scan.js";
@@ -146,6 +146,47 @@ export function applyKinds(ctx: Ctx, file: string, o: { replace?: Replace; check
   });
   scan(next);
   return { backup, after: tally(next) };
+}
+
+const HAND = "kinds.yaml is written in a way this page cannot add to; add it by hand";
+
+/** One line put into the live text before the first line that matches; every other line stays as it is. */
+function insertBefore(text: string, section: string, at: RegExp, line: (indent: string) => string): string {
+  const lines = text.split("\n"), top = lines.findIndex((l) => l.startsWith(section + ":"));
+  const n = top < 0 ? -1 : lines.findIndex((l, i) => i > top && at.test(l));
+  if (n < 0) throw new Error(HAND);
+  lines.splice(n, 0, line(at.exec(lines[n])![1]));
+  return lines.join("\n");
+}
+
+/** The new text goes the same way as a draft of the operator's: parsed, backed up, put in place, scanned. */
+function put(ctx: Ctx, text: string): void {
+  fs.mkdirSync(catalogDir(), { recursive: true });
+  const draft = path.join(catalogDir(), "kinds-draft.yaml");
+  fs.writeFileSync(draft, text);
+  try {
+    const check = checkKinds(ctx, draft);
+    applyKinds(ctx, draft, { checked: check.code, allowDelete: check.toDelete.length });
+  } finally { fs.rmSync(draft, { force: true }); }
+}
+
+/** Adds one kind, above "unsorted". Documents that proposed it are sorted into it by the scan that follows. */
+export function addKind(ctx: Ctx, name: string, def: { group: string; describe: string; retention: Retention }): void {
+  const r = def.retention;
+  const kept = r === "keep" ? "keep" : `{ fallback_days: ${r.fallback_days}, then: ${r.then} }`;
+  const text = insertBefore(readLive(), "kinds", /^( +)unsorted:/, (i) => `${i}${name}: { group: ${def.group}, describe: ${JSON.stringify(def.describe)}, retention: ${kept} }`);
+  put(ctx, text);
+}
+
+/**
+ * Adds a file rule above the first "unsorted" rule. false: nothing was written, because an earlier rule
+ * would still decide `rel`, a file the new rule is meant for.
+ */
+export function addRule(ctx: Ctx, kind: string, match: string, rel: string): boolean {
+  const text = insertBefore(readLive(), "rules", /^( *)- *\{? *kind: *["']?unsorted\b/, (i) => `${i}- { kind: ${kind}, match: ${JSON.stringify(match)} }`);
+  if (classify(rel, false, parseKinds(text, kindsFile()))?.kind !== kind) return false;
+  put(ctx, text);
+  return true;
 }
 
 /** Documents per kind, and how many each rule decides. byFolder: those in their home folder, which needs no rule. */

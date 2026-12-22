@@ -1,14 +1,18 @@
-// The dashboard's Documents tab. Reads the catalog, never creates or changes it.
+// The dashboard's Documents tab. Reading never creates the catalog; only act() writes, to one that exists.
 import fs from "node:fs";
 import path from "node:path";
-import type { DashboardPanel, PanelNeed, PanelResponse, PanelSummary } from "@squadrant/shared";
+import { loadConfig, type DashboardPanel, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
+import { runAction } from "./actions.js";
 import type { Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
-import { groupOf, loadKinds, type Kinds } from "./kinds.js";
+import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js";
 import { renderPage } from "./page.js";
+import { preview } from "./preview.js";
 import { formatSize, status } from "./retention.js";
 import { catalogExists, openStore } from "./store.js";
 import type { Item } from "./types.js";
+
+const roots = (kinds: Kinds): Root[] => allRoots(kinds, Object.keys(loadConfig().projects));
 
 /** Opened per call and closed again, so a scan in another process is seen at once. ctx is null when there is no catalog. */
 function read<T>(fn: (ctx: Ctx | null, kinds: Kinds) => T): T {
@@ -100,13 +104,24 @@ export const workspacePanel: DashboardPanel = {
   title: "Documents",
   order: 10,
   summary: () => read(summary),
-  page: () => read((ctx, kinds) => renderPage(ctx, kinds, "panel")),
+  page: () => read((ctx, kinds) => renderPage(ctx && { ...ctx, roots: roots(kinds) }, kinds, "panel")),
   get: (p) => {
-    const id = /^item\/(w[a-z0-9]+)$/.exec(p)?.[1];
+    const [, what, id] = /^(item|preview)\/(w[a-z0-9]+)$/.exec(p) ?? [];
     if (!id) return null;
     return read((ctx) => {
       const i = ctx?.store.get(id);
-      return i ? serve(i) : null;
+      if (!i) return null;
+      return what === "item" ? serve(i) : { contentType: "application/json", body: JSON.stringify(preview(i)) };
     });
+  },
+  act: async (action, input) => {
+    if (!catalogExists()) return { ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" };
+    const kinds = loadKinds(undefined, { create: false });
+    const store = openStore();
+    try {
+      return runAction({ store, kinds, roots: roots(kinds), by: "dashboard", now: () => new Date() }, action, input);
+    } finally {
+      store.close();
+    }
   },
 };
