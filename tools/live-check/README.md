@@ -38,7 +38,7 @@ Ids and what each asserts are in the steps file (`CHECKS`); the general ones are
 
 | Ids | Measured or judged | Asserts |
 |---|---|---|
-| `gen-*` | measured | no errors, no failed or outside request, no placeholder text, no overflow, no blank cell |
+| `gen-*` | measured | no errors, no failed or outside request, no placeholder text, no overflow, no blank cell, no badge or chip that wraps or breaks inside a word |
 | `list-*`, `view-*` | measured | what is shown equals what the catalog holds |
 | `drawer-*`, `sort-*`, `add-*` | measured | the saved result in the catalog or `kinds.yaml`, not only that something appeared |
 | `shape-*`, `web-starting` | measured | features, From, documents inside folders, PR and task, the shown count, the starting page. Expected outcomes come from the document shape design and the page brief, not from the page's code |

@@ -776,6 +776,7 @@ const takeLabel = id => { const x=TAKES[takeIx(id)]; return x ? x.name+' · '+x.
 const fileOf = (run, v) => run.shot ? run.shot+'-'+v+'.png' : null;
 const srcOf = f => { const p = DATA.pictures && DATA.pictures[f]; return p && p.startsWith('data:image/') ? p : 'shots/'+encodeURIComponent(f); };
 const vStatus = (run, v) => (run.status_by_variant && run.status_by_variant[v]) || (run.status_by_variant && (run.st==='fail'||run.st==='unsure') ? 'pass' : run.st);
+const codeOf = x => x.page ? 'page '+x.page+' · tool '+x.sha : 'code '+x.sha;
 const RANK = {fail:0, unsure:1, ask:1.5, deferred:2, fixed:3, pass:4};
 
 const ALL = DATA.checks.map(c => ({...c, ids:c.findings||[], r:c.runs.map(r => ({...r, st: STATUSES.includes(r.status) ? r.status : 'unsure'})).sort((a,b) => takeIx(b.take)-takeIx(a.take))}));
@@ -956,7 +957,7 @@ function progress() {
 }
 function feedback() {
   const rows = rowsNow(), tk = state.take==='all' ? TAKES[TAKES.length-1] : TAKES[takeIx(state.take)];
-  const lines = ['Review of live check: '+en(REPORT.title)+(REPORT.pr?' (PR #'+REPORT.pr+')':'')+', '+tk.name+' '+tk.at+', code '+tk.sha];
+  const lines = ['Review of live check: '+en(REPORT.title)+(REPORT.pr?' (PR #'+REPORT.pr+')':'')+', '+tk.name+' '+tk.at+', '+codeOf(tk)];
   const con = rows.filter(x => (marks[key(x)]||{}).v==='concern'), ok = rows.filter(x => (marks[key(x)]||{}).v==='ok');
   const noted = rows.filter(x => { const m=marks[key(x)]||{}; return m.note && m.v!=='concern'; });
   con.forEach(x => lines.push('CONCERN '+x.c.id+' ['+x.run.st.toUpperCase()+'] '+en(x.c.title)+': '+((marks[key(x)].note)||'(no note)')));
@@ -978,7 +979,7 @@ function render() {
   const dg = document.getElementById('dbgBtn'); dg.textContent = t(state.debug?'dbgOn':'dbgOff'); dg.setAttribute('aria-pressed', String(state.debug));
   const chip = (box, k, val, label) => { const b=el('button',null,label); b.type='button'; b.setAttribute('aria-pressed',String(state[k]===val)); b.onclick=()=>{state[k]=val; state.find=null; render()}; box.appendChild(b); return b; };
   const fT = document.getElementById('fTake'); fT.textContent='';
-  [...TAKES].reverse().forEach(x => chip(fT,'take',x.id,x.name).appendChild(el('small',null,x.at+' · '+x.sha)));
+  [...TAKES].reverse().forEach(x => chip(fT,'take',x.id,x.name).appendChild(el('small',null,x.at+' · '+codeOf(x))));
   chip(fT,'take','all',t('allTakes'));
   const rows = rowsNow();
   const fV = document.getElementById('fView'); fV.textContent='';
@@ -1010,7 +1011,7 @@ function render() {
     if (state.find===f.id) li.appendChild(beforeAfter(f, st==='fixed'));
     fb.appendChild(li);
   });
-  const db = document.getElementById('deferred'); db.textContent=''; db.appendChild(el('h3',null,t('deferredHead')));
+  const db = document.getElementById('deferred'); db.textContent=''; db.style.display = later.length ? '' : 'none'; db.appendChild(el('h3',null,t('deferredHead')));
   later.forEach(d => { const r=el('div','meta'); r.appendChild(badge('deferred')); r.appendChild(el('span',null,tx(d.text))); db.appendChild(r); });
   const nc = document.getElementById('notcov'); nc.textContent=''; nc.appendChild(el('h3',null,t('notcovHead')));
   NOT_COVERED.forEach(d => nc.appendChild(el('div',null,'· '+tx(d))));

@@ -175,6 +175,21 @@ export const GENERAL = `(() => {
       if (!clipped && (r.right > b.right + 1 || r.left < b.left - 1)) { out.push({ check: "gen-overflow", found: name(e) + " sticks out of " + name(box) }); break; }
     }
   }
+  // A small badge reads as one thing: one line, and no word cut in two.
+  const lineCount = (rects) => rects.sort((a, b) => a.top - b.top).filter((r, i, all) => !i || r.top - all[i - 1].top > r.height / 2).length;
+  for (const badge of document.querySelectorAll(".tag, .kbg, .feat, .src, .proj, .chip, .st")) {
+    if (!vis(badge)) continue;
+    const texts = document.createTreeWalker(badge, NodeFilter.SHOW_TEXT), rects = [], range = document.createRange();
+    let cut = "";
+    for (let node; (node = texts.nextNode()); ) for (const word of node.data.matchAll(/\\S+/g)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      const of = [...range.getClientRects()].filter((r) => r.width > 0);
+      if (lineCount([...of]) > 1) cut ||= word[0];
+      rects.push(...of);
+    }
+    if (lineCount(rects) > 1) { badge.scrollIntoView({ block: "center" }); out.push({ check: "gen-wrap", found: name(badge) + ' "' + badge.innerText.trim().replace(/\\s+/g, " ") + '"' + (cut ? " breaks inside the word " + cut : " wraps onto a second line") }); break; }
+  }
   for (const e of document.querySelectorAll(".facts dd, .need .n, .need .l, .row .t, .dc .t, td, .kbg, .proj, #totals"))
     if (vis(e.parentElement) && !e.innerText.trim() && !e.querySelector("[data-ph]")) { out.push({ check: "gen-blank", found: "an empty " + name(e) }); break; }
   return out;

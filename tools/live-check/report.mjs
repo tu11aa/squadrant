@@ -13,7 +13,7 @@ export function emptyData(title, variants, areas) {
 
 /** Folds one take's results into the page's data: a failure opens a finding, a later pass marks it fixed. */
 export function addTake(data, take, results) {
-  data.takes.push({ id: take.id, name: take.name, at: take.at, sha: take.sha, metrics: null });
+  data.takes.push({ id: take.id, name: take.name, at: take.at, sha: take.sha, ...(take.page ? { page: take.page } : {}), metrics: null });
   for (const r of results) {
     let check = data.checks.find((c) => c.id === r.id);
     if (!check) data.checks.push((check = { id: r.id, area: r.area, kind: r.kind, findings: [], title: r.title, runs: [] }));
@@ -26,7 +26,7 @@ export function addTake(data, take, results) {
       check.findings.push(finding.id);
     } else if (status === "pass" && finding) {
       status = "fixed";
-      finding.fixed = { take: take.id, sha: take.sha, text: r.text };
+      finding.fixed = { take: take.id, sha: take.page ?? take.sha, text: r.text };
       // The after picture at the same width and theme as the before one. A general check has no picture of its own:
       // it takes this take's picture of the step the fault was seen in.
       const [, step, variant] = finding.found.shot?.match(/^(.*)-t\d+-(\d+-\w+)\.png$/) ?? [];
@@ -54,7 +54,7 @@ export function writeLog(dir, data) {
   for (const take of [...data.takes].reverse()) {
     const runs = data.checks.map((c) => ({ c, r: c.runs.find((r) => r.take === take.id) })).filter((x) => x.r);
     const m = take.metrics ?? {};
-    out.push(`## ${take.name}: ${take.sha} at ${take.at}`, "");
+    out.push(`## ${take.name}: ${take.page ? `page ${take.page}, tool ${take.sha}` : take.sha} at ${take.at}`, "");
     out.push(`pass ${m.results?.pass ?? "?"}, fail ${m.results?.fail ?? "?"}, fixed ${m.results?.fixed ?? "?"}, unsure ${m.results?.unsure ?? "?"}; planted ${m.planted ?? "?"}, caught ${m.planted_caught ?? "?"}`, "");
     out.push("| Status | Check | Kind | Result |", "|---|---|---|---|");
     for (const { c, r } of runs) out.push(`| ${r.status.toUpperCase()} | ${c.id} | ${c.kind} | ${r.text.replace(/\|/g, "/").replace(/\n/g, " ")} |`);

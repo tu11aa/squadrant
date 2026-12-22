@@ -23,6 +23,7 @@ const GENERAL_CHECKS = {
   "gen-placeholder": "No placeholder text",
   "gen-overflow": "Nothing overflows the page, a card or a row",
   "gen-blank": "No blank cell",
+  "gen-wrap": "No badge or chip wraps or breaks inside a word",
 };
 const USAGE = `usage: node tools/live-check/run.mjs <doctor [--setup] | selftest | run [--only <id>] [--plant <name>] | note <field>=<value>... | stats>
   run:  --out <run folder>   --proto <prototype page .html>   --no-judge   --pr <n>   --task <id>`;
@@ -367,8 +368,10 @@ async function run() {
   }
 
   const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO }).toString().trim() +
-    (execFileSync("git", ["status", "--porcelain", "--", "packages/*/src"], { cwd: REPO }).toString().trim() ? "+" : "");
-  const take = { id: takeId, name: `Take ${data.takes.length + 1}`, at: startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC", sha };
+    (execFileSync("git", ["status", "--porcelain", "--", "packages/*/src/*"], { cwd: REPO }).toString().trim() ? "+" : "");
+  const take = { id: takeId, name: `Take ${data.takes.length + 1}`, at: startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC", sha,
+    // The commit the page under test was built from: the last one that changed a package's source.
+    page: execFileSync("git", ["log", "-1", "--no-merges", "--format=%h", "--", "packages/*/src/*"], { cwd: REPO }).toString().trim() };
   Object.assign(data, { areas: steps.AREAS, variants: steps.VARIANTS }); // a later take can have areas the first did not
   addTake(data, take, results);
   data.deferred.push(...steps.DEFERRED.map((text) => ({ take: takeId, text })), ...(proto ? [] : [{ take: takeId, text: "Prototype pairs: no --proto was given" }]));
@@ -419,6 +422,7 @@ async function selftest() {
     "gen-placeholder": "document.querySelector('#totals').textContent='undefined documents'",
     "gen-overflow": "document.querySelector('#main .dc .bd').insertAdjacentHTML('beforeend','<div style=\"width:900px\">wide</div>');document.querySelector('#main .dc').style.overflow='visible'",
     "gen-blank": "document.querySelector('#main .dc .t').textContent=''",
+    "gen-wrap": "document.querySelector('#main .dc .kbg').style.cssText+=';width:34px;white-space:normal;overflow-wrap:anywhere'",
     "outside": "fetch('https://example.invalid/x').catch(()=>{})",
   };
   try {
