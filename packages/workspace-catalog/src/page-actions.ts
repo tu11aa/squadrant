@@ -295,7 +295,7 @@ function wireDrawer(i,edit){
   if(!open)return;
   m.from=b;
   const list=featureList(i.project),has=f=>i.features.includes(f);
-  m.innerHTML=list.map(f=>'<button class="kopt'+(has(f)?" on":"")+'" data-ft="'+esc(f)+'" aria-pressed="'+has(f)+'">'+ico(has(f)?"check":"tag",15)+'<span><b>'+esc(f)+'</b></span></button>').join("");
+  m.innerHTML=list.map(f=>'<button class="kopt'+(has(f)?" on":"")+'" style="--c:var(--accent)" data-ft="'+esc(f)+'" aria-pressed="'+has(f)+'">'+ico(has(f)?"check":"tag",15)+'<span><b>'+esc(f)+'</b></span></button>').join("");
   for(const o of $$(".kopt",m))o.onclick=async()=>{if(busy)return;busy=true;const f=o.dataset.ft,res=await call("features",{id:i.id,features:list.filter(x=>x===f?!has(x):has(x))});busy=false;if(!res.ok)return;undo={id:i.id,features:i.features};reload(i.id)};
   placeMenu(m);(m.querySelector(".on")||m.firstChild).focus()};
  if(q("#fb"))q("#fb").onclick=()=>featureMenu(q("#km").hidden||q("#km").from!==q("#fb"));

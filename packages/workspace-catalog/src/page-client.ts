@@ -161,6 +161,7 @@ input[type=number]{width:80px}
 .src{background:var(--s1);border:1px solid var(--line)}
 .dropping{position:fixed;inset:10px;z-index:45;display:grid;place-items:center;pointer-events:none;border:2px dashed var(--accent);border-radius:16px;background:color-mix(in srgb,var(--accent) 12%,var(--bg));opacity:.94;font:700 18px var(--round)}
 .drow{border:1px solid var(--line);border-radius:10px;padding:8px 12px 12px;margin:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+#df>.foot{position:sticky;bottom:-20px;background:var(--s1);padding:8px 0;margin-bottom:-8px}
 .drow legend{font-weight:650;padding:0 4px;overflow-wrap:anywhere}.drow label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--ink2);min-width:0}
 .drow .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.saved{font-size:13px;overflow-wrap:anywhere}.saved svg{color:var(--good-text);vertical-align:-2px}
 .in{display:block;font-size:12px;color:var(--ink2);overflow-wrap:anywhere}.tree .leaf .in{display:inline}
