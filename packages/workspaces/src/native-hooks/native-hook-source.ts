@@ -229,6 +229,32 @@ export interface ClaudeHooksInstallOpts {
   recordGateAction?: (entry: { action: "removed-foreign-gate" | "left-foreign-gate"; command: string }) => void;
 }
 
+// Wider than isSquadrantOwnedCommand (which decides what may be deleted): the installer's cliCmd is whatever
+// build runs the daemon, and a dev or checkout build's directory need not be named squadrant.
+const isInstalledHookCommand = (command: unknown, sub: string): boolean =>
+  typeof command === "string" && new RegExp(`(^squadrant|dist/index\\.js'?) (hooks|gate) claude ${sub}$`).test(command);
+
+// The lifecycle subs a crew depends on (the rest are context injection and compaction).
+const LIFECYCLE_SUBS = new Set(["prompt-submit", "stop", "notification", "ask-question", "session-end", "stop-failure", "post-tool-failure"]);
+
+/**
+ * True when the global install has every lifecycle hook a crew needs, so the crew must not install its own copy.
+ * False on anything doubtful (no file, unreadable, hooks disabled): the crew then keeps its full set.
+ */
+export function globalClaudeHooksInstalled(settingsPath = isolatedClaudeSettingsPath() ?? join(homedir(), ".claude", "settings.json")): boolean {
+  try {
+    const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as { disableAllHooks?: boolean; hooks?: Record<string, unknown> };
+    if (settings.disableAllHooks) return false;
+    return CLAUDE_HOOK_EVENTS.filter(([, sub]) => LIFECYCLE_SUBS.has(sub)).every(([eventName, sub, matcher]) => {
+      const entries = settings.hooks?.[eventName];
+      return Array.isArray(entries) && entries.some((m: { matcher?: string; hooks?: Array<{ command?: unknown }> }) =>
+        (m?.matcher ?? "") === (matcher ?? "") && Array.isArray(m?.hooks) && m.hooks.some((h) => isInstalledHookCommand(h?.command, sub)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Idempotent, non-clobbering installer for squadrant-owned hooks in ~/.claude/settings.json.
  *

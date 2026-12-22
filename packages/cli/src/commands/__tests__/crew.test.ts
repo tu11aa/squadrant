@@ -15,6 +15,7 @@ const pasteToPane = vi.hoisted(() => vi.fn());
 const readModalOptionsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@squadrant/workspaces", () => ({
+  globalClaudeHooksInstalled: () => false,
   createCmuxDriver: () => ({
     name: "cmux",
     probe,

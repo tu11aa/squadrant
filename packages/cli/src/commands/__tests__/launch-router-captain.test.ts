@@ -62,6 +62,7 @@ vi.mock("@squadrant/agents", async (importOriginal) => {
 vi.mock("../crew.js", () => ({ fetchRouterCredentials: fetchRouterCredentialsMock }));
 
 vi.mock("@squadrant/workspaces", () => ({
+  globalClaudeHooksInstalled: () => false,
   RuntimeRegistry: vi.fn().mockImplementation(() => ({ forProject: vi.fn(() => ({})), global: vi.fn(() => ({})) })),
   createCmuxDriver: vi.fn(() => ({})),
   createObsidianDriver: vi.fn(() => ({})),

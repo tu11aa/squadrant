@@ -314,6 +314,10 @@ describe("isReadOnlyTopLevelCommand (#669)", () => {
     expect(isReadOnlyTopLevelCommand(["node", "squadrant", "mcp"])).toBe(true);
   });
 
+  it("never reconciles the daemon from a hook (it runs on every tool call)", () => {
+    expect(isReadOnlyTopLevelCommand(["node", "squadrant", "hooks", "claude", "stop"])).toBe(true);
+  });
+
   it("does not treat mutating top-level commands as read-only", () => {
     expect(isReadOnlyTopLevelCommand(["node", "squadrant", "launch"])).toBe(false);
     expect(isReadOnlyTopLevelCommand(["node", "squadrant", "crew", "spawn"])).toBe(false);

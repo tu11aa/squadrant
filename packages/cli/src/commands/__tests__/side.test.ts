@@ -19,6 +19,7 @@ vi.mock("../../lib/session-delivery-factory.js", () => ({
     run({ sendToPane: async (pane: unknown, msg: string) => { await sendToPane(pane, msg); return { delivered: true }; } }),
 }));
 vi.mock("@squadrant/workspaces", () => ({
+  globalClaudeHooksInstalled: () => false,
   createCmuxDriver: () => ({
     name: "cmux",
     probe: vi.fn(),

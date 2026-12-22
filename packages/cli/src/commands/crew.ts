@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig, loadProjectOverride, resolveContextBudget, resolveTextInput, stateRoot, resolveControlChannelMode, parseThinkingLevel, THINKING_LEVELS, isBackendMode } from "@squadrant/shared";
 import type { PanePlacement, BackendMode, PaneRef } from "@squadrant/shared";
-import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort } from "@squadrant/workspaces";
+import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort, globalClaudeHooksInstalled } from "@squadrant/workspaces";
 import { CapabilityRegistry, createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver, OpencodeHttpChannel, ClaudePeerChannel, readClaudeStatus, writeLine, ensureClaudeApiKeyApproved, type EnsureApprovedResult } from "@squadrant/agents";
 import { connect as netConnect } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -108,7 +108,7 @@ export async function runCrewSpawn(
       dispatched = (await squadrantdCall(req)) as TaskRecord;
       return dispatched;
     },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
     writeOpencodeConfig: writePerCrewOpencodeConfig,
     writeRouterSettings,
     sendFirstTurn: (pane, firstTurn, preLaunchScreen, opts) =>
@@ -183,7 +183,7 @@ export async function runCrewResume(
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
     emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
