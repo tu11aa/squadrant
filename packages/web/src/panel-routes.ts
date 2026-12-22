@@ -104,7 +104,7 @@ export async function servePanelAction(panels: DashboardPanel[], id: string, req
   const panel = panels.find((p) => p.id === id);
   if (!panel?.act) return refuse(404, "There is no such action.");
 
-  const body = await readBody(req, MAX_ACT_BYTES);
+  const body = await readBody(req, panel.maxActBytes ?? MAX_ACT_BYTES);
   if (body === null) return refuse(413, "That is too much to send at once.");
   const asked = parseAction(body);
   if (!asked) return refuse(400, "That is not an action.");
@@ -113,7 +113,7 @@ export async function servePanelAction(panels: DashboardPanel[], id: string, req
     const result = await guard(async () => {
       const r = await panel.act!(asked.action, asked.input);
       if (typeof r?.ok !== "boolean" || typeof r.message !== "string") throw new Error(`${panel.title} gave no result`);
-      return { ok: r.ok, message: r.message };
+      return { ok: r.ok, message: r.message, ...(typeof r.id === "string" ? { id: r.id } : {}) };
     }, ms);
     answer(200, result);
   } catch (err) {

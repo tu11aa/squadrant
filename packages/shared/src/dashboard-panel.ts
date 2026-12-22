@@ -61,6 +61,8 @@ export interface PanelActResult {
   ok: boolean;
   /** One plain sentence for the operator: what was done, or why not. */
   message: string;
+  /** What the action made, when the page needs to name it again, for Undo. */
+  id?: string;
 }
 
 export interface DashboardPanel {
@@ -79,6 +81,8 @@ export interface DashboardPanel {
    * from the browser: check them. A refused action is { ok: false }, not a throw.
    */
   act?(action: string, input: unknown): Promise<PanelActResult>;
+  /** The largest body act() takes; 64 KB when left out. */
+  maxActBytes?: number;
 }
 
 const LIGHT = "color-scheme:light;--bg:#f3f5f8;--s1:#ffffff;--s2:#f7f8fa;--line:#e4e8ee;--ink:#1a2230;--ink2:#5d6879;--ink3:#8a94a4;--accent:#257de0;--seq:#257de0;--seq-soft:#cce3fd;" +

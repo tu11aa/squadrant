@@ -75,6 +75,25 @@ describe("page", () => {
     expect(dataOf(renderPage(w.ctx, w.ctx.kinds, "panel")).groups.unsorted.kinds).toEqual(["unsorted", "log"]);
   });
 
+  it("carries features, the outside place a document is from, and the names inside a folder", () => {
+    const out = fs.mkdtempSync(path.join(w.ws, "..", "sq-notes-"));
+    try {
+      w.ctx.kinds.features = { alpha: ["orders"] };
+      w.ctx.kinds.roots = [{ path: out, project: "notes", from: "notes", kind: "source", listed: true }];
+      w.ctx.roots.push(...w.ctx.kinds.roots);
+      const a = addItem(w.ctx, w.put("alpha/spec/orders-a.md")), b = addItem(w.ctx, w.put(path.join(out, "b.md")));
+      w.put("alpha/artifacts/proto/v1/pages/list.html");
+      const f = addItem(w.ctx, path.join(w.ws, "alpha/artifacts/proto/v1"));
+      const d = dataOf(renderPage(w.ctx, w.ctx.kinds, "panel"));
+      const of = (id: string) => d.items.find((i: { id: string }) => i.id === id);
+      expect(of(a.id)).toMatchObject({ features: ["orders"], from: null, inner: [], innerTotal: 0 });
+      expect(of(b.id)).toMatchObject({ features: [], from: "notes" });
+      expect(of(f.id)).toMatchObject({ inner: ["pages/list.html"], innerTotal: 1 });
+      expect(d.features).toEqual({ alpha: ["orders"] });
+      expect(d.projects).toEqual(["alpha", "demo"]); // an outside place is not a project to file into
+    } finally { fs.rmSync(out, { recursive: true, force: true }); }
+  });
+
   it("says why an item is on the delete list; reconcile leaves the page on disk", () => {
     w.put("alpha/scratch/q.txt", "x", 92);
     reconcile(w.ctx);
@@ -162,6 +181,22 @@ describe("panel", () => {
       const i = addItem(w.ctx, w.put(`alpha/source/${name}`, name));
       expect((await get(`item/${i.id}`))!.contentType).toBe(type);
     }
+  });
+
+  it("opens a document inside a folder only by a name the catalog lists, and never through a link that leaves the folder", async () => {
+    w.put("alpha/artifacts/live-check/run/notes/log.md", "inside");
+    const f = addItem(w.ctx, path.join(w.ws, "alpha/artifacts/live-check/run"));
+    const outside = w.put("alpha/x/secret.md", "secret");
+    const open = async (file: string) => panel.get!(`item/${f.id}`, new URLSearchParams({ file }));
+    expect(await open("notes/log.md")).toEqual({ contentType: "text/plain; charset=utf-8", body: Buffer.from("inside") });
+    for (const name of ["../../../x/secret.md", "notes/../notes/log.md", "secret.md", outside, ""]) expect(await open(name)).toBeNull();
+    fs.rmSync(path.join(f.location, "notes/log.md"));
+    fs.symlinkSync(outside, path.join(f.location, "notes/log.md"));
+    expect(await open("notes/log.md")).toBeNull();
+    fs.rmSync(path.join(f.location, "notes"), { recursive: true });
+    fs.symlinkSync(path.dirname(outside), path.join(f.location, "notes"));
+    fs.renameSync(outside, path.join(path.dirname(outside), "log.md"));
+    expect(await open("notes/log.md")).toBeNull();
   });
 
   it("a folder without index.html is a list of its files", async () => {

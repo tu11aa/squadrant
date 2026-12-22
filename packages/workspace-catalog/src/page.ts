@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PANEL_CSS, workspaceRoot } from "@squadrant/shared";
-import type { Ctx } from "./catalog.js";
+import { featuresOf, fromOf, innerDocuments, type Ctx } from "./catalog.js";
 import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
 import { folderRule } from "./actions.js";
 import { ACTIONS_SCRIPT } from "./page-actions.js";
@@ -63,17 +63,20 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   const lastScan = ctx?.store.getState(SCAN_STATE_KEY);
   const actions = links === "panel";
   const data = {
-    actions, projects: [...new Set(ctx?.roots.map((r) => r.project) ?? [])].sort(),
+    actions, projects: [...new Set(ctx?.roots.filter((r) => !r.listed).map((r) => r.project) ?? [])].sort(), features: kinds.features,
     catalog: ctx !== null, root: workspaceRoot(), kindsFile: kindsFile(), groups, events, lastScan: lastScan ? JSON.parse(lastScan) : null,
     kinds: Object.fromEntries(Object.entries(kinds.kinds).map(([k, d]) => [k, { describe: d.describe, kept: keptText(d.retention), retention: d.retention, group: groupOf(kinds, k).id }])),
-    items: items.map(({ hash: _hash, ...i }, n) => ({
-      ...i, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
-      del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
-      ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
-      // Whole days it has counted so far, and the folder a rule could name: for what the sort dialog says before saving.
-      quiet: Math.floor((now.getTime() - countsFrom(items[n])) / DAY),
-      rule: actions && ctx && i.inbox ? folderRule(ctx, items[n])?.match ?? null : null,
-    })),
+    items: items.map(({ hash: _hash, ...i }, n) => {
+      const inner = innerDocuments(ctx!, items[n]);
+      return {
+        ...i, features: featuresOf(kinds, items[n]), from: fromOf(kinds, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
+        del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
+        ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
+        // Whole days it has counted so far, and the folder a rule could name: for what the sort dialog says before saving.
+        quiet: Math.floor((now.getTime() - countsFrom(items[n])) / DAY),
+        rule: actions && ctx && i.inbox ? folderRule(ctx, items[n])?.match ?? null : null,
+      };
+    }),
   };
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Documents</title>
