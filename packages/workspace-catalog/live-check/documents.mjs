@@ -458,6 +458,7 @@ const inProto = (js) => `(async()=>{document.querySelector('.sh-tab[data-go="pan
 export const PROTO_STATE = {
   cards: inProto(""),
   list: inProto("d.querySelector('[data-view=\"list\"], [data-v=\"list\"]').click()"),
-  drawer: inProto("d.querySelector('#main .dc').click()"),
+  // A sorted document with a text, like the one the built side opens: an unsorted one has other parts.
+  drawer: inProto("[...d.querySelectorAll('#main .dc')].find(c=>/\\bdecision\\b/.test(c.innerText)).click()"),
   sort: inProto("d.querySelector('.need.sort').click()"),
 };
