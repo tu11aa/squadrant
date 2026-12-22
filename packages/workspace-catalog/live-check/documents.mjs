@@ -271,6 +271,8 @@ export const CHECKS = [
     async run({ tab, snap }) {
       await view(tab, "tree");
       ok(await count(tab, "#main .tree details") >= 3, "the tree to have its projects", await count(tab, "#main .tree details"), "#main .tree");
+      // The long unbroken title is what has broken this view before: show it in the picture.
+      await tab.eval("[...document.querySelectorAll('.tree .leaf')].find((e) => e.textContent.includes('a-very-long-title'))?.scrollIntoView({ block: 'center' })");
       await snap();
       return "Grouped tree shown.";
     } },

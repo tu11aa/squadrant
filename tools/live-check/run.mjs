@@ -368,6 +368,7 @@ async function run() {
   const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO }).toString().trim() +
     (execFileSync("git", ["status", "--porcelain", "--", "packages/*/src"], { cwd: REPO }).toString().trim() ? "+" : "");
   const take = { id: takeId, name: `Take ${data.takes.length + 1}`, at: startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC", sha };
+  Object.assign(data, { areas: steps.AREAS, variants: steps.VARIANTS }); // a later take can have areas the first did not
   addTake(data, take, results);
   data.deferred.push(...steps.DEFERRED.map((text) => ({ take: takeId, text })), ...(proto ? [] : [{ take: takeId, text: "Prototype pairs: no --proto was given" }]));
   data.not_covered = steps.NOT_COVERED;
