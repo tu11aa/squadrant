@@ -219,7 +219,7 @@ function rail(c,rows){
  $("#rail").innerHTML='<div class="facet"><h4>Kind'+(st.kinds.size?'<button data-clear>Clear</button>':"")+'</h4>'+groups+'</div>'+
  '<div class="facet"><h4>Changed</h4>'+WHEN.map(([v,l])=>'<label class="opt'+(c.w[v]?"":" zero")+'"><input type="radio" name="w" value="'+v+'" data-f="w:'+v+'"'+(st.when===v?" checked":"")+'>'+l+'<span class="n">'+(c.w[v]||0)+'</span></label>').join("")+'</div>'+
  '<div class="facet"><h4>Status</h4>'+STATUS.map(([v,l])=>'<label class="opt'+(c.s[v]?"":" zero")+'"><input type="checkbox" data-s="'+v+'" data-f="s:'+v+'"'+(st.status.has(v)?" checked":"")+'>'+l+'<span class="n">'+(c.s[v]||0)+'</span></label>').join("")+'</div>'+
- '<div class="facet"><h4>Space used</h4><div class="bars">'+bars.map(([g,s])=>'<div class="bar" data-tip="'+esc(D.groups[g].label)+': '+(fmt(s)||"0 B")+'" style="--c:'+color(g)+'"><span class="nm">'+ico(D.groups[g].icon,13)+esc(D.groups[g].label.split(" ")[0])+'</span><span class="track"><span class="fill" style="width:'+(s/mx*100)+'%"></span></span><span class="v">'+(fmt(s)||"0")+'</span></div>').join("")+'</div></div>';
+ '<div class="facet"><h4>Space used</h4><div class="bars">'+bars.map(([g,s])=>'<div class="bar" data-tip="'+esc(D.groups[g].label)+': '+(fmt(s)||"0 B")+'" style="--c:'+color(g)+'"><span class="nm">'+ico(D.groups[g].icon,13)+esc(D.groups[g].label.split(" and ")[0].replace(" output",""))+'</span><span class="track"><span class="fill" style="width:'+(s/mx*100)+'%"></span></span><span class="v">'+(fmt(s)||"0")+'</span></div>').join("")+'</div></div>';
  for(const e of $$("[data-ind]"))e.indeterminate=true;
  for(const b of $$("[data-caret]"))b.onclick=e=>{e.preventDefault();const g=b.dataset.caret;st.open.has(g)?st.open.delete(g):st.open.add(g);b.setAttribute("aria-expanded",st.open.has(g));b.closest(".grp").classList.toggle("open")};
  const toggle=(set,v,on)=>on?set.add(v):set.delete(v);
@@ -269,13 +269,13 @@ function filter(){st.shown=PAGE;keepFocus(()=>{const {c,rows}=compute();rail(c,r
 function browse(){
  $("#main").innerHTML='<div class="layout"><aside class="rail" id="rail" aria-label="Filters"></aside><section><div class="tools"><label class="search">'+ico("search",16)+'<input id="q" type="search" aria-label="Search" placeholder="Search titles, paths and notes" value="'+esc(st.q)+'"></label>'+
  '<div class="dd" id="dd"><button class="ddbtn" id="ddb" aria-haspopup="true" aria-expanded="false">Projects: <span class="v" id="ddv"></span><span class="ar">▾</span></button><div class="ddmenu"><div class="acts"><button id="pall">Select all</button><button id="pnone">Clear</button></div><div id="ddl"></div></div></div>'+
- '<select class="sort" id="sort" aria-label="Sort">'+[["updated","Recently changed"],["name","Name"],["size","Largest first"],["kind","Kind"]].map(([v,l])=>'<option value="'+v+'"'+(st.sort===v?" selected":"")+'>'+l+'</option>').join("")+'</select>'+
+ '<select class="sort" id="order" aria-label="Sort">'+[["updated","Recently changed"],["name","Name"],["size","Largest first"],["kind","Kind"]].map(([v,l])=>'<option value="'+v+'"'+(st.sort===v?" selected":"")+'>'+l+'</option>').join("")+'</select>'+
  '<div class="seg2" role="group" aria-label="View">'+VIEWS.map(([v,l,ic])=>'<button data-view="'+v+'">'+ico(ic,14)+l+'</button>').join("")+'</div></div><div class="chips" id="chips"></div><div id="res"></div></section></div>';
  $("#q").oninput=e=>{st.q=e.target.value.trim();filter()};
  $("#ddb").onclick=()=>openDd(!st.dd);
  $("#pall").onclick=()=>{st.projects=new Set(PROJECTS);filter()};
  $("#pnone").onclick=()=>{st.projects.clear();filter()};
- $("#sort").onchange=e=>{st.sort=e.target.value;filter()};
+ $("#order").onchange=e=>{st.sort=e.target.value;filter()};
  for(const b of $$("[data-view]"))b.onclick=()=>{setView(b.dataset.view);filter()};
  setView(st.view);openDd(false);filter()}
 
@@ -289,7 +289,7 @@ function sortView(){
  for(const i of inbox)i.proposed?put(wait,i.proposed,i):put(dirs,i.unit==="url"?"Links":rel(i.location.slice(0,i.location.lastIndexOf("/"))),i);
  const F=[...dirs].sort((a,b)=>b[1].length-a[1].length);
  sub("Sort "+plural(inbox.length,"document"),'Nothing changes from this page. Give a whole folder a rule in <code class="cmd">'+esc(D.kindsFile)+'</code> and run <code class="cmd">squadrant workspace scan</code>, or open one document for the command that sorts it.',
-  [...wait].map(([k,l])=>{const known=!!K[k];return group((known?"Ready to sort as ":"Waiting for a new kind: ")+esc(k)+' ('+l.length+')',l.slice(0,LONG).map(i=>rowHtml(i,known?'<code class="cmd">'+esc(cmd(i,k))+'</code>':'add “'+esc(k)+'” to kinds.yaml')).join(""))}).join("")+
+  [...wait].map(([k,l])=>{const known=Object.hasOwn(K,k);return group((known?"Ready to sort as ":"Waiting for a new kind: ")+esc(k)+' ('+l.length+')',l.slice(0,LONG).map(i=>rowHtml(i,known?'<code class="cmd">'+esc(cmd(i,k))+'</code>':'add “'+esc(k)+'” to kinds.yaml')).join(""))}).join("")+
   F.slice(0,FOLDERS).map(([d,l])=>group(esc(d)+' ('+l.length+')',l.slice(0,5).map(i=>rowHtml(i)).join("")+(l.length>5?'<div class="empty" style="padding:10px">and '+(l.length-5)+' more in this folder</div>':""))).join("")+
   (F.length>FOLDERS?'<p class="note">and '+(F.length-FOLDERS)+' more folders with fewer documents each</p>':""))}
 function delView(){
