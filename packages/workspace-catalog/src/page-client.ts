@@ -263,12 +263,14 @@ for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.locat
 const live=ITEMS.filter(i=>i.status==="current"),inbox=ITEMS.filter(i=>i.inbox&&i.status!=="deleted"),dels=ITEMS.filter(i=>i.del),missing=ITEMS.filter(i=>i.missing&&i.status!=="deleted");
 const PROJECTS=[...new Set(ITEMS.map(i=>i.project))].sort();
 const FEATURES=()=>[...new Set(ITEMS.flatMap(i=>i.features))].sort(),SOURCES=ITEMS.some(i=>i.from);
+/* Where documents come from: "" is the workspace, and sorts first. */
+const src=i=>i.from||"",srcName=s=>s||"Workspace",FROMS=()=>[...new Set(ITEMS.map(src))].sort();
 const total=l=>l.reduce((a,i)=>a+(i.size||0),0);
 const STATUS=[["current","Current"],["superseded","Old version"],["expired","Expired"],["deleted","Deleted"],["missing","Missing"]];
 const WHEN=[["any","Any time",()=>true],["1","Today",a=>a<1],["7","Last 7 days",a=>a<7],["30","Last 30 days",a=>a<30],["old","Older than 30 days",a=>a>=30]];
 const VIEWS=[["cards","Cards","plans"],["list","List","sort"],["tree","Tree","records"]],PAGE=120,VIEW_KEY="sq-documents-view";
 const remember=v=>{try{if(v===undefined)return localStorage.getItem(VIEW_KEY);localStorage.setItem(VIEW_KEY,v)}catch(e){return null}};
-const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE};
+const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),off:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE};
 if(VIEWS.some(v=>v[0]===remember()))st.view=remember();
 /** The panel's actions, when this page has them (page-actions.ts); null on the page written to disk. */
 let ACT=null;
@@ -316,7 +318,7 @@ function cardHtml(i){const badges=kbg(i)+'<span class="proj">'+esc(i.project)+'<
 /** One pass over the items: the matches, and for every filter value how many items it would show. */
 function compute(){
  const words=st.q.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean),when=WHEN.find(w=>w[0]===st.when)[2];
- const c={p:{},k:{},f:{},s:{},w:{}},rows=[],bump=(o,k)=>{o[k]=(o[k]||0)+1};
+ const c={p:{},k:{},f:{},o:{},s:{},w:{}},rows=[],bump=(o,k)=>{o[k]=(o[k]||0)+1};
  for(const i of ITEMS){
   i.in=null;
   if(!words.every(w=>i.hay.includes(w))){
@@ -324,6 +326,8 @@ function compute(){
    if(!i.in.length)continue}
   const ss=i.missing&&i.status!=="deleted"?["missing",i.status]:[i.status];
   const p=!st.projects.size||st.projects.has(i.project),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age),f=!st.features.size||i.features.some(x=>st.features.has(x));
+  if(p&&k&&f&&s&&w)bump(c.o,src(i));
+  if(st.off.has(src(i)))continue;
   if(k&&f&&s&&w)bump(c.p,i.project);if(p&&f&&s&&w)bump(c.k,i.kind);if(p&&k&&f&&w)for(const x of ss)bump(c.s,x);
   if(p&&k&&s&&w)for(const x of i.features)bump(c.f,x);
   if(p&&k&&f&&s){for(const x of WHEN)if(x[2](i.age))bump(c.w,x[0]);if(w)rows.push(i)}}
@@ -339,7 +343,8 @@ function rail(c,rows){
  const size={};for(const i of rows)size[i.g]=(size[i.g]||0)+(i.size||0);
  const bars=G.map(g=>[g,size[g]||0]).sort((a,b)=>b[1]-a[1]),mx=Math.max(1,bars[0]?bars[0][1]:0);
  const F=FEATURES(),features=!F.length?"":'<div class="facet"><h4>Feature'+(st.features.size?'<button data-clear-f>Clear</button>':"")+'</h4>'+F.map(x=>'<label class="opt'+(c.f[x]?"":" zero")+'"><input type="checkbox" data-ft="'+esc(x)+'" data-f="ft:'+esc(x)+'"'+(st.features.has(x)?" checked":"")+'>'+esc(x)+'<span class="n">'+(c.f[x]||0)+'</span></label>').join("")+'</div>';
- $("#rail").innerHTML='<div class="facet"><h4>Kind'+(st.kinds.size?'<button data-clear>Clear</button>':"")+'</h4>'+groups+'</div>'+features+
+ const O=FROMS(),from=O.length<2?"":'<div class="facet"><h4>From</h4>'+O.map(x=>'<label class="opt'+(c.o[x]?"":" zero")+'"><input type="checkbox" data-from="'+esc(x)+'" data-f="o:'+esc(x)+'"'+(st.off.has(x)?"":" checked")+'>'+ico(x?"out":"docs",14)+esc(srcName(x))+'<span class="n">'+(c.o[x]||0)+'</span></label>').join("")+'</div>';
+ $("#rail").innerHTML=from+'<div class="facet"><h4>Kind'+(st.kinds.size?'<button data-clear>Clear</button>':"")+'</h4>'+groups+'</div>'+features+
  '<div class="facet"><h4>Changed</h4>'+WHEN.map(([v,l])=>'<label class="opt'+(c.w[v]?"":" zero")+'"><input type="radio" name="w" value="'+v+'" data-f="w:'+v+'"'+(st.when===v?" checked":"")+'>'+l+'<span class="n">'+(c.w[v]||0)+'</span></label>').join("")+'</div>'+
  '<div class="facet"><h4>Status</h4>'+STATUS.map(([v,l])=>'<label class="opt'+(c.s[v]?"":" zero")+'"><input type="checkbox" data-s="'+v+'" data-f="s:'+v+'"'+(st.status.has(v)?" checked":"")+'>'+l+'<span class="n">'+(c.s[v]||0)+'</span></label>').join("")+'</div>'+
  '<div class="facet"><h4>Space used</h4><div class="bars">'+bars.map(([g,s])=>'<div class="bar" data-tip="'+esc(D.groups[g].label)+': '+(fmt(s)||"0 B")+'" style="--c:'+color(g)+'"><span class="nm">'+ico(D.groups[g].icon,13)+esc(D.groups[g].label.split(" and ")[0].replace(" output",""))+'</span><span class="track"><span class="fill" style="width:'+(s/mx*100)+'%"></span></span><span class="v">'+(fmt(s)||"0")+'</span></div>').join("")+'</div></div>';
@@ -350,6 +355,7 @@ function rail(c,rows){
  for(const e of $$("[data-k]"))e.onchange=()=>{toggle(st.kinds,e.dataset.k,e.checked);filter()};
  for(const e of $$("[data-s]"))e.onchange=()=>{toggle(st.status,e.dataset.s,e.checked);if(!st.status.size)st.status.add("current");filter()};
  for(const e of $$("input[name=w]"))e.onchange=()=>{st.when=e.value;filter()};
+ for(const e of $$("[data-from]"))e.onchange=()=>{toggle(st.off,e.dataset.from,!e.checked);filter()};
  for(const e of $$("[data-ft]"))e.onchange=()=>{toggle(st.features,e.dataset.ft,e.checked);filter()};
  for(const e of $$("[data-clear]"))e.onclick=()=>{st.kinds.clear();filter()};
  for(const e of $$("[data-clear-f]"))e.onclick=()=>{st.features.clear();filter()}}
@@ -365,13 +371,14 @@ function chips(){
  for(const g of G){const ks=D.groups[g].kinds,on=ks.filter(k=>st.kinds.has(k));
   if(on.length===ks.length)C.push([D.groups[g].label,()=>ks.forEach(k=>st.kinds.delete(k))]);else for(const k of on)C.push(["Kind: "+k,()=>st.kinds.delete(k)])}
  for(const f of st.features)C.push(["Feature: "+f,()=>st.features.delete(f)]);
+ for(const s of st.off)C.push(["Hidden: "+srcName(s),()=>st.off.delete(s)]);
  if(st.when!=="any")C.push([WHEN.find(w=>w[0]===st.when)[1],()=>{st.when="any"}]);
  if(st.status.size!==1||!st.status.has("current"))for(const s of st.status)C.push([STATUS.find(x=>x[0]===s)[1],()=>{st.status.delete(s);if(!st.status.size)st.status.add("current")}]);
  if(st.q)C.push(["“"+st.q+"”",()=>{st.q=$("#q").value=""}]);
  const el=$("#chips");
  el.innerHTML=C.map(([l],n)=>'<span class="chip">'+esc(l)+'<button data-rm="'+n+'" aria-label="Remove filter '+esc(l)+'">×</button></span>').join("")+(C.length?'<button class="clear">Clear all</button>':"")+'<span class="count" role="status"></span>';
  for(const b of $$("[data-rm]",el))b.onclick=()=>{C[b.dataset.rm][1]();filter()};
- const all=$(".clear");if(all)all.onclick=()=>{st.projects.clear();st.kinds.clear();st.features.clear();st.status=new Set(["current"]);st.when="any";st.q=$("#q").value="";filter()}}
+ const all=$(".clear");if(all)all.onclick=()=>{st.projects.clear();st.kinds.clear();st.features.clear();st.off.clear();st.status=new Set(["current"]);st.when="any";st.q=$("#q").value="";filter()}}
 
 const LEAVES=60;
 function treeHtml(rows){
