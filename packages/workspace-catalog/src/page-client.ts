@@ -155,6 +155,17 @@ input[type=number]{width:80px}
 .kbg{color:var(--ink);background:color-mix(in srgb,var(--c) 16%,var(--s1));border:1px solid color-mix(in srgb,var(--c) 45%,transparent)}.kbg svg{color:var(--c)}
 .st{background:var(--s2);color:var(--ink2)}.st.missing{background:color-mix(in srgb,var(--crit) 14%,transparent);color:var(--crit)}.st.expired{color:var(--warn-text)}.st.closed{color:var(--good-text)}
 .kb svg{color:var(--c);flex:none}
+.feat,.src{display:inline-flex;align-items:center;gap:5px;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:650;line-height:1.6;white-space:nowrap;color:var(--ink)}
+.feat{background:color-mix(in srgb,var(--accent) 9%,var(--s1));border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}.feat svg{color:var(--accent)}
+.feat.none{background:none;border-style:dashed;font-weight:400;color:var(--ink2)}
+.src{background:var(--s1);border:1px solid var(--line)}
+.dropping{position:fixed;inset:10px;z-index:45;display:grid;place-items:center;pointer-events:none;border:2px dashed var(--accent);border-radius:16px;background:color-mix(in srgb,var(--accent) 12%,var(--bg));opacity:.94;font:700 18px var(--round)}
+.drow{border:1px solid var(--line);border-radius:10px;padding:8px 12px 12px;margin:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+.drow legend{font-weight:650;padding:0 4px;overflow-wrap:anywhere}.drow label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--ink2);min-width:0}
+.drow .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.saved{font-size:13px;overflow-wrap:anywhere}.saved svg{color:var(--good-text);vertical-align:-2px}
+.in{display:block;font-size:12px;color:var(--ink2);overflow-wrap:anywhere}.tree .leaf .in{display:inline}
+.inside{list-style:none;margin:0;padding:0;font-size:13px}.inside li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.inside li:first-child{border-top:0}
+.inside a{color:var(--accent);text-decoration:none}.inside li.hit a{font-weight:650}
 .drawer{width:460px;padding:24px 28px 32px;font-size:14px}
 .dtop{display:flex;gap:12px;align-items:flex-start}.drawer h2{margin:0;flex:1;min-width:0;font:700 22px/1.3 var(--round);overflow-wrap:anywhere}
 .drawer .iconbtn{border:0;background:none;border-radius:8px;width:28px;height:28px;padding:0;display:grid;place-items:center;flex:none;color:var(--ink2)}
@@ -224,6 +235,8 @@ const IC={
   copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>',
   eyeoff:'<path d="M3 3l18 18"/><path d="M10 6a9 9 0 0 1 11 6 11 11 0 0 1-3 4M6 7a11 11 0 0 0-3 5c2 4 5 6 9 6a9 9 0 0 0 4-1"/>',
   clock:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  tag:'<path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 8.5h.01"/>',
+  out:'<path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v6H4V5h6"/>',
   lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
 };
 const ico=(k,s)=>'<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(Object.hasOwn(IC,k)?IC[k]:IC.docs)+'</svg>';
@@ -241,16 +254,17 @@ const color=g=>{const c=D.groups[g].color;return c.startsWith("--")?"var("+c+")"
 const G=Object.keys(D.groups).filter(g=>D.groups[g].kinds.length),K=D.kinds;
 const ITEMS=D.items,byId=new Map(ITEMS.map(i=>[i.id,i])),newer=new Map();
 const prNo=i=>i.meta.pr?"#"+i.meta.pr.replace(/^#/,""):"";
-for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.location,i.kind,i.project,prNo(i)].concat(Object.values(i.meta)).join("\n").normalize("NFC").toLowerCase();
+for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.location,i.kind,i.project,prNo(i)].concat(i.features,i.from||[],Object.values(i.meta)).join("\n").normalize("NFC").toLowerCase();
  if(i.supersedes)newer.set(i.supersedes,i.id)}
 const live=ITEMS.filter(i=>i.status==="current"),inbox=ITEMS.filter(i=>i.inbox&&i.status!=="deleted"),dels=ITEMS.filter(i=>i.del),missing=ITEMS.filter(i=>i.missing&&i.status!=="deleted");
 const PROJECTS=[...new Set(ITEMS.map(i=>i.project))].sort();
+const FEATURES=()=>[...new Set(ITEMS.flatMap(i=>i.features))].sort(),SOURCES=ITEMS.some(i=>i.from);
 const total=l=>l.reduce((a,i)=>a+(i.size||0),0);
 const STATUS=[["current","Current"],["superseded","Old version"],["expired","Expired"],["deleted","Deleted"],["missing","Missing"]];
 const WHEN=[["any","Any time",()=>true],["1","Today",a=>a<1],["7","Last 7 days",a=>a<7],["30","Last 30 days",a=>a<30],["old","Older than 30 days",a=>a>=30]];
 const VIEWS=[["cards","Cards","plans"],["list","List","sort"],["tree","Tree","records"]],PAGE=120,VIEW_KEY="sq-documents-view";
 const remember=v=>{try{if(v===undefined)return localStorage.getItem(VIEW_KEY);localStorage.setItem(VIEW_KEY,v)}catch(e){return null}};
-const st={mode:"browse",projects:new Set(),kinds:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE};
+const st={mode:"browse",projects:new Set(),kinds:new Set(),features:new Set(),status:new Set(["current"]),when:"any",q:"",sort:"updated",view:"cards",open:new Set(G.slice(0,1)),dd:false,shown:PAGE};
 if(VIEWS.some(v=>v[0]===remember()))st.view=remember();
 /** The panel's actions, when this page has them (page-actions.ts); null on the page written to disk. */
 let ACT=null;
@@ -281,23 +295,34 @@ const badge=(i,s)=>'<span class="badge-ic">'+ico(D.groups[i.g].icon,s)+'</span>'
 const attrs=(i,cls)=>'class="'+cls+(i.status!=="current"?" faded":"")+'" data-id="'+i.id+'" style="--c:'+color(i.g)+'"';
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const kbg=i=>'<span class="kbg" style="--c:'+color(i.g)+'" title="'+esc(K[i.kind]?K[i.kind].describe:"No longer in kinds.yaml")+'">'+ico(D.groups[i.g].icon,13)+esc(i.kind)+'</span>';
+const featBadge=f=>'<span class="feat">'+ico("tag",12)+esc(f)+'</span>';
+const featBadges=i=>i.features.map(featBadge).join("");
+/* Where a document is: an outside place by its name, else the workspace. */
+const srcBadge=i=>'<span class="src">'+ico(i.from?"out":"docs",12)+esc(i.from||"Workspace")+'</span>';
+const fromBadge=i=>i.from?srcBadge(i):"";
+/* The documents inside a folder that the search matched, when the folder itself did not. */
+const foundIn=i=>i.in&&i.in.length?'<span class="in">Found in '+esc(i.in[0])+(i.in.length>1?" and "+(i.in.length-1)+" more":"")+'</span>':"";
 const STATE=[["superseded","clock","Old version",i=>i.status==="superseded"],["expired","eyeoff","Expired",i=>i.status==="expired"],["deleted","trash","Deleted",i=>i.status==="deleted"],["missing","missing","Missing",i=>i.missing&&i.status!=="deleted"],["closed","check","Closed",i=>!!i.closedAt]];
 const states=i=>STATE.filter(s=>s[3](i)).map(s=>'<span class="st '+s[0]+'">'+ico(s[1],12)+s[2]+'</span>').join("");
 const guessTag=i=>i.inbox&&i.proposed?'<span class="tag old">Guess: '+esc(i.proposed)+'</span>':"";
-function rowHtml(i,right){return '<div role="button" tabindex="0" '+attrs(i,"row")+'>'+badge(i,18)+'<div style="min-width:0"><div class="t">'+esc(i.title)+'</div><div class="m">'+kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+(i.size?'<span>'+fmt(i.size)+'</span>':"")+states(i)+guessTag(i)+'</div></div><div class="r">'+(right||ago(i.updatedAt))+'</div></div>'}
-function cardHtml(i){const badges=kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+states(i)+(i.del?'<span class="st del">'+ico("trash",12)+'To delete</span>':"")+guessTag(i);
- return '<button '+attrs(i,"dc")+'><div class="cov"><span class="big">'+ico(D.groups[i.g].icon,46)+'</span></div><div class="bd"><div class="t">'+esc(i.title)+'</div><div class="m bs">'+badges+'</div><div class="m"><span>'+ago(i.updatedAt)+'</span>'+(i.size?'<span>'+fmt(i.size)+'</span>':"")+'</div></div></button>'}
+function rowHtml(i,right){return '<div role="button" tabindex="0" '+attrs(i,"row")+'>'+badge(i,18)+'<div style="min-width:0"><div class="t">'+esc(i.title)+'</div><div class="m">'+kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+fromBadge(i)+(i.size?'<span>'+fmt(i.size)+'</span>':"")+states(i)+guessTag(i)+'</div>'+foundIn(i)+'</div><div class="r">'+(right||ago(i.updatedAt))+'</div></div>'}
+function cardHtml(i){const badges=kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+states(i)+(i.del?'<span class="st del">'+ico("trash",12)+'To delete</span>':"")+guessTag(i);
+ return '<button '+attrs(i,"dc")+'><div class="cov"><span class="big">'+ico(D.groups[i.g].icon,46)+'</span>'+(SOURCES?srcBadge(i):"")+'</div><div class="bd"><div class="t">'+esc(i.title)+'</div><div class="m bs">'+badges+'</div>'+foundIn(i)+'<div class="m"><span>'+ago(i.updatedAt)+'</span>'+(i.size?'<span>'+fmt(i.size)+'</span>':"")+'</div></div></button>'}
 
 /** One pass over the items: the matches, and for every filter value how many items it would show. */
 function compute(){
  const words=st.q.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean),when=WHEN.find(w=>w[0]===st.when)[2];
- const c={p:{},k:{},s:{},w:{}},rows=[],bump=(o,k)=>{o[k]=(o[k]||0)+1};
+ const c={p:{},k:{},f:{},s:{},w:{}},rows=[],bump=(o,k)=>{o[k]=(o[k]||0)+1};
  for(const i of ITEMS){
-  if(!words.every(w=>i.hay.includes(w)))continue;
+  i.in=null;
+  if(!words.every(w=>i.hay.includes(w))){
+   i.in=i.inner.filter(n=>{const h=i.hay+"\n"+n.normalize("NFC").toLowerCase();return words.every(w=>h.includes(w))});
+   if(!i.in.length)continue}
   const ss=i.missing&&i.status!=="deleted"?["missing",i.status]:[i.status];
-  const p=!st.projects.size||st.projects.has(i.project),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age);
-  if(k&&s&&w)bump(c.p,i.project);if(p&&s&&w)bump(c.k,i.kind);if(p&&k&&w)for(const x of ss)bump(c.s,x);
-  if(p&&k&&s){for(const x of WHEN)if(x[2](i.age))bump(c.w,x[0]);if(w)rows.push(i)}}
+  const p=!st.projects.size||st.projects.has(i.project),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age),f=!st.features.size||i.features.some(x=>st.features.has(x));
+  if(k&&f&&s&&w)bump(c.p,i.project);if(p&&f&&s&&w)bump(c.k,i.kind);if(p&&k&&f&&w)for(const x of ss)bump(c.s,x);
+  if(p&&k&&s&&w)for(const x of i.features)bump(c.f,x);
+  if(p&&k&&f&&s){for(const x of WHEN)if(x[2](i.age))bump(c.w,x[0]);if(w)rows.push(i)}}
  const recent=(a,b)=>a.updatedAt<b.updatedAt?1:a.updatedAt>b.updatedAt?-1:0;
  rows.sort(st.sort==="name"?(a,b)=>a.title.localeCompare(b.title):st.sort==="size"?(a,b)=>(b.size||0)-(a.size||0):st.sort==="kind"?(a,b)=>a.kind.localeCompare(b.kind)||recent(a,b):recent);
  return {c,rows}}
@@ -309,7 +334,8 @@ function rail(c,rows){
   f.kinds.map(k=>'<label class="opt'+(n(k)?"":" zero")+'" title="'+esc(describe(k))+'"><input type="checkbox" data-k="'+esc(k)+'" data-f="k:'+esc(k)+'"'+(st.kinds.has(k)?" checked":"")+'>'+esc(k)+'<span class="n">'+n(k)+'</span></label>').join("")+'</div></div>'}).join("");
  const size={};for(const i of rows)size[i.g]=(size[i.g]||0)+(i.size||0);
  const bars=G.map(g=>[g,size[g]||0]).sort((a,b)=>b[1]-a[1]),mx=Math.max(1,bars[0]?bars[0][1]:0);
- $("#rail").innerHTML='<div class="facet"><h4>Kind'+(st.kinds.size?'<button data-clear>Clear</button>':"")+'</h4>'+groups+'</div>'+
+ const F=FEATURES(),features=!F.length?"":'<div class="facet"><h4>Feature'+(st.features.size?'<button data-clear-f>Clear</button>':"")+'</h4>'+F.map(x=>'<label class="opt'+(c.f[x]?"":" zero")+'"><input type="checkbox" data-ft="'+esc(x)+'" data-f="ft:'+esc(x)+'"'+(st.features.has(x)?" checked":"")+'>'+esc(x)+'<span class="n">'+(c.f[x]||0)+'</span></label>').join("")+'</div>';
+ $("#rail").innerHTML='<div class="facet"><h4>Kind'+(st.kinds.size?'<button data-clear>Clear</button>':"")+'</h4>'+groups+'</div>'+features+
  '<div class="facet"><h4>Changed</h4>'+WHEN.map(([v,l])=>'<label class="opt'+(c.w[v]?"":" zero")+'"><input type="radio" name="w" value="'+v+'" data-f="w:'+v+'"'+(st.when===v?" checked":"")+'>'+l+'<span class="n">'+(c.w[v]||0)+'</span></label>').join("")+'</div>'+
  '<div class="facet"><h4>Status</h4>'+STATUS.map(([v,l])=>'<label class="opt'+(c.s[v]?"":" zero")+'"><input type="checkbox" data-s="'+v+'" data-f="s:'+v+'"'+(st.status.has(v)?" checked":"")+'>'+l+'<span class="n">'+(c.s[v]||0)+'</span></label>').join("")+'</div>'+
  '<div class="facet"><h4>Space used</h4><div class="bars">'+bars.map(([g,s])=>'<div class="bar" data-tip="'+esc(D.groups[g].label)+': '+(fmt(s)||"0 B")+'" style="--c:'+color(g)+'"><span class="nm">'+ico(D.groups[g].icon,13)+esc(D.groups[g].label.split(" and ")[0].replace(" output",""))+'</span><span class="track"><span class="fill" style="width:'+(s/mx*100)+'%"></span></span><span class="v">'+(fmt(s)||"0")+'</span></div>').join("")+'</div></div>';
@@ -320,7 +346,9 @@ function rail(c,rows){
  for(const e of $$("[data-k]"))e.onchange=()=>{toggle(st.kinds,e.dataset.k,e.checked);filter()};
  for(const e of $$("[data-s]"))e.onchange=()=>{toggle(st.status,e.dataset.s,e.checked);if(!st.status.size)st.status.add("current");filter()};
  for(const e of $$("input[name=w]"))e.onchange=()=>{st.when=e.value;filter()};
- for(const e of $$("[data-clear]"))e.onclick=()=>{st.kinds.clear();filter()}}
+ for(const e of $$("[data-ft]"))e.onchange=()=>{toggle(st.features,e.dataset.ft,e.checked);filter()};
+ for(const e of $$("[data-clear]"))e.onclick=()=>{st.kinds.clear();filter()};
+ for(const e of $$("[data-clear-f]"))e.onclick=()=>{st.features.clear();filter()}}
 
 function projects(c){
  $("#ddv").textContent=!st.projects.size?"All":st.projects.size===1?[...st.projects][0]:st.projects.size+" selected";
@@ -332,20 +360,21 @@ function chips(){
  const C=[];for(const p of st.projects)C.push(["Project: "+p,()=>st.projects.delete(p)]);
  for(const g of G){const ks=D.groups[g].kinds,on=ks.filter(k=>st.kinds.has(k));
   if(on.length===ks.length)C.push([D.groups[g].label,()=>ks.forEach(k=>st.kinds.delete(k))]);else for(const k of on)C.push(["Kind: "+k,()=>st.kinds.delete(k)])}
+ for(const f of st.features)C.push(["Feature: "+f,()=>st.features.delete(f)]);
  if(st.when!=="any")C.push([WHEN.find(w=>w[0]===st.when)[1],()=>{st.when="any"}]);
  if(st.status.size!==1||!st.status.has("current"))for(const s of st.status)C.push([STATUS.find(x=>x[0]===s)[1],()=>{st.status.delete(s);if(!st.status.size)st.status.add("current")}]);
  if(st.q)C.push(["“"+st.q+"”",()=>{st.q=$("#q").value=""}]);
  const el=$("#chips");
  el.innerHTML=C.map(([l],n)=>'<span class="chip">'+esc(l)+'<button data-rm="'+n+'" aria-label="Remove filter '+esc(l)+'">×</button></span>').join("")+(C.length?'<button class="clear">Clear all</button>':"")+'<span class="count" role="status"></span>';
  for(const b of $$("[data-rm]",el))b.onclick=()=>{C[b.dataset.rm][1]();filter()};
- const all=$(".clear");if(all)all.onclick=()=>{st.projects.clear();st.kinds.clear();st.status=new Set(["current"]);st.when="any";st.q=$("#q").value="";filter()}}
+ const all=$(".clear");if(all)all.onclick=()=>{st.projects.clear();st.kinds.clear();st.features.clear();st.status=new Set(["current"]);st.when="any";st.q=$("#q").value="";filter()}}
 
 const LEAVES=60;
 function treeHtml(rows){
  const by=(l,f)=>{const m=new Map();for(const i of l){const k=f(i);m.has(k)?m.get(k).push(i):m.set(k,[i])}return m};
  return '<div class="tree">'+[...by(rows,i=>i.project)].map(([p,pr])=>'<details open><summary><span class="lvl1">'+esc(p)+'</span><span class="n">'+pr.length+'</span></summary>'+
   [...by(pr,i=>i.g)].sort((a,b)=>G.indexOf(a[0])-G.indexOf(b[0])).map(([g,gr])=>'<details'+(gr.length<=6?" open":"")+' style="--c:'+color(g)+'"><summary class="lvl2">'+ico(D.groups[g].icon,15)+esc(D.groups[g].label)+'<span class="n">'+gr.length+'</span></summary>'+
-   [...by(gr,i=>i.kind)].map(([k,kr])=>'<details open><summary>'+esc(k)+'<span class="n">'+kr.length+'</span></summary>'+kr.slice(0,LEAVES).map(i=>'<button '+attrs(i,"leaf")+'>'+badge(i,14)+esc(i.title)+tags(i)+'<span class="r">'+ago(i.updatedAt)+'</span></button>').join("")+
+   [...by(gr,i=>i.kind)].map(([k,kr])=>'<details open><summary>'+esc(k)+'<span class="n">'+kr.length+'</span></summary>'+kr.slice(0,LEAVES).map(i=>'<button '+attrs(i,"leaf")+'>'+badge(i,14)+esc(i.title)+tags(i)+foundIn(i)+'<span class="r">'+ago(i.updatedAt)+'</span></button>').join("")+
     (kr.length>LEAVES?'<button class="btn more" data-all-p="'+esc(p)+'" data-all-k="'+esc(k)+'">Show all '+kr.length+' as a list</button>':"")+'</details>').join("")+'</details>').join("")+'</details>').join("")+'</div>'}
 function results(rows){
  const el=$("#res"),cut=rows.slice(0,st.shown);
@@ -446,13 +475,23 @@ function openItem(id){
  const kind=edit?'<button class="kindbtn" id="kb" aria-expanded="false" aria-controls="km" aria-label="Kind: '+esc(i.kind)+'. Change it">'+kbg(i)+'<span class="chev"></span></button>':kbg(i);
  const sorting=!i.inbox?"":edit?ACT.sortingHtml(i):ACT?"":'<div class="sorting"><p class="lbl">Sort it</p><code class="cmd" style="white-space:normal;display:block">'+esc(cmd(i,"KIND"))+'</code></div>';
  const hist=e=>'<div><span class="d" title="'+esc(new Date(e.at).toLocaleString("en-GB"))+'">'+ago(e.at)+'</span><span><b>'+(VERB[e.type]||esc(e.type))+'</b>'+(detail(e)?", "+esc(detail(e)):"")+' <small>by '+esc(e.by)+'</small></span></div>';
+ /* A feature can be set where the project has a list of them; adding a name to that list is kinds.yaml's. */
+ const choice=Object.hasOwn(D.features,i.project)&&D.features[i.project].length;
+ const feats=edit&&choice?'<button class="kindbtn" id="fb" aria-expanded="false" aria-controls="km" aria-label="Features: '+esc(i.features.join(", ")||"none")+'. Change them">'+(featBadges(i)||'<span class="feat none">'+ico("tag",12)+'Add feature</span>')+'<span class="chev"></span></button>':featBadges(i);
+ const at=n=>!i.href?null:ACT?"item/"+i.id+"?file="+encodeURIComponent(n):i.href.replace(/\/$/,"")+"/"+n.split("/").map(encodeURIComponent).join("/");
+ const hit=new Set(i.in||[]),names=[...hit,...i.inner.filter(n=>!hit.has(n))],FEW=8;
+ const doc=n=>'<li'+(hit.has(n)?' class="hit"':"")+'>'+(at(n)?'<a target="_blank" rel="noopener noreferrer" href="'+esc(at(n))+'">'+esc(n)+'</a>':esc(n))+'</li>';
+ const inside=!names.length?"":'<h3>Documents inside</h3><ul class="inside">'+names.slice(0,FEW).map(doc).join("")+'</ul>'+
+  (names.length>FEW?'<ul class="inside" id="irest" hidden>'+names.slice(FEW).map(doc).join("")+'</ul><button class="link" id="iall" aria-expanded="false">Show all '+names.length+'</button>':"")+
+  (i.innerTotal>names.length?'<p class="lbl">The first '+names.length+' of '+i.innerTotal+' are listed.</p>':"");
  d.style.setProperty("--c",color(i.g));d.dataset.id=i.id;
  d.innerHTML='<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+
- '<div class="dbadges">'+kind+'<span class="proj">'+esc(i.project)+'</span>'+states(i)+'</div>'+
+ '<div class="dbadges">'+kind+'<span class="proj">'+esc(i.project)+'</span>'+feats+fromBadge(i)+states(i)+'</div>'+
  (edit?'<div id="km" class="kmenu" hidden></div>':"")+
  '<div class="acts2">'+(i.href?'<a class="btn primary" id="op" target="_blank" rel="noopener noreferrer" href="'+esc(i.href)+'">Open</a>':"")+'</div>'+
  (ACT?'<div class="ov" hidden></div>':"")+
  sorting+
+ inside+
  '<dl class="facts">'+facts+'</dl>'+
  (chain.length>1?'<p class="lbl">Versions, newest first</p><div class="versions">'+chain.map(c=>c===i?'<span class="me">'+esc(c.title)+' (this one)</span>':'<button data-v="'+c.id+'">'+esc(c.title)+(c.status==="superseded"?" (old)":"")+'</button>').join("")+'</div>':"")+
  (events.length?'<h3>History</h3><div class="hist">'+events.slice(0,3).map(hist).join("")+'</div>'+(events.length>3?'<div class="hist" id="hrest" hidden>'+events.slice(3).map(hist).join("")+'</div><button class="link" id="hall" aria-expanded="false">Show all '+events.length+'</button>':""):"")+
@@ -463,6 +502,7 @@ function openItem(id){
  q("#dpath").onclick=()=>copy(i.location,"Copied");
  q("#dcopy").onclick=()=>copy(i.id,"Copied "+i.id);
  for(const b of $$("[data-v]",d))b.onclick=()=>openItem(b.dataset.v);
+ if(q("#iall"))q("#iall").onclick=e=>{const on=q("#irest").hidden;q("#irest").hidden=!on;e.target.textContent=on?"Show fewer":"Show all "+names.length;e.target.setAttribute("aria-expanded",on)};
  if(q("#hall"))q("#hall").onclick=e=>{const on=q("#hrest").hidden;q("#hrest").hidden=!on;e.target.textContent=on?"Show fewer":"Show all "+events.length;e.target.setAttribute("aria-expanded",on)};
  if(ACT)ACT.wireDrawer(i,edit)}
 function closeItem(){const d=$("#drawer");if(!d.classList.contains("open"))return;d.classList.remove("open");const a=document.activeElement;if(back&&back.isConnected&&(!a||a===document.body||d.contains(a)))back.focus()}
@@ -477,7 +517,7 @@ document.addEventListener("click",e=>{
  if(!from.some(keep)&&!e.composedPath().some(keep))closeItem()});
 /* The dashboard's own bar is outside too: it closes an open menu, else the drawer. */
 try{if(parent!==window){
- const outer=()=>{const m=$("#km");if(m&&!m.hidden)return $("#kb").click();if(st.dd&&$("#dd"))return openDd(false);const d=$("#drawer"),a=document.activeElement;if(d.contains(a))a.blur();closeItem()};
+ const outer=()=>{const m=$("#km");if(m&&!m.hidden)return m.from.click();if(st.dd&&$("#dd"))return openDd(false);const d=$("#drawer"),a=document.activeElement;if(d.contains(a))a.blur();closeItem()};
  parent.document.addEventListener("click",outer);addEventListener("pagehide",()=>parent.document.removeEventListener("click",outer))}}catch(e){}
 
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(st.dd)openDd(false);else closeItem()}});

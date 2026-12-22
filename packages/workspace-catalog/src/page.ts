@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { PANEL_CSS, workspaceRoot } from "@squadrant/shared";
 import { featuresOf, fromOf, innerDocuments, type Ctx } from "./catalog.js";
 import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
-import { folderRule } from "./actions.js";
+import { folderRule, MAX_FILE_BYTES } from "./actions.js";
 import { ACTIONS_SCRIPT } from "./page-actions.js";
 import { PAGE_STYLE, pageScript } from "./page-client.js";
 import { countsFrom, expiresAt, isDeletable, status } from "./retention.js";
@@ -63,7 +63,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   const lastScan = ctx?.store.getState(SCAN_STATE_KEY);
   const actions = links === "panel";
   const data = {
-    actions, projects: [...new Set(ctx?.roots.filter((r) => !r.listed).map((r) => r.project) ?? [])].sort(), features: kinds.features,
+    actions, projects: [...new Set(ctx?.roots.filter((r) => !r.listed).map((r) => r.project) ?? [])].sort(), features: kinds.features, maxFile: MAX_FILE_BYTES,
     catalog: ctx !== null, root: workspaceRoot(), kindsFile: kindsFile(), groups, events, lastScan: lastScan ? JSON.parse(lastScan) : null,
     kinds: Object.fromEntries(Object.entries(kinds.kinds).map(([k, d]) => [k, { describe: d.describe, kept: keptText(d.retention), retention: d.retention, group: groupOf(kinds, k).id }])),
     items: items.map(({ hash: _hash, ...i }, n) => {

@@ -21,10 +21,10 @@ function reload(open){
 
 const layer=document.createElement("div");layer.className="layer";layer.hidden=true;document.body.appendChild(layer);
 let dlg=null;
-function closeDialog(){const dirty=dlg&&dlg.dirty;dlg=null;layer.hidden=true;layer.innerHTML="";if(dirty)reload()}
+function closeDialog(){const d=dlg,dirty=d&&d.dirty;dlg=null;layer.hidden=true;layer.innerHTML="";if(dirty&&!d.busy)reload()}
 /* A click on the backdrop closes a dialog, unless something in it was typed or chosen. */
 let downOn=null;
-const started=()=>dlg&&(dlg.typed||dlg.kind||dlg.all||dlg.title||dlg.note||(dlg.sel&&dlg.sel.size));
+const started=()=>dlg&&((dlg.type==="drop"&&dlg.rows.some(r=>!r.done&&!r.refused))||dlg.typed||dlg.kind||dlg.all||dlg.title||dlg.note||(dlg.sel&&dlg.sel.size));
 layer.addEventListener("pointerdown",e=>{downOn=e.target});
 layer.addEventListener("input",e=>{if(dlg&&e.target.closest("form"))dlg.typed=true});
 layer.addEventListener("click",e=>{if(e.target===layer&&downOn===layer&&!started())closeDialog()});
@@ -77,6 +77,69 @@ function openLink(){
  q("#lf").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const r=await call("addLink",{url:q("#lu").value.trim(),project:q("#lp").value,title:q("#lt").value.trim(),note:q("#ln").value.trim()});busy=false;if(!r.ok){q("#le").textContent=r.message;return}closeDialog();reload()};
  q("#lx").onclick=closeDialog;q("#lu").focus();
 }
+
+/* ---------- filing dropped files ---------- */
+const dropKinds=()=>kindNames().filter(k=>k!=="link");
+const featureList=p=>Object.hasOwn(D.features,p)?D.features[p]:[];
+/** The feature a file name starts with, as the catalog reads it. */
+const featureIn=(p,name)=>{const n=name.replace(/^\d{4}-\d{2}-\d{2}[-_ ]*/,"").toLowerCase();return featureList(p).filter(f=>n.startsWith(f)&&!/^[\p{L}\p{N}]/u.test(n.slice(f.length))).sort((a,b)=>b.length-a.length)[0]||""};
+const EXT_KIND={md:"report",html:"research"};
+/* A kind the name says, else by its type, else a source: what came from outside. */
+const guessKind=name=>{const low=name.toLowerCase(),named=dropKinds().find(k=>new RegExp("(^|[^a-z])"+k+"s?([^a-z]|$)").test(low));return [named,EXT_KIND[low.split(".").pop()],"source"].find(k=>k&&dropKinds().includes(k))||dropKinds()[0]};
+/* The project being looked at, else one the name says, else the one worked on last. */
+function guessProject(name){
+ const low=name.toLowerCase(),shown=[...st.projects].filter(p=>D.projects.includes(p));
+ if(shown.length===1)return shown[0];
+ const last=ITEMS.filter(i=>!i.from&&D.projects.includes(i.project)).sort((a,b)=>a.updatedAt<b.updatedAt?1:-1)[0];
+ return D.projects.find(p=>low.includes(p))||D.projects.find(p=>featureIn(p,name))||(last?last.project:D.projects[0])}
+const encode=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=no;r.readAsDataURL(file)});
+function openDrop(files){
+ dlg={type:"drop",busy:false,dirty:false,rows:files.map(f=>{const project=guessProject(f.file.name);
+  return {file:f.file,project,kind:guessKind(f.file.name),feature:featureIn(project,f.file.name),title:f.file.name.replace(/\.[^.]+$/,"")||f.file.name,done:null,undone:false,
+   refused:f.folder?"A folder cannot be filed from here. Drop the files in it.":f.file.size>D.maxFile?"Over the limit of "+fmt(D.maxFile)+".":"",error:""}})};
+ modal("");drawDrop()}
+function drawDrop(){
+ const el=layer.firstChild,d=dlg,left=d.rows.filter(r=>!r.done&&!r.refused);
+ const options=(list,at,first)=>(first?'<option value="">'+first+'</option>':"")+list.map(x=>'<option value="'+esc(x)+'"'+(x===at?" selected":"")+'>'+esc(x)+'</option>').join("");
+ el.innerHTML='<h2>'+(d.rows.length===1?"File a document":"File "+d.rows.length+" documents")+'</h2><form class="f" id="df"><p class="sub">A copy goes into the workspace. The original stays where it is.</p>'+
+  d.rows.map((r,n)=>'<fieldset class="drow" data-n="'+n+'"><legend>'+esc(r.file.name)+'</legend>'+
+   (r.refused?'<div class="err">'+esc(r.refused)+'</div>':
+    r.done?'<div class="'+(r.undone?"sub":"saved")+'">'+(r.undone?"Taken back. It is not in the workspace.":ico("check",14)+" "+esc(r.done.message)+' <button type="button" class="link" data-undo>Undo</button>')+'</div>'+(r.error?'<div class="err" role="alert">'+esc(r.error)+'</div>':""):
+    '<div class="two"><label>Kind<select data-v="kind">'+options(dropKinds(),r.kind)+'</select></label><label>Project<select data-v="project">'+options(D.projects,r.project)+'</select></label></div>'+
+    (featureList(r.project).length?'<label>Feature<select data-v="feature">'+options(featureList(r.project),r.feature,"No feature")+'</select></label>':"")+
+    '<label>Title<input data-v="title" autocomplete="off" value="'+esc(r.title)+'"></label>'+
+    '<div class="line">'+consequence(r.kind,[{mode:"managed",quiet:0}])+'</div>'+
+    (r.error?'<div class="err" role="alert">Not saved: '+esc(r.error)+'</div>':""))+
+  '</fieldset>').join("")+
+  '<div class="foot"><button type="button" class="btn" id="fx">'+(left.length?"Cancel":"Close")+'</button>'+(left.length?'<button class="btn primary"'+(d.busy?" disabled":"")+'>'+(left.length===1?"Save":"Save "+left.length+" files")+'</button>':"")+'</div></form>';
+ const q=s=>el.querySelector(s);
+ q("#fx").onclick=closeDialog;
+ for(const s of el.querySelectorAll("[data-v]")){const r=d.rows[s.closest(".drow").dataset.n],k=s.dataset.v;
+  if(s.tagName==="INPUT")s.oninput=()=>{r.title=s.value};
+  else s.onchange=()=>{r[k]=s.value;if(k==="project")r.feature=featureIn(r.project,r.file.name);drawDrop();const at=el.querySelector('[data-n="'+d.rows.indexOf(r)+'"] [data-v="'+k+'"]');if(at)at.focus()}}
+ for(const b of el.querySelectorAll("[data-undo]"))b.onclick=async()=>{const r=d.rows[b.closest(".drow").dataset.n],res=await call("unfile",{id:r.done.id});r.undone=res.ok;r.error=res.ok?"":res.message;d.dirty=true;if(dlg===d)drawDrop();else reload()};
+ /* One request a file, so one that is refused does not take the others with it. */
+ q("#df").onsubmit=async e=>{e.preventDefault();if(d.busy)return;d.busy=true;drawDrop();
+  for(const r of left){
+   let res;try{res=await call("file",{name:r.file.name,data:await encode(r.file),kind:r.kind,project:r.project,feature:r.feature,title:r.title.trim()})}catch(x){res={ok:false,message:"The file could not be read."}}
+   if(res.ok){r.done=res;r.error="";d.dirty=true}else r.error=res.message;
+   if(dlg!==d)break;drawDrop()}
+  d.busy=false;d.typed=false;if(dlg===d)drawDrop();else if(d.dirty)reload()};
+ if(!el.contains(document.activeElement)){el.tabIndex=-1;el.focus()}}
+/* A file dragged in from outside; a picture dragged within the page is not one. */
+const dropHint=document.createElement("div");dropHint.className="dropping";dropHint.textContent="Drop to file a copy in the workspace";dropHint.hidden=true;document.body.appendChild(dropHint);
+let own=false;
+document.addEventListener("dragstart",()=>{own=true});
+document.addEventListener("dragend",()=>{own=false});
+const outside=e=>!own&&e.dataTransfer&&[...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragover",e=>{if(!outside(e))return;e.preventDefault();e.dataTransfer.dropEffect="copy";dropHint.hidden=false});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget)dropHint.hidden=true});
+document.addEventListener("drop",e=>{if(!outside(e))return;e.preventDefault();dropHint.hidden=true;
+ const files=[...e.dataTransfer.items].filter(x=>x.kind==="file").map(x=>({folder:!!(x.webkitGetAsEntry()||{}).isDirectory,file:x.getAsFile()})).filter(x=>x.file);
+ if(!files.length)return;
+ if(dlg){toast("Close this dialog first");return}
+ if(!D.projects.length){toast("No catalog yet, so there is nowhere to file it");return}
+ closeItem();openDrop(files)});
 
 /* ---------- sort dialog ---------- */
 function openSort(id){
@@ -221,12 +284,22 @@ function wireDrawer(i,edit){
   box.insertAdjacentHTML("afterend",'<div class="confirm" role="alert"><p>'+consequence(k,[i])+'</p><div class="row2"><button class="btn sure" id="yes">Set as '+esc(k)+'</button><button class="btn" id="no">Cancel</button></div></div>');
   q("#yes").onclick=()=>apply(k);q("#no").onclick=()=>{q(".confirm").remove();box.focus()};q("#yes").focus()};
  const menu=(open,from)=>{const m=q("#km"),b=q("#kb");if(!m)return;m.hidden=!open;b.setAttribute("aria-expanded",open);
+  if(q("#fb"))q("#fb").setAttribute("aria-expanded",false);
   if(!open)return;
   m.from=from||b;
   m.innerHTML=kindNames().map(k=>'<button class="kopt'+(k===i.kind?" on":"")+'" data-k="'+k+'" style="--c:'+color(K[k].group)+'"'+(k===i.kind?' aria-current="true"':"")+'>'+ico(D.groups[K[k].group].icon,15)+'<span><b>'+esc(k)+'</b><small>'+esc(short(k,i))+'</small></span></button>').join("");
   for(const o of $$(".kopt",m))o.onclick=()=>o.dataset.k===i.kind?menu(false):pick(o.dataset.k,o);
   placeMenu(m);(m.querySelector(".on")||m.firstChild).focus()};
- if(q("#kb"))q("#kb").onclick=()=>menu(q("#km").hidden);
+ /* Features are changed the same way, one a click; the names are the project's list in kinds.yaml. */
+ const featureMenu=open=>{const m=q("#km"),b=q("#fb");m.hidden=!open;b.setAttribute("aria-expanded",open);q("#kb").setAttribute("aria-expanded",false);
+  if(!open)return;
+  m.from=b;
+  const list=featureList(i.project),has=f=>i.features.includes(f);
+  m.innerHTML=list.map(f=>'<button class="kopt'+(has(f)?" on":"")+'" data-ft="'+esc(f)+'" aria-pressed="'+has(f)+'">'+ico(has(f)?"check":"tag",15)+'<span><b>'+esc(f)+'</b></span></button>').join("");
+  for(const o of $$(".kopt",m))o.onclick=async()=>{if(busy)return;busy=true;const f=o.dataset.ft,res=await call("features",{id:i.id,features:list.filter(x=>x===f?!has(x):has(x))});busy=false;if(!res.ok)return;undo={id:i.id,features:i.features};reload(i.id)};
+  placeMenu(m);(m.querySelector(".on")||m.firstChild).focus()};
+ if(q("#fb"))q("#fb").onclick=()=>featureMenu(q("#km").hidden||q("#km").from!==q("#fb"));
+ if(q("#kb"))q("#kb").onclick=()=>menu(q("#km").hidden||q("#km").from===q("#fb"));
  if(q("#allk"))q("#allk").onclick=()=>menu(q("#km").hidden,q("#allk"));
  for(const b of $$("[data-pick]",d))b.onclick=()=>pick(b.dataset.pick,b);
  if(q("#mk"))q("#mk").onclick=()=>{closeItem();openKind(i.proposed)};
@@ -251,12 +324,12 @@ function placeMenu(m){
  m.style.maxHeight="320px";const up=below<Math.min(m.scrollHeight+2,320)&&above>below;
  m.style.left=c.left+"px";m.style.width=c.width+"px";m.style.top=up?"auto":a.bottom+8+"px";m.style.bottom=up?innerHeight-a.top+8+"px":"auto";
  m.style.maxHeight=Math.min(320,up?above:below)+"px"}
-function closeMenu(){const m=openMenu();if(!m)return;m.hidden=true;$("#kb").setAttribute("aria-expanded",false);
+function closeMenu(){const m=openMenu();if(!m)return;m.hidden=true;for(const b of $$("#kb,#fb"))b.setAttribute("aria-expanded",false);
  if(!document.activeElement||document.activeElement===document.body||m.contains(document.activeElement))m.from.focus()}
 /* capture phase: Escape closes the menu before it can close the drawer */
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&openMenu()){e.stopPropagation();closeMenu()}},true);
 /* The first click outside an open menu only closes it. */
-document.addEventListener("click",e=>{const m=openMenu();if(!m||m.contains(e.target)||m.from.contains(e.target)||$("#kb").contains(e.target))return;e.preventDefault();e.stopPropagation();closeMenu()},true);
+document.addEventListener("click",e=>{const m=openMenu();if(!m||m.contains(e.target)||m.from.contains(e.target)||e.target.closest("#kb,#fb"))return;e.preventDefault();e.stopPropagation();closeMenu()},true);
 /* Tabbing away closes it; a mouse press is left to the click below. */
 document.addEventListener("focusout",e=>{const m=held?null:openMenu(),to=e.relatedTarget;if(m&&to&&!m.contains(to)&&to!==m.from)closeMenu()});
 $("#drawer").addEventListener("scroll",()=>{const m=openMenu();if(m)placeMenu(m)});
@@ -280,6 +353,6 @@ function after(s){
  if(!u)return;
  const b=document.createElement("button");b.id="undo";b.textContent="Undo";t.classList.add("act");t.appendChild(b);
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
- b.onclick=async()=>{off();const r=await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
+ b.onclick=async()=>{off();const r=u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
 ACT={openSort,sortingHtml,moreHtml,wireDrawer,restore,after};
 `;
