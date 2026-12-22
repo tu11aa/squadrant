@@ -9,7 +9,12 @@ import { FILING_LOG } from "../store.js";
 import { world, type World } from "./helpers.js";
 
 let w: World;
-beforeEach(() => { w = world(); });
+beforeEach(() => {
+  w = world();
+  // Each apply names its undo list after the time: two inside one millisecond would collide here (never from the CLI, one apply per run).
+  let tick = 0;
+  w.ctx.now = () => new Date(Date.now() + tick++);
+});
 afterEach(() => { w.dispose(); });
 const at = (rel: string) => w.ctx.store.byLocation(path.join(w.ws, rel));
 const tree = () => Object.fromEntries(listFiles(w.ws).map((f) => [f, fs.readFileSync(path.join(w.ws, f), "utf8")]));
