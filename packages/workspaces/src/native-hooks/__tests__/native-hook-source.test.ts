@@ -112,6 +112,8 @@ describe("installClaudeHooks — basic installation", () => {
     // #1268: and to Write, for the workspace catalog
     expect(result.hooks.PostToolUse[1]).toMatchObject({ matcher: "Write", hooks: [{ command: `${HOOK_CMD} claude workspace-record` }] });
     expect(result.hooks.PostToolUse).toHaveLength(2);
+    // #1268: the workspace's turn-end check is an entry of its own, so the lifecycle Stop command stays what it was
+    expect(result.hooks.Stop.map((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command))).toEqual([[`${HOOK_CMD} claude stop`], [`${HOOK_CMD} claude workspace-turn-end`]]);
     // PreToolUse: catch-all (matcher "") and AskUserQuestion-specific (matcher "AskUserQuestion")
     const hasCmd = (entries: unknown[], cmd: string): boolean =>
       entries.some(
