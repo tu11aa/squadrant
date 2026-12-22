@@ -168,7 +168,7 @@ describe("installClaudeHooks — idempotency (D4: re-run-safe)", () => {
     expect(written2).toHaveLength(0);
     // And the first result has exactly one entry per event (no duplication).
     const result = JSON.parse(afterFirst);
-    expect(result.hooks.Stop).toHaveLength(1);
+    expect(result.hooks.Stop).toHaveLength(2); // stop, workspace-turn-end
     expect(result.hooks.SessionEnd).toHaveLength(1);
   });
 });
@@ -292,7 +292,7 @@ describe("installClaudeHooks — #872 absolute CLI command", () => {
     installClaudeHooks(opts);
 
     const result = JSON.parse(written[0].content);
-    expect(commandsOf(result.hooks.Stop)).toEqual([`${CLI} hooks claude stop`]);
+    expect(commandsOf(result.hooks.Stop)).toEqual([`${CLI} hooks claude stop`, `${CLI} hooks claude workspace-turn-end`]);
     expect(commandsOf(result.hooks.PermissionRequest)).toEqual([`${CLI} gate claude permission-request`]);
   });
 
@@ -317,8 +317,8 @@ describe("installClaudeHooks — #872 absolute CLI command", () => {
     installClaudeHooks(opts);
 
     const result = JSON.parse(written[0].content);
-    expect(commandsOf(result.hooks.Stop)).toEqual(["my-tool on-stop", `${CLI} hooks claude stop`]);
-    expect(commandsOf(result.hooks.SessionStart)).toEqual([`${CLI} hooks claude session-start`, `${CLI} hooks claude profile-session-start`, `${CLI} hooks claude captain-core`]);
+    expect(commandsOf(result.hooks.Stop)).toEqual(["my-tool on-stop", `${CLI} hooks claude stop`, `${CLI} hooks claude workspace-turn-end`]);
+    expect(commandsOf(result.hooks.SessionStart)).toEqual([`${CLI} hooks claude session-start`, `${CLI} hooks claude profile-session-start`, `${CLI} hooks claude captain-core`, `${CLI} hooks claude workspace-session-start`]);
     expect(commandsOf(result.hooks.PermissionRequest)).toEqual([`${CLI} gate claude permission-request`]);
     expect(log.mock.calls.some(([m]) => /repointed 3 squadrant hook/.test(m))).toBe(true);
   });

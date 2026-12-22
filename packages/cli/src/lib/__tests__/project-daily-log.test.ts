@@ -30,6 +30,13 @@ describe("readProjectDailyLog (#983)", () => {
     expect((await readProjectDailyLog("p", config, "2026-10-15"))?.blockers).toEqual(["new"]);
   });
 
+  it("reads a log written where workspace new says, before the older folder", async () => {
+    put(ws(), "## Blocked\n- older\n");
+    fs.mkdirSync(path.join(ws(), "logs"));
+    fs.writeFileSync(path.join(ws(), "logs", "daily-log-2026-10-15.md"), "## Blocked\n- newest\n");
+    expect((await readProjectDailyLog("p", config, "2026-10-15"))?.blockers).toEqual(["newest"]);
+  });
+
   it("falls back to the spoke's daily-logs/", async () => {
     put(path.join(tmp, "spoke"), "## Blocked\n- old\n");
     expect((await readProjectDailyLog("p", config, "2026-10-15"))?.blockers).toEqual(["old"]);

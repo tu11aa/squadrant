@@ -77,6 +77,7 @@ guided first run — come back here when you need the details.
 | `squadrant workspace find <words...> [--kind] [--project] [--feature] [--body] [--all] [--json]` | Find current documents, and the documents inside a folder that is one document; says how many replaced, expired or missing ones it left out. |
 | `squadrant workspace show <id> [--json]` | One document: details, versions, history. |
 | `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one. Moves no file. |
+| `squadrant workspace move <from> <to>` / `--list <file>` [`--apply`] [`--recent`] / `--undo <list>` | Move documents with their entries. Shows the plan; `--apply` moves and writes an undo list. |
 | `squadrant workspace close <id>` / `--pr <n>` / `--task <t>` | The work is done: start the retention clock. |
 | `squadrant workspace snapshot <id>` | Keep a copy of the current content before a large rewrite. |
 | `squadrant workspace scan [--dry-run] [--project <p>] [--json]` | Bring the catalog in line with the disk. The first run creates it. |
@@ -744,9 +745,9 @@ KB spec K7 / §4 splits storage by lifecycle. Per-project exchange lives in **`~
   handoff.json            # live handoff (write-handoff.sh); read-handoff.sh archives it into handoffs/
   captain-sessions.jsonl  # captain session registry (SessionStart hook, read by `handoff facts`)
   handoffs/               # archived handoffs, <date>[-N].json
-  side-handoffs/          # side-session records, <topic>.md
+  side-handoffs/          # older side-session records; new ones are reports in artifacts/ (#1268)
   inbox/
-  artifacts/              # dated, immutable: reports/ research/ findings/ recaps/ plans/ daily-logs/
+  artifacts/              # documents, one folder per kind: see Workspace catalog below
 ```
 
 - `workspacePath(project)` in `@squadrant/shared` is the one helper. `SQUADRANT_WORKSPACE_DIR` overrides the root (`SQUADRANT_ARCHIVE_DIR` does the same for `~/squadrant/archive`).
@@ -754,7 +755,7 @@ KB spec K7 / §4 splits storage by lifecycle. Per-project exchange lives in **`~
 - The scripts keep their argv: `write-handoff.sh`, `read-handoff.sh` and `record-side-handoff.sh` take a project name, a workspace path, or an old spoke path, and use only its basename as the project. (A custom `--spoke` path whose basename is not the project name maps to the wrong workspace dir.)
 - **`handoff facts` checkpoint and size.** The checkpoint is the newest of `workspace/<p>/handoffs/*.json` and the not-yet-archived `workspace/<p>/handoff.json` (by mtime), because facts runs before `read-handoff.sh` archives the live file. When the live file wins, the output reports `checkpoint.live: true` with `content: null` (the captain reads that file separately); an archived checkpoint is still printed in full (the fallback when no `handoff.json` exists). The captain startup contract reads the handoff with `squadrant handoff read` (below), not from `checkpoint.content` (#1155). The claude-mem section keeps `latestSessionSummary` and the 5 newest decisions, each text capped at 600 characters.
 - **`handoff read <project> [--keep]` (#1155).** The one handoff reader; `read-handoff.sh` is now a shim that execs it. It looks for the live `handoff.json` (workspace, then the legacy spoke), else the newest archive across `workspace/<p>/handoffs/` and the legacy `handoffs/`, and archives the live file once read (`--keep` skips that). It prints JSON: `{ exists, handoff, fresh, ageDays, source: "live"|"archive", path, archivedTo, warning, instruction, sessionsToRead[] }`. `fresh` is true only if the handoff was written today or yesterday (local days) AND no other captain session (never the running one, excluded by `CLAUDE_CODE_SESSION_ID`) had activity more than 10 minutes after `written_at`. Activity is the transcript mtime, not `startedAt`, so a multi-day session that wrote the handoff and kept working is caught. When `fresh` is false, `instruction` says to read the transcripts in `sessionsToRead` (newest activity first, at least the newest in full) before reporting ready, with or without a handoff; with no handoff at all it lists sessions active in the last 7 days. Each entry has `name`, `sessionId`, `startedAt`, `lastActivity`, `endedAt` (the SessionEnd time the captain's SessionEnd hook appended to `captain-sessions.jsonl` as an `{event:"end"}` line, else `no end recorded (last activity …)`; an end earlier than later activity is ignored as a resumed session), `activeDays`, `wroteHandoff` (a Bash tool call actually ran `write-handoff.sh`), `transcriptPath` and `transcriptMissing` (the transcript file is gone: listed, not readable, and noted in `warning`). `name` is the transcript's `customTitle` when it has one. If the session id is unknown, no sessions are listed and `fresh` is false with a warning. Chosen over extending `handoff facts` because `facts` is read-only and `read` archives.
-- **Dual-read for one version.** `handoff read` and `handoff facts` fall back to `handoff.json` in the old spoke (the path passed in, or `~/squadrant-hub/spokes/<p>/`). `handoff facts` reads checkpoints and session records from both, and `standup`/`retro` read daily logs from both.
+- **Dual-read for one version.** `handoff read` and `handoff facts` fall back to `handoff.json` in the old spoke (the path passed in, or `~/squadrant-hub/spokes/<p>/`). `handoff facts` reads checkpoints and session records from both, and `standup`/`retro` read daily logs from both (first `artifacts/logs/daily-log-<date>.md`, then the older `artifacts/daily-logs/<date>.md`).
 - Learnings, captured skills and the wiki stay in the spoke until KB phase 4b. `spokeVault`/`hubVault` stay in the config as deprecated aliases. `record-learning.sh` / `capture-skill.sh` / `wiki-ingest.sh` create a missing spoke dir; `wiki-query.sh` / `wiki-log.sh` are a no-op on one.
 
 **`squadrant migrate kb [--dry-run]`** moves an existing home to this layout (KB spec §10). It prints one line per batch: `would-move`/`moved`, `would-archive`/`archived`, `skipped` or `copied` (cross-device: the original stays).
@@ -808,6 +809,9 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 | `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
 | `kinds.yaml` | Yours. Written once with the defaults; after that only `kinds --apply` replaces it, and only when you ask. |
 | `.catalog/kinds-backup/` | The file as it was before each `kinds --apply`. |
+| `.catalog/filing.log` | Append only, for people: one line each time a document is filed, sorted or moved (time, what, id, kind, path, from where, by whom). |
+| `.catalog/moves/` | The undo list of each `move --apply`. |
+| `.catalog/undone/` | Copies taken back with Undo after a drop on the page. |
 
 **Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). Older names and places keep working and are not renamed.
 
@@ -833,11 +837,22 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 
 `scan` follows a renamed or moved file by its content and marks one that vanished as missing. Squadrant's own state (`handoff.json`, `handoffs/`, `inbox/`, the session registry) is skipped.
 
+**At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for captain, crew and side sessions, catches what the `Write` hook cannot see: files made by a shell command or a script. It looks for documents that appeared in the workspace since the session's last turn end and that its transcript names (the file, or the odd folder it is in), and records them. If one is unsorted, or lies outside `<project>/artifacts/`, the session is asked once to sort or move it, and may then stop.
+
+- It asks about a document once, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
+- It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong.
+- The lifecycle hook `squadrant hooks claude stop` is separate and unchanged: the captain gets the crew's own last message at once. While the crew sorts, its task shows as working again for a moment.
+- Off switch: `defaults.documentTurnCheck: "off"`. Agents other than Claude have no such hook; the daily scan covers them.
+
+**At session start** those sessions also get three lines (`workspace-session-start`): how to ask for a place, the kinds with one line each, and the features of the project; at most 2,500 characters, and not on resume.
+
 **When a document cannot be sorted.** The file is saved and recorded first. Then the hook hands the session a note beside the result of its own `Write` (`additionalContext`): the full path, a guess when the file name has one, the kinds with their descriptions, and two commands: `add --kind`, or `add --propose-kind` with a group and a reason. The file stays where it is and nothing is refused. An ignored note leaves the document in the inbox. Crews and plain sessions get the same note.
 
 - Once per folder and session. An unknown folder is one document, so only its first file triggers the note. Recognised places, edits and code repositories never do.
 - A document written to a temp folder gets one line per session: files there get deleted, use `workspace new` to keep one.
 - Off switch: `defaults.documentSuggestions: "off"` in `~/.config/squadrant/config.json` (unset means on; read on every write). Recording goes on.
+
+**Moving documents.** `workspace move <from> <to>` (a slash at the end of `<to>`: into that folder) or `--list <file>` with `<old path><tab><new path>` per line. Paths are absolute or start at the workspace root. It shows the plan; `--apply` moves the files with their entries and prints the `--undo <list>` command that puts everything back. All of the list moves or none of it. It refuses when something is at the new place, a path is outside the projects of the workspace or belongs to squadrant, or a file changed in the last 10 minutes (`--recent` allows that). Folders left empty are removed. A document that waited to be sorted takes the kind of its new place. The old path keeps working in `find` and on the page.
 
 **Changing kinds and rules.** `squadrant workspace kinds` shows documents per kind and how many each rule decides. To change the file, edit a copy, then:
 
@@ -867,7 +882,7 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 - **Status** — `write-status.sh` does not exist and nothing else writes `status.md` today; existing files are left in place as history but are no longer read by `squadrant status`/`standup`/`retro` ([#630](https://github.com/tu11aa/squadrant/issues/630) tracks a real persisted work-tracking store).
 - **Dashboard** — `squadrant dashboard --pane` opens a refreshing sidebar pane in cmux that lists every project's live state, queried from the squadrant daemon's task records. `squadrant dashboard sync-hub` mirrors each spoke `status.md` into `{hubVault}/projects/` so the hub vault's `dashboard.md` Dataview query renders the same data inside Obsidian.
 - **Handoff files** — captain writes when in-flight work needs to survive into tomorrow; skipped on uneventful sessions. Live in `~/squadrant/workspace/<p>/` (#983).
-- **Daily logs** — captain writes when the day produced something worth a log; not on a schedule. Live in `~/squadrant/workspace/<p>/artifacts/daily-logs/` (#983).
+- **Daily logs** — captain writes when the day produced something worth a log; not on a schedule. Live in `~/squadrant/workspace/<p>/artifacts/logs/daily-log-<date>.md` (the older `daily-logs/` is still read).
 - **Learnings** — recorded when a captain encounters a genuinely surprising or reusable pattern.
 - **Wiki** — compiled, indexed knowledge pages in spoke vaults (`wiki/pages/`); promoted from learnings when worth maintaining.
 - **Hub Wiki** — cross-project knowledge aggregated by an on-demand `squadrant command --task wiki-aggregate` run.

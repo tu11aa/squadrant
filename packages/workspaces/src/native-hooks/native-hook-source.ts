@@ -28,9 +28,13 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["SessionStart",     "profile-session-start"],
   // #1109: the captain-ops core after a compact — its own command, so its own additionalContext string (Claude caps one at ~10k).
   ["SessionStart",     "captain-core"],
+  // #1268: how to save a document, the kinds and the project's features — its own command and string too.
+  ["SessionStart",     "workspace-session-start"],
   ["UserPromptSubmit", "prompt-submit"],
   ["PreToolUse",       "pre-tool-use"],
   ["Stop",             "stop"],
+  // #1268: may keep the session going once to sort a new document. Apart from "stop", which reports every turn end; never a lifecycle event.
+  ["Stop",             "workspace-turn-end"],
   ["Notification",     "notification"],
   ["PreToolUse",       "ask-question", "AskUserQuestion"],
   ["SessionEnd",       "session-end"],

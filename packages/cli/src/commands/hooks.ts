@@ -22,7 +22,7 @@ import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
 import { runGatePermissionRequest } from "./gate.js";
 import { reportSessionActivity } from "../lib/session-activity-report.js";
-import { recordWrittenFile, WORKSPACE_HOOK_SUB } from "../lib/workspace-hook.js";
+import { recordWrittenFile, sessionStartText, TURN_END_HOOK_SUB, turnEndReason, WORKSPACE_HOOK_SUB, WORKSPACE_START_HOOK_SUB } from "../lib/workspace-hook.js";
 import { CAPTAIN_RECEIPT_SUBS, recordCaptainReceipts, reportPermissionWaiting } from "../lib/captain-receipts.js";
 
 const SOCK = DAEMON_SOCK_PATH;
@@ -313,6 +313,17 @@ export function hooksCommand(): Command {
       if (sub === WORKSPACE_HOOK_SUB) {
         const additionalContext = recordWrittenFile(payload, process.env);
         const out = additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } });
+        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+        process.exit(0);
+      }
+
+      // The other two of the catalog: a turn end that asks once about unsorted documents, and the lines at session start.
+      // Neither reports anything to the daemon; the "stop" and "session-start" commands beside them do.
+      if (sub === TURN_END_HOOK_SUB || sub === WORKSPACE_START_HOOK_SUB) {
+        const reason = sub === TURN_END_HOOK_SUB ? turnEndReason(payload, process.env) : undefined;
+        const additionalContext = sub === WORKSPACE_START_HOOK_SUB ? sessionStartText(payload, process.env) : undefined;
+        const out = reason ? JSON.stringify({ decision: "block", reason })
+          : additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } });
         if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
         process.exit(0);
       }

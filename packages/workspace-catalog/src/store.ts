@@ -29,6 +29,9 @@ export interface Store {
 }
 
 export const catalogDir = () => path.join(workspaceRoot(), ".catalog");
+/** Beside catalog.db, append only: time, what, id, kind, place, and the old place or kind, separated by tabs. */
+export const FILING_LOG = "filing.log";
+const FILED: Partial<Record<EventType, string>> = { created: "filed", reclassified: "sorted", moved: "moved" };
 export const catalogExists = (dir = catalogDir()) => fs.existsSync(path.join(dir, "catalog.db"));
 
 const COLUMNS = ["id", "kind", "project", "title", "location", "mode", "unit", "hash", "size", "status", "missing", "inbox",
@@ -73,6 +76,14 @@ export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; b
   const db: DatabaseSyncType = new DatabaseSync(memory ? dir : path.join(dir, "catalog.db"), { readOnly: o.readOnly ?? false });
   db.exec(`PRAGMA busy_timeout=${o.busyMs ?? 5000}`);
 
+  // One line per document that was filed, sorted or moved, for people to read; written once the change is in the database.
+  const filed: string[] = [];
+  const flush = () => {
+    const lines = filed.splice(0);
+    if (memory || !lines.length) return;
+    try { fs.appendFileSync(path.join(dir, FILING_LOG), lines.join("")); } catch { /* the event log in the database has it too */ }
+  };
+
   let inTx = false;
   const transaction = <T>(fn: () => T): T => {
     if (inTx) return fn();
@@ -81,8 +92,10 @@ export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; b
     try {
       const out = fn();
       db.exec("COMMIT");
+      flush();
       return out;
     } catch (e) {
+      filed.length = 0;
       db.exec("ROLLBACK");
       throw e;
     } finally {
@@ -101,8 +114,12 @@ export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; b
   const insertEvent = o.readOnly ? null : db.prepare("INSERT INTO events (item, type, at, by, detail) VALUES (?, ?, ?, ?, ?)");
   const byId = db.prepare("SELECT * FROM items WHERE id = ?");
   const byLoc = db.prepare("SELECT * FROM items WHERE location = ? AND status <> 'deleted'");
-  const record = (id: string, type: EventType, by: string, detail: Record<string, unknown>) =>
-    insertEvent!.run(id, type, new Date().toISOString(), by, JSON.stringify(detail));
+  const record = (id: string, type: EventType, by: string, detail: Record<string, unknown>) => {
+    const at = new Date().toISOString();
+    insertEvent!.run(id, type, at, by, JSON.stringify(detail));
+    const what = FILED[type], i = what && get(id);
+    if (i) filed.push([at, what, i.id, i.kind, i.location, ...(detail.from ? [`from ${detail.from}`] : []), `by ${by}`].map((f) => f.replace(/[\t\n]/g, " ")).join("\t") + "\n");
+  };
 
   const get = (id: string) => {
     const r = byId.get(id) as Row | undefined;
