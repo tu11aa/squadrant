@@ -1,0 +1,121 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { allRoots, classify, DEFAULT_KINDS_YAML, groupOf, KindsError, loadKinds, parseKinds } from "../kinds.js";
+
+let dir: string, file: string;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-kinds-")); file = path.join(dir, "kinds.yaml"); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+describe("loadKinds", () => {
+  it("writes the defaults once and never rewrites an existing file", () => {
+    const k = loadKinds(file);
+    expect(Object.keys(k.kinds).sort()).toEqual(["brief", "evidence", "link", "log", "meeting", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
+    expect(k.kinds.brief.retention).toEqual({ closed_days: 30, fallback_days: 60, then: "delete" });
+    expect(k.kinds.evidence.retention).toEqual({ closed_days: 14, fallback_days: 30, then: "delete" });
+    expect(k.kinds.scratch.retention).toEqual({ fallback_days: 7, then: "delete" });
+    expect(k.kinds.report.retention).toEqual({ fallback_days: 90, then: "hide" });
+    expect(k.kinds.spec.retention).toBe("keep");
+    fs.utimesSync(file, 1000, 1000);
+    loadKinds(file);
+    expect(fs.statSync(file).mtimeMs).toBe(1_000_000);
+  });
+
+  it("create: false uses the defaults and writes nothing", () => {
+    expect(loadKinds(file, { create: false }).kinds.spec).toBeDefined();
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it("every default kind sits in a group that carries label, colour and icon; a kind without one is Not sorted", () => {
+    const k = parseKinds(DEFAULT_KINDS_YAML, "x");
+    const by = (g: string) => Object.keys(k.kinds).filter((n) => groupOf(k, n).id === g);
+    expect(by("plans")).toEqual(["spec", "research", "proto"]);
+    expect(by("work")).toEqual(["report", "log", "brief"]);
+    expect(by("records")).toEqual(["meeting", "source", "link"]);
+    expect(by("short")).toEqual(["evidence", "scratch"]);
+    expect(by("tools")).toEqual(["tool"]);
+    expect(groupOf(k, "spec")).toMatchObject({ label: "Plans and designs", color: "--f-plans", icon: "plans" });
+    const bare = parseKinds("kinds: { unsorted: { describe: x, retention: keep }, cv: { describe: y, retention: keep } }", "x");
+    expect(groupOf(bare, "cv")).toMatchObject({ id: "unsorted", label: "Not sorted" });
+    expect(groupOf(bare, "gone-kind").id).toBe("unsorted");
+  });
+
+  const U = "unsorted: { describe: x, retention: keep }";
+  it.each([
+    ["broken YAML names the line", "kinds:\n  spec: { describe: x\nrules: [", /kinds\.yaml.*\(3:|line 3/s],
+    ["a rule naming an unknown kind", `kinds: { ${U} }\nrules: [{ kind: nope, match: "**" }]`, /nope/],
+    ["no unsorted kind", "kinds: { spec: { describe: x, retention: keep } }", /unsorted/],
+    ["retention without fallback_days", `kinds: { ${U}, brief: { describe: x, retention: { closed_days: 3, then: delete } } }`, /brief.*fallback_days/],
+    ["retention with a bad then", `kinds: { ${U}, brief: { describe: x, retention: { fallback_days: 3, then: burn } } }`, /brief.*then/],
+    ["an unknown group", `kinds: { ${U}, brief: { describe: x, retention: keep, group: zz } }`, /brief.*zz/],
+    ["a group colour that is no colour", `groups: { a: { label: A, color: "red;}" , icon: docs } }\nkinds: { ${U} }`, /group "a".*color/],
+    ["a misspelt section", `kinds: { ${U} }\nrule: []`, /rule/],
+    ["a rule without match", `kinds: { ${U} }\nrules: [{ kind: unsorted }]`, /match/],
+    ["a kind name that is no folder name", `kinds: { ${U}, "../x": { describe: x, retention: keep } }`, /\.\.\/x/],
+    ["an empty file", "", /kinds/],
+  ])("%s → KindsError", (_n, yaml, msg) => {
+    fs.writeFileSync(file, yaml);
+    expect(() => loadKinds(file)).toThrow(KindsError);
+    expect(() => loadKinds(file)).toThrow(msg);
+    expect(fs.readFileSync(file, "utf8")).toBe(yaml);
+  });
+
+  it("allRoots: one per project under the workspace root, then the file's own roots with ~ expanded", () => {
+    const k = parseKinds(`kinds: { ${U} }\nroots: [{ path: "~/x/raw", project: demo }]`, "x");
+    expect(allRoots(k, ["alpha"])).toEqual([
+      { path: path.join(process.env.SQUADRANT_WORKSPACE_DIR!, "alpha"), project: "alpha" },
+      { path: path.join(os.homedir(), "x/raw"), project: "demo" },
+    ]);
+  });
+});
+
+describe("classify (default rules)", () => {
+  const k = parseKinds(DEFAULT_KINDS_YAML, "x");
+  const cases: [string, boolean, string | null, boolean?][] = [
+    ["alpha/spec/2026-12-20-x.md", false, "spec"],
+    ["alpha/spec", true, null],
+    ["alpha/proto/order-v2", true, "proto"],
+    ["alpha/spec/nested", true, null],
+    ["alpha/spec/nested/a.md", false, "spec"],
+    ["alpha/constructor/x.md", false, "unsorted", true],
+    ["alpha/artifacts/proto/order-v2", true, "proto"],
+    ["alpha/artifacts", true, null],
+    ["alpha/artifacts/briefs", true, null],
+    ["alpha/artifacts/briefs/a.md", false, "brief"],
+    ["alpha/artifacts/briefs/old", true, null],
+    ["alpha/artifacts/briefs/old/a.md", false, "brief"],
+    ["alpha/side-handoffs/x.md", false, "brief"],
+    ["alpha/artifacts/plans/x.md", false, "spec"],
+    ["alpha/artifacts/research/topic", true, "research"],
+    ["alpha/artifacts/research/topic.md", false, "research"],
+    ["alpha/artifacts/daily-logs/2026-12-19.md", false, "log"],
+    ["alpha/artifacts/reports/ui-check-1", true, "evidence"],
+    ["alpha/artifacts/reports/1234-fix.md", false, "report"],
+    ["alpha/artifacts/crew-reports/a/b.md", false, "report"],
+    ["alpha/artifacts/live-check/run-1", true, "evidence"],
+    ["alpha/tools/mm-check", true, "tool"],
+    ["alpha/artifacts/tmp/q.txt", false, "scratch"],
+    ["alpha/artifacts/odd", true, null],
+    ["alpha/artifacts/odd/deep", true, "unsorted", true],
+    ["alpha/notes.md", false, "unsorted", true],
+    ["alpha/.hidden", false, "unsorted", true],
+    ["alpha/unsorted/a.md", false, "unsorted", true],
+  ];
+  it.each(cases)("%s (dir: %s) → %s", (rel, isDir, kind, inbox = false) => {
+    expect(classify(rel, isDir, k)).toEqual(kind === null ? null : { kind, unit: isDir ? "folder" : "file", inbox });
+  });
+
+  it("no rule at all: files are unsorted, folders are walked", () => {
+    const bare = parseKinds("kinds: { unsorted: { describe: x, retention: keep } }", "x");
+    expect(classify("alpha/a/b/c", true, bare)).toBeNull();
+    expect(classify("alpha/a/b/c.md", false, bare)).toEqual({ kind: "unsorted", unit: "file", inbox: true });
+  });
+
+  it("a file rule placed before the unknown-folder rule opens the folders it reaches into", () => {
+    const y = parseKinds(DEFAULT_KINDS_YAML.replace("rules:\n", 'rules:\n  - { kind: spec, match: "*/docs/v?/{plans,notes}/**" }\n'), "x");
+    expect(classify("alpha/docs/v2/plans", true, y)).toBeNull();
+    expect(classify("alpha/docs/v2/plans/a (1).md", false, y)!.kind).toBe("spec");
+    expect(classify("alpha/docs/v2/other", true, y)!.kind).toBe("unsorted");
+  });
+});
