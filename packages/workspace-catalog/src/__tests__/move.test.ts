@@ -48,6 +48,7 @@ it("the old path answers: in find, for a file inside a folder item, and after a 
   go("alpha/artifacts/reports/r", "demo/artifacts/reports/r2");
   expect(movedTo(w.ctx, old + "/a.md")).toBe(path.join(w.ws, "demo/artifacts/reports/r2/a.md"));
   for (const p of [old, old + "/a.md", "alpha/artifacts/crew-reports/r/a.md"]) expect(findItems(w.ctx, [p]).items.map((i) => i.id)).toEqual([id]);
+  expect(findItems(w.ctx, ["alpha/artifacts/crew-reports"]).items.map((i) => i.id)).toEqual([id]); // the folder it was in
   expect(movedTo(w.ctx, path.join(w.ws, "alpha/never.md"))).toBeNull();
   expect(findItems(w.ctx, ["alpha/never.md"]).items).toEqual([]);
 });

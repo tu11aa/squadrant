@@ -37,6 +37,11 @@ describe("the home of a kind", () => {
 
   it("the meetings folder inside refs is opened, not one source", () => { expect(as("alpha/artifacts/refs/meetings", true)).toBeNull(); expect(as("alpha/artifacts/refs/pack", true)).toBe("source"); });
 
+  it("a pattern may have a slash inside braces", () => {
+    const k = parseKinds(DEFAULT_KINDS_YAML.replace("rules:\n", 'rules:\n  - { kind: log, match: "*/artifacts/{notes,odd/notes}/**" }\n'), "x");
+    expect([as("alpha/artifacts/odd/notes", true, k), as("alpha/artifacts/odd/notes/a.md", false, k), as("alpha/artifacts/odd/other", true, k)]).toEqual([null, "log", "unsorted"]);
+  });
+
   it("a rule for a place inside a home wins over the home", () => {
     const k = parseKinds(DEFAULT_KINDS_YAML.replace("rules:\n", 'rules:\n  - { kind: log, match: "*/artifacts/research/runs/**" }\n'), "x");
     expect([as("alpha/artifacts/research/runs", true, k), as("alpha/artifacts/research/runs/a.md", false, k), as("alpha/artifacts/research/b.md", false, k)]).toEqual([null, "log", "research"]);

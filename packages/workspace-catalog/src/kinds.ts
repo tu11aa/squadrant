@@ -279,6 +279,8 @@ export function decide(rel: string, isDir: boolean, kinds: Kinds): { kind: strin
 
 /** Could a file below this directory match the pattern? A bare "**" catch-all says nothing about the directory. */
 function reachesInto(match: string, dir: string[]): boolean {
+  const alt = /\{([^{}]*\/[^{}]*)\}/.exec(match); // {a,b/c}: each alternative has its own depth
+  if (alt) return alt[1].split(",").some((a) => reachesInto(match.replace(alt[0], () => a), dir));
   const pat = match.split("/");
   if (pat[0] === "**") return false;
   for (let i = 0; i < dir.length; i++) {
