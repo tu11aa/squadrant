@@ -40,6 +40,8 @@ A side session stays **open** until it is ended on purpose: its handoff is sent,
 **Can:** Read code/docs, run read-only commands, create GH issues, write specs/plans.
 **Cannot:** Edit source code, spawn crews, merge/ship changes.
 
+For an idea, feature, tool or way of working, it loads `squadrant:research` first: what already exists, then options that build on your idea.
+
 The session works in fresh context and produces artifacts (specs, GH issues, analysis). When done, it asks the user to confirm before sending a structured handoff to the primary captain.
 
 ## Role: debug
