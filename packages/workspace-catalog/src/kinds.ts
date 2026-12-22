@@ -20,8 +20,8 @@ export const SKIP_NAMES: ReadonlySet<string> = new Set([".catalog", ".git", "nod
 /** Squadrant's own state directly under a project; the core keeps and cleans these. */
 export const CORE_OWNED: ReadonlySet<string> = new Set(["handoff.json", "handoffs", "inbox", "board.json", "captain-sessions.jsonl", "captain-sessions.jsonl.tmp"]);
 
-export const DEFAULT_KINDS_YAML = `# What the workspace catalog knows about your documents. Yours to edit; squadrant never rewrites this file.
-# Check a change with: squadrant workspace scan --dry-run
+export const DEFAULT_KINDS_YAML = `# What the workspace catalog knows about your documents. Yours to edit; squadrant changes it only when you ask, with
+# "squadrant workspace kinds --apply". Check your own edit with: squadrant workspace scan --dry-run
 
 # How the dashboard groups kinds. color: a dashboard colour name or a hex colour.
 groups:
@@ -206,17 +206,23 @@ export const isFolderKind = (kinds: Kinds, kind: string) => kinds.rules.some((r)
  * What a path is. `rel` = "<project>/<path inside the root>". null for a directory that is no item itself: walk into it.
  */
 export function classify(rel: string, isDir: boolean, kinds: Kinds): { kind: string; unit: "file" | "folder"; inbox: boolean } | null {
-  const hit = (kind: string) => ({ kind, unit: isDir ? "folder" as const : "file" as const, inbox: kind === "unsorted" });
+  const hit = decide(rel, isDir, kinds);
+  return hit && { kind: hit.kind, unit: isDir ? "folder" : "file", inbox: hit.kind === "unsorted" };
+}
+
+/** `rule` = the index of the rule that decided; undefined for the home folder <project>/<kind>/ and for no rule at all. */
+export function decide(rel: string, isDir: boolean, kinds: Kinds): { kind: string; rule?: number } | null {
+  const hit = (kind: string, rule?: number) => ({ kind, rule });
   const segs = rel.split("/");
   if (segs.length > 1 && Object.hasOwn(kinds.kinds, segs[1]) && (isDir || segs.length > 2)) {
     if (!isDir) return hit(segs[1]);
     return segs.length === 3 && isFolderKind(kinds, segs[1]) ? hit(segs[1]) : null;
   }
-  for (const r of kinds.rules) {
+  for (const [n, r] of kinds.rules.entries()) {
     if (!isDir) {
-      if (r.unit === "file" && glob(r.match).test(rel)) return hit(r.kind);
+      if (r.unit === "file" && glob(r.match).test(rel)) return hit(r.kind, n);
     } else if (r.unit === "folder") {
-      if (glob(r.match).test(rel)) return hit(r.kind);
+      if (glob(r.match).test(rel)) return hit(r.kind, n);
     } else if (reachesInto(r.match, segs)) {
       return null;
     }

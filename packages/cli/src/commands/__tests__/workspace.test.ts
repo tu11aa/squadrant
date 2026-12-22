@@ -148,4 +148,36 @@ describe("squadrant workspace", () => {
     } finally { process.stdin.isTTY = tty; }
     expect(files.map((f) => fs.existsSync(f))).toEqual([!deletes, !deletes]);
   });
+
+  it("kinds: shows use; --check writes nothing and prints the command that --apply wants; --replace carries documents", async () => {
+    put("alpha/log/a.md"); put("alpha/spec/b.md");
+    await run("scan");
+    const shown = await run("kinds");
+    expect(shown.out).toMatch(/log +1 .*Daily log/);
+    expect(shown.out).toMatch(/ 0 +spec +\*\/artifacts\/specs/);
+    const file = path.join(ws, "kinds.yaml"), text = fs.readFileSync(file, "utf8"), draft = path.join(ws, "my draft.yaml");
+    fs.writeFileSync(draft, text.split("\n").filter((l) => !l.startsWith("  log: {") && !l.includes("{ kind: log,")).join("\n").replace("rules:\n", 'rules:\n  - { kind: spec, match: "*/log/**" }\n'));
+    const c = await run("kinds", "--check", draft, "--replace", "log=spec");
+    expect(c.out).toContain("documents sorted: 2 of 2 (100%) -> 2 of 2 (100%)");
+    expect(c.out).toMatch(/1 +log -> spec/);
+    expect(c.out).toContain("new on the delete list: 0");
+    const cmd = /squadrant workspace kinds --apply '(.+)' --replace log=spec --checked ([0-9a-f]{8})$/m.exec(c.out)!;
+    expect(cmd[1]).toBe(draft);
+    expect(fs.readFileSync(file, "utf8")).toBe(text);
+    expect((await run("kinds", "--apply", draft, "--replace", "log=spec")).err).toContain("--checked");
+    const a = await run("kinds", "--apply", draft, "--replace", "log=spec", "--checked", cmd[2]);
+    expect(a.out).toMatch(/2 of 2 \(100%\)[\s\S]*kinds-backup/);
+    expect((await run("find", "log/a", "--kind", "spec")).out).toContain("log/a.md");
+  });
+
+  it("kinds --check lists what would go to the delete list and asks for its own yes", async () => {
+    put("alpha/research/a.md");
+    await run("scan");
+    const draft = path.join(ws, "draft.yaml");
+    fs.writeFileSync(draft, fs.readFileSync(path.join(ws, "kinds.yaml"), "utf8").replace('findings", retention: keep', 'findings", retention: { fallback_days: 30, then: delete }'));
+    const c = await run("kinds", "--check", draft);
+    expect(c.out).toMatch(/new on the delete list: 1 .*0 .*now[\s\S]*research  alpha  a /);
+    expect(c.out).toContain("--allow-delete 1");
+    expect(JSON.parse((await run("kinds", "--check", draft, "--json")).out).toDelete).toHaveLength(1);
+  });
 });

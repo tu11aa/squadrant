@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { shellQuote } from "@squadrant/core";
 import { loadConfig } from "@squadrant/shared";
 import {
   actor, addItem, allRoots, catalogExists, isSkipped, loadKinds, locate, openStore, type Ctx, type Item, type Kinds,
@@ -59,7 +60,8 @@ function inRepository(file: string, top?: string): boolean {
   return false;
 }
 
-const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+/** Quoted only when the shell needs it, so the usual path stays easy to read. */
+export const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : shellQuote(s));
 
 function suggestion(item: Item, rel: string, kinds: Kinds): string {
   const target = quote(item.location), guess = guessKind(path.basename(item.location), kinds);

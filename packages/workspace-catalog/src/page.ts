@@ -13,7 +13,7 @@ import type { CatalogEvent, Item } from "./types.js";
 
 const DAY = 86_400_000;
 
-function keptText(r: Retention): string {
+export function keptText(r: Retention): string {
   if (r === "keep") return "Kept; a new version can replace it";
   const what = r.then === "hide" ? "Hidden from search" : "Goes on the delete list";
   return r.closed_days === undefined ? `${what} after ${r.fallback_days} days` : `${what} ${r.closed_days} days after the work closes (${r.fallback_days} if it never closes)`;

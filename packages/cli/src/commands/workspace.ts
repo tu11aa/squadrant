@@ -5,9 +5,10 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, catalogExists, closeItems, findItems, formatSize, loadKinds, newPath, openStore, reconcile, scan, showItem, snapshot,
-  status, supersede, sweep, writePage, type Ctx, type Item, type ScanReport,
+  actor, addItem, allRoots, applyKinds, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, reconcile, scan,
+  showItem, snapshot, status, supersede, sweep, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
+import { quote } from "../lib/workspace-hook.js";
 
 /**
  * read: never creates anything; an absent catalog reads as empty.
@@ -56,11 +57,26 @@ function printScan(r: ScanReport): void {
   for (const p of r.unreadable) console.log(`could not read: ${p}`);
 }
 
-const parseMeta = (pairs: string[]) => Object.fromEntries(pairs.map((p) => {
+const parsePairs = (flag: string, pairs: string[] = []) => Object.fromEntries(pairs.map((p) => {
   const at = p.indexOf("=");
-  if (at < 1) throw new Error(`--meta takes key=value, got "${p}"`);
+  if (at < 1) throw new Error(`${flag}, got "${p}"`);
   return [p.slice(0, at), p.slice(at + 1)];
 }));
+const collect = (v: string, all: string[] = []) => [...all, v];
+
+const share = (n: number, of: number) => `${n} of ${of} (${of ? Math.round((n / of) * 100) : 100}%)`;
+const sorted = (t: Tally) => [share(t.sorted, t.documents), share(t.sortedFiles, t.files)];
+
+function printCheck(c: KindsCheck, draft: string, replace: string[]): void {
+  const [a, b] = [sorted(c.before), sorted(c.after)];
+  console.log(`documents sorted: ${a[0]} -> ${b[0]}\nfiles sorted: ${a[1]} -> ${b[1]}`);
+  if (c.added.length) console.log(`new kinds: ${c.added.join(", ")}`);
+  if (c.removed.length) console.log(`removed kinds: ${c.removed.join(", ")}`);
+  for (const m of c.changes) console.log(`${String(m.count).padStart(6)}  ${m.from} -> ${m.to}`);
+  console.log(`new on the delete list: ${c.toDelete.length}${c.toDelete.length ? ` (${c.dueNow} of them now, the rest later)` : ""}`);
+  for (const i of c.toDelete) console.log(`  ${line(i)}`);
+  console.log(`nothing was written. Apply it with:\n  squadrant workspace kinds --apply ${quote(draft)}${replace.map((r) => ` --replace ${quote(r)}`).join("")} --checked ${c.code}${c.toDelete.length ? ` --allow-delete ${c.toDelete.length}` : ""}`);
+}
 
 export function createWorkspaceCommand(): Command {
   const cmd = new Command("workspace").description("Catalog of the documents in the workspace: find, file, replace and clean them up");
@@ -72,9 +88,9 @@ export function createWorkspaceCommand(): Command {
   cmd.command("add").description("Register a file, folder or URL, or update what the catalog says about it. Prints the id")
     .argument("<path or url>")
     .option("--kind <kind>").option("--project <project>", "for a URL").option("--title <title>").option("--supersedes <id>", "the item this one replaces")
-    .option("--meta <key=value>", "repeatable; for example pr=12 or task=t1", (v: string, all: string[] = []) => [...all, v]).option("--propose-kind <name>", "no kind fits: suggest one and leave the item in the inbox")
+    .option("--meta <key=value>", "repeatable; for example pr=12 or task=t1", collect).option("--propose-kind <name>", "no kind fits: suggest one and leave the item in the inbox")
     .action((target: string, o: { kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
-      run("write", (ctx) => console.log(addItem(ctx, target, { ...o, meta: o.meta && parseMeta(o.meta) }).id)));
+      run("write", (ctx) => console.log(addItem(ctx, target, { ...o, meta: o.meta && parsePairs("--meta takes key=value", o.meta) }).id)));
 
   cmd.command("find").description("Find current documents; every word must match a title, path, kind, project or note")
     .argument("<words...>")
@@ -157,6 +173,32 @@ export function createWorkspaceCommand(): Command {
       console.log(`inbox ${s.inbox}${proposed ? `; proposed kinds: ${proposed}` : ""}; to delete ${s.deletable.count} (${formatSize(s.deletable.bytes)}); same content twice ${s.duplicates.length}`);
       console.log(s.lastReconcile ? `last reconcile ${s.lastReconcile}` : catalogExists() ? "never reconciled" : "no catalog yet; the operator starts it with: squadrant workspace scan");
     }, { createKinds: true }));
+
+  cmd.command("kinds").description("Kinds and rules with how many documents each has; check or apply a changed kinds.yaml")
+    .option("--check <draft>", "what a changed copy of kinds.yaml would do; writes nothing").option("--apply <draft>", "put it in place, keep the old one as a backup, and scan")
+    .option("--replace <old=new>", "with --check or --apply, repeatable: documents of a kind the draft renames or merges get the new one", collect)
+    .option("--checked <code>", "with --apply: the code --check printed").option("--allow-delete <count>", "with --apply: accept this many new documents on the delete list", Number).option("--json")
+    .action((o: { check?: string; apply?: string; replace?: string[]; checked?: string; allowDelete?: number; json?: boolean }) => run(o.apply ? "write" : "read", (ctx) => {
+      const replace = parsePairs("--replace takes old=new", o.replace);
+      if (o.check && o.apply) throw new Error("give --check or --apply, not both");
+      if (o.check) {
+        const c = checkKinds(ctx, o.check, replace);
+        return o.json ? json(c) : printCheck(c, o.check, o.replace ?? []);
+      }
+      if (o.apply) {
+        if (!o.checked) throw new Error("run --check first, then give its code with --checked");
+        const r = applyKinds(ctx, o.apply, { replace, checked: o.checked, allowDelete: o.allowDelete });
+        if (o.json) return json(r);
+        const [docs, files] = sorted(r.after);
+        return console.log(`documents sorted: ${docs}\nfiles sorted: ${files}\nthe old kinds.yaml: ${r.backup}`);
+      }
+      const u = kindsUse(ctx);
+      if (o.json) return json(u);
+      for (const k of u.kinds) console.log(`${k.name.padEnd(10)} ${String(k.documents).padStart(5)}  ${k.describe} ${chalk.dim(`(${k.kept})`)}`);
+      console.log("\nrules, with the documents each one decides:");
+      for (const r of u.rules) console.log(`${String(r.hits).padStart(5)}  ${r.kind.padEnd(10)} ${r.match}${r.unit === "folder" ? "  (folder)" : ""}`);
+      console.log(`${String(u.byFolder).padStart(5)}  in <project>/<kind>/, which needs no rule`);
+    }));
 
   cmd.command("open").description("Write the Documents page to a file and open it (the dashboard shows the same page)").option("--no-open", "only write it and print its path")
     .action((o: { open: boolean }) => run("write", (ctx) => {
