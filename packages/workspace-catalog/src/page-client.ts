@@ -164,6 +164,9 @@ input[type=number]{width:80px}
 #df>.foot{position:sticky;bottom:-20px;background:var(--s1);padding:8px 0;margin-bottom:-8px}
 .drow legend{font-weight:650;padding:0 4px;overflow-wrap:anywhere}.drow label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--ink2);min-width:0}
 .drow .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.saved{font-size:13px;overflow-wrap:anywhere}.saved svg{color:var(--good-text);vertical-align:-2px}
+/* A long name with no break in it wraps inside its box, never past it. */
+.tree .leaf,.opt,.chip,.feat,.src,.proj,.kbg,.ov,.pv,.line{overflow-wrap:anywhere;min-width:0}.feat,.src,.kbg{white-space:normal;max-width:100%}
+.kindbtn{min-width:0;max-width:100%;text-align:left}.feat svg,.src svg,.kbg svg,.tree .leaf .badge-ic,.opt input{flex:none}
 .in{display:block;font-size:12px;color:var(--ink2);overflow-wrap:anywhere}.tree .leaf .in{display:inline}
 .inside{list-style:none;margin:0;padding:0;font-size:13px}.inside li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.inside li:first-child{border-top:0}
 .inside a{color:var(--accent);text-decoration:none}.inside li.hit a{font-weight:650}
