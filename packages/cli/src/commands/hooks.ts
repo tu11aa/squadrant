@@ -309,9 +309,11 @@ export function hooksCommand(): Command {
         process.exit(0);
       }
 
-      // #1268: so is the workspace catalog's Write hook; it emits nothing.
+      // #1268: so is the workspace catalog's Write hook; it speaks only when it could not sort the new document.
       if (sub === WORKSPACE_HOOK_SUB) {
-        recordWrittenFile(payload, process.env);
+        const additionalContext = recordWrittenFile(payload, process.env);
+        const out = additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } });
+        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
         process.exit(0);
       }
 

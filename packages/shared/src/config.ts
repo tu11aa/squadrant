@@ -370,6 +370,8 @@ export interface SquadrantConfig {
     /** #1245 in-session Claude control module (compact). Unset or invalid ⇒ "on".
      *  Read per offer, so flipping it needs no daemon restart. */
     pluginControl?: PluginControlMode;
+    /** #1268: "off" stops the note a session gets when a document it wrote could not be sorted. Unset ⇒ "on". Read per write. */
+    documentSuggestions?: "off" | "on";
     /** #667 per-agent control-channel rollout. Absent ⇒ every agent "off".
      *  Read per send, so flipping a position needs no daemon restart.
      *    off     unchanged behaviour — the channel code path is not entered

@@ -2,16 +2,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { catalogExists, openStore } from "@squadrant/workspace-catalog";
+import { addItem, allRoots, catalogExists, loadKinds, openStore } from "@squadrant/workspace-catalog";
 
+const cfg = vi.hoisted(() => ({ defaults: {} as Record<string, unknown> }));
 vi.mock("@squadrant/shared", async (orig) => ({
   ...(await orig<typeof import("@squadrant/shared")>()),
-  loadConfig: () => ({ projects: { alpha: {} } }),
+  loadConfig: () => ({ projects: { alpha: {} }, defaults: cfg.defaults }),
 }));
 import { recordWrittenFile } from "../workspace-hook.js";
 
 let ws: string, before: string | undefined;
 beforeEach(() => {
+  cfg.defaults = {};
   ws = fs.mkdtempSync(path.join(os.tmpdir(), "ws-hook-"));
   before = process.env.SQUADRANT_WORKSPACE_DIR;
   process.env.SQUADRANT_WORKSPACE_DIR = ws;
@@ -76,5 +78,102 @@ describe("recordWrittenFile", () => {
       });
     } finally { holder.close(); }
     expect(read().items).toEqual([]);
+  });
+});
+
+describe("suggestion", () => {
+  const say = (p: string, session = "abc", env: NodeJS.ProcessEnv = {}) => recordWrittenFile(wrote(p, session), env);
+
+  it("a sorted document says nothing; an unsorted one is recorded and gets the commands with its full path", () => {
+    start();
+    expect(say(put("alpha/spec/a.md"))).toBeUndefined();
+    const p = put("alpha/artifacts/pricing-review.md"), text = say(p)!;
+    expect(read().items.find((i) => i.location === p)).toMatchObject({ kind: "unsorted", inbox: true });
+    expect(text).toContain("not sorted: alpha/artifacts/pricing-review.md");
+    expect(text).toContain('Likely: report ("review" in the name)');
+    expect(text).toContain(`squadrant workspace add ${p} --kind report`);
+    expect(text).toContain("spec (Design, spec or plan)");
+    expect(text).not.toContain("unsorted (");
+    expect(text).toContain(`squadrant workspace add ${p} --propose-kind <name> --meta proposed_group=<group> --meta why="<one line>"`);
+    expect(text).toMatch(/groups: plans, work, records, short, tools\b/i);
+  });
+
+  it("leaves the hint out when no word, or words of two kinds, match", () => {
+    start();
+    expect(say(put("alpha/a/pricing.md"))).not.toContain("Likely");
+    expect(say(put("alpha/b/meeting-brief.md"))).not.toContain("Likely");
+    expect(say(put("alpha/c/old-decision-log.md"))).toContain('Likely: decision ("decision-log" in the name)');
+  });
+
+  it("once per folder per session, also after the first one was sorted; an edit says nothing", () => {
+    start();
+    const a = put("alpha/x/a.md");
+    expect(say(a)).toBeDefined();
+    expect(say(a)).toBeUndefined();
+    const kinds = loadKinds(undefined, { create: false }), store = openStore();
+    addItem({ store, kinds, roots: allRoots(kinds, ["alpha"]), by: "t", now: () => new Date() }, a, { kind: "report" });
+    store.close();
+    expect(say(put("alpha/x/b.md"))).toBeUndefined();
+    expect(say(put("alpha/y/a.md"))).toBeDefined();
+    expect(say(put("alpha/x/c.md"), "other")).toBeDefined();
+  });
+
+  it("an unknown folder is one document: its first file gets the message, with the folder's path", () => {
+    start();
+    const dir = path.join(ws, "alpha/x/y/z");
+    expect(say(put("alpha/x/y/z/a.md"))).toContain(`squadrant workspace add ${dir} --kind`);
+    expect(say(put("alpha/x/y/z/b.md"))).toBeUndefined();
+    expect(say(put("alpha/x/y/z/c.md"), "other")).toBeUndefined();
+  });
+
+  it("a crew gets the same message; a path with a space is quoted", () => {
+    start();
+    const p = put("alpha/x/my note.md");
+    expect(say(p, "abc", { SQUADRANT_CREW_TASK_ID: "t1" })).toContain(`squadrant workspace add '${p}' --kind`);
+    expect(read().events[0].by).toBe("crew:t1");
+  });
+
+  it("a code repository gets no message", () => {
+    start();
+    put("alpha/x/repo/.git/HEAD");
+    expect(say(put("alpha/x/repo/README.md"))).toBeUndefined();
+    expect(read().items).toHaveLength(1);
+  });
+
+  it("documentSuggestions: off records and says nothing", () => {
+    start();
+    cfg.defaults = { documentSuggestions: "off" };
+    expect(say(put("alpha/x/a.md"))).toBeUndefined();
+    expect(read().items).toHaveLength(1);
+  });
+
+  it("no catalog, a broken kinds.yaml and a locked catalog say nothing", () => {
+    const p = put("alpha/x/a.md");
+    expect(say(p)).toBeUndefined();
+    start();
+    const holder = openStore();
+    try { holder.transaction(() => { expect(say(p)).toBeUndefined(); }); } finally { holder.close(); }
+    fs.writeFileSync(path.join(ws, "kinds.yaml"), "kinds: [");
+    expect(say(p)).toBeUndefined();
+  });
+
+  it("temp folders: the first document of a session gets one line; code, repositories and the off switch do not", () => {
+    start();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ws-temp-")), session = path.basename(tmp);
+    const temp = (rel: string) => { const p = path.join(tmp, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, "x"); return p; };
+    try {
+      expect(say(temp("a.ts"), session)).toBeUndefined();
+      temp("repo/.git/HEAD");
+      expect(say(temp("repo/README.md"), session)).toBeUndefined();
+      cfg.defaults = { documentSuggestions: "off" };
+      expect(say(temp("a.md"), session)).toBeUndefined();
+      cfg.defaults = {};
+      expect(say(temp("a.md"), session)).toMatch(/^Files here get deleted.*squadrant workspace new/);
+      expect(say(temp("b.md"), session)).toBeUndefined();
+      expect(read().items).toEqual([]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(path.join(os.tmpdir(), `squadrant-temp-hint-${session}`), { force: true });
+    }
   });
 });
