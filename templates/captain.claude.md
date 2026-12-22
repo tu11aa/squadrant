@@ -79,5 +79,7 @@ Details: `squadrant:captain-ops` → `question-triage.md`.
 - `squadrant:karpathy-principles` — Coding discipline (apply during crew review: think, simplify, surgical, goal-driven)
 - `squadrant:wiki-ops` — Compile knowledge into persistent wiki pages (ingest, query, cross-reference)
 - `squadrant:rules-ops` — Look up subscribed-KB rules (`squadrant rules search`) before briefing or reviewing
+- `squadrant:research` — Check what already exists before suggesting (an idea, a feature, a tool, a way of working)
+- `squadrant:live-check` — Check a change on the running product; builds the project's live-check tool first if it has none
 - `squadrant:daily-log` — End-of-day log format (opt-in)
 - `squadrant:human-review-guide` — Local guide for the operator's human gate on crew PRs (`/squadrant:human-review-guide`; never posted)
