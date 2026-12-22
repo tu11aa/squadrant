@@ -29,8 +29,7 @@ it("a folder next to a file of the same name says so in its title", () => {
   expect(w.ctx.store.list().map((i) => i.title).sort()).toEqual(["alone", "panels", "panels (files)"]);
 });
 
-it("only briefs and tmp files can reach the delete list by a default rule", () => {
-  const { kinds, rules } = parseKinds(DEFAULT_KINDS_YAML, "x");
-  const deletes = (k: string) => { const r = kinds[k].retention; return r !== "keep" && r.then === "delete"; };
-  expect(rules.filter((r) => deletes(r.kind)).map((r) => r.match)).toEqual(["*/artifacts/briefs/**", "*/briefs/**", "*/artifacts/tmp/**"]);
+it("only drafts and scratch files can reach the delete list by default", () => {
+  const { kinds } = parseKinds(DEFAULT_KINDS_YAML, "x");
+  expect(Object.keys(kinds).filter((k) => { const r = kinds[k].retention; return r !== "keep" && r.then === "delete"; })).toEqual(["draft", "scratch"]);
 });

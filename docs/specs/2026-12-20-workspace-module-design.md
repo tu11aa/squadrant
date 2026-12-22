@@ -12,6 +12,7 @@ Status words: **decided** = the operator decided it; **proposal** = from the des
 - A folder of reports with their screenshots is one `report` item, and side-session records are reports: neither reaches the delete list.
 - A file rule placed above the "unknown folder" rule opens the folders it reaches into.
 - A scan also sorts inbox items that a new rule recognises. Items that are already sorted keep their kind.
+- **Shape (2026-12-23):** a kind states its folder and what one document of it is, and its home is `<project>/artifacts/<folder>/`; `kinds.yaml` lists the features of a project; a root may give a badge (`from`) and a `kind`; `find` looks at the names of documents inside a folder item. Section 3's table and section 5 are updated.
 - `kinds.yaml` has a fourth part, `groups`: how the dashboard groups the kinds.
 
 ## 1. What it holds and what it does not (decided)
@@ -61,7 +62,7 @@ The modules do not call each other. A session or one of the operator's scripts r
 kinds:                      # the closed list; adding one needs the operator
   proto:  { describe: "UI prototype: a folder with index.html or jsx screens", retention: keep }
   brief:  { describe: "brief or handoff one session writes for another",
-            retention: { closed_days: 30, fallback_days: 60, then: delete } }
+            retention: { fallback_days: 90, then: hide } }
   report: { describe: "crew report, fix report, review, review guide",
             retention: { fallback_days: 90, then: hide } }
 rules:                      # ordered; the first match wins
@@ -83,19 +84,21 @@ roots:                      # folders outside the workspace root, registered in 
 
 | Kind | Unit | Kept |
 |---|---|---|
-| `spec`, `research` | file | always; a new version supersedes |
+| `spec`, `plan` | file | always; a new version supersedes |
+| `research` | file, or a folder with its pages | always; a new version supersedes |
 | `proto` | folder | always; a new version supersedes |
-| `source` | file | always |
+| `source` | file or folder | always |
 | `meeting` | file (the recorder's link goes in `meta.url`) | always |
 | `link` | URL | always (a pointer); without this kind in the file a URL is `unsorted` |
 | `decision` | file | always |
 | `backlog` | file | always |
 | `backup` | file or folder | always |
 | `report`, `log` | file (a report with its screenshots: folder) | hidden from find after 90 days; file not deleted |
-| `brief` | file | closed + 30 days, else 60 days; then on the delete list |
-| `tool` | folder `<project>/tools/<name>/`, one item per tool | always |
+| `brief` | file | hidden from find after 90 days; file not deleted |
+| `draft` | file | 90 days; then on the delete list |
+| `tool` | folder `<project>/artifacts/tools/<name>/`, one item per tool | always |
 | `live-check` | folder, one item per run | hidden from find after 90 days; file not deleted |
-| `scratch` | file | 7 days; then on the delete list |
+| `scratch` | file | 90 days; then on the delete list |
 | `unsorted` | file or folder | not swept until classified |
 
 **decided (2026-12-22):** the runs of a tool get a kind named after that tool, added when a tool first needs it; `live-check` is the first. `evidence` is no kind: it says what a document is used for, not what it is. Proof for a PR or task is found by `meta.pr` / `meta.task` on the document, and loose screenshots live in the folder of the report or run they belong to. A kinds file that still has `evidence` keeps working.
@@ -108,7 +111,7 @@ Every rule has a fixed-age fallback, because event-based retention gets dropped 
 
 | `squadrant workspace …` | Does |
 |---|---|
-| `new --kind K --project P --title T [--ext md]` | Prints the path a new file or folder should be written to (`<project>/<kind>/YYYY-MM-DD-<slug>`) and creates the parent folder. |
+| `new --kind K --project P --title T [--ext md]` | Prints the path a new file or folder should be written to (section 5) and creates the parent folder. |
 | `add <path or url> [--kind] [--project] [--title] [--meta k=v] [--supersedes id] [--propose-kind name]` | Registers or updates an item. An unknown `--kind` is refused with the list of kinds. Prints the id. |
 | `find <words> [--kind] [--project] [--body] [--all] [--json]` | Current items only; says how many superseded, expired or missing ones it left out. Each hit carries its kind's description. `--body` also searches file contents. |
 | `show <id>` | The item, its events and its supersede chain. |
@@ -125,7 +128,7 @@ Every rule has a fixed-age fallback, because event-based retention gets dropped 
 ## 5. Where files go
 
 - **decided:** existing files are registered in place. Nothing is moved.
-- New files: `<project>/<kind>/YYYY-MM-DD-<slug>.<ext>` under the workspace root; `new` prints the path.
+- New files: `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>` under the workspace root; `new` prints the path.
 - scan covers the projects named in the config plus the `roots` of the kinds file. Other folders at the workspace root are listed in the scan report, not scanned.
 - Archiving is a status change, never a move.
 

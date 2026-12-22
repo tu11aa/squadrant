@@ -56,7 +56,7 @@ describe("sort", () => {
     const odd = unsorted("alpha/x [1]/a.md");
     expect(folderRule(w.ctx, odd)).toBeNull();
     expect(act("sort", { ids: [odd.id], kind: "log", rule: true })).toEqual({ ok: true, message: "Sorted as log" });
-    const b = addItem(w.ctx, w.put("alpha/artifacts/briefs/b.md"), { kind: "unsorted" });
+    const b = addItem(w.ctx, w.put("alpha/briefs/b.md"), { kind: "unsorted" });
     const before = yamlText();
     expect(act("sort", { ids: [b.id], kind: "log", rule: true })).toEqual({ ok: true, message: "Sorted as log. No rule added: an earlier rule in kinds.yaml already covers this folder" });
     expect(yamlText()).toBe(before);
@@ -134,6 +134,7 @@ describe("edit, replace, close", () => {
     expect([item(a.id).status, item(b.id).supersedes]).toEqual(["superseded", a.id]);
     expect(act("replace", { old: b.id }).message).toBe("Pick the newer document from the list");
     const c = addItem(w.ctx, w.put("alpha/briefs/c.md"));
+    w.ctx.kinds.kinds.brief.retention = { fallback_days: 90, closed_days: 30, then: "delete" };
     expect(act("close", { id: c.id })).toEqual({ ok: true, message: "Closed. The 30-day clock started" });
     expect(item(c.id).closedAt).not.toBeNull();
     expect(last(c.id)).toMatchObject({ type: "closed", by: "dashboard" });

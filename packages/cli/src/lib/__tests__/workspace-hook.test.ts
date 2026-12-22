@@ -92,7 +92,7 @@ describe("suggestion", () => {
     expect(text).toContain("not sorted: alpha/artifacts/pricing-review.md");
     expect(text).toContain('Likely: report ("review" in the name)');
     expect(text).toContain(`squadrant workspace add ${p} --kind report`);
-    expect(text).toContain("spec (Design, spec or plan)");
+    expect(text).toContain("spec (What will be built and how)");
     expect(text).not.toContain("unsorted (");
     expect(text).toContain(`squadrant workspace add ${p} --propose-kind <name> --meta proposed_group=<group> --meta why="<one line>"`);
     expect(text).toMatch(/groups: plans, work, records, short, tools\b/i);

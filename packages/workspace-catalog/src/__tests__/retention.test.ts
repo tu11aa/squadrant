@@ -19,6 +19,7 @@ describe("expiresAt", () => {
   const base = { kind: "brief", createdAt: ago(61), updatedAt: ago(61), closedAt: null } as Item;
   const days = (i: Partial<Item>) => { const d = expiresAt({ ...base, ...i }, w.ctx.kinds); return d && Math.round((d.getTime() - Date.now()) / DAY); };
   it("keep → never; age, or the time since closing", () => {
+    w.ctx.kinds = firstReleaseKinds();
     expect(days({ kind: "spec" })).toBeNull();
     expect(days({ kind: "no-longer-a-kind" })).toBeNull();
     expect(days({})).toBe(-1);
@@ -57,7 +58,7 @@ describe("reconcile", () => {
     reconcile(w.ctx);
     addItem(w.ctx, path.join(w.ws, "alpha/a.md"), { proposeKind: "cv" });
     expect(reconcile(w.ctx).summary).toBe("3 in inbox, 1 kinds proposed");
-    w.put("alpha/scratch/q.txt", "12345", 8);
+    w.put("alpha/scratch/q.txt", "12345", 91);
     expect(reconcile(w.ctx).summary).toBe("3 in inbox, 1 kinds proposed, 5 B ready to delete");
     expect(status(w.ctx)).toMatchObject({ inbox: 3, proposedKinds: { cv: 1 }, deletable: { count: 1, bytes: 5 }, byKind: { unsorted: { current: 3 }, scratch: { expired: 1 } },
       summary: "3 in inbox, 1 kinds proposed, 5 B ready to delete" });
@@ -93,7 +94,7 @@ describe("tidy hint", () => {
 
 describe("sweep", () => {
   it("deletes nothing without a terminal", () => {
-    const p = w.put("alpha/scratch/q.txt", "x", 8);
+    const p = w.put("alpha/scratch/q.txt", "x", 91);
     reconcile(w.ctx);
     expect(() => sweep(w.ctx, { apply: true, isTTY: false })).toThrow("sweep --apply must be run by the operator in a terminal");
     expect(sweep(w.ctx, { apply: false, isTTY: true })).toMatchObject({ items: [{ kind: "scratch" }], bytes: 1, deleted: 0 });
@@ -101,9 +102,10 @@ describe("sweep", () => {
   });
 
   it("deletes an expired managed item of a delete kind and nothing else", () => {
+    w.ctx.kinds = firstReleaseKinds();
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-out-"));
     w.ctx.roots.push({ path: out, project: "demo" });
-    const gone = w.put("alpha/scratch/q.txt", "12345", 8);
+    const gone = w.put("alpha/scratch/q.txt", "12345", 91);
     const keep = [
       w.put("alpha/report/r.md", "r", 100),
       w.put(path.join(out, "brief/linked.md"), "l", 100),
@@ -124,6 +126,7 @@ describe("sweep", () => {
   });
 
   it("an item changed after it expired is kept, even when it was closed", () => {
+    w.ctx.kinds = firstReleaseKinds();
     const p = w.put("alpha/briefs/a.md", "x", 10);
     const i = addItem(w.ctx, p);
     closeItems(w.ctx, { id: i.id });
