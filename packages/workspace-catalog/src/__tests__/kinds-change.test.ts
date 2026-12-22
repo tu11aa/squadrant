@@ -127,7 +127,7 @@ describe("applyKinds", () => {
 });
 
 it("kindsUse counts documents per kind and hits per rule", () => {
-  w.put("alpha/spec/a.md"); w.put("alpha/reports/b.md"); w.put("demo/reports/c.md"); w.put("alpha/evidence/run/1.png"); w.put("alpha/x/d.md");
+  w.put("alpha/spec/a.md"); w.put("alpha/reports/b.md"); w.put("demo/reports/c.md"); w.put("alpha/proto/run/1.png"); w.put("alpha/x/d.md");
   scan(w.ctx);
   const u = kindsUse(w.ctx), hits = (m: string) => u.rules.find((r) => r.match === m)!.hits;
   expect(u.kinds.find((k) => k.name === "report")).toMatchObject({ documents: 2, group: "work" });

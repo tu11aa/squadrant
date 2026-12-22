@@ -1,11 +1,11 @@
 ---
 name: workspace
-description: Find, file and replace documents in the squadrant workspace. Use before writing a report, brief, spec, research note, prototype or evidence folder, and when looking for an existing document.
+description: Find, file and replace documents in the squadrant workspace. Use before writing a report, brief, spec, research note or prototype, before saving what a tool run produced, and when looking for an existing document.
 ---
 
 # Workspace documents
 
-`squadrant workspace` is the catalog of the documents under the workspace root: reports, briefs, specs, research, prototypes, evidence. It is plain CLI, so it works the same from any agent. It records where documents are; it never moves or edits them.
+`squadrant workspace` is the catalog of the documents under the workspace root: reports, briefs, specs, research, prototypes, tool runs. It is plain CLI, so it works the same from any agent. It records where documents are; it never moves or edits them.
 
 If a command answers "no catalog yet", the operator has not started one. Do not start it: `scan` and `reconcile` create it, and that is the operator's choice. Write your file to the path you were given and carry on.
 
@@ -31,6 +31,16 @@ Say what the file name does not:
 ```bash
 squadrant workspace add <path> --title "Import fix: root cause" --meta pr=12 --meta task=t1
 ```
+
+**A tool and its runs.** A script or tool worth keeping is one document: its own folder `<project>/tools/<name>/`, kind `tool`. Each run is one document too: one folder per run, outside the tool's folder, in the kind named after the tool. A live check has the kind `live-check`:
+
+```bash
+squadrant workspace new --kind live-check --project demo --title "Import fix"   # prints the folder for this run
+```
+
+If the tool has no kind for its runs yet, propose one with the tool's name (section 3).
+
+**Proof for a PR or task** has no kind of its own. Give the document it is in `--meta pr=` or `--meta task=`. Loose screenshots go in the folder of the report or run they belong to.
 
 ## 3. Kinds are a closed list
 
@@ -64,7 +74,7 @@ squadrant workspace snapshot <id>   # keeps a copy of the current content
 squadrant workspace close --pr 12      # or --task t1, or an id
 ```
 
-This starts the clock for briefs and evidence that belong to it. They were found by the `--meta pr=` / `task=` you gave them.
+This starts the clock for the briefs that belong to it. They were found by the `--meta pr=` / `task=` you gave them.
 
 ## 7. A meeting or an outside document
 

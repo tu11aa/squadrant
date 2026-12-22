@@ -10,6 +10,9 @@ export interface World { ws: string; ctx: Ctx; put(rel: string, body?: string, a
 
 export const DAY = 86_400_000;
 
+/** The kinds.yaml of the first build: an operator may still have it, with kinds the defaults have dropped since (evidence). */
+export const firstReleaseKinds = () => parseKinds(fs.readFileSync(new URL("./fixtures/kinds-first-release.yaml", import.meta.url), "utf8"), "x");
+
 export function world(o: { kinds?: Kinds; memory?: boolean } = {}): World {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-ws-"));
   const before = process.env.SQUADRANT_WORKSPACE_DIR;

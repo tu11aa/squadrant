@@ -11,11 +11,10 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 describe("loadKinds", () => {
   it("writes the defaults once and never rewrites an existing file", () => {
     const k = loadKinds(file);
-    expect(Object.keys(k.kinds).sort()).toEqual(["backlog", "backup", "brief", "decision", "evidence", "link", "log", "meeting", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
+    expect(Object.keys(k.kinds).sort()).toEqual(["backlog", "backup", "brief", "decision", "link", "live-check", "log", "meeting", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
     expect(k.kinds.brief.retention).toEqual({ closed_days: 30, fallback_days: 60, then: "delete" });
-    expect(k.kinds.evidence.retention).toEqual({ closed_days: 14, fallback_days: 30, then: "delete" });
     expect(k.kinds.scratch.retention).toEqual({ fallback_days: 7, then: "delete" });
-    expect(k.kinds.report.retention).toEqual({ fallback_days: 90, then: "hide" });
+    for (const n of ["report", "live-check"]) expect(k.kinds[n].retention).toEqual({ fallback_days: 90, then: "hide" });
     for (const n of ["spec", "decision", "backlog", "backup"]) expect(k.kinds[n].retention).toBe("keep");
     fs.utimesSync(file, 1000, 1000);
     loadKinds(file);
@@ -33,8 +32,8 @@ describe("loadKinds", () => {
     expect(by("plans")).toEqual(["spec", "research", "proto"]);
     expect(by("work")).toEqual(["report", "log", "brief", "backlog"]);
     expect(by("records")).toEqual(["meeting", "source", "link", "decision", "backup"]);
-    expect(by("short")).toEqual(["evidence", "scratch"]);
-    expect(by("tools")).toEqual(["tool"]);
+    expect(by("short")).toEqual(["scratch"]);
+    expect(by("tools")).toEqual(["tool", "live-check"]);
     expect(groupOf(k, "spec")).toMatchObject({ label: "Plans and designs", color: "--f-plans", icon: "plans" });
     const bare = parseKinds("kinds: { unsorted: { describe: x, retention: keep }, cv: { describe: y, retention: keep } }", "x");
     expect(groupOf(bare, "cv")).toMatchObject({ id: "unsorted", label: "Not sorted" });
@@ -92,12 +91,14 @@ describe("classify (default rules)", () => {
     ["alpha/artifacts/research/topic", true, "research"],
     ["alpha/artifacts/research/topic.md", false, "research"],
     ["alpha/artifacts/daily-logs/2026-12-19.md", false, "log"],
-    ...["reports", "crew-reports", "reviews", "review-guides", "live-check"].flatMap((d): [string, boolean, string | null][] => [
+    ...["reports", "crew-reports", "reviews", "review-guides"].flatMap((d): [string, boolean, string | null][] => [
       [`alpha/artifacts/${d}`, true, null],
       [`alpha/artifacts/${d}/2026-12-22-topic`, true, "report"],
-      ...(d === "live-check" ? [] : [[`alpha/artifacts/${d}/2026-12-22-topic.md`, false, "report"] as [string, boolean, string]]),
+      [`alpha/artifacts/${d}/2026-12-22-topic.md`, false, "report"],
     ]),
-    ["alpha/evidence/run-1", true, "evidence"],
+    ["alpha/artifacts/live-check", true, null],
+    ["alpha/artifacts/live-check/2026-12-22-run", true, "live-check"],
+    ["alpha/live-check/2026-12-22-run", true, "live-check"],
     ["alpha/artifacts/decision-log.md", false, "decision"],
     ["alpha/artifacts/decisions/2026/a.md", false, "decision"],
     ["alpha/artifacts/backlog.md", false, "backlog"],

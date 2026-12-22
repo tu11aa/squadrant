@@ -798,7 +798,7 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 
 ### Workspace catalog (#1268)
 
-`squadrant workspace` keeps a catalog of the documents under the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): reports, briefs, specs, research, prototypes, evidence. Files stay where they are. The same data is the **Documents** tab of the [web dashboard](#web-dashboard). Design: [spec](specs/2026-12-20-workspace-module-design.md). Picture: [diagram](diagrams/2026-12-20-workspace-catalog.html).
+`squadrant workspace` keeps a catalog of the documents under the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): reports, briefs, specs, research, prototypes, tool runs. Files stay where they are. The same data is the **Documents** tab of the [web dashboard](#web-dashboard). Design: [spec](specs/2026-12-20-workspace-module-design.md). Picture: [diagram](diagrams/2026-12-20-workspace-catalog.html).
 
 **Starting it.** Run `squadrant workspace scan --dry-run` to see what a scan would find, then `squadrant workspace reconcile`. Until that first run there is no catalog: the hook, the daily pass and the other commands create nothing. To undo everything, delete `.catalog/` and `kinds.yaml` under the workspace root.
 
@@ -837,10 +837,11 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 | Kinds | Then |
 |---|---|
 | spec, research, proto, source, meeting, link, decision, backlog, backup, tool, unsorted | kept |
-| report (also a live-check folder), log | 90: hidden from `find`, the file stays |
+| report, log, live-check | 90: hidden from `find`, the file stays |
 | brief | 60, or 30 after `close`: on the delete list |
-| evidence | 30, or 14 after `close`: on the delete list |
 | scratch | 7: on the delete list |
+
+**A tool and its runs.** A tool is one document: its folder `<project>/tools/<name>/`, kind `tool`, kept. Each run of it is one document too, a folder, in a kind named after the tool. `live-check` is the first such kind; add the next one when a tool first needs it. There is no kind for evidence, because that is what a document is used for, not what it is. Proof for a PR or a task is any document with `--meta pr=<n>` or `--meta task=<id>`; loose screenshots go in the folder of the report or run they belong to. An existing `kinds.yaml` is never updated to new defaults: one that still has `evidence` keeps working.
 
 The delete list is only a list. `sweep --apply` is the one command that deletes, only in a terminal and after a y/N question. It looks at the disk again first and leaves alone anything outside the workspace root, changed after it expired, or holding another document.
 

@@ -22,7 +22,7 @@ One rule: **each module keeps and cleans its own machine state; anything a perso
 |---|---|
 | Messages between sessions (mailbox), the captain's `handoff.json`, archived handoffs, session registries, the board | core (the scan skips them) |
 | Briefs and handoff documents one session writes for another | workspace |
-| Reports, research, specs, prototypes, evidence bundles, logs, scripts | workspace |
+| Reports, research, specs, prototypes, tool runs, logs, scripts | workspace |
 | Source files the knowledgebase needs (transcripts, PDFs, pasted chat) | workspace; the knowledgebase keeps only item id + content hash + quote |
 | Decisions, rules, wiki pages | knowledgebase |
 | Status of work (tasks, goals, progress) | planner; an item may carry a task or PR reference as plain text in `meta` |
@@ -91,12 +91,14 @@ roots:                      # folders outside the workspace root, registered in 
 | `decision` | file | always |
 | `backlog` | file | always |
 | `backup` | file or folder | always |
-| `report`, `log` | file (a report with its screenshots, or a live-check run: folder) | hidden from find after 90 days; file not deleted |
+| `report`, `log` | file (a report with its screenshots: folder) | hidden from find after 90 days; file not deleted |
 | `brief` | file | closed + 30 days, else 60 days; then on the delete list |
-| `evidence` | folder | closed + 14 days, else 30 days; then on the delete list |
-| `tool` | folder | always |
+| `tool` | folder `<project>/tools/<name>/`, one item per tool | always |
+| `live-check` | folder, one item per run | hidden from find after 90 days; file not deleted |
 | `scratch` | file | 7 days; then on the delete list |
 | `unsorted` | file or folder | not swept until classified |
+
+**decided (2026-12-22):** the runs of a tool get a kind named after that tool, added when a tool first needs it; `live-check` is the first. `evidence` is no kind: it says what a document is used for, not what it is. Proof for a PR or task is found by `meta.pr` / `meta.task` on the document, and loose screenshots live in the folder of the report or run they belong to. A kinds file that still has `evidence` keeps working.
 
 Every rule has a fixed-age fallback, because event-based retention gets dropped when nobody reports the event.
 

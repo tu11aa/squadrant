@@ -8,7 +8,7 @@ import { listFiles } from "../fingerprint.js";
 import { DEFAULT_KINDS_YAML, parseKinds } from "../kinds.js";
 import { status } from "../retention.js";
 import { scan, type ScanReport } from "../scan.js";
-import { world, type World } from "./helpers.js";
+import { firstReleaseKinds, world, type World } from "./helpers.js";
 
 let w: World;
 beforeEach(() => { w = world(); });
@@ -172,13 +172,15 @@ describe("scan", () => {
     expect(fs.existsSync(file)).toBe(true);
   });
 
-  it("a catalog and kinds.yaml from the first build still open; what was sorted keeps its kind under the new defaults", () => {
+  it("a catalog and kinds.yaml from the first build still open, evidence kind included; under the new defaults evidence waits to be sorted again", () => {
     const now = w.ctx.kinds;
-    w.ctx.kinds = parseKinds(fs.readFileSync(new URL("./fixtures/kinds-first-release.yaml", import.meta.url), "utf8"), "x");
+    w.ctx.kinds = firstReleaseKinds();
     w.put("alpha/artifacts/live-check/run/1.png"); w.put("alpha/artifacts/decision-log.md");
     expect(scan(w.ctx)).toMatchObject({ created: 2, byKind: { evidence: 1, unsorted: 1 } });
+    expect(changes(scan(w.ctx))).toEqual([0, 0, 0, 0, 0, 0]);
     w.ctx.kinds = now;
-    expect(scan(w.ctx)).toMatchObject({ created: 0, reclassified: 1, byKind: { evidence: 1, decision: 1 } });
+    expect(scan(w.ctx)).toMatchObject({ created: 0, reclassified: 2, byKind: { unsorted: 1, decision: 1 } });
+    expect(status(w.ctx)).toMatchObject({ inbox: 1, proposedKinds: { evidence: 1 } });
   });
 
   it("a folder registered as a whole is not opened again", () => {
