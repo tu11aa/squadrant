@@ -1,6 +1,7 @@
 {
   "references": [
     { "path": "packages/shared" },
+    { "path": "packages/workspace-catalog" },
     { "path": "packages/core" },
     { "path": "packages/agents" },
     { "path": "packages/workspaces" },

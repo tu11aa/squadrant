@@ -13,6 +13,7 @@ import {
   defaultProbeRunners,
 } from "@squadrant/web";
 import type { SyncHubResult } from "@squadrant/web";
+import { workspacePanel } from "@squadrant/workspace-catalog";
 import { squadrantdCall } from "./crew-control.js";
 import { DAEMON_SOCK_PATH } from "@squadrant/shared";
 
@@ -82,7 +83,7 @@ export interface DashboardWebInput {
 }
 
 /** Module panels shown by `dashboard --web`, one tab each. */
-const PANELS: DashboardPanel[] = [];
+const PANELS: DashboardPanel[] = [workspacePanel];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from

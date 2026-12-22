@@ -48,6 +48,9 @@ importers:
       '@squadrant/web':
         specifier: workspace:*
         version: link:packages/web
+      '@squadrant/workspace-catalog':
+        specifier: workspace:*
+        version: link:packages/workspace-catalog
       '@squadrant/workspaces':
         specifier: workspace:*
         version: link:packages/workspaces
@@ -96,6 +99,9 @@ importers:
       '@squadrant/web':
         specifier: workspace:*
         version: link:../web
+      '@squadrant/workspace-catalog':
+        specifier: workspace:*
+        version: link:../workspace-catalog
       '@squadrant/workspaces':
         specifier: workspace:*
         version: link:../workspaces
@@ -137,6 +143,15 @@ importers:
       chalk:
         specifier: ^5.4.0
         version: 5.6.2
+
+  packages/workspace-catalog:
+    dependencies:
+      '@squadrant/shared':
+        specifier: workspace:*
+        version: link:../shared
+      js-yaml:
+        specifier: ^4.1.0
+        version: 4.3.2
 
   packages/workspaces:
     dependencies:

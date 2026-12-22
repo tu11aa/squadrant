@@ -1,0 +1,167 @@
+// Changing kinds.yaml with its documents: what a draft would do, and putting it in place.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { Ctx } from "./catalog.js";
+import { listFiles } from "./fingerprint.js";
+import { classify, decide, DEFAULT_KINDS_YAML, isFolderKind, kindsFile, parseKinds, type Kinds, type Rule } from "./kinds.js";
+import { keptText } from "./page.js";
+import { expiresAt } from "./retention.js";
+import { scan } from "./scan.js";
+import { catalogDir, openStore } from "./store.js";
+import type { Item } from "./types.js";
+
+/** Old kind → the kind its documents get. A rename, a merge and a removal (→ unsorted) are the same thing. */
+export type Replace = Record<string, string>;
+export interface Tally { documents: number; sorted: number; files: number; sortedFiles: number; }
+export interface KindsCheck {
+  /** Stands for this kinds.yaml, this draft and this --replace; applyKinds wants it back. */
+  code: string;
+  before: Tally; after: Tally;
+  added: string[]; removed: string[];
+  changes: { from: string; to: string; count: number }[];
+  /** Documents that get a delete date they did not have, or an earlier one. */
+  toDelete: Item[];
+  /** Those of them the next daily pass would list. */
+  dueNow: number;
+}
+
+const live = (ctx: Ctx) => ctx.store.list({ status: ["current", "superseded", "expired"] });
+
+function readLive(): string {
+  try { return fs.readFileSync(kindsFile(), "utf8"); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return DEFAULT_KINDS_YAML;
+  }
+}
+
+function readDraft(ctx: Ctx, file: string, replace: Replace) {
+  const now = readLive(), text = fs.readFileSync(file, "utf8"), kinds = parseKinds(text, file);
+  for (const [from, to] of Object.entries(replace)) {
+    if (!Object.hasOwn(ctx.kinds.kinds, from)) throw new Error(`no kind "${from}" in kinds.yaml`);
+    if (Object.hasOwn(kinds.kinds, from)) throw new Error(`the draft still has kind "${from}"; take it out, or leave out --replace`);
+    if (!Object.hasOwn(kinds.kinds, to)) throw new Error(`the draft has no kind "${to}"`);
+    if (to !== "unsorted") checkOldFolder(ctx, kinds, from, to);
+  }
+  const code = createHash("sha256").update(JSON.stringify([now, text, replace])).digest("hex").slice(0, 8);
+  return { now, text, kinds, code };
+}
+
+/** <project>/<old kind>/ counted without a rule. Where such a folder exists, the draft needs a rule that says the same. */
+function checkOldFolder(ctx: Ctx, kinds: Kinds, from: string, to: string): void {
+  const folders = isFolderKind(ctx.kinds, from);
+  for (const r of ctx.roots.filter((x) => fs.existsSync(path.join(x.path, from)))) {
+    const at = `${r.project}/${from}`;
+    const ok = classify(`${at}/a.md`, false, kinds)?.kind === to && (folders ? classify(`${at}/a`, true, kinds)?.kind === to
+      : classify(`${at}/a/b.md`, false, kinds)?.kind === to && !classify(`${at}/a/b`, true, kinds)?.inbox);
+    if (ok) continue;
+    const lines = [...(folders ? [`- { kind: ${to}, unit: folder, match: "*/${from}/*" }`] : []), `- { kind: ${to}, match: "*/${from}/**" }`];
+    throw new Error(`new files in ${path.join(r.path, from)} would not count as ${to}; add to the draft's rules, above the general ones:\n  ${lines.join("\n  ")}`);
+  }
+}
+
+/** The same workspace under another kinds.yaml. */
+const under = (ctx: Ctx, kinds: Kinds): Ctx => ({ ...ctx, kinds, roots: [...ctx.roots.filter((r) => !ctx.kinds.roots.includes(r)), ...kinds.roots] });
+
+/** Documents of a removed kind that nothing replaces are left to the scan: it sends them to the inbox. */
+function carry(ctx: Ctx, replace: Replace): void {
+  for (const i of live(ctx)) {
+    const to = Object.hasOwn(replace, i.kind) ? replace[i.kind] : "unsorted";
+    if (to !== "unsorted") ctx.store.update(i.id, { kind: to, inbox: false }, "reclassified", ctx.by, { from: i.kind, to });
+  }
+}
+
+/** Runs fn on the catalog as it would be after a scan under these kinds, in memory. */
+function pretend<T>(ctx: Ctx, kinds: Kinds, replace: Replace, fn: (c: Ctx) => T): T {
+  const store = openStore(":memory:");
+  try {
+    const c = { ...under(ctx, kinds), store };
+    store.transaction(() => { for (const i of live(ctx)) store.insert(i, ctx.by); carry(c, replace); });
+    scan(c);
+    return fn(c);
+  } finally { store.close(); }
+}
+
+export function tally(ctx: Ctx): Tally {
+  const t = { documents: 0, sorted: 0, files: 0, sortedFiles: 0 };
+  for (const i of live(ctx)) {
+    let files = 1;
+    if (i.unit === "folder") try { files = listFiles(i.location).length; } catch { files = 0; } // gone since
+    t.documents++; t.files += files;
+    if (!i.inbox) { t.sorted++; t.sortedFiles += files; }
+  }
+  return t;
+}
+
+/** When an item may be deleted; Infinity = never. */
+function deleteDate(i: Item, kinds: Kinds): number {
+  const r = kinds.kinds[i.kind].retention;
+  return r === "keep" || r.then !== "delete" || i.mode !== "managed" || i.missing || i.status === "superseded" ? Infinity : expiresAt(i, kinds)!.getTime();
+}
+
+/** Writes nothing. Both sides are scanned, so files the catalog has not seen yet do not look like an effect of the draft. */
+export function checkKinds(ctx: Ctx, file: string, replace: Replace = {}): KindsCheck {
+  const { kinds, code } = readDraft(ctx, file, replace);
+  const look = (c: Ctx) => ({ tally: tally(c), items: new Map(live(c).map((i) => [i.location, i])) });
+  const a = pretend(ctx, ctx.kinds, {}, look), b = pretend(ctx, kinds, replace, look);
+  const moved = new Map<string, { from: string; to: string; count: number }>();
+  const toDelete: Item[] = [];
+  let dueNow = 0;
+  for (const [location, i] of b.items) {
+    const old = a.items.get(location);
+    if (old && old.kind !== i.kind) {
+      const key = `${old.kind} ${i.kind}`;
+      moved.set(key, { from: old.kind, to: i.kind, count: (moved.get(key)?.count ?? 0) + 1 });
+    }
+    const at = deleteDate(i, kinds);
+    if (at < (old ? deleteDate(old, ctx.kinds) : Infinity)) { toDelete.push(i); if (at <= ctx.now().getTime()) dueNow++; }
+  }
+  const names = [Object.keys(ctx.kinds.kinds), Object.keys(kinds.kinds)];
+  return {
+    code, before: a.tally, after: b.tally, added: names[1].filter((k) => !names[0].includes(k)), removed: names[0].filter((k) => !names[1].includes(k)),
+    changes: [...moved.values()].sort((x, y) => y.count - x.count), toDelete, dueNow,
+  };
+}
+
+/** Checks again, keeps the old file, puts the draft in its place together with its documents, and scans. */
+export function applyKinds(ctx: Ctx, file: string, o: { replace?: Replace; checked: string; allowDelete?: number }): { backup: string; after: Tally } {
+  const replace = o.replace ?? {};
+  const { now, text, kinds, code } = readDraft(ctx, file, replace);
+  if (code !== o.checked) throw new Error("kinds.yaml, the draft or --replace changed since that check; run --check again");
+  const n = checkKinds(ctx, file, replace).toDelete.length;
+  if (n !== (o.allowDelete ?? 0)) throw new Error(`${n} document${n === 1 ? "" : "s"} would go to the delete list; that needs its own yes, then --allow-delete ${n}`);
+
+  const dir = path.join(catalogDir(), "kinds-backup");
+  fs.mkdirSync(dir, { recursive: true });
+  const backup = path.join(dir, `${ctx.now().toISOString().replace(/[-:.]/g, "")}.yaml`);
+  fs.writeFileSync(backup, now);
+  const next = under(ctx, kinds);
+  const target = fs.existsSync(kindsFile()) ? fs.realpathSync(kindsFile()) : kindsFile();
+  // One transaction, the file last: a scan in another process sees the old file with the old kinds, or both new.
+  ctx.store.transaction(() => {
+    carry(next, replace);
+    if (readLive() !== now) throw new Error("kinds.yaml changed just now; run --check again");
+    fs.writeFileSync(target + ".tmp", text);
+    fs.renameSync(target + ".tmp", target);
+  });
+  scan(next);
+  return { backup, after: tally(next) };
+}
+
+/** Documents per kind, and how many each rule decides. byFolder: those in their home folder, which needs no rule. */
+export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name: string; documents: number; group: string | null; kept: string; describe: string }[]; rules: (Rule & { hits: number })[]; byFolder: number } {
+  const items = live(ctx), hits = ctx.kinds.rules.map(() => 0);
+  const roots = [...ctx.roots].sort((a, b) => b.path.length - a.path.length);
+  let byFolder = 0;
+  for (const i of items) {
+    const root = i.mode === "url" ? undefined : roots.find((r) => i.location.startsWith(r.path + path.sep));
+    const d = root && decide(`${root.project}/${path.relative(root.path, i.location).split(path.sep).join("/")}`, i.unit === "folder", ctx.kinds);
+    if (d?.rule !== undefined) hits[d.rule]++;
+    else if (d && d.kind !== "unsorted") byFolder++;
+  }
+  return {
+    file: kindsFile(), tally: tally(ctx),
+    kinds: Object.entries(ctx.kinds.kinds).map(([name, k]) => ({ name, documents: items.filter((i) => i.kind === name).length, group: k.group ?? null, kept: keptText(k.retention), describe: k.describe })),
+    rules: ctx.kinds.rules.map((r, n) => ({ ...r, hits: hits[n] })), byFolder,
+  };
+}
