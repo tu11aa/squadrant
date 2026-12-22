@@ -78,6 +78,7 @@ describe("squadrant workspace", () => {
       expect([args[0], r.code, r.err]).toEqual([args[0], 1, expect.stringContaining("squadrant workspace scan")]);
     }
     for (const args of [["find", "a"], ["status", "--json"], ["sweep"]]) expect((await run(...args)).code).toBe(0);
+    expect((await run("status")).out).toContain("no catalog yet");
     expect(hasCatalog()).toBe(false);
     expect(fs.existsSync(path.join(ws, "kinds.yaml"))).toBe(true); // status hands the operator the file to edit
     await run("reconcile");

@@ -155,7 +155,7 @@ export function createWorkspaceCommand(): Command {
       }
       const proposed = Object.entries(s.proposedKinds).map(([k, n]) => `${k} (${n})`).join(", ");
       console.log(`inbox ${s.inbox}${proposed ? `; proposed kinds: ${proposed}` : ""}; to delete ${s.deletable.count} (${formatSize(s.deletable.bytes)}); same content twice ${s.duplicates.length}`);
-      console.log(s.lastReconcile ? `last reconcile ${s.lastReconcile}` : "never reconciled");
+      console.log(s.lastReconcile ? `last reconcile ${s.lastReconcile}` : catalogExists() ? "never reconciled" : "no catalog yet; the operator starts it with: squadrant workspace scan");
     }, { createKinds: true }));
 
   cmd.command("open").description("Write the Documents page to a file and open it (the dashboard shows the same page)").option("--no-open", "only write it and print its path")

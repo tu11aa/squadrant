@@ -130,7 +130,8 @@ export type ManagedTarget =
 // (knowledge/schedule.ts: knowledge-review), or by another crew skill
 // (knowledge-review hands extraction to knowledge-extract). takeover/handback
 // are the operator's in-pane verbs, and human-review-guide is one the operator
-// calls directly in any session. captain-ops, telegram, wiki-ops, etc. are
+// calls directly in any session; workspace is for every session that writes a
+// document. captain-ops, telegram, wiki-ops, etc. are
 // captain/command-only. runtime-sync.test.ts fails when a crew-facing source
 // names a skill missing here (#1002).
 export const CREW_SKILLS = [
@@ -141,6 +142,7 @@ export const CREW_SKILLS = [
   "knowledge-review",
   "knowledge-extract",
   "human-review-guide",
+  "workspace",
 ];
 
 export const MANAGED_TARGETS: ManagedTarget[] = [
