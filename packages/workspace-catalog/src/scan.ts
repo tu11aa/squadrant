@@ -1,0 +1,170 @@
+// Brings the catalog in line with what is on disk. Reads files, never changes one.
+import fs from "node:fs";
+import path from "node:path";
+import { workspaceRoot } from "@squadrant/shared";
+import { changedAt, freshItem, isSkipped, rootMode, type Ctx } from "./catalog.js";
+import { fingerprint, type Fingerprint } from "./fingerprint.js";
+import { classify, SKIP_NAMES } from "./kinds.js";
+import { openStore } from "./store.js";
+import type { Item } from "./types.js";
+
+export interface ScanReport {
+  created: number; updated: number; moved: number; missing: number; found: number; reclassified: number;
+  /** Totals after the scan, not changes. */
+  inbox: number; byKind: Record<string, number>;
+  /** Folders at the workspace root that belong to no configured project. */
+  unknownDirs: string[];
+  unreadable: string[];
+}
+
+/** State key: JSON of the last scan's time and change counts. */
+export const SCAN_STATE_KEY = "last_scan";
+
+interface Seen { location: string; project: string; mode: "managed" | "linked"; kind: string; inbox: boolean; fp: Fingerprint; }
+
+export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): ScanReport {
+  if (o.dryRun) {
+    const store = openStore(":memory:");
+    try {
+      store.transaction(() => { for (const i of ctx.store.list()) store.insert(i, ctx.by); });
+      return scan({ ...ctx, store }, { project: o.project });
+    } finally {
+      store.close();
+    }
+  }
+  const roots = ctx.roots.filter((r) => o.project === undefined || r.project === o.project);
+  if (o.project !== undefined && !roots.length) throw new Error(`unknown project "${o.project}"`);
+
+  // Read the disk first, without holding the write lock; compare and write in one transaction after.
+  const { seen, unreadable, opened } = walk(ctx, roots.map((r) => r.path));
+  const n = { created: 0, updated: 0, moved: 0, missing: 0, found: 0, reclassified: 0 };
+  return ctx.store.transaction(() => {
+    const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
+    const byLocation = new Map(live.map((i) => [i.location, i]));
+    const fresh = [...seen.values()].filter((s) => !byLocation.has(s.location));
+
+    for (const s of seen.values()) {
+      let i = byLocation.get(s.location);
+      if (!i) continue;
+      if (i.missing) { i = ctx.store.update(i.id, { missing: false }, "found", ctx.by); n.found++; }
+      if (i.hash !== s.fp.hash) {
+        ctx.store.update(i.id, { hash: s.fp.hash, size: s.fp.size, unit: s.fp.unit, updatedAt: changedAt(ctx, s.fp, i) }, "updated", ctx.by);
+        n.updated++;
+      }
+    }
+
+    const mine = (i: Item) => i.mode !== "url" && (o.project === undefined || i.project === o.project) && !seen.has(i.location);
+    const gone = live.filter((i) => mine(i) && !unreadable.some((u) => i.location === u || i.location.startsWith(u + path.sep)) && !fs.existsSync(i.location));
+    const moved = matchMoves(gone, fresh);
+    for (const i of gone) {
+      const to = moved.get(i);
+      if (to) {
+        ctx.store.update(i.id, { location: to.location, project: to.project, mode: to.mode, missing: false }, "moved", ctx.by, { from: i.location, to: to.location });
+        n.moved++;
+      } else if (!i.missing) {
+        ctx.store.update(i.id, { missing: true }, "missing", ctx.by);
+        n.missing++;
+      }
+    }
+    const taken = new Set(moved.values());
+    for (const s of fresh) {
+      if (taken.has(s)) continue;
+      ctx.store.insert(freshItem(s, s.kind, s.inbox, s.fp), ctx.by);
+      n.created++;
+    }
+
+    n.reclassified = sortInbox(ctx, seen);
+    // An unsorted item the current rules cover another way (its folder was opened, or a folder now holds it).
+    for (const i of live) {
+      if (!i.inbox || !mine(i) || gone.includes(i) || !(opened.has(i.location) || hasSeenParent(i.location, seen))) continue;
+      ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "the rules now cover these files with other items; nothing was removed from disk" });
+    }
+
+    const byKind: Record<string, number> = {};
+    let inbox = 0;
+    for (const i of ctx.store.list({ status: ["current", "superseded", "expired"] })) {
+      byKind[i.kind] = (byKind[i.kind] ?? 0) + 1;
+      if (i.inbox) inbox++;
+    }
+    ctx.store.setState(SCAN_STATE_KEY, JSON.stringify({ at: ctx.now().toISOString(), ...n }));
+    return { ...n, inbox, byKind, unknownDirs: unknownDirs(ctx), unreadable };
+  });
+}
+
+/** Everything that is an item under these roots, plus the folders walked into. */
+function walk(ctx: Ctx, rootPaths: string[]): { seen: Map<string, Seen>; opened: Set<string>; unreadable: string[] } {
+  const seen = new Map<string, Seen>();
+  const opened = new Set<string>();
+  const unreadable: string[] = [];
+  // A folder someone classified stays one item, whatever the rules say now.
+  const whole = new Map(ctx.store.list({ status: ["current", "superseded", "expired"] }).filter((i) => i.unit === "folder" && !i.inbox).map((i) => [i.location, i]));
+  const rootSet = new Set(ctx.roots.map((r) => r.path));
+  const attempt = <T>(p: string, fn: () => T): T | undefined => {
+    try {
+      return fn();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(p); // ENOENT: gone while we looked
+      return undefined;
+    }
+  };
+  for (const root of ctx.roots.filter((r) => rootPaths.includes(r.path))) {
+    const mode = rootMode(root);
+    const visit = (dir: string, rel: string): void => {
+      opened.add(dir);
+      for (const e of attempt(dir, () => fs.readdirSync(dir, { withFileTypes: true })) ?? []) {
+        const isDir = e.isDirectory();
+        const location = path.join(dir, e.name), r = `${rel}/${e.name}`;
+        if ((!isDir && !e.isFile()) || isSkipped(r, mode) || rootSet.has(location) || seen.has(location)) continue;
+        const cls = (isDir && whole.get(location)) || classify(r, isDir, ctx.kinds);
+        if (!cls) { visit(location, r); continue; }
+        const fp = attempt(location, () => fingerprint(location));
+        if (fp) seen.set(location, { location, project: root.project, mode, kind: cls.kind, inbox: cls.inbox, fp });
+      }
+    };
+    visit(root.path, root.project);
+  }
+  return { seen, opened, unreadable };
+}
+
+/** Pairs a vanished item with a new path of the same content, only when there is exactly one of each. */
+function matchMoves(gone: Item[], fresh: Seen[]): Map<Item, Seen> {
+  const group = <T>(list: T[], key: (t: T) => string | null) => {
+    const m = new Map<string, T[]>();
+    for (const t of list) { const k = key(t); if (k) m.set(k, [...(m.get(k) ?? []), t]); }
+    return m;
+  };
+  const sure = (hash: string | null, size: number | null) => (hash && size && !hash.startsWith("meta:") ? hash : null);
+  const to = group(fresh, (s) => sure(s.fp.hash, s.fp.size));
+  const out = new Map<Item, Seen>();
+  for (const [hash, items] of group(gone, (i) => sure(i.hash, i.size))) {
+    const targets = to.get(hash);
+    if (items.length === 1 && targets?.length === 1) out.set(items[0], targets[0]);
+  }
+  return out;
+}
+
+/** Inbox items whose proposed kind now exists, or (with no proposal) that a rule now recognises. */
+function sortInbox(ctx: Ctx, seen: Map<string, Seen>): number {
+  let count = 0;
+  for (const i of ctx.store.list({ inbox: true, status: ["current", "superseded", "expired"] })) {
+    const { proposed_kind: proposed, ...meta } = i.meta;
+    const kind = proposed ? (Object.hasOwn(ctx.kinds.kinds, proposed) ? proposed : undefined) : seen.get(i.location)?.kind;
+    if (!kind || kind === "unsorted") continue;
+    ctx.store.update(i.id, { kind, inbox: false, meta }, "reclassified", ctx.by, { from: i.kind, to: kind });
+    count++;
+  }
+  return count;
+}
+
+function hasSeenParent(location: string, seen: Map<string, Seen>): boolean {
+  for (let d = path.dirname(location); d !== path.dirname(d); d = path.dirname(d)) if (seen.has(d)) return true;
+  return false;
+}
+
+function unknownDirs(ctx: Ctx): string[] {
+  const top = workspaceRoot();
+  if (!fs.existsSync(top)) return [];
+  const known = new Set(ctx.roots.map((r) => path.resolve(r.path)));
+  return fs.readdirSync(top, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !SKIP_NAMES.has(e.name) && !known.has(path.resolve(top, e.name))).map((e) => e.name).sort();
+}
