@@ -47,9 +47,9 @@ kinds:
   decision: { group: records, describe: "Decision log or record of a decision", retention: keep }
   backlog: { group: work, describe: "Backlog, follow-up or issue draft", retention: keep }
   backup: { group: records, describe: "Bundle, patch or clean-up record kept for recovery", retention: keep }
-  evidence: { group: short, describe: "Screenshots and raw output, not needed for long", retention: { closed_days: 14, fallback_days: 30, then: delete } }
   scratch: { group: short, describe: "Throwaway notes", retention: { fallback_days: 7, then: delete } }
   tool: { group: tools, describe: "A small script or tool", retention: keep }
+  live-check: { group: tools, describe: "One live-check run: log, review page, videos", retention: { fallback_days: 90, then: hide } }
   unsorted: { group: unsorted, describe: "Not classified yet", retention: keep }   # required, and always keep
 
 # Ordered; the first match wins. Paths are "<project>/<path inside the project>"; * is one name, ** is any depth,
@@ -66,14 +66,13 @@ rules:
   - { kind: research, unit: folder, match: "*/artifacts/architecture/*" }
   - { kind: log, match: "*/artifacts/daily-logs/**" }
   - { kind: log, match: "*/artifacts/standups/**" }
-  - { kind: report, unit: folder, match: "*/artifacts/{reports,crew-reports,reviews,review-guides,live-check}/*" }   # a report with its screenshots
+  - { kind: report, unit: folder, match: "*/artifacts/{reports,crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
   - { kind: report, match: "*/artifacts/reports/*" }
   - { kind: report, match: "*/artifacts/crew-reports/**" }
   - { kind: report, match: "*/artifacts/review-guides/**" }
   - { kind: report, match: "*/artifacts/reviews/**" }
   - { kind: report, match: "*/reports/**" }
   - { kind: report, match: "*/side-handoffs/**" }
-  - { kind: evidence, unit: folder, match: "*/evidence/*" }   # one folder of pictures is one item
   - { kind: decision, match: "*/artifacts/decision-log.md" }
   - { kind: decision, match: "*/artifacts/decisions/**" }
   - { kind: backlog, match: "*/artifacts/backlog.md" }
@@ -81,6 +80,7 @@ rules:
   - { kind: backup, unit: folder, match: "*/artifacts/{backup,archive,patches}/*" }
   - { kind: backup, match: "*/artifacts/{backup,archive,patches}/*" }
   - { kind: tool, unit: folder, match: "*/tools/*" }
+  - { kind: live-check, unit: folder, match: "*/artifacts/live-check/*" }   # one run is one item
   - { kind: scratch, match: "*/artifacts/tmp/**" }
   - { kind: unsorted, unit: folder, match: "*/*/*/*" }   # an unknown folder is one item, not a thousand
   - { kind: unsorted, match: "**" }

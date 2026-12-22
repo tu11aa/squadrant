@@ -6,7 +6,7 @@ import { addItem, closeItems, findItems, showItem } from "../catalog.js";
 import { expiresAt, formatSize, reconcile, RECONCILE_STATE_KEY, status, sweep } from "../retention.js";
 import { scan } from "../scan.js";
 import type { Item } from "../types.js";
-import { DAY, world, type World } from "./helpers.js";
+import { DAY, firstReleaseKinds, world, type World } from "./helpers.js";
 
 let w: World;
 beforeEach(() => { w = world(); });
@@ -41,6 +41,7 @@ describe("reconcile", () => {
   });
 
   it("an expired folder that gets a new file is current again", () => {
+    w.ctx.kinds = firstReleaseKinds();
     w.put("alpha/evidence/run/a.png", "x", 31);
     reconcile(w.ctx);
     const run = at("alpha/evidence/run");
@@ -137,6 +138,7 @@ describe("sweep", () => {
   });
 
   it("never follows a location that now leads elsewhere, nor removes a folder that holds another item", () => {
+    w.ctx.kinds = firstReleaseKinds();
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-out-"));
     fs.writeFileSync(path.join(out, "precious.txt"), "p");
     const p = w.put("alpha/evidence/run/a.png", "x", 40);

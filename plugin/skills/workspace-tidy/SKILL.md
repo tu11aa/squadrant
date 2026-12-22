@@ -31,6 +31,8 @@ squadrant workspace sweep                              # the delete list, never 
 | A rule matches nothing | `hits: 0`. In a new catalog that is only a hint |
 | A kind nobody uses, or two kinds for one thing | `documents: 0`; descriptions that say the same; documents sorted back and forth in `show <id>` |
 | A wrong kind | open the documents of kinds that end on the delete list, first those with less than 30 days left (`kept` in `kinds --json` against `updatedAt` or `closedAt`) |
+| A tool or its runs in the wrong kind | a tool is one document, `<project>/tools/<name>/`, kind `tool`; each run is one document in a kind named after the tool, such as `live-check` |
+| A kind that says what a document is used for | such as evidence: sort by what it is. Proof for a PR or task is found by `meta.pr` / `meta.task` |
 | A document that was replaced | two current ones of the same kind and project on the same subject |
 | Sources that moved | a root in the file that does not exist; documents marked missing |
 
@@ -38,7 +40,7 @@ Open a document to judge it. A file name alone is wrong about half the time. A k
 
 ## 2. Draft
 
-Copy the file `kinds` named to a temporary folder and edit the copy. Keep its comments and its order: the first matching rule wins, so a new rule goes above the general ones. Prefer one rule for a folder over sorting its documents one by one. A new kind is kept (`retention: keep`) unless the operator asks otherwise.
+Copy the file `kinds` named to a temporary folder and edit the copy. Keep its comments and its order: the first matching rule wins, so a new rule goes above the general ones. Prefer one rule for a folder over sorting its documents one by one. A new kind is kept (`retention: keep`) unless the operator asks otherwise. A kind for the runs of a tool needs a rule with `unit: folder`, or every file of a run becomes a document.
 
 Renaming, merging and removing a kind are one operation: take the old kind and its rules out, and say with `--replace old=new` where its documents go. Merged documents also get the new kind's keeping time. Without `--replace` they go back to be sorted. If the old kind had its own folder, the check names the rule to add.
 
