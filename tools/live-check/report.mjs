@@ -8,7 +8,7 @@ const DATA_OPEN = '<script type="application/json" id="data">';
 export const readJson = (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback);
 
 export function emptyData(title, variants, areas) {
-  return { report: { title: `Live check: ${title}`, tool: "squadrant tools/live-check" }, variants, areas, takes: [], checks: [], findings: [], deferred: [], not_covered: [] };
+  return { report: { title, tool: "squadrant tools/live-check" }, variants, areas, takes: [], checks: [], findings: [], deferred: [], not_covered: [] };
 }
 
 /** Folds one take's results into the page's data: a failure opens a finding, a later pass marks it fixed. */
@@ -46,7 +46,7 @@ export function writePage(dir, template, data) {
 }
 
 export function writeLog(dir, data) {
-  const out = [`# ${data.report.title}`, ""];
+  const out = [`# Live check: ${data.report.title}`, ""];
   for (const take of [...data.takes].reverse()) {
     const runs = data.checks.map((c) => ({ c, r: c.runs.find((r) => r.take === take.id) })).filter((x) => x.r);
     const m = take.metrics ?? {};

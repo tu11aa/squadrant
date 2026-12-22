@@ -145,8 +145,8 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
     const name = `${label ?? check.id}-${takeId}`;
     for (const v of steps.VARIANTS) {
       await tab.variant(v);
+      await sweep(tab, `${check.id} ${v}`, general); // first: it scrolls an overflow into the picture
       await tab.save(path.join(out, "shots", `${name}-${v}.png`));
-      await sweep(tab, `${check.id} ${v}`, general);
       counters.shots++;
     }
     await tab.variant(steps.WIDE);

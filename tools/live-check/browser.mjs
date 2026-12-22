@@ -29,10 +29,15 @@ export async function startChrome(dir) {
     try { port = readFileSync(join(dir, "chrome", "DevToolsActivePort"), "utf-8").split("\n")[0]; } catch { /* not up yet */ }
   }
   if (!port) { await close(); throw new Error(`Chrome did not start: ${spawnError?.message ?? CHROME}`); }
-  const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const ws = new WebSocket(list.find((t) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((r) => (ws.onopen = r));
-  return { tab: await openTab(ws), close: async () => { ws.close(); await close(); } };
+  try {
+    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    const ws = new WebSocket(list.find((t) => t.type === "page").webSocketDebuggerUrl);
+    await new Promise((r, no) => { ws.onopen = r; ws.onerror = () => no(new Error("no connection to Chrome")); });
+    return { tab: await openTab(ws), close: async () => { ws.close(); await close(); } };
+  } catch (e) {
+    await close();
+    throw e;
+  }
 }
 
 async function openTab(ws) {
@@ -147,6 +152,7 @@ export const GENERAL = `(() => {
   if (wide > 1) {
     const far = [...document.querySelectorAll("body *")].filter((e) => vis(e) && !e.closest("svg") && e.getBoundingClientRect().right > document.documentElement.clientWidth + 1);
     const deepest = far.filter((e) => !far.some((o) => o !== e && e.contains(o)))[0];
+    deepest?.scrollIntoView({ block: "center", inline: "end" }); // so that the picture shows it
     out.push({ check: "gen-overflow", found: "the page scrolls sideways by " + wide + " px" + (deepest ? " (" + name(deepest.parentElement) + " > " + name(deepest) + ")" : "") });
   }
   for (const box of document.querySelectorAll(".dc, .row, .need, .drawer.open, .modal, .kmenu:not([hidden]), .toast.on")) {
