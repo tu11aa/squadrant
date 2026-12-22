@@ -11,11 +11,10 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 describe("loadKinds", () => {
   it("writes the defaults once and never rewrites an existing file", () => {
     const k = loadKinds(file);
-    expect(Object.keys(k.kinds).sort()).toEqual(["backlog", "backup", "brief", "decision", "link", "live-check", "log", "meeting", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
-    expect(k.kinds.brief.retention).toEqual({ closed_days: 30, fallback_days: 60, then: "delete" });
-    expect(k.kinds.scratch.retention).toEqual({ fallback_days: 7, then: "delete" });
-    for (const n of ["report", "live-check"]) expect(k.kinds[n].retention).toEqual({ fallback_days: 90, then: "hide" });
-    for (const n of ["spec", "decision", "backlog", "backup"]) expect(k.kinds[n].retention).toBe("keep");
+    expect(Object.keys(k.kinds).sort()).toEqual(["backlog", "backup", "brief", "decision", "draft", "link", "live-check", "log", "meeting", "plan", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
+    for (const n of ["draft", "scratch"]) expect(k.kinds[n].retention).toEqual({ fallback_days: 90, then: "delete" });
+    for (const n of ["brief", "report", "log", "live-check"]) expect(k.kinds[n].retention).toEqual({ fallback_days: 90, then: "hide" });
+    for (const n of ["spec", "plan", "decision", "meeting", "backlog", "backup"]) expect(k.kinds[n].retention).toBe("keep");
     fs.utimesSync(file, 1000, 1000);
     loadKinds(file);
     expect(fs.statSync(file).mtimeMs).toBe(1_000_000);
@@ -29,9 +28,9 @@ describe("loadKinds", () => {
   it("every default kind sits in a group that carries label, colour and icon; a kind without one is Not sorted", () => {
     const k = parseKinds(DEFAULT_KINDS_YAML, "x");
     const by = (g: string) => Object.keys(k.kinds).filter((n) => groupOf(k, n).id === g);
-    expect(by("plans")).toEqual(["spec", "research", "proto"]);
-    expect(by("work")).toEqual(["report", "log", "brief", "backlog"]);
-    expect(by("records")).toEqual(["meeting", "source", "link", "decision", "backup"]);
+    expect(by("plans")).toEqual(["spec", "plan", "research", "proto"]);
+    expect(by("work")).toEqual(["brief", "report", "log", "backlog", "draft"]);
+    expect(by("records")).toEqual(["decision", "meeting", "source", "link", "backup"]);
     expect(by("short")).toEqual(["scratch"]);
     expect(by("tools")).toEqual(["tool", "live-check"]);
     expect(groupOf(k, "spec")).toMatchObject({ label: "Plans and designs", color: "--f-plans", icon: "plans" });
@@ -66,7 +65,7 @@ describe("loadKinds", () => {
     const k = parseKinds(`kinds: { ${U} }\nroots: [{ path: "~/x/raw", project: demo }]`, "x");
     expect(allRoots(k, ["alpha"])).toEqual([
       { path: path.join(process.env.SQUADRANT_WORKSPACE_DIR!, "alpha"), project: "alpha" },
-      { path: path.join(os.homedir(), "x/raw"), project: "demo" },
+      { path: path.join(os.homedir(), "x/raw"), project: "demo", listed: true },
     ]);
   });
 });
@@ -87,7 +86,7 @@ describe("classify (default rules)", () => {
     ["alpha/artifacts/briefs/old", true, null],
     ["alpha/artifacts/briefs/old/a.md", false, "brief"],
     ["alpha/side-handoffs/x.md", false, "report"],
-    ["alpha/artifacts/plans/x.md", false, "spec"],
+    ["alpha/artifacts/plans/x.md", false, "plan"],
     ["alpha/artifacts/research/topic", true, "research"],
     ["alpha/artifacts/research/topic.md", false, "research"],
     ["alpha/artifacts/daily-logs/2026-12-19.md", false, "log"],

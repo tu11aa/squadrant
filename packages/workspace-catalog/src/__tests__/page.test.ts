@@ -24,7 +24,7 @@ describe("page", () => {
     expect(d.items.map((i: { id: string }) => i.id).sort()).toEqual([a.id, b.id].sort());
     expect(d.items.find((i: { id: string }) => i.id === b.id)).toMatchObject({ kind: "spec", g: "plans", project: "alpha", title: "b", supersedes: a.id, href: `item/${b.id}`, del: null });
     expect(d.events[a.id].map((e: { type: string }) => e.type)).toEqual(["created", "superseded"]);
-    expect(d.groups.plans.kinds).toEqual(["spec", "research", "proto"]);
+    expect(d.groups.plans.kinds).toEqual(["spec", "plan", "research", "proto"]);
     expect(() => new vm.Script(PAGE_SCRIPT)).not.toThrow();
   });
 
@@ -60,10 +60,10 @@ describe("page", () => {
   });
 
   it("says why an item is on the delete list; reconcile leaves the page on disk", () => {
-    w.put("alpha/scratch/q.txt", "x", 9);
+    w.put("alpha/scratch/q.txt", "x", 92);
     reconcile(w.ctx);
     const html = fs.readFileSync(path.join(w.ws, ".catalog/index.html"), "utf8");
-    expect(dataOf(html).items[0].del).toBe("unchanged for 9 days (rule: 7)");
+    expect(dataOf(html).items[0].del).toBe("unchanged for 92 days (rule: 90)");
   });
 });
 
@@ -80,7 +80,7 @@ describe("panel", () => {
   });
 
   it("summary: figures, one part per group, and what needs the operator with deep links", async () => {
-    w.put("alpha/spec/a.md", "12345"); w.put("demo/b.md", "12345"); w.put("alpha/scratch/q.txt", "123", 9);
+    w.put("alpha/spec/a.md", "12345"); w.put("demo/b.md", "12345"); w.put("alpha/scratch/q.txt", "123", 92);
     const gone = w.put("alpha/spec/gone.md");
     reconcile(w.ctx);
     fs.rmSync(gone);

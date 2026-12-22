@@ -9,10 +9,14 @@ import { workspaceRoot } from "@squadrant/shared";
 export type Retention = "keep" | { fallback_days: number; closed_days?: number; then: "hide" | "delete" };
 /** color: a PANEL_CSS variable name ("--f-plans") or a hex colour. icon: a name the page knows. */
 export interface GroupDef { label: string; color: string; icon: string; }
-export interface KindDef { describe: string; retention: Retention; group?: string; }
+export type KindUnit = "file" | "folder" | "file-or-folder";
+/** folder: its home is <project>/artifacts/<folder>/; the kind's own name when it states none. unit: what one document of it is. */
+export interface KindDef { describe: string; retention: Retention; group?: string; folder?: string; unit?: KindUnit; }
 export interface Rule { kind: string; unit: "file" | "folder"; match: string; }
-export interface Root { path: string; project: string; }
-export interface Kinds { groups: Record<string, GroupDef>; kinds: Record<string, KindDef>; rules: Rule[]; roots: Root[]; }
+/** from: the outside place it is, for a badge. kind: every file in it is one document of that kind. listed: it comes from kinds.yaml. */
+export interface Root { path: string; project: string; from?: string; kind?: string; listed?: true; }
+/** features: per project, the names its documents may start with. */
+export interface Kinds { groups: Record<string, GroupDef>; kinds: Record<string, KindDef>; features: Record<string, string[]>; rules: Rule[]; roots: Root[]; }
 export class KindsError extends Error {}
 
 /** Never walked, never catalogued. */
@@ -34,59 +38,58 @@ groups:
 
 # The closed list. retention: keep, or { fallback_days, closed_days (optional), then: hide | delete }.
 # "delete" only puts an item on the list of "squadrant workspace sweep"; you delete.
+# A document's home is <project>/artifacts/<folder>/ (the kind's name when no folder is given); it needs no rule.
+# unit: what one document is: file, folder, or file-or-folder (a file, or a folder with its pictures and pages).
 kinds:
-  spec: { group: plans, describe: "Design, spec or plan", retention: keep }
-  research: { group: plans, describe: "Research notes and findings", retention: keep }
-  proto: { group: plans, describe: "UI prototype folder", retention: keep }
-  report: { group: work, describe: "Crew report, fix report, review or side-session record", retention: { fallback_days: 90, then: hide } }
-  log: { group: work, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
-  brief: { group: work, describe: "Brief that starts a crew or a session", retention: { closed_days: 30, fallback_days: 60, then: delete } }
-  meeting: { group: records, describe: "Meeting notes", retention: keep }
-  source: { group: records, describe: "Material from outside: PDF, export, sheet", retention: keep }
-  link: { group: records, describe: "A link worth keeping", retention: keep }
-  decision: { group: records, describe: "Decision log or record of a decision", retention: keep }
-  backlog: { group: work, describe: "Backlog, follow-up or issue draft", retention: keep }
-  backup: { group: records, describe: "Bundle, patch or clean-up record kept for recovery", retention: keep }
-  scratch: { group: short, describe: "Throwaway notes", retention: { fallback_days: 7, then: delete } }
-  tool: { group: tools, describe: "A small script or tool", retention: keep }
-  live-check: { group: tools, describe: "One live-check run: log, review page, videos", retention: { fallback_days: 90, then: hide } }
+  spec: { group: plans, folder: specs, unit: file, describe: "What will be built and how", retention: keep }
+  plan: { group: plans, folder: plans, unit: file, describe: "The order of the work", retention: keep }
+  research: { group: plans, folder: research, unit: file-or-folder, describe: "Compares options or explains, to help decide", retention: keep }
+  proto: { group: plans, folder: proto, unit: folder, describe: "UI prototype", retention: keep }
+  brief: { group: work, folder: briefs, unit: file, describe: "Starts a crew or a session", retention: { fallback_days: 90, then: hide } }
+  report: { group: work, folder: reports, unit: file-or-folder, describe: "What was done or found; also reviews, review guides, handoffs", retention: { fallback_days: 90, then: hide } }
+  log: { group: work, folder: logs, unit: file, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
+  backlog: { group: work, folder: backlog, unit: file, describe: "Backlog, follow-up or issue draft", retention: keep }
+  draft: { group: work, folder: drafts, unit: file, describe: "Text to paste elsewhere: PR body, message, ticket", retention: { fallback_days: 90, then: delete } }
+  decision: { group: records, folder: decisions, unit: file, describe: "What was decided", retention: keep }
+  meeting: { group: records, folder: meetings, unit: file, describe: "Meeting notes", retention: keep }
+  source: { group: records, folder: sources, unit: file-or-folder, describe: "Came from outside: PDF, export, sheet", retention: keep }
+  link: { group: records, describe: "A link worth keeping; it has no file", retention: keep }
+  backup: { group: records, folder: backup, unit: file-or-folder, describe: "Bundle, patch or clean-up record kept for recovery", retention: keep }
+  tool: { group: tools, folder: tools, unit: folder, describe: "A small script or tool", retention: keep }
+  live-check: { group: tools, folder: live-check, unit: folder, describe: "One live-check run: log, review page, videos", retention: { fallback_days: 90, then: hide } }
+  scratch: { group: short, folder: tmp, unit: file, describe: "Throwaway", retention: { fallback_days: 90, then: delete } }
   unsorted: { group: unsorted, describe: "Not classified yet", retention: keep }   # required, and always keep
+
+# The features of each project: a document whose file name starts with one of them belongs to it; the longest match wins.
+#   demo: [orders, order-list, sign-in]
+features: {}
 
 # Ordered; the first match wins. Paths are "<project>/<path inside the project>"; * is one name, ** is any depth,
 # also ? and {a,b}. unit: folder makes the whole folder one item. A file rule above the "unknown folder" rule
-# opens the folders it reaches into. A file under <project>/<kind>/ needs no rule.
+# opens the folders it reaches into. The rules below read older folder names; the homes above need none.
 rules:
-  - { kind: proto, unit: folder, match: "*/artifacts/proto/*" }
-  - { kind: brief, match: "*/artifacts/briefs/**" }
   - { kind: brief, match: "*/briefs/**" }
-  - { kind: spec, match: "*/artifacts/specs/**" }
-  - { kind: spec, match: "*/artifacts/plans/**" }
-  - { kind: research, unit: folder, match: "*/artifacts/research/*" }
-  - { kind: research, match: "*/artifacts/research/*" }
   - { kind: research, unit: folder, match: "*/artifacts/architecture/*" }
-  - { kind: log, match: "*/artifacts/daily-logs/**" }
-  - { kind: log, match: "*/artifacts/standups/**" }
-  - { kind: report, unit: folder, match: "*/artifacts/{reports,crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
-  - { kind: report, match: "*/artifacts/reports/*" }
-  - { kind: report, match: "*/artifacts/crew-reports/**" }
-  - { kind: report, match: "*/artifacts/review-guides/**" }
-  - { kind: report, match: "*/artifacts/reviews/**" }
-  - { kind: report, match: "*/reports/**" }
-  - { kind: report, match: "*/side-handoffs/**" }
+  - { kind: research, match: "*/artifacts/architecture/*" }
+  - { kind: log, match: "*/artifacts/{daily-logs,standups}/**" }
+  - { kind: report, unit: folder, match: "*/artifacts/{crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
+  - { kind: report, match: "*/artifacts/{crew-reports,reviews,review-guides,side-handoffs}/**" }
+  - { kind: report, match: "*/{reports,side-handoffs}/**" }
   - { kind: decision, match: "*/artifacts/decision-log.md" }
-  - { kind: decision, match: "*/artifacts/decisions/**" }
   - { kind: backlog, match: "*/artifacts/backlog.md" }
-  - { kind: backlog, match: "*/artifacts/{backlog,follow-ups}/**" }
-  - { kind: backup, unit: folder, match: "*/artifacts/{backup,archive,patches}/*" }
-  - { kind: backup, match: "*/artifacts/{backup,archive,patches}/*" }
+  - { kind: backlog, match: "*/artifacts/{follow-ups,squadrant-issues}/**" }
+  - { kind: meeting, match: "*/artifacts/refs/meetings/**" }
+  - { kind: source, unit: folder, match: "*/artifacts/{refs,teams}/*" }
+  - { kind: source, match: "*/artifacts/{refs,teams}/*" }
+  - { kind: backup, unit: folder, match: "*/artifacts/{archive,patches}/*" }
+  - { kind: backup, match: "*/artifacts/{archive,patches}/*" }
   - { kind: tool, unit: folder, match: "*/tools/*" }
-  - { kind: live-check, unit: folder, match: "*/artifacts/live-check/*" }   # one run is one item
-  - { kind: scratch, match: "*/artifacts/tmp/**" }
   - { kind: unsorted, unit: folder, match: "*/*/*/*" }   # an unknown folder is one item, not a thousand
   - { kind: unsorted, match: "**" }
 
-# Folders outside the workspace root, catalogued in place and never deleted by sweep:
-#   - { path: "~/notes", project: demo }
+# Folders outside the workspace, shown where they are; squadrant never moves or deletes anything in them. from: the badge
+# the page shows. kind: every file in it is one document of that kind; without it the rules above decide.
+#   - { path: "~/notes", from: notes, project: demo, kind: source }
 roots: []
 `;
 
@@ -133,7 +136,7 @@ export function parseKinds(text: string, file: string): Kinds {
     return fail((e as Error).message);
   }
   if (!isObj(doc)) return fail("must be a map with kinds, rules and roots");
-  only(doc, ["groups", "kinds", "rules", "roots"], "top level");
+  only(doc, ["groups", "kinds", "features", "rules", "roots"], "top level");
 
   const groups: Record<string, GroupDef> = {};
   for (const [name, g] of Object.entries(map(doc.groups, "groups"))) {
@@ -151,10 +154,25 @@ export function parseKinds(text: string, file: string): Kinds {
     const at = `kind "${name}"`;
     if (!NAME.test(name)) fail(`${at}: use lowercase letters, digits, - and _`);
     if (!isObj(k)) return fail(`${at} must be a map`);
-    only(k, ["describe", "retention", "group"], at);
+    only(k, ["describe", "retention", "group", "folder", "unit"], at);
     const group = k.group == null ? undefined : str(k.group, `${at}: group`);
     if (group !== undefined && !Object.hasOwn(groups, group)) fail(`${at}: group "${group}" is not in groups`);
-    kinds[name] = { describe: str(k.describe, `${at}: describe`), retention: retention(k.retention, at), ...(group ? { group } : {}) };
+    const folder = k.folder == null ? undefined : str(k.folder, `${at}: folder`);
+    if (folder !== undefined && !NAME.test(folder)) fail(`${at}: folder is one folder name: lowercase letters, digits, - and _`);
+    const unit = k.unit ?? undefined;
+    if (unit !== undefined && unit !== "file" && unit !== "folder" && unit !== "file-or-folder") return fail(`${at}: unit must be file, folder or file-or-folder`);
+    kinds[name] = { describe: str(k.describe, `${at}: describe`), retention: retention(k.retention, at), ...(group ? { group } : {}), ...(folder ? { folder } : {}), ...(unit ? { unit } : {}) };
+  }
+  const homes = new Map<string, string>();
+  for (const [name, { folder = name }] of Object.entries(kinds)) {
+    if (homes.has(folder)) fail(`kinds "${homes.get(folder)}" and "${name}" both have the folder "${folder}"`);
+    homes.set(folder, name);
+  }
+
+  const features: Record<string, string[]> = {};
+  for (const [project, list] of Object.entries(map(doc.features, "features"))) {
+    if (!Array.isArray(list) || !list.every((f) => typeof f === "string" && NAME.test(f))) return fail(`features of "${project}" must be a list of names: lowercase letters, digits, - and _`);
+    features[project] = list;
   }
   if (!Object.hasOwn(kinds, "unsorted")) fail('kinds must contain "unsorted"');
   if (kinds.unsorted.retention !== "keep") fail('kind "unsorted": retention must be keep; it holds documents nobody has looked at yet');
@@ -180,13 +198,15 @@ export function parseKinds(text: string, file: string): Kinds {
 
   const roots = seq(doc.roots, "roots").map((r, i): Root => {
     const at = `root ${i + 1}`;
-    only(r, ["path", "project"], at);
+    only(r, ["path", "project", "from", "kind"], at);
     const p = str(r.path, `${at}: path`).replace(/^~(?=\/|$)/, os.homedir());
     if (!path.isAbsolute(p)) fail(`${at}: path must be absolute or start with ~`);
-    return { path: path.resolve(p), project: str(r.project, `${at}: project`) };
+    const from = r.from == null ? undefined : str(r.from, `${at}: from`), kind = r.kind == null ? undefined : str(r.kind, `${at}: kind`);
+    if (kind !== undefined && !Object.hasOwn(kinds, kind)) fail(`${at}: kind "${kind}" is not in kinds`);
+    return { path: path.resolve(p), project: str(r.project ?? from, `${at}: project (or from)`), ...(from ? { from } : {}), ...(kind ? { kind } : {}), listed: true };
   });
 
-  return { groups, kinds, rules, roots };
+  return { groups, kinds, features, rules, roots };
 }
 
 /** The group of a kind; "Not sorted" for a kind that names none or is no longer in the file. */
@@ -199,26 +219,53 @@ export function allRoots(kinds: Kinds, projects: string[]): Root[] {
   return [...projects.map((project) => ({ path: path.join(workspaceRoot(), project), project })), ...kinds.roots];
 }
 
-/** Kinds whose items are folders: some folder rule sorts into them. */
-export const isFolderKind = (kinds: Kinds, kind: string) => kinds.rules.some((r) => r.kind === kind && r.unit === "folder");
+/** What one document of this kind is. A kind that does not say is read from its rules. */
+export function unitOf(kinds: Kinds, kind: string): KindUnit {
+  const stated = kinds.kinds[kind]?.unit;
+  if (stated) return stated;
+  const has = (unit: string) => kinds.rules.some((r) => r.kind === kind && r.unit === unit);
+  return !has("folder") ? "file" : has("file") ? "file-or-folder" : "folder";
+}
+
+/** May a folder be one document of this kind? */
+export const isFolderKind = (kinds: Kinds, kind: string) => unitOf(kinds, kind) !== "file";
+
+/** The folder of a kind inside <project>/artifacts/. */
+export const folderOf = (kinds: Kinds, kind: string) => kinds.kinds[kind]?.folder ?? kind;
+
+/** The feature a file or folder name starts with, after a date if it has one. */
+export function featureOf(kinds: Kinds, project: string, name: string): string | null {
+  const n = name.replace(/^\d{4}-\d{2}-\d{2}[-_ ]*/, "").toLowerCase();
+  const known = Object.hasOwn(kinds.features, project) ? kinds.features[project] : [];
+  return known.filter((f) => n.startsWith(f) && !/^[\p{L}\p{N}]/u.test(n.slice(f.length))).sort((a, b) => b.length - a.length)[0] ?? null;
+}
 
 /**
  * What a path is. `rel` = "<project>/<path inside the root>". null for a directory that is no item itself: walk into it.
  */
-export function classify(rel: string, isDir: boolean, kinds: Kinds): { kind: string; unit: "file" | "folder"; inbox: boolean } | null {
-  const hit = decide(rel, isDir, kinds);
+export function classify(rel: string, isDir: boolean, kinds: Kinds, root?: Root): { kind: string; unit: "file" | "folder"; inbox: boolean } | null {
+  const hit = root?.kind ? inRoot(rel, isDir, kinds, root.kind) : decide(rel, isDir, kinds);
   return hit && { kind: hit.kind, unit: isDir ? "folder" : "file", inbox: hit.kind === "unsorted" };
 }
 
-/** `rule` = the index of the rule that decided; undefined for the home folder <project>/<kind>/ and for no rule at all. */
+/** In a root that names its kind the rules say nothing: each file is one document, or each top folder for a folder kind. */
+const inRoot = (rel: string, isDir: boolean, kinds: Kinds, kind: string) =>
+  (!isDir || (unitOf(kinds, kind) === "folder" && rel.split("/").length === 2) ? { kind } : null);
+
+/** `rule` = the index of the rule that decided; undefined for a kind's home folder and for no rule at all. */
 export function decide(rel: string, isDir: boolean, kinds: Kinds): { kind: string; rule?: number } | null {
   const hit = (kind: string, rule?: number) => ({ kind, rule });
   const segs = rel.split("/");
-  if (segs.length > 1 && Object.hasOwn(kinds.kinds, segs[1]) && (isDir || segs.length > 2)) {
-    if (!isDir) return hit(segs[1]);
-    return segs.length === 3 && isFolderKind(kinds, segs[1]) ? hit(segs[1]) : null;
-  }
+  /** What it is in a kind's folder `depth` names deep; undefined when it is not in there. */
+  const home = (kind: string, depth: number) => (!isDir ? (segs.length > depth ? hit(kind) : undefined)
+    : segs.length === depth + 1 && isFolderKind(kinds, kind) ? hit(kind) : null);
+  const old = segs.length > 1 && Object.hasOwn(kinds.kinds, segs[1]) ? home(segs[1], 2) : undefined;
+  if (old !== undefined) return old;
+  // A rule for a place inside artifacts/<folder>/ wins over that home; the "unsorted" ones, which catch the rest, do not.
+  const mine = segs[1] === "artifacts" && segs.length > 2 ? Object.keys(kinds.kinds).find((k) => folderOf(kinds, k) === segs[2]) : undefined;
+  const atHome = mine === undefined ? undefined : home(mine, 3);
   for (const [n, r] of kinds.rules.entries()) {
+    if (r.kind === "unsorted" && atHome !== undefined) return atHome;
     if (!isDir) {
       if (r.unit === "file" && glob(r.match).test(rel)) return hit(r.kind, n);
     } else if (r.unit === "folder") {
@@ -227,7 +274,7 @@ export function decide(rel: string, isDir: boolean, kinds: Kinds): { kind: strin
       return null;
     }
   }
-  return isDir ? null : hit("unsorted");
+  return atHome !== undefined ? atHome : isDir ? null : hit("unsorted");
 }
 
 /** Could a file below this directory match the pattern? A bare "**" catch-all says nothing about the directory. */

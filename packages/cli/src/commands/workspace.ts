@@ -1,5 +1,6 @@
 // squadrant workspace — the catalog of documents under the workspace root (@squadrant/workspace-catalog).
 import { execFile } from "node:child_process";
+import path from "node:path";
 import readline from "node:readline/promises";
 import { Command } from "commander";
 import chalk from "chalk";
@@ -82,23 +83,30 @@ export function createWorkspaceCommand(): Command {
   const cmd = new Command("workspace").description("Catalog of the documents in the workspace: find, file, replace and clean them up");
 
   cmd.command("new").description("Print the path a new document should be written to")
-    .requiredOption("--kind <kind>").requiredOption("--project <project>").requiredOption("--title <title>").option("--ext <ext>", "file extension (default md; none for folder kinds)")
-    .action((o: { kind: string; project: string; title: string; ext?: string }) => run("read", (ctx) => console.log(newPath(ctx, o))));
+    .requiredOption("--kind <kind>").requiredOption("--project <project>").requiredOption("--title <title>").option("--feature <name>", "a feature of the project; it starts the file name")
+    .option("--no-date", "for a document that stays alive: a plan, a tracker, a tool").option("--ext <ext>", "file extension (default md; none for folder kinds)")
+    .action((o: { kind: string; project: string; title: string; feature?: string; date: boolean; ext?: string }) => run("read", (ctx) => console.log(newPath(ctx, o))));
 
   cmd.command("add").description("Register a file, folder or URL, or update what the catalog says about it. Prints the id")
     .argument("<path or url>")
     .option("--kind <kind>").option("--project <project>", "for a URL").option("--title <title>").option("--supersedes <id>", "the item this one replaces")
     .option("--meta <key=value>", "repeatable; for example pr=12 or task=t1", collect).option("--propose-kind <name>", "no kind fits: suggest one and leave the item in the inbox")
-    .action((target: string, o: { kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
-      run("write", (ctx) => console.log(addItem(ctx, target, { ...o, meta: o.meta && parsePairs("--meta takes key=value", o.meta) }).id)));
+    .option("--feature <name>", "repeatable; one more feature than the file name says", collect)
+    .action((target: string, o: { feature?: string[]; kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
+      run("write", (ctx) => console.log(addItem(ctx, target, { ...o, features: o.feature, meta: o.meta && parsePairs("--meta takes key=value", o.meta) }).id)));
 
-  cmd.command("find").description("Find current documents; every word must match a title, path, kind, project or note")
+  cmd.command("find").description("Find current documents; every word must match a title, path, kind, project or note, or a document inside a folder")
     .argument("<words...>")
-    .option("--kind <kind>").option("--project <project>").option("--body", "also search inside text files").option("--all", "include old, expired, missing and deleted ones").option("--json")
-    .action((words: string[], o: { kind?: string; project?: string; body?: boolean; all?: boolean; json?: boolean }) => run("read", (ctx) => {
+    .option("--kind <kind>").option("--project <project>").option("--feature <name>").option("--body", "also search inside text files").option("--all", "include old, expired, missing and deleted ones").option("--json")
+    .action((words: string[], o: { kind?: string; project?: string; feature?: string; body?: boolean; all?: boolean; json?: boolean }) => run("read", (ctx) => {
       const r = findItems(ctx, words, o);
       if (o.json) return json(r);
-      for (const i of r.items) console.log(line(i));
+      for (const i of r.items) {
+        console.log(line(i));
+        const inner = r.inner[i.id] ?? [];
+        for (const f of inner.slice(0, 5)) console.log(`    ${path.join(i.location, f)}`);
+        if (inner.length > 5) console.log(`    and ${inner.length - 5} more in it`);
+      }
       if (!r.items.length) console.log("no match");
       for (const k of new Set(r.items.map((i) => i.kind))) if (ctx.kinds.kinds[k]) console.log(chalk.dim(`${k}: ${ctx.kinds.kinds[k].describe}`));
       const left = Object.entries(r.hidden).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`);
@@ -200,7 +208,7 @@ export function createWorkspaceCommand(): Command {
       for (const k of u.kinds) console.log(`${k.name.padEnd(10)} ${String(k.documents).padStart(5)}  ${k.describe} ${chalk.dim(`(${k.kept})`)}`);
       console.log("\nrules, with the documents each one decides:");
       for (const r of u.rules) console.log(`${String(r.hits).padStart(5)}  ${r.kind.padEnd(10)} ${r.match}${r.unit === "folder" ? "  (folder)" : ""}`);
-      console.log(`${String(u.byFolder).padStart(5)}  in <project>/<kind>/, which needs no rule`);
+      console.log(`${String(u.byFolder).padStart(5)}  in the folder of their kind, which needs no rule`);
     }));
 
   cmd.command("open").description("Write the Documents page to a file and open it (the dashboard shows the same page)").option("--no-open", "only write it and print its path")

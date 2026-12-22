@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
-import { classify, decide, DEFAULT_KINDS_YAML, isFolderKind, kindsFile, parseKinds, type Kinds, type Rule } from "./kinds.js";
+import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, kindsFile, parseKinds, type Kinds, type Rule } from "./kinds.js";
 import { keptText } from "./page.js";
 import { expiresAt } from "./retention.js";
 import { scan } from "./scan.js";
@@ -47,16 +47,16 @@ function readDraft(ctx: Ctx, file: string, replace: Replace) {
   return { now, text, kinds, code };
 }
 
-/** <project>/<old kind>/ counted without a rule. Where such a folder exists, the draft needs a rule that says the same. */
+/** The two homes of a kind counted without a rule. Where such a folder exists, the draft must still say the same of it. */
 function checkOldFolder(ctx: Ctx, kinds: Kinds, from: string, to: string): void {
   const folders = isFolderKind(ctx.kinds, from);
-  for (const r of ctx.roots.filter((x) => fs.existsSync(path.join(x.path, from)))) {
-    const at = `${r.project}/${from}`;
+  for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && fs.existsSync(path.join(x.path, home)))) {
+    const at = `${r.project}/${home}`;
     const ok = classify(`${at}/a.md`, false, kinds)?.kind === to && (folders ? classify(`${at}/a`, true, kinds)?.kind === to
       : classify(`${at}/a/b.md`, false, kinds)?.kind === to && !classify(`${at}/a/b`, true, kinds)?.inbox);
     if (ok) continue;
-    const lines = [...(folders ? [`- { kind: ${to}, unit: folder, match: "*/${from}/*" }`] : []), `- { kind: ${to}, match: "*/${from}/**" }`];
-    throw new Error(`new files in ${path.join(r.path, from)} would not count as ${to}; add to the draft's rules, above the general ones:\n  ${lines.join("\n  ")}`);
+    const lines = [...(folders ? [`- { kind: ${to}, unit: folder, match: "*/${home}/*" }`] : []), `- { kind: ${to}, match: "*/${home}/**" }`];
+    throw new Error(`new files in ${path.join(r.path, home)} would not count as ${to}; add to the draft's rules, above the general ones:\n  ${lines.join("\n  ")}`);
   }
 }
 
@@ -148,13 +148,14 @@ export function applyKinds(ctx: Ctx, file: string, o: { replace?: Replace; check
   return { backup, after: tally(next) };
 }
 
-/** Documents per kind, and how many each rule decides. byFolder: those in their home folder, which needs no rule. */
+/** Documents per kind, and how many each rule decides. byFolder: those in their home folder or in a root with a kind, which need no rule. */
 export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name: string; documents: number; group: string | null; kept: string; describe: string }[]; rules: (Rule & { hits: number })[]; byFolder: number } {
   const items = live(ctx), hits = ctx.kinds.rules.map(() => 0);
   const roots = [...ctx.roots].sort((a, b) => b.path.length - a.path.length);
   let byFolder = 0;
   for (const i of items) {
     const root = i.mode === "url" ? undefined : roots.find((r) => i.location.startsWith(r.path + path.sep));
+    if (root?.kind) { byFolder++; continue; }
     const d = root && decide(`${root.project}/${path.relative(root.path, i.location).split(path.sep).join("/")}`, i.unit === "folder", ctx.kinds);
     if (d?.rule !== undefined) hits[d.rule]++;
     else if (d && d.kind !== "unsorted") byFolder++;

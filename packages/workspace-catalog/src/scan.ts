@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, freshItem, isSkipped, isWhole, rootMode, type Ctx } from "./catalog.js";
+import { changedAt, freshItem, isSkipped, isWhole, rememberInner, rootMode, type Ctx } from "./catalog.js";
 import { fingerprint, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES } from "./kinds.js";
 import { openStore } from "./store.js";
@@ -72,6 +72,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
       ctx.store.insert(freshItem(s, s.kind, s.inbox, s.fp), ctx.by);
       n.created++;
     }
+    for (const s of seen.values()) if (s.fp.inner) rememberInner(ctx.store, ctx.store.byLocation(s.location)!.id, s.fp.inner);
 
     n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
     // An unsorted item the current rules cover another way (its folder was opened, or a folder now holds it).
@@ -114,7 +115,7 @@ function walk(ctx: Ctx, rootPaths: string[]): { seen: Map<string, Seen>; opened:
         const isDir = e.isDirectory();
         const location = path.join(dir, e.name), r = `${rel}/${e.name}`;
         if ((!isDir && !e.isFile()) || isSkipped(r, mode) || rootSet.has(location) || seen.has(location)) continue;
-        const cls = (isDir && whole.get(location)) || classify(r, isDir, ctx.kinds);
+        const cls = (isDir && whole.get(location)) || classify(r, isDir, ctx.kinds, root);
         if (!cls) { visit(location, r); continue; }
         const fp = attempt(location, () => fingerprint(location));
         if (fp) seen.set(location, { location, project: root.project, mode, kind: cls.kind, inbox: cls.inbox, fp });

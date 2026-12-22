@@ -201,17 +201,19 @@ describe("snapshot", () => {
 });
 
 describe("newPath", () => {
-  it("builds <root>/<kind>/<date>-<slug>.<ext>, creates the parent only, never an existing name", () => {
+  it("builds <project>/artifacts/<folder>/<title>-<date>.<ext>, creates the folder only, never an existing name", () => {
     w.at(new Date(2026, 11, 22, 9));
     const p = newPath(w.ctx, { kind: "report", project: "alpha", title: "Báo cáo: Đơn hàng / v2!" });
-    expect(p).toBe(path.join(w.ws, "alpha/report/2026-12-22-bao-cao-don-hang-v2.md"));
+    expect(p).toBe(path.join(w.ws, "alpha/artifacts/reports/bao-cao-don-hang-v2-2026-12-22.md"));
     expect(fs.existsSync(path.dirname(p))).toBe(true);
     expect(fs.existsSync(p)).toBe(false);
     fs.writeFileSync(p, "");
-    expect(newPath(w.ctx, { kind: "report", project: "alpha", title: "Báo cáo: Đơn hàng / v2!" })).toMatch(/don-hang-v2-2\.md$/);
-    expect(newPath(w.ctx, { kind: "proto", project: "alpha", title: "x" })).toMatch(/proto\/2026-12-22-x$/);
-    expect(newPath(w.ctx, { kind: "source", project: "alpha", title: "x", ext: ".pdf" })).toMatch(/x\.pdf$/);
-    expect(newPath(w.ctx, { kind: "spec", project: "alpha", title: "..." })).toMatch(/2026-12-22-untitled\.md$/);
+    expect(newPath(w.ctx, { kind: "report", project: "alpha", title: "Báo cáo: Đơn hàng / v2!" })).toMatch(/don-hang-v2-2026-12-22-2\.md$/);
+    expect(newPath(w.ctx, { kind: "proto", project: "alpha", title: "x" })).toMatch(/artifacts\/proto\/x-2026-12-22$/);
+    expect(newPath(w.ctx, { kind: "source", project: "alpha", title: "x", ext: ".pdf" })).toMatch(/artifacts\/sources\/x-2026-12-22\.pdf$/);
+    expect(newPath(w.ctx, { kind: "spec", project: "alpha", title: "..." })).toMatch(/untitled-2026-12-22\.md$/);
+    expect(newPath(w.ctx, { kind: "plan", project: "alpha", title: "Order of work", date: false })).toMatch(/artifacts\/plans\/order-of-work\.md$/);
+    expect(() => newPath(w.ctx, { kind: "link", project: "alpha", title: "x" })).toThrow(/workspace add <url>/);
     expect(() => newPath(w.ctx, { kind: "nope", project: "alpha", title: "x" })).toThrow(/nope/);
     expect(() => newPath(w.ctx, { kind: "spec", project: "../up", title: "x" })).toThrow(/project/);
     expect(() => newPath(w.ctx, { kind: "spec", project: "alpha", title: "x", ext: "/../x" })).toThrow(/ext/);

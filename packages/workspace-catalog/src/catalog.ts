@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { fingerprint, listFiles, type Fingerprint } from "./fingerprint.js";
-import { classify, CORE_OWNED, isFolderKind, SKIP_NAMES, type Kinds, type Root } from "./kinds.js";
+import { fingerprint, innerOf, listFiles, type Fingerprint, type Inner } from "./fingerprint.js";
+import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, unitOf, type Kinds, type Root } from "./kinds.js";
 import { catalogDir, mintId, type Store } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
 
@@ -17,7 +17,8 @@ const real = (p: string): string => {
   try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
 };
 
-export const rootMode = (root: Root): "managed" | "linked" => (inside(path.resolve(workspaceRoot()), path.resolve(root.path)) ? "managed" : "linked");
+/** A root of kinds.yaml is linked wherever it is: nothing in it is ever on the delete list. */
+export const rootMode = (root: Root): "managed" | "linked" => (!root.listed && inside(path.resolve(workspaceRoot()), path.resolve(root.path)) ? "managed" : "linked");
 
 /** The root a path belongs to (the deepest one). Symlinks are resolved, so a link that leads out of a root is not under it. */
 export function locate(ctx: Pick<Ctx, "roots">, abs: string): Located | null {
@@ -55,7 +56,7 @@ export function freshItem(at: { location: string; project: string; mode: "manage
 
 function titleFrom(location: string, unit: "file" | "folder"): string {
   const base = path.basename(location);
-  const bare = (unit === "file" ? base.slice(0, base.length - path.extname(base).length) : base).replace(/^\d{4}-\d{2}-\d{2}-/, "");
+  const bare = (unit === "file" ? base.slice(0, base.length - path.extname(base).length) : base).replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/-\d{4}-\d{2}-\d{2}(?=(-\d+)?$)/, "");
   return (bare || base) + (unit === "folder" && hasFileTwin(location) ? " (files)" : "");
 }
 
@@ -70,7 +71,50 @@ function checkKind(kinds: Kinds, kind: string): void {
   if (!Object.hasOwn(kinds.kinds, kind)) throw new Error(`unknown kind "${kind}"; kinds: ${Object.keys(kinds.kinds).sort().join(", ")}`);
 }
 
-export interface AddOptions { kind?: string; project?: string; title?: string; meta?: Record<string, string>; supersedes?: string; proposeKind?: string; }
+export interface AddOptions { kind?: string; project?: string; title?: string; meta?: Record<string, string>; supersedes?: string; proposeKind?: string;
+  /** More features for it, beside the ones it has. */
+  features?: string[]; }
+
+function checkFeature(kinds: Kinds, project: string, feature: string): void {
+  const known = Object.hasOwn(kinds.features, project) ? kinds.features[project] : [];
+  if (known.includes(feature)) return;
+  throw new Error(`no feature "${feature}" in ${project}; ${known.length ? `features: ${known.join(", ")}` : "kinds.yaml lists none for it, so leave the feature out"}`);
+}
+
+/** The features of a document: those someone set for it, else the one its file name starts with. */
+export function featuresOf(kinds: Kinds, i: Pick<Item, "project" | "location" | "mode" | "meta">): string[] {
+  if (i.meta.features !== undefined) return i.meta.features.split(" ").filter(Boolean);
+  const f = i.mode === "url" ? null : featureOf(kinds, i.project, path.basename(i.location));
+  return f ? [f] : [];
+}
+
+/** Replaces the features of a document; an empty list means it has none. The file keeps its name. */
+export function setFeatures(ctx: Ctx, id: string, features: string[]): Item {
+  const i = must(ctx, id);
+  for (const f of features) checkFeature(ctx.kinds, i.project, f);
+  return ctx.store.update(id, { meta: { ...i.meta, features: [...new Set(features)].join(" ") } }, "updated", ctx.by, { features });
+}
+
+/** The outside place a document is in ("from" of its root, or that folder's name); null for the workspace and for links. */
+export function fromOf(kinds: Kinds, i: Pick<Item, "location" | "mode">): string | null {
+  if (i.mode === "url") return null;
+  const root = kinds.roots.filter((r) => inside(r.path, i.location)).sort((a, b) => b.path.length - a.path.length)[0];
+  return root ? root.from ?? path.basename(root.path) : null;
+}
+
+/** Kept in the state table, so the page and find read no disk and the schema stays as it was. */
+export function rememberInner(store: Store, id: string, inner: Inner | undefined): void {
+  const next = inner && JSON.stringify(inner);
+  if (next && next !== store.getState(`inner:${id}`)) store.setState(`inner:${id}`, next);
+}
+
+/** The documents inside a folder item, as of the last scan. One not scanned since this list exists is read from the disk. */
+export function innerDocuments(ctx: Pick<Ctx, "store">, i: Item): Inner {
+  if (i.unit !== "folder") return { files: [], total: 0 };
+  const kept = ctx.store.getState(`inner:${i.id}`);
+  if (kept) return JSON.parse(kept) as Inner;
+  try { return innerOf(listFiles(i.location)); } catch { return { files: [], total: 0 }; } // gone since
+}
 
 /** Registers a file, folder or URL, or updates the item already there. A path inside a folder item means that folder. */
 export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
@@ -115,6 +159,8 @@ export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
         item = ctx.store.update(old.id, patch, rekind ? "reclassified" : "updated", ctx.by, rekind ? { from: old.kind, to: patch.kind } : {});
       }
     }
+    rememberInner(ctx.store, item.id, fp?.inner);
+    if (o.features?.length) item = setFeatures(ctx, item.id, [...featuresOf(ctx.kinds, item), ...o.features]);
     if (o.supersedes !== undefined) {
       supersede(ctx, item.id, o.supersedes);
       item = ctx.store.get(item.id)!;
@@ -143,11 +189,11 @@ function resolvePath(ctx: Ctx, target: string, kindGiven: boolean, project?: str
   const segs = at.rel.split("/");
   for (let n = 2; n < segs.length; n++) {
     const location = path.join(at.root.path, ...segs.slice(1, n));
-    const hit = folderAt(ctx, location, segs.slice(0, n).join("/"));
+    const hit = folderAt(ctx, location, segs.slice(0, n).join("/"), at.root);
     if (hit) return { location, project: at.root.project, mode: at.mode, kind: hit.kind as string | undefined };
   }
   const isDir = fs.statSync(at.location).isDirectory();
-  const hit = isDir ? folderAt(ctx, at.location, at.rel) : classify(at.rel, false, ctx.kinds);
+  const hit = isDir ? folderAt(ctx, at.location, at.rel, at.root) : classify(at.rel, false, ctx.kinds, at.root);
   if (!hit && !kindGiven) throw new Error(`${abs} is a folder of documents, not one document; pass --kind to register it as a whole`);
   return { location: at.location, project: at.root.project, mode: at.mode, kind: hit?.kind };
 }
@@ -156,26 +202,32 @@ function resolvePath(ctx: Ctx, target: string, kindGiven: boolean, project?: str
 export const isWhole = (i: Item) => i.unit === "folder" && (!i.inbox || Boolean(i.meta.proposed_kind));
 
 /** Is this directory one item? Someone's explicit choice in the catalog wins over the rules. */
-export function folderAt(ctx: Ctx, location: string, rel: string): { kind: string; inbox: boolean } | null {
+export function folderAt(ctx: Ctx, location: string, rel: string, root?: Root): { kind: string; inbox: boolean } | null {
   const known = ctx.store.byLocation(location);
   if (known && isWhole(known)) return known;
-  return classify(rel, true, ctx.kinds);
+  return classify(rel, true, ctx.kinds, root);
 }
 
 const norm = (s: string) => s.normalize("NFC").toLowerCase();
 const TEXT_EXT = new Set([".md", ".html", ".txt", ".json", ".csv", ".yaml"]);
 const BODY_MAX = 2 * 1024 * 1024;
 
-export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project?: string; all?: boolean; body?: boolean } = {}):
-  { items: Item[]; hidden: { superseded: number; expired: number; missing: number } } {
+/** inner: for a folder item found by documents in it, which ones. */
+export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project?: string; feature?: string; all?: boolean; body?: boolean } = {}):
+  { items: Item[]; inner: Record<string, string[]>; hidden: { superseded: number; expired: number; missing: number } } {
   const want = words.map(norm);
   const has = (text: string) => { const t = norm(text); return want.every((x) => t.includes(x)); };
+  const inner: Record<string, string[]> = {};
   const matches = (i: Item) => {
     const fields = [i.title, i.location, i.kind, i.project, ...Object.values(i.meta)].join("\n");
     if (has(fields)) return true;
     if (i.missing || i.status === "deleted") return false;
+    if (i.unit === "folder") {
+      const hits = innerDocuments(ctx, i).files.filter((f) => has(fields + "\n" + f));
+      if (hits.length) inner[i.id] = hits;
+      return hits.length > 0;
+    }
     try {
-      if (i.unit === "folder") return has(fields + "\n" + listFiles(i.location).join("\n"));
       return Boolean(o.body) && i.unit === "file" && i.status === "current" && (i.size ?? 0) <= BODY_MAX
         && TEXT_EXT.has(path.extname(i.location).toLowerCase()) && has(fs.readFileSync(i.location, "utf8"));
     } catch {
@@ -185,12 +237,12 @@ export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project
   const items: Item[] = [];
   const hidden = { superseded: 0, expired: 0, missing: 0 };
   for (const i of ctx.store.list({ kind: o.kind, project: o.project })) {
-    if (!matches(i)) continue;
+    if ((o.feature !== undefined && !featuresOf(ctx.kinds, i).includes(o.feature)) || !matches(i)) continue;
     if (o.all || (i.status === "current" && !i.missing)) items.push(i);
     else if (i.missing) hidden.missing++;
     else if (i.status !== "deleted" && i.status !== "current") hidden[i.status]++;
   }
-  return { items, hidden };
+  return { items, inner, hidden };
 }
 
 const must = (ctx: Ctx, id: string): Item => {
@@ -245,17 +297,26 @@ export function snapshot(ctx: Ctx, id: string): string {
   return dest;
 }
 
-/** Where a new document should be written. Creates the parent folder only. */
-export function newPath(ctx: Ctx, o: { kind: string; project: string; title: string; ext?: string }): string {
+const slugOf = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+/**
+ * Where a new document should be written: <project>/artifacts/<folder>/<feature>-<title>-<date>.<ext>. Creates the folder
+ * only, and never answers a path that exists. date: false is for a document that stays alive (a plan, a decision log).
+ */
+export function newPath(ctx: Ctx, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
   checkKind(ctx.kinds, o.kind);
-  const root = ctx.roots.find((r) => r.project === o.project && rootMode(r) === "managed") ?? ctx.roots.find((r) => r.project === o.project);
-  if (!root) throw new Error(`unknown project "${o.project}"; projects: ${[...new Set(ctx.roots.map((r) => r.project))].join(", ")}`);
-  if (o.ext !== undefined && !/^\.?[A-Za-z0-9]+$/.test(o.ext)) throw new Error(`bad --ext "${o.ext}"`);
-  const folder = isFolderKind(ctx.kinds, o.kind) && !ctx.kinds.rules.some((r) => r.kind === o.kind && r.unit === "file");
-  const ext = o.ext !== undefined ? "." + o.ext.replace(/^\./, "") : folder ? "" : ".md";
-  const slug = o.title.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
-  const d = ctx.now(), two = (n: number) => String(n).padStart(2, "0");
-  const base = path.join(root.path, o.kind, `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${slug}`);
+  if (o.kind === "link") throw new Error("a link has no file; save it with: squadrant workspace add <url> --project <project>");
+  const root = ctx.roots.find((r) => r.project === o.project && !r.listed);
+  if (!root) throw new Error(`unknown project "${o.project}"; projects: ${[...new Set(ctx.roots.filter((r) => !r.listed).map((r) => r.project))].join(", ")}`);
+  if (o.feature !== undefined) checkFeature(ctx.kinds, o.project, o.feature);
+  if (o.ext && !/^\.?[A-Za-z0-9]+$/.test(o.ext)) throw new Error(`bad --ext "${o.ext}"`);
+  const ext = o.ext !== undefined ? o.ext && "." + o.ext.replace(/^\./, "") : unitOf(ctx.kinds, o.kind) === "folder" ? "" : ".md";
+  const title = slugOf(o.title) || "untitled", d = ctx.now(), two = (n: number) => String(n).padStart(2, "0");
+  const parts = [o.feature && featureOf(ctx.kinds, o.project, title) !== o.feature && o.feature, title,
+    o.date !== false && `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`];
+  const folder = folderOf(ctx.kinds, o.kind), base = path.join(root.path, "artifacts", folder, parts.filter(Boolean).join("-"));
+  const got = decide(`${o.project}/artifacts/${folder}/${path.basename(base)}${ext}`, ext === "" && isFolderKind(ctx.kinds, o.kind), ctx.kinds);
+  if (got?.kind !== o.kind) throw new Error(`a rule in kinds.yaml says artifacts/${folder}/ is ${got?.kind ?? "no kind"}, not ${o.kind}; the operator should change that rule`);
   fs.mkdirSync(path.dirname(base), { recursive: true });
   let p = base + ext;
   for (let n = 2; fs.existsSync(p); n++) p = `${base}-${n}${ext}`;

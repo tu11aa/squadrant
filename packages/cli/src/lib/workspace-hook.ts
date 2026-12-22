@@ -6,7 +6,7 @@ import path from "node:path";
 import { shellQuote } from "@squadrant/core";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, catalogExists, isSkipped, loadKinds, locate, openStore, type Ctx, type Item, type Kinds,
+  actor, addItem, allRoots, catalogExists, folderOf, isSkipped, loadKinds, locate, openStore, type Ctx, type Item, type Kinds,
 } from "@squadrant/workspace-catalog";
 
 export const WORKSPACE_HOOK_SUB = "workspace-record";
@@ -85,7 +85,7 @@ const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boo
  */
 function guessKind(name: string, kinds: Kinds): { kind: string; word: string } | undefined {
   const have = new Set(words(name));
-  const names: [name: string, kind: string][] = Object.keys(kinds.kinds).map((k) => [k, k]);
+  const names: [name: string, kind: string][] = Object.keys(kinds.kinds).flatMap((k) => [[k, k], [folderOf(kinds, k), k]]);
   for (const r of kinds.rules) {
     const folder = r.match.split("/").filter((s) => !/[*?]/.test(s)).at(-1);
     for (const n of folder?.replace(/[{}]/g, "").split(",") ?? []) names.push([n.replace(/\.\w+$/, ""), r.kind]);
