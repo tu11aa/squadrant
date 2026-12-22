@@ -6,7 +6,7 @@ import { PANEL_CSS, workspaceRoot } from "@squadrant/shared";
 import type { Ctx } from "./catalog.js";
 import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
 import { PAGE_SCRIPT, PAGE_STYLE } from "./page-client.js";
-import { expiresAt, isDeletable } from "./retention.js";
+import { expiresAt, isDeletable, status } from "./retention.js";
 import { SCAN_STATE_KEY } from "./scan.js";
 import { catalogDir } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
@@ -57,6 +57,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
 
   const href = (i: Item) => (i.mode === "url" ? i.location : i.status === "deleted" || i.missing ? null
     : links === "file" ? pathToFileURL(i.location).href : `item/${i.id}`);
+  const tidy = ctx && status(ctx).tidy;
   const lastScan = ctx?.store.getState(SCAN_STATE_KEY);
   const data = {
     catalog: ctx !== null, root: workspaceRoot(), kindsFile: kindsFile(), groups, events, lastScan: lastScan ? JSON.parse(lastScan) : null,
@@ -73,7 +74,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
 <div class="head"><div><h1>Documents</h1><p class="sub" id="totals"></p></div>
 <div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div></div>
 <div class="needs" id="needs"></div>
-<div id="main"></div>
+${tidy ? `<p class="note">${tidy}</p>\n` : ""}<div id="main"></div>
 </div>
 <div class="drawer" id="drawer" role="dialog" aria-label="Document details"></div><div class="toast" id="toast" role="status"></div><div class="tip" id="tip"></div>
 <script type="application/json" id="data">${embed(data)}</script>

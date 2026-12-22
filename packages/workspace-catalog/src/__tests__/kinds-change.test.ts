@@ -133,5 +133,6 @@ it("kindsUse counts documents per kind and hits per rule", () => {
   expect(u.kinds.find((k) => k.name === "report")).toMatchObject({ documents: 2, group: "work" });
   expect([hits("*/reports/**"), hits("*/artifacts/specs/**"), hits("**")]).toEqual([2, 0, 1]);
   expect(u.byFolder).toBe(2);
+  expect(u).toMatchObject({ file: live(), tally: { documents: 5, sorted: 4 } });
   expect(DEFAULT_KINDS_YAML).toContain("workspace kinds");
 });

@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, closeItems, findItems, showItem } from "../catalog.js";
 import { expiresAt, formatSize, reconcile, RECONCILE_STATE_KEY, status, sweep } from "../retention.js";
+import { scan } from "../scan.js";
 import type { Item } from "../types.js";
 import { DAY, world, type World } from "./helpers.js";
 
@@ -65,6 +66,27 @@ describe("reconcile", () => {
     const [a, b] = [w.put("alpha/spec/a.md", "same"), w.put("alpha/spec/b.md", "same")].map((p) => addItem(w.ctx, p).id);
     addItem(w.ctx, w.put("alpha/spec/c.md", "other"));
     expect(status(w.ctx).duplicates.map((g) => g.sort())).toEqual([[a, b].sort()]);
+  });
+});
+
+describe("tidy hint", () => {
+  const files = (dir: string, n: number) => { for (let i = 0; i < n; i++) w.put(`${dir}/${i}.md`, `${dir}${i}`); };
+  const hint = () => { scan(w.ctx); return status(w.ctx).tidy; };
+  it("appears at 5 in one folder or 25 in all, and goes again below that", () => {
+    files("alpha/a", 4); files("alpha/b", 4);
+    expect(hint()).toBeNull();
+    w.put("alpha/a/more.md");
+    expect(hint()).toMatch(/^Worth a tidy: 9 to sort, 5 of them in one folder\./);
+    addItem(w.ctx, path.join(w.ws, "alpha/a/more.md"), { kind: "spec" });
+    expect(hint()).toBeNull();
+    for (const d of ["c", "d", "e", "f"]) files(`demo/${d}`, 4);
+    expect(hint()).toBeNull();
+    w.put("demo/g/1.md");
+    expect(hint()).toMatch(/^Worth a tidy: 25 to sort\. /);
+  });
+  it("links are not in a folder", () => {
+    for (let n = 0; n < 6; n++) addItem(w.ctx, `https://example.com/${n}`, { project: "demo", kind: "unsorted" });
+    expect(status(w.ctx)).toMatchObject({ inbox: 6, tidy: null });
   });
 });
 

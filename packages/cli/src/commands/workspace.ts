@@ -171,6 +171,7 @@ export function createWorkspaceCommand(): Command {
       }
       const proposed = Object.entries(s.proposedKinds).map(([k, n]) => `${k} (${n})`).join(", ");
       console.log(`inbox ${s.inbox}${proposed ? `; proposed kinds: ${proposed}` : ""}; to delete ${s.deletable.count} (${formatSize(s.deletable.bytes)}); same content twice ${s.duplicates.length}`);
+      if (s.tidy) console.log(s.tidy);
       console.log(s.lastReconcile ? `last reconcile ${s.lastReconcile}` : catalogExists() ? "never reconciled" : "no catalog yet; the operator starts it with: squadrant workspace scan");
     }, { createKinds: true }));
 
@@ -194,6 +195,8 @@ export function createWorkspaceCommand(): Command {
       }
       const u = kindsUse(ctx);
       if (o.json) return json(u);
+      const [docs, files] = sorted(u.tally);
+      console.log(`${u.file}\ndocuments sorted: ${docs}\nfiles sorted: ${files}\n`);
       for (const k of u.kinds) console.log(`${k.name.padEnd(10)} ${String(k.documents).padStart(5)}  ${k.describe} ${chalk.dim(`(${k.kept})`)}`);
       console.log("\nrules, with the documents each one decides:");
       for (const r of u.rules) console.log(`${String(r.hits).padStart(5)}  ${r.kind.padEnd(10)} ${r.match}${r.unit === "folder" ? "  (folder)" : ""}`);

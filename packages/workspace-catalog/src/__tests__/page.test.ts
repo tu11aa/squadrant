@@ -39,6 +39,13 @@ describe("page", () => {
     expect(i.href).toMatch(/^file:\/\/\/.*B%C3%A0i%20h%E1%BB%8Dc%20\(2\)%20%231\.md$/);
   });
 
+  it("says when a tidy is worth it, and only then", () => {
+    for (let n = 0; n < 4; n++) addItem(w.ctx, w.put(`alpha/x/${n}.md`));
+    expect(renderPage(w.ctx, w.ctx.kinds, "panel")).not.toContain("Worth a tidy");
+    addItem(w.ctx, w.put("alpha/x/5.md"));
+    expect(renderPage(w.ctx, w.ctx.kinds, "panel")).toContain("Worth a tidy: 5 to sort, 5 of them in one folder.");
+  });
+
   it("makes no network request and names no outside address", () => {
     expect(renderPage(w.ctx, w.ctx.kinds, "panel")).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|@import/);
   });

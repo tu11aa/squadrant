@@ -288,6 +288,25 @@ describe("ensureRuntimeSynced", () => {
   });
 });
 
+// #1268: workspace-triage became workspace-tidy.
+describe("a renamed skill", () => {
+  const repo = path.resolve(__dirname, "../../../../..");
+
+  it("leaves no old folder behind in the runtime copy", () => {
+    const runtimeRoot = path.join(tmp, "rt");
+    write(path.join(runtimeRoot, "plugin", "skills", "workspace-triage", "SKILL.md"), "old");
+    ensureRuntimeSynced({ sourceRoot: repo, runtimeRoot });
+    expect(fs.readdirSync(path.join(runtimeRoot, "plugin", "skills")).filter((n) => n.startsWith("workspace"))).toEqual(["workspace", "workspace-tidy"]);
+  });
+
+  it("is not named anywhere a session or the operator would read it", () => {
+    const skills = fs.readdirSync(path.join(repo, "plugin", "skills")).map((n) => `plugin/skills/${n}/SKILL.md`).filter((f) => fs.existsSync(path.join(repo, f)));
+    for (const f of [...skills, "AGENTS.md", "README.md", "docs/reference.md", "docs/specs/2026-12-20-workspace-module-design.md", "docs/diagrams/2026-12-20-workspace-catalog.html"]) {
+      expect(fs.readFileSync(path.join(repo, f), "utf-8"), f).not.toContain("workspace-triage");
+    }
+  });
+});
+
 // #1002: a crew told to use a skill outside the plugin-crew subset can't load it.
 describe("CREW_SKILLS covers every skill a crew is told to use", () => {
   const repo = path.resolve(__dirname, "../../../../..");

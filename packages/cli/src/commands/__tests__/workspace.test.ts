@@ -180,4 +180,13 @@ describe("squadrant workspace", () => {
     expect(c.out).toContain("--allow-delete 1");
     expect(JSON.parse((await run("kinds", "--check", draft, "--json")).out).toDelete).toHaveLength(1);
   });
+
+  it("status and the page suggest a tidy at 25 to sort or 5 in one folder", async () => {
+    for (let n = 0; n < 4; n++) put(`alpha/x/${n}.md`);
+    await run("scan");
+    expect((await run("status")).out).not.toContain("Worth a tidy");
+    put("alpha/x/5.md");
+    await run("scan");
+    expect((await run("status")).out).toContain("Worth a tidy: 5 to sort, 5 of them in one folder.");
+  });
 });

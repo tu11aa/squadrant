@@ -149,7 +149,7 @@ export function applyKinds(ctx: Ctx, file: string, o: { replace?: Replace; check
 }
 
 /** Documents per kind, and how many each rule decides. byFolder: those in their home folder, which needs no rule. */
-export function kindsUse(ctx: Ctx): { kinds: { name: string; documents: number; group: string | null; kept: string; describe: string }[]; rules: (Rule & { hits: number })[]; byFolder: number } {
+export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name: string; documents: number; group: string | null; kept: string; describe: string }[]; rules: (Rule & { hits: number })[]; byFolder: number } {
   const items = live(ctx), hits = ctx.kinds.rules.map(() => 0);
   const roots = [...ctx.roots].sort((a, b) => b.path.length - a.path.length);
   let byFolder = 0;
@@ -160,6 +160,7 @@ export function kindsUse(ctx: Ctx): { kinds: { name: string; documents: number; 
     else if (d && d.kind !== "unsorted") byFolder++;
   }
   return {
+    file: kindsFile(), tally: tally(ctx),
     kinds: Object.entries(ctx.kinds.kinds).map(([name, k]) => ({ name, documents: items.filter((i) => i.kind === name).length, group: k.group ?? null, kept: keptText(k.retention), describe: k.describe })),
     rules: ctx.kinds.rules.map((r, n) => ({ ...r, hits: hits[n] })), byFolder,
   };

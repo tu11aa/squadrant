@@ -40,7 +40,9 @@ squadrant workspace add <path> --title "Import fix: root cause" --meta pr=12 --m
 squadrant workspace add <path> --propose-kind runbook --meta why="steps to repeat, not a report"
 ```
 
-Never edit `kinds.yaml` yourself.
+In Claude Code, a note beside your own write tells you when a new document could not be sorted. Act on it: sort the document or propose a kind, and say in your reply if you proposed one.
+
+Never edit `kinds.yaml` yourself. Changing kinds and rules is the `workspace-tidy` pass, which the operator asks for.
 
 ## 4. A new version
 

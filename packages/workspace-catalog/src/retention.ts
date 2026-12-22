@@ -50,6 +50,16 @@ export interface CatalogStatus {
   duplicates: string[][];
   lastReconcile: string | null;
   summary: string | null;
+  /** A sentence when the inbox is worth a tidy. */
+  tidy: string | null;
+}
+
+function tidyHint(inbox: Item[]): string | null {
+  const folders = new Map<string, number>();
+  for (const i of inbox) if (i.mode !== "url") folders.set(path.dirname(i.location), (folders.get(path.dirname(i.location)) ?? 0) + 1);
+  const most = Math.max(0, ...folders.values());
+  if (inbox.length < 25 && most < 5) return null;
+  return `Worth a tidy: ${inbox.length} to sort${most < 5 ? "" : `, ${most} of them in one folder`}. Ask a session to use the workspace-tidy skill.`;
 }
 
 export function status(ctx: Ctx): CatalogStatus {
@@ -57,19 +67,19 @@ export function status(ctx: Ctx): CatalogStatus {
   const proposedKinds: Record<string, number> = {};
   const deletable = { count: 0, bytes: 0 };
   const same = new Map<string, string[]>();
-  let inbox = 0;
+  const inbox: Item[] = [];
   for (const i of ctx.store.list()) {
     (byKind[i.kind] ??= {})[i.status] = (byKind[i.kind][i.status] ?? 0) + 1;
     if (i.status === "deleted") continue;
     if (i.inbox) {
-      inbox++;
+      inbox.push(i);
       if (i.meta.proposed_kind) proposedKinds[i.meta.proposed_kind] = (proposedKinds[i.meta.proposed_kind] ?? 0) + 1;
     }
     if (isDeletable(ctx, i)) { deletable.count++; deletable.bytes += i.size ?? 0; }
     if (i.status === "current" && !i.missing && i.size && i.hash?.startsWith("sha256:")) same.set(i.hash, [...(same.get(i.hash) ?? []), i.id]);
   }
   return {
-    byKind, inbox, proposedKinds, deletable, duplicates: [...same.values()].filter((g) => g.length > 1),
+    byKind, inbox: inbox.length, tidy: tidyHint(inbox), proposedKinds, deletable, duplicates: [...same.values()].filter((g) => g.length > 1),
     lastReconcile: ctx.store.getState(RECONCILE_STATE_KEY) ?? null, summary: ctx.store.getState(SUMMARY_KEY) || null,
   };
 }
