@@ -113,6 +113,7 @@ async function openTab(ws) {
     await sleep(120);
   };
   tab.go = async (url) => {
+    inflight.clear(); // a page left with a live stream open reports no end for it, and settle() would wait it out every time
     await send("Page.navigate", { url });
     await tab.waitFor("document.readyState === 'complete'", "the page to load");
     await tab.settle();

@@ -244,8 +244,9 @@ function ask(picture, cwd) {
 }
 
 /** How the prototype's own page is brought to each state. It is a whole dashboard with the Documents page in a frame. */
-async function protoState(tab, proto, variant, state) {
+async function protoState(tab, proto, variant, state, size) {
   await tab.variant(variant);
+  await size();
   await tab.go("about:blank");
   await tab.go(pathToFileURL(proto).href);
   await sleep(600);
@@ -262,14 +263,17 @@ async function pairs(ctx, proto, takeId, out, counters, judge) {
       for (const v of steps.VARIANTS) {
         ctx.world.reset();
         await ctx.open(v);
+        const width = +v.split("-")[0];
+        // A desktop pair is taller than a screen, so that the whole side column is in it: a part that is only further down is not a missing part.
+        const tall = () => (width < 600 ? null : ctx.tab.send("Emulation.setDeviceMetricsOverride", { width, height: 1500, deviceScaleFactor: 1, mobile: false }));
+        await tall();
         await pair.built(ctx);
         await sleep(300);
         const built = (await ctx.tab.png()).toString("base64");
-        await protoState(ctx.tab, proto, v, pair.proto);
+        await protoState(ctx.tab, proto, v, pair.proto, tall);
         const design = (await ctx.tab.png()).toString("base64");
         ctx.tab.log = [];
-        const width = +v.split("-")[0];
-        await ctx.tab.send("Emulation.setDeviceMetricsOverride", { width: width * 2 + 8, height: width < 600 ? 844 : 900, deviceScaleFactor: 1, mobile: false });
+        await ctx.tab.send("Emulation.setDeviceMetricsOverride", { width: width * 2 + 8, height: width < 600 ? 844 : 1500, deviceScaleFactor: 1, mobile: false });
         await ctx.tab.go("about:blank");
         await ctx.tab.eval(`(async()=>{document.body.style="margin:0;display:flex;gap:8px;background:#e11d48";for(const src of ["${design}","${built}"]){const i=new Image();i.src="data:image/png;base64,"+src;await i.decode();document.body.appendChild(i)}})()`);
         await ctx.tab.save(path.join(out, "shots", `${pair.id}-${takeId}-${v}.png`));
@@ -301,7 +305,7 @@ async function pairs(ctx, proto, takeId, out, counters, judge) {
 function asks(results) {
   return steps.ASKS.flatMap((a) => {
     const [shot, ...more] = a.pictures.map((id) => results.find((r) => r.id === id)?.shot).filter(Boolean);
-    return shot ? [{ id: a.id, area: "you", kind: "person", title: a.title, status: "ask", text: a.text, shot, more, ...(a.show ? { show: a.show } : {}) }] : [];
+    return shot ? [{ id: a.id, area: "you", kind: "person", title: a.title, status: "ask", text: a.text, secs: 0, shot, more, ...(a.show ? { show: a.show } : {}) }] : [];
   });
 }
 
@@ -375,7 +379,7 @@ async function run() {
   const metrics = {
     run: path.basename(out), take: takeId, tool_version: TOOL_VERSION, sha, pr: flag("--pr") ?? null, task: flag("--task") ?? null,
     started_at: startedAt.toISOString(), ended_at: null, phase_secs: secs,
-    slowest: [...results].sort((a, b) => b.secs - a.secs).slice(0, 3).map((r) => ({ id: r.id, secs: Math.round(r.secs * 10) / 10 })),
+    slowest: results.filter((r) => r.kind !== "person").sort((a, b) => b.secs - a.secs).slice(0, 3).map((r) => ({ id: r.id, secs: Math.round(r.secs * 10) / 10 })),
     results: { pass: n("pass"), fail: n("fail"), fixed: n("fixed"), unsure: n("unsure"), deferred, by_hand: n("ask"),
       measured: results.filter((r) => r.kind === "measured").length, judged: results.filter((r) => r.kind === "judged").length },
     findings_reported: data.findings.filter((f) => !f.fixed).length, defects_confirmed: null, false_fails: null, escaped: null,

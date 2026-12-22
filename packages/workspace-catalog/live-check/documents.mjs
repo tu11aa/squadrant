@@ -33,6 +33,9 @@ function png(w, h, [r, g, b]) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
+/** More features than the filter shows at once, each with more documents than "export", which so falls behind "Show all". */
+const MORE_FEATURES = ["billing", "catalogue", "delivery", "invoices", "labels", "returns", "stock", "vendors"];
+
 export const SCRIPT_TITLE = "<script>window.__pwned=1</script> release notes";
 
 /**
@@ -55,7 +58,7 @@ export async function createWorld(dir, repo) {
   const shaped = yaml.includes("\nfeatures: {}");
   const outside = path.join(dir, "outside", "pocket-notes");
   if (shaped) {
-    yaml = yaml.replace("\nfeatures: {}", () => "\nfeatures:\n  alpha: [search, export, checkout]\n  beta: [calendar, export]")
+    yaml = yaml.replace("\nfeatures: {}", () => `\nfeatures:\n  alpha: [search, export, checkout, ${MORE_FEATURES.join(", ")}]\n  beta: [calendar, export]`)
       // The newest default kinds hide a brief and let nothing be closed. A user's file may say otherwise, and this
       // world does, so that the delete list, its warning and "Close it" still have a kind to act on.
       .replace(/^  brief: .*retention: .*$/m, (l) => l.replace(/retention: .*/, "retention: { closed_days: 30, fallback_days: 60, then: delete } }"))
@@ -103,6 +106,7 @@ export async function createWorld(dir, repo) {
   file("beta/artifacts/sources/price-list.csv", "item,unit,price\nwidget,piece,4.20\nbolt,box,9.00\n", 15, { kind: "source" });
   file("gamma/artifacts/live-check/home-screen.png", png(320, 200, [56, 120, 220]), 2);
   file("gamma/artifacts/specs/a-very-long-title-that-has-to-wrap-or-be-cut-on-a-narrow-screen-without-pushing-anything-out-of-its-card.md", "# Long title\n\nStill one card.\n", 8);
+  if (shaped) for (const f of MORE_FEATURES) for (const n of [1, 2, 3, 4]) file(`alpha/artifacts/research/${f}-note-${n}.md`, `# ${f} ${n}\n\nWhat we know about ${f}.\n`, 20 + n);
   // Not sorted: one folder holds four, so the whole folder can be sorted at once.
   for (const n of [1, 2, 3, 4]) file(`gamma/artifacts/inbox-notes/note-${n}.md`, `# Note ${n}\n\nSomething to file away, number ${n}.\n`, n);
   file("alpha/artifacts/misc/loose-idea.md", "# Loose idea\n\nA calendar that shows only the weeks with work.\n", 2);
@@ -181,6 +185,27 @@ async function saved(read, want, what, where) {
   same(got, want, what, where);
 }
 const card = (world, name) => `#main [data-id="${world.ids[name]}"]`;
+/** A feature's box in the filter, which may be behind "Show all N". */
+async function tickFeature(tab, name) {
+  if (!(await exists(tab, `#rail [data-ft="${name}"]`)) && (await exists(tab, "#rail [data-all-f]"))) await tab.click("#rail [data-all-f]");
+  ok(await exists(tab, `#rail [data-ft="${name}"]`), `"${name}" in the feature filter`, "not offered", "#rail");
+  await tab.click(`#rail [data-ft="${name}"]`);
+}
+async function onlyProject(tab, name) {
+  await tab.click("#main .ddbtn");
+  await tab.click(`#main [data-p="${name}"]`);
+  await tab.click("#main .head, #totals");
+}
+async function tickKind(tab, group, kind) {
+  if (!(await tab.eval(`document.querySelector('#rail [data-k="${kind}"]')?.offsetParent != null`))) await tab.click(`#rail [data-caret="${group}"]`);
+  await tab.click(`#rail [data-k="${kind}"]`);
+}
+/** Every match, however many pages of the list it takes. */
+async function allRows(tab) {
+  for (let i = 0; i < 6 && (await exists(tab, "#main .more")); i++) await tab.click("#main .more");
+  return (await rows(tab)).sort();
+}
+const chipsNow = (tab) => tab.eval("[...document.querySelectorAll('#main .chip')].map((c) => c.firstChild.textContent).sort()");
 const filed = (world, project, folder) => fs.readdirSync(path.join(world.ws, project, "artifacts", folder));
 /** A drag from outside the browser, dropped on the middle of the page; waits for the dialog. */
 async function dropFiles(tab, files) {
@@ -458,15 +483,19 @@ export const CHECKS = [
       await view(tab, "list");
       await badged(card(world, "search-filters-design.md"), "list row");
       await view(tab, "cards");
-      await tab.click("#main .ddbtn");
-      await tab.click('#main [data-p="alpha"]');
-      await tab.click("#main .head, #totals");
-      ok(await exists(tab, '#rail [data-ft="export"]'), "a feature filter", "none", "#rail");
-      await tab.click('#rail [data-ft="export"]');
+      await onlyProject(tab, "alpha");
+      const offered = () => count(tab, "#rail [data-ft]");
+      const total = new Set(world.items().filter((i) => i.project === "alpha").flatMap((i) => world.cat.featuresOf(world.cat.loadKinds(), i))).size;
+      same(await offered(), 8, "features shown before \"Show all\"", "#rail");
+      ok((await text(tab, "#rail [data-all-f]"))?.includes(`Show all ${total}`), `"Show all ${total}"`, await text(tab, "#rail [data-all-f]"), "#rail");
+      await snap("shape-feature-short");
+      await tab.click("#rail [data-all-f]");
+      same(await offered(), total, "features after \"Show all\"", "#rail");
+      await tab.click("#rail [data-all-f]");
+      await tickFeature(tab, "export");
       const match = (kind) => world.items().filter((i) => i.project === "alpha" && i.status === "current" && /^export-/.test(path.basename(i.location)) && (!kind || i.kind === kind)).map((i) => i.id).sort();
       same((await rows(tab)).sort(), match(), "documents for alpha + export", "#rail");
-      if (!(await tab.eval("document.querySelector('#rail [data-k=\"spec\"]')?.offsetParent != null"))) await tab.click('#rail [data-caret="plans"]');
-      await tab.click('#rail [data-k="spec"]');
+      await tickKind(tab, "plans", "spec");
       same((await rows(tab)).sort(), match("spec"), "documents for alpha + export + spec", "#rail");
       ok(await count(tab, "#main .chip") >= 3, "a chip for each of the three filters", await count(tab, "#main .chip"), "#main .chips");
       await snap();
@@ -512,6 +541,51 @@ export const CHECKS = [
       ok((await text(tab, "#drawer")).includes("pocket-notes"), "the place named in the drawer", "not there", "#drawer");
       same(fs.readFileSync(file, "utf8"), was, "the outside file unchanged", file);
       return "Badge on the card and in the drawer; the others say Workspace.";
+    } },
+  { id: "shape-from-filter", area: "shape", title: "From filter: only with more than one source, together with project, feature and kind", mutates: true, eyes: true,
+    async run({ tab, world, open, snap }) {
+      const items = world.items().filter((i) => i.status === "current");
+      const outside = items.filter((i) => i.location.startsWith(world.outside)).map((i) => i.id).sort();
+      ok(await exists(tab, '#rail [data-from="pocket-notes"]') && (await exists(tab, '#rail [data-from=""]')), "a From filter with Workspace and pocket-notes", "not there", "#rail");
+      await tab.click('#rail [data-from=""]');
+      same(await allRows(tab), outside, "documents with the workspace hidden", "#rail");
+      ok((await chipsNow(tab)).includes("Hidden: Workspace"), "the chip \"Hidden: Workspace\"", (await chipsNow(tab)).join(", "), "#main .chips");
+      await snap();
+      await tab.click("#main .chips .clear");
+      same(await count(tab, '#rail [data-from]:checked'), 2, "sources ticked after Clear all", "#main .chips .clear");
+      await onlyProject(tab, "alpha");
+      await tickKind(tab, "work", "report");
+      await tab.click('#rail [data-from="pocket-notes"]');
+      const reports = items.filter((i) => i.project === "alpha" && i.kind === "report" && !outside.includes(i.id)).map((i) => i.id).sort();
+      same(await allRows(tab), reports, "alpha reports without pocket-notes", "#rail");
+      await tickFeature(tab, "export");
+      same(await rows(tab), [world.ids["export-totals-report.md"]], "alpha + export + report without pocket-notes", "#rail");
+      ok((await chipsNow(tab)).includes("Hidden: pocket-notes"), "the chip \"Hidden: pocket-notes\"", (await chipsNow(tab)).join(", "), "#main .chips");
+      await tab.click("#main .chips .clear");
+      same(await chipsNow(tab), [], "chips after Clear all", "#main .chips");
+      // With the outside place gone from kinds.yaml there is one source, and nothing to filter by.
+      const file = world.cat.kindsFile();
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\nroots:\n  - .*\n/, "\nroots: []\n"));
+      await open();
+      same(await count(tab, "#rail [data-from]"), 0, "From boxes with one source", "#rail");
+      return "Hides and shows with project, feature and kind; chip and Clear all work; gone with one source.";
+    } },
+  { id: "shape-filters-stay", area: "shape", title: "Filters stay when a change in the drawer reloads the page", mutates: true,
+    async run({ tab, world, snap }) {
+      await onlyProject(tab, "alpha");
+      await tickKind(tab, "work", "report");
+      await tab.click('#rail [data-from="pocket-notes"]');
+      await tickFeature(tab, "export");
+      const before = { chips: await chipsNow(tab), rows: await rows(tab) };
+      await tab.click(card(world, "export-totals-report.md"));
+      await tab.click("#fb");
+      await tab.eval("window.__before = 1");
+      await tab.click('#km [data-ft="search"]');
+      await tab.waitFor("window.__before === undefined && document.querySelector('#drawer.open') !== null", "the page to reload with the drawer open");
+      await tab.settle();
+      same({ chips: await chipsNow(tab), rows: await rows(tab) }, before, "filters and documents after the reload", "#main .chips");
+      await snap();
+      return `Still ${before.chips.join(", ")}.`;
     } },
   { id: "shape-inside", area: "shape", title: "Search finds a file inside a folder, says which, and the drawer opens it", eyes: true,
     async run({ tab, world, snap }) {
@@ -594,6 +668,8 @@ export const CHECKS = [
       same(await count(tab, ".drow"), 3, "a row for each file", ".modal");
       const huge = await tab.eval("[...document.querySelectorAll('.drow')].find((r) => r.innerText.includes('huge-scan.pdf'))?.innerText ?? ''");
       ok(/limit|too (big|large)|over/i.test(huge), "the oversized file named and refused", huge, ".drow");
+      const ideas = await tab.eval("(() => { const r = [...document.querySelectorAll('.drow')].find((r) => r.innerText.includes('calendar-ideas.txt')); return Object.fromEntries([...r.querySelectorAll('[data-v]')].map((e) => [e.dataset.v, e.value])) })()");
+      same([ideas.project, ideas.feature], ["beta", "calendar"], "the project and feature guessed from \"calendar-ideas.txt\"", ".drow");
       await snap();
       await tab.click("#df .btn.primary");
       await saved(total, before + 2, "documents in the catalog", "#df");
@@ -657,7 +733,7 @@ export const ASKS = [
   { id: "ask-words", title: "Are the words on the page clear: the delete warning, \"Replaced by a newer one?\", the drop dialog?",
     text: "Read them as if you had not asked for them.", pictures: ["drawer-delete-warning", "drawer-replaced", "drop-one", "drop-several"] },
   { id: "ask-phone", title: "Is the page usable at phone width, with the filters above the documents?",
-    text: "Best tried on a real phone; these are 390 px pictures.", pictures: ["list-cards", "shape-feature-filter", "drawer-open"], show: "390-light" },
+    text: "Best tried on a real phone; these are 390 px pictures.", pictures: ["list-cards", "shape-feature-filter", "shape-from-filter", "drawer-open"], show: "390-light" },
 ];
 
 export const NOT_COVERED = [
@@ -678,7 +754,7 @@ export const PLANTS = {
 
 /** Differences that are decided, so the judge does not count them. Add one only with the decision that made it. */
 export const ACCEPTED = [
-  'No "From" filter: the document shape design and the page brief ask for the "From" badge only, shown once there is more than one source.',
+  'The built page has a "Feature" filter (the 8 biggest names, then "Show all N") that the prototype does not have: the page brief asks for it.',
   "The list of kinds and their shortcut keys comes from the user's kinds file, so both may differ.",
   "A document without a note shows the words \"Add a note\".",
 ];
