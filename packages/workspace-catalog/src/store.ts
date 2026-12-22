@@ -52,6 +52,20 @@ type Row = Record<string, string | number | null>;
 const toRow = (i: Item): Row => ({ ...i, missing: i.missing ? 1 : 0, inbox: i.inbox ? 1 : 0, meta: JSON.stringify(i.meta) });
 const toItem = (r: Row): Item => ({ ...r, missing: r.missing === 1, inbox: r.inbox === 1, meta: JSON.parse(r.meta as string) }) as unknown as Item;
 
+/** Two processes that create the catalog together: SQLite refuses this switch at once, without honouring busy_timeout. */
+function useWal(db: DatabaseSyncType, busyMs: number): void {
+  const until = Date.now() + busyMs;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode=WAL");
+      return;
+    } catch (e) {
+      if ((e as { errcode?: number }).errcode !== 5 || Date.now() >= until) throw e; // 5: SQLITE_BUSY
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+}
+
 /** `dir` defaults to <workspaceRoot()>/.catalog; ":memory:" keeps everything off the disk. readOnly throws when there is no catalog. */
 export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; busyMs?: number } = {}): Store {
   const memory = dir === ":memory:";
@@ -77,7 +91,8 @@ export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; b
   };
 
   if (!o.readOnly) {
-    db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL");
+    useWal(db, o.busyMs ?? 5000);
+    db.exec("PRAGMA synchronous=NORMAL");
     transaction(() => db.exec(SCHEMA));
   }
 
