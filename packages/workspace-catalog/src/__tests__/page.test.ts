@@ -127,7 +127,7 @@ describe("panel", () => {
     expect(s.figures).toContainEqual({ label: "Projects", value: 2 });
     expect(s.parts).toContainEqual({ label: "Not sorted", value: 1, color: "--f-unsorted" });
     expect(s.needs).toEqual([
-      { level: "attention", text: "Documents to sort", detail: "1 wait for a new kind", count: 1, path: "sort" },
+      { level: "attention", text: "Documents to sort", detail: "1 waits for a new kind", count: 1, path: "sort" },
       { level: "attention", text: "Documents to delete", detail: "3 B you can free", count: 1, path: "del" },
       { level: "error", text: "Documents missing", detail: "Gone from where they were", count: 1, path: "miss" },
     ]);
@@ -227,5 +227,12 @@ describe("page script", () => {
   it("the Feature filter shows the 8 with the most documents, in name order, and every ticked one", () => {
     expect(few({ j: 5, i: 4, b: 1 })).toEqual(["a", "b", "c", "d", "e", "f", "i", "j"]);
     expect(few({ j: 5, i: 4, b: 1 }, ["h"])).toEqual(["a", "b", "c", "d", "e", "f", "h", "i", "j"]);
+  });
+});
+
+describe("the to sort tile", () => {
+  it("says one waits and several wait", () => {
+    const line = (n: number) => vm.runInNewContext(PAGE_SCRIPT.slice(PAGE_SCRIPT.indexOf("const newKindLine="), PAGE_SCRIPT.indexOf("function needs(")) + ";newKindLine(" + n + ")", {});
+    expect([line(1), line(46)]).toEqual(["1 waits for a new kind", "46 wait for a new kind"]);
   });
 });
