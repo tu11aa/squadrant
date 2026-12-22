@@ -1,0 +1,123 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@squadrant/shared", async (orig) => ({
+  ...(await orig<typeof import("@squadrant/shared")>()),
+  loadConfig: () => ({ projects: { alpha: {}, demo: {} } }),
+}));
+import { createWorkspaceCommand } from "../workspace.js";
+
+let ws: string, before: string | undefined;
+beforeEach(() => {
+  ws = fs.mkdtempSync(path.join(os.tmpdir(), "ws-cmd-"));
+  before = process.env.SQUADRANT_WORKSPACE_DIR;
+  process.env.SQUADRANT_WORKSPACE_DIR = ws;
+});
+afterEach(() => { process.env.SQUADRANT_WORKSPACE_DIR = before; fs.rmSync(ws, { recursive: true, force: true }); vi.restoreAllMocks(); });
+
+async function run(...args: string[]): Promise<{ out: string; err: string; code: number }> {
+  let out = "", err = "", code = 0;
+  const spies = [
+    vi.spyOn(console, "log").mockImplementation((s = "") => { out += s + "\n"; }),
+    vi.spyOn(console, "error").mockImplementation((s = "") => { err += s + "\n"; }),
+    vi.spyOn(process, "exit").mockImplementation(((c?: number) => { code = c ?? 0; throw new Error("exit"); }) as never),
+  ];
+  try {
+    await createWorkspaceCommand().parseAsync(args, { from: "user" });
+  } catch (e) {
+    if ((e as Error).message !== "exit") throw e;
+  } finally {
+    for (const s of spies) s.mockRestore();
+  }
+  return { out, err, code };
+}
+const put = (rel: string, body = rel) => { const p = path.join(ws, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); return p; };
+const hasCatalog = () => fs.existsSync(path.join(ws, ".catalog"));
+
+describe("squadrant workspace", () => {
+  it("add then find round trip; supersede shows in the left-out line", async () => {
+    await run("scan");
+    const a = (await run("add", put("alpha/spec/plan-a.md"), "--title", "Plan A", "--meta", "pr=12", "--meta", "note=a=b")).out.trim();
+    expect(a).toMatch(/^w[a-z0-9]{7}$/);
+    const f = await run("find", "plan");
+    expect(f.out).toContain(`${a}  spec  alpha  Plan A  ${path.join(ws, "alpha/spec/plan-a.md")}`);
+    expect(f.out).toContain("Design, spec or plan");
+    expect(f.out).not.toContain("left out");
+    const b = (await run("add", put("alpha/spec/plan-b.md"))).out.trim();
+    expect((await run("supersede", b, a)).code).toBe(0);
+    expect((await run("find", "plan")).out).toContain("left out: 1 superseded (use --all)");
+    expect((await run("find", "plan", "--all")).out).toContain(a);
+    expect(JSON.parse((await run("show", b, "--json")).out).chain.map((i: { id: string }) => i.id)).toEqual([a, b]);
+    expect((await run("show", a)).out).toMatch(/note: a=b[\s\S]*superseded/);
+  });
+
+  it("add --kind nope exits 1 and lists the kinds", async () => {
+    await run("scan");
+    const r = await run("add", put("alpha/a.md"), "--kind", "nope");
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/nope.*brief.*unsorted/s);
+  });
+
+  it("scan --dry-run writes nothing, not even kinds.yaml, on first use", async () => {
+    put("alpha/spec/a.md");
+    expect(JSON.parse((await run("scan", "--dry-run", "--json")).out)).toMatchObject({ created: 1, byKind: { spec: 1 } });
+    expect((await run("scan", "--dry-run")).out).toContain("nothing was written");
+    expect(fs.readdirSync(ws)).toEqual(["alpha"]);
+  });
+
+  it("only scan and reconcile start a catalog; the others say how", async () => {
+    const p = put("alpha/spec/a.md");
+    for (const args of [["add", p], ["close", "--pr", "1"], ["supersede", "w1", "w2"], ["snapshot", "w1"], ["sweep", "--apply"]]) {
+      const r = await run(...args);
+      expect([args[0], r.code, r.err]).toEqual([args[0], 1, expect.stringContaining("squadrant workspace scan")]);
+    }
+    for (const args of [["find", "a"], ["status", "--json"], ["sweep"]]) expect((await run(...args)).code).toBe(0);
+    expect(hasCatalog()).toBe(false);
+    expect(fs.existsSync(path.join(ws, "kinds.yaml"))).toBe(true); // status hands the operator the file to edit
+    await run("reconcile");
+    expect(hasCatalog()).toBe(true);
+  });
+
+  it("a broken kinds.yaml: every command exits 1 naming the problem and leaves the catalog alone", async () => {
+    put("alpha/spec/a.md");
+    fs.writeFileSync(path.join(ws, "kinds.yaml"), "kinds: { spec: { describe: x, retention: keep } }");
+    for (const args of [["scan"], ["reconcile"], ["status"], ["find", "a"], ["sweep"], ["new", "--kind", "spec", "--project", "alpha", "--title", "x"], ["scan", "--dry-run"]]) {
+      const r = await run(...args);
+      expect([args[0], r.code]).toEqual([args[0], 1]);
+      expect(r.err).toContain("unsorted");
+    }
+    expect(hasCatalog()).toBe(false);
+  });
+
+  it("new prints the path; close, snapshot, status, reconcile and sweep report in a line", async () => {
+    await run("scan");
+    const p = (await run("new", "--kind", "brief", "--project", "alpha", "--title", "Do it")).out.trim();
+    expect(p).toMatch(/alpha\/brief\/\d{4}-\d\d-\d\d-do-it\.md$/);
+    fs.writeFileSync(p, "x");
+    const id = (await run("add", p, "--meta", "task=t9")).out.trim();
+    expect((await run("close", "--task", "t9")).out).toContain(id);
+    expect((await run("close", "--task", "zz")).out).toContain("nothing matched");
+    expect((await run("close")).code).toBe(1);
+    expect(fs.existsSync((await run("snapshot", id)).out.trim())).toBe(true);
+    expect((await run("reconcile")).out).toContain("nothing needs you");
+    expect((await run("status")).out).toMatch(/brief\s+1 current/);
+    expect((await run("sweep")).out).toContain("Nothing to delete");
+    expect((await run("add", p, "--meta", "novalue")).code).toBe(1);
+  });
+
+  it("sweep --apply from a session without a terminal deletes nothing", async () => {
+    const p = put("alpha/scratch/q.txt");
+    fs.utimesSync(p, 1000, 1000);
+    await run("reconcile");
+    expect((await run("sweep")).out).toContain("q.txt");
+    const tty = process.stdin.isTTY;
+    process.stdin.isTTY = false;
+    try {
+      const r = await run("sweep", "--apply");
+      expect([r.code, r.err]).toEqual([1, expect.stringContaining("in a terminal")]);
+    } finally { process.stdin.isTTY = tty; }
+    expect(fs.existsSync(p)).toBe(true);
+  });
+});
