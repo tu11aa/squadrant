@@ -29,7 +29,7 @@ h1{font-size:18px;margin:0 8px 0 0}
 .sp{flex:1}
 .lbl{color:var(--mut);font-size:12px;margin-right:2px}
 .badge{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;letter-spacing:.02em;border-radius:4px;padding:1px 6px;color:var(--ink);background:var(--na);white-space:nowrap}
-.b-pass{background:var(--pass)}.b-fail{background:var(--fail)}.b-fixed{background:var(--fixed)}.b-deferred{background:var(--def)}.b-unsure{background:var(--unsure)}
+.b-pass{background:var(--pass)}.b-fail{background:var(--fail)}.b-fixed{background:var(--fixed)}.b-deferred{background:var(--def)}.b-unsure{background:var(--unsure)}.b-ask{background:var(--accent)}
 .chg{font-size:11px;font-weight:700;border-radius:4px;padding:0 6px;border:1px solid currentColor;white-space:nowrap}
 .chg.new{color:var(--accent)}.chg.reg{color:var(--fail)}.chg.better{color:var(--fixed)}.chg.same{color:var(--mut);font-weight:400}
 .kind{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:0 7px;white-space:nowrap}
@@ -61,7 +61,9 @@ h2{font-size:15px;margin:22px 0 8px;display:flex;gap:8px;align-items:baseline}
 h2 small{color:var(--mut);font-weight:400}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;min-width:0;border-top:4px solid var(--na)}
-.card.s-pass{border-top-color:var(--pass)}.card.s-fail{border-top-color:var(--fail)}.card.s-fixed{border-top-color:var(--fixed)}.card.s-unsure{border-top-color:var(--unsure)}.card.s-deferred{border-top-color:var(--def)}
+.card.s-pass{border-top-color:var(--pass)}.card.s-fail{border-top-color:var(--fail)}.card.s-fixed{border-top-color:var(--fixed)}.card.s-unsure{border-top-color:var(--unsure)}.card.s-ask{border-top-color:var(--accent)}
+.more-shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px;padding:6px 10px 0}
+.more-shots .shot{border:1px solid var(--line);border-radius:4px}.card.s-deferred{border-top-color:var(--def)}
 .card.m-ok{outline:2px solid var(--pass);outline-offset:-2px}.card.m-concern{outline:2px solid var(--fail);outline-offset:-2px}
 .shot{display:block;width:100%;aspect-ratio:16/8;background:var(--shade);border:0;padding:0;border-radius:0;cursor:zoom-in;position:relative}
 .shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
@@ -725,11 +727,12 @@ Text is a string, or [english, vietnamese].
 const DATA = JSON.parse(document.getElementById('data').textContent);
 const REPORT = DATA.report, TAKES = DATA.takes, AREAS = DATA.areas, FIND = DATA.findings||[], DEFERRED = DATA.deferred||[], NOT_COVERED = DATA.not_covered||[];
 const VARIANTS = DATA.variants;
-const STATUSES = ['fail','unsure','fixed','pass','deferred'];
+const STATUSES = ['fail','unsure','ask','fixed','pass','deferred'];
 const I18N = {
  sample:['SAMPLE: pictures, results and numbers are made up.','MẪU: hình, kết quả và số liệu đều là giả.'],
  title:['Live check review','Review live check'], log:['Full log','Log đầy đủ'],
  status:['Status','Trạng thái'], all:['All','Tất cả'], take:['Take','Lần chạy'], allTakes:['All takes','Mọi lần chạy'], show:['Show','Hiện'],
+ ask:['FOR YOU','CHO BẠN'], person:['only a person can judge','chỉ người mới đánh giá được'],
  eyes:['Needs your eyes','Cần bạn xem'], everything:['Everything','Tất cả'],
  pass:['PASS','ĐẠT'], fail:['FAIL','LỖI'], fixed:['FIXED','ĐÃ SỬA'], deferred:['DEFERRED','HOÃN'], unsure:['UNSURE','CHƯA CHẮC'], na:['N/A','N/A'],
  noimg:['no screenshot (a measured check on all states)','không có ảnh (check đo trên mọi trạng thái)'], none:['Nothing here','Không có gì'],
@@ -773,7 +776,7 @@ const takeLabel = id => { const x=TAKES[takeIx(id)]; return x ? x.name+' · '+x.
 const fileOf = (run, v) => run.shot ? run.shot+'-'+v+'.png' : null;
 const srcOf = f => { const p = DATA.pictures && DATA.pictures[f]; return p && p.startsWith('data:image/') ? p : 'shots/'+encodeURIComponent(f); };
 const vStatus = (run, v) => (run.status_by_variant && run.status_by_variant[v]) || (run.status_by_variant && (run.st==='fail'||run.st==='unsure') ? 'pass' : run.st);
-const RANK = {fail:0, unsure:1, deferred:2, fixed:3, pass:4};
+const RANK = {fail:0, unsure:1, ask:1.5, deferred:2, fixed:3, pass:4};
 
 const ALL = DATA.checks.map(c => ({...c, ids:c.findings||[], r:c.runs.map(r => ({...r, st: STATUSES.includes(r.status) ? r.status : 'unsure'})).sort((a,b) => takeIx(b.take)-takeIx(a.take))}));
 function changeOf(c, run) {
@@ -786,7 +789,7 @@ const rowsNow = () => ALL.map(c => {
   const run = state.take==='all' ? c.r[0] : c.r.find(r => r.take===state.take);
   return run ? {c, run, old: c.r.filter(r => takeIx(r.take) < takeIx(run.take)), chg: changeOf(c, run)} : null;
 }).filter(Boolean);
-const needsEyes = x => x.run.st==='fail' || x.run.st==='unsure' || x.run.st==='fixed' || x.chg==='new' || x.chg==='reg' || marks[key(x)];
+const needsEyes = x => x.run.st==='ask' || x.run.eyes || x.run.st==='fail' || x.run.st==='unsure' || x.run.st==='fixed' || x.chg==='new' || x.chg==='reg' || marks[key(x)];
 const key = x => x.c.id+'@'+x.run.take;
 const visible = x => (state.area==='all'||x.c.area===state.area) && (state.status==='all'||x.run.st===state.status)
   && (!state.find||x.c.ids.includes(state.find)) && (state.view==='all'||state.find||state.status!=='all'||needsEyes(x));
@@ -843,7 +846,7 @@ function markRow(x, inLb) {
 function cardOf(x) {
   const {c, run, old, chg} = x, k = key(x), m = marks[k] || {};
   const card = el('div','card s-'+run.st+(m.v?' m-'+m.v:'')); card.id = 'c-'+c.id;
-  const v = VARIANTS.includes(state.v[c.id]) ? state.v[c.id] : (VARIANTS.find(x => run.status_by_variant && run.status_by_variant[x]) || VARIANTS[0]);
+  const v = VARIANTS.includes(state.v[c.id]) ? state.v[c.id] : (VARIANTS.find(x => run.status_by_variant && run.status_by_variant[x]) || (VARIANTS.includes(run.show) ? run.show : VARIANTS[0]));
   if (run.shot) {
     const first = seq.length;
     VARIANTS.forEach(vv => lbAdd({x, v:vv, file:fileOf(run,vv), cap:tx(run.text), st:run.st, label:takeLabel(run.take)}));
@@ -853,13 +856,18 @@ function cardOf(x) {
       const d=el('span','dot '+vStatus(run,vv)); b.appendChild(d); b.appendChild(document.createTextNode(vv.replace('-',' ')));
       b.onclick=()=>{state.v[c.id]=vv; render()}; vr.appendChild(b); });
     card.appendChild(vr);
+    if (run.more && run.more.length) {
+      const g = el('div','more-shots');
+      run.more.forEach(name => { const file = name+'-'+v+'.png'; g.appendChild(picture('shot', file, lbAdd({file, cap:tx(c.title), st:run.st, label:takeLabel(run.take)}))); });
+      card.appendChild(g);
+    }
   } else { const b = el('div','shot'); b.style.cursor='default'; b.style.aspectRatio='16/3'; b.appendChild(el('div','noimg',t('noimg'))); card.appendChild(b); }
   const cap = el('div','cap');
   cap.appendChild(el('p','ttl',tx(c.title)));
   const meta = el('div','meta'); meta.appendChild(badge(run.st));
   if (chg && state.take!=='all') meta.appendChild(el('span','chg '+chg, t({new:'cNew',reg:'cReg',better:'cBetter',same:'cSame'}[chg])));
-  const how = c.kind==='judged' ? 'judged' : 'measured';
-  const kd = el('span','kind '+how); kd.innerHTML = ICON[how]; kd.appendChild(document.createTextNode(t(how))); meta.appendChild(kd);
+  const how = c.kind==='judged' ? 'judged' : c.kind==='person' ? 'person' : 'measured';
+  const kd = el('span','kind '+how); kd.innerHTML = ICON[how]||''; kd.appendChild(document.createTextNode(t(how))); meta.appendChild(kd);
   if (run.planted) meta.appendChild(el('span','kind','✓ '+t('canFail')));
   c.ids.forEach(i => meta.appendChild(el('span','tag',i)));
   cap.appendChild(meta);
@@ -980,14 +988,15 @@ function render() {
   AREAS.forEach(a => { const n = rows.filter(x=>x.c.area===a[0]), bad = n.filter(x=>x.run.st==='fail'||x.run.st==='unsure').length;
     const b = chip(fA,'area',a[0],tx(a[1])+' '+n.length); if (bad) { const d=el('span','dot fail'); d.style.marginLeft='5px'; b.appendChild(d); } });
   const cnt = {}; rows.forEach(x => { cnt[x.run.st]=(cnt[x.run.st]||0)+1; });
-  const fails = cnt.fail||0, looks = (cnt.unsure||0), same = rows.filter(x => x.chg==='same' && x.run.st==='pass').length;
+  const fails = cnt.fail||0, looks = (cnt.unsure||0)+(cnt.ask||0), same = rows.filter(x => x.chg==='same' && x.run.st==='pass').length;
   const vd = document.getElementById('verdict'); vd.textContent=''; vd.className = 'verdict '+(fails?'v-fail':looks?'v-look':'v-ok');
   vd.appendChild(el('b','big', fails ? fails+' '+t('vFail') : looks ? t('vLook') : t('vOk')));
   vd.appendChild(el('span','why', rows.filter(needsEyes).length+' '+t('vWhy')+' · '+rows.length+' '+t('ofChecks')+' · '+same+' '+t('sameN')
     + (rows.some(x=>x.chg==='reg') ? ' · '+rows.filter(x=>x.chg==='reg').length+' '+t('cReg').toLowerCase() : '')));
   vd.appendChild(el('span','sp')); vd.appendChild(el('span','sha',(REPORT.pr?'PR #'+REPORT.pr+' · ':'')+REPORT.tool));
   const cb = document.getElementById('counts'); cb.textContent='';
-  STATUSES.forEach(s => { const d=el('div'); d.appendChild(badge(s)); d.appendChild(el('b',null,String(cnt[s]||0))); cb.appendChild(d); });
+  const shownTake = TAKES[state.take==='all' ? TAKES.length-1 : takeIx(state.take)].id, later = DEFERRED.filter(d => d.take===shownTake);
+  STATUSES.forEach(s => { const d=el('div'); d.appendChild(badge(s)); d.appendChild(el('b',null,String((cnt[s]||0)+(s==='deferred'?later.length:0)))); cb.appendChild(d); });
   const tot = el('div'); tot.appendChild(el('span','sha',t('total'))); tot.appendChild(el('b',null,String(rows.length))); cb.appendChild(tot);
   seq = [];
   const fb = document.getElementById('finds'); fb.textContent='';
@@ -1002,7 +1011,7 @@ function render() {
     fb.appendChild(li);
   });
   const db = document.getElementById('deferred'); db.textContent=''; db.appendChild(el('h3',null,t('deferredHead')));
-  DEFERRED.filter(d => takeIx(d.take)<=now).forEach(d => { const r=el('div','meta'); r.appendChild(badge('deferred')); r.appendChild(el('span',null,tx(d.text))); db.appendChild(r); });
+  later.forEach(d => { const r=el('div','meta'); r.appendChild(badge('deferred')); r.appendChild(el('span',null,tx(d.text))); db.appendChild(r); });
   const nc = document.getElementById('notcov'); nc.textContent=''; nc.appendChild(el('h3',null,t('notcovHead')));
   NOT_COVERED.forEach(d => nc.appendChild(el('div',null,'· '+tx(d))));
   health(rows);

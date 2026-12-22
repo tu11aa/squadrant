@@ -9,7 +9,7 @@ import { Fail, sleep } from "../../../tools/live-check/browser.mjs";
 export const title = "Documents page";
 export const WIDE = "1440-light";
 export const VARIANTS = [WIDE, "1440-dark", "390-light", "390-dark"];
-export const AREAS = [["general", "General"], ["list", "List"], ["drawer", "Drawer"], ["sort", "Sort and add"], ["safety", "Safety"], ["shape", "Shape"], ["pairs", "Prototype pairs"]];
+export const AREAS = [["you", "For you"], ["general", "General"], ["list", "List"], ["drawer", "Drawer"], ["sort", "Sort and add"], ["safety", "Safety"], ["shape", "Shape"], ["pairs", "Prototype pairs"]];
 
 // ---------------------------------------------------------------- the made-up world
 
@@ -49,6 +49,38 @@ export async function createWorld(dir, repo) {
     projects: Object.fromEntries(projects.map((p) => [p, { path: path.join(dir, "code", p), captainName: p, spokeVault: path.join(ws, p), host: "local" }])),
   }), { mode: 0o600 });
 
+  // Features and outside places exist from the page's "document shape" version on; an older one refuses the words.
+  cat.loadKinds();
+  let yaml = fs.readFileSync(cat.kindsFile(), "utf8");
+  const shaped = yaml.includes("\nfeatures: {}");
+  const outside = path.join(dir, "outside", "pocket-notes");
+  if (shaped) {
+    yaml = yaml.replace("\nfeatures: {}", () => "\nfeatures:\n  alpha: [search, export, checkout]\n  beta: [calendar, export]")
+      // The newest default kinds hide a brief and let nothing be closed. A user's file may say otherwise, and this
+      // world does, so that the delete list, its warning and "Close it" still have a kind to act on.
+      .replace(/^  brief: .*retention: .*$/m, (l) => l.replace(/retention: .*/, "retention: { closed_days: 30, fallback_days: 60, then: delete } }"))
+      .replace("\nroots: []", () => `\nroots:\n  - { path: ${JSON.stringify(outside)}, from: pocket-notes, project: alpha, kind: report }`);
+    fs.writeFileSync(cat.kindsFile(), yaml);
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, "travel-checklist.md"), "# Travel checklist\n\nPack the charger and the adapter.\n");
+  }
+
+  // Files a person could drag onto the page. Two have the same name; one is over the page's size limit.
+  const incoming = path.join(dir, "incoming");
+  const drop = (rel, body) => {
+    const abs = path.join(incoming, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, body);
+    return abs;
+  };
+  const dropped = {
+    first: drop("a/export-checklist.md", "# Export checklist\n\nCheck the totals before sending.\n"),
+    again: drop("b/export-checklist.md", "# Export checklist\n\nA second one, with other words.\n"),
+    other: drop("c/calendar-ideas.txt", "Show only the weeks with work.\n"),
+    huge: drop("c/huge-scan.pdf", "%PDF-1.4\n"),
+  };
+  fs.truncateSync(dropped.huge, 30 * 1024 * 1024);
+
   const DAY = 86_400_000;
   const files = [];
   /** rel, content, age in days, what addItem is told */
@@ -58,7 +90,11 @@ export async function createWorld(dir, repo) {
   file("alpha/artifacts/specs/export-format-design-2.md", "# Export format, second version\n\nTotals move to the top.\n", 3);
   file("alpha/artifacts/research/colour-tokens.md", "# Colour tokens\n\nTwelve tokens cover every screen we measured.\n", 5);
   file("alpha/artifacts/proto/checkout-flow/index.html", "<!doctype html><p>Checkout flow prototype</p>", 6);
-  file("alpha/artifacts/reports/login-fix-report.md", "# Login fix\n\nThe redirect loop is gone. Two tests added.\n", 12, { meta: { pr: "41" } });
+  file("alpha/artifacts/reports/login-fix-report.md", "# Login fix\n\nThe redirect loop is gone. Two tests added.\n", 12, { meta: { pr: "41", task: "TASK-7731" } });
+  file("alpha/artifacts/reports/export-totals-report.md", "# Export totals\n\nThe totals match the sheet.\n", 6);
+  file("beta/artifacts/specs/export-notes.md", "# Export notes\n\nBeta exports once a week.\n", 6);
+  file("alpha/artifacts/proto/checkout-flow/screens/payment-step.html", "<!doctype html><p>Payment step</p>", 6);
+  file("alpha/artifacts/proto/checkout-flow/notes/refund-wording.md", "# Refund wording\n\nSay when the money arrives.\n", 6);
   file("alpha/artifacts/briefs/old-importer-brief.md", "# Importer brief\n\nRead the sheet, skip blank rows.\n", 120);
   file("alpha/artifacts/briefs/payment-retry-brief.md", "# Payment retry\n\nRetry twice, then ask a person.\n", 4);
   file("beta/artifacts/meetings/monday-planning.md", "# Monday planning\n\nWe agreed to ship the calendar view first.\n", 7);
@@ -72,8 +108,8 @@ export async function createWorld(dir, repo) {
   file("alpha/artifacts/misc/loose-idea.md", "# Loose idea\n\nA calendar that shows only the weeks with work.\n", 2);
   file("alpha/artifacts/dumps/orders-sample.json", "{\"orders\": 3}\n", 2, { proposeKind: "dataset" });
   file("beta/artifacts/misc/to-go-missing.md", "# Gone\n\nThis file is removed after it is catalogued.\n", 30, { kind: "research" });
-  // Enough daily logs that the list is longer than one page of 120.
-  for (let n = 1; n <= 130; n++) file(`beta/artifacts/daily-logs/day-${String(n).padStart(3, "0")}.md`, `# Day ${n}\n\nWorked on the calendar view.\n`, 10 + (n % 50));
+  // Enough daily logs that the list is longer than two pages of 120.
+  for (let n = 1; n <= 250; n++) file(`beta/artifacts/daily-logs/day-${String(n).padStart(3, "0")}.md`, `# Day ${n}\n\nWorked on the calendar view.\n`, 10 + (n % 50));
 
   for (const f of files) {
     const abs = path.join(ws, f.rel);
@@ -93,10 +129,12 @@ export async function createWorld(dir, repo) {
   try {
     const ctx = { store, kinds, roots: cat.allRoots(kinds, projects), by: "user:check", now: () => new Date() };
     for (const f of files) {
-      // A prototype is its folder; everything else is its file.
-      const rel = f.rel.includes("/proto/") ? path.dirname(f.rel) : f.rel;
+      // A prototype is its folder, catalogued once; everything else is its file.
+      const rel = f.rel.includes("/proto/") ? f.rel.split("/").slice(0, 4).join("/") : f.rel;
+      if (ids[path.basename(rel)]) continue;
       ids[path.basename(rel)] = cat.addItem(ctx, path.join(ws, rel), f.o).id;
     }
+    if (shaped) ids["travel-checklist.md"] = cat.addItem(ctx, path.join(outside, "travel-checklist.md")).id;
     cat.reconcile(ctx); // puts what is past its time on the delete list, as the daily check does
     cat.supersede(ctx, ids["export-format-design-2.md"], ids["export-format-design.md"]);
     ids.link = cat.addItem(ctx, "https://example.invalid/design-notes", { project: "alpha", title: "Design notes (link)" }).id;
@@ -113,7 +151,7 @@ export async function createWorld(dir, repo) {
     try { return s.list(); } finally { s.close(); }
   };
   return {
-    cat, ids, items,
+    cat, ids, items, ws, outside, dropped,
     item: (name) => items().find((i) => i.id === ids[name]),
     kindsYaml: () => fs.readFileSync(cat.kindsFile(), "utf8"),
     /** Back to the seeded state, so a check that saves leaves nothing for the next one. */
@@ -143,6 +181,17 @@ async function saved(read, want, what, where) {
   same(got, want, what, where);
 }
 const card = (world, name) => `#main [data-id="${world.ids[name]}"]`;
+const filed = (world, project, folder) => fs.readdirSync(path.join(world.ws, project, "artifacts", folder));
+/** A drag from outside the browser, dropped on the middle of the page; waits for the dialog. */
+async function dropFiles(tab, files) {
+  await tab.drop(files, 600, 500);
+  await tab.waitFor("document.querySelector('.modal .drow') !== null", "the dialog for a dropped file");
+  await tab.settle();
+}
+async function choose(tab, row, field, value) {
+  await tab.eval(`(() => { const s = document.querySelectorAll('.drow')[${row}].querySelector('[data-v="${field}"]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })) })()`);
+  await tab.settle();
+}
 
 async function openDoc(tab, world, name) {
   await tab.eval(`location.hash = "item/${world.ids[name]}"`);
@@ -172,6 +221,19 @@ export const CHECKS = [
       await tab.click("#main .more");
       same(await count(tab, "#main .dc"), Math.min(live, 240), "cards after Show more", "#main .more");
       return `${Math.min(live, 240)} cards after one press.`;
+    } },
+  { id: "list-shown", area: "shape", title: "The list says how many are shown, and the button how many come next", eyes: true,
+    async run({ tab, world, snap }) {
+      const live = world.items().filter((i) => i.status === "current").length, n = (v) => v.toLocaleString("en-GB");
+      const said = async (want) => ok((await text(tab, "#main")).includes(want), `"${want}" beside the list`, await text(tab, "#main .chips, #chips"), "#chips");
+      await said(`120 of ${n(live)} shown`);
+      const next = Math.min(120, live - 120);
+      ok((await text(tab, "#main .more")).includes(String(next)), `the button to say ${next} come next`, await text(tab, "#main .more"), "#main .more");
+      await tab.eval("document.querySelector('#main .more').scrollIntoView({ block: 'center' })");
+      await snap();
+      await tab.click("#main .more");
+      await said(`${n(Math.min(live, 240))} of ${n(live)} shown`);
+      return `"120 of ${n(live)} shown", then ${next} more.`;
     } },
   { id: "view-list", area: "list", title: "List view shows the same documents",
     async run({ tab, snap }) {
@@ -297,7 +359,7 @@ export const CHECKS = [
       return "Warned, cancelled, nothing saved.";
     } },
   { id: "drawer-replaced", area: "drawer", title: "Mark a document replaced by a newer one", mutates: true,
-    async run({ tab, world }) {
+    async run({ tab, world, snap }) {
       await openDoc(tab, world, "colour-tokens.md");
       await tab.click("#drawer .fold summary");
       const label = await tab.eval(`[...document.querySelectorAll("#rl option")].map((o) => o.value).find((v) => v.includes(${JSON.stringify(world.ids["search-filters-design.md"])}))`);
@@ -306,6 +368,7 @@ export const CHECKS = [
       await tab.type(label);
       await tab.click("#rb");
       same(world.item("colour-tokens.md").status, "current", "status after one press", "#rb");
+      await snap();
       await tab.click("#rb");
       await saved(() => world.item("colour-tokens.md").status, "superseded", "status after confirming", "#rb");
       return "Asked once, then marked replaced.";
@@ -388,6 +451,180 @@ export const CHECKS = [
       return "Link saved under gamma.";
     } },
 
+  { id: "shape-feature-filter", area: "shape", title: "Feature badge; project, feature and kind filter together", eyes: true,
+    async run({ tab, world, snap }) {
+      const badged = async (sel, where) => ok(await tab.eval(`[...document.querySelectorAll(${JSON.stringify(sel + " *")})].some((e) => e.textContent.trim() === "search")`), `a "search" badge on the ${where}`, "none", sel);
+      await badged(card(world, "search-filters-design.md"), "card");
+      await view(tab, "list");
+      await badged(card(world, "search-filters-design.md"), "list row");
+      await view(tab, "cards");
+      await tab.click("#main .ddbtn");
+      await tab.click('#main [data-p="alpha"]');
+      await tab.click("#main .head, #totals");
+      ok(await exists(tab, '#rail [data-ft="export"]'), "a feature filter", "none", "#rail");
+      await tab.click('#rail [data-ft="export"]');
+      const match = (kind) => world.items().filter((i) => i.project === "alpha" && i.status === "current" && /^export-/.test(path.basename(i.location)) && (!kind || i.kind === kind)).map((i) => i.id).sort();
+      same((await rows(tab)).sort(), match(), "documents for alpha + export", "#rail");
+      if (!(await tab.eval("document.querySelector('#rail [data-k=\"spec\"]')?.offsetParent != null"))) await tab.click('#rail [data-caret="plans"]');
+      await tab.click('#rail [data-k="spec"]');
+      same((await rows(tab)).sort(), match("spec"), "documents for alpha + export + spec", "#rail");
+      ok(await count(tab, "#main .chip") >= 3, "a chip for each of the three filters", await count(tab, "#main .chip"), "#main .chips");
+      await snap();
+      await tab.click("#main .chips .clear");
+      same(await count(tab, "#main .dc"), 120, "cards after clearing", "#main .chips .clear");
+      return `alpha + export gives ${match().length}, with spec ${match("spec").length}; Clear brings the list back.`;
+    } },
+  { id: "shape-feature-drawer", area: "shape", title: "Add a feature in the drawer like the kind; the file keeps its name", mutates: true, eyes: true,
+    async run({ tab, world, snap }) {
+      const features = () => world.cat.featuresOf?.(world.cat.loadKinds(), world.item("colour-tokens.md")) ?? [];
+      const before = world.item("colour-tokens.md").location;
+      await openDoc(tab, world, "colour-tokens.md");
+      ok(await exists(tab, "#fb"), "a way to add a feature in the drawer", "none", "#drawer");
+      const at = () => tab.eval("Math.round(document.querySelector('#drawer .facts').getBoundingClientRect().top)");
+      const top = await at();
+      await tab.click("#fb");
+      same(await at(), top, "the facts to stay at", "#km");
+      await snap();
+      await tab.click("#totals");
+      ok(!(await exists(tab, "#km:not([hidden])")), "the menu closed by an outside click", "still open", "#km");
+      ok(await drawerOpen(tab), "the drawer still open", "it closed with the menu", "#drawer");
+      await tab.click("#fb");
+      await tab.click('#km [data-ft="export"]');
+      await saved(features, ["export"], "the saved features", "#km");
+      same(world.item("colour-tokens.md").location, before, "the file to keep its path", "#km");
+      await tab.waitFor("document.querySelector('#undo') !== null", "Undo to be offered");
+      await tab.click("#undo");
+      await saved(features, [], "the features after Undo", "#undo");
+      return "Added, saved without renaming, taken back by Undo.";
+    } },
+  { id: "shape-from", area: "shape", title: "A document of an outside place says where it is from", eyes: true,
+    async run({ tab, world, snap }) {
+      ok(world.ids["travel-checklist.md"], "a catalog that knows outside places", "this version does not", "kinds.yaml");
+      const file = path.join(world.outside, "travel-checklist.md"), was = fs.readFileSync(file, "utf8");
+      await search(tab, "travel checklist");
+      const badge = await tab.eval(`(()=>{const cov=document.querySelector('${card(world, "travel-checklist.md")} .cov');if(!cov)return null;
+        const e=[...cov.querySelectorAll("*")].find(e=>e.textContent.trim()==="pocket-notes");if(!e)return null;const a=cov.getBoundingClientRect(),b=e.getBoundingClientRect();return {left:b.left+b.width/2<a.left+a.width/2,top:b.top+b.height/2<a.top+a.height/2}})()`);
+      same(badge, { left: true, top: true }, "the badge \"pocket-notes\" at the top left of the coloured area", ".dc .cov");
+      await snap();
+      await search(tab, "export totals");
+      ok((await text(tab, `${card(world, "export-totals-report.md")} .cov`))?.includes("Workspace"), "\"Workspace\" on a document of the workspace", await text(tab, `${card(world, "export-totals-report.md")} .cov`), ".dc .cov");
+      await openDoc(tab, world, "travel-checklist.md");
+      ok((await text(tab, "#drawer")).includes("pocket-notes"), "the place named in the drawer", "not there", "#drawer");
+      same(fs.readFileSync(file, "utf8"), was, "the outside file unchanged", file);
+      return "Badge on the card and in the drawer; the others say Workspace.";
+    } },
+  { id: "shape-inside", area: "shape", title: "Search finds a file inside a folder, says which, and the drawer opens it", eyes: true,
+    async run({ tab, world, snap }) {
+      await search(tab, "refund-wording");
+      same(await rows(tab), [world.ids["checkout-flow"]], "the folder that holds the file", "#main .search input");
+      ok((await text(tab, card(world, "checkout-flow"))).includes("refund-wording.md"), "the card to name the file", await text(tab, card(world, "checkout-flow")), "#main .dc");
+      await tab.click(card(world, "checkout-flow"));
+      const listed = await tab.eval("[...document.querySelectorAll('#drawer a')].map((a) => ({ name: a.textContent.trim(), href: a.href }))");
+      for (const name of ["refund-wording.md", "payment-step.html"]) ok(listed.some((a) => a.name.endsWith(name)), `${name} listed in the drawer`, listed.map((a) => a.name).join(", "), "#drawer");
+      await snap();
+      await tab.go(listed.find((a) => a.name.endsWith("refund-wording.md")).href);
+      ok((await tab.eval("document.body.innerText")).includes("Say when the money arrives"), "the inner document to open", await tab.eval("document.body.innerText.slice(0, 80)"), "item/<id>?file=");
+      return "Found by name, named on the card, listed and opened from the drawer.";
+    } },
+  { id: "shape-proof", area: "shape", title: "PR and task in the drawer, and search finds them", eyes: true,
+    async run({ tab, world, snap }) {
+      for (const words of ["#41", "TASK-7731"]) {
+        await search(tab, words);
+        same(await rows(tab), [world.ids["login-fix-report.md"]], `the document for "${words}"`, "#main .search input");
+      }
+      await tab.click(card(world, "login-fix-report.md"));
+      const facts = await text(tab, "#drawer");
+      for (const part of ["#41", "TASK-7731"]) ok(facts.includes(part), `"${part}" in the drawer`, "not there", "#drawer");
+      await snap();
+      return "#41 and TASK-7731 shown, and each finds the report.";
+    } },
+
+  { id: "drop-one", area: "shape", title: "Drop a file: guesses filled in, a copy saved in its place, the original untouched", mutates: true, eyes: true,
+    async run({ tab, world, snap }) {
+      const original = fs.readFileSync(world.dropped.first), when = fs.statSync(world.dropped.first).mtimeMs;
+      await dropFiles(tab, [world.dropped.first]);
+      const filled = () => tab.eval("Object.fromEntries([...document.querySelector('.drow').querySelectorAll('[data-v]')].map((e) => [e.dataset.v, e.value]))");
+      const first = await filled();
+      ok(first.kind && first.project && first.title === "export-checklist", "kind, project and the title filled in", JSON.stringify(first), ".modal");
+      await choose(tab, 0, "project", "alpha");
+      await choose(tab, 0, "kind", "report");
+      same((await filled()).feature, "export", "the feature guessed from the name", ".modal [data-v=feature]");
+      await tab.click('.drow [data-v="title"]');
+      await tab.eval("document.querySelector('.drow [data-v=\"title\"]').select()");
+      await tab.type("export-checklist");
+      await tab.clickAt(6, 6);
+      ok(await exists(tab, ".modal"), "the dialog to stay with typed text", "an outside click closed it", ".modal");
+      await snap();
+      await tab.click("#df .btn.primary");
+      await saved(() => filed(world, "alpha", "reports").length, 3, "reports of alpha after Save", "#df");
+      const [name] = filed(world, "alpha", "reports").filter((f) => f.startsWith("export-checklist"));
+      ok(/^export-checklist-\d{4}-\d{2}-\d{2}\.md$/.test(name ?? ""), "artifacts/reports/export-checklist-<date>.md", name, "artifacts/reports");
+      ok(fs.readFileSync(path.join(world.ws, "alpha/artifacts/reports", name)).equals(original), "the copy to hold the same bytes", "other bytes", name);
+      ok(fs.readFileSync(world.dropped.first).equals(original) && fs.statSync(world.dropped.first).mtimeMs === when, "the original unchanged", "changed", world.dropped.first);
+      await saved(() => world.items().some((i) => path.basename(i.location) === name && i.kind === "report" && !i.inbox), true, "the copy in the catalog", "#df");
+      ok((await text(tab, ".modal")).includes(name), "the dialog to say where it went", await text(tab, ".modal"), ".modal");
+      return `Saved as alpha/artifacts/reports/${name}; original untouched.`;
+    } },
+  { id: "drop-twice", area: "shape", title: "The same name twice gives -2, and Undo removes only that one", mutates: true, eyes: true,
+    async run({ tab, world, snap }) {
+      const names = () => filed(world, "alpha", "reports").filter((f) => f.startsWith("export-checklist")).sort((a, b) => a.length - b.length);
+      for (const [n, file] of [world.dropped.first, world.dropped.again].entries()) {
+        await dropFiles(tab, [file]);
+        await choose(tab, 0, "project", "alpha");
+        await choose(tab, 0, "kind", "report");
+        await tab.click("#df .btn.primary");
+        await saved(() => names().length, n + 1, "copies after Save", "#df");
+        if (n === 0) await tab.click("#fx");
+      }
+      const [one, two] = names(), read = (f) => fs.readFileSync(path.join(world.ws, "alpha/artifacts/reports", f), "utf8");
+      ok(two === one.replace(/\.md$/, "-2.md"), `a second file named ${one.replace(/\.md$/, "-2.md")}`, two, "artifacts/reports");
+      same([read(one), read(two)], [world.dropped.first, world.dropped.again].map((f) => fs.readFileSync(f, "utf8")), "each copy to hold its own text", "artifacts/reports");
+      await tab.waitFor("document.querySelector('.modal [data-undo]') !== null", "Undo to be offered");
+      await snap();
+      await tab.click(".modal [data-undo]");
+      await saved(names, [one], "files after Undo", "[data-undo]");
+      same(read(one), fs.readFileSync(world.dropped.first, "utf8"), "the first copy untouched", one);
+      ok(fs.existsSync(world.dropped.again), "the original still there", "gone", world.dropped.again);
+      return "Second copy got -2; Undo took back only it.";
+    } },
+  { id: "drop-several", area: "shape", title: "Several files: a refused one is named, the others are saved", mutates: true, eyes: true,
+    async run({ tab, world, snap }) {
+      const total = () => world.items().length, before = total();
+      await dropFiles(tab, [world.dropped.first, world.dropped.other, world.dropped.huge]);
+      same(await count(tab, ".drow"), 3, "a row for each file", ".modal");
+      const huge = await tab.eval("[...document.querySelectorAll('.drow')].find((r) => r.innerText.includes('huge-scan.pdf'))?.innerText ?? ''");
+      ok(/limit|too (big|large)|over/i.test(huge), "the oversized file named and refused", huge, ".drow");
+      await snap();
+      await tab.click("#df .btn.primary");
+      await saved(total, before + 2, "documents in the catalog", "#df");
+      ok(!world.items().some((i) => i.location.includes("huge-scan")), "nothing saved of the refused file", "it was saved", "catalog");
+      return "Two saved, huge-scan.pdf refused by name.";
+    } },
+  { id: "drop-origin", area: "safety", title: "Another site cannot file a document", mutates: true,
+    async run({ tab, world }) {
+      const before = world.items().length;
+      const r = await fetch(`${tab.own}/panel/workspace/act`, { method: "POST", headers: { Origin: "http://example.invalid", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "file", input: { name: "x.md", data: "eA==", kind: "report", project: "alpha" } }) });
+      same(r.status, 403, "a request with another Origin answered", "POST act");
+      same(world.items().length, before, "documents afterwards", "catalog");
+      return "Refused with 403; nothing written.";
+    } },
+  { id: "web-starting", area: "shape", title: "The \"starting…\" page reloads itself until the dashboard is ready", once: true, eyes: true,
+    async run({ tab, serve, snap }) {
+      const s = await serve(9000), own = tab.own;
+      tab.own = s.url.slice(0, -1); // this server is the check's own too
+      try {
+        await tab.go(s.url);
+        ok((await tab.eval("document.body.innerText")).includes("starting"), "the starting page first", await tab.eval("document.body.innerText.slice(0, 80)"), "/");
+        await snap();
+        await tab.waitFor("!document.body.innerText.includes('starting…')", "the page to reload by itself", 20_000);
+        return "Showed \"starting…\", then became the dashboard with nobody pressing anything.";
+      } finally {
+        tab.own = own;
+        await s.close();
+      }
+    } },
+
   { id: "safety-script", area: "safety", title: "A document with a script stays text everywhere",
     async run({ tab, world, snap }) {
       await search(tab, "release notes");
@@ -410,15 +647,17 @@ export const CHECKS = [
     } },
 ];
 
-/** On the page's final version; this one does not have them yet. */
-export const DEFERRED = [
-  "Feature badge, and project + feature + kind filtering together",
-  "From badge for documents of outside places",
-  "Search finds files inside folders; the drawer lists them",
-  "PR and task in the drawer",
-  "\"120 of N shown\" beside the list",
-  "The \"starting…\" page reloads by itself",
-  "Drag and drop a file onto the page, with Undo",
+/** Checks a take leaves for later, as text. */
+export const DEFERRED = [];
+
+/** What no check can decide: put on the review page for the person, each with its pictures (by check id). */
+export const ASKS = [
+  { id: "ask-feel", title: "Do the cards, list, drawer and sort dialog feel like the prototype you approved?",
+    text: "Each picture: the prototype on the left, the built page on the right.", pictures: ["pair-cards", "pair-list", "pair-drawer", "pair-sort"] },
+  { id: "ask-words", title: "Are the words on the page clear: the delete warning, \"Replaced by a newer one?\", the drop dialog?",
+    text: "Read them as if you had not asked for them.", pictures: ["drawer-delete-warning", "drawer-replaced", "drop-one", "drop-several"] },
+  { id: "ask-phone", title: "Is the page usable at phone width, with the filters above the documents?",
+    text: "Best tried on a real phone; these are 390 px pictures.", pictures: ["list-cards", "shape-feature-filter", "drawer-open"], show: "390-light" },
 ];
 
 export const NOT_COVERED = [
@@ -428,6 +667,7 @@ export const NOT_COVERED = [
   "Whether the page is pleasant to use and the words are clear: a person judges that.",
   "The dashboard shell around the page, apart from what a step names.",
   "Scan, reconcile and sweep: they run in a terminal, not on this page.",
+  "Dragging from the system's file manager: the drag events are Chrome's own, with real files. A dropped folder is not tried.",
 ];
 
 /** Faults put into the served page on purpose. Each must turn its check FAIL. */
@@ -438,7 +678,7 @@ export const PLANTS = {
 
 /** Differences that are decided, so the judge does not count them. Add one only with the decision that made it. */
 export const ACCEPTED = [
-  'No "From" filter and no "From" badge: they appear once documents come from more than one source (document shape design, points 5 and 13); this world has one.',
+  'No "From" filter: the document shape design and the page brief ask for the "From" badge only, shown once there is more than one source.',
   "The list of kinds and their shortcut keys comes from the user's kinds file, so both may differ.",
   "A document without a note shows the words \"Add a note\".",
 ];

@@ -43,9 +43,11 @@ export async function startChrome(dir) {
 async function openTab(ws) {
   let id = 0;
   const waiting = new Map(), inflight = new Map(), handlers = [];
+  /** A command Chrome never answers must not hang the run: the step breaks, is reported, and the next one goes on. */
   const send = (method, params = {}) => new Promise((resolve, reject) => {
-    waiting.set(++id, { resolve, reject, method });
-    ws.send(JSON.stringify({ id, method, params }));
+    const n = ++id, timer = setTimeout(() => { waiting.delete(n); reject(new Error(`${method}: no answer from Chrome in 30 s`)); }, 30_000);
+    waiting.set(n, { method, resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+    ws.send(JSON.stringify({ id: n, method, params }));
   });
   const tab = { send, log: [], own: "" };
   const note = (kind, text) => tab.log.push({ kind, text });
@@ -124,6 +126,12 @@ async function openTab(ws) {
   };
   tab.clickAt = async (x, y) => {
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    await tab.settle();
+  };
+  /** Files dragged in from outside the browser and dropped at (x, y). */
+  tab.drop = async (files, x, y) => {
+    const data = { items: [], files, dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await send("Input.dispatchDragEvent", { type, x, y, data });
     await tab.settle();
   };
   tab.type = async (text) => { await send("Input.insertText", { text }); await tab.settle(); };

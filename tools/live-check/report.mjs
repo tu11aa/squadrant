@@ -27,10 +27,14 @@ export function addTake(data, take, results) {
     } else if (status === "pass" && finding) {
       status = "fixed";
       finding.fixed = { take: take.id, sha: take.sha, text: r.text };
-      if (r.shot) finding.fixed.shot = `${r.shot}-${data.variants[0]}.png`;
+      // The after picture at the same width and theme as the before one. A general check has no picture of its own:
+      // it takes this take's picture of the step the fault was seen in.
+      const [, step, variant] = finding.found.shot?.match(/^(.*)-t\d+-(\d+-\w+)\.png$/) ?? [];
+      const shot = r.shot ?? results.find((x) => x.shot === `${step}-${take.id}`)?.shot;
+      if (shot) finding.fixed.shot = `${shot}-${variant ?? data.variants[0]}.png`;
     }
     const run = { take: take.id, status, text: r.text };
-    for (const k of ["shot", "status_by_variant", "fail", "debug", "pair", "planted"]) if (r[k]) run[k] = r[k];
+    for (const k of ["shot", "more", "show", "eyes", "status_by_variant", "fail", "debug", "pair", "planted"]) if (r[k]) run[k] = r[k];
     check.runs.push(run);
   }
 }

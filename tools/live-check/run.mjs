@@ -2,6 +2,7 @@
 // One command for the live check: doctor, selftest, run, note, stats. Plan and checks: tools/live-check/README.md.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -102,11 +103,21 @@ async function start() {
   const { startWebServer } = await import(path.join(REPO, "packages/web/dist/web-server.js"));
   const state = { plant: null };
   const panel = { ...world.panel, page: () => (state.plant ? world.panel.page().replace(state.plant.from, () => state.plant.to) : world.panel.page()) };
-  const server = await startWebServer({
-    port: 0, intervalMs: 60_000, sockPath: path.join(tmp, "no.sock"), panels: [panel], prioritiesPath: path.join(tmp, "priorities.md"),
+  const options = (port, probeCmuxBin = async () => true) => ({
+    port, intervalMs: 60_000, sockPath: path.join(tmp, "no.sock"), panels: [panel], prioritiesPath: path.join(tmp, "priorities.md"),
     logPath: path.join(tmp, "daemon.log"),
-    runners: { probeCmuxBin: async () => true, probeOnPath: async () => true, pathExists: () => true, loadConfig: () => { throw new Error("none"); }, loadSessionsHashes: () => [] },
+    runners: { probeCmuxBin, probeOnPath: async () => true, pathExists: () => true, loadConfig: () => { throw new Error("none"); }, loadSessionsHashes: () => [] },
   });
+  const server = await startWebServer(options(0));
+  /** A second server whose first reading takes `slowMs`, for what a person sees right after a start. */
+  const serve = async (slowMs) => {
+    const port = await new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+    const started = startWebServer({ ...options(port, async () => { await sleep(slowMs); return true; }), probeTimeoutMs: slowMs * 2 });
+    const url = `http://127.0.0.1:${port}/`;
+    for (let i = 0; i < 50 && !(await fetch(url).catch(() => null)); i++) await sleep(100);
+    // Chrome can open a connection it never uses, and Node's close() then waits for it for ever: do not wait long.
+    return { url, close: async () => Promise.race([(await started).close(), sleep(3000)]) };
+  };
   const chrome = await startChrome(tmp);
   const tab = chrome.tab;
   tab.own = `http://127.0.0.1:${server.port}`;
@@ -122,7 +133,7 @@ async function start() {
     if (p && !world.panel.page().includes(p.from)) throw new Error(`the planted fault no longer finds its place: ${p.check}`);
     state.plant = p;
   };
-  return { tmp, world, tab, open, plant, close: async () => { await chrome.close(); await server.close(); } };
+  return { tmp, world, tab, open, plant, serve, close: async () => { await chrome.close(); await Promise.race([server.close(), sleep(3000)]); } };
 }
 
 /** What the general checks see in the page as it is now. */
@@ -137,9 +148,9 @@ async function sweep(tab, where, into) {
 
 /** One check from a clean page. Returns its result; a broken tool step is "unsure", never a FAIL of the page. */
 async function runCheck(ctx, check, takeId, out, general, counters) {
-  const { world, tab, open } = ctx;
+  const { world, tab, open, serve } = ctx;
   const started = Date.now();
-  const result = { id: check.id, area: check.area, kind: "measured", title: check.title };
+  const result = { id: check.id, area: check.area, kind: "measured", title: check.title, ...(check.eyes ? { eyes: true } : {}) };
   const steps_ = [];
   const snap = async (label) => {
     const name = `${label ?? check.id}-${takeId}`;
@@ -152,11 +163,12 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
     await tab.variant(steps.WIDE);
     result.shot = name;
   };
+  if (process.env.LIVE_CHECK_TRACE) process.stderr.write(`> ${check.id}\n`);
   for (let attempt = 1; ; attempt++) {
     try {
       if (check.mutates) world.reset();
       if (!check.once) await open();
-      result.text = await check.run({ tab, world, open, snap: ctx.noShots ? async () => {} : snap });
+      result.text = await check.run({ tab, world, open, serve, snap: ctx.noShots ? async () => {} : snap });
       result.status = "pass";
     } catch (e) {
       if (e instanceof Fail) {
@@ -245,7 +257,7 @@ async function pairs(ctx, proto, takeId, out, counters, judge) {
   const results = [];
   for (const pair of steps.PAIRS) {
     const started = Date.now();
-    const result = { id: pair.id, area: "pairs", kind: "judged", title: pair.title, pair: true };
+    const result = { id: pair.id, area: "pairs", kind: "judged", title: pair.title, pair: true, eyes: true };
     try {
       for (const v of steps.VARIANTS) {
         ctx.world.reset();
@@ -264,6 +276,7 @@ async function pairs(ctx, proto, takeId, out, counters, judge) {
         counters.shots++;
       }
       result.shot = `${pair.id}-${takeId}`;
+      if (process.env.LIVE_CHECK_TRACE) process.stderr.write(`> judge ${pair.id} ${Math.round((Date.now() - started) / 1000)}s\n`);
       if (judge) {
         const a = await ask(path.join(out, "shots", `${result.shot}-${steps.WIDE}.png`), path.join(out, "shots"));
         result.status = a.verdict === "pass" ? "pass" : a.verdict === "fail" ? "fail" : "unsure";
@@ -282,6 +295,14 @@ async function pairs(ctx, proto, takeId, out, counters, judge) {
     results.push(result);
   }
   return results;
+}
+
+/** The questions only a person can answer, each with the pictures this take made for it. */
+function asks(results) {
+  return steps.ASKS.flatMap((a) => {
+    const [shot, ...more] = a.pictures.map((id) => results.find((r) => r.id === id)?.shot).filter(Boolean);
+    return shot ? [{ id: a.id, area: "you", kind: "person", title: a.title, status: "ask", text: a.text, shot, more, ...(a.show ? { show: a.show } : {}) }] : [];
+  });
 }
 
 // ---------------------------------------------------------------- commands
@@ -334,6 +355,7 @@ async function run() {
   if (!results.length) { console.log("FAIL zero checks ran"); return 1; }
 
   if (!only) results.unshift(...generalResults(general, checks.length, results));
+  if (!trial) results.unshift(...asks(results));
   if (trial) {
     for (const r of results) console.log(`${r.status.toUpperCase()} ${r.id}: ${r.text}`);
     return results.some((r) => r.status !== "pass") ? 1 : 0;
@@ -343,7 +365,7 @@ async function run() {
     (execFileSync("git", ["status", "--porcelain", "--", "packages/*/src"], { cwd: REPO }).toString().trim() ? "+" : "");
   const take = { id: takeId, name: `Take ${data.takes.length + 1}`, at: startedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC", sha };
   addTake(data, take, results);
-  data.deferred.push(...(has("--final") ? [] : steps.DEFERRED).map((text) => ({ take: takeId, text })), ...(proto ? [] : [{ take: takeId, text: "Prototype pairs: no --proto was given" }]));
+  data.deferred.push(...steps.DEFERRED.map((text) => ({ take: takeId, text })), ...(proto ? [] : [{ take: takeId, text: "Prototype pairs: no --proto was given" }]));
   data.not_covered = steps.NOT_COVERED;
   if (flag("--pr")) data.report.pr = flag("--pr");
 
@@ -354,16 +376,16 @@ async function run() {
     run: path.basename(out), take: takeId, tool_version: TOOL_VERSION, sha, pr: flag("--pr") ?? null, task: flag("--task") ?? null,
     started_at: startedAt.toISOString(), ended_at: null, phase_secs: secs,
     slowest: [...results].sort((a, b) => b.secs - a.secs).slice(0, 3).map((r) => ({ id: r.id, secs: Math.round(r.secs * 10) / 10 })),
-    results: { pass: n("pass"), fail: n("fail"), fixed: n("fixed"), unsure: n("unsure"), deferred, by_hand: 0,
+    results: { pass: n("pass"), fail: n("fail"), fixed: n("fixed"), unsure: n("unsure"), deferred, by_hand: n("ask"),
       measured: results.filter((r) => r.kind === "measured").length, judged: results.filter((r) => r.kind === "judged").length },
     findings_reported: data.findings.filter((f) => !f.fixed).length, defects_confirmed: null, false_fails: null, escaped: null,
-    planted, planted_caught: caught, tool_failures: counters.toolFailures, reruns: counters.reruns, kit_fixes: null, handed_to_person: 0,
+    planted, planted_caught: caught, tool_failures: counters.toolFailures, reruns: counters.reruns, kit_fixes: null, handed_to_person: n("ask"),
     printed_chars: null, files_opened_chars: null, shots_opened: null, shots_taken: counters.shots, judge_tokens: counters.judgeTokens, tokens: null, run_dir_bytes: null,
   };
   const lines = statuses.length ? data.checks.flatMap((c) => c.runs.filter((r) => r.take === takeId && (r.status === "fail" || r.status === "unsure"))
     .map((r) => `${r.status.toUpperCase()} ${c.id}: ${r.text.length > 160 ? r.text.slice(0, 160) + "…" : r.text}`)) : [];
   if (!caught) lines.push("FAIL the planted fault was not caught: the checks cannot be trusted");
-  lines.push(`${take.name} ${sha}: ${n("pass")} pass, ${n("fail")} fail, ${n("fixed")} fixed, ${n("unsure")} unsure, ${deferred} deferred; planted ${caught}/${planted}`);
+  lines.push(`${take.name} ${sha}: ${n("pass")} pass, ${n("fail")} fail, ${n("fixed")} fixed, ${n("unsure")} unsure, ${deferred} deferred, ${n("ask")} for a person; planted ${caught}/${planted}`);
   lines.push(`run folder: ${out}`);
   const digest = lines.join("\n");
   metrics.printed_chars = digest.length + 1;
