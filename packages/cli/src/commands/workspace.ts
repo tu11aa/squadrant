@@ -1,12 +1,13 @@
 // squadrant workspace — the catalog of documents under the workspace root (@squadrant/workspace-catalog).
 import { execFile } from "node:child_process";
+import path from "node:path";
 import readline from "node:readline/promises";
 import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, applyKinds, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, reconcile, scan,
-  showItem, snapshot, status, supersede, sweep, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
+  actor, addItem, allRoots, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
+  showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
 import { quote } from "../lib/workspace-hook.js";
 
@@ -82,23 +83,30 @@ export function createWorkspaceCommand(): Command {
   const cmd = new Command("workspace").description("Catalog of the documents in the workspace: find, file, replace and clean them up");
 
   cmd.command("new").description("Print the path a new document should be written to")
-    .requiredOption("--kind <kind>").requiredOption("--project <project>").requiredOption("--title <title>").option("--ext <ext>", "file extension (default md; none for folder kinds)")
-    .action((o: { kind: string; project: string; title: string; ext?: string }) => run("read", (ctx) => console.log(newPath(ctx, o))));
+    .requiredOption("--kind <kind>").requiredOption("--project <project>").requiredOption("--title <title>").option("--feature <name>", "a feature of the project; it starts the file name")
+    .option("--no-date", "for a document that stays alive: a plan, a tracker, a tool").option("--ext <ext>", "file extension (default md; none for folder kinds)")
+    .action((o: { kind: string; project: string; title: string; feature?: string; date: boolean; ext?: string }) => run("read", (ctx) => console.log(newPath(ctx, o))));
 
   cmd.command("add").description("Register a file, folder or URL, or update what the catalog says about it. Prints the id")
     .argument("<path or url>")
     .option("--kind <kind>").option("--project <project>", "for a URL").option("--title <title>").option("--supersedes <id>", "the item this one replaces")
     .option("--meta <key=value>", "repeatable; for example pr=12 or task=t1", collect).option("--propose-kind <name>", "no kind fits: suggest one and leave the item in the inbox")
-    .action((target: string, o: { kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
-      run("write", (ctx) => console.log(addItem(ctx, target, { ...o, meta: o.meta && parsePairs("--meta takes key=value", o.meta) }).id)));
+    .option("--feature <name>", "repeatable; one more feature than the file name says", collect)
+    .action((target: string, o: { feature?: string[]; kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
+      run("write", (ctx) => console.log(addItem(ctx, target, { ...o, features: o.feature, meta: o.meta && parsePairs("--meta takes key=value", o.meta) }).id)));
 
-  cmd.command("find").description("Find current documents; every word must match a title, path, kind, project or note")
+  cmd.command("find").description("Find current documents; every word must match a title, path, kind, project or note, or a document inside a folder")
     .argument("<words...>")
-    .option("--kind <kind>").option("--project <project>").option("--body", "also search inside text files").option("--all", "include old, expired, missing and deleted ones").option("--json")
-    .action((words: string[], o: { kind?: string; project?: string; body?: boolean; all?: boolean; json?: boolean }) => run("read", (ctx) => {
+    .option("--kind <kind>").option("--project <project>").option("--feature <name>").option("--body", "also search inside text files").option("--all", "include old, expired, missing and deleted ones").option("--json")
+    .action((words: string[], o: { kind?: string; project?: string; feature?: string; body?: boolean; all?: boolean; json?: boolean }) => run("read", (ctx) => {
       const r = findItems(ctx, words, o);
       if (o.json) return json(r);
-      for (const i of r.items) console.log(line(i));
+      for (const i of r.items) {
+        console.log(line(i));
+        const inner = r.inner[i.id] ?? [];
+        for (const f of inner.slice(0, 5)) console.log(`    ${path.join(i.location, f)}`);
+        if (inner.length > 5) console.log(`    and ${inner.length - 5} more in it`);
+      }
       if (!r.items.length) console.log("no match");
       for (const k of new Set(r.items.map((i) => i.kind))) if (ctx.kinds.kinds[k]) console.log(chalk.dim(`${k}: ${ctx.kinds.kinds[k].describe}`));
       const left = Object.entries(r.hidden).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`);
@@ -129,6 +137,27 @@ export function createWorkspaceCommand(): Command {
 
   cmd.command("snapshot").description("Keep a copy of the current content before a large rewrite. Prints the copy's path").argument("<id>")
     .action((id: string) => run("write", (ctx) => console.log(snapshot(ctx, id))));
+
+  cmd.command("move").description("Move documents on disk and in the catalog. Shows what it would do; --apply does it and writes an undo list")
+    .argument("[from]", "a path, or one from the workspace root on").argument("[to]", "the new path; with a slash at the end: into that folder")
+    .option("--list <file>", "many at once: <old path><tab><new path> per line").option("--undo <list>", "put back what --apply moved").option("--apply")
+    .option("--recent", `also move what changed in the last ${RECENT_MINUTES} minutes`)
+    .action((from: string | undefined, to: string | undefined, o: { list?: string; undo?: string; apply?: boolean; recent?: boolean }) => run(o.apply || o.undo ? "write" : "read", (ctx) => {
+      const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+      if ([from, o.list, o.undo].filter((x) => x !== undefined).length !== 1 || (from === undefined) !== (to === undefined)) throw new Error("give <from> <to>, --list <file> or --undo <list>");
+      if (o.undo) {
+        const r = undoMoves(ctx, o.undo);
+        return console.log(`put back ${count(r.moved, "path")} with ${count(r.documents, "document")}${r.skipped ? `; ${r.skipped} were back already` : ""}`);
+      }
+      const moves = o.list ? readMoves(o.list) : [toMove(from!, to!)];
+      if (o.apply) {
+        const r = applyMoves(ctx, moves, o);
+        return console.log(`moved ${count(r.moved, "path")} with ${count(r.documents, "document")}\nput them back with: squadrant workspace move --undo ${quote(r.list)}`);
+      }
+      const plan = planMoves(ctx, moves, o), bad = plan.filter((p) => p.problem).length;
+      for (const p of plan) console.log(`${p.problem ? "NO " : "ok "} ${p.from} -> ${p.to} (${count(p.documents, "document")})${p.problem ? `: ${p.problem}` : ""}`);
+      console.log(bad ? `${count(bad, "problem")}; nothing would be moved until they are solved` : `nothing was moved. ${count(plan.length, "path")} would be; add --apply to do it`);
+    }));
 
   cmd.command("scan").description("Bring the catalog in line with the disk. Changes no document")
     .option("--dry-run", "report only; writes nothing").option("--project <project>").option("--json")
@@ -200,7 +229,7 @@ export function createWorkspaceCommand(): Command {
       for (const k of u.kinds) console.log(`${k.name.padEnd(10)} ${String(k.documents).padStart(5)}  ${k.describe} ${chalk.dim(`(${k.kept})`)}`);
       console.log("\nrules, with the documents each one decides:");
       for (const r of u.rules) console.log(`${String(r.hits).padStart(5)}  ${r.kind.padEnd(10)} ${r.match}${r.unit === "folder" ? "  (folder)" : ""}`);
-      console.log(`${String(u.byFolder).padStart(5)}  in <project>/<kind>/, which needs no rule`);
+      console.log(`${String(u.byFolder).padStart(5)}  in the folder of their kind, which needs no rule`);
     }));
 
   cmd.command("open").description("Write the Documents page to a file and open it (the dashboard shows the same page)").option("--no-open", "only write it and print its path")

@@ -1,18 +1,23 @@
 // What the dashboard's Documents page may do. It calls the functions the CLI calls; nothing here deletes a file.
 import fs from "node:fs";
 import path from "node:path";
-import { addItem, closeItems, locate, supersede, type AddOptions, type Ctx } from "./catalog.js";
+import { addItem, closeItems, locate, setFeatures, supersede, type AddOptions, type Ctx } from "./catalog.js";
+import { fileDocument, undoFiling } from "./filing.js";
 import { addKind, addRule } from "./kinds-change.js";
 import type { Retention } from "./kinds.js";
+import { workspaceRoot } from "@squadrant/shared";
 import type { Item } from "./types.js";
 
-export interface ActResult { ok: boolean; message: string; }
+export interface ActResult { ok: boolean; message: string; id?: string; }
+
+/** The largest dropped file the page files. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /** The pattern "everything directly in this folder" for a file, or null when a pattern cannot say it. */
 export function folderRule(ctx: Pick<Ctx, "roots">, item: Item): { match: string; rel: string } | null {
   if (item.unit !== "file") return null;
   const at = locate(ctx, item.location);
-  if (!at) return null;
+  if (!at || at.root.kind) return null; // where the place names the kind, a rule would change nothing
   const dir = path.posix.dirname(at.rel);
   return dir === "." || /[*?{}[\],]/.test(dir) ? null : { match: `${dir}/*`, rel: at.rel };
 }
@@ -41,7 +46,7 @@ function change(ctx: Ctx, item: Item, o: AddOptions): void {
   addItem(ctx, item.location, o);
 }
 
-const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string> = {
+const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResult, "ok">> = {
   sort(ctx, input) {
     const ids = Array.isArray(input.ids) && input.ids.length && input.ids.every((x) => typeof x === "string") ? (input.ids as string[]) : refuse("Pick at least one document");
     const kind = kindOf(ctx, need(input, "kind", "Pick a kind"));
@@ -110,6 +115,31 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string> = {
     return `Replaced by ${next.title}`;
   },
 
+  features(ctx, input) {
+    const item = itemOf(ctx, need(input, "id"));
+    const names = Array.isArray(input.features) && input.features.every((x) => typeof x === "string")
+      ? (input.features as string[]) : refuse("That request is not one this page sends");
+    setFeatures(ctx, item.id, names);
+    return names.length ? `Features: ${names.join(", ")}` : "No feature";
+  },
+
+  /** One dropped file, as base64: a copy goes to its place; the original is not on this machine's side of the request. */
+  file(ctx, input) {
+    const name = need(input, "name"), data = typeof input.data === "string" ? input.data : refuse("That request is not one this page sends");
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.length > MAX_FILE_BYTES) refuse(`${name} is over the limit of ${MAX_FILE_BYTES / 1024 / 1024} MB`);
+    const item = fileDocument(ctx, {
+      from: { name, bytes }, kind: need(input, "kind", "Pick a kind"), project: need(input, "project", "Pick a project"),
+      feature: text(input, "feature") || undefined, title: text(input, "title") || undefined,
+    });
+    return { id: item.id, message: `Saved to ${path.relative(workspaceRoot(), item.location)}` };
+  },
+
+  unfile(ctx, input) {
+    undoFiling(ctx, need(input, "id"));
+    return "Taken back. The copy is in .catalog/undone/";
+  },
+
   close(ctx, input) {
     const item = itemOf(ctx, need(input, "id"));
     closeItems(ctx, { id: item.id });
@@ -122,7 +152,8 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string> = {
 export function runAction(ctx: Ctx, action: string, input: unknown): ActResult {
   try {
     if (!Object.hasOwn(ACTIONS, action) || typeof input !== "object" || input === null) refuse("That request is not one this page sends");
-    return { ok: true, message: ACTIONS[action](ctx, input as Input) };
+    const done = ACTIONS[action](ctx, input as Input);
+    return { ok: true, ...(typeof done === "string" ? { message: done } : done) };
   } catch (e) {
     return { ok: false, message: (e as Error).message };
   }

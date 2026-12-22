@@ -4,7 +4,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { SKIP_NAMES } from "./kinds.js";
 
-export interface Fingerprint { hash: string; size: number; mtime: Date; unit: "file" | "folder"; }
+export interface Fingerprint { hash: string; size: number; mtime: Date; unit: "file" | "folder"; inner?: Inner; }
+/** The documents inside a folder item, for search and for the page: no pictures, code or data. total counts them all. */
+export interface Inner { files: string[]; total: number; }
+
+/** Names kept per folder item; those nearest the top first. */
+export const INNER_MAX = 300;
+const DOCUMENT = /\.(md|html?|txt|pdf|docx?|xlsx?|pptx?|csv)$/i;
+const depth = (rel: string) => rel.split("/").length;
+
+export function innerOf(files: string[]): Inner {
+  const docs = files.filter((f) => DOCUMENT.test(f)).sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1));
+  return { files: docs.slice(0, INNER_MAX), total: docs.length };
+}
 
 const CONTENT_HASH_MAX = 8 * 1024 * 1024;
 
@@ -29,11 +41,12 @@ export function fingerprint(p: string): Fingerprint {
     return { hash, size: st.size, mtime: st.mtime, unit: "file" };
   }
   let size = 0, newest = 0;
-  for (const rel of listFiles(p).sort()) {
+  const files = listFiles(p).sort();
+  for (const rel of files) {
     const f = fs.lstatSync(path.join(p, rel));
     size += f.size;
     newest = Math.max(newest, f.mtimeMs);
     sha.update(`${rel}\t${f.size}\n`);
   }
-  return { hash: "tree:" + sha.digest("hex"), size, mtime: newest ? new Date(newest) : st.mtime, unit: "folder" };
+  return { hash: "tree:" + sha.digest("hex"), size, mtime: newest ? new Date(newest) : st.mtime, unit: "folder", inner: innerOf(files) };
 }

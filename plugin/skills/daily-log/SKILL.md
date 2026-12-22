@@ -7,15 +7,16 @@ description: Write an end-of-day log to your project workspace. Use when session
 
 Write a daily log before your session ends.
 
-## Setup
+## Where
 
 ```bash
-DATE=$(date +"%Y-%m-%d")
-LOG_DIR=~/squadrant/workspace/{project-name}/artifacts/daily-logs
-mkdir -p "$LOG_DIR"
+squadrant workspace find daily-log --project {project-name} --kind log   # newest first; if today's is there, update it
+squadrant workspace new --kind log --project {project-name} --title "daily log"   # else: prints the path; write there
 ```
 
-## Write to `~/squadrant/workspace/{project-name}/artifacts/daily-logs/YYYY-MM-DD.md`
+Keep the title "daily log": `squadrant standup` and `squadrant retro` find the log by it.
+
+## Write
 
 ```markdown
 ---

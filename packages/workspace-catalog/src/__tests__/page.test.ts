@@ -3,6 +3,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, supersede } from "../catalog.js";
+import { ACTIONS_SCRIPT } from "../page-actions.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { renderPage } from "../page.js";
 import { workspacePanel as panel } from "../panel.js";
@@ -24,7 +25,7 @@ describe("page", () => {
     expect(d.items.map((i: { id: string }) => i.id).sort()).toEqual([a.id, b.id].sort());
     expect(d.items.find((i: { id: string }) => i.id === b.id)).toMatchObject({ kind: "spec", g: "plans", project: "alpha", title: "b", supersedes: a.id, href: `item/${b.id}`, del: null });
     expect(d.events[a.id].map((e: { type: string }) => e.type)).toEqual(["created", "superseded"]);
-    expect(d.groups.plans.kinds).toEqual(["spec", "research", "proto"]);
+    expect(d.groups.plans.kinds).toEqual(["spec", "plan", "research", "proto"]);
     expect(() => new vm.Script(PAGE_SCRIPT)).not.toThrow();
   });
 
@@ -62,7 +63,7 @@ describe("page", () => {
     expect(of(a.id)).toMatchObject({ mode: "managed", rule: "alpha/x/*", ends: null, quiet: 3 });
     expect(of(b.id)).toMatchObject({ rule: null, ends: expiresAt(b, w.ctx.kinds)!.toISOString(), quiet: 2 });
     expect(d.projects).toEqual(["alpha", "demo"]);
-    expect(d.kinds.scratch).toMatchObject({ group: "short", retention: { fallback_days: 7, then: "delete" } });
+    expect(d.kinds.scratch).toMatchObject({ group: "short", retention: { fallback_days: 90, then: "delete" } });
     for (const s of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new vm.Script(s[1])).not.toThrow();
   });
 
@@ -75,11 +76,30 @@ describe("page", () => {
     expect(dataOf(renderPage(w.ctx, w.ctx.kinds, "panel")).groups.unsorted.kinds).toEqual(["unsorted", "log"]);
   });
 
+  it("carries features, the outside place a document is from, and the names inside a folder", () => {
+    const out = fs.mkdtempSync(path.join(w.ws, "..", "sq-notes-"));
+    try {
+      w.ctx.kinds.features = { alpha: ["orders"] };
+      w.ctx.kinds.roots = [{ path: out, project: "notes", from: "notes", kind: "source", listed: true }];
+      w.ctx.roots.push(...w.ctx.kinds.roots);
+      const a = addItem(w.ctx, w.put("alpha/spec/orders-a.md")), b = addItem(w.ctx, w.put(path.join(out, "b.md")));
+      w.put("alpha/artifacts/proto/v1/pages/list.html");
+      const f = addItem(w.ctx, path.join(w.ws, "alpha/artifacts/proto/v1"));
+      const d = dataOf(renderPage(w.ctx, w.ctx.kinds, "panel"));
+      const of = (id: string) => d.items.find((i: { id: string }) => i.id === id);
+      expect(of(a.id)).toMatchObject({ features: ["orders"], from: null, inner: [], innerTotal: 0 });
+      expect(of(b.id)).toMatchObject({ features: [], from: "notes" });
+      expect(of(f.id)).toMatchObject({ inner: ["pages/list.html"], innerTotal: 1 });
+      expect(d.features).toEqual({ alpha: ["orders"] });
+      expect(d.projects).toEqual(["alpha", "demo"]); // an outside place is not a project to file into
+    } finally { fs.rmSync(out, { recursive: true, force: true }); }
+  });
+
   it("says why an item is on the delete list; reconcile leaves the page on disk", () => {
-    w.put("alpha/scratch/q.txt", "x", 9);
+    w.put("alpha/scratch/q.txt", "x", 92);
     reconcile(w.ctx);
     const html = fs.readFileSync(path.join(w.ws, ".catalog/index.html"), "utf8");
-    expect(dataOf(html).items[0].del).toBe("unchanged for 9 days (rule: 7)");
+    expect(dataOf(html).items[0].del).toBe("unchanged for 92 days (rule: 90)");
   });
 });
 
@@ -96,7 +116,7 @@ describe("panel", () => {
   });
 
   it("summary: figures, one part per group, and what needs the operator with deep links", async () => {
-    w.put("alpha/spec/a.md", "12345"); w.put("demo/b.md", "12345"); w.put("alpha/scratch/q.txt", "123", 9);
+    w.put("alpha/spec/a.md", "12345"); w.put("demo/b.md", "12345"); w.put("alpha/scratch/q.txt", "123", 92);
     const gone = w.put("alpha/spec/gone.md");
     reconcile(w.ctx);
     fs.rmSync(gone);
@@ -164,8 +184,48 @@ describe("panel", () => {
     }
   });
 
+  it("opens a document inside a folder only by a name the catalog lists, and never through a link that leaves the folder", async () => {
+    w.put("alpha/artifacts/live-check/run/notes/log.md", "inside");
+    const f = addItem(w.ctx, path.join(w.ws, "alpha/artifacts/live-check/run"));
+    const outside = w.put("alpha/x/secret.md", "secret");
+    const open = async (file: string) => panel.get!(`item/${f.id}`, new URLSearchParams({ file }));
+    expect(await open("notes/log.md")).toEqual({ contentType: "text/plain; charset=utf-8", body: Buffer.from("inside") });
+    for (const name of ["../../../x/secret.md", "notes/../notes/log.md", "secret.md", outside, ""]) expect(await open(name)).toBeNull();
+    fs.rmSync(path.join(f.location, "notes/log.md"));
+    fs.symlinkSync(outside, path.join(f.location, "notes/log.md"));
+    expect(await open("notes/log.md")).toBeNull();
+    fs.rmSync(path.join(f.location, "notes"), { recursive: true });
+    fs.symlinkSync(path.dirname(outside), path.join(f.location, "notes"));
+    fs.renameSync(outside, path.join(path.dirname(outside), "log.md"));
+    expect(await open("notes/log.md")).toBeNull();
+  });
+
   it("a folder without index.html is a list of its files", async () => {
     const i = addItem(w.ctx, w.put("alpha/artifacts/live-check/run/shot 1.png"));
     expect(String((await get(`item/${i.id}`))!.body)).toMatch(/1 files\n\nshot 1\.png/);
+  });
+});
+
+/** A piece of the page's script, run by itself with the names it reads. */
+const run = (script: string, from: string, to: string, names: Record<string, unknown>, expr: string) =>
+  vm.runInNewContext(script.slice(script.indexOf(from), script.indexOf(to)) + ";" + expr, names);
+
+describe("page script", () => {
+  const guess = (name: string) => run(ACTIONS_SCRIPT, "const featureList=", "const encode=", {
+    D: { projects: ["app", "core"], features: { app: ["mo"], core: ["mo-rule"] } }, st: { projects: new Set() }, ITEMS: [],
+  }, `guessProject(${JSON.stringify(name)})`);
+
+  it("a dropped file goes to the project with the longest feature its name starts with", () => {
+    expect(guess("mo-rule x.md")).toBe("core");
+    expect(guess("mo x.md")).toBe("app");
+  });
+
+  const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+  const few = (count: Record<string, number>, ticked: string[] = []) =>
+    [...run(PAGE_SCRIPT, "const FEW=", "const total=", { names, count, ticked: new Set(ticked) }, "fewFeatures(names,count,ticked)") as string[]];
+
+  it("the Feature filter shows the 8 with the most documents, in name order, and every ticked one", () => {
+    expect(few({ j: 5, i: 4, b: 1 })).toEqual(["a", "b", "c", "d", "e", "f", "i", "j"]);
+    expect(few({ j: 5, i: 4, b: 1 }, ["h"])).toEqual(["a", "b", "c", "d", "e", "f", "h", "i", "j"]);
   });
 });

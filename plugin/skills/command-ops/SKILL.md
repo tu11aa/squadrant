@@ -21,16 +21,8 @@ done
 Handoffs contain: currentState, openBranches, nextSteps, blockedItems, decisions. Use these to understand where each project left off.
 
 2. Search **claude-mem** (`mem-search` skill) for recent activity across all projects.
-3. Read yesterday's logs:
-```bash
-YESTERDAY=$(date -v-1d +"%Y-%m-%d")
-for project in $(cat ~/.config/squadrant/config.json | python3 -c "import json,sys; [print(p) for p in json.loads(sys.stdin.read())['projects']]"); do
-  echo "=== $project ==="
-  cat ~/squadrant/workspace/"$project"/artifacts/daily-logs/"${YESTERDAY}.md" 2>/dev/null || echo "(no log)"
-done
-```
-4. Run quick standup for context: `squadrant standup --yesterday --raw`
-5. Present briefing, then save to `{hubVault}/daily-logs/YYYY-MM-DD.md`
+3. Read yesterday's daily logs, commits and blockers of every project: `squadrant standup --yesterday --raw`. For a whole log: `squadrant workspace find daily-log --project <name> --kind log`.
+4. Present briefing, then save to `{hubVault}/daily-logs/YYYY-MM-DD.md`
 
 ## Delegation Workflow
 

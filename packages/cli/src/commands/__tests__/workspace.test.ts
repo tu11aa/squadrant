@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_KINDS_YAML } from "@squadrant/workspace-catalog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@squadrant/shared", async (orig) => ({
@@ -47,7 +48,7 @@ describe("squadrant workspace", () => {
     expect(a).toMatch(/^w[a-z0-9]{7}$/);
     const f = await run("find", "plan");
     expect(f.out).toContain(`${a}  spec  alpha  Plan A  ${path.join(ws, "alpha/spec/plan-a.md")}`);
-    expect(f.out).toContain("Design, spec or plan");
+    expect(f.out).toContain("spec: What will be built and how");
     expect(f.out).not.toContain("left out");
     const b = (await run("add", put("alpha/spec/plan-b.md"))).out.trim();
     expect((await run("supersede", b, a)).code).toBe(0);
@@ -99,7 +100,7 @@ describe("squadrant workspace", () => {
   it("new prints the path; close, snapshot, status, reconcile and sweep report in a line", async () => {
     await run("scan");
     const p = (await run("new", "--kind", "brief", "--project", "alpha", "--title", "Do it")).out.trim();
-    expect(p).toMatch(/alpha\/brief\/\d{4}-\d\d-\d\d-do-it\.md$/);
+    expect(p).toMatch(/alpha\/artifacts\/briefs\/do-it-\d{4}-\d\d-\d\d\.md$/);
     fs.writeFileSync(p, "x");
     const id = (await run("add", p, "--meta", "task=t9")).out.trim();
     expect((await run("close", "--task", "t9")).out).toContain(id);
@@ -154,7 +155,7 @@ describe("squadrant workspace", () => {
     await run("scan");
     const shown = await run("kinds");
     expect(shown.out).toMatch(/log +1 .*Daily log/);
-    expect(shown.out).toMatch(/ 0 +spec +\*\/artifacts\/specs/);
+    expect(shown.out).toMatch(/ 0 +report +\*\/artifacts\/\{crew-reports/);
     const file = path.join(ws, "kinds.yaml"), text = fs.readFileSync(file, "utf8"), draft = path.join(ws, "my draft.yaml");
     fs.writeFileSync(draft, text.split("\n").filter((l) => !l.startsWith("  log: {") && !l.includes("{ kind: log,")).join("\n").replace("rules:\n", 'rules:\n  - { kind: spec, match: "*/log/**" }\n'));
     const c = await run("kinds", "--check", draft, "--replace", "log=spec");
@@ -174,11 +175,40 @@ describe("squadrant workspace", () => {
     put("alpha/research/a.md");
     await run("scan");
     const draft = path.join(ws, "draft.yaml");
-    fs.writeFileSync(draft, fs.readFileSync(path.join(ws, "kinds.yaml"), "utf8").replace('findings", retention: keep', 'findings", retention: { fallback_days: 30, then: delete }'));
+    fs.writeFileSync(draft, fs.readFileSync(path.join(ws, "kinds.yaml"), "utf8").replace('to help decide", retention: keep', 'to help decide", retention: { fallback_days: 30, then: delete }'));
     const c = await run("kinds", "--check", draft);
     expect(c.out).toMatch(/new on the delete list: 1 .*0 .*now[\s\S]*research  alpha  a /);
     expect(c.out).toContain("--allow-delete 1");
     expect(JSON.parse((await run("kinds", "--check", draft, "--json")).out).toDelete).toHaveLength(1);
+  });
+
+  it("find names the document inside a folder and filters by feature; new takes --feature and --no-date", async () => {
+    fs.writeFileSync(path.join(ws, "kinds.yaml"), DEFAULT_KINDS_YAML.replace("features: {}", "features: { alpha: [order] }"));
+    const inner = put("alpha/artifacts/research/topic/speed.md");
+    put("alpha/artifacts/reports/order-a.md"); put("alpha/artifacts/reports/b.md");
+    await run("scan");
+    expect((await run("find", "speed")).out).toContain(`\n    ${inner}\n`);
+    const f = (await run("find", "alpha", "--feature", "order")).out;
+    expect([f.includes("order-a.md"), f.includes("b.md")]).toEqual([true, false]);
+    const p = (...more: string[]) => run("new", "--project", "alpha", "--title", "Way", "--kind", "plan", ...more);
+    expect((await p("--feature", "order", "--no-date")).out.trim()).toBe(path.join(ws, "alpha/artifacts/plans/order-way.md"));
+    expect((await p("--feature", "nope")).err).toContain("features: order");
+  });
+
+  it("move shows the plan, --apply moves and prints the undo command, --undo puts back", async () => {
+    const p = put("alpha/tools/check/a.mjs");
+    fs.utimesSync(p, 1000, 1000);
+    await run("scan");
+    const args = ["move", "alpha/tools/check", "alpha/artifacts/tools/"];
+    expect((await run(...args)).out).toMatch(/ok {2}.*tools\/check -> .*artifacts\/tools\/check \(1 document\)[\s\S]*nothing was moved/);
+    expect(fs.existsSync(p)).toBe(true);
+    const list = /--undo (\S+)/.exec((await run(...args, "--apply")).out)![1];
+    expect(fs.existsSync(path.join(ws, "alpha/artifacts/tools/check/a.mjs"))).toBe(true);
+    expect((await run("find", "alpha/tools/check")).out).toContain("artifacts/tools/check");
+    expect((await run(...args, "--apply")).err).toContain("no such file");
+    expect((await run("move", "--undo", list)).out).toContain("put back 1 path with 1 document");
+    expect(fs.existsSync(p)).toBe(true);
+    expect((await run("move", "alpha/a.md")).err).toContain("give <from> <to>");
   });
 
   it("status and the page suggest a tidy at 25 to sort or 5 in one folder", async () => {

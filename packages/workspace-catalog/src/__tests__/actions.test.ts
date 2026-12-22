@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { folderRule, runAction } from "../actions.js";
+import { folderRule, MAX_FILE_BYTES, runAction } from "../actions.js";
 import { addItem } from "../catalog.js";
 import { classify, DEFAULT_KINDS_YAML, kindsFile, loadKinds, parseKinds } from "../kinds.js";
 import { scan } from "../scan.js";
@@ -17,6 +17,66 @@ const item = (id: string) => w.ctx.store.get(id)!;
 const unsorted = (rel: string, ageDays?: number) => addItem(w.ctx, w.put(rel, rel, ageDays));
 const last = (id: string) => w.ctx.store.events(id).at(-1)!;
 const yamlText = () => fs.readFileSync(kindsFile(), "utf8");
+
+describe("features", () => {
+  const listed = () => fs.writeFileSync(kindsFile(), yamlText().replace("features: {}", "features:\n  alpha: [orders, sign-in]"));
+
+  it("replaces the list, and puts the old one back for Undo; a name not in the project's list changes nothing", () => {
+    listed();
+    const a = unsorted("alpha/x/orders-a.md");
+    expect(act("features", { id: a.id, features: ["sign-in", "orders"] })).toEqual({ ok: true, message: "Features: sign-in, orders" });
+    expect(item(a.id).meta.features).toBe("sign-in orders");
+    expect(act("features", { id: a.id, features: [] })).toEqual({ ok: true, message: "No feature" });
+    expect(act("features", { id: a.id, features: ["billing"] })).toMatchObject({ ok: false, message: expect.stringContaining("orders, sign-in") });
+    expect(act("features", { id: a.id, features: "orders" })).toMatchObject({ ok: false });
+    expect(item(a.id).meta.features).toBe("");
+  });
+});
+
+describe("file a dropped document", () => {
+  const drop = (over: Record<string, unknown> = {}) =>
+    act("file", { name: "Export.pdf", data: Buffer.from("one").toString("base64"), kind: "source", project: "alpha", title: "Export", ...over });
+  const sources = () => { const d = path.join(w.ws, "alpha/artifacts/sources"); return fs.existsSync(d) ? fs.readdirSync(d).sort() : []; };
+
+  it("saves a copy and answers its id; the same name again gets -2 and overwrites nothing", () => {
+    const first = drop(), second = drop({ data: Buffer.from("two").toString("base64") });
+    expect(first).toMatchObject({ ok: true, id: expect.any(String), message: expect.stringContaining("alpha/artifacts/sources/export-") });
+    expect(second).toMatchObject({ ok: true });
+    expect(second.id).not.toBe(first.id);
+    expect(sources()).toHaveLength(2);
+    expect(sources().some((n) => n.endsWith("-2.pdf"))).toBe(true);
+    expect(fs.readFileSync(item(first.id!).location, "utf8")).toBe("one");
+    expect(fs.readFileSync(item(second.id!).location, "utf8")).toBe("two");
+  });
+
+  it("refuses an unknown kind or feature, and a file over the limit, and writes nothing", () => {
+    expect(drop({ kind: "nope" })).toMatchObject({ ok: false, message: expect.stringContaining("nope") });
+    expect(drop({ feature: "billing" })).toMatchObject({ ok: false, message: expect.stringContaining("billing") });
+    expect(drop({ project: "gamma" })).toMatchObject({ ok: false });
+    expect(drop({ data: Buffer.alloc(MAX_FILE_BYTES + 1).toString("base64") })).toEqual({ ok: false, message: "Export.pdf is over the limit of 25 MB" });
+    expect(sources()).toEqual([]);
+    expect(w.ctx.store.list()).toEqual([]);
+  });
+
+  it("Undo takes back that one filing only, and never something that was not filed", () => {
+    const first = drop(), second = drop(), own = unsorted("alpha/x/a.md");
+    const kept = item(second.id!).location;
+    expect(act("unfile", { id: first.id })).toEqual({ ok: true, message: "Taken back. The copy is in .catalog/undone/" });
+    expect([item(first.id!).status, item(second.id!).status, fs.existsSync(kept)]).toEqual(["deleted", "current", true]);
+    expect(act("unfile", { id: own.id })).toMatchObject({ ok: false });
+    expect(fs.existsSync(own.location)).toBe(true);
+  });
+});
+
+describe("outside places", () => {
+  it("offers no folder rule where the place names the kind, because a rule would change nothing", () => {
+    const out = path.join(w.ws, "..", path.basename(w.ws) + "-notes");
+    try {
+      const f = w.put(path.join(out, "x/a.md"));
+      expect(folderRule({ roots: [{ path: out, project: "alpha", from: "notes", kind: "source", listed: true }] }, { unit: "file", location: f } as never)).toBeNull();
+    } finally { fs.rmSync(out, { recursive: true, force: true }); }
+  });
+});
 
 describe("sort", () => {
   it("sorts one with a title and a note, and says who did it", () => {
@@ -56,7 +116,7 @@ describe("sort", () => {
     const odd = unsorted("alpha/x [1]/a.md");
     expect(folderRule(w.ctx, odd)).toBeNull();
     expect(act("sort", { ids: [odd.id], kind: "log", rule: true })).toEqual({ ok: true, message: "Sorted as log" });
-    const b = addItem(w.ctx, w.put("alpha/artifacts/briefs/b.md"), { kind: "unsorted" });
+    const b = addItem(w.ctx, w.put("alpha/briefs/b.md"), { kind: "unsorted" });
     const before = yamlText();
     expect(act("sort", { ids: [b.id], kind: "log", rule: true })).toEqual({ ok: true, message: "Sorted as log. No rule added: an earlier rule in kinds.yaml already covers this folder" });
     expect(yamlText()).toBe(before);
@@ -134,6 +194,7 @@ describe("edit, replace, close", () => {
     expect([item(a.id).status, item(b.id).supersedes]).toEqual(["superseded", a.id]);
     expect(act("replace", { old: b.id }).message).toBe("Pick the newer document from the list");
     const c = addItem(w.ctx, w.put("alpha/briefs/c.md"));
+    fs.writeFileSync(kindsFile(), yamlText().replace("fallback_days: 90, then: hide", "fallback_days: 90, closed_days: 30, then: delete")); // brief, the first such line
     expect(act("close", { id: c.id })).toEqual({ ok: true, message: "Closed. The 30-day clock started" });
     expect(item(c.id).closedAt).not.toBeNull();
     expect(last(c.id)).toMatchObject({ type: "closed", by: "dashboard" });

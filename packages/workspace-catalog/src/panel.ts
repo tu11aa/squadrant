@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type DashboardPanel, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
-import { runAction } from "./actions.js";
-import type { Ctx } from "./catalog.js";
+import { MAX_FILE_BYTES, runAction } from "./actions.js";
+import { innerDocuments, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js";
 import { renderPage } from "./page.js";
@@ -75,7 +75,7 @@ const wrap = (title: string, body: string) => `<!doctype html><html><head><meta 
  * One catalogued file. A document's script must never run with the dashboard's origin, whatever headers the server
  * adds: HTML sits in a sandboxed frame without allow-same-origin, and SVG is shown as an image.
  */
-function serve(i: Item): PanelResponse | null {
+function serve(i: Pick<Item, "mode" | "status" | "location" | "title">): PanelResponse | null {
   if (i.mode === "url" || i.status === "deleted") return null;
   let file = i.location;
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -99,21 +99,40 @@ function serve(i: Item): PanelResponse | null {
   return { contentType: PASSIVE[ext] ?? (TEXT_EXT.has(ext) ? TEXT : "application/octet-stream"), body: fs.readFileSync(file) };
 }
 
+/**
+ * One document inside a folder item. Only a name the catalog lists, and only if, links followed, it is still inside
+ * the folder: a file or a directory on the way can have been swapped for a link since the scan.
+ */
+function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
+  if (!innerDocuments(ctx, i).files.includes(name)) return null;
+  let file: string, folder: string;
+  try {
+    file = fs.realpathSync(path.join(i.location, name));
+    folder = fs.realpathSync(i.location);
+  } catch {
+    return null;
+  }
+  return file.startsWith(folder + path.sep) && fs.statSync(file).isFile() ? serve({ ...i, location: file, title: name }) : null;
+}
+
 export const workspacePanel: DashboardPanel = {
   id: "workspace",
   title: "Documents",
   order: 10,
   summary: () => read(summary),
   page: () => read((ctx, kinds) => renderPage(ctx && { ...ctx, roots: roots(kinds) }, kinds, "panel")),
-  get: (p) => {
+  get: (p, query) => {
     const [, what, id] = /^(item|preview)\/(w[a-z0-9]+)$/.exec(p) ?? [];
     if (!id) return null;
     return read((ctx) => {
       const i = ctx?.store.get(id);
       if (!i) return null;
-      return what === "item" ? serve(i) : { contentType: "application/json", body: JSON.stringify(preview(i)) };
+      if (what === "preview") return { contentType: "application/json", body: JSON.stringify(preview(i)) };
+      const inner = query.get("file");
+      return inner === null ? serve(i) : serveInner(ctx!, i, inner);
     });
   },
+  maxActBytes: Math.ceil(MAX_FILE_BYTES / 3) * 4 + 64 * 1024, // a dropped file, as base64
   act: async (action, input) => {
     if (!catalogExists()) return { ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" };
     const kinds = loadKinds(undefined, { create: false });

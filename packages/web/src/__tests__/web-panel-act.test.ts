@@ -26,9 +26,11 @@ const acting: DashboardPanel = {
     if (action === "hang") return new Promise(() => {});
     if (action === "junk") return undefined as never;
     calls.push([action, input]);
+    if (action === "made") return { ok: true, message: "Done.", id: "w1" };
     return action === "refuse" ? { ok: false, message: "Not that one." } : { ok: true, message: "Done." };
   },
 };
+const large: DashboardPanel = { ...acting, id: "large", title: "Large", maxActBytes: 100 * 1024 };
 const readOnly: DashboardPanel = { ...base, id: "plain", title: "Plain" };
 
 describe("panel actions", () => {
@@ -43,7 +45,7 @@ describe("panel actions", () => {
       intervalMs: 60_000,
       sockPath: join(dir, "no.sock"),
       runners,
-      panels: [acting, readOnly],
+      panels: [acting, readOnly, large],
       panelTimeoutMs: 20,
       actTimeoutMs: 200,
       prioritiesPath: join(dir, "priorities.md"),
@@ -84,6 +86,17 @@ describe("panel actions", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(Object.keys(res.headers).filter((h) => h.startsWith("access-control-"))).toEqual([]);
     expect(calls).toEqual([["save", { a: 1 }]]);
+  });
+
+  it("passes on the id an action answers", async () => {
+    expect(JSON.parse((await post({ body: '{"action":"made"}' })).body)).toEqual({ ok: true, message: "Done.", id: "w1" });
+  });
+
+  it("takes a larger body only where the panel says how large", async () => {
+    const big = JSON.stringify({ action: "save", input: { data: "x".repeat(70 * 1024) } });
+    expect((await post({ body: big })).status).toBe(413);
+    expect((await post({ path: "/panel/large/act", body: big })).status).toBe(200);
+    expect((await post({ path: "/panel/large/act", body: big, origin: "https://evil.example" })).status).toBe(403);
   });
 
   it("answers 200 when the panel refuses the action", async () => {

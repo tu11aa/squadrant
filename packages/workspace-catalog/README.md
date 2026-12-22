@@ -9,7 +9,10 @@ Imports `@squadrant/shared` and `js-yaml`, nothing else from the monorepo.
 | `store.ts` | `.catalog/catalog.db`: items, the event log, a key/value state table |
 | `kinds.ts` | `kinds.yaml`: defaults, parsing, and `classify` (path → kind) |
 | `fingerprint.ts` | how a file or folder is recognised after a move |
-| `catalog.ts` | one document at a time: add, find, show, supersede, close, snapshot, new path |
+| `catalog.ts` | one document at a time: add, find, features, show, supersede, close, snapshot, new path |
+| `filing.ts` | copies a document someone hands over into its place, and Undo |
+| `move.ts` | moves files with their entries, undo lists, where an old path leads |
+| `turn.ts` | what a session left in the workspace since its last turn end |
 | `scan.ts` | the whole disk against the catalog |
 | `retention.ts` | expiry, `reconcile`, `sweep`, `status` |
 | `page.ts`, `page-client.ts`, `panel.ts` | the Documents page and its `DashboardPanel` |
@@ -17,11 +20,11 @@ Imports `@squadrant/shared` and `js-yaml`, nothing else from the monorepo.
 | `preview.ts` | the glance at a file shown in the drawer and the sort dialog |
 | `kinds-change.ts` | changing `kinds.yaml` with its documents: a whole draft, or one added kind or rule |
 
-The CLI adds the command (`commands/workspace.ts`), the Write hook (`lib/workspace-hook.ts`) and the daemon's daily pass (`lib/workspace-tick.ts`).
+The CLI adds the command (`commands/workspace.ts`), the Claude hooks (`lib/workspace-hook.ts`) and the daemon's daily pass (`lib/workspace-tick.ts`).
 
 ## Rules to keep
 
-- Only `sweep` with `apply` on a terminal removes a catalogued file. Nothing else edits, moves or deletes one.
+- Only `sweep` with `apply` on a terminal removes a catalogued file. Only `move.ts` moves one, and always writes the undo list first. `undoFiling` moves a copy it just filed to `.catalog/undone/`. Nothing else edits, moves or deletes one.
 - Only `scan` and `reconcile` may create `catalog.db`. Everything else checks `catalogExists()` first.
 - `kinds.yaml` belongs to the operator: it changes only when they ask, always through `applyKinds` (backup kept), and a mistake in it is an error, never a silent default.
 - A file's text reaches a page only escaped, and a catalogued file never runs with the dashboard's origin.

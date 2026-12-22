@@ -36,7 +36,7 @@ describe("checkKinds", () => {
   it("names every document that would get a delete date, or an earlier one", () => {
     w.put("alpha/research/old.md", "x", 40); w.put("alpha/research/new.md"); w.put("alpha/brief/b.md", "x", 40); w.put("alpha/spec/s.md", "x", 400);
     scan(w.ctx);
-    const c = checkKinds(w.ctx, draft((t) => t.replace('describe: "Research notes and findings", retention: keep', 'describe: "Research", retention: { fallback_days: 30, then: delete }').replace("closed_days: 30, fallback_days: 60", "closed_days: 30, fallback_days: 50")));
+    const c = checkKinds(w.ctx, draft((t) => t.replace('to help decide", retention: keep', 'to help decide", retention: { fallback_days: 30, then: delete }').replace('session", retention: { fallback_days: 90, then: hide }', 'session", retention: { fallback_days: 50, then: delete }')));
     expect(c.toDelete.map((i) => i.title).sort()).toEqual(["b", "new", "old"]);
     expect(c.dueNow).toBe(1);
   });
@@ -70,6 +70,14 @@ describe("checkKinds", () => {
     const ok = draft((t) => addRule(t.replace("  proto: {", "  mock: {").replace("kind: proto,", "kind: mock,"), '- { kind: mock, unit: folder, match: "*/proto/*" }\n  - { kind: mock, match: "*/proto/**" }'));
     expect(checkKinds(w.ctx, ok, { proto: "mock" }).changes).toEqual([{ from: "proto", to: "mock", count: 1 }]);
   });
+});
+
+it("a renamed kind that gives up its folder under artifacts/ needs a rule for it; one that keeps the folder does not", () => {
+  w.put("alpha/artifacts/reports/a.md");
+  scan(w.ctx);
+  const keeps = (t: string) => t.replace("  report: {", "  result: {").replaceAll("kind: report,", "kind: result,");
+  expect(checkKinds(w.ctx, draft(keeps), { report: "result" }).changes).toEqual([{ from: "report", to: "result", count: 1 }]);
+  expect(() => checkKinds(w.ctx, draft((t) => keeps(t).replace("folder: reports, ", "")), { report: "result" })).toThrow('- { kind: result, match: "*/artifacts/reports/**" }');
 });
 
 describe("applyKinds", () => {
@@ -112,7 +120,7 @@ describe("applyKinds", () => {
   it("refuses a change since the check, and documents for the delete list that nobody accepted; both leave everything as it was", () => {
     w.put("alpha/research/a.md");
     scan(w.ctx);
-    const p = draft((t) => t.replace('findings", retention: keep', 'findings", retention: { fallback_days: 30, then: delete }'));
+    const p = draft((t) => t.replace('to help decide", retention: keep', 'to help decide", retention: { fallback_days: 30, then: delete }'));
     const { code } = checkKinds(w.ctx, p), text = fs.readFileSync(live(), "utf8");
     expect(() => applyKinds(w.ctx, p, { checked: code })).toThrow("1 document would go to the delete list");
     expect(() => applyKinds(w.ctx, p, { checked: code, allowDelete: 2 })).toThrow("1 document would go to the delete list");
@@ -127,11 +135,11 @@ describe("applyKinds", () => {
 });
 
 it("kindsUse counts documents per kind and hits per rule", () => {
-  w.put("alpha/spec/a.md"); w.put("alpha/reports/b.md"); w.put("demo/reports/c.md"); w.put("alpha/proto/run/1.png"); w.put("alpha/x/d.md");
+  w.put("alpha/spec/a.md"); w.put("alpha/briefs/b.md"); w.put("demo/briefs/c.md"); w.put("alpha/proto/run/1.png"); w.put("alpha/x/d.md");
   scan(w.ctx);
   const u = kindsUse(w.ctx), hits = (m: string) => u.rules.find((r) => r.match === m)!.hits;
-  expect(u.kinds.find((k) => k.name === "report")).toMatchObject({ documents: 2, group: "work" });
-  expect([hits("*/reports/**"), hits("*/artifacts/specs/**"), hits("**")]).toEqual([2, 0, 1]);
+  expect(u.kinds.find((k) => k.name === "brief")).toMatchObject({ documents: 2, group: "work" });
+  expect([hits("*/briefs/**"), hits("*/artifacts/backlog.md"), hits("**")]).toEqual([2, 0, 1]);
   expect(u.byFolder).toBe(2);
   expect(u).toMatchObject({ file: live(), tally: { documents: 5, sorted: 4 } });
   expect(DEFAULT_KINDS_YAML).toContain("workspace kinds");
