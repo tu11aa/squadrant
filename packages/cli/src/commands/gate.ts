@@ -40,6 +40,7 @@ import {
   isGateMode,
   loadConfig,
   saveConfig,
+  getDefaultConfig,
   type GateMode,
   type SquadrantConfig,
 } from "@squadrant/shared";
@@ -146,8 +147,9 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
   try {
     config = deps.config ?? (deps.loadConfigFn ?? loadConfig)();
   } catch (e) {
+    // A broken config must not crash the hook or lose the crew's blocked signal; the defaults are read-only here.
     log((e as Error).message);
-    return { decision: "yield", reason: "config unreadable" }; // fail open: Claude shows its own prompt
+    config = getDefaultConfig();
   }
 
   // P6-C (#828): `mode=on + engine=auto-gate` hands the prompt to the standalone
