@@ -22,6 +22,7 @@ import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
 import { runGatePermissionRequest } from "./gate.js";
 import { reportSessionActivity } from "../lib/session-activity-report.js";
+import { recordWrittenFile, WORKSPACE_HOOK_SUB } from "../lib/workspace-hook.js";
 import { CAPTAIN_RECEIPT_SUBS, recordCaptainReceipts, reportPermissionWaiting } from "../lib/captain-receipts.js";
 
 const SOCK = DAEMON_SOCK_PATH;
@@ -305,6 +306,12 @@ export function hooksCommand(): Command {
       if (sub === PROFILE_HOOK_SUB) {
         const out = await profileHookOutput(payload, { env: process.env, cwd: process.cwd(), agent: "claude" });
         if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+        process.exit(0);
+      }
+
+      // #1268: so is the workspace catalog's Write hook; it emits nothing.
+      if (sub === WORKSPACE_HOOK_SUB) {
+        recordWrittenFile(payload, process.env);
         process.exit(0);
       }
 

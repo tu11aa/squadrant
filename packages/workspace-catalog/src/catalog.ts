@@ -20,7 +20,7 @@ const real = (p: string): string => {
 export const rootMode = (root: Root): "managed" | "linked" => (inside(path.resolve(workspaceRoot()), path.resolve(root.path)) ? "managed" : "linked");
 
 /** The root a path belongs to (the deepest one). Symlinks are resolved, so a link that leads out of a root is not under it. */
-export function locate(ctx: Ctx, abs: string): Located | null {
+export function locate(ctx: Pick<Ctx, "roots">, abs: string): Located | null {
   const target = real(abs);
   let best: { root: Root; base: string } | null = null;
   for (const root of ctx.roots) {

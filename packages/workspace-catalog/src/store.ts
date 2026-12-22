@@ -53,11 +53,11 @@ const toRow = (i: Item): Row => ({ ...i, missing: i.missing ? 1 : 0, inbox: i.in
 const toItem = (r: Row): Item => ({ ...r, missing: r.missing === 1, inbox: r.inbox === 1, meta: JSON.parse(r.meta as string) }) as unknown as Item;
 
 /** `dir` defaults to <workspaceRoot()>/.catalog; ":memory:" keeps everything off the disk. readOnly throws when there is no catalog. */
-export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean } = {}): Store {
+export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; busyMs?: number } = {}): Store {
   const memory = dir === ":memory:";
   if (!memory && !o.readOnly) fs.mkdirSync(dir, { recursive: true });
   const db: DatabaseSyncType = new DatabaseSync(memory ? dir : path.join(dir, "catalog.db"), { readOnly: o.readOnly ?? false });
-  db.exec("PRAGMA busy_timeout=5000");
+  db.exec(`PRAGMA busy_timeout=${o.busyMs ?? 5000}`);
 
   let inTx = false;
   const transaction = <T>(fn: () => T): T => {

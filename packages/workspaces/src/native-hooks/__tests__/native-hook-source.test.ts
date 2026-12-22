@@ -109,6 +109,9 @@ describe("installClaudeHooks — basic installation", () => {
     }
     // #899: PostToolUse is scoped to the Read tool
     expect(result.hooks.PostToolUse[0].matcher).toBe("Read");
+    // #1268: and to Write, for the workspace catalog
+    expect(result.hooks.PostToolUse[1]).toMatchObject({ matcher: "Write", hooks: [{ command: `${HOOK_CMD} claude workspace-record` }] });
+    expect(result.hooks.PostToolUse).toHaveLength(2);
     // PreToolUse: catch-all (matcher "") and AskUserQuestion-specific (matcher "AskUserQuestion")
     const hasCmd = (entries: unknown[], cmd: string): boolean =>
       entries.some(
