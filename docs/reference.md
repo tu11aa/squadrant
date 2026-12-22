@@ -82,6 +82,7 @@ guided first run — come back here when you need the details.
 | `squadrant workspace scan [--dry-run] [--project <p>] [--json]` | Bring the catalog in line with the disk. The first run creates it. |
 | `squadrant workspace reconcile` | Scan, then expire what is past its time. The daemon runs it daily. |
 | `squadrant workspace sweep [--apply]` | List what may be deleted. `--apply` asks, then deletes; only in a terminal. |
+| `squadrant workspace kinds [--check <draft> \| --apply <draft> --checked <code>] [--replace <old=new>] [--allow-delete <n>] [--json]` | Documents per kind and per rule; check or apply a changed `kinds.yaml`. |
 | `squadrant workspace status [--json]` | Counts per kind, inbox, proposed kinds, size of the delete list. |
 | `squadrant workspace open [--no-open]` | Write the Documents page to a file and open it. |
 | `squadrant notify <message>` | Send a message to the user via the configured notifier |
@@ -805,17 +806,31 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 |---|---|
 | `.catalog/catalog.db` | SQLite: one row per document, and a log of every change with time and author. The history stays after a file is gone. |
 | `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
-| `kinds.yaml` | Yours. Written once with the defaults, never rewritten. |
+| `kinds.yaml` | Yours. Written once with the defaults; after that only `kinds --apply` replaces it, and only when you ask. |
+| `.catalog/kinds-backup/` | The file as it was before each `kinds --apply`. |
 
-**`kinds.yaml`** has four parts: `groups` (how the dashboard groups kinds), `kinds` (the closed list, each with a retention), `rules` (ordered, first match wins: path pattern → kind) and `roots` (folders outside the workspace, catalogued in place and never deleted by `sweep`). `unit: folder` makes a whole folder one document. A file under `<project>/<kind>/` needs no rule. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. A link is filed as `link`, or as `unsorted` when the file has no such kind.
+**`kinds.yaml`** has four parts: `groups` (how the dashboard groups kinds), `kinds` (the closed list, each with a retention), `rules` (ordered, first match wins: path pattern → kind) and `roots` (folders outside the workspace, catalogued in place and never deleted by `sweep`). `unit: folder` makes a whole folder one document. A file under `<project>/<kind>/` needs no rule. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. To take the documents along instead, use `kinds --replace` (below). A link is filed as `link`, or as `unsorted` when the file has no such kind.
 
 **How documents get in.**
 
-1. Claude Code's `PostToolUse` hook on `Write` (`squadrant hooks claude workspace-record`) records each file a session writes under a project, with the session or crew as author. It never fails the session: on any error, or a catalog locked for a second, it records nothing.
+1. Claude Code's `PostToolUse` hook on `Write` (`squadrant hooks claude workspace-record`) records each file a session writes under a project, with the session or crew as author. It never fails the session: on any error, or a catalog locked for a second, it records nothing. If it could not sort a new document it says so (next paragraph).
 2. `scan` finds the rest: files made by scripts or edited in place, and everything other agents write. Agents other than Claude have no hook and are covered by `scan` only.
 3. `add` says what a file name does not: title, PR, task, what it replaces.
 
 `scan` follows a renamed or moved file by its content and marks one that vanished as missing. Squadrant's own state (`handoff.json`, `handoffs/`, `inbox/`, the session registry) is skipped.
+
+**When a document cannot be sorted.** The file is saved and recorded first. Then the hook hands the session a note beside the result of its own `Write` (`additionalContext`): the full path, a guess when the file name has one, the kinds with their descriptions, and two commands: `add --kind`, or `add --propose-kind` with a group and a reason. The file stays where it is and nothing is refused. An ignored note leaves the document in the inbox. Crews and plain sessions get the same note.
+
+- Once per folder and session. An unknown folder is one document, so only its first file triggers the note. Recognised places, edits and code repositories never do.
+- A document written to a temp folder gets one line per session: files there get deleted, use `workspace new` to keep one.
+- Off switch: `defaults.documentSuggestions: "off"` in `~/.config/squadrant/config.json` (unset means on; read on every write). Recording goes on.
+
+**Changing kinds and rules.** `squadrant workspace kinds` shows documents per kind and how many each rule decides. To change the file, edit a copy, then:
+
+1. `kinds --check <draft>` writes nothing. It prints how much is sorted before and after, which documents change kind, every document that would get on the delete list or get there sooner, and a code.
+2. `kinds --apply <draft> --checked <code>` runs the same check, keeps the old file under `.catalog/kinds-backup/`, puts the draft in place and scans. It refuses if `kinds.yaml` or the draft changed since the check, and if documents would be new on the delete list, unless `--allow-delete <count>` names their exact number.
+
+`--replace old=new` (repeatable, for both) carries every document of `old` over. A rename, a merge and a removal are the same operation. If a `<project>/<old>/` folder exists, the draft needs a rule that keeps it counting as `new`; the check prints the line. To undo a rename, apply the backup with `--replace new=old`. A merge cannot be undone that way, because the backup does not know which documents came from where; each document's history does.
 
 **How long they are kept.** Defaults, in days since the last change, or since `close` where given:
 
@@ -831,7 +846,7 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 
 **Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart.
 
-**Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-triage` (a weekly pass: sort the inbox, propose kinds, find replaced documents, one list for you to decide).
+**Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
 
 ### Knowledge System (opt-in writes)
 

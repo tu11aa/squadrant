@@ -116,6 +116,7 @@ Every rule has a fixed-age fallback, because event-based retention gets dropped 
 | `scan [--dry-run] [--project P]` | Registers unregistered files by the rules, re-links moved files by hash, flags missing ones, re-classifies inbox items whose proposed kind now exists. Never edits a file. |
 | `reconcile` | scan, then recomputes expiry, lists duplicates, refreshes the page and stores one summary line. Deletes nothing. |
 | `sweep [--apply]` | Lists what is on the delete list with sizes. `--apply` deletes, only `managed` items, only from the operator's own terminal. |
+| `kinds [--check <draft>] [--apply <draft> --checked <code>] [--replace old=new] [--json]` | Documents per kind and hits per rule. `--check` shows what a changed kinds file would do; `--apply` puts it in place with a backup, carries the documents of a renamed or merged kind over, and refuses new documents on the delete list unless their number is given. |
 | `status [--json]` | Counts per kind and status, inbox size, proposed kinds, the last summary line. |
 | `open` | Writes one self-contained HTML page (filter by project, kind, status; search box; inbox and delete list on top) and opens it. |
 
@@ -128,16 +129,16 @@ Every rule has a fixed-age fallback, because event-based retention gets dropped 
 
 ## 6. How items get registered
 
-1. A Claude Code `PostToolUse` hook on `Write` records every file a session writes under a root, with the session or crew as origin. It only records; it never touches the file and never blocks.
+1. A Claude Code `PostToolUse` hook on `Write` records every file a session writes under a root, with the session or crew as origin. It never touches the file and never blocks. When a new document stays unsorted it tells the session once per folder, with the commands to sort it or to propose a kind (`defaults.documentSuggestions: off` stops that).
 2. `scan` catches the rest (files made by scripts through Bash, other agents).
 3. A session that knows more (kind, title, PR, what it supersedes) says so with `add`; the skill tells it to.
 
-Two skills: `workspace` (any session: new, add, find, supersede, close, snapshot; how to file a meeting or a link with the tools the session already has) and `workspace-triage` (the weekly pass of §7).
+Two skills: `workspace` (any session: new, add, find, supersede, close, snapshot; how to file a meeting or a link with the tools the session already has) and `workspace-tidy` (the pass of §7).
 
 ## 7. The periodic pass 
 
 - **Daily, no agent:** the daemon's 60 s tick starts `squadrant workspace reconcile` as a separate process when the last run is older than 24 hours.
-- **Weekly or when the inbox is large, an agent with the `workspace-triage` skill:** classify the inbox, propose kinds, find missed supersedes (two current items of one kind on one topic), and give the operator one list: proposed kinds, supersede pairs, the delete list.
+- **When it is worth it (the page and `status` say so at 25 documents to sort, or 5 in one folder), an agent with the `workspace-tidy` skill:** sort the inbox, fix kinds and rules, find missed supersedes (two current items of one kind on one topic), and give the operator one proposal with numbers before and after. After the answer it makes the agreed changes, `kinds.yaml` included, through `kinds --apply`. It moves no file.
 - Deleting stays with the operator: `sweep --apply`.
 
 ## 8. Store

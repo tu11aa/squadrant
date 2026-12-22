@@ -57,7 +57,7 @@ Squadrant is replacing screen-scraped liveness/delivery inference with native ag
 
 ## Workspace catalog (#1268)
 
-`squadrant workspace` catalogues the documents under the workspace root: `find` before you write, `new` for the path, `supersede` instead of deleting. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268). Never run `sweep --apply`: only the operator deletes. Claude sessions are recorded by a `PostToolUse` hook on `Write`; other agents register files with `add`, or the daily scan finds them.
+`squadrant workspace` catalogues the documents under the workspace root: `find` before you write, `new` for the path, `supersede` instead of deleting. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268). Never run `sweep --apply`: only the operator deletes. Kinds and rules change only in a tidy the operator asked for: [`plugin/skills/workspace-tidy/SKILL.md`](plugin/skills/workspace-tidy/SKILL.md). Claude sessions are recorded by a `PostToolUse` hook on `Write`; other agents register files with `add`, or the daily scan finds them.
 
 ## Coding Discipline: Karpathy Principles
 

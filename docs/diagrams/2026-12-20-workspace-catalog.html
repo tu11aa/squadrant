@@ -27,15 +27,15 @@
 <h2>Follow one document</h2>
 <div class="card">
   <div id="scenes">
-    <button data-s="claude" class="on">a Claude session writes a file</button><button data-s="other">another agent or a script does</button><button data-s="version">a new version</button><button data-s="old">it gets old</button><button data-s="none">no catalog yet</button>
+    <button data-s="claude" class="on">a Claude session writes a file</button><button data-s="unsorted">no rule knows the folder</button><button data-s="other">another agent or a script does</button><button data-s="version">a new version</button><button data-s="old">it gets old</button><button data-s="tidy">it gets messy</button><button data-s="none">no catalog yet</button>
   </div>
   <div style="margin-top:8px"><button id="prev">◀ back</button><button id="next">next ▶</button></div>
   <div id="step"></div><div id="why"></div>
   <div class="flow">
     <div class="box" id="session"><b>session</b>writes a document<br><small>path from <code>workspace new</code></small></div>
-    <div class="box" id="hook"><b>Write hook</b>Claude Code only<br><small><code>PostToolUse</code>, never fails the session</small></div>
+    <div class="box" id="hook"><b>Write hook</b>Claude Code only<br><small><code>PostToolUse</code>; says so when it cannot sort a document</small></div>
     <div class="box" id="scan"><b>scan</b>compares disk and catalog<br><small>finds new, moved and missing files</small></div>
-    <div class="box" id="kinds"><b>kinds.yaml</b>path rules → kind → retention<br><small>yours; squadrant never rewrites it</small></div>
+    <div class="box" id="kinds"><b>kinds.yaml</b>path rules → kind → retention<br><small>yours; changed only by <code>kinds --apply</code>, with a backup</small></div>
     <div class="box" id="db"><b>catalog.db</b>one row per document + history<br><small>history stays after the file is gone</small></div>
     <div class="box" id="find"><b>find · Documents tab</b>current documents<br><small>says how many it left out</small></div>
     <div class="box" id="daily"><b>daily pass</b>daemon starts <code>reconcile</code><br><small>scan, then expiry; deletes nothing</small></div>
@@ -60,16 +60,18 @@
 <tr><td>start the catalog (first <code>scan</code> or <code>reconcile</code>)</td><td class="bad">no</td><td class="bad">no</td><td class="ok">yes</td></tr>
 <tr><td>find, add, supersede, close, snapshot</td><td class="ok">yes</td><td class="dim">—</td><td class="ok">yes</td></tr>
 <tr><td>daily reconcile</td><td class="dim">may run it</td><td class="ok">yes</td><td class="ok">yes</td></tr>
-<tr><td>accept a new kind (<code>kinds.yaml</code>)</td><td class="warn">propose only</td><td class="bad">no</td><td class="ok">yes</td></tr>
+<tr><td>change <code>kinds.yaml</code> (<code>kinds --apply</code>)</td><td class="warn">propose; apply after your yes</td><td class="bad">no</td><td class="ok">yes</td></tr>
 <tr><td>delete (<code>sweep --apply</code>)</td><td class="bad">no</td><td class="bad">no</td><td class="ok">yes</td></tr>
 </table>
 
 <script>
 const S={
  claude:[['write','The session asks "workspace new" for a path and writes the file there.',['session','files']],['record','The hook looks up the kind in kinds.yaml and records the file with the session or crew that wrote it. On any error, or a locked catalog, it records nothing and the session goes on.',['hook','kinds','db']],['find','It is findable at once, in the command and in the Documents tab.',['db','find']]],
+ unsorted:[['write','The session writes to a folder no rule covers. The file is on disk before anything else happens.',['session','files']],['record','The hook records it as "unsorted" and tells the session, once per folder: the path, a guess, the kinds, two commands.',['hook','kinds','db']],['answer','The session sorts it with "add --kind", or proposes a kind with a reason and tells you. The file does not move.',['session','db']],['or ignore','An ignored note costs nothing: the document waits in the inbox and is never deleted.',['db','find']]],
  other:[['write','No hook here: Codex, opencode, Gemini, or a script run through a shell.',['session','files']],['daily scan','The next scan finds the file and sorts it by the rules. "workspace add" does it right away.',['scan','kinds','files','db']],['inbox','No rule matches? It becomes "unsorted" and waits in the inbox. Nothing unsorted is ever deleted.',['db','find']]],
  version:[['write v2','The new version is a new document next to the old one.',['session','files']],['supersede','"workspace supersede <new> <old>" links the two. No file moves.',['db']],['find','find shows v2 and says one was left out. "show" lists every version.',['db','find']]],
  old:[['daily pass','Once a day the daemon starts "reconcile" as its own process.',['daily','scan']],['expire','Past its time by kinds.yaml: a report is only hidden from find, a brief goes on the delete list. The files are still there.',['kinds','db','daily']],['sweep','You list what may go, answer y, and only what was listed is deleted, unless it changed since.',['sweep','files','db']]],
+ tidy:[['hint','At 25 documents to sort, or 5 in one folder, the Documents page and "status" say "Worth a tidy".',['find']],['propose','A session with the workspace-tidy skill edits a copy of kinds.yaml. "kinds --check" gives the numbers before and after; nothing is written.',['session','kinds']],['your answer','You see one list and answer once. New documents on the delete list need their own yes.',['session']],['apply','"kinds --apply" keeps a backup, replaces kinds.yaml, takes the documents of a renamed or merged kind along, and scans. No file moves.',['kinds','db','scan']]],
  none:[['nothing happens','Before your first scan the hook and the daily pass create nothing, and "add" refuses.',['hook','daily']],['dry run','"scan --dry-run" shows what a scan would find and writes nothing.',['scan','files']],['start','Your first "scan" or "reconcile" creates catalog.db, and kinds.yaml if it is missing.',['scan','kinds','db']]]
 };
 const $=id=>document.getElementById(id);let sc='claude',i=0;
