@@ -76,7 +76,7 @@ const $=id=>document.getElementById(id);let sc='claude',i=0;
 function draw(){const q=S[sc],x=q[i];$('step').textContent=(i+1)+'/'+q.length+' · '+x[0];$('why').textContent=x[1];document.querySelectorAll('.box').forEach(b=>b.classList.toggle('on',x[2].includes(b.id)));$('prev').disabled=i===0;$('next').disabled=i===q.length-1}
 document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));sc=b.dataset.s;i=0;draw()});
 $('prev').onclick=()=>{i--;draw()};$('next').onclick=()=>{i++;draw()};draw();
-const K={'spec, research, proto':null,report:[90,,'hide'],brief:[60,30,'delete'],evidence:[30,14,'delete'],scratch:[7,,'delete']};let k='brief';
+const K={'spec, research, proto, decision, backlog, backup':null,report:[90,,'hide'],brief:[60,30,'delete'],evidence:[30,14,'delete'],scratch:[7,,'delete']};let k='brief';
 for(const n in K){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{k=n;life()};$('kindsel').append(b)}
 function life(){[...$('kindsel').children].forEach(b=>b.classList.toggle('on',b.textContent===k));const d=+$('age').value,r=K[k],v=$('verdict');$('days').textContent=d;
  if(!r){v.className='ok';v.textContent='kept for good';return}

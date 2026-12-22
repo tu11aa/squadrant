@@ -75,7 +75,8 @@ roots:                      # folders outside the workspace root, registered in 
 
 - A file under `<project>/<kind>/` (the layout for new files) gets that kind without any rule.
 - **decided:** an agent classifies only into existing kinds, or registers the item as unknown with a proposed kind; the proposal takes effect when the operator adds the kind to the file. The item waits in the inbox.
-- A malformed file is an error that names the problem. Nothing falls back to defaults.
+- A malformed file is an error that names the problem. Nothing falls back to defaults. `unsorted` is required and must be `keep`.
+- A document whose kind is no longer in the file goes to the inbox with the old name as its proposed kind, and returns when that name does.
 - The default file in the public repo is generic. Rules that name company projects live only in the file on the operator's machine.
 
 **Starting kinds (decided):**
@@ -86,8 +87,11 @@ roots:                      # folders outside the workspace root, registered in 
 | `proto` | folder | always; a new version supersedes |
 | `source` | file | always |
 | `meeting` | file (the recorder's link goes in `meta.url`) | always |
-| `link` | URL | always (a pointer) |
-| `report`, `log` | file (a report with its screenshots: folder) | hidden from find after 90 days; file not deleted |
+| `link` | URL | always (a pointer); without this kind in the file a URL is `unsorted` |
+| `decision` | file | always |
+| `backlog` | file | always |
+| `backup` | file or folder | always |
+| `report`, `log` | file (a report with its screenshots, or a live-check run: folder) | hidden from find after 90 days; file not deleted |
 | `brief` | file | closed + 30 days, else 60 days; then on the delete list |
 | `evidence` | folder | closed + 14 days, else 30 days; then on the delete list |
 | `tool` | folder | always |

@@ -807,7 +807,7 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 | `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
 | `kinds.yaml` | Yours. Written once with the defaults, never rewritten. |
 
-**`kinds.yaml`** has four parts: `groups` (how the dashboard groups kinds), `kinds` (the closed list, each with a retention), `rules` (ordered, first match wins: path pattern → kind) and `roots` (folders outside the workspace, catalogued in place and never deleted by `sweep`). `unit: folder` makes a whole folder one document. A file under `<project>/<kind>/` needs no rule. What no rule knows goes to the inbox as `unsorted`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it.
+**`kinds.yaml`** has four parts: `groups` (how the dashboard groups kinds), `kinds` (the closed list, each with a retention), `rules` (ordered, first match wins: path pattern → kind) and `roots` (folders outside the workspace, catalogued in place and never deleted by `sweep`). `unit: folder` makes a whole folder one document. A file under `<project>/<kind>/` needs no rule. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. A link is filed as `link`, or as `unsorted` when the file has no such kind.
 
 **How documents get in.**
 
@@ -821,8 +821,8 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 
 | Kinds | Then |
 |---|---|
-| spec, research, proto, source, meeting, link, tool, unsorted | kept |
-| report, log | 90: hidden from `find`, the file stays |
+| spec, research, proto, source, meeting, link, decision, backlog, backup, tool, unsorted | kept |
+| report (also a live-check folder), log | 90: hidden from `find`, the file stays |
 | brief | 60, or 30 after `close`: on the delete list |
 | evidence | 30, or 14 after `close`: on the delete list |
 | scratch | 7: on the delete list |
