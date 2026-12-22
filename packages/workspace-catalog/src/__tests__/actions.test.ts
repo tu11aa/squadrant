@@ -134,7 +134,7 @@ describe("edit, replace, close", () => {
     expect([item(a.id).status, item(b.id).supersedes]).toEqual(["superseded", a.id]);
     expect(act("replace", { old: b.id }).message).toBe("Pick the newer document from the list");
     const c = addItem(w.ctx, w.put("alpha/briefs/c.md"));
-    w.ctx.kinds.kinds.brief.retention = { fallback_days: 90, closed_days: 30, then: "delete" };
+    fs.writeFileSync(kindsFile(), yamlText().replace("fallback_days: 90, then: hide", "fallback_days: 90, closed_days: 30, then: delete")); // brief, the first such line
     expect(act("close", { id: c.id })).toEqual({ ok: true, message: "Closed. The 30-day clock started" });
     expect(item(c.id).closedAt).not.toBeNull();
     expect(last(c.id)).toMatchObject({ type: "closed", by: "dashboard" });
