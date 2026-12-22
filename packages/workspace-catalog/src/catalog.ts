@@ -1,0 +1,252 @@
+// Everything a session or the operator does to one item: add, find, show, supersede, close, snapshot, new path.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { workspaceRoot } from "@squadrant/shared";
+import { fingerprint, listFiles, type Fingerprint } from "./fingerprint.js";
+import { classify, CORE_OWNED, isFolderKind, SKIP_NAMES, type Kinds, type Root } from "./kinds.js";
+import { catalogDir, mintId, type Store } from "./store.js";
+import type { CatalogEvent, Item } from "./types.js";
+
+export interface Ctx { store: Store; kinds: Kinds; roots: Root[]; by: string; now: () => Date; }
+export interface Located { root: Root; rel: string; mode: "managed" | "linked"; location: string; }
+
+const inside = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+/** Resolves symlinks; for a path that does not exist, those of its nearest existing parent. */
+const real = (p: string): string => {
+  try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
+};
+
+export const rootMode = (root: Root): "managed" | "linked" => (inside(path.resolve(workspaceRoot()), path.resolve(root.path)) ? "managed" : "linked");
+
+/** The root a path belongs to (the deepest one). Symlinks are resolved, so a link that leads out of a root is not under it. */
+export function locate(ctx: Ctx, abs: string): Located | null {
+  const target = real(abs);
+  let best: { root: Root; base: string } | null = null;
+  for (const root of ctx.roots) {
+    const base = real(root.path);
+    if (inside(base, target) && (!best || base.length > best.base.length)) best = { root, base };
+  }
+  if (!best) return null;
+  const sub = path.relative(best.base, target);
+  const rel = sub ? `${best.root.project}/${sub.split(path.sep).join("/")}` : best.root.project;
+  return { root: best.root, rel, mode: rootMode(best.root), location: path.join(best.root.path, sub) };
+}
+
+/** True for names the catalog leaves alone: tool folders anywhere, and squadrant's own state directly under a project. */
+export const isSkipped = (rel: string, mode: "managed" | "linked") => {
+  const segs = rel.split("/").slice(1);
+  return segs.some((s) => SKIP_NAMES.has(s)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]));
+};
+
+/** When a change noticed now really happened: the file's own time if that is plausible. */
+export function changedAt(ctx: Ctx, fp: Fingerprint, item: Item): string {
+  const now = ctx.now();
+  return (fp.mtime.toISOString() > item.updatedAt && fp.mtime <= now ? fp.mtime : now).toISOString();
+}
+
+export function freshItem(at: { location: string; project: string; mode: "managed" | "linked" }, kind: string, inbox: boolean, fp: Fingerprint): Item {
+  const t = fp.mtime.toISOString();
+  return {
+    id: mintId(), kind, project: at.project, title: titleFrom(at.location, fp.unit), location: at.location, mode: at.mode, unit: fp.unit,
+    hash: fp.hash, size: fp.size, status: "current", missing: false, inbox, supersedes: null, createdAt: t, updatedAt: t, closedAt: null, meta: {},
+  };
+}
+
+function titleFrom(location: string, unit: "file" | "folder"): string {
+  const base = path.basename(location);
+  const bare = (unit === "file" ? base.slice(0, base.length - path.extname(base).length) : base).replace(/^\d{4}-\d{2}-\d{2}-/, "");
+  return bare || base;
+}
+
+function checkKind(kinds: Kinds, kind: string): void {
+  if (!Object.hasOwn(kinds.kinds, kind)) throw new Error(`unknown kind "${kind}"; kinds: ${Object.keys(kinds.kinds).sort().join(", ")}`);
+}
+
+export interface AddOptions { kind?: string; project?: string; title?: string; meta?: Record<string, string>; supersedes?: string; proposeKind?: string; }
+
+/** Registers a file, folder or URL, or updates the item already there. A path inside a folder item means that folder. */
+export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
+  if (o.kind !== undefined) checkKind(ctx.kinds, o.kind);
+  const kind = o.proposeKind !== undefined ? "unsorted" : o.kind;
+  const sorted = kind === undefined ? {} : { kind, inbox: kind === "unsorted" };
+
+  const isUrl = /^https?:\/\//i.test(target);
+  const at = isUrl ? null : resolvePath(ctx, target, kind !== undefined, o.project);
+  const fp = at && fingerprint(at.location);
+  const location = at ? at.location : target;
+
+  return ctx.store.transaction(() => {
+    const old = ctx.store.byLocation(location);
+    let item: Item;
+    if (!old) {
+      if (fp && at) {
+        item = freshItem(at, at.kind ?? "unsorted", at.kind === undefined || at.kind === "unsorted", fp);
+      } else {
+        if (!o.project) throw new Error("a URL needs --project");
+        const t = ctx.now().toISOString();
+        item = { id: mintId(), kind: "link", project: o.project, title: target, location, mode: "url", unit: "url", hash: null, size: null, status: "current",
+          missing: false, inbox: false, supersedes: null, createdAt: t, updatedAt: t, closedAt: null, meta: {} };
+      }
+      item = { ...item, ...sorted, title: o.title ?? item.title, meta: nextMeta(item.meta, o) };
+      checkKind(ctx.kinds, item.kind);
+      ctx.store.insert(item, ctx.by);
+    } else {
+      item = old;
+      const patch: Partial<Item> = { ...sorted };
+      if (o.title !== undefined) patch.title = o.title;
+      if (isUrl && o.project !== undefined) patch.project = o.project;
+      const meta = nextMeta(old.meta, o);
+      if (JSON.stringify(meta) !== JSON.stringify(old.meta)) patch.meta = meta;
+      const changed = fp !== null && fp.hash !== old.hash;
+      if (changed) Object.assign(patch, { hash: fp.hash, size: fp.size, updatedAt: changedAt(ctx, fp, old) });
+      if (old.missing) item = ctx.store.update(old.id, { missing: false }, "found", ctx.by);
+      const differs = (Object.keys(patch) as (keyof Item)[]).some((k) => k !== "meta" && patch[k] !== old[k]) || patch.meta !== undefined;
+      if (differs) {
+        const rekind = patch.kind !== undefined && patch.kind !== old.kind;
+        item = ctx.store.update(old.id, patch, rekind ? "reclassified" : "updated", ctx.by, rekind ? { from: old.kind, to: patch.kind } : {});
+      }
+    }
+    if (o.supersedes !== undefined) {
+      supersede(ctx, item.id, o.supersedes);
+      item = ctx.store.get(item.id)!;
+    }
+    return item;
+  });
+}
+
+/** `--kind` answers a proposal, so the proposal goes. */
+function nextMeta(old: Record<string, string>, o: AddOptions): Record<string, string> {
+  const meta = { ...old, ...o.meta };
+  if (o.proposeKind !== undefined) meta.proposed_kind = o.proposeKind;
+  else if (o.kind !== undefined) delete meta.proposed_kind;
+  return meta;
+}
+
+function resolvePath(ctx: Ctx, target: string, kindGiven: boolean, project?: string) {
+  const abs = path.resolve(target);
+  const at = locate(ctx, abs);
+  if (!at) throw new Error("not under a workspace root; add it to roots in kinds.yaml");
+  if (!fs.existsSync(at.location)) throw new Error(`no such file: ${abs}`);
+  if (at.rel === at.root.project) throw new Error(`${abs} is a workspace root, not a document`);
+  if (isSkipped(at.rel, at.mode)) throw new Error(`${abs} is not catalogued: squadrant or a tool owns it`);
+  if (project !== undefined && project !== at.root.project) throw new Error(`${abs} belongs to project ${at.root.project}, not ${project}`);
+
+  const segs = at.rel.split("/");
+  for (let n = 2; n < segs.length; n++) {
+    const location = path.join(at.root.path, ...segs.slice(1, n));
+    const hit = folderAt(ctx, location, segs.slice(0, n).join("/"));
+    if (hit) return { location, project: at.root.project, mode: at.mode, kind: hit.kind as string | undefined };
+  }
+  const isDir = fs.statSync(at.location).isDirectory();
+  const hit = isDir ? folderAt(ctx, at.location, at.rel) : classify(at.rel, false, ctx.kinds);
+  if (!hit && !kindGiven) throw new Error(`${abs} is a folder of documents, not one document; pass --kind to register it as a whole`);
+  return { location: at.location, project: at.root.project, mode: at.mode, kind: hit?.kind };
+}
+
+/** Is this directory one item? Someone's explicit choice in the catalog wins over the rules. */
+export function folderAt(ctx: Ctx, location: string, rel: string): { kind: string; inbox: boolean } | null {
+  const known = ctx.store.byLocation(location);
+  if (known && known.unit === "folder" && !known.inbox) return known;
+  return classify(rel, true, ctx.kinds);
+}
+
+const norm = (s: string) => s.normalize("NFC").toLowerCase();
+const TEXT_EXT = new Set([".md", ".html", ".txt", ".json", ".csv", ".yaml"]);
+const BODY_MAX = 2 * 1024 * 1024;
+
+export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project?: string; all?: boolean; body?: boolean } = {}):
+  { items: Item[]; hidden: { superseded: number; expired: number; missing: number } } {
+  const want = words.map(norm);
+  const has = (text: string) => { const t = norm(text); return want.every((x) => t.includes(x)); };
+  const matches = (i: Item) => {
+    const fields = [i.title, i.location, i.kind, i.project, ...Object.values(i.meta)].join("\n");
+    if (has(fields)) return true;
+    if (i.missing || i.status === "deleted") return false;
+    try {
+      if (i.unit === "folder") return has(fields + "\n" + listFiles(i.location).join("\n"));
+      return Boolean(o.body) && i.unit === "file" && i.status === "current" && (i.size ?? 0) <= BODY_MAX
+        && TEXT_EXT.has(path.extname(i.location).toLowerCase()) && has(fs.readFileSync(i.location, "utf8"));
+    } catch {
+      return false; // gone or unreadable since the last scan
+    }
+  };
+  const items: Item[] = [];
+  const hidden = { superseded: 0, expired: 0, missing: 0 };
+  for (const i of ctx.store.list({ kind: o.kind, project: o.project })) {
+    if (!matches(i)) continue;
+    if (o.all || (i.status === "current" && !i.missing)) items.push(i);
+    else if (i.missing) hidden.missing++;
+    else if (i.status !== "deleted" && i.status !== "current") hidden[i.status]++;
+  }
+  return { items, hidden };
+}
+
+const must = (ctx: Ctx, id: string): Item => {
+  const i = ctx.store.get(id);
+  if (!i) throw new Error(`no item ${id}`);
+  return i;
+};
+
+export function showItem(ctx: Ctx, id: string): { item: Item; events: CatalogEvent[]; chain: Item[] } {
+  const item = must(ctx, id);
+  const newer = new Map(ctx.store.list().filter((i) => i.supersedes).map((i) => [i.supersedes!, i]));
+  const chain = [item];
+  for (let p = item.supersedes; p; p = chain[0].supersedes) chain.unshift(must(ctx, p));
+  for (let n = newer.get(id); n; n = newer.get(n.id)) chain.push(n);
+  return { item, events: ctx.store.events(id), chain };
+}
+
+export function supersede(ctx: Ctx, newId: string, oldId: string): void {
+  ctx.store.transaction(() => {
+    if (newId === oldId) throw new Error("an item cannot supersede itself");
+    const next = must(ctx, newId), old = must(ctx, oldId);
+    if (next.supersedes === oldId) return;
+    if (next.supersedes) throw new Error(`${newId} already supersedes ${next.supersedes}`);
+    if (old.status === "superseded") throw new Error(`${oldId} is already superseded by another item`);
+    for (let p = old.supersedes; p; p = must(ctx, p).supersedes) if (p === newId) throw new Error(`${newId} is an older version of ${oldId}`);
+    ctx.store.update(newId, { supersedes: oldId }, "updated", ctx.by, { supersedes: oldId });
+    ctx.store.update(oldId, { status: "superseded" }, "superseded", ctx.by, { by_item: newId });
+  });
+}
+
+/** Starts the retention clock. Closing twice keeps the first date. Returns every item the selector matched. */
+export function closeItems(ctx: Ctx, sel: { id?: string; pr?: string; task?: string }): Item[] {
+  const bare = (s: string | undefined) => s?.replace(/^#/, "");
+  return ctx.store.transaction(() => {
+    const hits = sel.id !== undefined ? [must(ctx, sel.id)] : ctx.store.list().filter((i) => i.status !== "deleted"
+      && (sel.pr !== undefined ? bare(i.meta.pr) === bare(sel.pr) : sel.task !== undefined && i.meta.task === sel.task));
+    return hits.map((i) => (i.closedAt ? i : ctx.store.update(i.id, { closedAt: ctx.now().toISOString() }, "closed", ctx.by)));
+  });
+}
+
+/** Keeps a copy of the current content under .catalog/versions/. On macOS an APFS clone: no extra disk until the file changes. */
+export function snapshot(ctx: Ctx, id: string): string {
+  const i = must(ctx, id);
+  if (i.mode === "url") throw new Error(`${id} is a URL; save its content as a file first`);
+  if (!fs.existsSync(i.location)) throw new Error(`${i.location} is missing`);
+  const dir = path.join(catalogDir(), "versions", id);
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, `${ctx.now().toISOString().replace(/[-:.]/g, "")}-${path.basename(i.location)}`);
+  if (process.platform === "darwin") execFileSync("/bin/cp", ["-cR", i.location, dest]);
+  else fs.cpSync(i.location, dest, { recursive: true });
+  ctx.store.update(id, {}, "snapshot", ctx.by, { path: dest });
+  return dest;
+}
+
+/** Where a new document should be written. Creates the parent folder only. */
+export function newPath(ctx: Ctx, o: { kind: string; project: string; title: string; ext?: string }): string {
+  checkKind(ctx.kinds, o.kind);
+  const root = ctx.roots.find((r) => r.project === o.project && rootMode(r) === "managed") ?? ctx.roots.find((r) => r.project === o.project);
+  if (!root) throw new Error(`unknown project "${o.project}"; projects: ${[...new Set(ctx.roots.map((r) => r.project))].join(", ")}`);
+  if (o.ext !== undefined && !/^\.?[A-Za-z0-9]+$/.test(o.ext)) throw new Error(`bad --ext "${o.ext}"`);
+  const folder = isFolderKind(ctx.kinds, o.kind) && !ctx.kinds.rules.some((r) => r.kind === o.kind && r.unit === "file");
+  const ext = o.ext !== undefined ? "." + o.ext.replace(/^\./, "") : folder ? "" : ".md";
+  const slug = o.title.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
+  const d = ctx.now(), two = (n: number) => String(n).padStart(2, "0");
+  const base = path.join(root.path, o.kind, `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${slug}`);
+  fs.mkdirSync(path.dirname(base), { recursive: true });
+  let p = base + ext;
+  for (let n = 2; fs.existsSync(p); n++) p = `${base}-${n}${ext}`;
+  return p;
+}
