@@ -17,6 +17,11 @@ import type { HealthState, ComponentHealth, DaemonSnapshot } from "@squadrant/co
 import { healCmdFor, ageText, CREW_STALE_MS } from "@squadrant/core";
 import type { FullSnapshot } from "./snapshot-merge.js";
 import type { ExternalProbes, Probe, ProbeState } from "./probes.js";
+import { esc } from "./esc.js";
+import { panelBadges, renderHome, type HomeData } from "./home-render.js";
+import { renderDeck, SHELL_JS, SHELL_STYLE, THEME_BOOT } from "./shell.js";
+
+const NO_PANELS: HomeData = { panels: [], priorities: null };
 
 type AnyState = HealthState | ProbeState;
 
@@ -27,14 +32,6 @@ const ICON: Record<AnyState, string> = { alive: "✔", stale: "•", gone: "✘"
 const SEV: Record<AnyState, number> = { alive: 0, unknown: 1, stale: 2, stopped: 3, gone: 4 };
 // Squadrant annunciator vernacular for each state.
 const STATE_WORD: Record<AnyState, string> = { alive: "nominal", stale: "caution", gone: "fault", stopped: "stopped", unknown: "unknown" };
-
-function esc(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n}B`;
@@ -742,37 +739,39 @@ export function renderContent(snap: FullSnapshot): string {
   return out.join("\n");
 }
 
-/** Pure. The per-tick SSE payload: re-rendered content + the snapshot timestamp. */
-export function renderTickJson(snap: FullSnapshot): string {
-  return JSON.stringify({ contentHtml: renderContent(snap), generatedAt: snap.generatedAt });
+/** Pure. The per-tick SSE payload: re-rendered content + Home + the snapshot timestamp. */
+export function renderTickJson(snap: FullSnapshot, home: HomeData = NO_PANELS): string {
+  return JSON.stringify({
+    contentHtml: renderContent(snap),
+    homeHtml: renderHome(snap, home),
+    badges: panelBadges(home.panels),
+    generatedAt: snap.generatedAt,
+  });
 }
 
+const DARK_SYSTEM = `
+  --bg:#121418;--panel:#191b20;--panel-2:#1f2228;--bezel:#2c3038;--track:#262a31;
+  --ink:#eceef2;--ink-dim:#a2a9b5;--hud:#4aa3f0;--hud-deep:#4aa3f0;
+  --ok:#4cc96a;--warn:#fbb315;--crit:#f06464;--unk:#8a94a4;--stopped:#a78be0;
+  --shadow:none;
+`;
+
 const STYLE = `
-:root{
+#sys{
   --bg:#f6f7f9;--panel:#ffffff;--panel-2:#eef1f6;--bezel:#e3e7ef;--track:#e9ecf2;
   --ink:#1b2333;--ink-dim:#5b6678;--hud:#0b6fc2;--hud-deep:#0b6fc2;
   --ok:#157f3c;--warn:#b45309;--crit:#c01f2e;--unk:#5f6b7d;--stopped:#7c5cbf;
   --shadow:0 1px 2px rgba(16,24,40,.05),0 4px 14px rgba(16,24,40,.06);
 }
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:radial-gradient(1200px 760px at 50% -260px,#eaf1fb 0%,var(--bg) 58%);color:var(--ink);
-  font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
-
-/* Flight deck header (persistent shell) */
-.deck{display:flex;align-items:center;gap:18px;padding:14px 22px;border-bottom:1px solid var(--bezel);
-  background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.62));position:sticky;top:0;z-index:5;backdrop-filter:blur(8px)}
-.brand{display:flex;align-items:center;gap:11px}
-.led{width:10px;height:10px;border-radius:50%;background:var(--unk);box-shadow:0 0 0 0 rgba(55,198,238,.5)}
-.led.live{background:var(--ok);animation:beat 2.2s ease-in-out infinite}
-.led.down{background:var(--crit);animation:blink 1s steps(2) infinite}
-.wordmark{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-weight:800;letter-spacing:.34em;font-size:15px;text-transform:uppercase}
-.tagline{font-family:system-ui,sans-serif;text-transform:uppercase;letter-spacing:.26em;font-size:9.5px;color:var(--hud)}
-.deck-spacer{flex:1}
-.readout{display:flex;align-items:center;gap:16px;font-size:11px}
-.conn{font-family:system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-dim)}
-.conn.live{color:var(--ok)}.conn.down{color:var(--crit)}
-.updated{color:var(--ink-dim)}
-.port{color:var(--hud)}
+#sys{flex:1 0 auto;background:radial-gradient(1200px 760px at 50% -260px,var(--glow,#eaf1fb) 0%,var(--bg) 58%);color:var(--ink);
+  font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+:root.dark #sys{${DARK_SYSTEM}--glow:#182230}
+@media (prefers-color-scheme:dark){:root:not(.light) #sys{${DARK_SYSTEM}--glow:#182230}}
+:root.dark #sys .banner.err{background:#3a181b;color:#ff9aa2;border-color:#6b2a31}
+:root.dark #sys .banner.warn{background:#362a10;color:#fbcf5c;border-color:#6b5320}
+@media (prefers-color-scheme:dark){:root:not(.light) #sys .banner.err{background:#3a181b;color:#ff9aa2;border-color:#6b2a31}
+:root:not(.light) #sys .banner.warn{background:#362a10;color:#fbcf5c;border-color:#6b5320}}
 
 #content{max-width:1080px;margin:0 auto;padding:18px 22px 64px;transition:opacity .18s ease}
 #content.swap{animation:fade .26s ease}
@@ -1000,7 +999,7 @@ body{margin:0;min-height:100vh;background:radial-gradient(1200px 760px at 50% -2
 @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes rise{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media (max-width:640px){.hero{gap:18px}.deck{padding:12px 14px;gap:10px}.tagline{display:none}#content{padding:14px}}
+@media (max-width:640px){.hero{gap:18px}#content{padding:14px}}
 `.trim();
 
 // Persistent client controller: tab switching (event-delegated), rolling history
@@ -1043,7 +1042,7 @@ const CLIENT_JS = `
   var es=new EventSource('/events');
   es.onopen=function(){conn.textContent='live';conn.className='conn live';led.className='led live';};
   es.onerror=function(){conn.textContent='reconnecting';conn.className='conn down';led.className='led down';};
-  es.onmessage=function(e){try{var d=JSON.parse(e.data);document.getElementById('content').innerHTML=d.contentHtml;generatedAt=d.generatedAt;tickAge();refresh();}catch(_){}};
+  es.onmessage=function(e){try{var d=JSON.parse(e.data);document.getElementById('content').innerHTML=d.contentHtml;generatedAt=d.generatedAt;tickAge();refresh();window.sqTick(d);}catch(_){}};
   document.addEventListener('scroll',function(e){var v=e.target;if(v&&v.getAttribute&&v.getAttribute('data-log-view')!==null){logAutoscroll=v.scrollTop+v.clientHeight>=v.scrollHeight-6;logScrollSave=v.scrollTop;}},true);
   var les=new EventSource('/logs');
   les.onopen=function(){logConnected=true;renderLogs();};
@@ -1054,21 +1053,23 @@ const CLIENT_JS = `
 `.trim();
 
 /** Pure. The full HTML document for the initial GET / load (shell + content + SSE JS). */
-export function renderHtml(snap: FullSnapshot, opts: { port?: number } = {}): string {
+export function renderHtml(snap: FullSnapshot, opts: { port?: number; home?: HomeData } = {}): string {
   const port = opts.port ? `:${opts.port}` : "";
+  const home = opts.home ?? NO_PANELS;
   return [
     "<!DOCTYPE html>",
     '<html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    "<title>squadrant · system health</title>",
-    `<style>${STYLE}</style></head><body class="theme-light">`,
-    `<header class="deck">`,
-    `<div class="brand"><span class="led" id="led"></span><span class="wordmark">Squadrant</span><span class="tagline">Mission Control</span></div>`,
-    `<span class="deck-spacer"></span>`,
-    `<div class="readout"><span class="conn" id="conn">connecting</span><span class="updated" id="updated"></span><span class="port">${esc(port)}</span></div>`,
-    `</header>`,
-    `<main id="content">${renderContent(snap)}</main>`,
-    `<script>let generatedAt=${snap.generatedAt};${CLIENT_JS}</script>`,
+    "<title>squadrant · dashboard</title>",
+    `<script>${THEME_BOOT}</script>`,
+    `<style>${SHELL_STYLE}${STYLE}</style></head><body class="theme-light">`,
+    renderDeck(home.panels, port),
+    `<main class="sh-main">`,
+    `<div class="home" id="home">${renderHome(snap, home)}</div>`,
+    `<div id="sys" hidden><div id="content">${renderContent(snap)}</div></div>`,
+    `<iframe class="sh-frame" id="frame" title="panel" hidden></iframe>`,
+    `</main>`,
+    `<script>${SHELL_JS}\nlet generatedAt=${snap.generatedAt};${CLIENT_JS}</script>`,
     "</body></html>",
   ].join("");
 }

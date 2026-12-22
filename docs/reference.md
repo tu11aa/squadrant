@@ -65,6 +65,7 @@ guided first run — come back here when you need the details.
 | `squadrant projects add <name> <path>` | Register a project (creates `~/squadrant/workspace/<name>/`; no Obsidian spoke scaffold since #983) |
 | `squadrant projects remove <name>` | Unregister a project |
 | `squadrant dashboard [--once]` | Print a one-shot status grid for all projects to the terminal. |
+| `squadrant dashboard --web [--port <n>] [--interval <s>]` | Serve the [web dashboard](#web-dashboard) on 127.0.0.1 (default port 7878). |
 | `squadrant dashboard --pane [--direction <dir>] [--interval <s>]` | Open a refreshing sidebar pane in the current cmux workspace. |
 | `squadrant dashboard sync-hub [--json]` | Mirror spoke `status.md` files into `{hubVault}/projects/` for Obsidian Dataview. |
 | `squadrant runtime status <project>` | Check if a project's captain workspace is running |
@@ -100,6 +101,23 @@ guided first run — come back here when you need the details.
 | `squadrant cmux …` | cmux integration helpers |
 | `squadrant feedback` | Open opt-in feedback issue |
 
+## Web dashboard
+
+`squadrant dashboard --web` serves one page on 127.0.0.1: read-only, GET only, and no page makes a network request. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+
+**Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
+
+### Panels
+
+A module adds a tab by exporting one `DashboardPanel` from the type in `@squadrant/shared`; the CLI lists it in `packages/cli/src/commands/dashboard.ts`. The contract, with what a page needs to know about theme, relative URLs and deep links, is documented in [`packages/shared/src/dashboard-panel.ts`](../packages/shared/src/dashboard-panel.ts).
+
+| Route | Answer |
+|---|---|
+| `GET /panel/<id>/` | the panel's `page()`, shown in an iframe |
+| `GET /panel/<id>/<path>` | the panel's `get(path, query)`; `null` is 404 |
+
+A `summary()`, `page()` or `get()` that throws, or has not answered after 3 seconds, shows an error in that panel's tab and card only. A synchronous endless loop cannot be interrupted. `path` comes from the URL: a panel must look it up, never use it as a file path.
+
 ## Monorepo structure
 
 Six internal packages in a one-way dependency DAG. All are private (not published to npm).
@@ -110,7 +128,7 @@ Six internal packages in a one-way dependency DAG. All are private (not publishe
 | `@squadrant/core` | Daemon logic, state-machine, protocol, `AgentDriver` interface, task/crew bus | No concrete drivers — pure interfaces + orchestration |
 | `@squadrant/agents` | AI driver seam — `claude`, `codex`, `opencode`, `gemini` drivers + registry | Implements `AgentDriver`. Add a new AI agent here. |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier (cmux) drivers + registries | Implements surface/workspace/notifier seams |
-| `@squadrant/web` | Observability dashboard — bundled HTML/JS served by CLI | Read-only UI; inlined by CLI's tsup build |
+| `@squadrant/web` | Observability dashboard and module panel shell — bundled HTML/JS served by CLI | Read-only UI; inlined by CLI's tsup build |
 | `@squadrant/cli` | Commands, bin entry, daemon host, templates, plugin dir | Root — depends on all other packages |
 
 **Dependency DAG:** `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`
