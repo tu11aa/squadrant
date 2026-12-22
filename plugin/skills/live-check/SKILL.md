@@ -18,7 +18,7 @@ A live check runs the changed product and looks at what a person would see. This
 
 ## Start here every time: is the tool set up?
 
-Answer from the files, not from memory. Once the tool exists, `doctor --setup` prints these six rows.
+Answer from the files, not from memory. If `tools/live-check/` exists, run its `doctor --setup` first: it prints these six rows.
 
 | Check | Set up when |
 |---|---|
