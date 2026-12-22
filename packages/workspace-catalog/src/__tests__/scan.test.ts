@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, findItems } from "../catalog.js";
 import { listFiles } from "../fingerprint.js";
 import { DEFAULT_KINDS_YAML, parseKinds } from "../kinds.js";
+import { status } from "../retention.js";
 import { scan, type ScanReport } from "../scan.js";
 import { world, type World } from "./helpers.js";
 
@@ -148,6 +149,36 @@ describe("scan", () => {
     expect(fs.existsSync(path.join(w.ws, "alpha/docs/plans/deep/two.md"))).toBe(true);
     expect(changes(r)).toEqual([2, 0, 0, 0, 0, 1]);
     expect(changes(scan(w.ctx))).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it("a document whose kind is gone from kinds.yaml waits in the inbox under its old name, and returns with the name", () => {
+    const before = w.ctx.kinds;
+    const file = w.put("demo/report/a.md"); w.put("demo/report/shots/1.png"); w.put("demo/report/shots/2.png");
+    scan(w.ctx);
+    const id = at("demo/report/a.md")!.id, folder = at("demo/report/shots")!.id;
+    w.ctx.kinds = parseKinds(DEFAULT_KINDS_YAML.replace("  report: {", "  result: {").replaceAll("{ kind: report,", "{ kind: result,"), "x");
+    expect(changes(scan(w.ctx, { dryRun: true }))).toEqual([0, 0, 0, 0, 0, 2]);
+    expect(at("demo/report/a.md")!.kind).toBe("report");
+    expect(changes(scan(w.ctx))).toEqual([0, 0, 0, 0, 0, 2]);
+    for (const i of [id, folder]) expect(w.ctx.store.get(i)).toMatchObject({ kind: "unsorted", inbox: true, status: "current", meta: { proposed_kind: "report" } });
+    expect(w.ctx.store.events(id).at(-1)).toMatchObject({ type: "reclassified", detail: { from: "report", to: "unsorted" } });
+    expect(status(w.ctx)).toMatchObject({ inbox: 2, proposedKinds: { report: 2 } });
+    // the folder is still one document, also for a file written into it
+    expect(addItem(w.ctx, path.join(w.ws, "demo/report/shots/1.png")).id).toBe(folder);
+    expect(changes(scan(w.ctx))).toEqual([0, 0, 0, 0, 0, 0]);
+    w.ctx.kinds = before;
+    expect(changes(scan(w.ctx))).toEqual([0, 0, 0, 0, 0, 2]);
+    for (const i of [id, folder]) expect(w.ctx.store.get(i)).toMatchObject({ kind: "report", inbox: false, meta: {} });
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it("a catalog and kinds.yaml from the first build still open; what was sorted keeps its kind under the new defaults", () => {
+    const now = w.ctx.kinds;
+    w.ctx.kinds = parseKinds(fs.readFileSync(new URL("./fixtures/kinds-first-release.yaml", import.meta.url), "utf8"), "x");
+    w.put("alpha/artifacts/live-check/run/1.png"); w.put("alpha/artifacts/decision-log.md");
+    expect(scan(w.ctx)).toMatchObject({ created: 2, byKind: { evidence: 1, unsorted: 1 } });
+    w.ctx.kinds = now;
+    expect(scan(w.ctx)).toMatchObject({ created: 0, reclassified: 1, byKind: { evidence: 1, decision: 1 } });
   });
 
   it("a folder registered as a whole is not opened again", () => {

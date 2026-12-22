@@ -92,8 +92,9 @@ export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
       } else {
         if (!o.project) throw new Error("a URL needs --project");
         const t = ctx.now().toISOString();
-        item = { id: mintId(), kind: "link", project: o.project, title: target, location, mode: "url", unit: "url", hash: null, size: null, status: "current",
-          missing: false, inbox: false, supersedes: null, createdAt: t, updatedAt: t, closedAt: null, meta: {} };
+        const known = Object.hasOwn(ctx.kinds.kinds, "link");
+        item = { id: mintId(), kind: known ? "link" : "unsorted", project: o.project, title: target, location, mode: "url", unit: "url", hash: null, size: null, status: "current",
+          missing: false, inbox: !known, supersedes: null, createdAt: t, updatedAt: t, closedAt: null, meta: {} };
       }
       item = { ...item, ...sorted, title: o.title ?? item.title, meta: nextMeta(item.meta, o) };
       checkKind(ctx.kinds, item.kind);
@@ -151,10 +152,13 @@ function resolvePath(ctx: Ctx, target: string, kindGiven: boolean, project?: str
   return { location: at.location, project: at.root.project, mode: at.mode, kind: hit?.kind };
 }
 
+/** A folder someone gave a kind, or proposed one for, stays one item whatever the rules say now. */
+export const isWhole = (i: Item) => i.unit === "folder" && (!i.inbox || Boolean(i.meta.proposed_kind));
+
 /** Is this directory one item? Someone's explicit choice in the catalog wins over the rules. */
 export function folderAt(ctx: Ctx, location: string, rel: string): { kind: string; inbox: boolean } | null {
   const known = ctx.store.byLocation(location);
-  if (known && known.unit === "folder" && !known.inbox) return known;
+  if (known && isWhole(known)) return known;
   return classify(rel, true, ctx.kinds);
 }
 

@@ -177,6 +177,14 @@ describe("closeItems", () => {
   });
 });
 
+describe("a URL without the kind link", () => {
+  it("goes to the inbox as unsorted; an explicit kind still wins", () => {
+    delete w.ctx.kinds.kinds.link;
+    expect(addItem(w.ctx, "https://example.com/a", { project: "alpha" })).toMatchObject({ kind: "unsorted", inbox: true, mode: "url" });
+    expect(addItem(w.ctx, "https://example.com/b", { project: "alpha", kind: "source" })).toMatchObject({ kind: "source", inbox: false });
+  });
+});
+
 describe("snapshot", () => {
   it("copies a file and a folder and records where", () => {
     const a = addItem(w.ctx, w.put("alpha/spec/my plan.md", "v1"));

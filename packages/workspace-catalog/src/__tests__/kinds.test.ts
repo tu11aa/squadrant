@@ -11,12 +11,12 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 describe("loadKinds", () => {
   it("writes the defaults once and never rewrites an existing file", () => {
     const k = loadKinds(file);
-    expect(Object.keys(k.kinds).sort()).toEqual(["brief", "evidence", "link", "log", "meeting", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
+    expect(Object.keys(k.kinds).sort()).toEqual(["backlog", "backup", "brief", "decision", "evidence", "link", "log", "meeting", "proto", "report", "research", "scratch", "source", "spec", "tool", "unsorted"]);
     expect(k.kinds.brief.retention).toEqual({ closed_days: 30, fallback_days: 60, then: "delete" });
     expect(k.kinds.evidence.retention).toEqual({ closed_days: 14, fallback_days: 30, then: "delete" });
     expect(k.kinds.scratch.retention).toEqual({ fallback_days: 7, then: "delete" });
     expect(k.kinds.report.retention).toEqual({ fallback_days: 90, then: "hide" });
-    expect(k.kinds.spec.retention).toBe("keep");
+    for (const n of ["spec", "decision", "backlog", "backup"]) expect(k.kinds[n].retention).toBe("keep");
     fs.utimesSync(file, 1000, 1000);
     loadKinds(file);
     expect(fs.statSync(file).mtimeMs).toBe(1_000_000);
@@ -31,8 +31,8 @@ describe("loadKinds", () => {
     const k = parseKinds(DEFAULT_KINDS_YAML, "x");
     const by = (g: string) => Object.keys(k.kinds).filter((n) => groupOf(k, n).id === g);
     expect(by("plans")).toEqual(["spec", "research", "proto"]);
-    expect(by("work")).toEqual(["report", "log", "brief"]);
-    expect(by("records")).toEqual(["meeting", "source", "link"]);
+    expect(by("work")).toEqual(["report", "log", "brief", "backlog"]);
+    expect(by("records")).toEqual(["meeting", "source", "link", "decision", "backup"]);
     expect(by("short")).toEqual(["evidence", "scratch"]);
     expect(by("tools")).toEqual(["tool"]);
     expect(groupOf(k, "spec")).toMatchObject({ label: "Plans and designs", color: "--f-plans", icon: "plans" });
@@ -46,6 +46,8 @@ describe("loadKinds", () => {
     ["broken YAML names the line", "kinds:\n  spec: { describe: x\nrules: [", /kinds\.yaml.*\(3:|line 3/s],
     ["a rule naming an unknown kind", `kinds: { ${U} }\nrules: [{ kind: nope, match: "**" }]`, /nope/],
     ["no unsorted kind", "kinds: { spec: { describe: x, retention: keep } }", /unsorted/],
+    ["an unsorted kind with a delete rule", "kinds: { unsorted: { describe: x, retention: { fallback_days: 7, then: delete } } }", /"unsorted".*must be keep/],
+    ["an unsorted kind that is hidden after a while", "kinds: { unsorted: { describe: x, retention: { fallback_days: 7, then: hide } } }", /"unsorted".*must be keep/],
     ["retention without fallback_days", `kinds: { ${U}, brief: { describe: x, retention: { closed_days: 3, then: delete } } }`, /brief.*fallback_days/],
     ["retention with a bad then", `kinds: { ${U}, brief: { describe: x, retention: { fallback_days: 3, then: burn } } }`, /brief.*then/],
     ["an unknown group", `kinds: { ${U}, brief: { describe: x, retention: keep, group: zz } }`, /brief.*zz/],
@@ -90,12 +92,22 @@ describe("classify (default rules)", () => {
     ["alpha/artifacts/research/topic", true, "research"],
     ["alpha/artifacts/research/topic.md", false, "research"],
     ["alpha/artifacts/daily-logs/2026-12-19.md", false, "log"],
-    ...["reports", "crew-reports", "reviews", "review-guides"].flatMap((d): [string, boolean, string | null][] => [
+    ...["reports", "crew-reports", "reviews", "review-guides", "live-check"].flatMap((d): [string, boolean, string | null][] => [
       [`alpha/artifacts/${d}`, true, null],
       [`alpha/artifacts/${d}/2026-12-22-topic`, true, "report"],
-      [`alpha/artifacts/${d}/2026-12-22-topic.md`, false, "report"],
+      ...(d === "live-check" ? [] : [[`alpha/artifacts/${d}/2026-12-22-topic.md`, false, "report"] as [string, boolean, string]]),
     ]),
-    ["alpha/artifacts/live-check/run-1", true, "evidence"],
+    ["alpha/evidence/run-1", true, "evidence"],
+    ["alpha/artifacts/decision-log.md", false, "decision"],
+    ["alpha/artifacts/decisions/2026/a.md", false, "decision"],
+    ["alpha/artifacts/backlog.md", false, "backlog"],
+    ["alpha/artifacts/backlog/a.md", false, "backlog"],
+    ["alpha/artifacts/follow-ups/a.md", false, "backlog"],
+    ...["backup", "archive", "patches"].flatMap((d): [string, boolean, string | null][] => [
+      [`alpha/artifacts/${d}`, true, null],
+      [`alpha/artifacts/${d}/old`, true, "backup"],
+      [`alpha/artifacts/${d}/old.patch`, false, "backup"],
+    ]),
     ["alpha/tools/mm-check", true, "tool"],
     ["alpha/artifacts/tmp/q.txt", false, "scratch"],
     ["alpha/artifacts/odd", true, null],

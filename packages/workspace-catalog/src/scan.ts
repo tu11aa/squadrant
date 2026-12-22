@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, freshItem, isSkipped, rootMode, type Ctx } from "./catalog.js";
+import { changedAt, freshItem, isSkipped, isWhole, rootMode, type Ctx } from "./catalog.js";
 import { fingerprint, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES } from "./kinds.js";
 import { openStore } from "./store.js";
@@ -73,7 +73,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
       n.created++;
     }
 
-    n.reclassified = sortInbox(ctx, seen);
+    n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
     // An unsorted item the current rules cover another way (its folder was opened, or a folder now holds it).
     for (const i of live) {
       if (!i.inbox || !mine(i) || gone.includes(i) || !(opened.has(i.location) || hasSeenParent(i.location, seen))) continue;
@@ -96,8 +96,7 @@ function walk(ctx: Ctx, rootPaths: string[]): { seen: Map<string, Seen>; opened:
   const seen = new Map<string, Seen>();
   const opened = new Set<string>();
   const unreadable: string[] = [];
-  // A folder someone classified stays one item, whatever the rules say now.
-  const whole = new Map(ctx.store.list({ status: ["current", "superseded", "expired"] }).filter((i) => i.unit === "folder" && !i.inbox).map((i) => [i.location, i]));
+  const whole = new Map(ctx.store.list({ status: ["current", "superseded", "expired"] }).filter(isWhole).map((i) => [i.location, i]));
   const rootSet = new Set(ctx.roots.map((r) => r.path));
   const attempt = <T>(p: string, fn: () => T): T | undefined => {
     try {
@@ -141,6 +140,15 @@ function matchMoves(gone: Item[], fresh: Seen[]): Map<Item, Seen> {
     if (items.length === 1 && targets?.length === 1) out.set(items[0], targets[0]);
   }
   return out;
+}
+
+/** Items whose kind is no longer in the file go back to the inbox with the old name as the proposal, so they return when it does. */
+function unsortGone(ctx: Ctx): number {
+  const gone = ctx.store.list({ status: ["current", "superseded", "expired"] }).filter((i) => !Object.hasOwn(ctx.kinds.kinds, i.kind));
+  for (const i of gone) {
+    ctx.store.update(i.id, { kind: "unsorted", inbox: true, meta: { ...i.meta, proposed_kind: i.kind } }, "reclassified", ctx.by, { from: i.kind, to: "unsorted" });
+  }
+  return gone.length;
 }
 
 /** Inbox items whose proposed kind now exists, or (with no proposal) that a rule now recognises. */

@@ -40,11 +40,11 @@ describe("reconcile", () => {
   });
 
   it("an expired folder that gets a new file is current again", () => {
-    w.put("alpha/artifacts/live-check/run/a.png", "x", 31);
+    w.put("alpha/evidence/run/a.png", "x", 31);
     reconcile(w.ctx);
-    const run = at("alpha/artifacts/live-check/run");
+    const run = at("alpha/evidence/run");
     expect(run.status).toBe("expired");
-    w.put("alpha/artifacts/live-check/run/b.png");
+    w.put("alpha/evidence/run/b.png");
     expect(reconcile(w.ctx).restored).toBe(1);
     expect(w.ctx.store.get(run.id)!.status).toBe("current");
   });
@@ -117,14 +117,14 @@ describe("sweep", () => {
   it("never follows a location that now leads elsewhere, nor removes a folder that holds another item", () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-out-"));
     fs.writeFileSync(path.join(out, "precious.txt"), "p");
-    const p = w.put("alpha/artifacts/live-check/run/a.png", "x", 40);
-    const p2 = w.put("alpha/artifacts/live-check/two/keep.md", "x", 40);
+    const p = w.put("alpha/evidence/run/a.png", "x", 40);
+    const p2 = w.put("alpha/evidence/two/keep.md", "x", 40);
     reconcile(w.ctx);
     const old = new Date(Date.now() - 40 * DAY);
     fs.rmSync(path.dirname(p), { recursive: true });
     fs.utimesSync(path.join(out, "precious.txt"), old, old);
     fs.symlinkSync(out, path.dirname(p));
-    w.ctx.store.insert({ ...at("alpha/artifacts/live-check/two"), id: "winner00", kind: "spec", unit: "file", status: "current", location: p2 }, "u");
+    w.ctx.store.insert({ ...at("alpha/evidence/two"), id: "winner00", kind: "spec", unit: "file", status: "current", location: p2 }, "u");
     expect(sweep(w.ctx, { apply: true, isTTY: true }).deleted).toBe(0);
     expect(fs.existsSync(path.join(out, "precious.txt"))).toBe(true);
     expect(fs.existsSync(p2)).toBe(true);
