@@ -16,7 +16,8 @@
     { "path": "../core" },
     { "path": "../agents" },
     { "path": "../workspaces" },
-    { "path": "../web" }
+    { "path": "../web" },
+    { "path": "../workspace-catalog" }
   ],
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
