@@ -106,6 +106,8 @@ select.sort{font:inherit;color:var(--ink);background:var(--s1);border:1px solid 
 code.cmd{font:12px var(--mono);background:var(--s2);border:1px solid var(--line);border-radius:6px;padding:2px 7px;cursor:copy;white-space:nowrap}
 .back{border:0;background:none;color:var(--accent);padding:0;margin-bottom:10px}
 .sizebar{height:6px;border-radius:3px;background:var(--serious);margin:5px 0 0 auto;opacity:.75}
+/* A row that says something long on the right (why it can go, the command that sorts it) says it underneath on a narrow screen, so the title and badges keep the width. */
+@media(max-width:900px){.row.said{grid-template-columns:36px minmax(0,1fr)}.row.said .r{grid-column:2;text-align:left;white-space:normal;min-width:0}.row.said .sizebar{margin-left:0}.row.said code.cmd{display:block}.row.said code.cmd,.note code.cmd{white-space:pre-wrap;overflow-wrap:anywhere}}
 .drawer{position:fixed;inset:0 0 0 auto;width:460px;max-width:94vw;background:var(--s1);border-left:1px solid var(--line);box-shadow:-12px 0 30px rgba(0,0,0,.12);padding:22px 24px;overflow:auto;transform:translateX(105%);visibility:hidden;transition:transform .18s ease-out,visibility .18s;z-index:20}
 .drawer.open{transform:none;visibility:visible}
 .drawer h2{font-size:19px;margin:10px 0 4px;overflow-wrap:anywhere}.drawer h3{font:650 14px var(--round);margin:22px 0 8px}
@@ -318,7 +320,7 @@ const foundIn=i=>i.in&&i.in.length?'<span class="in">Found in '+esc(i.in[0])+(i.
 const STATE=[["superseded","clock","Old version",i=>i.status==="superseded"],["expired","eyeoff","Expired",i=>i.status==="expired"],["deleted","trash","Deleted",i=>i.status==="deleted"],["missing","missing","Missing",i=>i.missing&&i.status!=="deleted"],["closed","check","Closed",i=>!!i.closedAt]];
 const states=i=>STATE.filter(s=>s[3](i)).map(s=>'<span class="st '+s[0]+'">'+ico(s[1],12)+s[2]+'</span>').join("");
 const guessTag=i=>i.inbox&&i.proposed?'<span class="tag old">Guess: '+esc(i.proposed)+'</span>':"";
-function rowHtml(i,right){return '<div role="button" tabindex="0" '+attrs(i,"row")+'>'+badge(i,18)+'<div style="min-width:0"><div class="t">'+esc(i.title)+'</div><div class="m">'+kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+fromBadge(i)+(i.size?'<span>'+fmt(i.size)+'</span>':"")+states(i)+guessTag(i)+'</div>'+foundIn(i)+'</div><div class="r">'+(right||ago(i.updatedAt))+'</div></div>'}
+function rowHtml(i,right){return '<div role="button" tabindex="0" '+attrs(i,right?"row said":"row")+'>'+badge(i,18)+'<div style="min-width:0"><div class="t">'+esc(i.title)+'</div><div class="m">'+kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+fromBadge(i)+(i.size?'<span>'+fmt(i.size)+'</span>':"")+states(i)+guessTag(i)+'</div>'+foundIn(i)+'</div><div class="r">'+(right||ago(i.updatedAt))+'</div></div>'}
 function cardHtml(i){const badges=kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+states(i)+(i.del?'<span class="st del">'+ico("trash",12)+'To delete</span>':"")+guessTag(i);
  return '<button '+attrs(i,"dc")+'><div class="cov"><span class="big">'+ico(D.groups[i.g].icon,46)+'</span>'+(SOURCES?srcBadge(i):"")+'</div><div class="bd"><div class="t">'+esc(i.title)+'</div><div class="m bs">'+badges+'</div>'+foundIn(i)+'<div class="m"><span>'+ago(i.updatedAt)+'</span>'+(i.size?'<span>'+fmt(i.size)+'</span>':"")+'</div></div></button>'}
 
