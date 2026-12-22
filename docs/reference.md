@@ -1151,6 +1151,8 @@ Per project, in `~/.config/squadrant/projects/<name>.json`:
 
 ## Mailbox receipts (#1177)
 
+**Appends are serialized across processes.** The daemon and the CLI commands that write to a mailbox take a `mkdir` lock (`inbox/<project>.log.lock`, the same `withFileLock` the receipts log uses) around seq allocation, append and rotation, so two writers never get the same `seq`. A lock older than 10 s belongs to a dead process and is taken over.
+
 The delivery cursor only says the daemon *handed* an entry to a transport. Receipts say how far each entry actually got. They live in a sidecar `inbox/<project>.receipts.jsonl` (append-only; `<project>.generation.json` holds the current captain generation), so the mailbox log itself is unchanged and **existing mailbox data reads as before** — an entry at or below the cursor with no receipt is a legacy, already-delivered entry. No migration, no message lost or repeated across the upgrade.
 
 **Stages only move forward:** `queued → handed → acked → replied | expired`. A late lower-stage line is ignored when the file is folded.
