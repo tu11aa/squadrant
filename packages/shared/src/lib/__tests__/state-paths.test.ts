@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  stateRoot, logsRoot, daemonLogPath, reservedStateNameError, sessionsPath, legacyStateDir, legacyDaemonLogPath, legacySessionsPath, stateSeedMarkerPath, seedStateFromLegacy, resolveReadPath,
+  stateRoot, runtimeDir, logsRoot, daemonLogPath, reservedStateNameError, sessionsPath, legacyStateDir, legacyDaemonLogPath, legacySessionsPath, stateSeedMarkerPath, seedStateFromLegacy, resolveReadPath,
 } from "../state-paths.js";
 
 const KEYS = ["SQUADRANT_STATE_DIR", "SQUADRANT_CONFIG", "XDG_STATE_HOME"] as const;
@@ -17,6 +17,16 @@ afterEach(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
+});
+
+describe("runtimeDir (#1245)", () => {
+  it("is ~/.config/squadrant by default", () => {
+    expect(runtimeDir()).toBe(path.join(os.homedir(), ".config", "squadrant"));
+  });
+  it("is the isolated config dir under a non-default SQUADRANT_CONFIG", () => {
+    process.env.SQUADRANT_CONFIG = "/tmp/x/config.json";
+    expect(runtimeDir()).toBe("/tmp/x");
+  });
 });
 
 describe("stateRoot / logsRoot (#983 6a)", () => {

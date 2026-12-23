@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session resume — side sessions #1065 · crews #1064 · squadrant</title>
+<style>
+  :root{--bg:#0b0e14;--panel:#121722;--line:#222c3d;--fg:#e6edf7;--dim:#8b9bb4;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--acc2:#bc8cff;--mono:ui-monospace,Menlo,monospace}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,Segoe UI,sans-serif;padding:40px 24px 80px}
+  .wrap{max-width:1100px;margin:0 auto}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;border-left:3px solid var(--acc);padding-left:10px}
+  .sub{color:var(--dim)}code{font-family:var(--mono);background:#161d2b;padding:2px 6px;border-radius:4px;color:var(--acc2);font-size:.9em}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  button{background:#161d2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;margin:3px;cursor:pointer;font:13px var(--mono)}
+  button:hover,button.on{border-color:var(--acc)}
+  .lanes{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}@media(max-width:860px){.lanes{grid-template-columns:1fr 1fr}}
+  .lane{background:#0e131c;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:96px}.lane h3{margin:0 0 6px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+  .val{font:600 15px var(--mono)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.acc{color:var(--acc)}.dim{color:var(--dim)}
+  #step{font:600 16px var(--mono);margin:10px 0 2px}#why{color:var(--dim);min-height:48px}
+  table{border-collapse:collapse;width:100%;margin-top:8px}td,th{border:1px solid var(--line);padding:7px 10px;text-align:left;font-size:14px}th{color:var(--dim);font-weight:600}
+  pre{font:13px/1.5 var(--mono);background:#0e131c;border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto}
+  .del{color:var(--bad)}.add{color:var(--ok)}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Session resume</h1>
+<p class="sub">#1065 side sessions · #1064 crews · a closed tab no longer loses the session: squadrant keeps a record and relaunches it with <code>claude --resume &lt;id&gt;</code> through its own launch path. Text reference: <a href="../reference.md#side-sessions-record-and-resume-1065" style="color:var(--acc)">reference.md § Side sessions: record and resume</a> and <a href="../reference.md#crew-resume-1064" style="color:var(--acc)">§ Crew resume</a>. Spec: <a href="../specs/2026-12-07-session-resume.md" style="color:var(--acc)">2026-12-07-session-resume.md</a>.</p>
+
+<h2>Lifecycle player</h2>
+<div class="card">
+  <div>Session: <button id="kSide" class="on">side session</button><button id="kCrew">crew</button></div>
+  <div>How it ended: <span id="ends"></span></div>
+  <div style="margin-top:4px">Then: <span id="acts"></span></div>
+  <div id="step"></div><div id="why"></div>
+  <div class="lanes">
+    <div class="lane"><h3>record</h3><div id="lRec" class="val"></div></div>
+    <div class="lane"><h3>tab</h3><div id="lTab" class="val"></div></div>
+    <div class="lane"><h3>agent session</h3><div id="lSess" class="val"></div></div>
+    <div class="lane"><h3 id="hState">auto-resume on launch</h3><div id="lState" class="val"></div></div>
+  </div>
+</div>
+
+<h2>Spawn vs resume: one launch path</h2>
+<p class="sub">Spawn and resume call the same function (side: <code>launchSideTab</code>; crew: <code>launchClaudeCrewPane</code>). A test pins that the launch differs only here:</p>
+<pre>cd &lt;cwd&gt; &amp;&amp; &lt;role env&gt; SQUADRANT_CREW_TASK_ID=&lt;task&gt; SQUADRANT_CREW_PROJECT=&lt;project&gt; nice -n 10 claude -n &lt;name&gt; \
+  <span class="del">--session-id &lt;id&gt;</span>  →  <span class="add">--resume &lt;id&gt;</span>   --model … --effort … --permission-mode … \
+  --append-system-prompt-file … --plugin-dir … --add-dir=&lt;brief dir&gt; --messaging-socket-path &lt;same socket&gt; \
+  <span class="del">"$(cat init.md)"</span>  →  <span class="add">(nothing, or "$(cat resume.md)" with --message)</span></pre>
+
+<h2>Refusals</h2>
+<table>
+<tr><th>Case</th><th>side resume</th><th>crew resume</th></tr>
+<tr><td>finished (handoff / close / done)</td><td class="bad">refused, never resumed</td><td class="dim">n/a: a closed crew's task is reopened</td></tr>
+<tr><td>already in a live tab</td><td class="bad">refused → side send</td><td class="bad">refused → crew send</td></tr>
+<tr><td>agent without a recorded session (opencode, codex…)</td><td class="bad">refused, mark it done</td><td class="bad">refused, spawn a new crew</td></tr>
+<tr><td>worktree pruned, branch still there</td><td class="ok">recreated on its branch</td><td class="ok">recreated on the branch recorded at close</td></tr>
+<tr><td>worktree pruned, branch gone</td><td class="bad">refused</td><td class="bad">refused (before reopening the task)</td></tr>
+<tr><td>live crew tabs ≥ maxCrew</td><td class="dim">—</td><td class="bad">refused</td></tr>
+</table>
+
+<script>
+const S = {
+  side: {
+    ends: { hand: "tab closed by hand / workspace closed", handoff: "handoff sent", close: "side close", done: "side done" },
+    acts: { list: "side list --all", resume: "side resume", launch: "launch (workspace recreated)" },
+    stateTitle: "auto-resume on launch",
+  },
+  crew: {
+    ends: { hand: "tab closed by hand", close: "crew close" },
+    acts: { list: "crew tasks", resume: "crew resume", msg: "crew resume --message" },
+    stateTitle: "task state",
+  },
+};
+let kind = "side", end = "hand", act = "list";
+function btns(id, map, cur, set) {
+  const el = document.getElementById(id); el.innerHTML = "";
+  for (const [k, label] of Object.entries(map)) {
+    const b = document.createElement("button"); b.textContent = label; if (k === cur) b.className = "on";
+    b.onclick = () => { set(k); render(); }; el.appendChild(b);
+  }
+}
+function put(id, text, cls) { const e = document.getElementById(id); e.textContent = text; e.className = "val " + (cls || ""); }
+function render() {
+  document.getElementById("kSide").className = kind === "side" ? "on" : "";
+  document.getElementById("kCrew").className = kind === "crew" ? "on" : "";
+  const spec = S[kind];
+  if (!spec.ends[end]) end = Object.keys(spec.ends)[0];
+  if (!spec.acts[act]) act = Object.keys(spec.acts)[0];
+  btns("ends", spec.ends, end, (k) => end = k);
+  btns("acts", spec.acts, act, (k) => act = k);
+  document.getElementById("hState").textContent = spec.stateTitle;
+  let step, why;
+  if (kind === "side") {
+    const finished = end !== "hand";
+    put("lRec", finished ? "finished (" + end + ")" : "open", finished ? "dim" : "acc");
+    if (act === "list") {
+      step = "side list --all → " + (finished ? "finished (" + end + ")" : "open · no tab");
+      why = finished ? "Ended on purpose: kept for the record, never resumed." : "A closed tab is not a completion signal: the session is still unfinished and can come back.";
+      put("lTab", "none", "dim"); put("lSess", "transcript on disk", "dim");
+    } else if (finished) {
+      step = spec.acts[act] + " → " + (act === "resume" ? "refused" : "skipped");
+      why = "A finished session is never resumed. Spawn a new one if the topic continues.";
+      put("lTab", "none", "dim"); put("lSess", "not reopened", "bad");
+    } else {
+      step = spec.acts[act] + " → new tab, claude --resume <recorded id>";
+      why = act === "launch" ? "launch recreated the workspace: it waits for the captain to register its own session (#867), then resumes every open side session that has no live tab." : "Same launch as spawn (fresh pinned socket, env, template); no new first turn. side send reaches it over the peer channel.";
+      put("lTab", "🗒 <project>:<name>", "ok"); put("lSess", "same session, same context", "ok");
+    }
+    put("lState", finished ? "skipped" : (act === "launch" ? "resumed" : "on (sideAutoResume)"), finished ? "dim" : "ok");
+  } else {
+    put("lRec", end === "close" ? "TaskRecord cancelled + resume.json (branch)" : "TaskRecord (pid floor: cancelled)", "acc");
+    if (act === "list") {
+      step = "crew tasks → task cancelled, tab gone";
+      why = end === "close" ? "crew close recorded the branch the worktree had checked out, then pruned the worktree (branch kept)." : "The worktree is still there; the session transcript is on disk.";
+      put("lTab", "none", "dim"); put("lSess", "transcript on disk", "dim"); put("lState", "cancelled", "dim");
+    } else {
+      const withMsg = act === "msg";
+      step = spec.acts[act] + " → same task reopened, claude --resume <sessionId>";
+      why = (end === "close" ? "Worktree recreated on the recorded branch. " : "") + "Same task id, same messaging socket: crew send, receipts, signal done, compact and close work as before." + (withMsg ? " The message is the launch-time next turn." : " No new turn: it opens idle, and no CREW IDLE is pushed.");
+      put("lTab", "🔧 <project>:<name>", "ok"); put("lSess", "same session, same context", "ok");
+      put("lState", withMsg ? "working" : "awaiting-input", withMsg ? "acc" : "ok");
+    }
+  }
+  document.getElementById("step").textContent = step;
+  document.getElementById("why").textContent = why;
+}
+document.getElementById("kSide").onclick = () => { kind = "side"; render(); };
+document.getElementById("kCrew").onclick = () => { kind = "crew"; render(); };
+render();
+</script>
+</div></body></html>

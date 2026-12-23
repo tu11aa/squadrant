@@ -237,6 +237,10 @@ But once there is a real ACK, most retries lose their reason to exist — squadr
 today only because it cannot tell whether a message arrived.
 
 - `accepted` / `queued` / `held` → **never retry**. Surface `held` to the operator.
+  *(#1177/#1218 amendment: the channel still never retries. The captain mailbox's receipts layer, one level up, re-offers a
+  handed entry that no captain hook acked, but only once the captain is idle (no turn running, no question or permission
+  prompt open) and at least 90 s apart, well outside the 30 s dedup window. See
+  [`reference.md` § Mailbox receipts](../reference.md#mailbox-receipts-1177).)*
 - Retry **only** on transport error (`ECONNREFUSED`, timeout), and the body **must** vary —
   carry an attempt counter in the `<cross-session-message>` wrapper.
 - `gone` / `unsupported` → fall back to the pane **once**, logged, never looping.

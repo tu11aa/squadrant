@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["src/**/*.test.ts", "packages/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "packages/**/*.test.ts", "test/**/*.test.ts"],
     exclude: ["dist/**", "**/node_modules/**", "packages/**/dist/**"],
     // Bound the worker pool so a cockpit test run can't balloon RAM. By default
     // vitest forks ~one worker per core (12 on this machine, ~80–100 MB each ≈

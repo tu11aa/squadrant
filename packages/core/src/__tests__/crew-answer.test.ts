@@ -150,7 +150,7 @@ describe("runCrewAnswer", () => {
     const readModalOptions = vi.fn().mockResolvedValueOnce({ options, axis: "vertical" }).mockResolvedValueOnce(null);
     await runCrewAnswer(PROJECT, "crew-1", "2", runtime, "workspace:1", { readModalOptions }, { text: "x" });
     const calls = [...vi.mocked(runtime.sendKeyToPane).mock.calls, ...vi.mocked(runtime.pasteToPane).mock.calls];
-    expect(calls.length).toBe(4);
+    expect(calls.length).toBe(3);
     for (const c of calls) expect(c[2]).toEqual(FORCE);
   });
 
@@ -174,9 +174,27 @@ describe("runCrewAnswer", () => {
       PROJECT, "crew-1", "2", runtime, "workspace:1", { readModalOptions }, { text: "Use branch main" },
     );
     expect(runtime.pasteToPane).toHaveBeenCalledWith(expect.anything(), "Use branch main", FORCE);
-    // Down (to option 2), Enter (select), then a second Enter to submit the typed text.
-    expect(runtime.sendKeyToPane).toHaveBeenCalledTimes(3);
-    expect(runtime.sendKeyToPane).toHaveBeenLastCalledWith(expect.anything(), "Enter", FORCE);
+    // #1223: Down (onto the free-text row), the text, then ONE Enter to submit it.
+    // An Enter before the text submits the empty field ("Declined to answer").
+    const order = [
+      ...vi.mocked(runtime.sendKeyToPane).mock.invocationCallOrder.map((n, i) => [n, vi.mocked(runtime.sendKeyToPane).mock.calls[i][1]] as const),
+      ...vi.mocked(runtime.pasteToPane).mock.invocationCallOrder.map((n) => [n, "paste"] as const),
+    ].sort((a, b) => a[0] - b[0]).map(([, k]) => k);
+    expect(order).toEqual(["Down", "paste", "Enter"]);
+  });
+
+  it("--text on a regular option keeps select-then-type (e.g. a permission 'No, and tell Claude …')", async () => {
+    const existing = { ...makePaneRef(), title: "🔧 myproj:crew-1" };
+    const runtime = makeRuntime([existing]);
+    const options: ModalOption[] = [
+      { index: 1, label: "Yes", highlighted: true },
+      { index: 2, label: "No, and tell Claude what to do differently (esc)", highlighted: false },
+    ];
+    const readModalOptions = vi.fn().mockResolvedValueOnce({ options, axis: "vertical" }).mockResolvedValueOnce(null);
+    await runCrewAnswer(PROJECT, "crew-1", "2", runtime, "workspace:1", { readModalOptions }, { text: "use main" });
+    expect(vi.mocked(runtime.sendKeyToPane).mock.calls.map((c) => c[1])).toEqual(["Down", "Enter", "Enter"]);
+    expect(vi.mocked(runtime.pasteToPane).mock.invocationCallOrder[0])
+      .toBeGreaterThan(vi.mocked(runtime.sendKeyToPane).mock.invocationCallOrder[1]);
   });
 
   it("logs which option it is about to select before driving it", async () => {

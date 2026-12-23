@@ -209,6 +209,11 @@ describe("computeRulesInjection — false positives (flooros captain feedback)",
     const text = prompt(`📨 captain:app → task · taskId: ef2630e1 Full task is at ${brief} — cat it and follow it exactly.`, "fp8");
     expect(text).toContain("git.branch-naming");
   });
+  it("classifies by the 📨 header inside Claude Code's paste wrapper (#1124: pane delivery is a bracketed paste)", () => {
+    const pasted = (inner: string) => `\n\n<pasted_content id="1bf0">\n${inner}\n</pasted_content id="1bf0">\n`;
+    for (const h of ["📨 crew:x → done · taskId: a · seq: 1\nmerged", "📨 daemon · seq: 2\nhi"]) expect(isSystemPrompt(pasted(h)), h).toBe(true);
+    for (const h of ["📨 captain:app → crew.send\nfix it", "📨 captain:app → task · taskId: a\nbrief"]) expect(isSystemPrompt(pasted(h)), h).toBe(false);
+  });
   it("squadrant notices behind a 📨 header are system prompts; captain / thread / telegram / first-turn messages are not", () => {
     for (const h of ["📨 crew:x → done · taskId: a · seq: 1\nmerged", "📨 daemon · seq: 2\nhi", "📨 side:r · seq: 3\nhandoff"]) expect(isSystemPrompt(h)).toBe(true);
     for (const h of ["📨 captain:app → crew.send\nfix it", "📨 telegram:@tu · seq: 4\nhi", "📨 thread:ab · seq: 5\nd", "📨 captain:app → task · taskId: a\nbrief"]) expect(isSystemPrompt(h)).toBe(false);

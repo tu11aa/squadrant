@@ -262,6 +262,20 @@ describe("ensureRuntimeSynced", () => {
     ).toBe('{"name":"squadrant"}');
   });
 
+  it("mirrors hooks/ into plugin-crew and prunes stale files (#1245)", () => {
+    const { sourceRoot, runtimeRoot } = setupSource();
+    write(path.join(sourceRoot, "plugin", "hooks", "hooks.json"), "{}");
+    write(path.join(sourceRoot, "plugin", "hooks", "register.ts"), "export {}");
+    write(path.join(runtimeRoot, "plugin-crew", "hooks", "old.ts"), "old");
+
+    ensureRuntimeSynced({ sourceRoot, runtimeRoot });
+
+    const hooks = path.join(runtimeRoot, "plugin-crew", "hooks");
+    expect(fs.readFileSync(path.join(hooks, "hooks.json"), "utf-8")).toBe("{}");
+    expect(fs.existsSync(path.join(hooks, "register.ts"))).toBe(true);
+    expect(fs.existsSync(path.join(hooks, "old.ts"))).toBe(false);
+  });
+
   it("prunes a stale plugin-crew skill dir if CREW_SKILLS shrinks", () => {
     const { sourceRoot, runtimeRoot } = setupSource();
     ensureRuntimeSynced({ sourceRoot, runtimeRoot });

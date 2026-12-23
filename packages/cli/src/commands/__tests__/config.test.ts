@@ -149,6 +149,14 @@ describe("runConfigSetAction — daemon restart gating", () => {
     expect(spy.mock.calls[0][0]).toMatchObject({ noRestart: true });
   });
 
+  it("#1224: restarts (not live-reloads) for a delivery.* key — the delivery loop reads it once at boot", async () => {
+    writeUser(() => {});
+    const spy = vi.fn().mockReturnValue("restarted");
+    await runConfigSetAction({ key: "delivery.reofferAfterMs", value: "20000", doRestart: spy, configPath: cfgPath });
+    expect(spy).toHaveBeenCalledOnce();
+    expect(spy.mock.calls[0][0]).toMatchObject({ reason: expect.stringContaining("delivery.reofferAfterMs"), liveReloadable: false });
+  });
+
   it("marks projects.* keys live-reloadable and telegram.* keys not", async () => {
     writeUser(() => {});
     const spy = vi.fn().mockReturnValue("reloaded");

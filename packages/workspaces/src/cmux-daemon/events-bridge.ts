@@ -216,7 +216,8 @@ export class CmuxEventsBridge {
     // PreToolUse-opened pendingTool never gets a matching close from this
     // bridge, goes stale, and eventually trips a false CREW STALLED on an
     // actually-idle crew.
-    if (f.name === "agent.hook.PostToolUse") {
+    // #1157: a failed tool call fires PostToolUseFailure instead — same close.
+    if (f.name === "agent.hook.PostToolUse" || f.name === "agent.hook.PostToolUseFailure") {
       const p = f.payload ?? {};
       if (p.phase === "received") return;
       const rec = this.deps.resolve({ cwd: p.cwd, source: p._source ?? f.source, sessionId: p.session_id });

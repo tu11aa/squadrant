@@ -15,7 +15,8 @@ import { createDelivery } from "../daemon/delivery-loop.js";
 import { createStore } from "../store.js";
 import { LivenessRegistry } from "../daemon/liveness-registry.js";
 import { appendCaptainMessage, readUndelivered } from "../mailbox.js";
-import { foldReceipts, setGeneration, setCaptainBusy, ackReceipt, extractFramedSeqs, MAX_HANDOFFS } from "../receipts.js";
+import { foldReceipts, setGeneration, setCaptainBusy, ackReceipt, extractFramedSeqs, recordCaptainHook, MAX_HANDOFFS, BUSY_CAP_MS } from "../receipts.js";
+import { writeFileSync } from "node:fs";
 import { compactBacklogCount } from "../daemon/captain-compact.js";
 import { createCaptainHold } from "../daemon/captain-hold.js";
 
@@ -168,5 +169,46 @@ describe("delivery-loop receipts (#1177)", () => {
     compacting = false;
     await deliv.deliveryTick!();
     expect(sent).toEqual(["hi", "hi"]); // re-offered after it
+  });
+
+  describe("#1218: an open question or permission prompt holds re-offers for as long as it is open", () => {
+    // The issue's timing: the captain called AskUserQuestion, then sat in the prompt (no tool calls) for 15 min. The
+    // peer socket accepted the message into the session (unconfirmed: the session was neither idle nor busy).
+    const peer = () => {
+      const calls: string[] = [];
+      const claude = { name: "claude-peer", agent: "claude", send: async (_t: string, m: string) => { calls.push(m); return { status: "accepted", via: "claude-peer", confirmed: false }; }, probe: async () => ({ status: "reachable", via: "claude-peer" }) };
+      return { calls, ctx: { captainChannels: { claude }, captainChannelMode: () => "on" } };
+    };
+    const hook = (stateRoot: string, sub: string, payload: Record<string, unknown>, now?: number) =>
+      recordCaptainHook({ stateRoot, project: "p", sub: sub as never, payload: { session_id: "sess-1", ...payload }, ...(now !== undefined ? { now } : {}) });
+    const queuedTranscript = (stateRoot: string, seq: number) => {
+      const t = join(stateRoot, "t.jsonl");
+      writeFileSync(t, JSON.stringify({ type: "attachment", attachment: { type: "queued_command", prompt: `📨 cli → message · seq: ${seq}\nhi` } }) + "\n");
+      return t;
+    };
+
+    for (const [name, open] of [
+      ["AskUserQuestion", (s: string, at: number) => hook(s, "pre-tool-use", { tool_name: "AskUserQuestion" }, at)],
+      ["permission dialog", async (s: string, at: number) => { await hook(s, "pre-tool-use", { tool_name: "Bash" }, at); await hook(s, "permission-request", { tool_name: "Bash" }, at); }],
+    ] as const) {
+      it(`${name}: open past BUSY_CAP_MS, the peer handoff is not duplicated or expired; the turn's Stop acks it once`, async () => {
+        const { calls, ctx } = peer();
+        const { stateRoot, sent, deliv } = setup("claude", 0, ctx);
+        await setGeneration(stateRoot, "p", "sess-1");
+        const opened = Date.now() - BUSY_CAP_MS - 60_000; // the prompt opened 11 min ago
+        await hook(stateRoot, "prompt-submit", { prompt: "go" }, opened);
+        await open(stateRoot, opened);
+        const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
+        for (let i = 0; i < MAX_HANDOFFS + 2; i++) await deliv.deliveryTick!();
+        expect(calls).toHaveLength(1);
+        expect(sent).toEqual([]);
+        expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("handed");
+        // The prompt closes; the turn goes on and ends. Stop acks the copy the turn received mid-turn.
+        await hook(stateRoot, "stop", { transcript_path: queuedTranscript(stateRoot, seq) });
+        for (let i = 0; i < 3; i++) await deliv.deliveryTick!();
+        expect(calls).toHaveLength(1);
+        expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("acked");
+      });
+    }
   });
 });

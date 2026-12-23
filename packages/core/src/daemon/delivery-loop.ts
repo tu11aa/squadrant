@@ -2,7 +2,7 @@
 // Mailbox notification + daemon-direct captain delivery loop (#332).
 import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
 import { statSync } from "node:fs";
-import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, REOFFER_AFTER_MS, BUSY_CAP_MS, STARTUP_HOLD_MS } from "../receipts.js";
+import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, captainBusy as isCaptainBusy, REOFFER_AFTER_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
@@ -21,6 +21,8 @@ import type { PaneRef } from "@squadrant/shared";
 import type { Store } from "../store.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import type { DaemonContext } from "./context.js";
+import { offerSubmit } from "../plugin-control/submit.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 import type { LivenessRegistry } from "./liveness-registry.js";
 
 const CURSOR_SUBSCRIBER = "captain";
@@ -34,11 +36,12 @@ export const SESSION_START_GRACE_MS = 30_000;
 
 // Must-deliver event kinds that bypass the stale-skip path (#474 D1).
 // Includes terminal transitions (done/failed/cancelled), task.blocked, task.timeout (a silent
-// reaper cancel must always reach the captain, #1112), AND task.review:
+// reaper cancel must always reach the captain, #1112), task.overtime (D11's replacement for
+// cancelling a live crew, #1112), AND task.review:
 // a dropped task.blocked leaves the captain waiting forever on a crew question, and a
 // dropped task.review leaves the crew waiting forever on the captain's diff review (#1073).
 // Coalescing (#890) still skips a review superseded by a later review/terminal event.
-const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "task.blocked", "task.review", "task.timeout"]);
+const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "task.blocked", "task.review", "task.timeout", "task.overtime"]);
 
 // #714: the DELIVERY STUCK alert must name the reason that actually fired —
 // a binary modal-vs-everything-else text sent the operator hunting for a draft
@@ -389,6 +392,7 @@ export function createDelivery(
   }
 
   const cmux = daemonCmux;
+  // Read once at boot: delivery.* is listed in DAEMON_CACHED_PREFIXES, so `config set` restarts the daemon (#1224).
   const cfg = loadConfig();
   const deliveries = new Map<string, CaptainDelivery>();
   const deliveryStats = (project: string): CaptainDeliveryStats | undefined => {
@@ -576,6 +580,16 @@ export function createDelivery(
             ? (agent ? ctx.captainChannels?.[agent] : undefined)
             : ctx.captainChannel;
           const mode = ctx.captainChannelMode?.() ?? "off";
+          // #1246: a Claude (or legacy, unresolved) captain can take the message through its in-session
+          // module. Only a pickup counts; the controller's ruling is to ack on pickup, since a re-offer
+          // would submit twice and the typed path never runs after pickup.
+          const moduleCapable = !ctx.captainAgentFor || agent === "claude";
+          const offerModule = async (): Promise<boolean> => {
+            if (!moduleCapable) return false;
+            const r = await offerSubmit(ctx.plugin, { role: "captain", project }, text, { label: `captain ${project}`, log });
+            if (r.sent) ackNow = true;
+            return r.sent;
+          };
 
           if (picked) {
             // #667 slice 4: try the native channel first. A throw here must never
@@ -611,12 +625,23 @@ export function createDelivery(
                 log(`captain-channel ${project}: no live opencode server — falling back to pane`);
               }
             }
-            // claude with a channel: fall through to the pane, unchanged.
+            // claude with a channel: the in-session module, else the pane, unchanged.
+            if (await offerModule()) return;
           } else if (ctx.captainAgentFor && (agent === "claude" || agent === "opencode")) {
             // #786: the daemon knows the agent, and it needs a channel it does not
             // have. Never guess at a pane.
+            if (await offerModule()) return;
             if (mode !== "off") throw new DeferDelivery(null, "no-channel");
           }
+
+          if (!picked && !ctx.captainAgentFor) {
+            if (await offerModule()) return;
+            // #1100: the peer channel is still being built at boot — wait for it instead of typing
+            // into the pane (the pane path re-enters draft/ghost/modal deferral and is not a receipt).
+            if (ctx.captainChannelBuilding) throw new DeferDelivery(null, "no-channel");
+          }
+          // #1246: the module may know the box holds a draft or a dialog; that only defers.
+          if (moduleCapable) { const d = moduleInputDefer(ctx.plugin, { role: "captain", project }); if (d) throw d; }
 
           // #786: carry the captain's agent into the pane path so it picks the
           // right input-box grammar — the opencode gate vs the claude parser.
@@ -663,7 +688,7 @@ export function createDelivery(
         }
         const genRec = await readGeneration(stateRoot, project);
         const gen = genRec?.generation ?? null;
-        const captainBusy = genRec?.busyAt !== undefined && Date.now() - genRec.busyAt < BUSY_CAP_MS;
+        const captainBusy = isCaptainBusy(genRec, Date.now(), cfg.delivery?.busyCapMs);
         const handoffReceipt = async (seq: number): Promise<void> => {
           await recordReceipt({ stateRoot, project, seq, stage: "handed", gen: gen ?? undefined });
           // The command workspace is no captain session: no captain hook acks it, so its handoff is its ack.
@@ -687,7 +712,7 @@ export function createDelivery(
           // Re-read just before typing: an ack (or a busy mark) may have landed since the pass began.
           const nowRec = (await foldReceipts(stateRoot, project)).get(r.seq);
           const g = await readGeneration(stateRoot, project);
-          const busyNow = g?.busyAt !== undefined && Date.now() - g.busyAt < BUSY_CAP_MS;
+          const busyNow = isCaptainBusy(g, Date.now(), cfg.delivery?.busyCapMs);
           if (nowRec?.stage !== "handed" || offerVerdict(nowRec, g?.generation ?? null, Date.now(), reofferMs, busyNow) !== "offer") continue;
           const res = await d.deliver({ ...e, message: frameEntry(project, e, body) }, sendFn);
           if ("delivered" in res) {

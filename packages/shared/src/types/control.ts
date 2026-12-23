@@ -125,9 +125,22 @@ export interface TaskRecord {
    *  captain — it will self-resume on its own notification — so the
    *  turn.completed veto treats pendingMonitor the same as pendingTool. Cleared
    *  only by a genuine new turn boundary (task.started/blocked/review/
-   *  turn.started/input-approval-requested), or by the watchdog once it has been
-   *  outstanding past MONITOR_STALL_BUDGET_MS (treated as abandoned). */
+   *  turn.started/input-approval-requested), by a terminal transition or reopen
+   *  (#961), or by the watchdog once it has been outstanding past
+   *  MONITOR_STALL_BUDGET_MS — the longest timeout a Monitor can have, so the
+   *  watch is over by then (#961: cleared, never a stall). */
   pendingMonitor?: { since: number };
+  /** #997: the question of the current blocked episode that already got its one
+   *  CREW BLOCKED REMINDER (#857). Persisted so a daemon restart does not remind
+   *  again; cleared each time the task enters 'blocked'. */
+  blockedRenudgedFor?: string;
+  /** #1112 (spec D11): the working stretch (workingStretchStartedAt, else
+   *  createdAt) that already got its CREW OVERTIME. Persisted so it fires once
+   *  per stretch, across restarts. */
+  overtimeNotifiedFor?: number;
+  /** #1226: the current `blocked` came from a permission prompt (not a crew question), so an
+   *  idle_prompt (denied/cancelled prompt, crew idle at its input) may clear it. */
+  blockedOnPermission?: true;
   /** #466: epoch ms when the spawn path positively confirmed the first turn was
    *  delivered (paste rendered in the box → box emptied = submitted). Unset means
    *  either the crew was spawned before this field existed, OR delivery was never
@@ -149,7 +162,9 @@ export type ControlEvent =
   | { type: "task.started"; id: string; pid?: number; sessionId?: string }
   | { type: "task.progress"; id: string; note?: string; tool?: string }
   | { type: "heartbeat"; id: string }
-  | { type: "task.blocked"; id: string; reason: string; question: string }
+  // #1226: `permission` marks a block raised by a permission prompt (PermissionRequest /
+  // permission Notification), the only block an idle prompt may later clear.
+  | { type: "task.blocked"; id: string; reason: string; question: string; permission?: true }
   // #599: explicit review-gate checkpoint — parallel to task.blocked/task.done
   // but NOT terminal. Emitted by `squadrant crew signal review` once the crew
   // has committed to crew/<name> and wants the captain to inspect the diff
@@ -169,7 +184,9 @@ export type ControlEvent =
   // when the agent's turn-end payload carries one. Core classifies it.
   // `reply` is stamped by the daemon (never an agent): this is the first turn-end
   // after a captain message to the crew, i.e. the answer to the captain.
-  | { type: "task.turn.completed"; id: string; turnId: string; lastMessage?: string; reply?: boolean }
+  // #1226: `idlePrompt` = Claude's idle_prompt Notification (the input box sat idle ~60s with
+  // nothing pending). A deny or Esc fires no Stop, so this is the only turn-end such a turn gets.
+  | { type: "task.turn.completed"; id: string; turnId: string; lastMessage?: string; reply?: boolean; idlePrompt?: true }
   // #763: a crew's turn died on an API error (e.g. 529/overload) — Claude's
   // StopFailure hook. Anti-#2576: NOT task.failed — a hook may never
   // terminalize a task. Structurally identical to task.turn.completed (same
@@ -186,7 +203,8 @@ export type ControlEvent =
   // Reopen: the only event allowed to revive a terminal task. Emitted by
   // `squadrant crew send` when the target crew's daemon task is in a terminal
   // state, allowing the next `signal done` to be a real transition.
-  | { type: "task.reopened"; id: string }
+  // #1064: `crew resume` without a message reopens to awaiting-input (no turn is running).
+  | { type: "task.reopened"; id: string; awaitingInput?: true }
   // Synthetic events: emitted by the daemon (watchdog / reconcile) purely as
   // notify payloads. They are never sent over the wire and the reducer treats
   // them as no-ops; the watchdog has already updated state directly.
@@ -214,7 +232,12 @@ export type ControlEvent =
   | { type: "task.warn"; id: string; message: string }
   // #225: emitted by the sweep when a task's wall-clock age exceeds the ceiling.
   // Notify-only (detect-first, #77); reducer is a no-op.
+  // Since #1112 (spec D11) only a headless task is cancelled on timeout; a live
+  // interactive crew gets task.overtime instead.
   | { type: "task.timeout"; id: string; taskTimeoutMs: number }
+  // #1112 (spec D11): an interactive crew past the ceiling whose surface is alive
+  // (or cannot be checked). Notify-only: no state change, the captain decides.
+  | { type: "task.overtime"; id: string; taskTimeoutMs: number }
   | { type: "task.reconcile-failed"; id: string; reason: string }
   // Emitted by runCrewClose before closing the pane; transitions a non-terminal
   // task to the absorbing 'cancelled' state. Silent: captain initiated the close

@@ -48,11 +48,13 @@ export interface SessionDeliveryDeps {
   channel?: ControlChannel;
   /** The #1087 confirmed-submit chokepoint. */
   sendToPane: (pane: PaneRef, text: string) => Promise<{ delivered: boolean; blockedByModal?: boolean; reason?: "no-agent" }>;
+  /** #1246: offer the text to the session's in-session module; true when it took it. Bound per session, claude only. */
+  pluginSubmit?: (text: string) => Promise<boolean>;
   log?: (m: string) => void;
 }
 
 export interface SessionDelivery {
-  via: "peer" | "pane";
+  via: "peer" | "pane" | "plugin";
   /** One-line description for the CLI success line. */
   detail: string;
 }
@@ -80,14 +82,24 @@ export async function deliverToSession(
   text: string,
   deps: SessionDeliveryDeps,
 ): Promise<SessionDelivery> {
+  const viaPlugin = async (): Promise<SessionDelivery | undefined> =>
+    (await deps.pluginSubmit?.(text)) ? { via: "plugin", detail: "in-session module" } : undefined;
   if (pinned) {
-    if (!deps.channel) throw new Error("not delivered: the peer channel is unavailable (receipt listener could not start); the session was not touched.");
+    if (!deps.channel) {
+      const p = await viaPlugin();
+      if (p) return p;
+      throw new Error("not delivered: the peer channel is unavailable (receipt listener could not start); the session was not touched.");
+    }
     const outcome: DeliveryOutcome = await deps.channel.send(socketPath, text);
     deps.log?.(`session-delivery ${pane.surfaceId}: ${fallsBackToPane(outcome) ? outcome.status : describeOutcome(outcome)}`);
     // accepted / queued / held all reached the session (or a human gate in front of it).
     if (!fallsBackToPane(outcome)) return { via: "peer", detail: peerDetail(outcome) };
+    const p = await viaPlugin();
+    if (p) return p;
     throw new Error("not delivered: the session is no longer running (its claude exited, or the message was denied or expired). Relaunch it (`thread resume`, or `side spawn`).");
   }
+  const viaModule = await viaPlugin();
+  if (viaModule) return viaModule;
   const r = await deps.sendToPane(pane, text);
   if (r.delivered) return { via: "pane", detail: "pane, submit confirmed" };
   if (r.reason === "no-agent") throw new Error("not delivered: no agent input box is visible in that pane — the agent has exited or is showing a screen squadrant does not recognise (nothing was typed).");

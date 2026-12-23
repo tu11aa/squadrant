@@ -1,7 +1,7 @@
 import { execSync } from "node:child_process";
 import type { AgentDriver, AgentProbeResult, AgentSession, SpawnOptions, AgentResult } from "./types.js";
 import { listClaudeSessions } from "../sessions/claude-sessions.js";
-import { isolatedClaudeFlags } from "@squadrant/shared";
+import { isolatedClaudeFlags, runtimeDir } from "@squadrant/shared";
 import { styledPromptFile } from "@squadrant/core";
 
 export function createClaudeDriver(): AgentDriver {
@@ -39,7 +39,10 @@ export function createClaudeDriver(): AgentDriver {
 
       // A pre-generated id: squadrant knows the transcript path from dispatch,
       // and cmux's wrapper skips injecting its own when one is explicit.
-      if (opts.sessionId) {
+      // #1064/#1065: a resume reopens that recorded session instead.
+      if (opts.resumeSessionId) {
+        cmd += ` --resume ${opts.resumeSessionId}`;
+      } else if (opts.sessionId) {
         cmd += ` --session-id ${opts.sessionId}`;
       }
 
@@ -80,7 +83,7 @@ export function createClaudeDriver(): AgentDriver {
       // synced by ensureRuntimeSynced — the harness lists only skills that
       // role actually needs, instead of all 16 squadrant ships.
       const pluginSubdir = opts.role === "crew" ? "plugin-crew" : "plugin";
-      const pluginDir = `${process.env.HOME}/.config/squadrant/${pluginSubdir}`;
+      const pluginDir = `${runtimeDir()}/${pluginSubdir}`;
       cmd += ` --plugin-dir ${pluginDir}`;
 
       // `--add-dir <dir>` is variadic and would swallow a following positional

@@ -249,6 +249,15 @@ export function resolveCaptainChannelMode(
   return v && CONTROL_CHANNEL_MODES.has(v) ? (v as ControlChannelMode) : "on";
 }
 
+/** #1245 Claude plugin control switch. Unset or invalid ⇒ "on"; read per offer. */
+export type PluginControlMode = "off" | "on";
+
+export function resolvePluginControlMode(
+  defaults: { pluginControl?: string } | undefined,
+): PluginControlMode {
+  return defaults?.pluginControl === "off" ? "off" : "on";
+}
+
 /** #667 per-agent control-channel rollout position. Unset ⇒ "off". */
 export type ControlChannelMode = "off" | "shadow" | "on";
 
@@ -302,11 +311,15 @@ export interface SquadrantConfig {
     stableProbePolls?: number;
     /** #1177: re-offer a handed-but-unacked captain message after this many ms. Default: 90000. */
     reofferAfterMs?: number;
+    /** #1177/#1218: a captain busy mark not refreshed for this many ms reads idle (an open prompt never does). Default: 600000. */
+    busyCapMs?: number;
   };
   defaults: {
     maxCrew: number;
     /** #1016: cap on OPEN captain discussion threads (parked ones are free). Default: 3. */
     maxThreads?: number;
+    /** #1065: `squadrant launch` resumes unfinished side sessions when it (re)creates the captain workspace. Default: true. */
+    sideAutoResume?: boolean;
     worktreeDir: string;
     teammateMode: string;
     permissions: PermissionConfig;
@@ -354,6 +367,9 @@ export interface SquadrantConfig {
      *  crews): a captain merges PRs and spawns crews, so an operator may want
      *  crew delivery on while captain delivery is still off. */
     captainChannel?: ControlChannelMode;
+    /** #1245 in-session Claude control module (compact). Unset or invalid ⇒ "on".
+     *  Read per offer, so flipping it needs no daemon restart. */
+    pluginControl?: PluginControlMode;
     /** #667 per-agent control-channel rollout. Absent ⇒ every agent "off".
      *  Read per send, so flipping a position needs no daemon restart.
      *    off     unchanged behaviour — the channel code path is not entered

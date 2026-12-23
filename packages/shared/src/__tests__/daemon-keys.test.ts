@@ -13,6 +13,11 @@ describe("isDaemonCachedKey", () => {
       "projects.brove",
       "status.enabled",
       "status.stableAwakeMs",
+      // #1224: the delivery loop reads delivery.* once at boot (any key, current or future)
+      "delivery.reofferAfterMs",
+      "delivery.maxDeferDeliveries",
+      "delivery.stableProbePolls",
+      "delivery.busyCapMs",
     ]) {
       expect(isDaemonCachedKey(k), k).toBe(true);
     }

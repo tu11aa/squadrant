@@ -26,6 +26,8 @@ export function formatLifecycle(project: string, ev: ControlEvent): string {
       return `❓ [${project}] INPUT NEEDED · ${ev.id}\n${ev.question}`;
     case "task.timeout":
       return `⏱️ [${project}] CREW TIMEOUT · ${ev.id}`;
+    case "task.overtime":
+      return `⏱️ [${project}] CREW OVERTIME · ${ev.id} (still running, not cancelled)`;
     default:
       return `ℹ️ [${project}] ${ev.type} · ${ev.id}`;
   }

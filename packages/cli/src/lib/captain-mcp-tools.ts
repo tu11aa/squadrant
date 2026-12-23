@@ -1,17 +1,18 @@
 // Captain-side tools of `squadrant mcp` (#1029). Each tool calls the same function its CLI command runs; this file is
 // only the tool table, the argument plumbing and the role filter. Tools are listed only to a captain session
-// (SQUADRANT_ROLE=captain, no crew id): crews see `crew_signal_*` alone and every other session sees nothing new.
+// (SQUADRANT_ROLE=captain, no crew id): crews see `crew_signal_*` alone; thread, side and plain sessions see no tools (#1103).
 // Deliberately absent (operator in the loop): crew approve/merge, crew answer, crew close --force, config/profile edits.
 import { stripVTControlCharacters } from "node:util";
 import { loadConfig, stateRoot } from "@squadrant/shared";
-import { resolveCurrentProject, readUndelivered, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
+import { resolveCurrentProject, readUndelivered, crewSendLine, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
+  runCrewResume, crewResumedLine,
 } from "../commands/crew.js";
 import { renderCrewTasks, squadrantdCall } from "../commands/crew-control.js";
 import { requestCrewCompact } from "./crew-compact.js";
 import { runThreadOpen, runThreadPark, runThreadResume, threadListLines, formatOpened } from "../commands/thread.js";
-import { runSideSpawn, runSideSend } from "../commands/side.js";
+import { runSideSpawn, runSideSend, runSideResume } from "../commands/side.js";
 import { runPing, formatPingResult } from "../commands/ping.js";
 import { runDispatch, formatDispatchResult } from "../commands/dispatch.js";
 import { runCaptainCompact, compactQueuedLine } from "../commands/captain.js";
@@ -22,7 +23,7 @@ import { tailLines } from "../commands/crew-output.js";
 
 export type McpRole = "crew" | "captain" | "other";
 
-/** Crew wins over captain; anything unrecognised is "other" and gets no captain tools. */
+/** Crew wins over captain; anything unrecognised (thread, side, plain) is "other" and gets no tools. */
 export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
   if (env.SQUADRANT_CREW_TASK_ID) return "crew";
   return env.SQUADRANT_ROLE === "captain" ? "captain" : "other";
@@ -30,9 +31,9 @@ export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
 
 /** The real functions behind the tools; tests pass fakes. */
 export const realDeps = {
-  buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact,
+  buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, renderCrewTasks, runCrewRead, readCrewMsg, runCrewClose, requestCrewCompact, runCrewResume,
   runThreadOpen, runThreadPark, runThreadResume, threadListLines,
-  runSideSpawn, runSideSend, runPing, runDispatch, runCaptainCompact,
+  runSideSpawn, runSideSend, runSideResume, runPing, runDispatch, runCaptainCompact,
   runRulesSearch, readUndelivered,
   /** The session's own project (from cwd), or null. */
   currentProject: (): string | null => resolveCurrentProject(loadConfig()),
@@ -95,9 +96,9 @@ export function createCaptainTools(): CaptainTool[] {
       async run(a, p, d) {
         const name = need(a, "name");
         const hint = await d.crewSendGuard(p, name, { noCompact: bool(a, "no_compact") });
-        const { reopened, stateWarning } = await d.runCrewSend(p, name, need(a, "message"));
+        const { reopened, stateWarning, delivery } = await d.runCrewSend(p, name, need(a, "message"));
         if (stateWarning) throw new Error(`Sent to ${p}:${name}, but ${stateWarning}`);
-        return [hint ? `⚠ ${hint}` : "", reopened ? "↻ Task was terminal — reopened to working" : "", `✔ Sent to ${p}:${name}`].filter(Boolean).join("\n");
+        return [hint ? `⚠ ${hint}` : "", reopened ? "↻ Task was terminal — reopened to working" : "", crewSendLine(p, name, delivery)].filter(Boolean).join("\n");
       },
     },
     {
@@ -153,6 +154,15 @@ export function createCaptainTools(): CaptainTool[] {
       },
     },
     {
+      name: "crew_resume", project: "default", required: ["target"],
+      description: "Reopen a closed crew in a new tab with its recorded claude session (same task, worktree, branch). Same as `squadrant crew resume`.",
+      fields: {
+        project: PROJECT, target: { type: "string", description: "Crew name or task id (8+ char prefix)." },
+        message: { type: "string", description: "Next turn for the resumed crew (default: none, it opens idle)." },
+      },
+      run: async (a, p, d) => crewResumedLine(await d.runCrewResume(p, need(a, "target"), { message: str(a, "message") })),
+    },
+    {
       name: "thread_open", project: "default", required: ["topic"],
       description: "Fork the captain into a new tab for one discussion topic. Same as `squadrant thread open`.",
       fields: { project: PROJECT, topic: { type: "string", description: "Topic of the discussion." }, crews: { type: "array", description: "Related crew names." } },
@@ -201,6 +211,15 @@ export function createCaptainTools(): CaptainTool[] {
       },
     },
     {
+      name: "side_resume", project: "default", required: ["name"],
+      description: "Reopen an unfinished side session in a new tab with its recorded session. Same as `squadrant side resume`.",
+      fields: { project: PROJECT, name: NAME("Side session") },
+      async run(a, p, d) {
+        const pane = await d.runSideResume(p, need(a, "name"));
+        return `✔ Side session '${pane.title}' resumed (${pane.surfaceId})`;
+      },
+    },
+    {
       name: "side_send", project: "default", required: ["name", "message"],
       description: "Send a follow-up message to a side session. Same as `squadrant side send`.",
       fields: { project: PROJECT, name: NAME("Side session"), message: { type: "string", description: "Message to send." } },
@@ -222,10 +241,10 @@ export function createCaptainTools(): CaptainTool[] {
       description: "Dispatch a tracked task to another project; reports back on settle. Same as `squadrant dispatch`.",
       fields: {
         project: TARGET, task: { type: "string", description: "Task description." },
-        provider: { type: "string", description: "claude|opencode|codex (default claude)." }, mode: { type: "string", description: "headless|interactive (default headless)." },
+        provider: { type: "string", description: "claude|opencode|codex (headless default claude; interactive default: the target project's crew routing)." }, mode: { type: "string", description: "headless|interactive (default headless). Either way a crew starts in the target project." },
       },
       async run(a, p, d) {
-        const result = await d.runDispatch(p, need(a, "task"), { provider: (str(a, "provider") ?? "claude") as never, mode: (str(a, "mode") ?? "headless") as never });
+        const result = await d.runDispatch(p, need(a, "task"), { provider: str(a, "provider") as never, mode: (str(a, "mode") ?? "headless") as never });
         return formatDispatchResult(p, result).join("\n");
       },
     },
@@ -273,9 +292,11 @@ export function createCaptainTools(): CaptainTool[] {
 
 const CAPTAIN_TOOLS = createCaptainTools();
 
-/** The `tools/list` payload for this session's role. Captain tools all carry alwaysLoad; the crew and "other" lists are the existing crew-signal list. */
+/** The `tools/list` payload for this session's role. Captain tools all carry alwaysLoad; the crew list is the crew-signal list; "other" gets none. */
 export function mcpToolList(env: NodeJS.ProcessEnv = process.env) {
-  if (mcpRole(env) !== "captain") return crewSignalToolList(env);
+  const role = mcpRole(env);
+  if (role === "other") return [];
+  if (role === "crew") return crewSignalToolList(env);
   return CAPTAIN_TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
@@ -288,7 +309,7 @@ export function mcpToolList(env: NodeJS.ProcessEnv = process.env) {
   }));
 }
 
-/** Route a call: a captain session reaches only the captain tools, any other role only the crew-signal tools. */
+/** Route a call: a captain session reaches only the captain tools, a crew only the crew-signal tools, any other session nothing. */
 export async function callMcpTool(
   name: string,
   args: Args,
@@ -296,7 +317,9 @@ export async function callMcpTool(
   env: NodeJS.ProcessEnv = process.env,
   deps: CaptainDeps = realDeps,
 ): Promise<CrewSignalToolResult> {
-  if (mcpRole(env) !== "captain") return callCrewSignalTool(name, args, signalDeps);
+  const role = mcpRole(env);
+  if (role === "crew") return callCrewSignalTool(name, args, signalDeps);
+  if (role === "other") return { text: `tool '${name}' is not available in this session`, isError: true };
   const tool = CAPTAIN_TOOLS.find((t) => t.name === name);
   if (!tool) return { text: `unknown tool '${name}'`, isError: true };
   try {

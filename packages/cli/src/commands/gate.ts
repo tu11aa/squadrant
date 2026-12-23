@@ -16,7 +16,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { sendRequest } from "@squadrant/core";
-import { reportSessionActivity } from "../lib/session-activity-report.js";
+import { reportPermissionWaiting } from "../lib/captain-receipts.js";
 import {
   GateDecisionCache,
   createSquadrantAutoGate,
@@ -356,7 +356,7 @@ export function gateCommand(): Command {
         sendEvent: async (project, ev) => {
           await sendRequest(SOCK, { kind: "event", project, event: ev });
         },
-        reportWaiting: () => reportSessionActivity("permission-request", payload),
+        reportWaiting: () => reportPermissionWaiting(payload),
       });
       process.exit(0);
     });

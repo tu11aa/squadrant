@@ -121,15 +121,10 @@ export interface BootWorkspaceOpts {
   workspaceName: string;
   agentCmd: string;
   cwd?: string;
-  navigate?: boolean;
   forceFresh?: boolean;
   pinToTop?: boolean;
   initialPrompt?: string;
   classifyScreen?: (screen: string) => StartupSurfaceState;
-  /** CLI-edge: select/focus a workspace by ID (e.g. cmuxLocal select-workspace). */
-  selectWorkspace?: (workspaceId: string) => void;
-  /** CLI-edge: return the currently focused workspace ID, or null on error. */
-  getCurrentWorkspace?: () => string | null;
   onStoppingStale?: (name: string) => void;
   onAlreadyExists?: (name: string) => void;
   onCreated?: (name: string) => void;
@@ -166,7 +161,7 @@ async function waitForSocketRelease(sockPath: string, timeoutMs: number): Promis
 export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
   const {
     runtime, workspaceName, agentCmd, cwd,
-    navigate = false, forceFresh = false, pinToTop = false, initialPrompt,
+    forceFresh = false, pinToTop = false, initialPrompt,
   } = opts;
 
   const existing = await runtime.status(workspaceName);
@@ -182,14 +177,8 @@ export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
     }
   } else if (existing) {
     opts.onAlreadyExists?.(workspaceName);
-    opts.selectWorkspace?.(existing.id);
     return;
   }
-
-  // Capture current workspace so we can navigate back after spawning.
-  // TODO(runtime): current-workspace not yet abstracted on RuntimeDriver.
-  const rawCurrent = opts.getCurrentWorkspace?.() ?? null;
-  const currentRef = rawCurrent?.match(/workspace:\d+/)?.[0];
 
   const ref = await runtime.spawn({
     name: workspaceName,
@@ -208,13 +197,6 @@ export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
     void deliverStartupPrompt(runtime, ref.id, initialPrompt, {
       classifyScreen: opts.classifyScreen,
     });
-  }
-
-  // TODO(runtime): select not yet abstracted on RuntimeDriver.
-  if (navigate) {
-    opts.selectWorkspace?.(ref.id);
-  } else if (currentRef) {
-    opts.selectWorkspace?.(currentRef);
   }
 
   opts.onCreated?.(workspaceName);
@@ -246,11 +228,8 @@ export interface LaunchOneOpts {
   agentCmdFactory: (forceFresh: boolean) => string;
   initialPrompt?: string;
   runtime: RuntimeDriver;
-  navigate?: boolean;
   pinToTop?: boolean;
   classifyScreen?: (screen: string) => StartupSurfaceState;
-  selectWorkspace?: (workspaceId: string) => void;
-  getCurrentWorkspace?: () => string | null;
   onFreshReason?: (reason: string) => void;
   onStoppingStale?: (name: string) => void;
   onAlreadyExists?: (name: string) => void;
@@ -334,13 +313,10 @@ export async function launchOneWorkspace(opts: LaunchOneOpts): Promise<void> {
     workspaceName: opts.workspaceName,
     agentCmd,
     cwd: opts.cwd,
-    navigate: opts.navigate,
     forceFresh,
     pinToTop: opts.pinToTop,
     initialPrompt: opts.initialPrompt,
     classifyScreen: opts.classifyScreen,
-    selectWorkspace: opts.selectWorkspace,
-    getCurrentWorkspace: opts.getCurrentWorkspace,
     onStoppingStale: opts.onStoppingStale,
     onAlreadyExists: opts.onAlreadyExists,
     onCreated: opts.onCreated,

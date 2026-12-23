@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendCaptainMessage } from "./mailbox.js";
+import { EXPLICIT_BLOCK_REASON } from "./state-machine.js";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
 import { TERMINAL_STATES, stateRoot, appliedKeyFor } from "@squadrant/shared";
 import { scanCitations, readBranchOnlyMessages, type CiteText } from "./knowledge/cite.js";
@@ -65,7 +66,7 @@ export function buildSignalRequest(
       ...(o.message !== undefined ? { message: o.message } : {}),
     };
   } else if (signal === "blocked") {
-    event = { type: "task.blocked", id: taskId, reason: "crew signaled blocked", question: o.question ?? "" };
+    event = { type: "task.blocked", id: taskId, reason: EXPLICIT_BLOCK_REASON, question: o.question ?? "" };
   } else if (signal === "review") {
     // #599: review-gate checkpoint — crew has committed to crew/<name> and
     // wants the captain to inspect the diff before push+PR. Not terminal.

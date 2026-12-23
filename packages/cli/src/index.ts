@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { ensureRuntimeSynced, readConfigFileSync, writeConfigFileSync, isolatedConfigDir } from "@squadrant/shared";
+import { ensureRuntimeSynced, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
 import { ensureDaemon, isOperatorInitiatedCommand, isReadOnlyCrewCommand, isReadOnlyTopLevelCommand } from "@squadrant/core";
 import { syncShippedOpencodeSkills } from "@squadrant/agents";
 import { doctorCommand } from "./commands/doctor.js";
@@ -71,10 +71,12 @@ const isolated = isolatedConfigDir() !== null || process.argv[2] === "dev";
 // Self-heal the runtime copy of source-managed dirs before any command runs,
 // so source changes (skills, role templates, scripts) can never silently
 // drift from ~/.config/squadrant. Never throws.
-if (!isolated) {
+// #1245: sync everywhere except `dev` itself; under an isolated config this
+// targets its own runtime dir so dev sessions load this build's plugin and templates.
+if (process.argv[2] !== "dev") {
   ensureRuntimeSynced({
     sourceRoot: join(__dirname, ".."),
-    runtimeRoot: join(homedir(), ".config", "squadrant"),
+    runtimeRoot: runtimeDir(),
   });
 }
 

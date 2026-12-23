@@ -171,6 +171,40 @@ export function addWorktree(spec: WorktreeSpec): string {
   return wt;
 }
 
+/** The branch checked out in a worktree; undefined when detached or unreadable. */
+export function worktreeBranch(wtPath: string): string | undefined {
+  try {
+    const b = execFileSync("git", ["-C", wtPath, "rev-parse", "--abbrev-ref", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    return b && b !== "HEAD" ? b : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * #1064/#1065: bring back the pruned worktree of a session being resumed: `git worktree add <path> <branch>` on its
+ * EXISTING branch (no new branch, no base), then the same dependency install as a new worktree. An existing path is
+ * returned as is. Throws when the branch is gone — there is nothing left to resume onto.
+ */
+export function restoreWorktree(repoRoot: string, wtPath: string, branch: string): string {
+  if (fs.existsSync(wtPath)) return wtPath;
+  try {
+    execFileSync("git", ["-C", repoRoot, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { stdio: "pipe" });
+  } catch {
+    throw new Error(`branch '${branch}' no longer exists, so worktree ${wtPath} cannot be recreated`);
+  }
+  // A worktree deleted without `git worktree remove` leaves an admin entry that blocks the add.
+  execFileSync("git", ["-C", repoRoot, "worktree", "prune"], { stdio: "pipe" });
+  execFileSync("git", ["-C", repoRoot, "worktree", "add", wtPath, branch], { stdio: "pipe" });
+  try {
+    installWorktreeDependencies(wtPath);
+  } catch (err) {
+    try { removeWorktree(repoRoot, wtPath, { force: true }); } catch { /* best-effort; the branch is kept either way */ }
+    throw err;
+  }
+  return wtPath;
+}
+
 /** Undo `git worktree add` after a failed install. Best-effort: the original install error is what the caller needs. */
 function cleanupFailedWorktree(spec: WorktreeSpec, wt: string, branch: string): void {
   try {

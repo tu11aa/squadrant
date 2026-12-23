@@ -206,6 +206,18 @@ describe("claude driver — #759 --messaging-socket-path ordering", () => {
       expect(() => driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew", settingsPath: "/tmp/r.json" })).toThrow(/#1046/);
     });
 
+    it("#1245 loads plugin dirs from the isolated runtime dir", () => {
+      process.env.SQUADRANT_CONFIG = "/tmp/sq-dev/config.json";
+      expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew" })).toContain("--plugin-dir /tmp/sq-dev/plugin-crew");
+      expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "command" })).toContain("--plugin-dir /tmp/sq-dev/plugin");
+    });
+
+    it("#1245 default config keeps the production plugin dir byte-identical", () => {
+      delete process.env.SQUADRANT_CONFIG;
+      const home = process.env.HOME;
+      expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew" })).toContain(`--plugin-dir ${home}/.config/squadrant/plugin-crew`);
+    });
+
     it("default config adds no flags", () => {
       delete process.env.SQUADRANT_CONFIG;
       expect(driver.buildCommand({ prompt: "x", workdir: "/tmp/test", role: "crew" })).not.toContain("--setting-sources");
@@ -245,6 +257,15 @@ describe("claude driver — launch-time init prompt", () => {
     expect(cmd).not.toContain("--messaging-socket-path");
     expect(cmd).not.toContain("--session-id");
     expect(cmd).not.toContain(" -p ");
+  });
+
+  it("#1064/#1065: resumeSessionId resumes the recorded session instead of --session-id; the rest is identical", () => {
+    const id = "0b1c2d3e-0000-4000-8000-000000000001";
+    const spawn = driver.buildCommand({ ...base, sessionId: id, addDirs: ["/state/p/t1/brief"] });
+    const resume = driver.buildCommand({ ...base, sessionId: id, resumeSessionId: id, addDirs: ["/state/p/t1/brief"] });
+    expect(resume).toContain(` --resume ${id}`);
+    expect(resume).not.toContain("--session-id");
+    expect(resume).toBe(spawn.replace(`--session-id ${id}`, `--resume ${id}`));
   });
 
   it("single-quotes init paths with spaces and quotes", () => {

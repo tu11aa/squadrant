@@ -21,7 +21,7 @@ vi.mock("node:child_process", () => ({
       // #1087 pane sim: sendToSurface now confirms its submit, so between a `send` and its
       // Enter the box must show the payload (static mocked screens never do). After the
       // Enter the test's own read-screen output stands (its "empty box" = submitted).
-      if (args[0] === "send") paneSim.typed = args[args.length - 1];
+      if (args[0] === "send" || args[0] === "paste") paneSim.typed = args[args.length - 1];
       else if (args[0] === "send-key" && args.includes("Enter")) paneSim.typed = null;
       else if (args[0] === "read-screen" && paneSim.typed !== null) result = paneSim.screen(paneSim.typed);
       cb(null, result ?? "");
@@ -302,6 +302,9 @@ describe("cmux driver", () => {
     // Migrated: 'workspace create' not 'new-workspace'
     expect(cmds.some((c) => c.startsWith("workspace create"))).toBe(true);
     expect(cmds.every((c) => !c.includes("new-workspace"))).toBe(true);
+    // squadrant never changes the operator's focus: the new workspace is created in the background.
+    expect(cmds.find((c) => c.startsWith("workspace create"))).toContain("--focus false");
+    expect(cmds.every((c) => !c.includes("select-workspace") && !c.includes("--focus true"))).toBe(true);
     // Migrated: 'workspace rename id --title name' not 'rename-workspace --workspace id name'
     expect(cmds.some((c) => c.startsWith("workspace rename") && c.includes("--title") && c.includes("test-ws"))).toBe(true);
     expect(cmds.every((c) => !c.includes("rename-workspace"))).toBe(true);
@@ -591,7 +594,7 @@ describe("cmux driver", () => {
     expect(cmds.every((c) => !c.includes("--focus true"))).toBe(true);
   });
 
-  it("spawnInjector visible creates the surface with --focus true and no refocus dance", async () => {
+  it("spawnInjector visible still creates the surface with --focus false (a focused tab switches workspace) and no refocus dance", async () => {
     execFileMock.mockImplementation((_bin: string, args: string[]) => {
       if (args.includes("new-surface")) return "OK surface:8 pane:2 workspace:1";
       return "";
@@ -602,8 +605,8 @@ describe("cmux driver", () => {
       placement: "visible",
     });
     const cmds = execFileMock.mock.calls.map(cmdOf);
-    expect(cmds.some((c) => c.includes("new-surface") && c.includes("--focus true"))).toBe(true);
-    expect(cmds.every((c) => !c.includes("move-surface"))).toBe(true);
+    expect(cmds.some((c) => c.includes("new-surface") && c.includes("--focus false"))).toBe(true);
+    expect(cmds.every((c) => !c.includes("--focus true") && !c.includes("move-surface"))).toBe(true);
   });
 
   it("spawnInjector throws when new-surface returns no surface id", async () => {
@@ -682,12 +685,12 @@ describe("cmux driver", () => {
     // is never handed to real cmux) but broke the actual CLI with
     // "Error: --focus requires a value". Assert the value explicitly so this
     // mock can't drift from cmux's real flag contract again.
-    it("calls cmux diff --branch with base/cwd/workspace and defaults layout=split, focused", async () => {
+    it("calls cmux diff --branch with base/cwd/workspace and defaults layout=split, unfocused", async () => {
       execFileMock.mockReturnValue("");
       await driver.showDiff!({ workspaceId: "workspace:10", cwd: "/repo/wt", base: "develop" });
       const cmd = cmdOf(execFileMock.mock.calls[0]);
       expect(cmd).toBe(
-        "diff --branch --base develop --cwd /repo/wt --workspace workspace:10 --layout split --focus true",
+        "diff --branch --base develop --cwd /repo/wt --workspace workspace:10 --layout split --no-focus",
       );
     });
 
@@ -705,6 +708,12 @@ describe("cmux driver", () => {
       const args = argvOf(execFileMock.mock.calls[0]);
       expect(args).toContain("--no-focus");
       expect(args).not.toContain("--focus");
+    });
+
+    it("passes --focus true only on explicit opt-in", async () => {
+      execFileMock.mockReturnValue("");
+      await driver.showDiff!({ workspaceId: "workspace:10", cwd: "/repo/wt", base: "develop", focus: true });
+      expect(cmdOf(execFileMock.mock.calls[0])).toContain("--focus true");
     });
 
     it("includes --title only when a title is given (no literal 'undefined' arg)", async () => {
@@ -745,7 +754,7 @@ describe("showPatch (#604)", () => {
   it("pipes the patch to `cmux diff -` via stdin — not as an argv entry", async () => {
     await driver.showPatch!({ workspaceId: "workspace:10", patch: "diff --git a/x b/x\n+hi\n" });
     expect(cmdOf(execFileMock.mock.calls[0])).toBe(
-      "diff - --workspace workspace:10 --layout split --focus true",
+      "diff - --workspace workspace:10 --layout split --no-focus",
     );
     expect(stdinEndMock).toHaveBeenCalledWith("diff --git a/x b/x\n+hi\n");
   });
@@ -2315,7 +2324,7 @@ describe("sendKeyToPane / pasteToPane force (cmux 0.65 B2)", () => {
   const onVersion = (out: string) =>
     execFileMock.mockImplementation((_bin: string, args: string[]) => (args.includes("--version") ? out : ""));
   const inputArgv = () =>
-    execFileMock.mock.calls.map(argvOf).filter((a) => a[0] === "send" || a[0] === "send-key");
+    execFileMock.mock.calls.map(argvOf).filter((a) => a[0] === "send" || a[0] === "send-key" || a[0] === "paste");
   beforeEach(() => { execFileMock.mockReset(); resetCmuxInputGuardsCache(); onVersion("cmux 0.65.0 (108) [dda24fbd2]"); });
   afterEach(() => resetCmuxInputGuardsCache());
 
@@ -2324,7 +2333,7 @@ describe("sendKeyToPane / pasteToPane force (cmux 0.65 B2)", () => {
     await driver.pasteToPane(pane, "hi");
     expect(inputArgv()).toEqual([
       ["send-key", "--workspace", "workspace:3", "--surface", "surface:8", "Enter"],
-      ["send", "--workspace", "workspace:3", "--surface", "surface:8", "hi"],
+      ["paste", "--workspace", "workspace:3", "--surface", "surface:8", "--", "hi"],
     ]);
   });
 
@@ -2333,7 +2342,7 @@ describe("sendKeyToPane / pasteToPane force (cmux 0.65 B2)", () => {
     await driver.pasteToPane(pane, "hi", { force: true });
     expect(inputArgv()).toEqual([
       ["send-key", "--force", "--workspace", "workspace:3", "--surface", "surface:8", "Down"],
-      ["send", "--force", "--workspace", "workspace:3", "--surface", "surface:8", "hi"],
+      ["paste", "--force", "--workspace", "workspace:3", "--surface", "surface:8", "--", "hi"],
     ]);
   });
 
@@ -2347,6 +2356,52 @@ describe("sendKeyToPane / pasteToPane force (cmux 0.65 B2)", () => {
   it("sendToPane never forces", async () => {
     await driver.sendToPane(pane, "msg");
     expect(inputArgv().some((a) => a.includes("--force"))).toBe(false);
+  });
+});
+
+// #1124: a long multi-line message typed as keystrokes reached an idle claude crew with its
+// newlines folded and its middle gone — Claude Code guesses paste boundaries in an unbracketed
+// burst. cmux 0.65 `paste` delivers it as one bracketed paste, byte for byte.
+describe("pasteToPane bracketed paste (#1124)", () => {
+  const driver = createCmuxDriver();
+  const pane = { workspaceId: "workspace:3", surfaceId: "surface:8" };
+  const onVersion = (out: string) =>
+    execFileMock.mockImplementation((_bin: string, args: string[]) => (args.includes("--version") ? out : ""));
+  const inputArgv = () =>
+    execFileMock.mock.calls.map(argvOf).filter((a) => a[0] === "send" || a[0] === "send-key" || a[0] === "paste");
+  const multi = "📨 captain:app → crew.send · taskId: ab12cd34\n1. keep `a\\nb` literal\n2. second item\n\n3. third";
+  beforeEach(() => { execFileMock.mockReset(); resetCmuxInputGuardsCache(); onVersion("cmux 0.65.2 (111) [9d01f956c]"); });
+  afterEach(() => resetCmuxInputGuardsCache());
+
+  it("pastes the text unchanged (newlines and literal escapes kept) on cmux >= 0.65", async () => {
+    await driver.pasteToPane(pane, multi);
+    expect(inputArgv()).toEqual([["paste", "--workspace", "workspace:3", "--surface", "surface:8", "--", multi]]);
+  });
+
+  it("puts the text after `--` so a message starting with a dash is not read as a flag", async () => {
+    await driver.pasteToPane(pane, "--force me");
+    expect(inputArgv()).toEqual([["paste", "--workspace", "workspace:3", "--surface", "surface:8", "--", "--force me"]]);
+  });
+
+  it("falls back to a flattened keystroke send on cmux 0.64 (no `paste` verb)", async () => {
+    onVersion("cmux 0.64.22 (97) [3faf000]");
+    await driver.pasteToPane(pane, multi);
+    expect(inputArgv()).toEqual([["send", "--workspace", "workspace:3", "--surface", "surface:8", sanitizeForCmuxSend(multi)]]);
+  });
+
+  it("sendToPane (shell launch lines) still types, never pastes", async () => {
+    await driver.sendToPane(pane, "cd /tmp && claude");
+    expect(inputArgv()).toEqual([
+      ["send", "--workspace", "workspace:3", "--surface", "surface:8", "cd /tmp && claude"],
+      ["send-key", "--workspace", "workspace:3", "--surface", "surface:8", "Enter"],
+    ]);
+  });
+
+  it("confirmedSendToPane's submit (paste → settle → Enter) carries the multi-line text intact", async () => {
+    await submitAndConfirm(driver, pane, multi, makeTestScreen("❯ "));
+    const paste = inputArgv().find((a) => a[0] === "paste");
+    expect(paste?.[paste.length - 1]).toBe(multi);
+    expect(inputArgv().some((a) => a[0] === "send")).toBe(false);
   });
 });
 
@@ -2398,7 +2453,9 @@ describe("sendToSurface probe restore --force gate (B1)", () => {
   it("never adds --force to the delivered message itself (only the restore is forced)", async () => {
     mockBox("cmux 0.65.0 (108) [dda24fbd2]", "", (s) => s);
     await driver.sendToSurface(pane, "crew done");
-    expect(restoreSends()).toEqual([["send", "--workspace", "workspace:3", "--surface", "surface:8", "crew done"]]);
+    // #1124: on 0.65 the message itself is a bracketed paste; nothing is typed.
+    expect(execFileMock.mock.calls.map(argvOf).filter((a) => a[0] === "paste")).toEqual([["paste", "--workspace", "workspace:3", "--surface", "surface:8", "--", "crew done"]]);
+    expect(restoreSends()).toEqual([]);
   });
 });
 
@@ -2542,7 +2599,7 @@ describe("inputState / sendToSurface native input state (#916)", () => {
     await driver.sendToSurface(pane, "crew done", { probe: true });
     const calls = argvs();
     expect(calls.some((a) => a.includes("backspace"))).toBe(false);
-    expect(calls.filter((a) => a[0] === "send")).toEqual([["send", "--workspace", "workspace:3", "--surface", "surface:8", "crew done"]]);
+    expect(calls.filter((a) => a[0] === "paste")).toEqual([["paste", "--workspace", "workspace:3", "--surface", "surface:8", "--", "crew done"]]);
     expect(calls.some((a) => a[0] === "send-key" && a.includes("Enter"))).toBe(true);
   });
 
@@ -2572,7 +2629,7 @@ describe("inputState / sendToSurface native input state (#916)", () => {
   it("rpc error → falls back to the screen-scrape path unchanged", async () => {
     mockCmux(V65, () => { throw new Error("boom"); });
     await driver.sendToSurface(pane, "crew done");
-    expect(argvs().filter((a) => a[0] === "send")).toHaveLength(1);
+    expect(argvs().filter((a) => a[0] === "paste")).toHaveLength(1);
   });
 
   it("opencode target skips the native state and keeps the #786 gate", async () => {

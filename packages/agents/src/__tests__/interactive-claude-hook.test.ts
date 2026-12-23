@@ -35,6 +35,11 @@ describe("mapClaudeHookToEvent", () => {
     expect(ev).toEqual({ type: "task.progress", id: TID, note: "posttooluse" });
   });
 
+  it("maps PostToolUseFailure → task.progress with note 'posttoolusefailure' (#1157: closes the tool window, NOT terminal)", () => {
+    expect(mapClaudeHookToEvent("PostToolUseFailure", { tool_name: "SendMessage", error: "x", is_interrupt: false }, TID))
+      .toEqual({ type: "task.progress", id: TID, note: "posttoolusefailure" });
+  });
+
   it("unknown event → null", () => {
     expect(mapClaudeHookToEvent("PreToolUse", {}, TID)).toBeNull();
     expect(mapClaudeHookToEvent("", {}, TID)).toBeNull();
@@ -292,6 +297,7 @@ describe("mapClaudeHookToEvent Notification (instant permission detection, #noti
       id: TID,
       reason: "crew awaiting permission (notification hook)",
       question: msg,
+      permission: true,
     });
   });
 
@@ -550,7 +556,7 @@ describe("mapClaudeHookToEvent Notification notification_type (#760)", () => {
     const ev = mapClaudeHookToEvent("Notification", { message: "hi", notification_type: "permission_prompt" }, TID);
     expect(ev).toEqual({
       type: "task.blocked", id: TID,
-      reason: "crew awaiting permission (notification hook)", question: "hi",
+      reason: "crew awaiting permission (notification hook)", question: "hi", permission: true,
     });
   });
 
@@ -566,8 +572,20 @@ describe("mapClaudeHookToEvent Notification notification_type (#760)", () => {
     expect((ev as any).question).toBe("need input");
   });
 
-  it("notification_type=idle_prompt → null, no event (#1173: must not resume an idle crew)", () => {
-    expect(mapClaudeHookToEvent("Notification", { message: "Claude is waiting", notification_type: "idle_prompt" }, TID)).toBeNull();
+  it("notification_type=idle_prompt → idlePrompt turn-end, never task.progress (#1226, #1173)", () => {
+    const ev = mapClaudeHookToEvent("Notification", { message: "Claude is waiting", notification_type: "idle_prompt" }, TID);
+    expect(ev).toEqual({ type: "task.turn.completed", id: TID, turnId: "idle-prompt", idlePrompt: true });
+  });
+
+  it("idle_prompt with background work still running → null (#762)", () => {
+    expect(mapClaudeHookToEvent("Notification", { notification_type: "idle_prompt", background_tasks: [{ id: "b1" }] }, TID)).toBeNull();
+  });
+
+  it("permission Notification and PermissionRequest mark the block as permission-raised (#1226)", () => {
+    const n = mapClaudeHookToEvent("Notification", { message: "needs permission", notification_type: "permission_prompt" }, TID);
+    expect((n as any).permission).toBe(true);
+    const p = mapClaudeHookToEvent("PermissionRequest", { tool_name: "Bash", tool_input: { command: "ls" } }, TID);
+    expect((p as any).permission).toBe(true);
   });
 
   it("notification_type=quota_auto_resume_fired → null, no event", () => {

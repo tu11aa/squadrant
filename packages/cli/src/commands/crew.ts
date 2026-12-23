@@ -10,7 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   runCrewSpawn as coreRunCrewSpawn,
+  runCrewResume as coreRunCrewResume,
   runCrewSend as coreRunCrewSend,
+  crewSendLine,
+  type SendDelivery,
   runCrewRead as coreRunCrewRead,
   runCrewClose as coreRunCrewClose,
   runCrewList as coreRunCrewList,
@@ -18,6 +21,7 @@ import {
   meterTask,
   runCrewAnswer as coreRunCrewAnswer,
   buildRouterCredentialsRequest,
+  FIRST_TURN_PLUGIN_WAIT_MS,
   readMailboxEntry,
   fullEntryText,
   type CrewSpawnInput,
@@ -30,9 +34,10 @@ import { buildDispatchRequest, buildStatusRequest, squadrantdCall, sendCodexFirs
 import { sendClaudeFirstTurnViaPeer, watchClaudeCrewBoot } from "../lib/first-turn-peer.js";
 import { ensureStateRootTrust } from "../lib/claude-trust.js";
 import { createCliReceiptListener } from "../lib/captain-channel-factory.js";
+import { pluginSubmitOrType, pluginSubmitViaDaemon } from "../lib/plugin-submit.js";
 import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
-import { requestCrewCompact, cancelCrewCompact, waitForCrewCompact } from "../lib/crew-compact.js";
+import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCrewCompact } from "../lib/crew-compact.js";
 import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
@@ -75,7 +80,12 @@ export async function fetchRouterCredentials(
   return creds;
 }
 
-export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: string; surfaceId: string; workspaceId: string }> {
+/** `opts.originProject` (#1195): a cross-project dispatch records the crew's task
+ *  under the origin so its outcome reports back there; the result carries that record. */
+export async function runCrewSpawn(
+  input: CrewSpawnInput,
+  opts: { originProject?: string } = {},
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
   // #1138: claude would open on a folder-trust dialog for the per-task --add-dir brief folder.
   try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
   const config = loadConfig();
@@ -86,15 +96,17 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
     gemini: createGeminiDriver(),
     opencode: createOpencodeDriver(),
   });
-  return coreRunCrewSpawn(input, config, {
+  let dispatched: TaskRecord | undefined;
+  const pane = await coreRunCrewSpawn(input, config, {
     runtime,
     // AgentDriver satisfies ResolvedAgent structurally; `role: any` in ResolvedAgent
     // bridges the Role vs string gap — only "crew" is ever passed at call sites.
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     dispatchCrew: async (o) => {
-      const req = buildDispatchRequest(o);
-      return (await squadrantdCall(req)) as TaskRecord;
+      const req = buildDispatchRequest({ ...o, ...(opts.originProject ? { originProject: opts.originProject } : {}) });
+      dispatched = (await squadrantdCall(req)) as TaskRecord;
+      return dispatched;
     },
     writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
     writeOpencodeConfig: writePerCrewOpencodeConfig,
@@ -110,6 +122,9 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
               (await squadrantdCall(buildStatusRequest(o.project, o.taskId)).catch(() => undefined)) as TaskRecord | undefined),
         }
       : {}),
+    // #1246: before the pane, the crew's in-session module (waits for it to say hello).
+    sendFirstTurnPlugin: (o: { taskId: string; project: string; name: string; message: string }) =>
+      pluginSubmitViaDaemon(squadrantdCall, { role: "crew", taskId: o.taskId }, o.message, `${o.project}:${o.name}`, FIRST_TURN_PLUGIN_WAIT_MS),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
     getFreePort,
     sendCodexFirstTurn,
@@ -149,9 +164,37 @@ export async function runCrewSpawn(input: CrewSpawnInput): Promise<{ title?: str
       }
     },
   });
+  return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
 }
 
-export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string }> {
+/** `crew resume` (#1064): reopen a closed crew (same task, same claude session) in a new tab. */
+export async function runCrewResume(
+  project: string,
+  target: string,
+  opts: { message?: string } = {},
+): Promise<{ title: string; surfaceId: string; task: TaskRecord; state: "awaiting-input" | "working" }> {
+  // #1138: the resumed session keeps the per-task --add-dir brief folder, like spawn.
+  try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
+  const config = loadConfig();
+  const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
+  const agents = new CapabilityRegistry({ claude: createClaudeDriver() });
+  const { pane, task, state } = await coreRunCrewResume({ project, target, ...(opts.message ? { message: opts.message } : {}) }, config, {
+    runtime,
+    resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
+    listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
+    emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
+    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeRouterSettings,
+    routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
+    watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
+  });
+  return { title: pane.title, surfaceId: pane.surfaceId, task, state };
+}
+
+export const crewResumedLine = (r: { title: string; surfaceId: string; task: TaskRecord; state: string }): string =>
+  `✔ Crew '${r.title}' resumed (${r.surfaceId}) — task ${r.task.id.slice(0, 8)} reopened to ${r.state}`;
+
+export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string; delivery?: SendDelivery }> {
   // #1051: a compact queued/running on this crew goes first; the message lands after it.
   await waitForCrewCompact(project, name, { call: squadrantdCall, log: (m) => console.error(chalk.dim(m)) });
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
@@ -201,6 +244,7 @@ export async function runCrewSend(project: string, name: string, message: string
       controlChannels,
       controlChannelMode: (agent) => resolveControlChannelMode(cfg.defaults.controlChannel, agent),
       onChannelLog: (m) => console.error(chalk.dim(m)),
+      pluginSubmit: (target, text, label) => pluginSubmitOrType(squadrantdCall, target, text, label),
     }, opts);
   } finally {
     receipts.stop();
@@ -410,6 +454,25 @@ crewCommand
   );
 
 crewCommand
+  .command("resume")
+  .description("Reopen a closed crew in a new tab with its recorded claude session (same task, worktree and branch)")
+  .argument("<project>", "Project name")
+  .argument("<target>", "Crew name (most recent task with that name) or task id (8+ char prefix)")
+  .option("--message <text>", "Next turn for the resumed crew (default: none — it opens idle, awaiting input)")
+  .option("--message-file <path>", "Read the next turn from file ('-' for stdin)")
+  .action(async (project: string, target: string, opts: { message?: string; messageFile?: string }) => {
+    try {
+      const message = opts.message !== undefined || opts.messageFile
+        ? await resolveTextInput({ positional: opts.message, filePath: opts.messageFile, label: "message" })
+        : undefined;
+      console.log(chalk.green(crewResumedLine(await runCrewResume(project, target, { message }))));
+    } catch (err) {
+      console.error(chalk.red((err as Error).message));
+      process.exit(1);
+    }
+  });
+
+crewCommand
   .command("list")
   .description("List live crew sessions for a project")
   .argument("<project>", "Project name")
@@ -441,7 +504,7 @@ crewCommand
       const resolvedMessage = await resolveTextInput({ positional: message, filePath: opts.messageFile, label: "message" });
       const hint = await crewSendGuard(project, name, { noCompact: opts.compact === false });
       if (hint) console.log(chalk.yellow(`⚠ ${hint}`));
-      const { reopened, stateWarning } = await runCrewSend(project, name, resolvedMessage, opts);
+      const { reopened, stateWarning, delivery } = await runCrewSend(project, name, resolvedMessage, opts);
       // #595: make the reopen outcome visible instead of a bare "✔ Sent" that
       // gave the captain no way to tell a stale terminal record was revived.
       if (reopened) console.log(chalk.cyan(`↻ Task was terminal — reopened to working`));
@@ -449,7 +512,7 @@ crewCommand
         console.error(chalk.yellow(`⚠ Sent to ${project}:${name}, but ${stateWarning}`));
         process.exit(1);
       }
-      console.log(chalk.green(`✔ Sent to ${project}:${name}`));
+      console.log(chalk.green(crewSendLine(project, name, delivery)));
     } catch (e) {
       console.error(chalk.red((e as Error).message));
       process.exit(1);
@@ -457,7 +520,7 @@ crewCommand
   });
 
 export const crewCompactQueuedLine = (project: string, name: string, agent: string, joined = false): string =>
-  `✔ Compact ${joined ? "already queued (this request joined it)" : "queued"} for ${project}:${name} (${agent}) — it runs once the crew's turn ends (the daemon gives up after 10 min and tells the captain); a send to it waits once the compact is about to run (crew idle) until it is done; while the crew is busy, sends go through and the compact stays queued. Drop it with 'squadrant crew compact ${project} ${name} --cancel'.`;
+  `✔ Compact ${joined ? "already queued (this request joined it)" : "queued"} for ${project}:${name} (${agent}) — it runs once the crew's turn ends (the daemon tells the captain when it finishes, or gives up after 10 min); a send to it waits once the compact is about to run (crew idle) until it is done; while the crew is busy, sends go through and the compact stays queued. Drop it with 'squadrant crew compact ${project} ${name} --cancel'.`;
 
 crewCommand
   .command("compact")
@@ -469,8 +532,9 @@ crewCommand
   .action(async (project: string, name: string, opts: { keep?: string; cancel?: boolean }) => {
     try {
       if (opts.cancel) {
-        const { cancelled } = await cancelCrewCompact(project, name, squadrantdCall);
-        console.log(cancelled ? chalk.green(`✔ Compact cancelled for ${project}:${name} — sends to it are no longer held.`) : chalk.dim(`No compact queued for ${project}:${name}.`));
+        const r = await cancelCrewCompact(project, name, squadrantdCall);
+        const line = crewCompactCancelLine(project, name, r);
+        console.log(r.cancelled ? chalk.green(`✔ ${line}`) : chalk.dim(line));
         return;
       }
       const { agent, joined } = await requestCrewCompact(project, name, opts.keep, squadrantdCall);
@@ -490,7 +554,7 @@ crewCommand
   .argument("<name>", "Crew name")
   .argument("<option>", "1-based option index, or an exact/prefix match of the option's text")
   .option("--expect <text>", "Refuse unless the resolved option's label contains this text (guards against option order shifting)")
-  .option("--text <answer>", "For a free-text option (e.g. 'Type something.'): select it, then type this answer and submit")
+  .option("--text <answer>", "Free-text answer: on the 'Type something.' row it is typed into the field and submitted; on any other row it is sent after the row is selected")
   .action(async (project: string, name: string, option: string, opts: { expect?: string; text?: string }) => {
     try {
       const { selected, closed } = await runCrewAnswer(project, name, option, opts);

@@ -64,6 +64,8 @@ vi.mock("@squadrant/workspaces", () => ({
 
 vi.mock("@squadrant/core", () => ({
   launchOneWorkspace: launchOneWorkspaceMock,
+  // #867: the captain's resume id excludes side-session ids.
+  listSideRecords: vi.fn(() => []),
   loadSessions: vi.fn(() => ({ workspaces: {} })),
   CC_SOCKS_DIR: "/tmp/cc-socks",
   ensureSocksDir: vi.fn(),

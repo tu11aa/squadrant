@@ -31,7 +31,7 @@ export function resolveDiffTarget(
 export interface DiffOptions {
   layout: "split" | "unified";
   lastTurn?: boolean;
-  focus: boolean;
+  focus?: boolean;
   // #599 Phase A: peek at a crew's uncommitted working tree mid-task, instead
   // of the default branch-vs-base review surface. --working shows both panels
   // (VSCode's "Changes" + "Staged Changes" split); --staged/--unstaged show
@@ -303,7 +303,8 @@ export const diffCommand = new Command("diff")
   .option("--against <ref>", "Alias: diff <ref>...HEAD (mutually exclusive with --base/--head)")
   .option("--layout <mode>", "split (default) or unified", "split")
   .option("--last-turn", "diff only changes since the crew's last agent turn", false)
-  .option("--no-focus", "open the diff pane without stealing focus")
+  .option("--focus", "focus the diff pane (opt-in: this can switch the visible workspace)")
+  .option("--no-focus", "no-op: the diff pane never takes focus unless --focus is given")
   .option("--staged", "show only staged (index) changes — VSCode's 'Staged Changes' panel (#599)", false)
   .option("--unstaged", "show only unstaged working-tree changes — VSCode's 'Changes' panel (#599)", false)
   .option("--working", "show both staged and unstaged changes (mid-task working-tree review, #599)", false)

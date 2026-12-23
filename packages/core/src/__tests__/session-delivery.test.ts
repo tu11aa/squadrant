@@ -30,6 +30,50 @@ describe("socket paths", () => {
   });
 });
 
+describe("deliverToSession — in-session module (#1246)", () => {
+  const withPlugin = (outcome: DeliveryOutcome | undefined, plugin: boolean) => {
+    const base = deps(outcome);
+    const pluginSubmit = vi.fn(async (_text: string) => plugin);
+    return { ...base, pluginSubmit, d: { ...base.d, pluginSubmit } as SessionDeliveryDeps };
+  };
+
+  it("unpinned + module takes it: via plugin, pane untouched", async () => {
+    const { d, pluginSubmit, sendToPane } = withPlugin(undefined, true);
+    const r = await deliverToSession(pane, "/s", false, "hi", d);
+    expect(r).toEqual({ via: "plugin", detail: "in-session module" });
+    expect(pluginSubmit).toHaveBeenCalledWith("hi");
+    expect(sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("unpinned + module declines: pane as today", async () => {
+    const { d, sendToPane } = withPlugin(undefined, false);
+    expect((await deliverToSession(pane, "/s", false, "hi", d)).via).toBe("pane");
+    expect(sendToPane).toHaveBeenCalledOnce();
+  });
+
+  it("pinned + no channel: module tried before throwing", async () => {
+    const yes = withPlugin(undefined, true);
+    expect((await deliverToSession(pane, "/s", true, "hi", yes.d)).via).toBe("plugin");
+    const no = withPlugin(undefined, false);
+    await expect(deliverToSession(pane, "/s", true, "hi", no.d)).rejects.toThrow(/peer channel is unavailable/);
+    expect(no.sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("pinned + peer gone: module tried; false keeps today's error", async () => {
+    const yes = withPlugin({ status: "gone" }, true);
+    expect((await deliverToSession(pane, "/s", true, "hi", yes.d)).via).toBe("plugin");
+    const no = withPlugin({ status: "gone" }, false);
+    await expect(deliverToSession(pane, "/s", true, "hi", no.d)).rejects.toThrow(/no longer running/);
+    expect(no.sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("pinned + peer accepted: module not tried", async () => {
+    const { d, pluginSubmit } = withPlugin({ status: "accepted", via: "claude-peer", confirmed: true }, true);
+    expect((await deliverToSession(pane, "/s", true, "hi", d)).via).toBe("peer");
+    expect(pluginSubmit).not.toHaveBeenCalled();
+  });
+});
+
 describe("deliverToSession (#1096)", () => {
   it.each<DeliveryOutcome>([
     { status: "accepted", via: "claude-peer", confirmed: true },

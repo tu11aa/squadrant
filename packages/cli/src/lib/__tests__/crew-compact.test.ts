@@ -1,6 +1,6 @@
 // #1051: `crew send` waits out a queued/running compact so its message lands after it.
 import { describe, it, expect, vi } from "vitest";
-import { requestCrewCompact, cancelCrewCompact, waitForCrewCompact } from "../crew-compact.js";
+import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCrewCompact } from "../crew-compact.js";
 
 describe("crew compact CLI helpers", () => {
   it("waitForCrewCompact polls until the hold clears", async () => {
@@ -29,9 +29,20 @@ describe("crew compact CLI helpers", () => {
 
   it("cancelCrewCompact asks the daemon and reports whether anything was queued", async () => {
     const call = vi.fn().mockResolvedValueOnce({ cancelled: true }).mockResolvedValueOnce(undefined);
-    expect(await cancelCrewCompact("demo", "c", call)).toEqual({ cancelled: true });
-    expect(await cancelCrewCompact("demo", "c", call)).toEqual({ cancelled: false });
+    expect(await cancelCrewCompact("demo", "c", call)).toEqual({ cancelled: true, running: false });
+    expect(await cancelCrewCompact("demo", "c", call)).toEqual({ cancelled: false, running: false });
     expect(call).toHaveBeenCalledWith({ kind: "crew-compact-cancel", project: "demo", crew: "c" });
+  });
+
+  it("cancelCrewCompact reports a compact the session already runs", async () => {
+    const call = vi.fn(async () => ({ cancelled: false, running: true }));
+    expect(await cancelCrewCompact("demo", "c", call)).toEqual({ cancelled: false, running: true });
+  });
+
+  it("crewCompactCancelLine names a running compact apart from nothing queued", () => {
+    expect(crewCompactCancelLine("demo", "c", { cancelled: false, running: true })).toBe("Compact for demo:c is already running in the session — it cannot be cancelled.");
+    expect(crewCompactCancelLine("demo", "c", { cancelled: false, running: false })).toBe("No compact queued for demo:c.");
+    expect(crewCompactCancelLine("demo", "c", { cancelled: true, running: false })).toContain("Compact cancelled for demo:c");
   });
 
   it("requestCrewCompact sends keep only when given and surfaces daemon refusals", async () => {

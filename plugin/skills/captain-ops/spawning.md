@@ -44,6 +44,7 @@ squadrant crew read <project> <name> --full   # entire scrollback (may be large)
 squadrant crew read <project> <name> --lines 100  # custom tail length
 squadrant crew msg <project> <seq>            # one mailbox entry in full (the pointer on a cut crew reply)
 squadrant crew close <project> <name>         # shutdown the crew (closes its tab)
+squadrant crew resume <project> <name> [--message "<next turn>"]   # reopen a closed claude crew with its session (same task, worktree)
 ```
 
 ### Examples

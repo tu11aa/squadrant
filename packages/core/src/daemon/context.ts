@@ -179,11 +179,16 @@ export interface DaemonContext {
    *  as before this slice. core may not import @squadrant/agents. */
   captainChannel?: import("../control-channel.js").ControlChannel;
   captainChannelMode?: () => import("../control-channel.js").ControlChannelMode;
+  /** #1246: the in-session plugin module route. Absent ⇒ typed path only. */
+  plugin?: import("../plugin-control/types.js").PluginRoute;
   /** #786: per-agent captain channels (claude peer / opencode http). When absent,
    *  behaviour is exactly as before: `captainChannel` only. */
   captainChannels?: Record<string, import("../control-channel.js").ControlChannel>;
   /** #786: the captain's agent for a project (launch record, else config). */
   captainAgentFor?: (project: string) => string | undefined;
+  /** #1100: true from the moment the host starts building the captain channels until the build resolves
+   *  (they are built asynchronously at boot); delivery waits instead of falling back to the pane. */
+  captainChannelBuilding?: boolean;
   /** #1010: queue a /compact for a project's captain (set by start.ts; absent without a cmux surface driver). */
   requestCaptainCompact?: (project: string, focus?: string) => { queued: true };
   /** #1015/#1179: true while the captain's delivery is held (a compact armed/running, or a restart) — the
@@ -192,7 +197,7 @@ export interface DaemonContext {
   /** #1015: the SessionStart(source=compact) hook arrived — end the delivery hold. */
   captainCompactDone?: (project: string) => void;
   /** #1179: queue a captain restart (set by start.ts; absent without a cmux surface driver). */
-  requestCaptainRestart?: (project: string, o: { fresh?: boolean; focus?: boolean; timeoutMs?: number }) => import("./captain-restart.js").RestartRequestResult;
+  requestCaptainRestart?: (project: string, o: { fresh?: boolean; timeoutMs?: number }) => import("./captain-restart.js").RestartRequestResult;
   /** #1179: why the captain's delivery is held ("compact" | "restart"), or undefined. */
   captainHoldReason?: (project: string) => import("./captain-hold.js").CaptainHoldReason | undefined;
   /** #1179: the project's restart in progress (or failed), for `squadrant status`. */
@@ -207,8 +212,12 @@ export interface DaemonContext {
   crewCompactBegin?: (project: string, taskId: string) => void;
   /** #1051: SessionStart(source=compact) reached this crew's session — end the hold. */
   crewCompactDone?: (taskId: string) => void;
-  /** #1051: drop a queued crew compact and its send hold. */
-  cancelCrewCompact?: (project: string, crew: string) => { cancelled: boolean };
+  /** #1051: drop a queued crew compact and its send hold. `running`: the in-session module already runs one, which cannot be cancelled. */
+  cancelCrewCompact?: (project: string, crew: string) => { cancelled: boolean; running?: true };
+  /** #1246: offer a message to the in-session module (set by start.ts); `{sent:false}` ⇒ the caller types it as before. */
+  pluginSubmit?: (target: import("../plugin-control/types.js").PluginTarget, text: string, label: string, waitAnsweringMs?: number) => Promise<import("../plugin-control/submit.js").SubmitOutcome>;
+  /** #1196: pane threads that run as agents inside the captain's session (set by start.ts); absent ⇒ no module can answer. */
+  pluginThread?: import("../plugin-control/thread-rpc.js").PluginThread;
   /** #1015/#1034: true while the delivery loop is mid-pass for THIS project (set by createDelivery). */
   deliveryBusy?: (project: string) => boolean;
   /** Fan-out to attach clients (set by createAttach). */

@@ -3,7 +3,8 @@ import * as path from "node:path";
 import type { ProjectOverrideConfig, SquadrantConfig } from "@squadrant/shared";
 import { projectTopics, reactorEnabledFor, reactorIntervalMs } from "./config.js";
 import { deleteCursorFile, deliverProject, readCursorFile } from "./delivery.js";
-import { readHealth, updateHealth, writeHealth } from "./health.js";
+import { isOnline, measureSpan, type SpanClock } from "@squadrant/core";
+import { markOffline, offlineRecoveryEvent, restartClocks, readHealth, updateHealth, writeHealth } from "./health.js";
 import { runMigration } from "./migrate.js";
 import { appendEvents, compactPool } from "./pool.js";
 import { realGh } from "./sources/github.js";
@@ -27,6 +28,12 @@ export interface ReactorTickOpts {
   loggedLookupFailures?: Set<string>;
   log?: (m: string) => void;
   now?: () => Date;
+  /** Sleep detector clock (wall vs monotonic); default real. */
+  spanClock?: SpanClock;
+  /** Last wake time (epoch ms) for the just-woke check, read only after a failed or overlong poll; default sysctl kern.waketime on darwin. */
+  wakeMs?: () => Promise<number | undefined>;
+  /** Network check run only after a failed poll; default a DNS lookup of api.github.com. */
+  isOnline?: () => Promise<boolean>;
 }
 
 interface Project {
@@ -157,8 +164,24 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
       const live = [...new Set(projects.filter((p) => p.up).flatMap((p) => topicsOf(p, s.id)))];
       let errors: SourceError[] = [];
       let runFailed: string | undefined;
+      // A poll that spanned a sleep says nothing (timers fire on wake, gh calls die): drop it untouched
+      // (no events, no state, no health) so the next tick re-reads from the same cursors.
+      const span = await measureSpan(
+        async () => s.poll({ topics, live, state: await readSourceState(o.stateRoot, s.id) }),
+        {
+          clock: o.spanClock,
+          wakeMs: o.wakeMs,
+          failed: (r) => (r.errors ?? []).some((e) => e.kind !== "rate_limit"),
+        },
+      );
+      if (span.slept) {
+        log(`reactor:${s.id}: machine slept or just woke during the poll; result discarded, retrying next tick`);
+        await writeHealth(o.stateRoot, s.id, { ...health, interrupted: true });
+        continue;
+      }
       try {
-        const r = await s.poll({ topics, live, state: await readSourceState(o.stateRoot, s.id) });
+        if (!span.result.ok) throw span.result.error;
+        const r = span.result.value;
         // Pool first, then state: a crash in between re-emits the same ids, which the pool dedupes.
         await appendEvents(o.stateRoot, s.id, r.events, now);
         await writeSourceState(o.stateRoot, s.id, r.state);
@@ -168,12 +191,21 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
         runFailed = msg(e);
         log(`reactor:${s.id}: ${runFailed}`);
       }
-      const h = updateHealth(health, topics, live, errors, runFailed, now, {
+      // Only a failure can be the machine's fault; one DNS lookup then tells offline from a real problem.
+      const failedRun = runFailed !== undefined || errors.some((e) => e.kind !== "rate_limit");
+      if (failedRun && !(await (o.isOnline ?? (() => isOnline()))())) {
+        if (!health.offline) log(`reactor:${s.id}: machine offline; retrying with backoff, no alert`);
+        await writeHealth(o.stateRoot, s.id, markOffline(health, now, intervalMs));
+        continue;
+      }
+      const h = updateHealth(restartClocks(health, now), topics, live, errors, runFailed, now, {
         source: s.id,
         label: s.label,
         intervalMs,
         liveCount: live.length,
       });
+      const back = offlineRecoveryEvent(health, now, { source: s.id, label: s.label });
+      if (back) h.events.push(back);
       // Events before the health file: their ids come from it, so a crash in between re-emits the same ids.
       await appendEvents(o.stateRoot, s.id, h.events, now);
       await writeHealth(o.stateRoot, s.id, h.next);

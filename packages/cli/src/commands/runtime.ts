@@ -102,7 +102,7 @@ export async function runRuntimeSend(
   if (!message) throw new Error("Message is required");
 
   const { requireDaemon } = await import("../lib/require-daemon.js");
-  const { appendCaptainMessage, waitForCaptainDelivery, isValidSender } = await import("@squadrant/core");
+  const { appendCaptainMessage, waitForCaptainDelivery, isValidSender, noteSideHandoff } = await import("@squadrant/core");
   if (opts.from && !isValidSender(opts.from)) throw new Error(`Invalid --from '${opts.from}' — use a label like side:research-1`);
   // Sender label from the session's own markers (crew / thread / side / captain), else `cli` (#1029).
   const from = opts.from ?? currentSenderLabel(config);
@@ -113,11 +113,19 @@ export async function runRuntimeSend(
   const { stateRoot: defaultStateRoot } = await import("@squadrant/shared");
   const stateRoot = defaultStateRoot();
 
+  // #1065: a side session's handoff finishes it (it is never auto-resumed after); a queued handoff counts too.
+  const finishSide = () => {
+    try { noteSideHandoff(stateRoot, finalProject, from, message); } catch { /* best-effort: never fail the send */ }
+  };
+
   // R1 (#1098): queue instead of losing the message when the daemon or the captain is down.
   if (await queueIfCaptainUnreachable(
     async () => { await requireDaemon(); await needRef(resolved); },
     () => appendCaptainMessage({ stateRoot, project: finalProject, text: message, source: "cli", ...(from ? { from } : {}), ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) }),
-  )) return "queued";
+  )) {
+    finishSide();
+    return "queued";
+  }
 
   // #566: never gate the send attempt itself on a liveness verdict — always
   // append, then confirm. Keeps the #529 draft-clobber protection (still
@@ -131,6 +139,7 @@ export async function runRuntimeSend(
     ...(from ? { from } : {}),
     ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
   });
+  finishSide();
 
   const timeoutMs = confirmOpts?.timeoutMs ?? SEND_CONFIRM_TIMEOUT_MS;
   const delivered = await waitForCaptainDelivery({

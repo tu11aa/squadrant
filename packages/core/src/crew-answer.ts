@@ -12,6 +12,9 @@ import { findCrewPane } from "./crew-spawn.js";
 // crew answer is the one caller that types into a dialog on purpose.
 const FORCE = { force: true } as const;
 
+// claude's AskUserQuestion free-text row ("Type something.").
+const FREE_TEXT_ROW = /^type something/i;
+
 export interface CrewAnswerDeps {
   /** Read the crew pane's screen and parse its open modal (null = none visible).
    *  `axis` is the arrow direction that moves the selection: "vertical" for
@@ -28,7 +31,8 @@ export interface CrewAnswerDeps {
 export interface CrewAnswerOpts {
   /** Refuse unless the resolved option's label contains this text (case-insensitive). */
   expect?: string;
-  /** Free-text answer: typed into the box after selecting the option (e.g. "Type something."). */
+  /** Free-text answer. On the "Type something." row it is typed into that field and submitted;
+   *  on any other row it is sent as the next message after the row is selected. */
   text?: string;
 }
 
@@ -138,11 +142,21 @@ export async function runCrewAnswer(
   for (let i = 0; i < Math.abs(steps); i++) {
     await runtime.sendKeyToPane(crew, key, FORCE);
   }
-  await runtime.sendKeyToPane(crew, "Enter", FORCE);
 
-  if (opts?.text) {
+  if (opts?.text && FREE_TEXT_ROW.test(target.label)) {
+    // #1223: claude's "Type something." row is an inline field once highlighted.
+    // Enter on it while empty submits an empty answer ("Declined to answer"), and
+    // the text then lands as a new prompt. Type the text first; Enter submits it.
     await runtime.pasteToPane(crew, opts.text, FORCE);
     await runtime.sendKeyToPane(crew, "Enter", FORCE);
+  } else {
+    await runtime.sendKeyToPane(crew, "Enter", FORCE);
+    // Any other row (e.g. a permission "No, and tell Claude what to do differently"):
+    // select it, then the text goes in as the next message.
+    if (opts?.text) {
+      await runtime.pasteToPane(crew, opts.text, FORCE);
+      await runtime.sendKeyToPane(crew, "Enter", FORCE);
+    }
   }
 
   const after = await deps.readModalOptions(crew);

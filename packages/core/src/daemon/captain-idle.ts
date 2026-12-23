@@ -14,9 +14,18 @@ export const CC_WORKING_RE = /↓\s*[\d.]+\s*k?\s*tokens?\b|esc to interrupt|\bs
 export type IdleVerdict = { idle: true; exited?: "gone" | "ended" } | { idle: false; reason: string };
 
 /** Pure. `activity` is the captain's tracked session (undefined when untracked). */
-export function captainIdleVerdict(o: { activity?: Pick<SessionActivity, "activity" | "backgroundWork">; screen: string | null }): IdleVerdict {
+export function captainIdleVerdict(o: {
+  activity?: Pick<SessionActivity, "activity" | "backgroundWork">;
+  screen: string | null;
+  /** #1246: the in-session module's own session state; when given it is the verdict and the screen is not consulted. */
+  module?: { status: "busy" | "waiting" | "idle"; waitingFor?: string };
+}): IdleVerdict {
   const a = o.activity;
   if (a?.activity === "gone" || a?.activity === "ended") return { idle: true, exited: a.activity };
+  if (o.module) {
+    if (o.module.status === "idle") return { idle: true };
+    return { idle: false, reason: o.module.status === "busy" ? "module:busy" : `module:waiting:${o.module.waitingFor ?? "?"}` };
+  }
   // busy with only background work (a shell/task the turn left running) is an ended turn.
   if (a && a.activity !== "idle" && a.activity !== "unknown" && !(a.activity === "busy" && a.backgroundWork)) {
     return { idle: false, reason: `activity:${a.activity}` };

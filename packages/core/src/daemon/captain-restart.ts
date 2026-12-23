@@ -23,6 +23,8 @@ import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js"
 import { shellQuote } from "../crew-protocol.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS } from "./captain-idle.js";
 import type { CaptainHold } from "./captain-hold.js";
+import type { PluginRoute } from "../plugin-control/types.js";
+import { moduleInputDefer } from "../plugin-control/input-defer.js";
 
 export const RESTART_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** `/exit` typed → session ended. Past this the pid gets SIGTERM. */
@@ -56,7 +58,6 @@ export interface CaptainRestartHost {
   socketLive(path: string): Promise<boolean>;
   /** The pid floor (#1178): is this pid still the same process instance? */
   processAlive(pid: number, procStart: string | null): boolean;
-  focus?(workspaceId: string): void;
 }
 
 export interface CaptainRestartDeps {
@@ -67,6 +68,8 @@ export interface CaptainRestartDeps {
   /** The captain's tracked session (#1178), undefined when untracked. */
   activity: (project: string) => SessionActivity | undefined;
   agentFor: (project: string) => string | undefined;
+  /** #1246: the in-session module; its draft/dialog report defers the typed /exit. */
+  plugin?: PluginRoute;
   /** SIGTERM the pid. */
   signal: (pid: number) => void;
   /** A live peer socket is part of "the new session is up" (captain channel on/shadow for this agent). */
@@ -85,7 +88,6 @@ interface OldSession { sessionId: string | null; pid: number | null; procStart: 
 interface Job {
   mode: RestartMode;
   phase: RestartPhase;
-  focus: boolean;
   phaseAt: number;
   idleDeadline: number;
   idlePolls: number;
@@ -117,7 +119,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
   const toPhase = (job: Job, phase: RestartPhase) => { job.phase = phase; job.phaseAt = now(); };
 
   /** Queue a restart; returns at once. A failed restart is replaced (the hold is still on). */
-  function request(project: string, o: { fresh?: boolean; focus?: boolean; timeoutMs?: number } = {}): RestartRequestResult {
+  function request(project: string, o: { fresh?: boolean; timeoutMs?: number } = {}): RestartRequestResult {
     if (!deps.host()) throw new Error("captain restart needs the daemon host (cmux runtime + CLI) — none is wired");
     const cur = jobs.get(project);
     if (cur && cur.phase !== "failed") return { status: "pending", mode: cur.mode, phase: cur.phase };
@@ -132,7 +134,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     }
     const at = now();
     const job: Job = {
-      mode, phase: "waiting-idle", focus: !!o.focus, phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0,
+      mode, phase: "waiting-idle", phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0,
       // A re-run keeps what it learned about the old session, so a captain that is already over is not stopped again.
       old: cur?.old,
     };
@@ -203,7 +205,9 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     // A missing surface may be a cmux read error: never treat it as gone (a launch would add a second captain).
     if (!surface) { job.idlePolls = 0; job.lastReason = "no-surface"; return; }
     const a = deps.activity(project);
-    const verdict = captainIdleVerdict({ activity: a, screen: await deps.cmux.readPaneScreen(surface) });
+    // #1246: a live module's own session state is the idle truth; the screen is only read without it.
+    const module = deps.plugin?.moduleState?.({ role: "captain", project })?.session;
+    const verdict = captainIdleVerdict({ activity: a, screen: module ? null : await deps.cmux.readPaneScreen(surface), module });
     if (!verdict.idle) {
       job.idlePolls = 0;
       if (verdict.reason !== job.lastReason) log(`captain-restart ${project}: not idle: ${verdict.reason}`);
@@ -223,6 +227,8 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     }
     const adapter = CAPTAIN_STOP_ADAPTERS[deps.agentFor(project) ?? "claude"];
     try {
+      const busy = (deps.agentFor(project) ?? "claude") === "claude" ? moduleInputDefer(deps.plugin, { role: "captain", project }) : undefined;
+      if (busy) throw busy;
       await deps.cmux.send(surface, adapter.exitCommand, { agent: "claude" });
     } catch (e) {
       // An unconfirmed Enter may still have landed (the box vanishes as the agent exits): go on to the
@@ -267,10 +273,6 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     log(`captain-restart ${project}: running launch --fresh (whole workspace)`);
     try { await host.launchFresh(project); } catch (e) { await fail(project, job, `launch --fresh failed: ${(e as Error).message}`); return; }
     job.launchedAt = now();
-    if (job.focus && host.focus) {
-      const surface = await deps.resolveSurface(project).catch(() => null);
-      if (surface) { try { host.focus(surface.workspaceId); } catch (e) { log(`captain-restart ${project}: focus failed: ${(e as Error).message}`); } }
-    }
   }
 
   async function relaunching(project: string, job: Job): Promise<void> {
@@ -300,7 +302,6 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       try { await host.typeLine(surface, exports + line); } catch (e) { await fail(project, job, `typing the launch command failed: ${(e as Error).message}`); return; }
       job.launchedAt = now();
       log(`captain-restart ${project}: launch command typed into ${surface.workspaceId}/${surface.surfaceId}`);
-      if (job.focus && host.focus) { try { host.focus(surface.workspaceId); } catch (e) { log(`captain-restart ${project}: focus failed: ${(e as Error).message}`); } }
       return;
     }
     const agent = deps.agentFor(project) ?? "claude";

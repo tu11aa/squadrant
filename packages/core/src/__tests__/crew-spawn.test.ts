@@ -367,7 +367,8 @@ describe("runCrewSpawn", () => {
 
       await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
 
-      expect(vi.mocked(nodefs.writeFileSync)).not.toHaveBeenCalled();
+      // #1064: resume.json (launch params for `crew resume`) is the only file written — no spill.
+      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => path.basename(String(c[0])))).toEqual(["resume.json"]);
       expect(deps.sendFirstTurn).toHaveBeenCalledWith(
         expect.anything(),
         expect.stringContaining("fix the bug"),
@@ -406,6 +407,41 @@ describe("runCrewSpawn", () => {
         deps.sendFirstTurnPeer = vi.fn().mockRejectedValue(new Error("boom"));
         await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
         expect(deps.sendFirstTurn).toHaveBeenCalledOnce();
+      });
+
+      it("fallback ⇒ module delivers the whole framed brief, pane send not called (#1246)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "fallback" });
+        deps.sendFirstTurnPlugin = vi.fn().mockResolvedValue("sent");
+        await runCrewSpawn({ project: PROJECT, task: "line one\nline two" }, makeConfig(), deps);
+        const peerMsg = vi.mocked(deps.sendFirstTurnPeer).mock.calls[0][0].message;
+        expect(deps.sendFirstTurnPlugin).toHaveBeenCalledWith({ taskId: "task-001", project: PROJECT, name: expect.any(String), message: peerMsg });
+        expect(peerMsg).toContain("line one\nline two");
+        expect(deps.sendFirstTurn).not.toHaveBeenCalled();
+      });
+
+      it("module not taken (typed-ok) ⇒ pane send exactly as before (#1246)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "fallback" });
+        deps.sendFirstTurnPlugin = vi.fn().mockResolvedValue("typed-ok");
+        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+        expect(deps.sendFirstTurn).toHaveBeenCalledOnce();
+      });
+
+      it("module delivery unknown (CLI timed out) ⇒ never pastes the brief (C1)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "fallback" });
+        deps.sendFirstTurnPlugin = vi.fn().mockResolvedValue("unknown");
+        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+        expect(deps.sendFirstTurn).not.toHaveBeenCalled();
+      });
+
+      it("peer delivered ⇒ module not used (#1246)", async () => {
+        const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
+        deps.sendFirstTurnPeer = vi.fn().mockResolvedValue({ kind: "delivered" });
+        deps.sendFirstTurnPlugin = vi.fn();
+        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+        expect(deps.sendFirstTurnPlugin).not.toHaveBeenCalled();
       });
 
       it("unconfirmed ⇒ never pastes a duplicate", async () => {
@@ -851,8 +887,10 @@ describe("runCrewSpawn", () => {
       const agent = makeAgent("claude");
       const deps = makeSpawnDeps(runtime, agent);
       deps.sendFirstTurnPeer = vi.fn();
+      deps.sendFirstTurnPlugin = vi.fn();
 
       await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+      expect(deps.sendFirstTurnPlugin).not.toHaveBeenCalled();
 
       const taskDir = path.join(process.env.SQUADRANT_STATE_DIR!, PROJECT, "task-001");
       expect(written(`${PROJECT}/task-001/brief/brief.md`)?.[0]).toBe(path.join(taskDir, "brief", "brief.md"));
@@ -1153,6 +1191,24 @@ describe("runCrewSpawn", () => {
         expect.stringContaining("squadrant crew attach task-001"),
       );
       expect(deps.sendCodexFirstTurn).toHaveBeenCalledWith("task-001", `📨 captain:${PROJECT} → task · taskId: task-001\ndo work`);
+    });
+
+    it("#1100: awaits the first turn and reports a miss instead of dropping it", async () => {
+      const config = makeConfig();
+      const runtime = makeRuntime();
+      const agent = makeAgent("codex");
+      const deps = makeSpawnDeps(runtime, agent);
+      deps.resolveAgent = vi.fn().mockReturnValue(agent);
+      deps.sendCodexFirstTurn = vi.fn().mockImplementation(() => new Promise((_, rej) => setTimeout(() => rej(new Error("socket closed")), 20)));
+      const written: string[] = [];
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
+      try {
+        await runCrewSpawn({ project: PROJECT, task: "do work", agent: "codex", agentExplicit: true }, config, deps);
+      } finally {
+        spy.mockRestore();
+      }
+      // The warning exists by the time the spawn resolves (a fire-and-forget send lost it at CLI exit).
+      expect(written.join("")).toMatch(/First turn not delivered.*socket closed.*crew send/);
     });
 
     it("sends short Read first-turn to codex when taskFile is set for isolated worktree", async () => {
@@ -2032,6 +2088,24 @@ describe("runCrewSend", () => {
       listTasks: vi.fn().mockRejectedValue(new Error("daemon down")),
       emitEvent: vi.fn(),
     });
+    expect(runtime.sendToPane).toHaveBeenCalledWith(expect.anything(), framedBody("msg"));
+  });
+
+  // #1124: a failed task lookup silently skipped the control channel and typed the message
+  // into the pane — the send reported plain success while the daemon never saw it.
+  it("reports a failed task lookup instead of a bare success, and logs the skipped channel", async () => {
+    const existing = { ...makePaneRef("5"), title: "🔧 myproj:crew-1" };
+    const runtime = makeRuntime("workspace:1", [existing]);
+    const logs: string[] = [];
+    const result = await runCrewSend(PROJECT, "crew-1", "msg", runtime, "workspace:1", {
+      listTasks: vi.fn().mockRejectedValue(new Error("daemon down")),
+      emitEvent: vi.fn(),
+      controlChannels: [{ name: "claude-peer", agent: "claude", send: vi.fn(), probe: vi.fn() } as never],
+      controlChannelMode: () => "on",
+      onChannelLog: (m: string) => logs.push(m),
+    });
+    expect(result.stateWarning).toContain("task lookup failed (daemon down)");
+    expect(logs.join("\n")).toMatch(/no task record \(daemon down\).*control channel skipped/);
     expect(runtime.sendToPane).toHaveBeenCalledWith(expect.anything(), framedBody("msg"));
   });
 

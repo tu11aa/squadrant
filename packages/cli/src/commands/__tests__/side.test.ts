@@ -326,18 +326,20 @@ describe("squadrant side spawn", () => {
       expect(sendToPane.mock.calls[1]?.[1]).toContain("research oauth options");
     });
 
-    it("close removes the per-side init.md dir", async () => {
+    it("close drops init.md and the socket pin but keeps the record, marked finished (#1065)", async () => {
       setup();
       watchClaudeSideBoot.mockResolvedValue({ booted: true });
       const promise = runSideSpawn({ project: "brove", topic: "t", role: "research", name: "init6" });
       await vi.advanceTimersByTimeAsync(3000);
       await promise;
       const dir = path.join(stateDir, "brove", "side", "init6");
-      const present = () => { try { fsActual.readdirSync(dir); return true; } catch { return false; } }; // existsSync is mocked here
-      expect(present()).toBe(true);
+      const files = () => { try { return fsActual.readdirSync(dir).sort(); } catch { return []; } }; // existsSync is mocked here
+      expect(files()).toEqual(["init.md", "record.json", "socket"]);
       listSurfaces.mockResolvedValue([{ workspaceId: "workspace:5", surfaceId: "surface:9", title: "🗒 brove:init6" }]);
       await runSideClose("brove", "init6");
-      expect(present()).toBe(false);
+      expect(files()).toEqual(["record.json"]);
+      const rec = JSON.parse(fsActual.readFileSync(path.join(dir, "record.json"), "utf-8"));
+      expect(rec).toMatchObject({ name: "init6", state: "finished", finishedBy: "close" });
     });
   });
 
@@ -501,6 +503,26 @@ describe("squadrant side spawn", () => {
     expect(launchCall?.[1]).toContain("cd '/tmp/brove/.worktrees/brove-side-1'");
     // #782: the side session is marked so the permission gate can identify it.
     expect(launchCall?.[1]).toContain("SQUADRANT_SIDE_SESSION=1");
+    expect(launchCall?.[1]).toContain("SQUADRANT_SIDE_PROJECT='brove' SQUADRANT_SIDE_NAME='side-1'");
+  });
+
+  it("under an isolated config the side launch line carries SQUADRANT_CONFIG so its module reaches the isolated daemon", async () => {
+    const prev = process.env.SQUADRANT_CONFIG;
+    process.env.SQUADRANT_CONFIG = "/private/tmp/sqdev-x/config.json";
+    try {
+      loadConfig.mockReturnValue(baseConfig);
+      status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
+      listSurfaces.mockResolvedValue([]);
+      newPane.mockResolvedValue({ workspaceId: "workspace:5", surfaceId: "surface:9" });
+      buildCommand.mockReturnValue("claude");
+      addWorktreeMock.mockReturnValue("/tmp/brove/.worktrees/brove-side-1");
+      const promise = runSideSpawn({ project: "brove", topic: "debug the crash", role: "debug" });
+      await vi.advanceTimersByTimeAsync(3000);
+      await promise;
+      expect(sendToPane.mock.calls[0]?.[1]).toMatch(/SQUADRANT_CONFIG='\/private\/tmp\/sqdev-x\/config\.json' (SQUADRANT_WORKSPACE_DIR='[^']*' )?SQUADRANT_SIDE_SESSION=1/);
+    } finally {
+      if (prev === undefined) delete process.env.SQUADRANT_CONFIG; else process.env.SQUADRANT_CONFIG = prev;
+    }
   });
 
   it("debug first turn includes scratch worktree path in context block", async () => {

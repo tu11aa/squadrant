@@ -23,6 +23,31 @@ export function captainSession(project: string): CaptainSessionRecord | null {
   }
 }
 
+/**
+ * #867: the session a claude captain launch resumes — its own newest registered session whose transcript exists,
+ * never one a side session owns. `claude -c` (newest session in the cwd) resumed a research side session sharing
+ * the captain's cwd instead (reproduced live 2026-12-07); a side session that a mix-up once ran as the captain is
+ * recorded in the registry too, hence the exclusion. Undefined ⇒ the caller keeps `-c`.
+ */
+export function captainResumeSessionId(project: string, sideSessionIds: ReadonlySet<string>): string | undefined {
+  try {
+    const proj = loadConfig().projects[project];
+    const vaults = [workspacePath(project), ...(proj?.spokeVault ? [proj.spokeVault] : [])];
+    return vaults
+      .flatMap((v) => readCaptainSessionRegistry(v))
+      .filter((r) => r.agent === "claude" && !sideSessionIds.has(r.sessionId) && r.transcriptPath && fs.existsSync(r.transcriptPath))
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0]?.sessionId;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A fresh claude command (`claude …`) turned into a resume of `sessionId`. */
+export function withClaudeResume(freshCmd: string, sessionId: string): string {
+  if (!freshCmd.startsWith("claude")) throw new Error(`not a claude command: ${freshCmd.slice(0, 40)}`);
+  return `claude --resume ${sessionId}${freshCmd.slice("claude".length)}`;
+}
+
 export function captainTranscriptPath(project: string): string | null {
   return captainSession(project)?.transcriptPath ?? null;
 }

@@ -37,6 +37,44 @@ export function cmuxLocal(args: string[]): string {
   }).trim();
 }
 
+/**
+ * #1167: the ref of the workspace that holds surface `surfaceId` in a
+ * `cmux tree --all --json --id-format both` payload, or undefined. A cmux
+ * workspace move gives the workspace a new id but the surface id survives.
+ */
+export function workspaceRefOfSurface(treeJson: string, surfaceId: string): string | undefined {
+  try {
+    const tree = JSON.parse(treeJson) as {
+      windows?: Array<{ workspaces?: Array<{ ref?: string; panes?: Array<{ surfaces?: Array<{ id?: string }> }> }> }>;
+    };
+    const want = surfaceId.toLowerCase();
+    for (const ws of tree.windows?.flatMap((w) => w.workspaces ?? []) ?? []) {
+      const has = (ws.panes ?? []).some((p) => (p.surfaces ?? []).some((s) => s.id?.toLowerCase() === want));
+      if (has && ws.ref) return ws.ref;
+    }
+  } catch { /* fall through */ }
+  return undefined;
+}
+
+/**
+ * #1167: the caller's live workspace ref. `cmux current-workspace` trusts the
+ * pane's launch-time CMUX_WORKSPACE_ID, which is dead after a workspace move,
+ * so resolve through CMUX_SURFACE_ID first and use current-workspace only when
+ * the surface id is unset or not found.
+ */
+export function currentWorkspaceRef(): string {
+  const surfaceId = process.env.CMUX_SURFACE_ID;
+  if (surfaceId) {
+    try {
+      const ref = workspaceRefOfSurface(cmuxLocal(["tree", "--all", "--json", "--id-format", "both"]), surfaceId);
+      if (ref) return ref;
+    } catch { /* fall back */ }
+  }
+  const match = cmuxLocal(["current-workspace"]).match(/workspace:\d+/);
+  if (!match) throw new Error("Could not detect current cmux workspace.");
+  return match[0];
+}
+
 // Invoke cmux with an argv array and NO shell. Every element (especially crew
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.
@@ -95,6 +133,7 @@ function cmuxStdin(args: string[], input: string): Promise<string> {
 // docs/specs/2026-10-08-cmux-0.65.0-compat-study.md (B1/B2).
 // Only a parsed version is cached; an unreadable one answers false (no
 // --force — never typed into a 0.64 draft) and is retried on the next call.
+// 0.65.0 also added `cmux paste` (bracketed paste), which pasteToPane gates on this too (#1124).
 let inputGuardsCache: boolean | undefined;
 export async function cmuxHasInputGuards(): Promise<boolean> {
   if (inputGuardsCache !== undefined) return inputGuardsCache;
@@ -372,11 +411,28 @@ export function parseModalOptions(screen: string): ModalOption[] | null {
   }
   if (topHR === -1) return null;
   const OPTION_RE = /^\s*(❯)?\s*(\d+)\.\s*(.*?)\s*$/;
-  const options: ModalOption[] = [];
-  for (const line of lines.slice(topHR + 1, bottomHR)) {
-    const m = line.match(OPTION_RE);
-    if (!m) continue;
-    options.push({ index: Number(m[2]), label: m[3], highlighted: m[1] === "❯" });
+  const parseRegion = (from: number, to: number): ModalOption[] => {
+    const out: ModalOption[] = [];
+    for (const line of lines.slice(from + 1, to)) {
+      const m = line.match(OPTION_RE);
+      if (m) out.push({ index: Number(m[2]), label: m[3], highlighted: m[1] === "❯" });
+    }
+    return out;
+  };
+  const options = parseRegion(topHR, bottomHR);
+  // #1223: Claude Code 2.1.337 also draws a rule between "N. Type something." and
+  // "N+1. Chat about this", and its session-named input-box rule under the footer,
+  // so the last two rules bound only the trailing row. Take the region above too
+  // when its numbering runs straight into this one (a transcript list never does).
+  if (options.length > 0) {
+    let aboveHR = -1;
+    for (let i = topHR - 1; i >= 0; i--) {
+      if (HR_RE.test(lines[i])) { aboveHR = i; break; }
+    }
+    const above = aboveHR === -1 ? [] : parseRegion(aboveHR, topHR);
+    if (above.length > 0 && above[0].index === 1 && above[above.length - 1].index === options[0].index - 1) {
+      options.unshift(...above);
+    }
   }
   return options.length > 0 ? options : null;
 }
@@ -807,7 +863,8 @@ export function createCmuxDriver(): RuntimeDriver {
     },
 
     async spawn(opts: RuntimeSpawnOptions): Promise<WorkspaceRef> {
-      const newWorkspaceArgs = ["workspace", "create", "--command", opts.command];
+      // --focus false: squadrant never changes the operator's cmux focus.
+      const newWorkspaceArgs = ["workspace", "create", "--focus", "false", "--command", opts.command];
       if (opts.workdir) newWorkspaceArgs.push("--cwd", opts.workdir);
       const output = await cmux(newWorkspaceArgs);
       const id = output.match(/workspace:\d+/)?.[0] || output.split(/\s+/).pop() || "";
@@ -925,17 +982,26 @@ export function createCmuxDriver(): RuntimeDriver {
       }
     },
 
+    // Shell command lines (crew/side launch, attach) stay typed: a shell's paste hooks
+    // (zsh bracketed-paste-magic / url-quote-magic) can rewrite pasted text (#1124).
     async sendToPane(pane: PaneRef, message: string): Promise<void> {
-      await this.pasteToPane(pane, message);
+      await cmux(["send", "--workspace", pane.workspaceId, "--surface", pane.surfaceId, sanitizeForCmuxSend(message)]);
       await this.sendKeyToPane(pane, "Enter");
     },
 
     // cmux >= 0.65 refuses send/send-key into an open agent dialog or over a
     // draft unless a leading --force is given (B2). Only `crew answer` forces,
     // and only where cmux understands the flag (0.64 would type it as text).
+    // #1124: on cmux >= 0.65 this is a real bracketed paste, text unchanged (newlines kept). Typed as
+    // keystrokes, a long message reached Claude Code as an unbracketed burst it split into guessed
+    // paste chunks mid-word — and an idle crew once got it with the middle chunk gone. 0.64 has no
+    // `paste` verb, so it keeps the flattened keystroke send.
     async pasteToPane(pane: PaneRef, text: string, opts?: PaneInputOptions): Promise<void> {
-      const force = opts?.force && (await cmuxHasInputGuards()) ? ["--force"] : [];
-      await cmux(["send", ...force, "--workspace", pane.workspaceId, "--surface", pane.surfaceId, sanitizeForCmuxSend(text)]);
+      const v065 = await cmuxHasInputGuards();
+      const force = opts?.force && v065 ? ["--force"] : [];
+      const target = ["--workspace", pane.workspaceId, "--surface", pane.surfaceId];
+      if (v065) await cmux(["paste", ...force, ...target, "--", text]);
+      else await cmux(["send", ...force, ...target, sanitizeForCmuxSend(text)]);
     },
 
     async sendKeyToPane(pane: PaneRef, key: string, opts?: PaneInputOptions): Promise<void> {
@@ -968,11 +1034,10 @@ export function createCmuxDriver(): RuntimeDriver {
       // passes --focus false and the relay tab is created without ever stealing
       // focus from the captain — no snapshot-then-move-surface refocus dance
       // (audit A1+B3; the 0.64 freeform canvas broke the old tree-order==index
-      // assumption it relied on). "visible" passes --focus true to leave the
-      // debug tab focused for ergonomics.
+      // assumption it relied on). "visible" is focus-neutral too: cmux
+      // --focus true on a tab in another workspace switches the visible workspace.
       const wsId = opts.captainWorkspace.id;
-      const focus = opts.placement === "visible" ? "true" : "false";
-      const output = await cmux(["new-surface", "--type", "terminal", "--workspace", wsId, "--focus", focus]);
+      const output = await cmux(["new-surface", "--type", "terminal", "--workspace", wsId, "--focus", "false"]);
       const surfaceId = output.match(/surface:\d+/)?.[0];
       if (!surfaceId) {
         throw new Error(`cmux spawnInjector did not return a surface id: ${output}`);
@@ -1215,9 +1280,11 @@ export function createCmuxDriver(): RuntimeDriver {
       args.push("--cwd", opts.cwd, "--workspace", opts.workspaceId, "--layout", opts.layout ?? "split");
       if (opts.title) args.push("--title", opts.title);
       // cmux's diff subcommand defines --focus <true|false> (value required);
-      // only --no-focus is bare.
-      if (opts.focus === false) args.push("--no-focus");
-      else args.push("--focus", "true");
+      // only --no-focus is bare. Focus is opt-in: cmux --focus true switches the
+      // visible WORKSPACE to opts.workspaceId (live-proven), and the captain runs
+      // this while the operator is in another project.
+      if (opts.focus) args.push("--focus", "true");
+      else args.push("--no-focus");
       await cmux(args);
     },
 
@@ -1266,9 +1333,9 @@ export function createCmuxDriver(): RuntimeDriver {
     }): Promise<void> {
       const args = ["diff", "-", "--workspace", opts.workspaceId, "--layout", opts.layout ?? "split"];
       if (opts.title) args.push("--title", opts.title);
-      // Same --focus <true|false> contract as showDiff (#603): only --no-focus is bare.
-      if (opts.focus === false) args.push("--no-focus");
-      else args.push("--focus", "true");
+      // Same opt-in --focus <true|false> contract as showDiff (#603): only --no-focus is bare.
+      if (opts.focus) args.push("--focus", "true");
+      else args.push("--no-focus");
       await cmuxStdin(args, opts.patch);
     },
 

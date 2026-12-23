@@ -7,6 +7,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-14
+
+Bug sweep. A crew that runs past its time limit is no longer cancelled, stale and repeated crew alerts stop, `crew approve` stops opening duplicate PRs, and MCP tools are scoped to the session's role. PRs #1254–#1261 (via #1262).
+
+**Upgrade:** run `squadrant update`. The daemon restarts. The hook installer tidies duplicate squadrant hook entries in `~/.claude/settings.json` on that boot.
+
+### Changed
+
+- **A live crew past its time limit is no longer cancelled.** A live interactive crew past `defaults.taskTimeoutMs` (8h by default) now sends the captain one CREW OVERTIME per working stretch and keeps running. Headless tasks, and crews whose surface is gone, are still cancelled with CREW TIMEOUT (#1112, #1257).
+- **MCP tools follow the session's role.** Captains see the captain tools, crews see only the `crew_signal_*` tools, and thread, side and plain sessions see none (their calls are refused) (#1103, #1067, #1255).
+- **A changed question or note pings again.** An explicit `crew signal blocked` with a different question on a crew that is already blocked pushes a new CREW BLOCKED, and a repeated `review` with a changed note pushes a new CREW REVIEW. Auto-detected, permission and re-nudge blocks keep the first question (#1100, #1261).
+- **`crew send` tells you what it knows.** It prints `✔ Queued for …` or `✔ Accepted by … receipt not confirmed` instead of always printing `✔ Sent` (#1073, #1261).
+- **`doctor` checks claude-mem.** It WARNs when claude-mem is installed but Bun, its database or its worker is broken. `--fix claude-mem` installs Bun with brew (opt-in) (#884, #1260).
+
+### Fixed
+
+- **`crew approve` reuses an open PR.** It pushes unpushed commits to the existing PR, reports a merged PR with nothing new as such, and never opens a duplicate (#748, #1256).
+- **No more stale crew alerts.** A CREW BLOCKED REMINDER for a crew that is no longer blocked is dropped, and a reminder is sent once per question even across daemon restarts (#997). Tool markers are cleared when a task ends, and a Monitor marker older than 60 minutes is dropped, so a crew with a long-running Monitor shows idle instead of stalled (#961) (#1257).
+- **Duplicate hook entries are collapsed.** The hook installer folds duplicate copies of a squadrant hook command in `~/.claude/settings.json` into one and logs how many it dropped. Handlers that are not squadrant's are untouched (#1141, #1254).
+- **`squadrant command` and `dashboard` find the right workspace** from the caller's surface id instead of a stale `CMUX_WORKSPACE_ID` (#1167, #1258).
+- **A dispatch cut by a daemon restart reads "status unknown".** A cross-project dispatch whose exit was not seen because of a restart is reported as "❔ status unknown … do NOT re-dispatch", not "failed" (#585, #1259).
+- **Delivery gaps closed.** Captain delivery waits during the first captain-channel build at daemon boot and falls back to the pane after a failed attempt. A compact-resume message the captain channel does not take goes to the mailbox. A Telegram inbound delivery that throws goes to the mailbox and the update is acked, so later updates are not blocked. The codex first turn is awaited, and a side or thread first turn that is not delivered prints a warning (#1100, #1261).
+- **Temp dirs use `mkdtemp`** (#572, #1255).
+
+## [0.42.0] - 2026-12-10
+
+Squadrant stops typing into Claude sessions. A small module inside each Claude session (part of the squadrant plugin) now runs compact, message delivery and threads from within the session. Typing into the pane stays as the fallback. Threads open as a pane beside the captain's chat instead of a new tab. Epic #1243, PRs #1247–#1250.
+
+**Upgrade:** run `squadrant update`. The daemon restarts. A session that hasn't loaded the module keeps using the typed path; relaunch it to load the module. To turn it off, set `defaults.pluginControl: "off"`.
+
+### Added
+
+- **Claude plugin control.** The daemon serves a private unix socket (`<stateRoot>/plugin-control/control.sock`), and the in-session module long-polls it. A request is typed only when no module has polled within 30 s or none picks it up within 5 s. Once a module picks a request up, it is never typed. `defaults.pluginControl` (`on` | `off`, default `on`, read per request) is the switch (#1244, #1247).
+- **Compact through the module.** Crew and captain `/compact` run inside the session, so a long `--keep` is no longer pasted as content and left unsent. `crew compact --cancel` on a compact the module already runs says it is running and cannot be cancelled (#1245, #1248).
+- **Messages through the module.** Captain mailbox delivery, `crew send`, a crew's first turn, and side and thread sends go through the module first. A draft or dialog the module reports only defers typing; "empty" never authorises it. The CLI types only when it knows for sure the module did not take the message; a timeout counts as unknown and is never typed. A message the module picked up but could not submit is reported to the captain as `MESSAGE NOT DELIVERED [<label>] — <reason>`, never retyped. Captain compact and restart read idle from the module's session state, not the screen (#1246, #1249).
+- **Threads in a pane.** With a Claude captain whose module answers, `squadrant thread open` runs the thread as a fork of the captain's own session in a pane beside the chat. A band under the chat lists open threads, and several threads show as tabs. The thread has full captain power. Its permission asks appear in its own pane with Allow once, Allow for the rest of this thread, Deny, and Deny with a note. A thread-wide grant covers a prefix only for listed read, build and test commands with plain arguments; anything else is the exact command, and the grant is never saved. `/park` (or the Park button, or `squadrant thread park`) delivers one decision exactly once; Hide pane only hides it. Open pane threads re-attach after a captain restart into the same session; a new session marks them lost. Tab threads stay the fallback for other agents, `pluginControl: off`, or a module that doesn't answer (#1196, #1250).
+
+### Fixed
+
+- **Dev captains stay isolated.** `squadrant dev` sessions now carry `SQUADRANT_WORKSPACE_DIR`, so a dev captain no longer writes its session registry into the real workspace (#1250).
+
+## [0.41.1] - 2026-12-07
+
+Lost sessions come back, and squadrant stops moving your focus. Side sessions and crews can be resumed after their tab or the whole workspace is closed, unfinished side sessions reopen on `squadrant launch`, and no squadrant command changes the cmux workspace you are looking at. PRs #1236–#1240.
+
+**Upgrade:** run `squadrant update`. The daemon restarts; captains pick up the updated instructions (`crew resume`) on their next launch. No new hooks.
+
+### Added
+
+- **Side sessions are recorded and can be resumed.** Every side session keeps a record (session id, role, worktree, open/finished). It counts as finished only when it sends its handoff, or on `squadrant side close` / `side done`; a tab or workspace closed by hand leaves it open. New: `squadrant side list <project> --all`, `squadrant side resume <project> <name>`, `squadrant side done <project> <name>`, MCP `side_resume`. `squadrant launch` resumes unfinished side sessions when it recreates the workspace (opt out with `defaults.sideAutoResume: false`) (#1065, #1238).
+- **`squadrant crew resume <project> <name> [--message …]`** reopens a closed crew on the same task, session and branch through the normal spawn path, so `crew send`, signals, compact and close work again. A pruned worktree is recreated from its branch. It refuses a live crew, a non-claude crew, a crew without a recorded session, and `maxCrew`. MCP `crew_resume` (#1064, #1239).
+
+### Changed
+
+- **squadrant never changes your cmux focus.** New workspaces open unfocused, the jump back to the calling workspace and `launch`'s "switching to it" are gone, and a captain restart no longer brings its workspace forward. `squadrant diff` and the visible debug tab take focus only with an explicit `--focus` (`--no-focus` is kept as a no-op). `captain restart --focus` is removed (#1240).
+- **Compact handles a prompt suggestion like message delivery does.** Crew and captain compact run the backspace liveness probe once the same screen-read draft has stood for 3 polls, so a Claude Code prompt suggestion no longer blocks a compact; a real draft still waits. The "still waiting" line now says whether the draft verdict came from cmux (`draft (native)`) or the screen (`draft (screen)`) (#1237).
+
+### Fixed
+
+- **A relaunched captain resumes its own session.** A claude captain resumed with `claude -c` (newest session in its folder), which could reopen a research side session as the captain. It now resumes its newest recorded session and never a side session's (#867, #1238).
+- **Concurrent dev daemons no longer share workspaces.** Each dev root's captain workspace title carries a short hash of the root, so two dev roots with the same project name never drive or close each other's workspace, and `squadrant dev down` closes only its own (#1236).
+
+## [0.41.0] - 2026-12-06
+
+Bug fixes. Messages to captains and crews arrive once and whole, a captain compact no longer hangs, a sleeping or offline machine no longer looks like a broken reactor, and cross-project dispatch actually runs. PRs #1214, #1217, #1219–#1222, #1229–#1233.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and installs one new managed Claude Code hook (`PostToolUseFailure`). No captain relaunch is needed.
+
+### Added
+
+- **Crew compact tells the captain.** When a `squadrant crew compact` finishes, the captain gets `CREW COMPACT DONE`; when no finish signal arrives in time, `CREW COMPACT UNCONFIRMED`; when it is dropped (the crew ended, the operator took over), `CREW COMPACT DROPPED` (#1227, #1231).
+- **`delivery.busyCapMs`** sets how long a captain's busy mark lasts without a tool call (default 10 min) (#1218, #1222).
+
+### Changed
+
+- **Cross-project dispatch launches its crew.** `squadrant dispatch <project> "<task>"` (and the MCP `dispatch` tool) now starts the crew in the target project, headless or interactive per `--mode`, like a local dispatch. The target captain gets `CREW STARTED … dispatched by captain:<origin>`, and the origin gets the result when the task settles. Before, the target captain only got a notice that read as if a crew had started, and nothing ran. Interactive dispatch uses the target project's crew routing unless `--provider` is given. Headless crews run in the target's checkout with `claude -p` default permissions; send work that edits code with `--mode interactive` (#1195, #1220).
+- **`config set delivery.*` restarts the daemon**, like other keys the daemon reads only at boot. Before, the change silently did nothing until the next restart (#1224, #1229).
+
+### Fixed
+
+- **Captain compact hung on one project.** A queued captain `/compact` could wait 10 minutes and give up with `delivery-in-flight` for the second project in config order: its check always landed inside that project's delivery pass. The compact now keeps its hold and waits (up to 5 s) for the pass to end (#1216, #1217).
+- **A restart is never overridden by a compact.** A captain restart requested while a compact was preparing could lose its delivery hold to the compact; the compact now yields (#1225, #1230).
+- **No duplicate messages while a captain asks a question.** A message handed to a captain with an open question or permission prompt was offered again every 90 s once the 10-minute busy mark lapsed, so it arrived up to 5 times and was then marked `expired`. An open prompt now counts as busy for as long as it is open, and a later ack corrects an `expired` entry (#1218, #1222).
+- **Long messages to an idle crew arrive whole.** The pane fallback of `crew send` folded newlines and Claude Code split the long burst at guessed paste boundaries, sometimes dropping a middle chunk. It is now a bracketed paste with the text unchanged (cmux ≥ 0.65), and a failed task lookup is reported instead of a plain "Sent" (#1124, #1221).
+- **`crew answer --text` no longer declines the question.** It pressed Enter on the empty "Type something." row before typing, which Claude Code records as "Declined to answer". The text is now typed first, and every option row is read on newer Claude Code prompts (#1223, #1232).
+- **No false `CREW STALLED` after a failed tool call.** A failed tool call fires `PostToolUseFailure`, not `PostToolUse`, so the tool window never closed and the watchdog escalated an idle crew 30 minutes later. squadrant now registers that hook (#1157, #1219).
+- **Denied or cancelled tool calls end the turn.** A tool call denied at a permission prompt, by a rule, or cancelled with Esc fires no hook at all. Claude Code's `idle_prompt` notification (about 60 s later) now ends such a turn: it clears the stale tool window and a block raised by a permission prompt. A crew blocked on its own question stays blocked, and `idle_prompt` never moves a task to working (#1226, #1233).
+- **Reactor: sleep and offline are not failures.** A poll that spanned a Mac sleep (detected from `kern.waketime`) is discarded and retried; a failure while the network is down (TCP check to api.github.com) backs off quietly. Only an outage over 2 hours gets one "machine offline" line. Real failures (auth, rate limit, missing `gh`) still alert (#1213, #1214).
+
 ## [0.40.0] - 2026-12-02
 
 Sessions you can trust. squadrant now reads each session's state from the agent's own report instead of cmux, every captain message carries a delivery receipt, a captain restart relaunches only the captain and leaves crews and side sessions running, and projects can subscribe to other repos' PR events. PRs #1185, #1186, #1188, #1198, #1203, #1204.

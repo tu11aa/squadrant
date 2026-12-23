@@ -9,9 +9,16 @@ export async function requestCrewCompact(project: string, crew: string, keep: st
 }
 
 /** Drop a queued compact (and the hold it puts on `crew send`); `cancelled: false` when none was queued. */
-export async function cancelCrewCompact(project: string, crew: string, call: DaemonCall): Promise<{ cancelled: boolean }> {
-  const r = (await call({ kind: "crew-compact-cancel", project, crew })) as { cancelled?: boolean } | undefined;
-  return { cancelled: r?.cancelled === true };
+export async function cancelCrewCompact(project: string, crew: string, call: DaemonCall): Promise<{ cancelled: boolean; running: boolean }> {
+  const r = (await call({ kind: "crew-compact-cancel", project, crew })) as { cancelled?: boolean; running?: boolean } | undefined;
+  return { cancelled: r?.cancelled === true, running: r?.running === true };
+}
+
+/** What `crew compact --cancel` tells the user: cancelled, already running in the session, or nothing queued. */
+export function crewCompactCancelLine(project: string, crew: string, r: { cancelled: boolean; running: boolean }): string {
+  if (r.cancelled) return `Compact cancelled for ${project}:${crew} — sends to it are no longer held.`;
+  if (r.running) return `Compact for ${project}:${crew} is already running in the session — it cannot be cancelled.`;
+  return `No compact queued for ${project}:${crew}.`;
 }
 
 /** Poll the daemon until no compact is queued/running for the crew. Throws if it outlasts `timeoutMs`. */

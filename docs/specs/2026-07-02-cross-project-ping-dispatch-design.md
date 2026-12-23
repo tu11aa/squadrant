@@ -50,6 +50,29 @@ The one guarantee that *is* group-gated is **boot-if-down**:
 Once a target captain is up, cross-group and same-group dispatch behave identically —
 same task record shape, same report-back to the origin project's mailbox on settle.
 
+## Update 2026-12-06: the dispatched crew launches in the target (#1195)
+
+Until #1195 the daemon's `dispatch` handler stopped after notifying the target captain
+for any record with `originProject` (design from #246: "B's captain decides how to
+execute"). Nothing launched, the notice read as `crew:<id> → started`, the task sat in
+`submitted` with no heartbeat, and reconcile later failed it. `--mode` was ignored.
+
+Now a dispatch launches exactly like a local one, and the operator chose this over a
+"request" kind plus `crew spawn --for-task`:
+
+- **headless** (default): `dispatchToSibling` records the task with `cwd` = the target's
+  project path; the daemon runs `launchHeadless` there.
+- **interactive**: `dispatchToSibling` calls the injected `spawnInteractive`, which the
+  CLI wires to `runCrewSpawn` for the target (worktree, crew routing unless
+  `--provider` is set, a tab in the target captain's workspace). The dispatch request
+  carries `originProject`. Without a spawner, interactive dispatch fails loud.
+- The target captain still gets a notice, now a truthful `CREW STARTED [provider/name ·
+  id]: dispatched by captain:<origin> (<mode>) …` with the whole brief, sent only when
+  origin and target differ.
+- A launch that throws settles the task `failed` through the normal push, so the
+  origin gets its report-back for that too.
+- Report-back on settle is unchanged (`firePush`).
+
 ## Non-Goals (explicitly out of scope)
 
 - Unregistered / machine-only project discovery. `ping`/`dispatch` only reach projects

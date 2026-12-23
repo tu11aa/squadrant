@@ -295,6 +295,22 @@ describe("CmuxEventsBridge PostToolUse → task.progress (#542)", () => {
     bridge.stop();
   });
 
+  it("maps agent.hook.PostToolUseFailure → task.progress, closing the window too (#1157)", async () => {
+    const events: ControlEvent[] = [];
+    const bridge = new CmuxEventsBridge({
+      emit: (e) => events.push(e),
+      resolve: (h) => (h.cwd === "/wt/crew-a" ? { id: "task-a" } : undefined),
+      cursorFile: "/tmp/seq",
+      spawnImpl: (() => fakeChild([ack, workingFrame("/wt/crew-a", "agent.hook.PostToolUseFailure")])) as never,
+      stopAfterFirstRun: true,
+    });
+    bridge.start();
+    await flush();
+    await flush();
+    expect(events).toEqual([{ type: "task.progress", id: "task-a", note: "agent.hook.PostToolUseFailure" }]);
+    bridge.stop();
+  });
+
   it("ignores the received-phase duplicate of a PostToolUse frame (emits once)", async () => {
     const events: ControlEvent[] = [];
     const bridge = new CmuxEventsBridge({

@@ -83,7 +83,7 @@ and stays quiet about its symptoms.
 | D8 | The system covers **squadrant itself too**, not only the machine and the sessions. |
 | D9 | Crew-only re-reports: see D13 (D13 supersedes the earlier "backoff, at most 3" wording). |
 | D10 | **Sleep incident: one combined message, sent only once the machine is stably awake.** Nothing is sent during sleep or dark wakes. A network outage while the machine is awake still sends its open line at once. |
-| D11 | **Ceiling reached and the crew is alive → `CREW OVERTIME`** to the captain, who decides. No automatic cancel. **Ceiling reached and the crew is provably gone → cancel + `CREW TIMEOUT`.** This reverses the #457 suppression (`reduce.ts:690-695`) for this path. |
+| D11 | **Ceiling reached and the crew is alive → `CREW OVERTIME`** to the captain, who decides. No automatic cancel. **Ceiling reached and the crew is provably gone → cancel + `CREW TIMEOUT`.** This reverses the #457 suppression (`reduce.ts:690-695`) for this path. *Built (2026-12-11, #1112): the OVERTIME half, with "unknown" liveness treated as alive. The gone half keeps the silent #457 cancel for now (the surface-gone reap cancels the same crew silently in the same sweep anyway); headless tasks still cancel with `CREW TIMEOUT`.* |
 | D12 | **No auto-resume.** After recovery, the message lists each crew whose turn died during the incident, marked "needs a nudge". The captain decides what to send. |
 | D13 | **Crew-only re-reports are reminders.** While the error stands and the captain has sent nothing to that crew, remind at about 15, 30 and 60 min after the first report: 3 reminders at most per window, not counting the first report. Any `crew send` to that crew, or the crew recovering, stops the reminders and resets the counter. |
 
@@ -320,7 +320,8 @@ gone ⇒ `stopped`; no `SessionEnd` + pid gone ⇒ `gone` (crash). A record carr
 **Captain-only restart (#1179, phase 2 of epic #1180).** `squadrant captain restart` is a daemon operation built on
 this layer. It shares one idle check with captain compact (`daemon/captain-idle.ts`: the tracked session's activity
 first, `idle` or background-only `busy`; no report or `unknown` ⇒ the pane spinner check alone) and one delivery
-hold that records its reason (`daemon/captain-hold.ts`: `compact` lapses after 3 min, `restart` never lapses).
+hold that records its reason (`daemon/captain-hold.ts`: `compact` lapses after 3 min, `restart` never lapses;
+a compact hold never replaces a restart hold, #1225).
 Quick mode stops the session through a per-agent stop adapter (Claude `/exit`; SIGTERM only while pid + start time
 still name the tracked session), treats the session as over when its activity reads `ended`/`gone`, the pane
 rebinds or the floor finds the process gone, waits for its peer socket to be released, types the launch line from
@@ -499,7 +500,7 @@ Each phase only uses things built in the same or an earlier phase.
 | Phase | Content |
 |---|---|
 | P0 (small, independent) — **done** (#1112) | (a) **Timeout bug fix:** notify with the cancelled record; `task.timeout` must-deliver and allowed at every tier except `none`. (b) **Probe:** stop alerting on `Retrying …` lines; dedup by `(taskId, coarseClass)`, a minimal regex-level class (`retrying` / `network` / `sleep` / `other`) that P1's adapter mapping replaces. (c) **Suspension detector:** tick gap + OS confirmation, persisted `suspensions`, awake time for the ceiling and `evaluateStall`/escalation, and a pause of timer-based actions **during a suspension and post-wake grace only** (incidents do not exist yet). (a)+(b)+(c) would have removed nearly all of that night's 63 alerts and kept the cancelled crew alive. |
-| P1 (split) | **Status file — done (#1112):** `status/current.json`, `incidents.jsonl`, `machine.Awake` / `network.Reachable` / session / `squadrant:daemon` stall conditions, `status.{enabled,tickGapMs,postWakeGraceMs,stableAwakeMs}`. **Still open:** Telegram outbox; `machine` / `network` conditions; absorbable-kind inhibition in the notifier; Telegram through the same gate; open and recovery lines; must-deliver kinds; reminders (D13); `CREW OVERTIME` (D11); Claude adapter using all `StopFailure` fields and quota notifications; pane scrape demoted to evidence for Claude; daemon-down alert through the notifier. |
+| P1 (split) | **`CREW OVERTIME` (D11) — done (#1112, alive/unknown half).** **Status file — done (#1112):** `status/current.json`, `incidents.jsonl`, `machine.Awake` / `network.Reachable` / session / `squadrant:daemon` stall conditions, `status.{enabled,tickGapMs,postWakeGraceMs,stableAwakeMs}`. **Still open:** Telegram outbox; `machine` / `network` conditions; absorbable-kind inhibition in the notifier; Telegram through the same gate; open and recovery lines; must-deliver kinds; reminders (D13); Claude adapter using all `StopFailure` fields and quota notifications; pane scrape demoted to evidence for Claude; daemon-down alert through the notifier. |
 | P2 | `squadrant:*` self subjects (daemon, runtime, delivery, telegram, lifecycle sources, hooks); provider / account conditions; the one-line `squadrant status` view + `--detailed`; dashboard; captain liveness folded in; captain hook path. |
 | Later | codex (`willRetry`), opencode (`session.error`), gemini adapters; optional provider status pages; optional phi-accrual stall detection. |
 

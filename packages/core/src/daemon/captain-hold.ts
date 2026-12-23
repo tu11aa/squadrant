@@ -10,8 +10,9 @@ export type CaptainHoldReason = "compact" | "restart";
 interface Hold { reason: CaptainHoldReason; until?: number; onLapse?: () => void }
 
 export interface CaptainHold {
-  /** Hold (or re-arm) delivery for the project. `until` absent ⇒ the hold never lapses; `onLapse` runs once if it does. */
-  set(project: string, reason: CaptainHoldReason, until?: number, onLapse?: () => void): void;
+  /** Hold (or re-arm) delivery for the project. `until` absent ⇒ the hold never lapses; `onLapse` runs once if it does.
+   *  #1225: a compact hold never replaces a restart hold — returns false and leaves the restart's hold in place. */
+  set(project: string, reason: CaptainHoldReason, until?: number, onLapse?: () => void): boolean;
   /** Lift the hold, only if it is held for `reason`. Returns whether it was lifted. */
   release(project: string, reason: CaptainHoldReason): boolean;
   /** Why the project is held, or undefined. A lapsed hold is dropped here. */
@@ -32,7 +33,11 @@ export function createCaptainHold(o: { now?: () => number } = {}): CaptainHold {
     return undefined;
   };
   return {
-    set: (project, r, until, onLapse) => { holds.set(project, { reason: r, until, onLapse }); },
+    set: (project, r, until, onLapse) => {
+      if (r === "compact" && reason(project) === "restart") return false;
+      holds.set(project, { reason: r, until, onLapse });
+      return true;
+    },
     release: (project, r) => (holds.get(project)?.reason === r ? holds.delete(project) : false),
     reason,
     held: (project) => reason(project) !== undefined,

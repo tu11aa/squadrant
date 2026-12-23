@@ -6,8 +6,8 @@ const CREW = { SQUADRANT_CREW_TASK_ID: "t1", SQUADRANT_CREW_PROJECT: "p" } as No
 const signalDeps = { call: vi.fn() };
 
 const EXPECTED = [
-  "crew_spawn", "crew_send", "crew_list", "crew_tasks", "crew_read", "crew_msg", "crew_compact", "crew_close",
-  "thread_open", "thread_park", "thread_resume", "thread_list", "side_spawn", "side_send",
+  "crew_spawn", "crew_send", "crew_list", "crew_tasks", "crew_read", "crew_msg", "crew_compact", "crew_close", "crew_resume",
+  "thread_open", "thread_park", "thread_resume", "thread_list", "side_spawn", "side_resume", "side_send",
   "ping", "dispatch", "captain_compact", "status", "rules_search", "check_inbox",
 ];
 
@@ -37,11 +37,20 @@ describe("role scoping", () => {
     expect(mcpToolList({ ...CAPTAIN, ...CREW }).map((t) => t.name)).not.toContain("crew_spawn");
   });
 
-  it("any other session gets no captain tools", () => {
+  it("thread, side, unset and unrecognised sessions list no tools (#1103)", () => {
     for (const env of [{}, { SQUADRANT_ROLE: "thread" }, { SQUADRANT_ROLE: "side" }, { SQUADRANT_ROLE: "Captain" }] as NodeJS.ProcessEnv[]) {
-      const names = mcpToolList(env).map((t) => t.name);
-      expect(names.every((n) => n.startsWith("crew_signal_"))).toBe(true);
+      expect(mcpRole(env)).toBe("other");
+      expect(mcpToolList(env)).toEqual([]);
     }
+  });
+
+  it("a crew_signal_* call from a non-crew session is refused and never reaches the daemon (#1103)", async () => {
+    for (const env of [{}, { SQUADRANT_ROLE: "thread" }, { SQUADRANT_ROLE: "side" }] as NodeJS.ProcessEnv[]) {
+      const r = await call("crew_signal_done", { task_id: "t1", project: "p", message: "x" }, fakes(), env);
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("not available");
+    }
+    expect(signalDeps.call).not.toHaveBeenCalled();
   });
 
   it("a hidden tool cannot be called outside a captain session", async () => {
@@ -90,6 +99,13 @@ describe("tools call the shared function", () => {
     expect(d.runCrewSend).toHaveBeenCalledWith("p", "crew-1", "hi");
     expect(d.crewSendGuard).toHaveBeenCalledWith("p", "crew-1", { noCompact: false });
     expect(r.text).toBe("⚠ ctx high\n↻ Task was terminal — reopened to working\n✔ Sent to p:crew-1");
+  });
+
+  it("crew_send says queued / unconfirmed instead of a bare Sent (#1073)", async () => {
+    const q = await call("crew_send", { project: "p", name: "crew-1", message: "hi" }, fakes({ runCrewSend: vi.fn().mockResolvedValue({ reopened: false, delivery: "queued" }) }));
+    expect(q.text).toMatch(/^✔ Queued for p:crew-1/);
+    const u = await call("crew_send", { project: "p", name: "crew-1", message: "hi" }, fakes({ runCrewSend: vi.fn().mockResolvedValue({ reopened: false, delivery: "unconfirmed" }) }));
+    expect(u.text).toMatch(/^✔ Accepted by p:crew-1.*not confirmed/);
   });
 
   it("crew_send is refused by the context gate and no_compact overrides it (#1126)", async () => {
@@ -148,7 +164,7 @@ describe("tools call the shared function", () => {
     const d = fakes({ requestCrewCompact: vi.fn().mockResolvedValue({ agent: "claude", joined: true }) });
     const r = await call("crew_compact", { project: "p", name: "crew-1" }, d);
     expect(r.text).toContain("already queued (this request joined it)");
-    expect(r.text).toContain("gives up after 10 min and tells the captain");
+    expect(r.text).toContain("tells the captain when it finishes, or gives up after 10 min");
   });
 
   it("crew_close closes without force", async () => {
@@ -199,7 +215,7 @@ describe("tools call the shared function", () => {
   it("dispatch applies the CLI defaults", async () => {
     const d = fakes({ runDispatch: vi.fn().mockResolvedValue({ id: "abcdef123456", originProject: "own" }) });
     const r = await call("dispatch", { project: "other", task: "t" }, d);
-    expect(d.runDispatch).toHaveBeenCalledWith("other", "t", { provider: "claude", mode: "headless" });
+    expect(d.runDispatch).toHaveBeenCalledWith("other", "t", { provider: undefined, mode: "headless" });
     expect(r.text).toContain("Dispatched to 'other' (task abcdef12)");
     expect(r.text).toContain("originProject: own");
   });

@@ -16,7 +16,10 @@ vi.mock("@squadrant/shared", () => ({
   loadConfig,
 }));
 
-import { runDispatch, dispatchCommand } from "../dispatch.js";
+const runCrewSpawn = vi.hoisted(() => vi.fn());
+vi.mock("../crew.js", () => ({ runCrewSpawn }));
+
+import { runDispatch, dispatchCommand, formatDispatchResult } from "../dispatch.js";
 
 describe("runDispatch", () => {
   beforeEach(() => {
@@ -109,6 +112,41 @@ describe("runDispatch bootCaptain (#999)", () => {
     execFails({ code: "ENOENT" });
     const boot = await bootCaptainFrom();
     await expect(boot("projB")).rejects.toThrow(/is squadrant installed/);
+  });
+});
+
+// #1195: an interactive dispatch is a crew spawn in the target project.
+describe("runDispatch interactive spawner (#1195)", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    loadConfig.mockReturnValue({ projects: {} });
+    resolveCurrentProject.mockReturnValue("projA");
+    dispatchToSibling.mockResolvedValue({ id: "abcdef12" });
+  });
+
+  async function spawner() {
+    await runDispatch("projB", "task", { mode: "interactive" });
+    return dispatchToSibling.mock.calls.at(-1)![0].spawnInteractive as (o: any) => Promise<any>;
+  }
+
+  it("spawns in the target project with the origin recorded, using B's routing when no provider is given", async () => {
+    runCrewSpawn.mockResolvedValue({ title: "c", surfaceId: "s", workspaceId: "w", task: { id: "t1" } });
+    const spawn = await spawner();
+    const rec = await spawn({ project: "projB", task: "do it", originProject: "projA" });
+    expect(runCrewSpawn).toHaveBeenCalledWith({ project: "projB", task: "do it" }, { originProject: "projA" });
+    expect(rec).toEqual({ id: "t1" });
+  });
+
+  it("an explicit provider pins the agent", async () => {
+    runCrewSpawn.mockResolvedValue({ surfaceId: "s", workspaceId: "w", task: { id: "t1" } });
+    const spawn = await spawner();
+    await spawn({ project: "projB", task: "do it", provider: "codex", originProject: "projA" });
+    expect(runCrewSpawn.mock.calls[0][0]).toEqual({ project: "projB", task: "do it", agent: "codex", agentExplicit: true });
+  });
+
+  it("the confirmation says what was launched where", () => {
+    const lines = formatDispatchResult("projB", { id: "abcdef1234", originProject: "projA", mode: "interactive", name: "fix-docs" } as any);
+    expect(lines.join("\n")).toContain("launched: interactive crew 'fix-docs' in 'projB'");
   });
 });
 

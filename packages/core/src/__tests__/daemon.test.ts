@@ -57,6 +57,32 @@ describe("daemon handler", () => {
     expect(store.get("p", "h1")?.error).toMatch(/orphan|daemon restart/i);
   });
 
+  it("reconcile: orphaned cross-project dispatch reports 'unknown — re-verify', not failed (#585)", async () => {
+    const store = createStore(dir);
+    store.put(rec("h2", { state: "working", mode: "headless", pid: 999999, project: "b", originProject: "a" }));
+    const notify = vi.fn();
+    const d = createDaemon({ store, now: () => 5000, isPidAlive: () => false, notify });
+    await d.reconcile();
+    const msgs = notify.mock.calls.filter((c) => c[0].project === "a").map((c) => c[0].message as string);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatch(/unknown/i);
+    expect(msgs[0]).toMatch(/re-verify/i);
+    expect(msgs[0]).toMatch(/do NOT re-dispatch/);
+    expect(msgs[0]).not.toContain("⛔");
+    expect(msgs[0]).not.toMatch(/failed/);
+  });
+
+  it("an observed failure of a cross-project dispatch still reports failed (#585)", async () => {
+    const store = createStore(dir);
+    store.put(rec("h3", { state: "working", mode: "headless", project: "b", originProject: "a" }));
+    const notify = vi.fn();
+    const d = createDaemon({ store, now: () => 5000, notify });
+    await d.handle({ kind: "event", project: "b", event: { type: "task.failed", id: "h3", error: "boom" } });
+    const msgs = notify.mock.calls.filter((c) => c[0].project === "a").map((c) => c[0].message as string);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toMatch(/⛔.*failed — boom/);
+  });
+
   // #139: on daemon restart a LIVE interactive crew's cmux pane survives the
   // bounce, so it must NOT be moved to 'stalled' (the old behavior false-stalled
   // it AND fired CREW STALLED). Only a PROVABLY-gone surface is terminalized.
@@ -943,6 +969,19 @@ describe("daemon – blocked crew resume path (#183)", () => {
       expect(calls[0].message).toContain("addressed feedback");
     });
 
+    it("a repeated task.review with a CHANGED note notifies again; an identical repeat does not (#1100)", async () => {
+      const store = createStore(dir);
+      store.put(rec("t-rv5", { state: "review", reviewNote: "first pass" }));
+      const calls: any[] = [];
+      const d = createDaemon({ store, now: () => 2000, notify: async (a) => { calls.push(a); } });
+      await d.handle({ kind: "event", project: "p", event: { type: "task.review", id: "t-rv5", message: "first pass" } });
+      expect(calls).toHaveLength(0);
+      await d.handle({ kind: "event", project: "p", event: { type: "task.review", id: "t-rv5", message: "second pass, now with tests" } });
+      expect(store.get("p", "t-rv5")?.state).toBe("review");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].message).toContain("second pass, now with tests");
+    });
+
     it("approve path: task.done with source:'approve' from 'review' terminalizes to done and fires CREW DONE, not CREW REVIEW", async () => {
       const store = createStore(dir);
       store.put(rec("t-rv4", { state: "review", reviewNote: "ready" }));
@@ -1174,7 +1213,7 @@ describe("sweep: task-timeout (#225)", () => {
     // lastHeartbeat=1990 → heartbeat age 10ms < 24h budget → NOT stalled: proves
     // this catches the heartbeating-but-stuck scenario the stall watchdog misses
     store.put(rec("t225a", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1210,7 +1249,7 @@ describe("sweep: task-timeout (#225)", () => {
     // ceiling is 8h
     // workingStretchStartedAt is now - 10h (stuck for 10h)
     store.put(rec("t664b", {
-      state: "working", createdAt: 0, workingStretchStartedAt: now - 10 * 3_600_000,
+      state: "working", mode: "headless", createdAt: 0, workingStretchStartedAt: now - 10 * 3_600_000,
       lastHeartbeat: now - 1000, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => now, taskTimeoutMs: 8 * 3_600_000, notify: async (a) => { calls.push(a); } });
@@ -1223,7 +1262,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225b", {
-      state: "working", name: "my-crew", createdAt: 0,
+      state: "working", mode: "headless", name: "my-crew", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1237,7 +1276,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225c", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1276,7 +1315,7 @@ describe("sweep: task-timeout (#225)", () => {
     const calls: any[] = [];
     const NINE_HOURS = 9 * 60 * 60 * 1000;
     store.put(rec("t225f", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: NINE_HOURS - 100, heartbeatBudgetMs: 86_400_000,
     }));
     // No taskTimeoutMs → should use 8h default; 9h age exceeds it
@@ -1302,7 +1341,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225h", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1321,7 +1360,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t225i", {
-      state: "stalled", createdAt: 0,
+      state: "stalled", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1335,7 +1374,7 @@ describe("sweep: task-timeout (#225)", () => {
     const calls: any[] = [];
     const notify = async (a: any) => { calls.push(a); };
     store.put(rec("t225j", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
 
@@ -1372,7 +1411,8 @@ describe("sweep: task-timeout (#225)", () => {
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
       pendingTool: { name: "Bash", since: now - TOOL_STALL_BUDGET_MS - 1000 },
     }));
-    const d = createDaemon({ store, now: () => now, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
+    // #1112 D11: only a gone surface still cancels an interactive crew on timeout.
+    const d = createDaemon({ store, now: () => now, taskTimeoutMs: 1_000, isSurfaceAlive: async () => "gone" as const, notify: async (a) => { calls.push(a); } });
     await d.sweep();
     // Terminal state must survive — evaluateStall must not clobber it
     const r = store.get("p", "t378a");
@@ -1386,7 +1426,7 @@ describe("sweep: task-timeout (#225)", () => {
     const TOOL_STALL_BUDGET_MS = 10 * 60 * 1000;
     const now = 2000;
     store.put(rec("t378b", {
-      state: "working", mode: "interactive", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
       pendingTool: { name: "Bash", since: now - TOOL_STALL_BUDGET_MS - 1000 },
     }));
@@ -1437,7 +1477,7 @@ describe("sweep: task-timeout (#225)", () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("t629c", {
-      state: "working", createdAt: 0,
+      state: "working", mode: "headless", createdAt: 0,
       lastHeartbeat: 1990, heartbeatBudgetMs: 86_400_000,
     }));
     const d = createDaemon({ store, now: () => 2000, taskTimeoutMs: 1_000, notify: async (a) => { calls.push(a); } });
@@ -1651,6 +1691,83 @@ describe("daemon report-back on settle with originProject (#246)", () => {
     const bCalls = calls.filter((c) => c.project === "projB");
     expect(bCalls.length).toBe(1);
     expect(bCalls[0].message).toMatch(/cross.project|projA/i);
+  });
+});
+
+// ── Issue #1195: cross-project dispatch launches in the target project ───────
+describe("cross-project dispatch launches like a local dispatch (#1195)", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "cp-1195-")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function deleg(id: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
+    return {
+      id, project: "projB", provider: "claude", mode: "headless",
+      state: "submitted", task: "do the thing", cwd: "/projects/b", createdAt: 1, lastHeartbeat: 1,
+      lastEvent: "dispatch", heartbeatBudgetMs: 300000,
+      attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }],
+      originProject: "projA",
+      ...overrides,
+    };
+  }
+
+  it("headless: launches the crew in B with B's cwd instead of only notifying", async () => {
+    const store = createStore(dir);
+    const launched: TaskRecord[] = [];
+    const d = createDaemon({ store, now: () => 2, notify: vi.fn(), launchHeadless: async (r) => { launched.push(r); } });
+    await d.handle({ kind: "dispatch", record: deleg("x-headless") });
+    expect(launched.map((r) => r.id)).toEqual(["x-headless"]);
+    expect(launched[0].cwd).toBe("/projects/b");
+    expect(launched[0].originProject).toBe("projA");
+  });
+
+  it("interactive: runs launchInteractive (task moves out of submitted)", async () => {
+    const store = createStore(dir);
+    const launched: string[] = [];
+    const d = createDaemon({ store, now: () => 2, notify: vi.fn(), launchInteractive: async (r) => { launched.push(r.id); } });
+    await d.handle({ kind: "dispatch", record: deleg("x-inter", { mode: "interactive", name: "fix-docs" }) });
+    expect(launched).toEqual(["x-inter"]);
+  });
+
+  it("B's captain is told who asked, the task id and the crew name", async () => {
+    const store = createStore(dir);
+    const calls: Array<{ project: string; message: string }> = [];
+    const d = createDaemon({
+      store, now: () => 2, launchInteractive: async () => {},
+      notify: (async (a: { project: string; message: string }) => { calls.push(a); }) as any,
+    });
+    await d.handle({ kind: "dispatch", record: deleg("abcdef1234", { mode: "interactive", name: "fix-docs" }) });
+    const b = calls.filter((c) => c.project === "projB");
+    expect(b).toHaveLength(1);
+    expect(b[0].message).toContain("projA");
+    expect(b[0].message).toContain("abcdef12");
+    expect(b[0].message).toContain("fix-docs");
+    expect(b[0].message).toContain("do the thing");
+    expect(calls.filter((c) => c.project === "projA")).toHaveLength(0);
+  });
+
+  it("a launch error settles the task failed and reports back to the origin", async () => {
+    const store = createStore(dir);
+    const calls: Array<{ project: string; message: string }> = [];
+    const d = createDaemon({
+      store, now: () => 2,
+      launchHeadless: async () => { throw new Error("no adapter"); },
+      notify: (async (a: { project: string; message: string }) => { calls.push(a); }) as any,
+    });
+    await d.handle({ kind: "dispatch", record: deleg("x-fail") });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.get("projB", "x-fail")?.state).toBe("failed");
+    const a = calls.filter((c) => c.project === "projA");
+    expect(a).toHaveLength(1);
+    expect(a[0].message).toMatch(/failed.*no adapter/);
+  });
+
+  it("reconcile keeps a launched dispatched headless task whose pid is alive", async () => {
+    const store = createStore(dir);
+    store.put(deleg("x-live", { state: "working", pid: 4242 }));
+    const d = createDaemon({ store, now: () => 2, isPidAlive: (pid) => pid === 4242 });
+    await d.reconcile();
+    expect(store.get("projB", "x-live")?.state).toBe("working");
   });
 });
 
@@ -1873,7 +1990,8 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
     expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(0);
   });
 
-  it("interactive task with ALIVE surface: task is cancelled AND notify IS called", async () => {
+  // #1112 (spec D11): a live (or unverifiable) crew is never cancelled by the clock — CREW OVERTIME instead.
+  it("interactive task with ALIVE surface: NOT cancelled; CREW OVERTIME is notified", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("ghost-alive", {
@@ -1886,11 +2004,12 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
       notify: async (a) => { calls.push(a); },
     });
     await d.sweep();
-    expect(store.get("p", "ghost-alive")?.state).toBe("cancelled");
-    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(1);
+    expect(store.get("p", "ghost-alive")?.state).toBe("working");
+    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(0);
+    expect(calls.filter((c) => c.message.includes("CREW OVERTIME"))).toHaveLength(1);
   });
 
-  it("interactive task with UNKNOWN surface liveness: task is cancelled AND notify IS called (conservative)", async () => {
+  it("interactive task with UNKNOWN surface liveness: NOT cancelled; CREW OVERTIME is notified (conservative)", async () => {
     const store = createStore(dir);
     const calls: any[] = [];
     store.put(rec("ghost-unknown", {
@@ -1903,8 +2022,8 @@ describe("sweep: ghost CREW TIMEOUT suppression (#457)", () => {
       notify: async (a) => { calls.push(a); },
     });
     await d.sweep();
-    expect(store.get("p", "ghost-unknown")?.state).toBe("cancelled");
-    expect(calls.filter((c) => c.message.includes("CREW TIMEOUT"))).toHaveLength(1);
+    expect(store.get("p", "ghost-unknown")?.state).toBe("working");
+    expect(calls.filter((c) => c.message.includes("CREW OVERTIME"))).toHaveLength(1);
   });
 
   it("HEADLESS task: notify IS called regardless of isSurfaceAlive (headless has no cmux surface)", async () => {
@@ -1991,6 +2110,30 @@ describe("daemon – blocked re-notification (#857)", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].message).toContain("CREW BLOCKED");
     expect(calls[0].message).toContain("second question?");
+  });
+
+  // #1100: the crew's own second task.blocked with a different question is delivered; the state stays blocked.
+  it("a DIFFERENT question on a repeated EXPLICIT task.blocked fires a fresh CREW BLOCKED (#1100)", async () => {
+    const store = createStore(dir);
+    store.put(rec("t-q4", { state: "blocked", question: "first question?" }));
+    const calls: any[] = [];
+    const d = createDaemon({ store, now: () => 2000, notify: async (a) => { calls.push(a); } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q4", reason: "crew signaled blocked", question: "second question?" } });
+    expect(store.get("p", "t-q4")?.state).toBe("blocked");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].message).toContain("second question?");
+  });
+
+  it("the SAME explicit question stays suppressed, and auto-detect/permission echoes never replace a block's text (#1100, #174)", async () => {
+    const store = createStore(dir);
+    store.put(rec("t-q5", { state: "blocked", question: "same?" }));
+    const calls: any[] = [];
+    const d = createDaemon({ store, now: () => 2000, notify: async (a) => { calls.push(a); } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q5", reason: "crew signaled blocked", question: "same?" } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q5", reason: "crew asked a question (auto-detected)", question: "worded differently?" } });
+    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t-q5", reason: "perm", question: "Claude needs permission to run Bash", permission: true } });
+    expect(calls).toHaveLength(0);
+    expect(store.get("p", "t-q5")?.question).toBe("same?");
   });
 
   // B1: the SAME question re-emitted is still a no-op (#174 preserved).

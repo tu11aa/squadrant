@@ -7,6 +7,7 @@
 // isolatedConfigDir in @squadrant/shared). `down` kills it and deletes the root.
 import { Command } from "commander";
 import { spawn, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -26,6 +27,17 @@ const err = (m: string) => process.stderr.write(`${m}\n`);
 /** Same default whether called from a plain shell or from the dev shell itself. */
 function defaultRoot(): string {
   return isolatedConfigDir() ?? join(tmpdir(), "squadrant-dev");
+}
+
+/**
+ * Captain workspace title for a dev project. cmux workspaces are found and closed by
+ * title, so two dev roots with the same project name must not share one (a dev run
+ * would drive, or `dev down` would close, the other's captain or a production one).
+ * A short hash of the root makes the title root-unique.
+ */
+export function devCaptainName(project: string, root: string): string {
+  const tag = createHash("sha1").update(resolve(root)).digest("hex").slice(0, 6);
+  return `⚓ ${project}-captain·${tag}`;
 }
 
 /** The package root of the running CLI (`<root>/dist/index.js`). */
@@ -82,7 +94,7 @@ async function up(opts: { from?: string; project: string; root?: string; build?:
   config.hubVault = join(root, "hub");
   config.projects[opts.project] = {
     path: projectDir,
-    captainName: `⚓ ${opts.project}-captain`,
+    captainName: devCaptainName(opts.project, root),
     spokeVault: join(root, "hub", "spokes", opts.project),
     host: "local",
   };

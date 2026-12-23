@@ -43,7 +43,7 @@ Test shorthand: **MP** = `packages/core/src/__tests__/message-paths.test.ts`, **
 | Claude peer socket (captain + crew) | framed text as `message.content` | yes | **yes** — `from-name` only; no `from=`, never `from-mode` | PC, SM `wrapClaudeEnvelope`, SF |
 | opencode control channel (HTTP) | framed text | yes | no | SF (`opencode`) |
 | codex app-server | framed text (crew send) | yes | no | `crew-send-control-channel.test.ts` |
-| cmux pane fallback | framed text, newlines flattened to spaces by the paste path | yes (one line) | no — pasted text is typed user input, an envelope would show as literal tags | SF (`pane`), `ping.test.ts` |
+| cmux pane fallback | framed text as one bracketed paste on cmux ≥ 0.65, newlines kept (#1124; cmux 0.64: typed, newlines flattened to spaces) | yes | no — pasted text is user input, an envelope would show as literal tags | SF (`pane`), `ping.test.ts`, `cmux.test.ts` (#1124) |
 
 ## D. Out of the agent (operator-facing, never framed)
 

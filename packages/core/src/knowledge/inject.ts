@@ -195,18 +195,20 @@ export function isSystemPrompt(prompt: string): boolean {
   return /^(⚠|🗒|CREW [A-Z]|Another Claude session sent a message)/u.test(t) || t.includes("<cross-session-message");
 }
 
-/** Strip the claude peer preamble and the cross-session envelope open tag; returns the framed text. */
+/** Strip the claude peer preamble, the cross-session envelope open tag, and Claude Code's wrapper
+ *  around a large paste (a pane delivery is a bracketed paste, #1124); returns the framed text. */
 function unwrapPeer(prompt: string): string {
   return prompt
     .trimStart()
     .replace(/^Another Claude session sent a message[^\n]*\n/u, "")
     .trimStart()
     .replace(/^<cross-session-message\b[^>]*>\n?/u, "")
+    .replace(/^<pasted_content\b[^>]*>\n?/u, "")
     .trimStart();
 }
 
 const BRIEF_POINTER_RE = /^Full task is at (\S+\.md) — cat it/;
-// A framed first turn (#1029) carries the pointer after its `📨 …` header line (flattened onto one line over the pane).
+// A framed first turn (#1029) carries the pointer after its `📨 …` header line (on the next line, or the same line when a cmux 0.64 pane flattened it).
 const FRAMED_BRIEF_POINTER_RE = /^📨 .*?\bFull task is at (\S+\.md) — cat it/su;
 
 /** A crew first-turn brief spilled to a file (first-turn-spill.ts) is searched through the file's text. */
