@@ -893,7 +893,7 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 
 The delete list is only a list. `sweep --apply` is the one command that deletes, only in a terminal and after a y/N question. It looks at the disk again first and leaves alone anything outside the workspace root or in one of the `roots`, changed after it expired, or holding another document.
 
-**Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart.
+**Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart. Between passes the dashboard's Documents tab checks too ([below](#documents-tab-actions)).
 
 **Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
 
@@ -911,6 +911,8 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 | Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
 | Feature badge in the drawer | sets the document's features from the project's list in `features:`; Undo puts the old ones back. A new name is added in `kinds.yaml` |
 | Drop files on the page | one row per file with kind, project, feature and title guessed; Save copies each into its place and leaves the original. Nothing is overwritten (the next one gets `-2`). Undo takes back that one file to `.catalog/undone/`. Up to 25 MB a file; folders are not taken |
+
+**Keeping current.** Refresh runs `workspace reconcile` and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
 
 Nothing in the page deletes a file: the delete list shows the `sweep --apply` command to run yourself. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
 

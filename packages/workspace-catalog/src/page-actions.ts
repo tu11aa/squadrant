@@ -9,11 +9,10 @@ const folderOf=i=>i.unit==="url"?"":rel(i.location.slice(0,i.location.lastIndexO
 /* What survives the reload after a change: filters, the open document, the confirmation and its Undo. */
 const STATE_KEY="sq-documents-state";
 let flash=null,undo=null;
-async function call(action,input){
- let r;
- try{r=await (await fetch("act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input})})).json()}
- catch(e){r={ok:false,message:"The dashboard did not answer. Refresh to see what changed."}}
- toast(r.message);flash=r.ok?r.message:null;return r}
+async function post(action,input){
+ try{return await (await fetch("act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input})})).json()}
+ catch(e){return {ok:false,message:"The dashboard did not answer. Refresh to see what changed."}}}
+async function call(action,input){const r=await post(action,input);toast(r.message);flash=r.ok?r.message:null;return r}
 function reload(open){
  try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,allF:st.allF,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}
  /* without the #sort or #del that Home linked in with, or it would open again */
@@ -338,6 +337,36 @@ addEventListener("resize",()=>{const m=openMenu();if(m)placeMenu(m)});
 
 /** The line "New kind" adds, as the catalog writes it. */
 const yamlKind=(name,v)=>name+": { group: "+v.group+", describe: "+JSON.stringify(v.describe)+", retention: "+(v.retention==="keep"?"keep":"{ fallback_days: "+v.retention.fallback_days+", then: "+v.retention.then+" }")+" }";
+/* ---------- keeping itself current ---------- */
+const STALE=5*60*1000;
+const stale=()=>!D.lastScan||Date.now()-Date.parse(D.lastScan.at)>STALE;
+/** Something on screen that a reload would throw away. */
+const occupied=()=>{const a=document.activeElement;
+ return !!(dlg||st.dd||held||own||!dropHint.hidden||$("#drawer").classList.contains("open")||$("#toast").classList.contains("act")||a&&a.matches&&a.matches("input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]"))};
+let pending=false,checking=false;
+/** Shows what a check found, now or as soon as the page is free: it hears of things closing, it does not keep looking. */
+function show(){
+ if(pending)return;
+ if(!occupied())return reload();
+ pending=true;
+ const ends=["focusout","pointerup","dragend"],later=()=>setTimeout(go,150),seen=new MutationObserver(later);
+ function go(){if(!pending||occupied())return;pending=false;seen.disconnect();for(const e of ends)document.removeEventListener(e,later);reload()}
+ seen.observe(document.body,{subtree:true,attributes:true,attributeFilter:["class","hidden"]});
+ for(const e of ends)document.addEventListener(e,later)}
+/** workspace reconcile, then the reload that shows it. Refresh asks for it; asked by the page itself, a failure is left for next time. */
+async function check(asked){
+ if(checking)return;
+ const b=$("#refresh");checking=true;b.disabled=true;b.textContent="Checking…";
+ const r=await post("check",{});
+ checking=false;b.disabled=false;b.textContent="Refresh";
+ if(r.ok)show();
+ else if(asked){toast(r.message);clearTimeout(toast.t);toast.t=setTimeout(()=>$("#toast").classList.remove("on"),4000)}}
+/** When the page is opened, and when it comes back into view. */
+function keepCurrent(){
+ if(!D.catalog)return;
+ const auto=()=>{if(!document.hidden&&stale())check(false)};
+ $("#refresh").onclick=()=>check(true);
+ document.addEventListener("visibilitychange",auto);auto()}
 /* ---------- wiring ---------- */
 /** Puts back what a reload would lose. Runs before the first render. */
 function restore(){
@@ -347,6 +376,7 @@ function restore(){
 /** Runs after the first render: reopen the document, say the confirmation again, offer Undo. */
 function after(s){
  if($("#al")){$("#al").onclick=openLink;$("#ak").onclick=openKind}
+ keepCurrent();
  if(!s)return;
  scrollTo(0,s.y);if(s.drawer)openItem(s.drawer);
  if(s.flash){toast(s.flash);clearTimeout(toast.t);toast.t=setTimeout(()=>$("#toast").classList.remove("on"),4000)}
