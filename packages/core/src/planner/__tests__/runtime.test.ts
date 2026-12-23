@@ -35,7 +35,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
     crew: (_p, id) => s.crews[id],
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
-    bind: (k) => { s.activity[k] = "idle"; }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
+    bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
     toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
     crewTier: () => "alert_only",
   });
@@ -98,6 +98,21 @@ describe("starting", () => {
     expect(a.task("t1").setup).toBeUndefined();
   });
 
+  it("a session that is at work has its task, also when its report was lost while the daemon was down", async () => {
+    const a = setup();
+    a.s.hang = true;
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" });
+    a.planner.holder("alpha", "t1", { role: "captain", name: "t1", side: "t1", agent: "claude", sessionId: "s" });
+    const b = setup(a.s.root);
+    b.planner.boot();
+    expect(b.task("t1").facts).toEqual(["setup-failed"]);
+    b.s.now += 60_000;
+    b.s.activity[taskPaneKey("alpha", "t1")] = "busy";
+    await b.tick();
+    expect(b.task("t1")).toMatchObject({ light: "working", facts: [] });
+    expect(b.task("t1").setup).toBeUndefined();
+  });
+
   it("asks the commander to judge, and says so when it does not answer", async () => {
     const a = setup();
     await a.act({ type: "task.create", title: "A", start: true });
@@ -121,11 +136,12 @@ describe("starting", () => {
     expect(a.planner.board().tasks).toEqual([]);
     a.s.sessions = [{ ...ref, activity: "busy" }];
     await a.act(take, { role: "session", via: "cli" });
-    expect([a.s.intoRole, a.s.calls]).toEqual([["t1"], []]);
+    expect([a.s.intoRole, a.s.calls]).toEqual([["t1"], ["bind task:alpha/t1"]]);
     a.planner.intoRoleDone("alpha", "t1", "never went idle");
     a.s.sessions = [{ ...ref, activity: "idle" }];
     await a.act({ type: "task.retry", id: "t1" });
-    expect([a.s.intoRole, a.s.calls]).toEqual([["t1", "t1"], []]);
+    expect(a.s.intoRole).toEqual(["t1", "t1"]);
+    expect(a.s.calls.filter((c) => !c.startsWith("bind"))).toEqual([]);
   });
 });
 

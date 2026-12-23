@@ -302,12 +302,13 @@ const TASK_CAPTAIN_KEEPS = new Set(["crew_spawn", "crew_send", "crew_list", "cre
 /** `crew_spawn` of a task's captain: the crew becomes a child task. */
 const childSpawn = (t: CaptainTool): CaptainTool => ({
   ...t,
+  required: ["task", "title"],
   description: "Spawn a crew for one step of your task. The daemon records it as a child task and its reports come to you. Same as `squadrant crew spawn`.",
-  fields: { ...t.fields, step: { type: "string", description: "The step of your plan it does, e.g. 2.1 (2.1 and 2.2 run side by side)." }, task_id: { type: "string", description: "An existing child task for this crew (default: a new one)." } },
+  fields: { ...t.fields, title: { type: "string", description: "A short title for the task record, as the operator would name it." }, step: { type: "string", description: "The step of your plan it does, e.g. 2.1 (2.1 and 2.2 run side by side)." }, task_id: { type: "string", description: "An existing child task for this crew (default: a new one)." } },
   async run(a, p, d) {
     const agent = str(a, "agent");
     const input = await d.buildCrewSpawnInput(p, need(a, "task"), { name: str(a, "name"), agent, model: str(a, "model"), thinking: str(a, "thinking"), backend: str(a, "backend"), shared: bool(a, "shared"), approval: bool(a, "approval") }, agent !== undefined);
-    const pane = await d.runCrewSpawn(input, { step: str(a, "step"), plannerTask: str(a, "task_id") });
+    const pane = await d.runCrewSpawn(input, { step: str(a, "step"), plannerTask: str(a, "task_id"), title: need(a, "title") });
     return `✔ Crew '${pane.title}' spawned (${pane.surfaceId})`;
   },
 });

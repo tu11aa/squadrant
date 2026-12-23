@@ -110,7 +110,8 @@ export function createPlannerEngine(deps: EngineDeps) {
   function refreshTold(project: string): void {
     for (const p of deps.projectsOf(deps.scopeOf(project))) {
       for (const t of store.list(p)) {
-        if (!t.holder || (t.stage !== "planning" && t.stage !== "progress")) continue;
+        // Finished work has no scope left to fit; it is told if it is sent back.
+        if (!t.holder || t.finished || (t.stage !== "planning" && t.stage !== "progress")) continue;
         const facts = toldFacts(t, goalOf(t));
         if (facts === t.told) continue;
         t.told = facts;
@@ -361,7 +362,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         // A session that never picked the task up is started again; the host reuses one that is there.
         const key: SetupStepKey = failed.key === "pickup" ? "start" : failed.key;
         for (const s of t.setup!.steps) if (s.state === "failed" || s.key === key) { s.state = s.key === key ? "running" : "waiting"; s.at = deps.now(); delete s.reason; }
-        if (failed.key === "pickup" && t.holder) message(t, "brief", "daemon", `Your task (${t.id}): ${t.title}\n\n${t.text}`);
+        // A session that is there may never have seen its brief, or may be well into it.
+        if (t.holder && (failed.key === "pickup" || live({ ...t, setup: undefined }))) message(t, "brief", "daemon", `Your task (${t.id}): ${t.title}\n\n${t.text}\n\nIf you have this task already, go on where you are.`);
         save(t, "setup.retried", `Trying again: ${STEP_NAME[key]}`, by);
         effect(key === "judge" ? "judge" : "start");
         return { message: `${t.id}: trying again (${STEP_NAME[key]}).`, task: t };
@@ -496,6 +498,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
 
   function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string): void {
+    delete t.setup; // it is clearly up, whatever a step said
     t.finished = { note, ...(report ? { report } : {}), at: deps.now(), for: reportsTo(t) };
     if (pr) setPr(t, pr);
     delete t.question; delete t.gaveUp;
@@ -722,6 +725,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         case "task.turn.completed": internal.turnEnded(t.project, t.id); return;
         case "task.blocked":
           if (!open || ev.permission || rec.state !== "blocked" || t.question?.text === ev.question) return;
+          delete t.setup;
           t.question = { text: ev.question, askedAt: deps.now(), for: reportsTo(t) };
           save(t, "question.asked", `Asks: ${ev.question}`, by);
           deps.copy?.(t, "message", { from: holderSays(t), text: `Question: ${ev.question}` });

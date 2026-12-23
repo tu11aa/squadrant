@@ -164,6 +164,15 @@ export function createPlanner(deps: PlannerDeps) {
     for (const m of missed) internal.settle(project, id, m.id, "delivered");
   }
 
+  /** The daemon must follow the operator's session before it can tell when it is idle and when it has ended. */
+  function intoRole(project: string, id: string): void {
+    const h = store.get(project, id)?.holder;
+    const pane = taskPaneKey(project, id);
+    const a = deps.activity(pane);
+    if (h && (a?.sessionId !== h.sessionId || a?.activity === "ended" || a?.activity === "gone")) deps.bind(pane, project, h);
+    deps.intoRole(project, id);
+  }
+
   async function start(project: string, id: string): Promise<void> {
     const t = store.get(project, id);
     if (!t?.setup) return;
@@ -172,7 +181,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!host) throw new Error("the daemon has no way to open sessions");
       const l = sessionLight(t);
       // The operator's own session is still running: it only needs its role.
-      if (t.holder?.pane && !t.holder.side && host.sessions().some((s) => s.sessionId === t.holder!.sessionId)) { deps.intoRole(project, id); return; }
+      if (t.holder?.pane && !t.holder.side && host.sessions().some((s) => s.sessionId === t.holder!.sessionId)) { intoRole(project, id); return; }
       if (!(t.holder && isOpen(l))) await host.start(project, id);
       internal.stepOk(project, id, "start");
     } catch (e) {
@@ -198,7 +207,7 @@ export function createPlanner(deps: PlannerDeps) {
         return;
       }
       case "start": void exclusive(project, id, () => start(project, id)); return;
-      case "into-role": deps.intoRole(project, id); return;
+      case "into-role": intoRole(project, id); return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
       case "resume": void exclusive(project, id, () => reopen(project, id)).catch(failed("reopening the session")); return;
       case "close": if (host) void exclusive(project, id, () => host.close(project, id)).catch(failed("closing the session")); return;
@@ -234,6 +243,10 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   function watchSetup(t: PlannerTask, now: number): void {
+    if (!t.setup) return;
+    // At work means it has its task, also when the report was lost (the daemon was down) and a step says otherwise.
+    const a = t.holder && factsOf(t).activity;
+    if (a && (a.activity === "busy" || a.activity === "waiting") && a.at > t.holder!.startedAt && !(t.holder!.pane && !t.holder!.side)) { internal.stepOk(t.project, t.id, "pickup"); return; }
     const s = t.setup?.steps.find((x) => x.state === "running");
     if (!s?.at) return;
     if (s.key === "judge" && now - s.at > JUDGE_TIMEOUT_MS) internal.stepFailed(t.project, t.id, "judge", "the commander did not answer. Is it running?");

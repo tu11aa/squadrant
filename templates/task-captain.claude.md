@@ -43,7 +43,7 @@ A message that starts with `📨 daemon` tells you what changed in your record: 
 
 ## Working rules
 
-- You may write code. You have your own worktree; never work in the main checkout. Commit often.
+- You may write code, in your own worktree and branch. A session the operator opened may sit in the project's main checkout: then make a worktree first, and work there. Commit often.
 - If a question you asked resolves without a human answer (a timeout), that is not a yes. Take only the safe step that can be undone, or wait.
 - A report, plan or note goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints.
 - Found other work that should be done? File it with `task.create` (it lands in the backlog) and go on with yours.

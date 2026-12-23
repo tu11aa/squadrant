@@ -88,7 +88,7 @@ export async function fetchRouterCredentials(
  *  under the origin so its outcome reports back there; the result carries that record. */
 export async function runCrewSpawn(
   input: CrewSpawnInput,
-  opts: { originProject?: string; plannerTask?: string; step?: string } = {},
+  opts: { originProject?: string; plannerTask?: string; step?: string; title?: string } = {},
 ): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
   if (!commanderOn(input.project)) {
     if (opts.plannerTask || opts.step) throw new Error(`task records need the commander; it is off for ${input.project}`);
@@ -98,7 +98,9 @@ export async function runCrewSpawn(
   const by = plannerActor("cli");
   const parent = by.role === "captain" ? by.task : undefined;
   const t = (await squadrantdCall({
-    kind: "planner-crew-starting", project: input.project, by, title: taskTitle(input.task), text: input.task,
+    kind: "planner-crew-starting", project: input.project, by, text: input.task,
+    // A brief seldom starts with a title; the name the captain gave says more.
+    title: opts.title ?? (input.name && !/^crew-\d+$/.test(input.name) ? input.name.replace(/[-_]+/g, " ") : taskTitle(input.task)),
     ...(opts.plannerTask ? { task: opts.plannerTask } : {}), ...(parent && opts.plannerTask !== parent ? { parent } : {}), ...(opts.step ? { step: opts.step } : {}),
   })) as PlannerTask;
   // The daemon passes the whole brief; a crew started by hand gets its goal line here.
@@ -481,17 +483,18 @@ crewCommand
   .option("--thinking <level>", `Override crew thinking level for this spawn (${THINKING_LEVELS.join("|")}) → claude --effort; takes precedence over config defaults.roles.crew.thinking`)
   .option("--backend <mode>", "Backend seam for this spawn: native|direct|proxy (claude only); takes precedence over rule/role")
   .option("--step <n>", "with the commander on: the step of your plan this crew does, e.g. 2.1 (2.1 and 2.2 run side by side)")
+  .option("--title <text>", "with the commander on: a short title for the task record")
   .option("--task-id <id>", "with the commander on: an existing child task for this crew (default: a new one)")
   .action(
     async (
       project: string,
       task: string | undefined,
-      opts: CrewSpawnOpts & { step?: string; taskId?: string },
+      opts: CrewSpawnOpts & { step?: string; taskId?: string; title?: string },
       cmd: Command,
     ) => {
       try {
         const agentExplicit = cmd.getOptionValueSource("agent") === "cli";
-        const pane = await runCrewSpawn(await buildCrewSpawnInput(project, task, opts, agentExplicit), { step: opts.step, plannerTask: opts.taskId });
+        const pane = await runCrewSpawn(await buildCrewSpawnInput(project, task, opts, agentExplicit), { step: opts.step, plannerTask: opts.taskId, title: opts.title });
         console.log(chalk.green(`✔ Crew '${pane.title}' spawned (${pane.surfaceId})`));
       } catch (err) {
         console.error(chalk.red((err as Error).message));
