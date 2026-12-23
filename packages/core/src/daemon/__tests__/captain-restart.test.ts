@@ -18,7 +18,7 @@ function session(over: Partial<SessionActivity> = {}): SessionActivity {
   };
 }
 
-function harness(o: { plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
+function harness(o: { keepsSession?: boolean; plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
   let t = 1_000;
   const logs: string[] = [];
   const notices: string[] = [];
@@ -51,6 +51,7 @@ function harness(o: { plugin?: unknown; agent?: string; screens?: string[]; send
     plugin: o.plugin as never,
     signal: (pid) => { signals.push(pid); },
     channelExpected: () => o.channel ?? true,
+    ...(o.keepsSession ? { keepsSession: true } : {}),
     host: () => host,
     notify: async (_p, text) => { notices.push(text); },
     now: () => t,
@@ -74,6 +75,34 @@ function newUp(h: ReturnType<typeof harness>) {
   h.set(session({ sessionId: "new", pid: 200, activity: "idle" }));
   h.live.add(OLD_SOCK);
 }
+
+describe("restart into a role, same conversation (#1298)", () => {
+  it("ends the process with SIGTERM, types nothing into the live session, and is up when a new process has the same id", async () => {
+    const h = harness({ keepsSession: true });
+    h.r.request("demo");
+    await h.ticks(2);
+    expect([h.signals, h.sent]).toEqual([[100], []]);
+    await h.ticks(2);
+    expect(h.typed).toEqual([]); // still ending
+    exitOld(h);
+    await h.ticks(2);
+    expect(h.typed).toHaveLength(1);
+    h.live.add(OLD_SOCK);
+    h.set(session({ pid: null, activity: "starting" })); // SessionStart(resume): same id, process not known yet
+    await h.ticks(1);
+    expect(h.r.state("demo")?.phase).toBe("relaunching");
+    h.set(session({ pid: 200, procStart: "Mon Dec  1 11:00:00 2026" }));
+    await h.ticks(1);
+    expect(h.r.state("demo")).toBeUndefined();
+  });
+  it("never stops a session with an open question or dialog", async () => {
+    const h = harness({ keepsSession: true });
+    h.set(session({ activity: "waiting" }));
+    h.r.request("demo");
+    await h.ticks(5);
+    expect(h.signals).toEqual([]);
+  });
+});
 
 describe("captain restart (#1179)", () => {
   it("quick: holds delivery at once, waits for idle, /exit, waits for the end + socket release, types the launch line, lifts once the new session is up", async () => {

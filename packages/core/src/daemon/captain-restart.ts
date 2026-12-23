@@ -79,6 +79,11 @@ export interface CaptainRestartDeps {
   /** Operator notice (notifier + Telegram when configured). */
   notify: (project: string, text: string) => Promise<void>;
   deliveryBusy?: (project: string) => boolean;
+  /**
+   * #1298: the launch line resumes the same conversation. The old process is ended with SIGTERM (nothing is typed
+   * into a tab squadrant did not open), and "up" is a new process, because the session id stays.
+   */
+  keepsSession?: boolean;
   now?: () => number;
   timeouts?: Partial<{ idle: number; exit: number; signal: number; socketRelease: number; up: number }>;
 }
@@ -225,6 +230,14 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       toPhase(job, "stopping"); // waits for its process to end and its socket to be released
       return;
     }
+    if (deps.keepsSession) {
+      if (job.old.pid == null) { job.lastReason = "pid-unknown"; return; }
+      deps.signal(job.old.pid);
+      job.exitSentAt = job.signalledAt = now();
+      toPhase(job, "stopping");
+      log(`captain-restart ${project}: session ${job.old.sessionId} idle — sent SIGTERM to pid ${job.old.pid}`);
+      return;
+    }
     const adapter = CAPTAIN_STOP_ADAPTERS[deps.agentFor(project) ?? "claude"];
     try {
       const busy = (deps.agentFor(project) ?? "claude") === "claude" ? moduleInputDefer(deps.plugin, { role: "captain", project }) : undefined;
@@ -308,7 +321,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     // An agent with no native activity (non-claude, fresh fallback) has no session id to wait for.
     if (agent !== "claude") { done(project, undefined); return; }
     const a = deps.activity(project);
-    const up = !!a?.sessionId && a.sessionId !== job.old?.sessionId && !over(a);
+    const up = !!a?.sessionId && (deps.keepsSession ? a.pid != null && (a.pid !== job.old?.pid || a.procStart !== job.old?.procStart) : a.sessionId !== job.old?.sessionId) && !over(a);
     if (up && deps.channelExpected(project)) {
       const sock = host.captainSocket(project);
       if (sock && (await host.socketLive(sock))) { done(project, a!.sessionId); return; }

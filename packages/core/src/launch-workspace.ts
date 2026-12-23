@@ -207,6 +207,8 @@ export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
 export interface LaunchOneOpts {
   workspaceName: string;
   role: string;
+  /** #1298: the role file when it is not `role`'s own (`commander` in the captain slot). */
+  roleFile?: string;
   cwd: string;
   /** Honour the --fresh CLI flag when true. */
   forceFreshOverride?: boolean;
@@ -255,7 +257,7 @@ export interface LaunchOneOpts {
 function prepareLaunch(opts: LaunchOneOpts): { agentCmd: string; forceFresh: boolean } {
   let forceFresh = !!opts.forceFreshOverride;
   if (!forceFresh) {
-    const auto = shouldStartFresh(opts.workspaceName, opts.role, {
+    const auto = shouldStartFresh(opts.workspaceName, opts.roleFile ?? opts.role, {
       sessionsPath: opts.sessionsPath,
       legacySessionsPath: opts.legacySessionsPath,
       templatesDir: opts.templatesDir,
@@ -276,9 +278,9 @@ function prepareLaunch(opts: LaunchOneOpts): { agentCmd: string; forceFresh: boo
   // shared daemon's registration; every other role is deliberately unmarked.
   // #1046: an isolated config (dev daemon) also carries SQUADRANT_CONFIG.
   const agentCmd = isolatedSessionEnvPrefix() + (opts.role === "captain"
-    ? `${opts.paneKey ? `SQUADRANT_PANE_KEY=${opts.paneKey} ` : ""}SQUADRANT_ROLE=captain ${builtCmd}`
+    ? `${opts.paneKey ? `SQUADRANT_PANE_KEY=${opts.paneKey} ` : ""}SQUADRANT_ROLE=captain ${opts.roleFile === "commander" ? "SQUADRANT_COMMANDER=1 " : ""}${builtCmd}`
     : builtCmd);
-  recordSession(opts.workspaceName, opts.role, {
+  recordSession(opts.workspaceName, opts.roleFile ?? opts.role, {
     sessionsPath: opts.sessionsPath,
     legacySessionsPath: opts.legacySessionsPath,
     templatesDir: opts.templatesDir,
