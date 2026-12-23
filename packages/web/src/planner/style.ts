@@ -190,6 +190,7 @@ svg{flex:none}
 @media (prefers-reduced-motion:no-preference){.drawer.anim{animation:in .16s ease-out}@keyframes in{from{transform:translateX(24px);opacity:0}}}
 @media (max-width:760px){.pl{padding:16px 14px 0}.board{grid-template-columns:repeat(5,82vw)}.sh-status{display:none}}
 /* what the prototype did not have to show */
+.gev>div{display:flex}.gev span{flex:none}
 .kids{flex-wrap:wrap}.kids>span{white-space:nowrap}
 .pl-top p.down{color:var(--crit)}
 .menu .sep{border-top:1px solid var(--line);margin:4px 0}

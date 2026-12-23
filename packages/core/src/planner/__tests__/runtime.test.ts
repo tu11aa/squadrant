@@ -388,6 +388,28 @@ describe("a project with the switch off", () => {
   });
 });
 
+describe("what only the board asks for (#1269)", () => {
+  it("a chat message reaches the commander with how to answer, and touches no session", async () => {
+    const a = setup();
+    await a.act({ type: "chat.ask", text: "Where am I?" }, { role: "operator", via: "board" });
+    expect(a.s.commander).toEqual([expect.stringMatching(/^Where am I\?[^]*chat\.reply/)]);
+    expect(a.s.calls).toEqual([]);
+  });
+  it("the options of a dialog are read for a crew only; a tab is shown for any session", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");
+    await a.act({ type: "task.create", title: "B", start: true, difficulty: "hard" }); await a.captainUp("t2");
+    await a.act({ type: "task.create", title: "C" });
+    a.s.calls.length = 0;
+    expect(await a.planner.tab("alpha", "t1", "options")).toEqual({ options: ["Yes", "No"] });
+    expect(await a.planner.tab("alpha", "t2", "options")).toEqual({ options: [] });
+    await a.planner.tab("alpha", "t2", "show");
+    expect(a.s.calls).toEqual(["options t1", "show t2"]);
+    await expect(a.planner.tab("alpha", "t3", "show")).rejects.toThrow(/no session/);
+    await expect(a.planner.tab("off", "t1", "options")).rejects.toThrow(/commander is off/);
+  });
+});
+
 it("knows relayed text from what the operator typed", () => {
   for (const s of ["📨 captain:x → side.send", "<cross-session-message from-name=\"x\">", "<task-notification>", "<<autonomous-loop>>", "/compact", "/squadrant:take-task t3", "<command-name>/loop</command-name>"]) expect([s, isRelayedPrompt(s)]).toEqual([s, true]);
   for (const s of ["go on", "see 📨 above", "/Users/me/x.md is the file", "< 3 s is fine", "yes"]) expect([s, isRelayedPrompt(s)]).toEqual([s, false]);

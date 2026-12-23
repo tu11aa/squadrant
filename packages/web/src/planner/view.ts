@@ -126,18 +126,25 @@ function movesOf(c){
 
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done',
   'setup.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
+/** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
+function sentence(e,c){
+  var t=e.text,m=/^(Asks|Finished|Gave up|Plan ready): ([^]*)$/.exec(t),h=c&&c.holder?c.holder.role+' '+c.holder.name:'';
+  if(m&&h)return m[1]==='Plan ready'?h+': plan ready. '+m[2]:h+' '+m[1].toLowerCase()+': '+m[2];
+  if(e.kind==='task.done')return 'Marked done';
+  return t.charAt(0).toUpperCase()+t.slice(1);
+}
 /** Every notification, newest first: the log, and what only the light knows (an open dialog, a lost session). */
 function notes(m){
   var out=m.events.filter(function(e){return e.kind.indexOf('chat.')!==0&&e.kind!=='message.delivered'&&!(e.kind==='goal.edited'&&/^Task linked/.test(e.text));}).map(function(e){
     var c=e.task&&m.by[e.project+'/'+e.task],k=NOTE[e.kind]||'info';
     // A question for its captain is not one for the operator.
     if(e.kind==='question.asked'&&c&&c.parent)k='info';
-    return {kind:k,text:e.text,at:e.at,project:e.project,card:c&&keyOf(c),by:e.by,mine:e.by.role==='operator'};
+    return {kind:k,text:sentence(e,c),at:e.at,seq:e.seq,project:e.project,card:c&&keyOf(c),by:e.by,mine:e.by.role==='operator'};
   });
   m.board.tasks.forEach(function(c){
-    if(c.waiting&&(c.waiting.kind==='dialog'||c.waiting.kind==='lost'))out.push({kind:c.waiting.kind==='dialog'?'ask':'error',text:(c.waiting.kind==='dialog'?'A dialog is open: ':'Stopped: ')+c.waiting.text,at:c.waiting.since,project:c.project,card:keyOf(c),by:{role:'daemon'}});
+    if(c.waiting&&(c.waiting.kind==='dialog'||c.waiting.kind==='lost'))out.push({kind:c.waiting.kind==='dialog'?'ask':'error',text:(c.holder?c.holder.role+' '+c.holder.name:'A session')+(c.waiting.kind==='dialog'?' has a dialog open: ':' stopped: ')+c.waiting.text,at:c.waiting.since,project:c.project,card:keyOf(c),by:{role:'daemon'}});
   });
-  return out.sort(function(a,b){return b.at-a.at;});
+  return out.sort(function(a,b){return b.at-a.at||(b.seq||0)-(a.seq||0);});
 }
 /** seen: {base, log, cards}. What the operator did, and steps on the way, are no news. */
 function isNews(n,seen){return !n.mine&&n.at>Math.max(seen.base,seen.log||0,(n.card&&seen.cards[n.card])||0);}

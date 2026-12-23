@@ -96,6 +96,8 @@ describe("isValidSender", () => {
   it("accepts role:name labels and bare words, rejects junk", () => {
     expect(isValidSender("side:research-1")).toBe(true);
     expect(isValidSender("cli")).toBe(true);
+    // the operator in the board's chat box; only the daemon says so (#1269)
+    expect(isValidSender("dashboard")).toBe(false);
     expect(isValidSender('x"y')).toBe(false);
     expect(isValidSender("a b")).toBe(false);
   });

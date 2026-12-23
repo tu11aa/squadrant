@@ -11,7 +11,7 @@ var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,
-  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,addg:null,editg:null,anim:false,drag:null};
+  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,addg:null,editg:null,anim:0,drag:null};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
 function goalAt(k){return M.board.goals.filter(function(g){return goalKey(g)===k;})[0];}
@@ -71,7 +71,6 @@ function render(){
     '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>');
   var log=document.getElementById('bulog'),was=log&&log.getAttribute('data-n');
   draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():'')+(S.modal?modalHtml():'')+butlerHtml());
-  S.anim=false;
   log=document.getElementById('bulog');if(log&&log.getAttribute('data-n')!==was)log.scrollTop=log.scrollHeight;
   if(fid&&document.activeElement!==active){var f=document.getElementById(fid);if(f){f.focus({preventScroll:true});if(sel)try{f.setSelectionRange(sel[0],sel[1]);}catch(e){}}}
   dialogs();
@@ -119,7 +118,7 @@ function top(c){return parentOf(M,c)||c;}
 
 // ── drawers and dialogs ──
 var opener=null;
-function openLayer(){S.anim=true;opener=document.activeElement;}
+function openLayer(){S.anim=Date.now()+200;opener=document.activeElement;}
 function scrollTop(){var d=document.querySelector('.drawer');return d?d.scrollTop:0;}
 function openCard(k,stacked){
   var c=M.by[k];if(!c)return;
@@ -128,7 +127,7 @@ function openCard(k,stacked){
     if(up&&up.key===k){closeOne();return;}
     if(S.open!==k)S.stack.push({key:S.open,tab:S.tab,at:scrollTop()});
   }else{S.stack=[];if(!S.open)openLayer();}
-  S.anim=true;S.open=k;S.logOpen=S.back=S.looseOpen=S.whole=false;S.menu=null;S.tab=kidsOf(M,c).length?'subs':'docs';
+  S.anim=Date.now()+200;S.open=k;S.logOpen=S.back=S.looseOpen=S.whole=false;S.menu=null;S.tab=kidsOf(M,c).length?'subs':'docs';
   render();details(k);var d=document.querySelector('.drawer');if(d)d.focus({preventScroll:true});
 }
 /** Close the top one: a child goes back to its parent, a form keeps what was typed. */

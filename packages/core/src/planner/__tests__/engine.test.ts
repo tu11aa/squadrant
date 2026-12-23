@@ -5,6 +5,24 @@ import { captain, CMD, crewRecord, OP, world } from "./helpers.js";
 
 const kinds = (x: ReturnType<typeof world>, task: string) => x.store.events("alpha", { task }).map((e) => e.kind);
 
+describe("the chat box of the board (#1269)", () => {
+  const BOARD = { role: "operator", via: "board" } as const;
+  it("keeps both sides as events and hands the question on; no task changes", () => {
+    const x = world();
+    expect(x.act({ type: "chat.ask", text: "Where am I?" }, BOARD).effects).toEqual([{ kind: "chat", project: "alpha", text: "Where am I?" }]);
+    expect(x.act({ type: "chat.reply", text: "Two wait." }, CMD).effects).toEqual([]);
+    expect(x.store.events("alpha").map((e) => [e.kind, e.text, e.by.role])).toEqual([["chat.asked", "Where am I?", "operator"], ["chat.answered", "Two wait.", "commander"]]);
+    expect(x.store.list("alpha")).toEqual([]);
+  });
+  it("only the operator asks and only the commander answers", () => {
+    const x = world();
+    expect(() => x.act({ type: "chat.ask", text: "x" }, CMD)).toThrow(/refused/);
+    expect(() => x.act({ type: "chat.reply", text: "x" }, BOARD)).toThrow(/refused/);
+    for (const type of ["chat.ask", "chat.reply"] as const) expect(() => x.act({ type, text: "x" }, captain("t1"))).toThrow(/refused/);
+    expect(x.store.events("alpha")).toEqual([]);
+  });
+});
+
 describe("starting a task", () => {
   it("saves the task before anything is started, and only then asks for the session", () => {
     const x = world();
