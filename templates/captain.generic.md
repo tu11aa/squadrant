@@ -60,6 +60,10 @@ Decide the level yourself; the operator can override it at any time — follow a
 - It turns into a discussion (operator asks back, is unsure, a second turn on it) → apply the second trigger and offer a thread.
 - Ambiguous, or it only partly matches the question → ask the operator one short question before forwarding. Never guess.
 
+## Saving Documents
+
+A report, brief, spec, plan, research note, log or draft goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints. Write there, never to a folder you made up; when your task names a path, use that one. `squadrant workspace status` lists the kinds. More: the `workspace` skill, or `squadrant workspace --help`.
+
 ## Session Lifecycle
 
 - On shutdown: write a handoff file for the next session.

@@ -10,6 +10,9 @@
 //    system. Never set or remove that class yourself.
 //  - The page is served at /panel/<id>/, so a relative URL such as "file/42"
 //    reaches get("file/42", query).
+//  - To change something, a page calls fetch("act", { method: "POST",
+//    headers: { "Content-Type": "application/json" }, body }) with body
+//    {"action": "...", "input": ...} and shows the answer's `message`.
 //  - A deep link (PanelNeed.path) arrives as location.hash without the "#".
 
 export interface PanelFigure {
@@ -54,6 +57,14 @@ export interface PanelResponse {
   body: string | Uint8Array;
 }
 
+export interface PanelActResult {
+  ok: boolean;
+  /** One plain sentence for the operator: what was done, or why not. */
+  message: string;
+  /** What the action made, when the page needs to name it again, for Undo. */
+  id?: string;
+}
+
 export interface DashboardPanel {
   /** URL-safe: lowercase letters, digits and "-". */
   id: string;
@@ -64,6 +75,14 @@ export interface DashboardPanel {
   page(): string | Promise<string>;
   /** `path` is what follows /panel/<id>/, percent-decoded. null = 404. */
   get?(path: string, query: URLSearchParams): PanelResponse | null | Promise<PanelResponse | null>;
+  /**
+   * The only way the dashboard changes anything. Called for POST
+   * /panel/<id>/act from the dashboard's own origin. `action` and `input` come
+   * from the browser: check them. A refused action is { ok: false }, not a throw.
+   */
+  act?(action: string, input: unknown): Promise<PanelActResult>;
+  /** The largest body act() takes; 64 KB when left out. */
+  maxActBytes?: number;
 }
 
 const LIGHT = "color-scheme:light;--bg:#f3f5f8;--s1:#ffffff;--s2:#f7f8fa;--line:#e4e8ee;--ink:#1a2230;--ink2:#5d6879;--ink3:#8a94a4;--accent:#257de0;--seq:#257de0;--seq-soft:#cce3fd;" +

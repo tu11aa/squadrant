@@ -4,6 +4,8 @@ import { PANEL_CSS, type DashboardPanel, type PanelSummary } from "@squadrant/sh
 import { esc } from "./esc.js";
 
 export const PANEL_TIMEOUT_MS = 3000;
+/** Longer than a read: an action that "timed out" is not cancelled. */
+export const ACT_TIMEOUT_MS = 30_000;
 
 export type Theme = "light" | "dark";
 

@@ -11,6 +11,7 @@
     "@squadrant/core": "workspace:*",
     "@squadrant/shared": "workspace:*",
     "@squadrant/web": "workspace:*",
+    "@squadrant/workspace-catalog": "workspace:*",
     "@squadrant/workspaces": "workspace:*",
     "chalk": "^5.4.0",
     "commander": "^13.0.0",

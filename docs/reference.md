@@ -29,6 +29,7 @@ guided first run — come back here when you need the details.
   - [Claude plugin control (#1243)](#claude-plugin-control-1243)
   - [Projection (Cross-Agent Config Sync)](#projection-cross-agent-config-sync)
   - [Storage layout: workspace (#983)](#storage-layout-workspace-983)
+  - [Workspace catalog (#1268)](#workspace-catalog-1268)
   - [Knowledge System (opt-in writes)](#knowledge-system-opt-in-writes)
   - [Session Continuity](#session-continuity)
   - [Runtime state (`~/.local/state/squadrant`, #983)](#runtime-state-localstatesquadrant-983)
@@ -72,9 +73,20 @@ guided first run — come back here when you need the details.
 | `squadrant runtime status <project>` | Check if a project's captain workspace is running |
 | `squadrant runtime send <project> <msg>` | Send a message to a captain workspace (auto-Enter) |
 | `squadrant runtime list` | List all workspaces from the active runtime |
-| `squadrant workspace read <project> <path>` | Read a scope-relative file from the project's spoke vault |
-| `squadrant workspace list <project> <dir>` | List entries in a spoke vault directory |
-| `squadrant workspace read --hub <path>` | Read from the hub vault |
+| `squadrant workspace new --kind <k> --project <p> --title <t> [--feature <f>] [--no-date] [--ext <e>]` | Print the path a new document should be written to. This and the rows below: [Workspace catalog](#workspace-catalog-1268). |
+| `squadrant workspace add <path\|url> [--kind] [--project] [--title] [--meta k=v] [--feature <f>] [--supersedes <id>] [--propose-kind <name>]` | Register a file, folder or link, or update what the catalog says about it. Prints the id. |
+| `squadrant workspace find <words...> [--kind] [--project] [--feature] [--body] [--all] [--json]` | Find current documents, and the documents inside a folder that is one document; says how many replaced, expired or missing ones it left out. |
+| `squadrant workspace show <id> [--json]` | One document: details, versions, history. |
+| `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one. Moves no file. |
+| `squadrant workspace move <from> <to>` / `--list <file>` [`--apply`] [`--recent`] / `--undo <list>` | Move documents with their entries. Shows the plan; `--apply` moves and writes an undo list. |
+| `squadrant workspace close <id>` / `--pr <n>` / `--task <t>` | The work is done: start the retention clock. |
+| `squadrant workspace snapshot <id>` | Keep a copy of the current content before a large rewrite. |
+| `squadrant workspace scan [--dry-run] [--project <p>] [--json]` | Bring the catalog in line with the disk. The first run creates it. |
+| `squadrant workspace reconcile` | Scan, then expire what is past its time. The daemon runs it daily. |
+| `squadrant workspace sweep [--apply]` | List what may be deleted. `--apply` asks, then deletes; only in a terminal. |
+| `squadrant workspace kinds [--check <draft> \| --apply <draft> --checked <code>] [--replace <old=new>] [--allow-delete <n>] [--json]` | Documents per kind and per rule; check or apply a changed `kinds.yaml`. |
+| `squadrant workspace status [--json]` | Counts per kind, inbox, proposed kinds, size of the delete list. |
+| `squadrant workspace open [--no-open]` | Write the Documents page to a file and open it. |
 | `squadrant notify <message>` | Send a message to the user via the configured notifier |
 | `squadrant projection emit [--scope user\|project] [--project <name>] [--target <name>] [--all]` | Emit squadrant rules + skills to Cursor/Codex/Gemini config files |
 | `squadrant projection diff [same flags]` | Preview projection changes without writing |
@@ -104,7 +116,7 @@ guided first run — come back here when you need the details.
 
 ## Web dashboard
 
-`squadrant dashboard --web` serves one page on 127.0.0.1: read-only, GET only, and no page makes a network request. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab has them ([below](#documents-tab-actions)); Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
 
@@ -116,29 +128,50 @@ A module adds a tab by exporting one `DashboardPanel` from the type in `@squadra
 |---|---|
 | `GET /panel/<id>/` | the panel's `page()`, shown in an iframe |
 | `GET /panel/<id>/<path>` | the panel's `get(path, query)`; `null` is 404 |
+| `POST /panel/<id>/act` | the panel's `act(action, input)`; see below |
 
 A `summary()`, `page()` or `get()` that throws, or has not answered after 3 seconds, shows an error in that panel's tab and card only. A synchronous endless loop cannot be interrupted. `path` comes from the URL: a panel must look it up, never use it as a file path.
 
+### Panel actions
+
+A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
+
+| Refused before `act` runs | Status |
+|---|---|
+| `Host` is not a loopback name | 403 |
+| `Origin` is not exactly `http://<Host>` (missing and `null` too) | 403 |
+| content type is not `application/json` | 415 |
+| unknown panel, or a panel without `act` | 404 |
+| body over 64 KB | 413 |
+| not a JSON object with a string `action` | 400 |
+
+An `act` that throws is 500. One that has not answered after 30 seconds is 504 with "it may still finish": the work is not cancelled.
+
+**Protected:** another website (it sends its own `Origin`, and no CORS headers are sent, so a JSON preflight fails), a DNS rebinding page (`Host`), and HTML files a panel serves through `get()` (their CSP blocks requests, and a sandboxed page sends `Origin: null`).
+
+**Not protected:** another program or user on this machine can send any headers, and there is no login or token. A script injected into a panel's own page runs with the dashboard's origin and would be accepted. PDFs are served without a CSP so the browser's viewer can open them; in headless Chrome a PDF's script ran and got no request to the server, but other viewers and click-to-submit PDF forms are not tested. `scripts/dashboard-act-browser-check.mjs` repeats the browser checks (needs Chrome, not part of CI).
+
 ## Monorepo structure
 
-Six internal packages in a one-way dependency DAG. All are private (not published to npm).
+Seven internal packages in a one-way dependency DAG. All are private (not published to npm).
 
 | Package | Owns | Notes |
 |---|---|---|
 | `@squadrant/shared` | Config schema, TypeScript types, constants | Leaf lib — zero internal deps |
+| `@squadrant/workspace-catalog` | The document catalog behind `squadrant workspace`: store, kinds, scan, retention, Documents page | Imports `shared` only. See its [README](../packages/workspace-catalog/README.md) |
 | `@squadrant/core` | Daemon logic, state-machine, protocol, `AgentDriver` interface, task/crew bus | No concrete drivers — pure interfaces + orchestration |
 | `@squadrant/agents` | AI driver seam — `claude`, `codex`, `opencode`, `gemini` drivers + registry | Implements `AgentDriver`. Add a new AI agent here. |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier (cmux) drivers + registries | Implements surface/workspace/notifier seams |
-| `@squadrant/web` | Observability dashboard and module panel shell — bundled HTML/JS served by CLI | Read-only UI; inlined by CLI's tsup build |
+| `@squadrant/web` | Observability dashboard and module panel shell — bundled HTML/JS served by CLI | Changes go only through a panel's `act()`; inlined by CLI's tsup build |
 | `@squadrant/cli` | Commands, bin entry, daemon host, templates, plugin dir | Root — depends on all other packages |
 
-**Dependency DAG:** `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`
+**Dependency DAG:** `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`, and `shared ◄ workspace-catalog ◄ cli`
 
 **Build outputs** (`pnpm build` via tsup, all internal packages inlined):
 - `dist/index.js` — CLI bin (`squadrant` command), entry: `packages/cli/src/index.ts`
 - `dist/squadrantd.js` — daemon process, entry: `packages/cli/src/daemon-host.ts`
 
-See the [architecture diagram](diagrams/2026-08-22-squadrant-architecture.html) for a visual overview (6-package DAG, driver seams, lifecycle sources, control/captain channel).
+See the [architecture diagram](diagrams/2026-08-22-squadrant-architecture.html) for a visual overview (7-package DAG, driver seams, lifecycle sources, control/captain channel).
 
 ## Architecture
 
@@ -380,7 +413,7 @@ Workspaces run on a pluggable **runtime driver** (currently only `cmux`). Each p
 
 ### Workspace Abstraction
 
-Vault storage (hub + per-project spokes) runs behind a pluggable **workspace driver** (currently only `obsidian`, **deprecated** since #983: exchange files moved to `~/squadrant/workspace/<p>/`, see [Storage layout](#storage-layout-workspace-983); the driver still serves the spoke learnings/wiki until KB phase 4b). Filesystem operations — `read`, `write`, `list`, `exists`, `mkdir` — go through the driver instead of `fs` directly. Each project may override the global default via its `workspace` field. Bash scripts call `squadrant workspace <op>` to read/write vault data without hardcoding paths. New backends (Notion, plain-md, S3) are added as driver files in `@squadrant/workspaces` (`packages/workspaces/workspaces/`) — see `docs/specs/archive/2026-04-21-plugin-system-workspace-design.md`.
+Vault storage (hub + per-project spokes) runs behind a pluggable **workspace driver** (currently only `obsidian`, **deprecated** since #983: exchange files moved to `~/squadrant/workspace/<p>/`, see [Storage layout](#storage-layout-workspace-983); the driver still serves the spoke learnings/wiki until KB phase 4b). Filesystem operations — `read`, `write`, `list`, `exists`, `mkdir` — go through the driver instead of `fs` directly. Each project may override the global default via its `workspace` field. The old `squadrant workspace read|write|list|exists|mkdir` commands over this driver were removed in #1268; `squadrant workspace` is now the [document catalog](#workspace-catalog-1268). New backends (Notion, plain-md, S3) are added as driver files in `@squadrant/workspaces` (`packages/workspaces/workspaces/`) — see `docs/specs/archive/2026-04-21-plugin-system-workspace-design.md`.
 
 ### Notifier Abstraction
 
@@ -722,7 +755,7 @@ The user-level projection now also inlines `templates/captain.generic.md` and `t
 
 opencode additionally gets squadrant's skills projected as **loadable skill dirs**, not just inlined markdown. On every `squadrant` invocation and on daemon boot, the shipped `plugin/skills/<name>/SKILL.md` files are synced (copy-if-changed + prune) into the **user-scope** opencode skills dir `~/.config/opencode/skills/<name>/SKILL.md`, so `skill <name>` resolves in an opencode captain/crew/side session — parity with claude's `--plugin-dir`. User-scope is deliberate: it serves every project and every opencode session without writing into managed project repos (where it would drift), and it is reconciled from the shipped source on every run so an install/update can't leave it stale. Each synced dir carries a `.squadrant-managed` marker — only marked dirs are refreshed or pruned, and a name collision with a user-authored opencode skill is reported as a skip rather than clobbered. Skills without loadable frontmatter (`handback`, `takeover`) are not projected. ([#791](https://github.com/tu11aa/squadrant/issues/791))
 
-Claude crews load a smaller plugin dir, `~/.config/squadrant/plugin-crew`, which holds only the skills a crew is told to use (`CREW_SKILLS` in `packages/shared/src/lib/runtime-sync.ts`): `karpathy-principles`, `takeover`, `handback`, `rules-ops`, `knowledge-review`, `knowledge-extract` and `human-review-guide`. Captains and command sessions load the full `plugin` dir. A test fails if a crew template, the daemon's reconcile-due message or a crew skill names a skill missing from that list ([#1002](https://github.com/tu11aa/squadrant/issues/1002)). opencode crews read the user-scope skills dir above, which holds every skill.
+Claude crews load a smaller plugin dir, `~/.config/squadrant/plugin-crew`, which holds only the skills a crew is told to use (`CREW_SKILLS` in `packages/shared/src/lib/runtime-sync.ts`): `karpathy-principles`, `takeover`, `handback`, `rules-ops`, `knowledge-review`, `knowledge-extract`, `human-review-guide` and `workspace`. Captains and command sessions load the full `plugin` dir. A test fails if a crew template, the daemon's reconcile-due message or a crew skill names a skill missing from that list ([#1002](https://github.com/tu11aa/squadrant/issues/1002)). opencode crews read the user-scope skills dir above, which holds every skill.
 
 ### Storage layout: workspace (#983)
 
@@ -733,9 +766,9 @@ KB spec K7 / §4 splits storage by lifecycle. Per-project exchange lives in **`~
   handoff.json            # live handoff (write-handoff.sh); read-handoff.sh archives it into handoffs/
   captain-sessions.jsonl  # captain session registry (SessionStart hook, read by `handoff facts`)
   handoffs/               # archived handoffs, <date>[-N].json
-  side-handoffs/          # side-session records, <topic>.md
+  side-handoffs/          # older side-session records; new ones are reports in artifacts/ (#1268)
   inbox/
-  artifacts/              # dated, immutable: reports/ research/ findings/ recaps/ plans/ daily-logs/
+  artifacts/              # documents, one folder per kind: see Workspace catalog below
 ```
 
 - `workspacePath(project)` in `@squadrant/shared` is the one helper. `SQUADRANT_WORKSPACE_DIR` overrides the root (`SQUADRANT_ARCHIVE_DIR` does the same for `~/squadrant/archive`).
@@ -743,7 +776,7 @@ KB spec K7 / §4 splits storage by lifecycle. Per-project exchange lives in **`~
 - The scripts keep their argv: `write-handoff.sh`, `read-handoff.sh` and `record-side-handoff.sh` take a project name, a workspace path, or an old spoke path, and use only its basename as the project. (A custom `--spoke` path whose basename is not the project name maps to the wrong workspace dir.)
 - **`handoff facts` checkpoint and size.** The checkpoint is the newest of `workspace/<p>/handoffs/*.json` and the not-yet-archived `workspace/<p>/handoff.json` (by mtime), because facts runs before `read-handoff.sh` archives the live file. When the live file wins, the output reports `checkpoint.live: true` with `content: null` (the captain reads that file separately); an archived checkpoint is still printed in full (the fallback when no `handoff.json` exists). The captain startup contract reads the handoff with `squadrant handoff read` (below), not from `checkpoint.content` (#1155). The claude-mem section keeps `latestSessionSummary` and the 5 newest decisions, each text capped at 600 characters.
 - **`handoff read <project> [--keep]` (#1155).** The one handoff reader; `read-handoff.sh` is now a shim that execs it. It looks for the live `handoff.json` (workspace, then the legacy spoke), else the newest archive across `workspace/<p>/handoffs/` and the legacy `handoffs/`, and archives the live file once read (`--keep` skips that). It prints JSON: `{ exists, handoff, fresh, ageDays, source: "live"|"archive", path, archivedTo, warning, instruction, sessionsToRead[] }`. `fresh` is true only if the handoff was written today or yesterday (local days) AND no other captain session (never the running one, excluded by `CLAUDE_CODE_SESSION_ID`) had activity more than 10 minutes after `written_at`. Activity is the transcript mtime, not `startedAt`, so a multi-day session that wrote the handoff and kept working is caught. When `fresh` is false, `instruction` says to read the transcripts in `sessionsToRead` (newest activity first, at least the newest in full) before reporting ready, with or without a handoff; with no handoff at all it lists sessions active in the last 7 days. Each entry has `name`, `sessionId`, `startedAt`, `lastActivity`, `endedAt` (the SessionEnd time the captain's SessionEnd hook appended to `captain-sessions.jsonl` as an `{event:"end"}` line, else `no end recorded (last activity …)`; an end earlier than later activity is ignored as a resumed session), `activeDays`, `wroteHandoff` (a Bash tool call actually ran `write-handoff.sh`), `transcriptPath` and `transcriptMissing` (the transcript file is gone: listed, not readable, and noted in `warning`). `name` is the transcript's `customTitle` when it has one. If the session id is unknown, no sessions are listed and `fresh` is false with a warning. Chosen over extending `handoff facts` because `facts` is read-only and `read` archives.
-- **Dual-read for one version.** `handoff read` and `handoff facts` fall back to `handoff.json` in the old spoke (the path passed in, or `~/squadrant-hub/spokes/<p>/`). `handoff facts` reads checkpoints and session records from both, and `standup`/`retro` read daily logs from both.
+- **Dual-read for one version.** `handoff read` and `handoff facts` fall back to `handoff.json` in the old spoke (the path passed in, or `~/squadrant-hub/spokes/<p>/`). `handoff facts` reads checkpoints and session records from both, and `standup`/`retro` read daily logs from both (first `artifacts/logs/daily-log-<date>.md`, then the older `artifacts/daily-logs/<date>.md`).
 - Learnings, captured skills and the wiki stay in the spoke until KB phase 4b. `spokeVault`/`hubVault` stay in the config as deprecated aliases. `record-learning.sh` / `capture-skill.sh` / `wiki-ingest.sh` create a missing spoke dir; `wiki-query.sh` / `wiki-log.sh` are a no-op on one.
 
 **`squadrant migrate kb [--dry-run]`** moves an existing home to this layout (KB spec §10). It prints one line per batch: `would-move`/`moved`, `would-archive`/`archived`, `skipped` or `copied` (cross-device: the original stays).
@@ -785,12 +818,117 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 
 **`squadrant doctor`** runs the read-only side over the same sites, excluding archived history (the checkpoint handoff is checked). For each `~/…`, `$HOME/…` or absolute home path that doesn't exist, it warns with `file:line`, once per site and at most 5 entries per site (`squadrant doctor -v` lists all). It ignores paths that contain a glob or placeholder (`*`, `<`, `{`, `...`) and temp or scratchpad paths (a `tmp`, `temp` or `scratchpad` segment).
 
+### Workspace catalog (#1268)
+
+`squadrant workspace` keeps a catalog of the documents under the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): reports, briefs, specs, research, prototypes, tool runs. Files stay where they are. The same data is the **Documents** tab of the [web dashboard](#web-dashboard). Design: [spec](specs/2026-12-20-workspace-module-design.md). Picture: [diagram](diagrams/2026-12-20-workspace-catalog.html).
+
+**Starting it.** Run `squadrant workspace scan --dry-run` to see what a scan would find, then `squadrant workspace reconcile`. Until that first run there is no catalog: the hook, the daily pass and the other commands create nothing. To undo everything, delete `.catalog/` and `kinds.yaml` under the workspace root.
+
+| File under the workspace root | What it is |
+|---|---|
+| `.catalog/catalog.db` | SQLite: one row per document, and a log of every change with time and author. The history stays after a file is gone. |
+| `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
+| `kinds.yaml` | Yours. Written once with the defaults; after that it changes only when you ask: `kinds --apply`, or a new kind or folder rule from the dashboard. |
+| `.catalog/kinds-backup/` | The file as it was before each such change. |
+| `.catalog/filing.log` | Append only, for people: one line each time a document is filed, sorted or moved (time, what, id, kind, path, from where, by whom). |
+| `.catalog/moves/` | The undo list of each `move --apply`. |
+| `.catalog/undone/` | Copies taken back with Undo after a drop on the page. |
+
+**Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). Older names and places keep working and are not renamed.
+
+**`kinds.yaml`** has five parts:
+
+| Part | Says |
+|---|---|
+| `groups` | how the dashboard groups kinds |
+| `kinds` | the closed list: `describe`, `retention`, `group`, `folder` (its home inside `artifacts/`; the kind's name when left out) and `unit` (what one document is: `file`, `folder` or `file-or-folder`; read from the rules when left out) |
+| `features` | per project, the names a document may start with: `demo: [orders, order-list]`. The longest match wins; a date in front is skipped. `add --feature` adds one the name does not say. |
+| `rules` | ordered, first match wins: path pattern → kind. `unit: folder` makes a whole folder one document. |
+| `roots` | folders outside the workspace, shown where they are; nothing in them is ever on the delete list. `from` is the badge the page shows (and the project, when `project` is left out). With `kind`, every file in it is one document of that kind and the rules do not apply. |
+
+A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rule for a place inside a home wins over the home. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. To take the documents along instead, use `kinds --replace` (below). A link is filed as `link`, or as `unsorted` when the file has no such kind.
+
+**How documents get in.**
+
+1. Claude Code's `PostToolUse` hook on `Write` (`squadrant hooks claude workspace-record`) records each file a session writes under a project, with the session or crew as author. It never fails the session: on any error, or a catalog locked for a second, it records nothing. If it could not sort a new document it says so (next paragraph).
+2. `scan` finds the rest: files made by scripts or edited in place, and everything other agents write. Agents other than Claude have no hook and are covered by `scan` only.
+3. `add` says what a file name does not: title, PR, task, what it replaces.
+
+**Inside a folder.** For a folder that is one document, the catalog keeps the names of the documents in it (md, html, txt, pdf, Office files, csv; no pictures, code or `node_modules`), at most 300, those nearest the top first, as of the last scan. `find` and the page search them and say which one matched.
+
+`scan` follows a renamed or moved file by its content and marks one that vanished as missing. Squadrant's own state (`handoff.json`, `handoffs/`, `inbox/`, the session registry) is skipped.
+
+**At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for captain, crew and side sessions, catches what the `Write` hook cannot see: files made by a shell command or a script. It looks for documents that appeared in the workspace since the session's last turn end and that its transcript names (the file, or the odd folder it is in), and records them. If one is unsorted, or lies outside `<project>/artifacts/`, the session is asked once to sort or move it, and may then stop.
+
+- It asks about a document once, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
+- It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong.
+- The lifecycle hook `squadrant hooks claude stop` is separate and unchanged: the captain gets the crew's own last message at once. While the crew sorts, its task shows as working again for a moment.
+- Off switch: `defaults.documentTurnCheck: "off"`. Agents other than Claude have no such hook; the daily scan covers them.
+
+**At session start** those sessions also get three lines (`workspace-session-start`): how to ask for a place, the kinds with one line each, and the features of the project; at most 2,500 characters, and not on resume.
+
+**When a document cannot be sorted.** The file is saved and recorded first. Then the hook hands the session a note beside the result of its own `Write` (`additionalContext`): the full path, a guess when the file name has one, the kinds with their descriptions, and two commands: `add --kind`, or `add --propose-kind` with a group and a reason. The file stays where it is and nothing is refused. An ignored note leaves the document in the inbox. Crews and plain sessions get the same note.
+
+- Once per folder and session. An unknown folder is one document, so only its first file triggers the note. Recognised places, edits and code repositories never do.
+- A document written to a temp folder gets one line per session: files there get deleted, use `workspace new` to keep one.
+- Off switch: `defaults.documentSuggestions: "off"` in `~/.config/squadrant/config.json` (unset means on; read on every write). Recording goes on.
+
+**Moving documents.** `workspace move <from> <to>` (a slash at the end of `<to>`: into that folder) or `--list <file>` with `<old path><tab><new path>` per line. Paths are absolute or start at the workspace root. It shows the plan; `--apply` moves the files with their entries and prints the `--undo <list>` command that puts everything back. All of the list moves or none of it. It refuses when something is at the new place, a path is outside the projects of the workspace or belongs to squadrant, or a file changed in the last 10 minutes (`--recent` allows that). Folders left empty are removed. A document that waited to be sorted takes the kind of its new place. The old path keeps working in `find` and on the page.
+
+**Changing kinds and rules.** `squadrant workspace kinds` shows documents per kind and how many each rule decides. To change the file, edit a copy, then:
+
+1. `kinds --check <draft>` writes nothing. It prints how much is sorted before and after, which documents change kind, every document that would get on the delete list or get there sooner, and a code.
+2. `kinds --apply <draft> --checked <code>` runs the same check, keeps the old file under `.catalog/kinds-backup/`, puts the draft in place and scans. It refuses if `kinds.yaml` or the draft changed since the check, and if documents would be new on the delete list, unless `--allow-delete <count>` names their exact number.
+
+`--replace old=new` (repeatable, for both) carries every document of `old` over. A rename, a merge and a removal are the same operation. If a home folder of the old kind exists (`<project>/artifacts/<folder>/` or `<project>/<old>/`), the draft needs a rule that keeps it counting as `new`; the check prints the line. To undo a rename, apply the backup with `--replace new=old`. A merge cannot be undone that way, because the backup does not know which documents came from where; each document's history does.
+
+**How long they are kept.** Defaults, in days since the last change, or since `close` where given:
+
+| Kinds | Then |
+|---|---|
+| spec, plan, research, proto, source, meeting, link, decision, backlog, backup, tool, unsorted | kept |
+| brief, report, log, live-check | 90: hidden from `find`, the file stays |
+| draft, scratch | 90: on the delete list |
+
+**A tool and its runs.** A tool is one document: its folder `<project>/artifacts/tools/<name>/` (or the older `<project>/tools/<name>/`), kind `tool`, kept. Each run of it is one document too, a folder, in a kind named after the tool. `live-check` is the first such kind; add the next one when a tool first needs it. There is no kind for evidence, because that is what a document is used for, not what it is. Proof for a PR or a task is any document with `--meta pr=<n>` or `--meta task=<id>`; loose screenshots go in the folder of the report or run they belong to. An existing `kinds.yaml` is never updated to new defaults: one that still has `evidence` keeps working.
+
+The delete list is only a list. `sweep --apply` is the one command that deletes, only in a terminal and after a y/N question. It looks at the disk again first and leaves alone anything outside the workspace root or in one of the `roots`, changed after it expired, or holding another document.
+
+**Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart. Between passes the dashboard's Documents tab checks too ([below](#documents-tab-actions)).
+
+**Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
+
+#### Documents tab actions
+
+In `squadrant dashboard --web` the Documents tab also sorts and corrects. The page `workspace open` writes to disk only reads. Every change is recorded in the document's history as `by dashboard`.
+
+| In the page | What it does |
+|---|---|
+| Sort (dialog, or one click in the drawer) | gives one or several documents a kind, with a title and a note for one |
+| "Do the same for everything directly in …" | also adds a rule `<project>/<folder>/*` above the first `unsorted` rule. Files in subfolders are not matched. No rule when the folder's name has `* ? { } [ ] ,` or an earlier rule already covers it |
+| New kind | adds one line to `kinds.yaml` above `unsorted`; documents that proposed the name are sorted |
+| Add link | records a web address; nothing is downloaded |
+| Kind badge, title, note in the drawer | change in place; a kind change offers Undo. A kind that puts the document on the delete list asks first |
+| Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
+| Feature badge in the drawer | sets the document's features from the project's list in `features:`; Undo puts the old ones back. A new name is added in `kinds.yaml` |
+| Drop files on the page | one row per file with kind, project, feature and title guessed; Save copies each into its place and leaves the original. Nothing is overwritten (the next one gets `-2`). Undo takes back that one file to `.catalog/undone/`. Up to 25 MB a file; folders are not taken |
+
+**Keeping current.** Refresh runs `workspace reconcile` and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
+
+Nothing in the page deletes a file: the delete list shows the `sweep --apply` command to run yourself. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
+
+The drawer shows a glance at the file: the first paragraph, the first rows of a table, or the picture (up to 8 MB). Only the first 32 KB of a text file are read. HTML files and prototype folders get none, since a picture of them would need a headless browser. The dates in the drawer are the catalog's own.
+
+Features filter together with project and kind; the side bar lists the 8 with the most documents (ticked ones too) with "Show all", and only the chosen projects' features. A document from a place in `roots:` carries that place's name as a badge, and once there is one, cards of the others say "Workspace". With more than one source a "From" filter heads the side bar, all ticked; untick a source to hide its documents. Search also matches the names of documents inside a folder item and says which; the drawer lists them and opens one. A name is opened only when the catalog lists it and, links followed, it is still inside that folder. The list says how many of the matches are shown, and the drawer shows a document's PR and task when it has them.
+
+Menus, the drawer and the dialogs close on a click outside them. A title or note being edited is saved first; a dialog stays while something in it was typed or chosen.
+
 ### Knowledge System (opt-in writes)
 
 - **Status** — `write-status.sh` does not exist and nothing else writes `status.md` today; existing files are left in place as history but are no longer read by `squadrant status`/`standup`/`retro` ([#630](https://github.com/tu11aa/squadrant/issues/630) tracks a real persisted work-tracking store).
 - **Dashboard** — `squadrant dashboard --pane` opens a refreshing sidebar pane in cmux that lists every project's live state, queried from the squadrant daemon's task records. `squadrant dashboard sync-hub` mirrors each spoke `status.md` into `{hubVault}/projects/` so the hub vault's `dashboard.md` Dataview query renders the same data inside Obsidian.
 - **Handoff files** — captain writes when in-flight work needs to survive into tomorrow; skipped on uneventful sessions. Live in `~/squadrant/workspace/<p>/` (#983).
-- **Daily logs** — captain writes when the day produced something worth a log; not on a schedule. Live in `~/squadrant/workspace/<p>/artifacts/daily-logs/` (#983).
+- **Daily logs** — captain writes when the day produced something worth a log; not on a schedule. Live in `~/squadrant/workspace/<p>/artifacts/logs/daily-log-<date>.md` (the older `daily-logs/` is still read).
 - **Learnings** — recorded when a captain encounters a genuinely surprising or reusable pattern.
 - **Wiki** — compiled, indexed knowledge pages in spoke vaults (`wiki/pages/`); promoted from learnings when worth maintaining.
 - **Hub Wiki** — cross-project knowledge aggregated by an on-demand `squadrant command --task wiki-aggregate` run.

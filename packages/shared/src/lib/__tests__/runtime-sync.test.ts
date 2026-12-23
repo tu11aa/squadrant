@@ -151,7 +151,7 @@ describe("ensureRuntimeSynced", () => {
     write(path.join(sourceRoot, "plugin", "skills", "karpathy-principles", "SKILL.md"), "karpathy");
     write(path.join(sourceRoot, "plugin", "skills", "takeover", "SKILL.md"), "takeover content");
     write(path.join(sourceRoot, "plugin", "skills", "handback", "SKILL.md"), "handback content");
-    for (const skill of ["rules-ops", "knowledge-review", "knowledge-extract", "human-review-guide"]) {
+    for (const skill of ["rules-ops", "knowledge-review", "knowledge-extract", "human-review-guide", "workspace"]) {
       write(path.join(sourceRoot, "plugin", "skills", skill, "SKILL.md"), skill);
     }
     write(path.join(sourceRoot, "plugin", ".claude-plugin", "plugin.json"), '{"name":"squadrant"}');
@@ -285,6 +285,25 @@ describe("ensureRuntimeSynced", () => {
     ensureRuntimeSynced({ sourceRoot, runtimeRoot });
 
     expect(fs.existsSync(path.join(runtimeRoot, "plugin-crew", "skills", "stale-skill"))).toBe(false);
+  });
+});
+
+// #1268: workspace-triage became workspace-tidy.
+describe("a renamed skill", () => {
+  const repo = path.resolve(__dirname, "../../../../..");
+
+  it("leaves no old folder behind in the runtime copy", () => {
+    const runtimeRoot = path.join(tmp, "rt");
+    write(path.join(runtimeRoot, "plugin", "skills", "workspace-triage", "SKILL.md"), "old");
+    ensureRuntimeSynced({ sourceRoot: repo, runtimeRoot });
+    expect(fs.readdirSync(path.join(runtimeRoot, "plugin", "skills")).filter((n) => n.startsWith("workspace"))).toEqual(["workspace", "workspace-tidy"]);
+  });
+
+  it("is not named anywhere a session or the operator would read it", () => {
+    const skills = fs.readdirSync(path.join(repo, "plugin", "skills")).map((n) => `plugin/skills/${n}/SKILL.md`).filter((f) => fs.existsSync(path.join(repo, f)));
+    for (const f of [...skills, "AGENTS.md", "README.md", "docs/reference.md", "docs/specs/2026-12-20-workspace-module-design.md", "docs/diagrams/2026-12-20-workspace-catalog.html"]) {
+      expect(fs.readFileSync(path.join(repo, f), "utf-8"), f).not.toContain("workspace-triage");
+    }
   });
 });
 

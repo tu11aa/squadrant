@@ -37,8 +37,8 @@ export interface DailyLog {
 export async function readDailyLog(
   workspace: WorkspaceDriver,
   dateStr: string,
+  relPath = `daily-logs/${dateStr}.md`,
 ): Promise<DailyLog | null> {
-  const relPath = `daily-logs/${dateStr}.md`;
   if (!(await workspace.exists(relPath))) return null;
 
   const raw = await workspace.read(relPath);

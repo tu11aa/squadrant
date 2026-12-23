@@ -18,7 +18,7 @@ import { isolatedClaudeSettingsPath } from "@squadrant/shared";
 // Claude hook event name → sub-command alias → optional tool matcher (blueprint §9).
 // Other non-lifecycle hooks (SubagentStop) are intentionally excluded; they feed the existing
 // crew._hook bridge and are not part of the 4-state model. PostToolUse(Read) is installed only
-// for rules injection (#899) and never maps to a lifecycle event.
+// for rules injection (#899) and PostToolUse(Write) only for the workspace catalog (#1268); neither maps to a lifecycle event.
 //
 // Third element (matcher) is passed as the hook entry's "matcher" field.
 // AskUserQuestion is a TOOL, not an event — hook it via PreToolUse with a tool matcher.
@@ -28,9 +28,13 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["SessionStart",     "profile-session-start"],
   // #1109: the captain-ops core after a compact — its own command, so its own additionalContext string (Claude caps one at ~10k).
   ["SessionStart",     "captain-core"],
+  // #1268: how to save a document, the kinds and the project's features — its own command and string too.
+  ["SessionStart",     "workspace-session-start"],
   ["UserPromptSubmit", "prompt-submit"],
   ["PreToolUse",       "pre-tool-use"],
   ["Stop",             "stop"],
+  // #1268: may keep the session going once to sort a new document. Apart from "stop", which reports every turn end; never a lifecycle event.
+  ["Stop",             "workspace-turn-end"],
   ["Notification",     "notification"],
   ["PreToolUse",       "ask-question", "AskUserQuestion"],
   ["SessionEnd",       "session-end"],
@@ -45,6 +49,8 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["PreCompact", "pre-compact"],
   // #899: rules whose globs/anchors match the file just read are injected as context.
   ["PostToolUse", "post-tool-use", "Read"],
+  // #1268: a file written under the workspace goes into the catalog; never a lifecycle event.
+  ["PostToolUse", "workspace-record", "Write"],
   // #1157: a failed tool call fires PostToolUseFailure, never PostToolUse — closes the pendingTool window PreToolUse opened.
   ["PostToolUseFailure", "post-tool-failure"],
 ];

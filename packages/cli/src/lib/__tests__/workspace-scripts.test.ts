@@ -34,7 +34,24 @@ describe("workspace-backed scripts (#983)", () => {
     expect(fs.existsSync(path.join(tmp, "hub"))).toBe(false);
   });
 
-  it("record-side-handoff.sh writes workspace/p/side-handoffs/<slug>.md", () => {
+  /** Only this squadrant is on the PATH, never the installed one. */
+  const cli = (body: string) => {
+    fs.mkdirSync(path.join(tmp, "bin"));
+    fs.writeFileSync(path.join(tmp, "bin", "squadrant"), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    env.PATH = `${path.join(tmp, "bin")}:/usr/bin:/bin`;
+  };
+
+  it("record-side-handoff.sh writes where workspace new says", () => {
+    const to = path.join(tmp, "handoff.md");
+    cli(`echo "$*" > "${tmp}/args"; echo "${to}"`);
+    expect(sh("record-side-handoff.sh", path.join(tmp, "hub", "spokes", "p"), "KB Paths", "research", "summary")).toContain(to);
+    expect(fs.readFileSync(to, "utf8")).toContain("summary");
+    expect(fs.readFileSync(path.join(tmp, "args"), "utf8").trim()).toBe("workspace new --kind report --project p --title handoff KB Paths");
+    expect(fs.existsSync(path.join(tmp, "ws"))).toBe(false);
+  });
+
+  it("record-side-handoff.sh without that command writes workspace/p/side-handoffs/<slug>.md", () => {
+    cli("echo 'unknown project' >&2; exit 1");
     sh("record-side-handoff.sh", path.join(tmp, "hub", "spokes", "p"), "KB Paths", "research", "summary");
     expect(fs.readFileSync(path.join(tmp, "ws", "p", "side-handoffs", "kb-paths.md"), "utf8")).toContain("summary");
     expect(fs.existsSync(path.join(tmp, "hub"))).toBe(false);

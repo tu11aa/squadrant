@@ -16,8 +16,8 @@ import { mergeSnapshot, type FullSnapshot } from "./snapshot-merge.js";
 import { runExternalProbes, type ProbeRunners } from "./probes.js";
 import { renderHtml, renderTickJson } from "./web-render.js";
 import { LogTailer } from "./log-tail.js";
-import { PANEL_TIMEOUT_MS, readSummaries, sortPanels } from "./panels.js";
-import { servePanel } from "./panel-routes.js";
+import { ACT_TIMEOUT_MS, PANEL_TIMEOUT_MS, readSummaries, sortPanels } from "./panels.js";
+import { servePanel, servePanelAction } from "./panel-routes.js";
 import type { HomeData } from "./home-render.js";
 
 /** How often the log tail is polled for appends. Twice the freshness of the
@@ -54,9 +54,14 @@ export interface WebServerOpts {
   /** Defaults to <workspaceRoot()>/priorities.md. Read only, never created. */
   prioritiesPath?: string;
   panelTimeoutMs?: number;
+  /** For a panel's act(). Defaults to 30 seconds. */
+  actTimeoutMs?: number;
 }
 
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+/** Served until the first tick has run; the browser asks again every second. */
+const STARTING_HTML = `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><body>starting…</body>`;
 
 function readPriorities(path: string): string | null {
   try {
@@ -75,7 +80,8 @@ export interface WebServerHandle {
 /**
  * Start the dashboard web server. Binds 127.0.0.1 only, serves the static page on
  * GET /, an SSE snapshot stream on GET /events, a live daemon-log tail on
- * GET /logs, and pushes a fresh snapshot every intervalMs. Returns a handle
+ * GET /logs, and pushes a fresh snapshot every intervalMs. Panels add GET routes
+ * under /panel/<id>/ and the one POST, /panel/<id>/act. Returns a handle
  * whose close() stops the tick loops and the server.
  */
 export async function startWebServer(opts: WebServerOpts): Promise<WebServerHandle> {
@@ -88,6 +94,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
   let latest: FullSnapshot | null = null;
   const panels = sortPanels(opts.panels ?? []);
   const panelMs = opts.panelTimeoutMs ?? PANEL_TIMEOUT_MS;
+  const actMs = opts.actTimeoutMs ?? ACT_TIMEOUT_MS;
   const prioritiesPath = opts.prioritiesPath ?? join(workspaceRoot(), "priorities.md");
   let home: HomeData = { panels: [], priorities: null };
 
@@ -117,10 +124,15 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
   // through DNS rebinding. requireHostHeader off so a missing one gets 403 too.
   const server: Server = createServer({ requireHostHeader: false }, (req, res) => {
     if (!LOCAL_HOST.test(req.headers.host ?? "")) { res.writeHead(403).end(); return; }
+    const action = req.method === "POST" ? /^\/panel\/([^/]+)\/act$/.exec(req.url ?? "") : null;
+    if (action) {
+      void servePanelAction(panels, action[1], req, res, actMs).catch(() => res.destroy());
+      return;
+    }
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(latest ? renderHtml(latest, { port: opts.port, home }) : "<!DOCTYPE html><body>starting…</body>");
+      res.end(latest ? renderHtml(latest, { port: opts.port, home }) : STARTING_HTML);
       return;
     }
     if (req.url === "/events") {
