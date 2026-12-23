@@ -147,11 +147,13 @@ function toolCalls(transcript: string): Call[] {
     try {
       const d = JSON.parse(line), at = Date.parse(d.timestamp);
       for (const b of d.message.content) {
-        if (b.type === "tool_use") {
+        // Other lines repeat the calls (api-request-blob) without a time: only the session's own two count.
+        if (!(at > 0)) continue;
+        if (b.type === "tool_use" && d.type === "assistant") {
           // A call made from inside a REPL script (isVirtual) is written when it is over: it ran after the script started.
           calls.set(b.id, { name: b.name, input: b.input ?? {}, start: d.isVirtual && outer ? outer : at, end: at });
           if (b.name === "REPL") outer = at; // not the Poll that waits for the script
-        } else if (b.type === "tool_result") {
+        } else if (b.type === "tool_result" && d.type === "user") {
           const c = calls.get(b.tool_use_id);
           if (c) { c.end = at; c.failed = b.is_error === true; }
         }

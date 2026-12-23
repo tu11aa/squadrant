@@ -129,6 +129,18 @@ describe("turnEndReason", () => {
     expect(end()).toContain("beta/a.md: no kind yet");
   });
 
+  it("a later line that repeats calls run side by side, without a time, takes nothing away", () => {
+    start();
+    const a = { type: "tool_use", id: "a", name: "Bash", input: { command: "make beta/a.md" } };
+    const result = { type: "tool_result", tool_use_id: "a", content: "ok" };
+    line("assistant", a, Date.now());
+    put("beta/a.md");
+    line("user", result, Date.now());
+    for (const content of [[{ type: "thinking" }, a], [result]])
+      fs.appendFileSync(transcript, JSON.stringify({ type: "api-request-blob", message: { content } }) + "\n");
+    expect(end()).toContain("beta/a.md: no kind yet");
+  });
+
   it("one that another session is on record for is its own, unless a command or edit of this one shows the change", () => {
     start();
     call("Bash", { command: "python3 gen.py" }, () => put("alpha/artifacts/odd/a.md"));
