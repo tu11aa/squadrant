@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 A Documents tab for your workspace. `squadrant workspace` catalogues the documents your sessions and crews write, and the web dashboard has a new Home page and a Documents tab where you can find, sort and correct them. This release also stops squadrant from overwriting config files it cannot read. PRs #1215, #1273–#1275, #1278, #1281, #1283–#1285.
 
-**Upgrade:** run `squadrant update`. The daemon restarts and adds three document hooks to `~/.claude/settings.json`; they do nothing until you create a catalog with `squadrant workspace scan` (try `scan --dry-run` first). Running crews keep their old hook set until they are respawned.
+**Upgrade:** run `squadrant update`. The daemon restarts and adds three document hooks to `~/.claude/settings.json`; they do nothing until you create a catalog with `squadrant workspace scan` (try `scan --dry-run` first; needs Node 22.13 or newer). Running crews keep their old hook set until they are respawned.
 
 ### Added
 
@@ -33,6 +33,8 @@ A Documents tab for your workspace. `squadrant workspace` catalogues the documen
 - **Shell code in a task no longer runs.** `$(…)` and backticks in a prompt could be expanded by the shell at launch. Prompts are now single-quoted for all agents (#1275).
 - **No duplicate mailbox numbers.** The daemon and CLI commands that write to a captain's mailbox at the same time now share one lock (#1275).
 - **Crew events are reported once.** A Claude crew had two hook sets reporting the same events. The global set now owns them, and the crew's own set stays as a fallback. Hook commands also skip the CLI's startup work (#1275).
+- **Squadrant starts on Node 18 and 20 again.** Since v0.17.0 every command crashed on a Node without built-in SQLite. Only the document catalog needs it now: `squadrant workspace` and the Documents tab ask for Node 22.13 or newer, and everything else works.
+- **A config without a `defaults` section works.** Missing top-level sections use the built-in defaults, in memory only.
 - **`retro` and `standup` use your local day.** East of UTC, `retro` never read today's log. `retro` now also reads the "Key Decisions" section (#1282, #1283).
 
 ## [0.43.0] - 2026-12-14
