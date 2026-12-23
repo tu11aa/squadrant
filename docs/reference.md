@@ -40,6 +40,7 @@ guided first run — come back here when you need the details.
 - [Focus is never changed](#focus-is-never-changed)
 - [Context meter & rollover suggestions](#context-meter--rollover-suggestions-1015)
 - [Human review guide](#human-review-guide-1012)
+- [Live-check skill](#live-check-skill-1082)
 - [MCP server (`squadrant mcp`)](#mcp-server-squadrant-mcp-1029)
 - [Config](#config)
 
@@ -1529,6 +1530,17 @@ The captain coordinates crews; deep discussion with the operator happens in a **
 - **High-tier hunks.** Each hunk card has a plain-words what / why-care / impact table (affected callers and kind), the raw risk-map rule as a small secondary line, tests that claim to cover it, one question only a human can judge, and OK / Concern / Note buttons, "Ask for explainer" and "Copy findings".
 - **Written by the owner** (normally the captain), never a fresh crew or subagent. **Local only**: never posted on a PR, issue, ticket or chat. Anchors are pinned to the PR head SHA. Bilingual VI/EN toggle.
 - Template: `templates/guide.template.html`. It is in `CREW_SKILLS`, so crew and side sessions get it too; captains load it from the full `plugin` dir.
+
+## Live-check skill (#1082)
+
+`squadrant:live-check` (`plugin/skills/live-check/`) guides an agent to build a live-check tool that fits a project, then to run and improve it. It ships no runner.
+
+- **Two phases.** It first asks "is the tool set up here?" from a list of six checks. If not, the agent answers nine questions, shows a one-page tool plan and waits for a yes before building. If so, it goes straight to running the check.
+- **Tokens.** A plain process drives the product and writes everything to files; the session reads FAIL lines and a totals line. A judged check goes to a small session on a cheap model.
+- **What a tool writes.** `log.md`, `review.html` (from the skill's versioned template, one JSON data block), and the numbers of each run in `metrics.json` and `runs.jsonl`.
+- **Files.** `SKILL.md`, `contract.md`, `metrics.md`, `templates/`, `CREDITS.md`. Design: [docs/specs/2026-12-22-live-check-skill-design.md](specs/2026-12-22-live-check-skill-design.md).
+
+Claude crews load the smaller `plugin-crew` dir, which does not include this skill; a crew that should follow it is pointed at the files.
 
 ## Config
 
