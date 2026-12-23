@@ -18,7 +18,7 @@ function session(over: Partial<SessionActivity> = {}): SessionActivity {
   };
 }
 
-function harness(o: { keepsSession?: boolean; plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
+function harness(o: { keepsSession?: boolean; box?: () => "empty" | "draft" | "dialog" | undefined; plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
   let t = 1_000;
   const logs: string[] = [];
   const notices: string[] = [];
@@ -39,6 +39,7 @@ function harness(o: { keepsSession?: boolean; plugin?: unknown; agent?: string; 
     paneEnv: async () => ({ CMUX_WORKSPACE_ID: "WS-UUID", CMUX_SURFACE_ID: "SF-UUID" }),
     launchFresh: vi.fn(async () => {}),
     captainSocket: () => OLD_SOCK,
+    ...(o.keepsSession ? { inputState: async () => (o.box ? o.box() : "empty" as const) } : {}),
     socketLive: async (p) => live.has(p),
     processAlive: (pid) => alive.has(pid),
   };
@@ -94,6 +95,21 @@ describe("restart into a role, same conversation (#1298)", () => {
     h.set(session({ pid: 200, procStart: "Mon Dec  1 11:00:00 2026" }));
     await h.ticks(1);
     expect(h.r.state("demo")).toBeUndefined();
+  });
+  it("waits for text that was typed and not sent, and gives up when it cannot see the box", async () => {
+    let box: "draft" | "empty" | undefined = "draft";
+    const h = harness({ keepsSession: true, box: () => box });
+    h.r.request("demo");
+    await h.ticks(10);
+    expect(h.signals).toEqual([]);
+    box = "empty";
+    await h.ticks(2);
+    expect(h.signals).toEqual([100]);
+    const blind = harness({ keepsSession: true, box: () => undefined });
+    blind.r.request("demo");
+    await blind.ticks(30);
+    expect(blind.signals).toEqual([]);
+    expect(blind.r.state("demo")).toMatchObject({ phase: "failed", error: expect.stringContaining("could not be read") });
   });
   it("never stops a session with an open question or dialog", async () => {
     const h = harness({ keepsSession: true });

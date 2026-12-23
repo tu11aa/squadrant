@@ -52,6 +52,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-captain-sent": p.captainSent(text(m, "project"), text(m, "crewTaskId"), text(m, "text"), m.by); return ok;
     // ── hooks ──
     case "planner-prompted": p.prompted(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: typeof m.text === "string" ? m.text : "" }); return ok;
+    case "planner-scheduled": p.scheduled(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: text(m, "text") }); return ok;
     case "planner-remind": return p.remind(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId") }) ?? null;
     default: throw new Error(`unknown request '${String(m.kind)}'`);
   }

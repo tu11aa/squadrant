@@ -36,6 +36,9 @@ export const RESTART_SOCKET_RELEASE_MS = 10_000;
 /** Launch typed (or `launch --fresh` done) → new session up. */
 export const RESTART_UP_TIMEOUT_MS = 2 * 60_000;
 
+/** Polls (one a second) an unreadable input box may stay so before the restart is given up. */
+const UNREADABLE_POLLS = 15;
+
 export type RestartMode = "quick" | "fresh";
 export type RestartPhase = "waiting-idle" | "stopping" | "relaunching" | "failed";
 
@@ -55,6 +58,8 @@ export interface CaptainRestartHost {
   launchFresh(project: string): Promise<void>;
   /** The tracked captain's peer socket (derived path, else the tracked session's own), or undefined. */
   captainSocket(project: string): string | undefined;
+  /** #1298: what is in the surface's input box; undefined when it cannot be read. */
+  inputState?(surface: PaneRef): Promise<"empty" | "draft" | "dialog" | undefined>;
   socketLive(path: string): Promise<boolean>;
   /** The pid floor (#1178): is this pid still the same process instance? */
   processAlive(pid: number, procStart: string | null): boolean;
@@ -96,6 +101,7 @@ interface Job {
   phaseAt: number;
   idleDeadline: number;
   idlePolls: number;
+  unreadable: number;
   lastReason?: string;
   old?: OldSession;
   exitSentAt?: number;
@@ -139,7 +145,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     }
     const at = now();
     const job: Job = {
-      mode, phase: "waiting-idle", phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0,
+      mode, phase: "waiting-idle", phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0, unreadable: 0,
       // A re-run keeps what it learned about the old session, so a captain that is already over is not stopped again.
       old: cur?.old,
     };
@@ -232,6 +238,14 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     }
     if (deps.keepsSession) {
       if (job.old.pid == null) { job.lastReason = "pid-unknown"; return; }
+      // Ending the process would throw away what the operator has typed and not sent.
+      const box = await deps.host()!.inputState?.(surface);
+      if (box === "draft" || box === "dialog") { job.idlePolls = 0; job.lastReason = box === "draft" ? "unsent text in its input box" : "an open dialog"; return; }
+      if (box === undefined) {
+        job.lastReason = "input box not readable";
+        if (++job.unreadable > UNREADABLE_POLLS) await fail(project, job, "its input box could not be read, so it was not restarted: text that was typed and not sent would be lost");
+        return;
+      }
       deps.signal(job.old.pid);
       job.exitSentAt = job.signalledAt = now();
       toPhase(job, "stopping");

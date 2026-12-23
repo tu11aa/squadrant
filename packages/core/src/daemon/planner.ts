@@ -1,5 +1,6 @@
 // #1298: the planner wired to the daemon's own parts.
-import { loadProjectOverride, plannerRoot, resolveCaptainCrewTier, type PaneRef } from "@squadrant/shared";
+import { statSync } from "node:fs";
+import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage } from "../mailbox.js";
@@ -8,13 +9,24 @@ import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import type { DaemonContext } from "./context.js";
 
+/** The planner asks for the config many times a second; read it again only when the file changed. */
+function configByMtime(): () => SquadrantConfig {
+  let seen: { mark: string; cfg: SquadrantConfig } | undefined;
+  return () => {
+    let mark = "";
+    try { const s = statSync(DEFAULT_CONFIG_PATH); mark = `${s.mtimeMs}:${s.size}:${s.ino}`; } catch { /* no file: the defaults */ }
+    if (seen?.mark !== mark) seen = { mark, cfg: loadConfigOrLastGood() };
+    return seen.cfg;
+  };
+}
+
 export function createDaemonPlanner(ctx: DaemonContext): Planner {
   const { stateRoot, log } = ctx;
   const toCommander = (project: string, text: string) => appendCaptainMessage({ stateRoot, project, text, source: "daemon" });
   return createPlanner({
     stateRoot, log, toCommander,
     docsRoot: plannerRoot(),
-    config: loadConfigOrLastGood,
+    config: configByMtime(),
     now: () => Date.now(),
     crew: (project, id) => ctx.store.get(project, id),
     activity: (key) => ctx.activity.get(key),
@@ -65,7 +77,9 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver)
         },
       };
     },
-    notify: async (key, text) => { ctx.planner!.intoRoleDone(...split(key), restart.state(key)?.error ?? text); },
+    notify: async (key, text) => {
+      ctx.planner!.intoRoleDone(...split(key), restart.state(key)?.error ?? `the session never went idle (${/last: ([^)]*)\)/.exec(text)?.[1] ?? "busy"}), so it was not restarted`);
+    },
   });
   ctx.plannerIntoRole = (project, task) => {
     try { restart.request(`${project}/${task}`); } catch (e) { ctx.planner!.intoRoleDone(project, task, (e as Error).message); }

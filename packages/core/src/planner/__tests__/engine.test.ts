@@ -109,7 +109,7 @@ describe("only the operator's word", () => {
     x.engine.internal.operatorTyped("alpha", "t1", "go");
     x.act({ type: "task.accept-plan", id: "t1" }, captain("t1"));
     expect(x.get("t1").stage).toBe("progress");
-    expect(x.store.events("alpha", { task: "t1" }).at(-1)).toMatchObject({ kind: "plan.accepted", by: { role: "operator", via: "tab" } });
+    expect(x.store.events("alpha", { task: "t1" }).at(-1)).toMatchObject({ kind: "plan.accepted", by: { role: "operator", via: "tab", word: "go" } });
   });
 
   it("a report is only for the session that holds the task", () => {

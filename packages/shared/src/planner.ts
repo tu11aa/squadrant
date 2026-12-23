@@ -123,8 +123,10 @@ export interface PlannerTask {
   stopping?: { at: number };
   pr?: PlannerPr;
   messages: PlannerMessage[];
-  /** Last time the operator typed in this task's session. */
-  operatorPromptAt?: number;
+  /** The last thing the operator typed in this task's session (cut to a sane length). */
+  operatorPrompt?: { at: number; text: string };
+  /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
+  ownPrompts?: string[];
   /** The goal facts the session was last told. */
   told?: string;
   endedAt?: number;

@@ -3,12 +3,13 @@
 // Everything is saved and logged before any session is touched: this file never starts, stops or messages a
 // session. It returns effects, and leaves messages `pending` on the task; the runtime (runtime.ts) does the rest.
 import {
-  PLANNER_MOVES,
+  captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent,
 } from "@squadrant/shared";
 import { dayOf, periodEnd, sayDay } from "./days.js";
+import { titleFor } from "../crew-protocol.js";
 import type { PlannerStore } from "./store.js";
 import { toldFacts, toldLine } from "./told.js";
 import { goalView } from "./board.js";
@@ -38,6 +39,8 @@ const COLUMN_NAME: Record<PlannerColumn, string> = { backlog: "Backlog", plannin
 const PERIOD_NAME = { day: "today", week: "this week", month: "this month" } as const;
 /** Settled messages kept on a record; the task's message copy keeps all of them. */
 const KEEP_MESSAGES = 30;
+/** How much of what the operator typed is kept as their word. */
+const MAX_WORD = 500;
 
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
@@ -46,10 +49,16 @@ const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
 ]);
 
 export const sessionName = (id: string, title: string): string => {
-  const slug = title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
+  const words = title.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^a-z0-9]+/).filter(Boolean);
+  let slug = words[0]?.slice(0, 24) ?? "";
+  for (const w of words.slice(1)) { if (slug.length + 1 + w.length > 24) break; slug += `-${w}`; }
   return slug ? `${id}-${slug}` : id;
 };
 
+const tabFor = (t: PlannerTask, as: "captain" | "crew") => {
+  const name = t.holder?.name ?? sessionName(t.id, t.title);
+  return as === "captain" ? captainTabTitle(t.project, name) : titleFor(t.project, name);
+};
 const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.holder?.name ?? t.id}"`;
 const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
 
@@ -188,8 +197,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (a.type === "task.due" && child) return who;
       if (a.type === "task.accept-plan" && own && who.role === "captain") {
         if (!t.plan) no("no plan was reported ready");
-        if ((t.operatorPromptAt ?? 0) <= t.plan!.at) no("the operator has not answered in this tab since the plan was ready");
-        return { role: "operator", via: "tab" };
+        if ((t.operatorPrompt?.at ?? 0) <= t.plan!.at) no("the operator has not answered in this tab since the plan was ready");
+        return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
       }
     }
     return no(`${a.type} needs the operator's word; tell the operator what you need`);
@@ -270,7 +279,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       return { message: `${t.id} is saved. The commander judges how hard it is, then the daemon starts a session.`, task: t };
     }
     save(t, "task.moved", `Moved to ${COLUMN_NAME[t.stage]}; starting a ${role}`, by);
-    return { message: `${t.id} is saved. The daemon starts a ${role} for it.`, task: t };
+    return { message: `${t.id} is saved. The daemon starts a ${role} for it, in the tab ${tabFor(t, role)}.`, task: t };
   }
 
   function take(project: string, a: Extract<PlannerAction, { type: "session.take" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
@@ -339,7 +348,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         place(t, as);
         save(t, "task.judged", `Judged ${a.difficulty}: ${a.why}. Starting a ${as}`, by);
         effect("start");
-        return { message: `${t.id} is ${a.difficulty}; the daemon starts a ${as}.`, task: t };
+        return { message: `${t.id} is ${a.difficulty}; the daemon starts a ${as} in the tab ${tabFor(t, as)}.`, task: t };
       }
       case "task.start": {
         if (t.stage !== "backlog") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in the backlog`);
@@ -667,11 +676,15 @@ export function createPlannerEngine(deps: EngineDeps) {
     /** The operator typed in the task's tab. */
     operatorTyped(project: string, id: string, text: string): void {
       change(project, id, (t) => {
-        t.operatorPromptAt = deps.now();
+        t.operatorPrompt = { at: deps.now(), text: text.trim().slice(0, MAX_WORD) };
         delete t.gaveUp;
-        if (t.question && t.question.askedAt < deps.now()) answered(t, text, { role: "operator", via: "tab" });
+        if (t.question && t.question.askedAt < deps.now()) answered(t, text, { role: "operator", via: "tab", word: t.operatorPrompt.text });
         else store.put(t);
       });
+    },
+    /** The session scheduled a prompt for itself. */
+    scheduled(project: string, id: string, text: string): void {
+      change(project, id, (t) => { t.ownPrompts = [...new Set([...(t.ownPrompts ?? []), text.trim()])].slice(-10); store.put(t); });
     },
     turnEnded(project: string, id: string): void {
       change(project, id, (t) => {
@@ -692,9 +705,9 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (!q) return;
         if (q.for === "captain") { answered(t, text, by); return; }
         // Passed up: only the operator's own words close it, and those came to the captain's tab.
-        if ((parent?.operatorPromptAt ?? 0) > (q.passedUpAt ?? q.askedAt)) {
+        if (parent?.operatorPrompt && parent.operatorPrompt.at > (q.passedUpAt ?? q.askedAt)) {
           delete t.question;
-          save(t, "question.answered", `Answered by the operator in the captain's tab: ${text}`, { role: "operator", via: "tab" });
+          save(t, "question.answered", `Answered by the operator in the captain's tab: ${text}`, { role: "operator", via: "tab", word: parent.operatorPrompt.text });
         }
       });
     },

@@ -74,8 +74,13 @@ const DEFAULT_TIMES = { morning: "08:30", evening: "21:00" };
 
 export const taskPaneKey = (project: string, task: string) => `task:${project}/${task}`;
 
-/** Text squadrant or Claude Code put into the session, as opposed to what the operator typed. */
-export const isRelayedPrompt = (text: string): boolean => /^\s*(📨|<cross-session-message|<task-notification|<system-reminder|Another Claude session)/u.test(text);
+/**
+ * Text that is not the operator's word: a message squadrant framed, an envelope or notice Claude Code wrote (they
+ * start with a tag), a wakeup sentinel, or a slash command, which says nothing about a plan or a question. The hook
+ * payload does not tell typed text from the rest, so these forms are named here.
+ */
+export const isRelayedPrompt = (text: string): boolean =>
+  /^\s*(📨|<<?[a-z]|\/[\w:-]+(\s|$)|Another Claude session|\[SYSTEM NOTIFICATION)/iu.test(text);
 
 export function createPlanner(deps: PlannerDeps) {
   const store = createPlannerStore({ stateRoot: deps.stateRoot, docsRoot: deps.docsRoot });
@@ -379,7 +384,13 @@ export function createPlanner(deps: PlannerDeps) {
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
       if (!t) return;
       if (t.setup) internal.stepOk(project, t.id, "pickup");
-      if (!isRelayedPrompt(o.text)) internal.operatorTyped(project, t.id, o.text);
+      if (o.text.trim() && !isRelayedPrompt(o.text) && !t.ownPrompts?.includes(o.text.trim())) internal.operatorTyped(project, t.id, o.text);
+    },
+    /** A session set a wakeup or a loop with this prompt. */
+    scheduled(project: string, o: { task?: string; crewTaskId?: string; text: string }): void {
+      if (!enabled(project)) return;
+      const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
+      if (t) internal.scheduled(project, t.id, o.text);
     },
     /** What a session is told when it starts, resumes or was compacted. */
     remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {

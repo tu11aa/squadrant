@@ -292,6 +292,20 @@ describe("a project with the switch off", () => {
 });
 
 it("knows relayed text from what the operator typed", () => {
-  expect(["📨 captain:x → side.send", "<cross-session-message from-name=\"x\">", "<task-notification>"].map(isRelayedPrompt)).toEqual([true, true, true]);
-  expect(["go on", "/compact", "see 📨 above"].map(isRelayedPrompt)).toEqual([false, false, false]);
+  for (const s of ["📨 captain:x → side.send", "<cross-session-message from-name=\"x\">", "<task-notification>", "<<autonomous-loop>>", "/compact", "/squadrant:take-task t3", "<command-name>/loop</command-name>"]) expect([s, isRelayedPrompt(s)]).toEqual([s, true]);
+  for (const s of ["go on", "see 📨 above", "/Users/me/x.md is the file", "< 3 s is fine", "yes"]) expect([s, isRelayedPrompt(s)]).toEqual([s, false]);
+});
+
+it("a prompt the session set for itself does not accept its plan or answer its question", async () => {
+  const a = setup();
+  await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
+  const captain = { role: "captain", via: "mcp", task: "t1" };
+  await a.act({ type: "report.plan-ready", id: "t1", note: "steps" }, captain);
+  a.planner.scheduled("alpha", { task: "t1", text: "check the build" });
+  a.s.now += 1000;
+  a.planner.prompted("alpha", { task: "t1", text: "check the build\n" });
+  await expect(a.act({ type: "task.accept-plan", id: "t1" }, captain)).rejects.toThrow(/has not answered/);
+  a.planner.prompted("alpha", { task: "t1", text: "yes, build it" });
+  await a.act({ type: "task.accept-plan", id: "t1" }, captain);
+  expect(a.planner.events("alpha", { task: "t1" }).at(-1)!.by).toEqual({ role: "operator", via: "tab", word: "yes, build it" });
 });

@@ -1066,7 +1066,7 @@ export function createCmuxDriver(): RuntimeDriver {
           ?.flatMap((w) => w.workspaces ?? [])
           .flatMap((w) => w.panes ?? [])
           .flatMap((p) => p.surfaces ?? [])
-          .find((s) => s.ref === pane.surfaceId)?.id;
+          .find((s) => s.ref === pane.surfaceId || s.id === pane.surfaceId)?.id;
         if (!id) return undefined;
         const r = JSON.parse(await cmux(["rpc", "surface.input_state", JSON.stringify({ surface_id: id })])) as {
           state?: string; agent?: boolean;

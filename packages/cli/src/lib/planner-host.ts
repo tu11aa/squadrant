@@ -1,10 +1,10 @@
 // #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
 // daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, type DaemonContext, type RunningSession } from "@squadrant/core";
-import { CLAUDE_SESSIONS_DIR, makeFloorProbe, parseClaudeSessionFile } from "@squadrant/agents";
+import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
 import { PLANNER_INTERNAL_ENV } from "./planner-client.js";
 
 const START_TIMEOUT_MS = 6 * 60_000;
@@ -21,27 +21,57 @@ function run(cliBin: string, argv: string[], timeoutMs: number, stdin?: string):
   });
 }
 
+const VERIFY_EVERY_MS = 10 * 60_000;
+
+/**
+ * Which of these processes are the ones their status files name. A board read must stay cheap: a pid is only asked
+ * for with signal 0, and its start time is compared once in ten minutes, all new pids in one `ps`.
+ */
+export function createAliveCheck(ps = (pids: number[]) => execFileSync("ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC" } })) {
+  const verified = new Map<string, number>();
+  return (list: { pid: number; procStart: string }[], now = Date.now()): Set<number> => {
+    const up = list.filter(({ pid }) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } });
+    const key = (s: { pid: number; procStart: string }) => `${s.pid}:${s.procStart}`;
+    const ask = up.filter((s) => now - (verified.get(key(s)) ?? -Infinity) > VERIFY_EVERY_MS);
+    if (ask.length) {
+      let out = "";
+      try { out = ps(ask.map((s) => s.pid)); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
+      const start = new Map(out.split("\n").flatMap((l) => { const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(l); return m ? [[Number(m[1]), m[2].replace(/\s+/g, " ")] as const] : []; }));
+      for (const s of ask) { const at = start.get(s.pid); if (at && sameProcessStart(at, s.procStart)) verified.set(key(s), now); else verified.delete(key(s)); }
+    }
+    for (const [k, at] of verified) if (now - at > 2 * VERIFY_EVERY_MS) verified.delete(k);
+    return new Set(up.filter((s) => verified.has(key(s))).map((s) => s.pid));
+  };
+}
+
 /** Interactive Claude sessions a person opened in a terminal, from Claude's own status files. */
-export function runningClaudeSessions(alive: (pid: number, start: string | null) => boolean, dir = CLAUDE_SESSIONS_DIR, now = Date.now()): RunningSession[] {
+export function runningClaudeSessions(alive: ReturnType<typeof createAliveCheck>, dir = CLAUDE_SESSIONS_DIR, now = Date.now()): RunningSession[] {
   let files: string[];
   try { files = readdirSync(dir); } catch { return []; }
-  const out: RunningSession[] = [];
+  const out: (RunningSession & { pid: number })[] = [];
+  const procs: { pid: number; procStart: string }[] = [];
   for (const f of files) {
     try {
       const raw = readFileSync(join(dir, f), "utf-8");
       const p = parseClaudeSessionFile(f, raw, now);
       const j = JSON.parse(raw) as { kind?: string; entrypoint?: string; name?: string; startedAt?: number; messagingSocketPath?: string };
-      if (!p.ok || !p.cwd || j.kind !== "interactive" || j.entrypoint !== "cli" || !alive(p.signal.pid, p.signal.procStart)) continue;
-      out.push({ sessionId: p.signal.sessionId, agent: "claude", cwd: p.cwd, activity: p.signal.activity, ...(j.name ? { name: j.name } : {}), ...(j.startedAt ? { since: j.startedAt } : {}), ...(j.messagingSocketPath ? { socket: j.messagingSocketPath } : {}) });
+      if (!p.ok || !p.cwd || j.kind !== "interactive" || j.entrypoint !== "cli") continue;
+      procs.push(p.signal);
+      out.push({ pid: p.signal.pid, sessionId: p.signal.sessionId, agent: "claude", cwd: p.cwd, activity: p.signal.activity, ...(j.name ? { name: j.name } : {}), ...(j.startedAt ? { since: j.startedAt } : {}), ...(j.messagingSocketPath ? { socket: j.messagingSocketPath } : {}) });
     } catch { /* torn or gone */ }
   }
-  return out;
+  const up = alive(procs, now);
+  return out.filter((s) => up.has(s.pid)).map(({ pid: _pid, ...s }) => s);
 }
+
+/** The dashboard will read the board every few seconds; the list of sessions need not be newer than this. */
+const SESSIONS_FRESH_MS = 2000;
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 
 export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projects: () => Record<string, { path: string }> }): NonNullable<DaemonContext["plannerHost"]> {
-  const floor = makeFloorProbe();
+  const alive = createAliveCheck();
+  let sessions: { at: number; list: RunningSession[] } | undefined;
   const task = (verb: string, project: string, id: string, more: string[] = [], stdin?: string, ms = START_TIMEOUT_MS) =>
     run(o.cliBin, ["task", verb, project, id, ...more], ms, stdin);
   return {
@@ -57,6 +87,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
       });
     }),
     sessions() {
+      if (sessions && Date.now() - sessions.at < SESSIONS_FRESH_MS) return sessions.list;
       const projects = o.projects();
       // Sessions squadrant opened for something else are not "without a task": they have their own records.
       const known = new Set<string>(ctx.store.listAll().flatMap((r) => (r.sessionId ? [r.sessionId] : [])));
@@ -66,10 +97,12 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
       }
       // Claude reports the real path; the config may name a link to it.
       const spelled = Object.values(projects).map((p) => [real(p.path), p.path] as const);
-      return runningClaudeSessions((pid, start) => floor(pid, start) === "alive").filter((s) => !known.has(s.sessionId)).map((s) => {
+      const list = runningClaudeSessions(alive).filter((s) => !known.has(s.sessionId)).map((s) => {
         const hit = spelled.find(([r]) => s.cwd === r || s.cwd.startsWith(`${r}/`));
         return hit ? { ...s, cwd: hit[1] + s.cwd.slice(hit[0].length) } : s;
       });
+      sessions = { at: Date.now(), list };
+      return list;
     },
     async roleLaunchLine(project, id) {
       const line = parseLaunchLine(await task("_role-line", project, id, [], undefined, 60_000));

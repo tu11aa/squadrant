@@ -32,6 +32,11 @@ describe("the planner hook", () => {
     expect(await run("session-start", { source: "startup" }, captain)).toMatchObject({ out: "", calls: [] });
     expect((await run("prompt-submit", { prompt: "x", agent_id: "a" }, captain)).calls).toEqual([]);
   });
+  it("reports a prompt the session schedules for itself, and no other tool call", async () => {
+    expect((await run("pre-tool-use", { tool_name: "ScheduleWakeup", tool_input: { prompt: "check again" } }, captain)).calls).toEqual([{ kind: "planner-scheduled", project: "alpha", task: "t1", text: "check again" }]);
+    expect(await run("pre-tool-use", { tool_name: "Bash", tool_input: { command: "ls" } }, captain)).toEqual({ out: "", calls: [], config: 0 });
+    expect(await run("pre-tool-use", { tool_name: "CronCreate", tool_input: { prompt: "x" } }, {})).toEqual({ out: "", calls: [], config: 0 });
+  });
   it("a daemon that is down or slow never holds the session up", async () => {
     expect(await plannerHook("prompt-submit", { prompt: "x" }, crew, async () => { throw new Error("down"); }, () => true)).toBe("");
   });

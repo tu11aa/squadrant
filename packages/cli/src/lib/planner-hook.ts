@@ -7,6 +7,9 @@ const BUDGET_MS = 1500;
 /** The starts after which the model may no longer know its task. */
 const REMIND_AFTER = new Set(["resume", "compact", "clear"]);
 
+/** Tools that send a prompt to their own session later. */
+const SCHEDULERS = new Set(["ScheduleWakeup", "CronCreate"]);
+
 /** The session's task as the environment names it, or undefined. */
 function held(env: NodeJS.ProcessEnv): { project: string; task?: string; crewTaskId?: string } | undefined {
   if (env.SQUADRANT_CREW_TASK_ID && env.SQUADRANT_CREW_PROJECT) return { project: env.SQUADRANT_CREW_PROJECT, crewTaskId: env.SQUADRANT_CREW_TASK_ID };
@@ -18,11 +21,15 @@ function held(env: NodeJS.ProcessEnv): { project: string; task?: string; crewTas
 export async function plannerHook(
   sub: string, payload: unknown, env: NodeJS.ProcessEnv, call: (req: unknown) => Promise<unknown>, on: (project: string) => boolean = commanderOn,
 ): Promise<string> {
-  const p = (payload ?? {}) as { prompt?: unknown; source?: unknown; agent_id?: unknown };
-  if (p.agent_id !== undefined || (sub !== "prompt-submit" && sub !== "session-start")) return "";
+  const p = (payload ?? {}) as { prompt?: unknown; source?: unknown; agent_id?: unknown; tool_name?: unknown; tool_input?: { prompt?: unknown } };
+  // A prompt the session schedules for itself comes back later looking like a typed one.
+  const schedules = sub === "pre-tool-use" && SCHEDULERS.has(String(p.tool_name)) && typeof p.tool_input?.prompt === "string" && !!p.tool_input.prompt.trim();
+  if (sub !== "prompt-submit" && sub !== "session-start" && !schedules) return "";
+  if (p.agent_id !== undefined && !schedules) return "";
   try {
     const mine = held(env);
     if (mine && on(mine.project)) {
+      if (schedules) { await withBudget(() => call({ kind: "planner-scheduled", ...mine, text: p.tool_input!.prompt }), BUDGET_MS); return ""; }
       if (sub === "prompt-submit") { await withBudget(() => call({ kind: "planner-prompted", ...mine, text: typeof p.prompt === "string" ? p.prompt : "" }), BUDGET_MS); return ""; }
       if (!REMIND_AFTER.has(String(p.source))) return "";
       const text = await withBudget(() => call({ kind: "planner-remind", ...mine }), BUDGET_MS);
