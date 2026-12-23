@@ -23,6 +23,14 @@ export interface ServerHandlers {
   broadcast: (taskId: string, f: AttachFrame) => void;
 }
 
+function assertDispatchRecord(r: any): void {
+  const bad = ["id", "project", "provider", "mode", "state", "task"].filter((k) => typeof r?.[k] !== "string" || !r[k]);
+  if (typeof r?.createdAt !== "number") bad.push("createdAt");
+  if (typeof r?.lastHeartbeat !== "number") bad.push("lastHeartbeat");
+  if (!Array.isArray(r?.attempts)) bad.push("attempts");
+  if (bad.length) throw new Error(`dispatch: the record's ${bad.join(", ")} ${bad.length === 1 ? "is" : "are"} missing or not valid`);
+}
+
 export function createServer(
   ctx: DaemonContext,
   handlers: ServerHandlers,
@@ -32,6 +40,8 @@ export function createServer(
 
   return startServer(ctx.sockPath, {
     handler: async (msg: any) => {
+      // A malformed record would be stored and then break every sweep that reads it.
+      if (msg.kind === "dispatch") assertDispatchRecord(msg.record);
       if (msg.kind === "seed") { store.put(msg.record); return { ok: true }; }
       // Crew-close teardown for codex: the cmux pane only hosts the `crew attach`
       // renderer — the thread lives on the shared app-server, so closing the pane
