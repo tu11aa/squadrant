@@ -42,8 +42,9 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     },
     morning: (project, text) => {
       ctx.telegramBridge?.pushRaw(project, text);
+      // `unknown` is a commander the daemon has not heard from since its own start. None at all: nobody to tell it.
       const a = ctx.activity.get(`captain:${project}`)?.activity;
-      if (a === "idle" || a === "busy") void toCommander(project, `Morning. Tell the operator this in short, with what waits first:\n\n${text}`).catch(() => {});
+      if (a && a !== "ended" && a !== "gone") void toCommander(project, `Morning. Tell the operator this in short, with what waits first:\n\n${text}`).catch(() => {});
     },
     crewTier: (project) => resolveCaptainCrewTier(loadProjectOverride(project)),
   });

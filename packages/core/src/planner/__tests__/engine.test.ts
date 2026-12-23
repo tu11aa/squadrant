@@ -315,11 +315,13 @@ describe("own sessions", () => {
   });
   it("a session without a task can be made one, or ignored", () => {
     const x = world();
-    x.w.loose = [{ project: "alpha", sessionId: "z", agent: "claude", name: "notes", cwd: "/w", light: "idle" }];
-    expect(x.act({ type: "session.adopt", sessionId: "z" }).effects).toEqual([{ kind: "bind", project: "alpha", task: "t1" }]);
+    const s = { project: "alpha", agent: "claude", cwd: "/w", light: "idle" as const };
+    x.w.loose = [{ ...s, sessionId: "aaaaaaaa-1", name: "notes" }, { ...s, sessionId: "bbbbbbbb-1", name: "try" }, { ...s, sessionId: "bbbbbbbb-2", name: "try 2" }];
+    expect(() => x.act({ type: "session.adopt", sessionId: "bbbbbbbb" })).toThrow(/more than one/);
+    expect(x.act({ type: "session.adopt", sessionId: "aaaaaaaa" }).effects).toEqual([{ kind: "bind", project: "alpha", task: "t1" }]);
     expect(x.get("t1")).toMatchObject({ stage: "progress", holder: { role: "session", name: "notes" } });
-    x.act({ type: "session.dismiss", sessionId: "q" });
-    expect(x.store.meta("alpha").dismissed).toEqual(["q"]);
+    x.act({ type: "session.dismiss", sessionId: "bbbbbbbb-1" });
+    expect(x.store.meta("alpha").dismissed).toEqual(["bbbbbbbb-1"]);
   });
 });
 

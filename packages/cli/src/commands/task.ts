@@ -92,16 +92,9 @@ verb(taskCommand, "take [id]", "Run inside a session: it takes a task (or a new 
     socket: env.CLAUDE_CODE_MESSAGING_SOCKET, workspaceId: env.CMUX_WORKSPACE_ID, surfaceId: env.CMUX_SURFACE_ID,
   });
 }, [["--captain", "the task is hard"], ["--crew", "the task is easy"], ["--title <text>", "title of a new task"], ["--text <text>", "the whole task"], HARD_OPTIONS[2]]);
-verb(taskCommand, "adopt <session>", "Make a running session without a task into one", async (a, o) => given({ type: "session.adopt" as const, sessionId: await fullSessionId(a[0], o), title: s(o, "title") }), [["--title <text>", "title of the task"]]);
-verb(taskCommand, "ignore <session>", "Stop listing a session without a task", async (a, o) => ({ type: "session.dismiss", sessionId: await fullSessionId(a[0], o) }));
+verb(taskCommand, "adopt <session>", "Make a running session without a task into one", (a, o) => given({ type: "session.adopt" as const, sessionId: a[0], title: s(o, "title") }), [["--title <text>", "title of the task"]]);
+verb(taskCommand, "ignore <session>", "Stop listing a session without a task", (a) => ({ type: "session.dismiss", sessionId: a[0] }));
 verb(taskCommand, "do <action>", "Send one action as JSON", (a) => JSON.parse(a[0]) as PlannerAction);
-
-/** The status shows the first 8 characters of a session id. */
-async function fullSessionId(short: string, o: Opts): Promise<string> {
-  const hits = (await plannerBoard([plannerProject(s(o, "project"))])).loose.filter((x) => x.sessionId.startsWith(short));
-  if (hits.length !== 1) throw new Error(hits.length ? `'${short}' names more than one session` : `no session '${short}' without a task`);
-  return hits[0].sessionId;
-}
 
 taskCommand.command("status").alias("list").description("Where am I: what waits for you, what is in work, done today, goals")
   .option(...PROJECT).option("--all", "every project that runs the commander").option("--json", "the whole board as data")

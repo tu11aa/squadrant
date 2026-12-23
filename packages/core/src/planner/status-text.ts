@@ -53,7 +53,8 @@ export function statusText(b: PlannerBoard): string {
     const wait = open.filter((t) => t.waiting).sort((x, y) => ORDER.indexOf(x.waiting!.kind) - ORDER.indexOf(y.waiting!.kind) || x.waiting!.since - y.waiting!.since);
     out.push(...section("Waiting for you", wait.map((t) => {
       const w = t.waiting!;
-      return `  ${head(t, b)} ${SAYS[w.kind]}: ${oneLine(w.text)} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
+      const pr = t.pr ? `, PR ${t.pr.number ? `#${t.pr.number} ` : ""}${t.pr.state}` : "";
+      return `  ${head(t, b)} ${SAYS[w.kind]}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
     })));
 
     const stuck = open.filter((t) => t.facts.includes("setup-failed"));

@@ -221,8 +221,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.create": return create(project, a, by, effects);
       case "session.take": return take(project, a, by, effects);
       case "session.adopt": {
-        const s = deps.loose(project).find((x) => x.sessionId === a.sessionId);
-        if (!s) throw new Error(`no session '${a.sessionId}' without a task in ${project}`);
+        const s = looseSession(project, a.sessionId);
         const t = blank(project, a.title ?? s.name, a.title ?? `Made from the session ${s.name}.`, by);
         t.stage = "progress";
         t.holder = { role: "session", name: s.name, agent: s.agent, sessionId: s.sessionId, cwd: s.cwd, startedBy: by, startedAt: deps.now() };
@@ -232,14 +231,22 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { message: `${t.id} made; the session ${s.name} holds it.`, task: t };
       }
       case "session.dismiss": {
-        store.patchMeta(project, { dismissed: [...new Set([...store.meta(project).dismissed, a.sessionId])] });
-        store.append({ at: deps.now(), project, kind: "session.dismissed", text: `Ignored the session ${a.sessionId.slice(0, 8)}`, by });
+        const s = looseSession(project, a.sessionId);
+        store.patchMeta(project, { dismissed: [...new Set([...store.meta(project).dismissed, s.sessionId])] });
+        store.append({ at: deps.now(), project, kind: "session.dismissed", text: `Ignored the session ${s.name} (${s.sessionId.slice(0, 8)})`, by });
         return { message: "Ignored. The session keeps running without a task." };
       }
       case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete":
         return goalAction(project, a, by);
       default: return taskAction(need(project, a.id), a, by, effects);
     }
+  }
+
+  /** By its whole id, or the first characters the status shows. */
+  function looseSession(project: string, id: string): PlannerLooseSession {
+    const hits = deps.loose(project).filter((x) => x.sessionId === id || (id.length >= 6 && x.sessionId.startsWith(id)));
+    if (hits.length !== 1) throw new Error(hits.length ? `'${id}' names more than one session` : `no session '${id}' without a task in ${project}`);
+    return hits[0];
   }
 
   function blank(project: string, title: string, text: string, by: PlannerActor): PlannerTask {
@@ -745,6 +752,14 @@ export function createPlannerEngine(deps: EngineDeps) {
           save({ ...need(t.project, t.id), gaveUp: t.gaveUp, question: undefined }, "report.gave-up", `Gave up: ${ev.error}`, by);
           return;
       }
+    },
+    prFound(project: string, id: string, url: string, state: "open" | "merged" | "closed"): void {
+      change(project, id, (t) => {
+        if (t.pr) return;
+        setPr(t, url);
+        save(t, "pr.open", `PR open: ${url}`, DAEMON);
+      });
+      internal.prState(project, id, state);
     },
     prState(project: string, id: string, state: "open" | "merged" | "closed"): void {
       change(project, id, (t) => {

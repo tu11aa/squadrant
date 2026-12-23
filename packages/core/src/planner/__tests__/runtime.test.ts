@@ -13,7 +13,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
-    fail: {} as Partial<Record<"start" | "deliver" | "resume", string>>, hang: false, pr: "open" as "open" | "merged", sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    fail: {} as Partial<Record<"start" | "deliver" | "resume", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
   const step = async (what: "start" | "deliver" | "resume" | "close" | "pick", line: string) => {
     s.calls.push(line);
@@ -28,6 +28,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     close: (p, t) => step("close", `close ${t}`),
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
+    prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
   };
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true }, off: { path: "/w/off", captainName: "o" } }, defaults: {} } as unknown as SquadrantConfig;
@@ -291,6 +292,16 @@ describe("the operator's day", () => {
     await a.act({ type: "task.redo", id: "t1" });
     a.s.pr = "merged"; await a.planner.checkPrs();
     expect(a.task("t1")).toMatchObject({ pr: { state: "merged", number: 3 }, facts: expect.arrayContaining(["pr-merged-unreported"]) });
+  });
+
+  it("finds the PR of the task's own branch when nobody mentioned one", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
+    a.planner.holder("alpha", "t1", { role: "captain", name: "t1", side: "t1", agent: "claude", sessionId: "s-t1", cwd: "/w/alpha/.worktrees/t1" });
+    await a.planner.checkPrs(); expect(a.task("t1").pr).toBeUndefined();
+    a.s.branchPr = "open"; await a.planner.checkPrs(); expect(a.task("t1").pr).toMatchObject({ state: "open", number: 9 });
+    a.s.pr = "merged"; await a.planner.checkPrs();
+    expect(a.task("t1").facts).toContain("pr-merged-unreported");
   });
 
   it("lists running sessions without a task, and not the ones it knows", async () => {

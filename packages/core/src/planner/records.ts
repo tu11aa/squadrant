@@ -41,12 +41,15 @@ export function copyMessage(docsRoot: string, t: PlannerTask, e: { from: string;
   appendFileSync(file, `## ${dayOf(at)} ${clock(at)}, from ${e.from}\n\n${e.text.trim()}\n\n`);
 }
 
+/** One line; the whole text is in the task's own copy. */
+const short = (s: string) => { const l = s.replace(/\s+/g, " ").trim(); return l.length > 300 ? `${l.slice(0, 299)}…` : l; };
+
 /** The day in plain lists, built only from the events (and the titles of the tasks they name). */
 export function dailyLogText(project: string, day: Day, events: PlannerEvent[], tasks: PlannerTask[]): string {
   const title = new Map(tasks.map((t) => [t.id, t.title]));
   const name = (e: PlannerEvent) => (e.task ? `${e.task} ${title.get(e.task) ?? ""}`.trim() : "");
   const list = (head: string, kinds: PlannerEvent["kind"][], line: (e: PlannerEvent) => string) => {
-    const l = events.filter((e) => kinds.includes(e.kind)).map((e) => `- ${clock(e.at)} ${line(e)}`);
+    const l = events.filter((e) => kinds.includes(e.kind)).map((e) => `- ${clock(e.at)} ${short(line(e))}`);
     return l.length ? [`## ${head}`, "", ...l, ""] : [];
   };
   const body = [

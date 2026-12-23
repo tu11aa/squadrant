@@ -5,6 +5,7 @@ import {
   type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
+import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
 import { toldLine } from "./told.js";
@@ -48,7 +49,8 @@ export function lightOf(t: PlannerTask, f: SessionFacts): SessionLight {
 export function tabOf(t: PlannerTask): string | undefined {
   if (!t.holder) return undefined;
   return t.holder.role === "captain" ? captainTabTitle(t.project, t.holder.name)
-    : t.holder.role === "crew" ? titleFor(t.project, t.holder.name) : t.holder.name;
+    // A session that took a task itself runs in a side tab, not in a crew tab.
+    : t.holder.role === "crew" ? (t.holder.side ? sideTitleFor : titleFor)(t.project, t.holder.name) : t.holder.name;
 }
 
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */

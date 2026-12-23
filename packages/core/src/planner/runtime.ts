@@ -38,6 +38,8 @@ export interface PlannerHost {
   close(project: string, task: string): Promise<void>;
   pick(project: string, task: string, option: string): Promise<void>;
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
+  /** The pull request of the branch checked out in `cwd`, when there is one. */
+  prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
   sessions(): RunningSession[];
 }
 
@@ -292,9 +294,15 @@ export function createPlanner(deps: PlannerDeps) {
     checkingPrs = true;
     try {
       for (const p of projects()) for (const t of store.list(p)) {
-        if (t.pr?.state !== "open" || t.stage === "dropped") continue;
-        const s = await host.prState(t.pr.url).catch(() => undefined);
-        if (s) internal.prState(p, t.id, s);
+        if (t.stage === "dropped") continue;
+        if (t.pr) {
+          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => undefined) : undefined;
+          if (s) internal.prState(p, t.id, s);
+        } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p].path && (t.stage === "planning" || t.stage === "progress")) {
+          // Nobody told us about a PR: the task's own branch does.
+          const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
+          if (pr) internal.prFound(p, t.id, pr.url, pr.state);
+        }
       }
     } finally { checkingPrs = false; }
   }

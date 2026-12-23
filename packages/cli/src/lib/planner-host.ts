@@ -86,6 +86,15 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
         resolve(!err && (s === "open" || s === "merged" || s === "closed") ? s : undefined);
       });
     }),
+    prOf: (cwd) => new Promise((resolve) => {
+      execFile("gh", ["pr", "view", "--json", "url,state"], { cwd, timeout: 20_000 }, (err, stdout) => {
+        try {
+          const r = JSON.parse(stdout) as { url: string; state: string };
+          const state = r.state.toLowerCase();
+          resolve(!err && (state === "open" || state === "merged" || state === "closed") ? { url: r.url, state } : undefined);
+        } catch { resolve(undefined); }
+      });
+    }),
     sessions() {
       if (sessions && Date.now() - sessions.at < SESSIONS_FRESH_MS) return sessions.list;
       const projects = o.projects();
