@@ -74,7 +74,7 @@ guided first run — come back here when you need the details.
 | `squadrant runtime send <project> <msg>` | Send a message to a captain workspace (auto-Enter) |
 | `squadrant runtime list` | List all workspaces from the active runtime |
 | `squadrant workspace new --kind <k> --project <p> --title <t> [--feature <f>] [--no-date] [--ext <e>]` | Print the path a new document should be written to. This and the rows below: [Workspace catalog](#workspace-catalog-1268). |
-| `squadrant workspace add <path\|url> [--kind] [--project] [--title] [--meta k=v] [--feature <f>] [--supersedes <id>] [--propose-kind <name>]` | Register a file, folder or link, or update what the catalog says about it. Prints the id. |
+| `squadrant workspace add <path\|url> [--kind] [--project] [--title] [--meta k=v] [--feature <f>] [--also <project\|group>] [--supersedes <id>] [--propose-kind <name>]` | Register a file, folder or link, or update what the catalog says about it. Prints the id. |
 | `squadrant workspace find <words...> [--kind] [--project] [--feature] [--body] [--all] [--json]` | Find current documents, and the documents inside a folder that is one document; says how many replaced, expired or missing ones it left out. |
 | `squadrant workspace show <id> [--json]` | One document: details, versions, history. |
 | `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one. Moves no file. |
@@ -840,6 +840,8 @@ The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadra
 
 **Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). Older names and places keep working and are not renamed.
 
+**One document for more than one project.** A document keeps its one file and its home project (where the file is), and can also be for others: `add <path> --also <name>` (repeatable, adds to the list). `<name>` is a project, or a `group` from the config, which means every other project of that group; a project name wins over a group name. `find --project X` returns the documents at home in X and those also for X. `show` prints the list. Everything else (`scan`, `status`, retention, the Tree view's placing) goes by the home project. Stored as `also` in the document's metadata, names joined by a space.
+
 **`kinds.yaml`** has five parts:
 
 | Part | Says |
@@ -915,6 +917,7 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 | Kind badge, title, note in the drawer | change in place; a kind change offers Undo. A kind that puts the document on the delete list asks first |
 | Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
 | Feature badge in the drawer | sets the document's features from the project's list in `features:`; Undo puts the old ones back. A new name is added in `kinds.yaml` |
+| Project badge in the drawer | sets the other projects the document is also for, one a click, or "All of \<group\>" at once; Undo puts the old list back. The home project is fixed |
 | Drop files on the page | one row per file with kind, project, feature and title guessed; Save copies each into its place and leaves the original. Nothing is overwritten (the next one gets `-2`). Undo takes back that one file to `.catalog/undone/`. Up to 25 MB a file; folders are not taken |
 
 **Keeping current.** Refresh runs `workspace reconcile` and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
@@ -922,6 +925,8 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 Nothing in the page deletes a file: the delete list shows the `sweep --apply` command to run yourself. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
 
 The drawer shows a glance at the file: the first paragraph, the first rows of a table, or the picture (up to 8 MB). Only the first 32 KB of a text file are read. HTML files and prototype folders get none, since a picture of them would need a headless browser. The dates in the drawer are the catalog's own.
+
+The project filter shows the documents at home in a project and those also for it; each project's number counts both, the totals count a document once, and the Tree view lists it under its home project. Rows, cards and the drawer show a quieter badge for each other project.
 
 Features filter together with project and kind; the side bar lists the 8 with the most documents (ticked ones too) with "Show all", and only the chosen projects' features. A document from a place in `roots:` carries that place's name as a badge, and once there is one, cards of the others say "Workspace". With more than one source a "From" filter heads the side bar, all ticked; untick a source to hide its documents. Search also matches the names of documents inside a folder item and says which; the drawer lists them and opens one. A name is opened only when the catalog lists it and, links followed, it is still inside that folder. The list says how many of the matches are shown, and the drawer shows a document's PR and task when it has them.
 

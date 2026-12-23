@@ -1,7 +1,7 @@
 // What the dashboard's Documents page may do. It calls the functions the CLI calls; nothing here deletes a file.
 import fs from "node:fs";
 import path from "node:path";
-import { addItem, closeItems, locate, setFeatures, supersede, type AddOptions, type Ctx } from "./catalog.js";
+import { addItem, closeItems, locate, setAlso, setFeatures, supersede, type AddOptions, type Ctx } from "./catalog.js";
 import { fileDocument, undoFiling } from "./filing.js";
 import { addKind, addRule } from "./kinds-change.js";
 import type { Retention } from "./kinds.js";
@@ -121,6 +121,14 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResul
       ? (input.features as string[]) : refuse("That request is not one this page sends");
     setFeatures(ctx, item.id, names);
     return names.length ? `Features: ${names.join(", ")}` : "No feature";
+  },
+
+  also(ctx, input) {
+    const item = itemOf(ctx, need(input, "id"));
+    const names = Array.isArray(input.projects) && input.projects.every((x) => typeof x === "string")
+      ? (input.projects as string[]) : refuse("That request is not one this page sends");
+    setAlso(ctx, item.id, names);
+    return names.length ? `Also for: ${names.join(", ")}` : `Only for ${item.project}`;
   },
 
   /** One dropped file, as base64: a copy goes to its place; the original is not on this machine's side of the request. */

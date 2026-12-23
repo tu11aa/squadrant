@@ -48,6 +48,14 @@ Say what the file name does not:
 squadrant workspace add <path> --title "Import fix: root cause" --meta pr=12 --meta task=t1
 ```
 
+**For more than one project.** The file stays in its home project; say which others it is for, by project or by group (every other project of the group):
+
+```bash
+squadrant workspace add <path> --also demo-core
+```
+
+`find --project demo-core` then finds it too.
+
 **A tool and its runs.** A script or tool worth keeping is one document: a folder of its own, kind `tool` (`new --kind tool --no-date`). Each run is one document too: one folder per run, outside the tool's folder, in the kind named after the tool. A live check has the kind `live-check`:
 
 ```bash
