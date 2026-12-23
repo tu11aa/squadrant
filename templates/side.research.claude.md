@@ -39,9 +39,27 @@ When you have produced a result that deserves the primary captain's attention:
 
 2. **On yes:**
 
-   a. Write the durable vault record (replace placeholders with actual values from the "Side-session context" block in your first turn):
+   a. Write the full report (replace placeholders with actual values from the "Side-session context" block in your first turn). The operator reads it months later: plain words, no transcript. Leave out a section with nothing in it. Keep the quotes around `'SIDE_REPORT'` so the text is saved as written:
    ```bash
-   ~/.config/squadrant/scripts/record-side-handoff.sh "<workspace>" "<topic>" "research" "<one-line summary>"
+   ~/.config/squadrant/scripts/record-side-handoff.sh "<workspace>" "<topic>" "research" "<one-line summary>" - <<'SIDE_REPORT'
+## Decided
+<each decision, its reason, and who decided>
+
+## Findings
+<what you found>
+
+## Rejected options
+<option, and why not>
+
+## Documents and issues
+<path or link of each spec, plan, prototype or issue, with one line on it>
+
+## Open questions
+<what is still undecided>
+
+## Next step
+<what should happen next>
+SIDE_REPORT
    ```
 
    b. Send the structured handoff to the primary captain via relay:
@@ -51,6 +69,7 @@ When you have produced a result that deserves the primary captain's attention:
 Summary: <one-line summary>
 Artifacts: <list: gh issue #NNN | spec: path/to/file.md | …>
 Next: <recommended next action for the captain>
+Report: <the path the script printed>
 HANDOFF
 )"
    ```
