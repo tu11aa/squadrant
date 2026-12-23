@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-23
+
+Documents follow the work better. One document can belong to several projects, the turn-end question goes only to the session that made or changed the document, and what you decide in a thread or a side session is saved as a document you can find later. PRs #1291, #1293.
+
+**Upgrade:** run `squadrant update`. The daemon restarts. Captains and side sessions that are already open keep their old instructions until you restart them; the old way of closing a side session still works.
+
+### Added
+
+- **One document for several projects.** A document keeps its one file and its home project, and can also be for others: `squadrant workspace add <path> --also <project|group>`, or the menu on the project badge in the Documents tab, with "All of <group>" and Undo. `find --project` and the page's project filter match both (#1289, #1291).
+- **Thread decisions are saved as documents.** Parking a thread with a decision also writes the question, decision, reasons, rejected options and actions to `<project>/artifacts/decisions/`. A later park writes a new file. An open question ("not decided") writes none, and a failed write never stops the park (#1292, #1293).
+
+### Changed
+
+- **A side session's closing report holds the whole result:** what was decided and why, findings, rejected options, links to its documents and issues, open questions and the next step. Before, it was one line. `record-side-handoff.sh` takes the text from stdin with a fifth argument `-`, and never overwrites an earlier report (#1292, #1293).
+- **New projects get only `handoffs/` and `artifacts/` in the workspace.** The `inbox/` folder was never used, and side session reports go to `artifacts/reports/` since 0.44.0. Existing folders stay (#1292, #1293).
+
+### Fixed
+
+- **The turn-end document check asks only the session that made or changed the document,** in any project. Before, reading, listing or mentioning a file was enough, so a session could be asked about another project's documents. A document that already has a kind is never asked about when it is only changed (#1290, #1291).
+
 ## [0.44.0] - 2026-12-23
 
 A Documents tab for your workspace. `squadrant workspace` catalogues the documents your sessions and crews write, and the web dashboard has a new Home page and a Documents tab where you can find, sort and correct them. This release also stops squadrant from overwriting config files it cannot read. PRs #1215, #1273–#1275, #1278, #1281, #1283–#1285.
