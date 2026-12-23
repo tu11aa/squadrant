@@ -824,6 +824,8 @@ squadrant migrate path ~/saitex/kb/work ~/squadrant/workspace/flooros/artifacts/
 
 `squadrant workspace` keeps a catalog of the documents under the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): reports, briefs, specs, research, prototypes, tool runs. Files stay where they are. The same data is the **Documents** tab of the [web dashboard](#web-dashboard). Design: [spec](specs/2026-12-20-workspace-module-design.md). Picture: [diagram](diagrams/2026-12-20-workspace-catalog.html).
 
+The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadrant workspace` and the Documents tab say so, and everything else works.
+
 **Starting it.** Run `squadrant workspace scan --dry-run` to see what a scan would find, then `squadrant workspace reconcile`. Until that first run there is no catalog: the hook, the daily pass and the other commands create nothing. To undo everything, delete `.catalog/` and `kinds.yaml` under the workspace root.
 
 | File under the workspace root | What it is |

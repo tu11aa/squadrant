@@ -7,7 +7,7 @@ import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
   actor, addItem, allRoots, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
-  showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
+  requireSqlite, showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
 import { quote } from "../lib/workspace-hook.js";
 
@@ -18,6 +18,7 @@ import { quote } from "../lib/workspace-hook.js";
 type Access = "read" | "write" | "start";
 
 export function buildCtx(access: Access, o: { createKinds?: boolean } = {}): Ctx {
+  requireSqlite(); // fails before kinds.yaml or the catalog is created
   // Kinds first: a mistake in that file must stop the command before the catalog is touched.
   const kinds = loadKinds(undefined, { create: o.createKinds ?? access === "start" });
   const exists = catalogExists();

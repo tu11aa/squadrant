@@ -8,7 +8,7 @@ import { resolveCurrentProject, shellQuote } from "@squadrant/core";
 import { loadConfig, type SquadrantConfig } from "@squadrant/shared";
 import { detectTrailingQuestion } from "@squadrant/agents";
 import {
-  actor, addItem, allRoots, catalogExists, folderOf, isSkipped, loadKinds, locate, newDocuments, openStore, type Ctx, type Item, type Kinds, type Place,
+  actor, addItem, allRoots, catalogExists, folderOf, isSkipped, loadKinds, locate, newDocuments, openStore, requireSqlite, type Ctx, type Item, type Kinds, type Place,
 } from "@squadrant/workspace-catalog";
 import { thisHookIsChildClaude } from "./captain-own-session.js";
 
@@ -191,6 +191,7 @@ const START_MAX = 2500;
 export function sessionStartText(payload: unknown, env: NodeJS.ProcessEnv): string | undefined {
   try {
     if ((payload as { source?: unknown } | null | undefined)?.source === "resume" || !catalogExists()) return; // a resumed session has it already
+    requireSqlite(); // throws, so no session is told to use a catalog this Node cannot open
     const config = loadConfig(), project = squadrantProject(env, config);
     if (!project) return;
     const kinds = loadKinds(undefined, { create: false }), features = Object.hasOwn(kinds.features, project) ? kinds.features[project] : [];
