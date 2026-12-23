@@ -432,6 +432,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
         openPane: (project) => openPaneRecords(stateRoot, project),
         onEvent: (ev) => threadEventHandler({
           route: pluginControl!.registry, stateRoot, workspaceDir: (project) => workspacePath(project), now: () => new Date(), log,
+          saveDecisionDocument: opts.saveDecisionDocument,
         })(ev),
       },
     });
@@ -476,6 +477,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       stateRoot,
       maxThreads: () => loadConfigOrLastGood().defaults.maxThreads ?? DEFAULT_MAX_THREADS,
       workspaceDir: (project) => workspacePath(project),
+      saveDecisionDocument: opts.saveDecisionDocument,
       now: () => new Date(),
       log,
     });

@@ -266,6 +266,26 @@ function newestArchived(dir: string): { written_at?: string; session?: Record<st
   return null;
 }
 
+// ─── decision document ────────────────────────────────────────────────────────
+
+/** Writes a new `decision` document and returns its path. Injected by the host: core cannot import the catalog. */
+export type SaveDecisionDocument = (project: string, title: string, body: string) => string;
+
+export function formatDecisionDocument(rec: ThreadRecord, d: DecisionRecord): string {
+  const list = (items: string[]) => (items.length ? items.map((i) => `- ${i}`).join("\n") : "- none");
+  return [
+    `# ${rec.topic}`, "",
+    `- Thread: ${rec.id} (project ${rec.project})`,
+    `- Date: ${d.at}`,
+    `- Related crews: ${rec.crews.join(", ") || "none"}`, "",
+    "## Question", "", d.question, "",
+    "## Decision", "", d.decision, "",
+    "## Reasons", "", list(d.reasons), "",
+    "## Rejected options", "", list(d.rejected), "",
+    "## Actions", "", list(d.actions.map((a) => `${a.crew} → ${a.action}`)), "",
+  ].join("\n");
+}
+
 // ─── first turns ──────────────────────────────────────────────────────────────
 
 function renderDecisions(ds: Array<{ rec: ThreadRecord; d: DecisionRecord }>): string {
@@ -465,15 +485,18 @@ export async function requestPark(
 
 /**
  * Park with a decision record: append one handoff decision line (first, so a
- * failure leaves the thread open to retry), persist the record, deliver exactly
- * ONE captain.message, then close the tab (last — the thread itself usually
+ * failure leaves the thread open to retry), persist the record, save the decision
+ * document (best effort, never for an open question), deliver exactly ONE captain.message, then close the tab (last — the thread itself usually
  * runs this command, and closing its tab ends it). The session id is kept.
  */
 export async function parkThread(
   project: string,
   id: string,
   decision: DecisionRecord,
-  deps: Pick<ThreadDeps, "stateRoot" | "now"> & { runtime?: RuntimeDriver; workspaceId?: string; workspaceDir: string },
+  deps: Pick<ThreadDeps, "stateRoot" | "now"> & {
+    runtime?: RuntimeDriver; workspaceId?: string; workspaceDir: string;
+    saveDecisionDocument?: SaveDecisionDocument; log?: (line: string) => void;
+  },
 ): Promise<{ thread: ThreadRecord; seq: number }> {
   const rec = requireThread(deps.stateRoot, project, id);
   assertTransition(rec, "parked");
@@ -485,6 +508,14 @@ export async function parkThread(
   rec.parkedAt = rec.lastActiveAt = now.toISOString();
   delete rec.surfaceId;
   writeThread(deps.stateRoot, rec);
+  if (!/^not decided/i.test(decision.decision)) {
+    try {
+      deps.saveDecisionDocument?.(project, rec.topic, formatDecisionDocument(rec, decision));
+    } catch (e) {
+      const why = (e as Error).message.replace(/\s+/g, " ");
+      (deps.log ?? ((l) => process.stderr.write(`${l}\n`)))(`thread ${id}: decision document not written (${why})`);
+    }
+  }
   const seq = await appendCaptainMessage({ stateRoot: deps.stateRoot, project, text: formatDecisionMessage(rec, decision), source: "cli", from: `thread:${rec.id}` });
   if (surfaceId && deps.runtime && deps.workspaceId) await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => {});
   return { thread: rec, seq };

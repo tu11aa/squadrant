@@ -1,13 +1,14 @@
 // #1196: the daemon RPC handlers for threads that run as an agent inside the captain's session.
 import { closePaneThread, openPaneThread, parkPaneThread, type OpenPaneOutcome, type PaneThreadDeps } from "./pane-threads.js";
 import type { PluginRoute } from "./types.js";
-import type { ThreadRecord } from "../threads.js";
+import type { SaveDecisionDocument, ThreadRecord } from "../threads.js";
 
 export interface PluginThreadDeps {
   route: PluginRoute;
   stateRoot: string;
   maxThreads(): number;
   workspaceDir(project: string): string;
+  saveDecisionDocument?: SaveDecisionDocument;
   now(): Date;
   log(line: string): void;
 }
@@ -30,7 +31,7 @@ export function parseThreadRef(msg: Record<string, unknown>, field: string): str
 /** Binds the pane-thread logic to the daemon; the log lines are the operator's trail. */
 export function createPluginThread(deps: PluginThreadDeps): PluginThread {
   const paneDeps = (project: string): PaneThreadDeps => ({
-    route: deps.route, stateRoot: deps.stateRoot, workspaceDir: deps.workspaceDir(project), now: deps.now, log: deps.log,
+    route: deps.route, stateRoot: deps.stateRoot, workspaceDir: deps.workspaceDir(project), saveDecisionDocument: deps.saveDecisionDocument, now: deps.now, log: deps.log,
   });
   return {
     async open(input) {

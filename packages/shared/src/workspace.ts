@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** handoffs + side-handoffs are exchange; artifacts holds dated, immutable reports/research/findings/recaps/plans/daily-logs. */
-export const WORKSPACE_SUBDIRS = ["handoffs", "side-handoffs", "inbox", "artifacts"] as const;
+/** handoffs is exchange; artifacts holds the documents, one folder per kind. */
+export const WORKSPACE_SUBDIRS = ["handoffs", "artifacts"] as const;
 
 /** `SQUADRANT_WORKSPACE_DIR` overrides the root (tests, relocated homes). */
 export const workspaceRoot = () => process.env.SQUADRANT_WORKSPACE_DIR || path.join(os.homedir(), "squadrant", "workspace");

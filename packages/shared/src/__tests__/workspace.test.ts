@@ -27,7 +27,7 @@ describe("workspace paths (#983 6b)", () => {
   });
 
   it("lists the K7 exchange subdirs", () => {
-    expect(WORKSPACE_SUBDIRS).toEqual(["handoffs", "side-handoffs", "inbox", "artifacts"]);
+    expect(WORKSPACE_SUBDIRS).toEqual(["handoffs", "artifacts"]);
   });
 
   it("the test setup never points at the real home", () => {
