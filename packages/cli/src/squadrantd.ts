@@ -38,6 +38,7 @@ import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
 import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
+import { createWorkspaceTick } from "./lib/workspace-tick.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
@@ -843,6 +844,7 @@ if (process.argv[1] && process.argv[1].endsWith("squadrantd.js")) {
       process.stderr.write(`[squadrantd] refusing to start: a live daemon already owns ${DAEMON_SOCK_PATH}\n`);
       process.exit(0);
     }
+    const workspaceTick = createWorkspaceTick(join(dirname(SELF_PATH), "index.js"), (m) => process.stderr.write(`[squadrantd] ${m}\n`));
     const h = startSquadrantd({
       sweepMs: 30000,
       // #1015: captain context meter source for boundary rollover suggestions (suggest/warn only).
@@ -860,6 +862,7 @@ if (process.argv[1] && process.argv[1].endsWith("squadrantd.js")) {
           // #982: native-memory → profile bridge, hourly. Read-only on ~/.claude; proposals only.
           bridge: () => maybeRunProfileBridge({ cfg: loadConfig(), stateRoot, log }),
         });
+        workspaceTick(); // #1268: the catalog's daily reconcile
       },
     });
     // #982: the bridge also runs once at boot, outside the rotation tick (first fire after 60 s; skipped without an inbox dir).

@@ -1,0 +1,1084 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="live-check-template" content="1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live check review</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#14181f;--mut:#5b6472;--card:#fff;--line:#d9dee6;--accent:#4b5fd6;
+--pass:#157347;--fail:#b42318;--fixed:#0f6cbd;--def:#b54708;--unsure:#7a4fd1;--na:#6b7280;--shade:rgba(15,20,30,.06);--ink:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#12151a;--fg:#e7eaf0;--mut:#9aa3b2;--card:#1b2028;--line:#2d3440;--accent:#8b9cff;
+--pass:#4ade80;--fail:#f87171;--fixed:#60a5fa;--def:#fbbf77;--unsure:#c4a7ff;--na:#9ca3af;--shade:rgba(255,255,255,.06);--ink:#0b0f14}}
+:root[data-theme=dark]{--bg:#12151a;--fg:#e7eaf0;--mut:#9aa3b2;--card:#1b2028;--line:#2d3440;--accent:#8b9cff;
+--pass:#4ade80;--fail:#f87171;--fixed:#60a5fa;--def:#fbbf77;--unsure:#c4a7ff;--na:#9ca3af;--shade:rgba(255,255,255,.06);--ink:#0b0f14}
+*{box-sizing:border-box}
+html{color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1500px;margin:0 auto;padding:0 16px 60px}
+a{color:var(--accent)}
+button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 11px;cursor:pointer;line-height:1.3}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--ink)}
+button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 8px;border-bottom:1px solid var(--line)}
+@media (max-width:700px){header{position:static}}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row+.row{margin-top:8px}
+h1{font-size:18px;margin:0 8px 0 0}
+.sp{flex:1}
+.lbl{color:var(--mut);font-size:12px;margin-right:2px}
+.badge{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;letter-spacing:.02em;border-radius:4px;padding:1px 6px;color:var(--ink);background:var(--na);white-space:nowrap}
+.b-pass{background:var(--pass)}.b-fail{background:var(--fail)}.b-fixed{background:var(--fixed)}.b-deferred{background:var(--def)}.b-unsure{background:var(--unsure)}
+.chg{font-size:11px;font-weight:700;border-radius:4px;padding:0 6px;border:1px solid currentColor;white-space:nowrap}
+.chg.new{color:var(--accent)}.chg.reg{color:var(--fail)}.chg.better{color:var(--fixed)}.chg.same{color:var(--mut);font-weight:400}
+.kind{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:0 7px;white-space:nowrap}
+.kind.judged{color:var(--unsure);border-color:var(--unsure)}
+.kind svg{width:12px;height:12px}
+.sha{font:12px ui-monospace,Menlo,monospace;color:var(--mut)}
+[hidden]{display:none!important}
+.sample{background:var(--def);color:var(--ink);font-weight:700;font-size:12px;text-align:center;padding:3px 8px}
+.verdict{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-radius:10px;padding:10px 14px;margin:14px 0 0;border:1px solid var(--line);border-left:6px solid var(--na);background:var(--card)}
+.verdict.v-fail{border-left-color:var(--fail)}.verdict.v-look{border-left-color:var(--unsure)}.verdict.v-ok{border-left-color:var(--pass)}
+.verdict b.big{font-size:17px}
+.verdict .why{color:var(--mut)}
+.strip{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:12px 0}
+@media (min-width:900px){.strip{grid-template-columns:minmax(0,260px) minmax(0,1fr)}}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.counts div{background:var(--shade);border-radius:6px;padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:6px}
+.counts b{font-size:20px}
+.finds{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.finds li{display:flex;flex-direction:column;min-width:0;padding:2px 0}
+.finds .sub{font-size:12px;color:var(--mut);overflow-wrap:anywhere}
+.finds button{border:0;background:none;padding:2px 4px;border-radius:4px;display:flex;gap:6px;align-items:baseline;text-align:left;min-width:0;width:100%}
+.finds button[aria-pressed=true]{background:var(--shade);color:var(--fg)}
+.finds .t{overflow-wrap:anywhere;min-width:0;flex:1}
+.fid{font-weight:700;min-width:30px}
+.def{margin:8px 0 0;padding:8px 0 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:3px}
+.def h3,.health h3{font-size:12px;color:var(--mut);margin:0 0 2px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+h2{font-size:15px;margin:22px 0 8px;display:flex;gap:8px;align-items:baseline}
+h2 small{color:var(--mut);font-weight:400}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;min-width:0;border-top:4px solid var(--na)}
+.card.s-pass{border-top-color:var(--pass)}.card.s-fail{border-top-color:var(--fail)}.card.s-fixed{border-top-color:var(--fixed)}.card.s-unsure{border-top-color:var(--unsure)}.card.s-deferred{border-top-color:var(--def)}
+.card.m-ok{outline:2px solid var(--pass);outline-offset:-2px}.card.m-concern{outline:2px solid var(--fail);outline-offset:-2px}
+.shot{display:block;width:100%;aspect-ratio:16/8;background:var(--shade);border:0;padding:0;border-radius:0;cursor:zoom-in;position:relative}
+.shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
+.noimg{display:flex;align-items:center;justify-content:center;height:100%;color:var(--mut);font-size:12px;text-align:center;padding:8px}
+.vars{display:flex;gap:4px;padding:6px 10px 0;flex-wrap:wrap}
+.vars button{font-size:11px;padding:1px 7px;display:inline-flex;gap:4px;align-items:center}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--pass);display:inline-block}
+.dot.fail{background:var(--fail)}.dot.unsure{background:var(--unsure)}.dot.fixed{background:var(--fixed)}
+.cap{padding:8px 10px 10px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.cap p{margin:0;overflow-wrap:anywhere}
+.cap .ttl{font-weight:600}
+.meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tag{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:0 6px}
+.bundle{border:1px solid var(--line);border-left:3px solid var(--fail);border-radius:6px;padding:6px 8px;background:var(--shade);display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;font-size:12px}
+.bundle dt{color:var(--mut)}.bundle dd{margin:0;overflow-wrap:anywhere}
+.bundle code{font:11px ui-monospace,Menlo,monospace}
+.bundle .cp{grid-column:1/-1;justify-self:start;font-size:11px;padding:1px 8px;margin-top:2px}
+.ba{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:2px 0;width:100%}
+@media (max-width:600px){.ba{grid-template-columns:minmax(0,1fr)}}
+.ba>div{border:1px solid var(--line);border-radius:6px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:0;background:var(--shade)}
+.ba>div.bef{border-left:3px solid var(--fail)}.ba>div.aft{border-left:3px solid var(--fixed)}
+.ba b{font-size:12px}.ba p{margin:0;font-size:12px;overflow-wrap:anywhere}
+.ba .pic{display:block;width:100%;aspect-ratio:16/8;border:1px solid var(--line);border-radius:4px;padding:0;overflow:hidden;background:var(--card);cursor:zoom-in}
+.ba .pic img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
+.ba .nopic{font-size:12px;color:var(--mut);border:1px dashed var(--line);border-radius:4px;padding:8px;text-align:center}
+.warn{color:var(--fail);font-weight:700;font-size:12px}
+.dbg{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.dbg .lbl{margin-right:2px}
+.dbg button{font-size:11px;padding:1px 8px;border-radius:5px}
+.dbg.off button{opacity:.42;cursor:not-allowed;border-style:dashed}
+.dbg.off .lbl{opacity:.6}
+.dbgout{margin:0;font:11px/1.45 ui-monospace,Menlo,monospace;background:var(--shade);border:1px solid var(--line);border-radius:6px;padding:6px 8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
+.dbgout .e{color:var(--fail)}
+.marks{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--line);padding-top:6px}
+.marks button{font-size:12px;padding:2px 10px}
+.marks button.ok[aria-pressed=true]{background:var(--pass);border-color:var(--pass)}
+.marks button.con[aria-pressed=true]{background:var(--fail);border-color:var(--fail)}
+.marks textarea{flex:1 1 100%;font:inherit;font-size:12px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;min-height:30px;resize:vertical}
+details.old summary,details.health summary{cursor:pointer;font-size:12px;color:var(--mut)}
+.old .o{display:flex;gap:8px;align-items:center;min-width:0;margin-top:6px;font-size:12px;color:var(--mut)}
+.empty{color:var(--mut);padding:24px 0}
+.hidden-note{margin:18px 0 0;color:var(--mut);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.takes button{font-weight:600}.takes small{font-weight:400;opacity:.75;margin-left:5px}
+details.health{margin:0 0 4px}
+details.health>div{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:10px}
+@media (min-width:900px){details.health>div{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}}
+.phase{display:flex;height:22px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
+.phase span{display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--ink);white-space:nowrap;overflow:hidden;min-width:0}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:5px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
+.numwrap{overflow-x:auto}
+table.nums{border-collapse:collapse;width:100%;font-size:12px}
+table.nums th,table.nums td{text-align:right;padding:3px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+table.nums th:first-child,table.nums td:first-child{text-align:left;color:var(--mut);white-space:normal}
+table.nums .up{color:var(--fail)}.nums .down{color:var(--pass)}
+.signal{font-size:12px;border-radius:6px;padding:5px 8px;background:var(--shade);margin-top:8px}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);padding:7px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.bar .prog{flex:0 0 140px;height:8px;border-radius:4px;background:var(--shade);overflow:hidden}
+.bar .prog i{display:block;height:100%;background:var(--accent)}
+#toast{position:fixed;bottom:56px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);border-radius:6px;padding:5px 12px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30}
+#toast.on{opacity:1}
+#lb{position:fixed;inset:0;background:rgba(6,8,12,.98);z-index:20;display:none;flex-direction:column;color:#e7eaf0}
+#lb.on{display:flex}
+#lb .top{display:flex;gap:8px;align-items:center;padding:8px 12px;flex-wrap:wrap}
+#lb .top .c{flex:1;min-width:0;overflow-wrap:anywhere}
+#lb button{background:rgba(255,255,255,.12);color:#fff;border:0}
+#lb button[aria-pressed=true]{background:#8b9cff;color:#0b0f14}
+#lb .stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;padding:0 48px}
+#lb .frame{position:relative;max-width:100%;max-height:100%;display:flex}
+#lb .frame img{max-width:100%;max-height:calc(100vh - 150px);object-fit:contain;display:block}
+#lb .bx{position:absolute;border:3px solid #e11d48;border-radius:3px;pointer-events:none}
+#lb .bx b{position:absolute;left:-3px;top:-22px;background:#e11d48;color:#fff;font-size:12px;min-width:20px;height:20px;line-height:20px;text-align:center;border-radius:10px;padding:0 5px}
+#lb .ov{position:relative;width:min(100%,calc((100vh - 190px)*var(--ar,1.6)));aspect-ratio:var(--ar,1.6);overflow:hidden;border-radius:4px;background:#000}
+#lb .ov div{position:absolute;inset:0;background-size:200% 100%;background-repeat:no-repeat}
+#lb .ov .l{background-position:0 0}#lb .ov .r{background-position:100% 0}
+#lb .ov .cut{position:absolute;top:0;bottom:0;width:2px;background:#e11d48}
+#lb .ov .tagl,#lb .ov .tagr{position:absolute;inset:auto;bottom:6px;background:rgba(0,0,0,.7);font-size:11px;padding:1px 6px;border-radius:4px}
+#lb .ov .tagl{left:6px}#lb .ov .tagr{right:6px}
+#lb .nav{position:absolute;top:50%;transform:translateY(-50%);width:42px;height:64px;border-radius:8px;font-size:22px}
+#lb .prev{left:2px}#lb .next{right:2px}
+#lb .foot{padding:6px 12px 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px}
+#lb .gaps{display:flex;gap:4px 14px;flex-wrap:wrap;flex:1;min-width:0}
+#lb .gaps span b{display:inline-block;background:#e11d48;color:#fff;border-radius:9px;min-width:18px;height:18px;line-height:18px;text-align:center;font-size:11px;margin-right:4px}
+#lb input[type=range]{width:220px}
+#lb .keys{color:#9aa3b2;font-size:11px}
+@media (max-width:600px){#lb .gaps{flex-basis:100%}#lb .stage{padding:0 4px}#lb .nav{width:34px;height:46px;opacity:.8}}
+</style>
+</head>
+<body>
+<div class="sample" id="sample" data-i="sample" hidden></div>
+<main>
+<header>
+  <div class="row">
+    <h1 data-i="title">Live check review</h1>
+    <a href="log.md" data-i="log">Full log</a>
+    <span class="sp"></span>
+    <button id="dbgBtn" aria-pressed="false"></button>
+    <button id="langBtn" aria-label="Language">VI</button>
+    <button id="themeBtn" aria-label="Theme">Dark</button>
+  </div>
+  <div class="row takes"><span class="lbl" data-i="take">Take</span><span id="fTake" class="row" style="margin:0"></span></div>
+  <div class="row"><span class="lbl" data-i="show">Show</span><span id="fView" class="row" style="margin:0"></span>
+    <span class="lbl" data-i="status">Status</span><span id="fStatus" class="row" style="margin:0"></span></div>
+  <div class="row" id="fArea"></div>
+</header>
+
+<section class="verdict" id="verdict"></section>
+
+<section class="strip">
+  <div class="box"><div class="counts" id="counts"></div></div>
+  <div class="box">
+    <ul class="finds" id="finds"></ul>
+    <div class="def" id="deferred"></div>
+    <div class="def" id="notcov"></div>
+  </div>
+</section>
+
+<section class="box"><details class="health" id="health"><summary data-i="healthHead">Tool health: was this check worth it, where is it slow, what did it cost</summary><div id="healthBody"></div></details></section>
+
+<div id="out"></div>
+</main>
+
+<div class="bar">
+  <span id="progTxt"></span><span class="prog"><i id="progBar"></i></span>
+  <span class="sp"></span>
+  <button id="clearBtn" data-i="clear">Clear my marks</button>
+  <button id="copyBtn" aria-pressed="true" data-i="copy">Copy my feedback</button>
+</div>
+<div id="toast"></div>
+
+<div id="lb" role="dialog" aria-modal="true" aria-label="Screenshot">
+  <div class="top"><div class="c" id="lbCap"></div><span id="lbVars" class="row" style="margin:0"></span><span id="lbModes" class="row" style="margin:0"></span><span class="sha" id="lbPos"></span><button id="lbX" aria-label="Close">Esc</button></div>
+  <div class="stage"><button class="nav prev" id="lbP" aria-label="Previous">&#8249;</button><div id="lbStage" class="frame"></div><button class="nav next" id="lbN" aria-label="Next">&#8250;</button></div>
+  <div class="foot"><div class="gaps" id="lbGaps"></div><span id="lbSlide"></span><span id="lbMarks" class="row" style="margin:0"></span><span class="keys" data-i="keys">arrows: next · 1-4: width and theme · O: OK · C: concern · Esc</span></div>
+</div>
+
+<!--
+DATA BLOCK. The tool replaces the JSON inside <script id="data"> and nothing else.
+Write every "<" in that JSON as \u003c, so no title, note or log line can close the script tag.
+Text is a string, or [english, vietnamese].
+  report      {title, pr?, tool}
+  variants    ["1440-light", ...]          width and theme; picture files are shots/<shot>-<variant>.png
+  areas       [[id, text], ...]
+  takes       oldest first: {id, name, at, sha, metrics}      metrics = the take's metrics.json
+  checks      {id, area, kind: "measured"|"judged", findings: [finding id], title, runs: [run]}
+    run       {take, status: "pass"|"fail"|"fixed"|"unsure"|"deferred", text, shot?, status_by_variant?, planted?,
+               pair? (the picture is prototype|built side by side), boxes? {variant: [["p"|"b", left%, top%, width%, height%, n]]},
+               gaps? [[n, english, vietnamese?]], fail? {expected, found, where, repeat}, debug?}
+    debug     {console: [line], network: [line], server: [line], steps: [line]}    a line starting with "! " is an error.
+              For long ones: {file: "debug/<name>.js", n: [the four counts]}, a file holding one call,
+              lcDebug("<check id>@<take id>", {console: [...], ...}), with the object written by a JSON serializer.
+              It is loaded only while Debug details is on.
+  findings    {id, title, found: {take, text, shot?}, fixed?: {take, sha, text, shot?}}   shot = a full file name
+  deferred    [{take, text}]        not_covered  [text]
+  sample, pictures: only for the sample below; leave them out.
+-->
+<script type="application/json" id="data">
+{
+ "sample": true,
+ "report": {
+  "title": [
+   "Sample: documents page",
+   "Mẫu: trang tài liệu"
+  ],
+  "pr": "12",
+  "tool": "sample live check 1"
+ },
+ "variants": [
+  "1440-light",
+  "1440-dark",
+  "760-light",
+  "760-dark"
+ ],
+ "areas": [
+  [
+   "general",
+   [
+    "General checks",
+    "Check chung"
+   ]
+  ],
+  [
+   "list",
+   [
+    "List",
+    "Danh sách"
+   ]
+  ],
+  [
+   "actions",
+   [
+    "Actions",
+    "Thao tác"
+   ]
+  ]
+ ],
+ "takes": [
+  {
+   "id": "t1",
+   "name": "Run 1",
+   "at": "3 Mar 10:10",
+   "sha": "1a2b3c4d",
+   "metrics": {
+    "phase_secs": {
+     "doctor": 1,
+     "setup": 4,
+     "checks": 21,
+     "report": 2,
+     "cleanup": 1
+    },
+    "printed_chars": 1240,
+    "files_opened_chars": 3200,
+    "judge_tokens": 4100,
+    "tokens": null,
+    "tool_failures": 1,
+    "reruns": 1,
+    "false_fails": 1,
+    "findings_reported": 3,
+    "defects_confirmed": 2,
+    "planted": 2,
+    "planted_caught": 1,
+    "kit_fixes": 1,
+    "run_dir_bytes": 4200000
+   }
+  },
+  {
+   "id": "t2",
+   "name": "Run 2",
+   "at": "3 Mar 14:25",
+   "sha": "5e6f7a8b",
+   "metrics": {
+    "phase_secs": {
+     "doctor": 1,
+     "setup": 4,
+     "checks": 16,
+     "report": 2,
+     "cleanup": 1
+    },
+    "printed_chars": 690,
+    "files_opened_chars": 900,
+    "judge_tokens": 2800,
+    "tokens": null,
+    "tool_failures": 0,
+    "reruns": 0,
+    "false_fails": 0,
+    "findings_reported": 2,
+    "defects_confirmed": 2,
+    "planted": 2,
+    "planted_caught": 2,
+    "kit_fixes": 0,
+    "run_dir_bytes": 4600000
+   }
+  }
+ ],
+ "checks": [
+  {
+   "id": "gen-errors",
+   "area": "general",
+   "kind": "measured",
+   "findings": [],
+   "title": [
+    "No page errors, no failed or outside requests",
+    "Không lỗi trang, không request hỏng hay ra ngoài"
+   ],
+   "runs": [
+    {
+     "take": "t1",
+     "status": "pass",
+     "text": [
+      "8 states: 0 errors, 0 outside requests.",
+      "8 trạng thái: 0 lỗi, 0 request ra ngoài."
+     ],
+     "planted": true
+    },
+    {
+     "take": "t2",
+     "status": "pass",
+     "text": [
+      "8 states: 0 errors, 0 outside requests.",
+      "8 trạng thái: 0 lỗi, 0 request ra ngoài."
+     ],
+     "planted": true
+    }
+   ]
+  },
+  {
+   "id": "list-cards",
+   "area": "list",
+   "kind": "judged",
+   "findings": [
+    "F1"
+   ],
+   "title": [
+    "Cards match the prototype",
+    "Card khớp prototype"
+   ],
+   "runs": [
+    {
+     "take": "t1",
+     "status": "fail",
+     "text": [
+      "Pair: 1 gap.",
+      "Cặp: 1 chỗ lệch."
+     ],
+     "shot": "cards",
+     "pair": true
+    },
+    {
+     "take": "t2",
+     "status": "fail",
+     "text": [
+      "Pair: 1 gap, same as Run 1.",
+      "Cặp: 1 chỗ lệch, như Run 1."
+     ],
+     "shot": "cards",
+     "pair": true,
+     "boxes": {
+      "1440-light": [
+       [
+        "p",
+        1.7,
+        14.2,
+        3.5,
+        4,
+        1
+       ],
+       [
+        "b",
+        51.7,
+        14.2,
+        3.5,
+        4,
+        1
+       ]
+      ],
+      "1440-dark": [
+       [
+        "p",
+        1.7,
+        14.2,
+        3.5,
+        4,
+        1
+       ],
+       [
+        "b",
+        51.7,
+        14.2,
+        3.5,
+        4,
+        1
+       ]
+      ],
+      "760-light": [
+       [
+        "p",
+        3.2,
+        14.2,
+        6.6,
+        4,
+        1
+       ],
+       [
+        "b",
+        53.2,
+        14.2,
+        6.6,
+        4,
+        1
+       ]
+      ],
+      "760-dark": [
+       [
+        "p",
+        3.2,
+        14.2,
+        6.6,
+        4,
+        1
+       ],
+       [
+        "b",
+        53.2,
+        14.2,
+        6.6,
+        4,
+        1
+       ]
+      ]
+     },
+     "gaps": [
+      [
+       1,
+       "No source badge on the cards",
+       "Card không có badge nguồn"
+      ]
+     ],
+     "fail": {
+      "expected": "a source badge on every card",
+      "found": "0 of 6 cards have one",
+      "where": "src/page.ts card()",
+      "repeat": "node tools/live-check/run.mjs --only list-cards"
+     },
+     "debug": {
+      "console": [],
+      "network": [
+       "GET /documents 200 11 ms",
+       "GET /documents/items 200 9 ms"
+      ],
+      "server": [
+       "14:25:38 documents page 200"
+      ],
+      "steps": [
+       "open /documents?view=cards at 1440 px",
+       "count the cards and the badges",
+       "expect: equal counts"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "list-rows",
+   "area": "list",
+   "kind": "measured",
+   "findings": [],
+   "title": [
+    "Every document is listed once",
+    "Mỗi tài liệu hiện đúng một lần"
+   ],
+   "runs": [
+    {
+     "take": "t1",
+     "status": "pass",
+     "text": [
+      "8 documents, none twice.",
+      "8 tài liệu, không trùng."
+     ],
+     "shot": "list"
+    },
+    {
+     "take": "t2",
+     "status": "pass",
+     "text": [
+      "8 documents, none twice.",
+      "8 tài liệu, không trùng."
+     ],
+     "shot": "list"
+    }
+   ]
+  },
+  {
+   "id": "act-confirm",
+   "area": "actions",
+   "kind": "measured",
+   "findings": [
+    "F2"
+   ],
+   "title": [
+    "Confirm dialog closes on a click outside",
+    "Hộp xác nhận đóng khi bấm ra ngoài"
+   ],
+   "runs": [
+    {
+     "take": "t1",
+     "status": "pass",
+     "text": [
+      "Closes; nothing deleted.",
+      "Đóng; không xoá gì."
+     ],
+     "shot": "dialog"
+    },
+    {
+     "take": "t2",
+     "status": "fail",
+     "text": [
+      "At 760 px the click outside does nothing.",
+      "Ở 760 px bấm ra ngoài không có tác dụng."
+     ],
+     "shot": "dialog",
+     "status_by_variant": {
+      "760-light": "fail",
+      "760-dark": "fail"
+     },
+     "fail": {
+      "expected": "no dialog after a click on the backdrop",
+      "found": "the dialog is still open",
+      "where": "src/page-client.ts closeOnOutside",
+      "repeat": "node tools/live-check/run.mjs --only act-confirm --width 760"
+     },
+     "debug": {
+      "console": [
+       "[page] dialog open",
+       "! [page] click ignored: backdrop is 0 px wide"
+      ],
+      "network": [
+       "(no POST: nothing was deleted)"
+      ],
+      "server": [
+       "14:25:41 documents page 200"
+      ],
+      "steps": [
+       "open /documents at 760 px",
+       "open the row menu, choose Delete",
+       "click outside the dialog",
+       "expect: no dialog"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "act-thumb",
+   "area": "actions",
+   "kind": "judged",
+   "findings": [],
+   "title": [
+    "The picture preview looks right",
+    "Ảnh xem trước trông đúng"
+   ],
+   "runs": [
+    {
+     "take": "t2",
+     "status": "unsure",
+     "text": [
+      "Shown, but cropped differently from the design. Yours to judge.",
+      "Có hiện nhưng cắt khác thiết kế. Bạn xem giúp."
+     ],
+     "shot": "list"
+    }
+   ]
+  },
+  {
+   "id": "act-sort",
+   "area": "actions",
+   "kind": "measured",
+   "findings": [
+    "F3"
+   ],
+   "title": [
+    "Sorting changes the saved order",
+    "Sắp xếp đổi thứ tự đã lưu"
+   ],
+   "runs": [
+    {
+     "take": "t1",
+     "status": "fail",
+     "text": [
+      "The order comes back after a reload.",
+      "Tải lại thì thứ tự quay về như cũ."
+     ],
+     "shot": "dialog"
+    },
+    {
+     "take": "t2",
+     "status": "fixed",
+     "text": [
+      "The order stays after a reload.",
+      "Tải lại thứ tự vẫn giữ."
+     ],
+     "shot": "list",
+     "planted": true
+    }
+   ]
+  }
+ ],
+ "findings": [
+  {
+   "id": "F1",
+   "title": [
+    "Cards lack the source badge",
+    "Card thiếu badge nguồn"
+   ],
+   "found": {
+    "take": "t1",
+    "text": [
+     "0 of 6 cards have one",
+     "0 trên 6 card có"
+    ],
+    "shot": "cards-1440-light.png"
+   }
+  },
+  {
+   "id": "F2",
+   "title": [
+    "Confirm dialog stays open at 760 px",
+    "Hộp xác nhận không đóng ở 760 px"
+   ],
+   "found": {
+    "take": "t2",
+    "text": [
+     "backdrop is 0 px wide",
+     "backdrop rộng 0 px"
+    ],
+    "shot": "dialog-760-light.png"
+   }
+  },
+  {
+   "id": "F3",
+   "title": [
+    "Sorting is not saved",
+    "Sắp xếp không được lưu"
+   ],
+   "found": {
+    "take": "t1",
+    "text": [
+     "order comes back after reload",
+     "thứ tự quay về sau khi tải lại"
+    ],
+    "shot": "dialog-1440-light.png"
+   },
+   "fixed": {
+    "take": "t2",
+    "sha": "5e6f7a8b",
+    "text": [
+     "order is saved",
+     "thứ tự được lưu"
+    ],
+    "shot": "list-1440-light.png"
+   }
+  }
+ ],
+ "deferred": [
+  {
+   "take": "t1",
+   "text": [
+    "Keyboard-only walk: handed to you (steps in log.md).",
+    "Đi bằng bàn phím: giao cho bạn (các bước trong log.md)."
+   ]
+  }
+ ],
+ "not_covered": [
+  [
+   "A real server and real data: this ran on made-up ones.",
+   "Server và dữ liệu thật: lần này chạy trên dữ liệu giả."
+  ],
+  [
+   "Browsers other than Chrome.",
+   "Browser khác Chrome."
+  ]
+ ],
+ "pictures": {
+  "list-1440-light.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 720 450' width='720' height='450'%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='0' y='0' width='720' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='630' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='69' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='69' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='102' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='115' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='115' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='148' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='161' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='161' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='194' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='207' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='207' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='240' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='253' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='253' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='286' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='299' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='299' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='332' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='345' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='345' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='378' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='391' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='391' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3C/svg%3E",
+  "dialog-1440-light.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 720 450' width='720' height='450'%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='0' y='0' width='720' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='630' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='69' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='69' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='102' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='115' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='115' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='148' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='161' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='161' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='194' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='207' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='207' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='240' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='253' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='253' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='286' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='299' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='299' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='332' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='345' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='345' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='378' width='688' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='391' width='220' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='610' y='391' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='rgba(8,10,14,.55)'/%3E%3Crect x='230' y='150' width='260' height='140' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='250' y='172' width='150' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='250' y='200' width='210' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='400' y='248' width='70' height='24' rx='5' fill='%23b42318'/%3E%3C/svg%3E",
+  "cards-1440-light.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 450' width='1440' height='450'%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='0' y='0' width='720' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='630' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='26' y='90' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='26' y='110' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='126' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='250.66666666666666' y='56' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='260.66666666666663' y='90' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='260.66666666666663' y='110' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='260.66666666666663' y='126' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='260.66666666666663' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='485.3333333333333' y='56' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='495.3333333333333' y='90' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='495.3333333333333' y='110' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='495.3333333333333' y='126' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='495.3333333333333' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='184' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='26' y='218' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='26' y='238' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='254' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='250.66666666666666' y='184' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='260.66666666666663' y='218' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='260.66666666666663' y='238' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='260.66666666666663' y='254' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='260.66666666666663' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='485.3333333333333' y='184' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='495.3333333333333' y='218' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='495.3333333333333' y='238' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='495.3333333333333' y='254' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='495.3333333333333' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='312' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='26' y='346' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='26' y='366' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='382' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='250.66666666666666' y='312' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='260.66666666666663' y='346' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='260.66666666666663' y='366' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='260.66666666666663' y='382' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='260.66666666666663' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='485.3333333333333' y='312' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='495.3333333333333' y='346' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='495.3333333333333' y='366' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='495.3333333333333' y='382' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='495.3333333333333' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='720' y='0' width='720' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='720' y='0' width='720' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='736' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='1350' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='736' y='56' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='746' y='90' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='746' y='110' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='746' y='126' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='970.6666666666666' y='56' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='980.6666666666666' y='90' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='980.6666666666666' y='110' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='980.6666666666666' y='126' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='1205.3333333333333' y='56' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='1215.3333333333333' y='90' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='1215.3333333333333' y='110' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='1215.3333333333333' y='126' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='736' y='184' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='746' y='218' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='746' y='238' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='746' y='254' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='970.6666666666666' y='184' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='980.6666666666666' y='218' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='980.6666666666666' y='238' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='980.6666666666666' y='254' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='1205.3333333333333' y='184' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='1215.3333333333333' y='218' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='1215.3333333333333' y='238' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='1215.3333333333333' y='254' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='736' y='312' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='746' y='346' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='746' y='366' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='746' y='382' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='970.6666666666666' y='312' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='980.6666666666666' y='346' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='980.6666666666666' y='366' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='980.6666666666666' y='382' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='1205.3333333333333' y='312' width='218.66666666666666' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='1215.3333333333333' y='346' width='188.66666666666666' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='1215.3333333333333' y='366' width='168.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='1215.3333333333333' y='382' width='178.66666666666666' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='719' y='0' width='2' height='450' fill='%23e11d48'/%3E%3C/svg%3E",
+  "list-1440-dark.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 720 450' width='720' height='450'%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='0' y='0' width='720' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='630' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='69' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='69' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='102' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='115' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='115' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='148' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='161' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='161' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='194' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='207' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='207' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='240' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='253' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='253' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='286' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='299' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='299' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='332' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='345' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='345' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='378' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='391' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='391' width='60' height='10' rx='5' fill='%235d6676'/%3E%3C/svg%3E",
+  "dialog-1440-dark.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 720 450' width='720' height='450'%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='0' y='0' width='720' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='630' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='69' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='69' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='102' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='115' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='115' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='148' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='161' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='161' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='194' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='207' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='207' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='240' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='253' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='253' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='286' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='299' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='299' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='332' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='345' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='345' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='378' width='688' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='391' width='220' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='610' y='391' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='rgba(8,10,14,.55)'/%3E%3Crect x='230' y='150' width='260' height='140' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='250' y='172' width='150' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='250' y='200' width='210' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='400' y='248' width='70' height='24' rx='5' fill='%23b42318'/%3E%3C/svg%3E",
+  "cards-1440-dark.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 450' width='1440' height='450'%3E%3Crect x='0' y='0' width='720' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='0' y='0' width='720' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='630' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='26' y='90' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='26' y='110' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='126' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='250.66666666666666' y='56' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='260.66666666666663' y='90' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='260.66666666666663' y='110' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='260.66666666666663' y='126' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='260.66666666666663' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='485.3333333333333' y='56' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='495.3333333333333' y='90' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='495.3333333333333' y='110' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='495.3333333333333' y='126' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='495.3333333333333' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='184' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='26' y='218' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='26' y='238' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='254' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='250.66666666666666' y='184' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='260.66666666666663' y='218' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='260.66666666666663' y='238' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='260.66666666666663' y='254' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='260.66666666666663' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='485.3333333333333' y='184' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='495.3333333333333' y='218' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='495.3333333333333' y='238' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='495.3333333333333' y='254' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='495.3333333333333' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='312' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='26' y='346' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='26' y='366' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='382' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='250.66666666666666' y='312' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='260.66666666666663' y='346' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='260.66666666666663' y='366' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='260.66666666666663' y='382' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='260.66666666666663' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='485.3333333333333' y='312' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='495.3333333333333' y='346' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='495.3333333333333' y='366' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='495.3333333333333' y='382' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='495.3333333333333' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='720' y='0' width='720' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='720' y='0' width='720' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='736' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='1350' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='736' y='56' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='746' y='90' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='746' y='110' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='746' y='126' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='970.6666666666666' y='56' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='980.6666666666666' y='90' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='980.6666666666666' y='110' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='980.6666666666666' y='126' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='1205.3333333333333' y='56' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='1215.3333333333333' y='90' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='1215.3333333333333' y='110' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='1215.3333333333333' y='126' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='736' y='184' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='746' y='218' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='746' y='238' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='746' y='254' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='970.6666666666666' y='184' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='980.6666666666666' y='218' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='980.6666666666666' y='238' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='980.6666666666666' y='254' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='1205.3333333333333' y='184' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='1215.3333333333333' y='218' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='1215.3333333333333' y='238' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='1215.3333333333333' y='254' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='736' y='312' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='746' y='346' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='746' y='366' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='746' y='382' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='970.6666666666666' y='312' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='980.6666666666666' y='346' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='980.6666666666666' y='366' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='980.6666666666666' y='382' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='1205.3333333333333' y='312' width='218.66666666666666' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='1215.3333333333333' y='346' width='188.66666666666666' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='1215.3333333333333' y='366' width='168.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='1215.3333333333333' y='382' width='178.66666666666666' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='719' y='0' width='2' height='450' fill='%23e11d48'/%3E%3C/svg%3E",
+  "list-760-light.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 450' width='380' height='450'%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='0' y='0' width='380' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='290' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='69' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='69' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='102' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='115' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='115' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='148' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='161' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='161' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='194' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='207' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='207' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='240' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='253' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='253' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='286' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='299' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='299' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='332' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='345' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='345' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='378' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='391' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='391' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3C/svg%3E",
+  "dialog-760-light.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 450' width='380' height='450'%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='0' y='0' width='380' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='290' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='69' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='69' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='102' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='115' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='115' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='148' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='161' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='161' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='194' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='207' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='207' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='240' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='253' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='253' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='286' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='299' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='299' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='332' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='345' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='345' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='16' y='378' width='348' height='36' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='30' y='391' width='130' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='270' y='391' width='60' height='10' rx='5' fill='%23b9c0cc'/%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='rgba(8,10,14,.55)'/%3E%3Crect x='60' y='150' width='260' height='140' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='80' y='172' width='150' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='80' y='200' width='210' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='230' y='248' width='70' height='24' rx='5' fill='%23b42318'/%3E%3C/svg%3E",
+  "cards-760-light.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 760 450' width='760' height='450'%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='0' y='0' width='380' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='290' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='26' y='90' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='26' y='110' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='126' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='198' y='56' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='208' y='90' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='208' y='110' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='208' y='126' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='208' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='184' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='26' y='218' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='26' y='238' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='254' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='198' y='184' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='208' y='218' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='208' y='238' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='208' y='254' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='208' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='312' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='26' y='346' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='26' y='366' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='382' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='26' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='198' y='312' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='208' y='346' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='208' y='366' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='208' y='382' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='208' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='380' y='0' width='380' height='450' rx='5' fill='%23f6f7f9'/%3E%3Crect x='380' y='0' width='380' height='40' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='396' y='14' width='90' height='12' rx='5' fill='%2314181f'/%3E%3Crect x='670' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='396' y='56' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='406' y='90' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='406' y='110' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='406' y='126' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='578' y='56' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='588' y='90' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='588' y='110' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='588' y='126' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='396' y='184' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='406' y='218' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='406' y='238' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='406' y='254' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='578' y='184' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='588' y='218' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='588' y='238' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='588' y='254' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='396' y='312' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='406' y='346' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='406' y='366' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='406' y='382' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='578' y='312' width='166' height='112' rx='5' fill='%23ffffff' stroke='%23d9dee6'/%3E%3Crect x='588' y='346' width='136' height='10' rx='5' fill='%2314181f'/%3E%3Crect x='588' y='366' width='116' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='588' y='382' width='126' height='8' rx='5' fill='%23b9c0cc'/%3E%3Crect x='379' y='0' width='2' height='450' fill='%23e11d48'/%3E%3C/svg%3E",
+  "list-760-dark.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 450' width='380' height='450'%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='0' y='0' width='380' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='290' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='69' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='69' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='102' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='115' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='115' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='148' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='161' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='161' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='194' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='207' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='207' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='240' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='253' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='253' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='286' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='299' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='299' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='332' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='345' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='345' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='378' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='391' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='391' width='60' height='10' rx='5' fill='%235d6676'/%3E%3C/svg%3E",
+  "dialog-760-dark.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 450' width='380' height='450'%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='0' y='0' width='380' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='290' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='69' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='69' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='102' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='115' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='115' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='148' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='161' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='161' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='194' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='207' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='207' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='240' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='253' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='253' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='286' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='299' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='299' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='332' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='345' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='345' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='16' y='378' width='348' height='36' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='30' y='391' width='130' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='270' y='391' width='60' height='10' rx='5' fill='%235d6676'/%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='rgba(8,10,14,.55)'/%3E%3Crect x='60' y='150' width='260' height='140' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='80' y='172' width='150' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='80' y='200' width='210' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='230' y='248' width='70' height='24' rx='5' fill='%23b42318'/%3E%3C/svg%3E",
+  "cards-760-dark.png": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 760 450' width='760' height='450'%3E%3Crect x='0' y='0' width='380' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='0' y='0' width='380' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='16' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='290' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='16' y='56' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='26' y='90' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='26' y='110' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='126' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='198' y='56' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='208' y='90' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='208' y='110' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='208' y='126' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='208' y='66' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='184' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='26' y='218' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='26' y='238' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='254' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='198' y='184' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='208' y='218' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='208' y='238' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='208' y='254' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='208' y='194' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='16' y='312' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='26' y='346' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='26' y='366' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='382' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='26' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='198' y='312' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='208' y='346' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='208' y='366' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='208' y='382' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='208' y='322' width='46' height='14' rx='5' fill='%23157347'/%3E%3Crect x='380' y='0' width='380' height='450' rx='5' fill='%2312151a'/%3E%3Crect x='380' y='0' width='380' height='40' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='396' y='14' width='90' height='12' rx='5' fill='%23e7eaf0'/%3E%3Crect x='670' y='10' width='74' height='20' rx='5' fill='%234b5fd6'/%3E%3Crect x='396' y='56' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='406' y='90' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='406' y='110' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='406' y='126' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='578' y='56' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='588' y='90' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='588' y='110' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='588' y='126' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='396' y='184' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='406' y='218' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='406' y='238' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='406' y='254' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='578' y='184' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='588' y='218' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='588' y='238' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='588' y='254' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='396' y='312' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='406' y='346' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='406' y='366' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='406' y='382' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='578' y='312' width='166' height='112' rx='5' fill='%231b2028' stroke='%232d3440'/%3E%3Crect x='588' y='346' width='136' height='10' rx='5' fill='%23e7eaf0'/%3E%3Crect x='588' y='366' width='116' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='588' y='382' width='126' height='8' rx='5' fill='%235d6676'/%3E%3Crect x='379' y='0' width='2' height='450' fill='%23e11d48'/%3E%3C/svg%3E"
+ }
+}
+</script>
+
+<script>
+/* The page's own code and words. Everything from the data block is shown as text, never as markup. */
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const REPORT = DATA.report, TAKES = DATA.takes, AREAS = DATA.areas, FIND = DATA.findings||[], DEFERRED = DATA.deferred||[], NOT_COVERED = DATA.not_covered||[];
+const VARIANTS = DATA.variants;
+const STATUSES = ['fail','unsure','fixed','pass','deferred'];
+const I18N = {
+ sample:['SAMPLE: pictures, results and numbers are made up.','MẪU: hình, kết quả và số liệu đều là giả.'],
+ title:['Live check review','Review live check'], log:['Full log','Log đầy đủ'],
+ status:['Status','Trạng thái'], all:['All','Tất cả'], take:['Take','Lần chạy'], allTakes:['All takes','Mọi lần chạy'], show:['Show','Hiện'],
+ eyes:['Needs your eyes','Cần bạn xem'], everything:['Everything','Tất cả'],
+ pass:['PASS','ĐẠT'], fail:['FAIL','LỖI'], fixed:['FIXED','ĐÃ SỬA'], deferred:['DEFERRED','HOÃN'], unsure:['UNSURE','CHƯA CHẮC'], na:['N/A','N/A'],
+ noimg:['no screenshot (a measured check on all states)','không có ảnh (check đo trên mọi trạng thái)'], none:['Nothing here','Không có gì'],
+ before:['Before','Trước'], after:['After','Sau'], foundIn:['found in','thấy ở'], fixedIn:['fixed in','sửa ở'], fixSha:['fix','commit sửa'], noSha:['fix commit not recorded','không ghi commit sửa'],
+ noBefore:['no before screenshot','không có ảnh trước khi sửa'], noAfter:['no after screenshot','không có ảnh sau khi sửa'], missing:['missing file','thiếu file'],
+ history:['Older takes','Lần chạy cũ'], deferredHead:['Handed to you / deferred','Giao cho bạn / hoãn'], notcovHead:['This check does not cover','Lần check này không bao gồm'],
+ dark:['Dark','Tối'], light:['Light','Sáng'], code:['code','code'],
+ cNew:['NEW','MỚI'], cReg:['WORSE than last take','XẤU HƠN lần trước'], cBetter:['BETTER than last take','TỐT HƠN lần trước'], cSame:['same as last take','như lần trước'],
+ measured:['measured','đo được'], judged:['judged by a model','model phán đoán'], canFail:['proven able to fail','đã chứng minh fail được'],
+ expected:['Expected','Mong đợi'], found:['Found','Thực tế'], where:['Where','Ở đâu'], repeat:['Repeat','Chạy lại'], copyCmd:['Copy for the agent','Copy cho agent'],
+ ok:['OK','OK'], concern:['Concern','Có vấn đề'], notePh:['A note for the agent (optional)','Ghi chú cho agent (không bắt buộc)'],
+ hiddenSame:['checks passed the same as last take and are hidden.','check đạt y như lần trước và đang ẩn.'], showThem:['Show them','Hiện ra'],
+ vFail:['open FAIL','LỖI còn mở'], vLook:['Nothing failing; some checks need your judgement','Không lỗi; vài check cần bạn phán đoán'], vOk:['Nothing needs you','Không có gì cần bạn'],
+ vWhy:['to look at','cần xem'], ofChecks:['checks','check'], sameN:['unchanged','không đổi'], pairGaps:['Gaps','Chỗ lệch'], match:['MATCH: no gap marked','KHỚP: không có chỗ lệch'],
+ side:['Side by side','Cạnh nhau'], overlay:['Slide over','Trượt đè'], boxes:['Boxes','Khung đỏ'], proto:['prototype','prototype'], built:['built','built'],
+ keys:['arrows: next · 1-4: width and theme · O: OK · C: concern · Esc','mũi tên: tiếp · 1-4: width và theme · O: OK · C: có vấn đề · Esc'],
+ healthHead:['Tool health: was this check worth it, where is it slow, what did it cost','Sức khoẻ của tool: có đáng không, chậm ở đâu, tốn bao nhiêu'],
+ time:['Time by phase','Thời gian theo phase'], numbers:['Numbers by take','Số liệu theo lần chạy'],
+ nSecs:['Seconds, whole take','Giây, cả lần chạy'], nPrinted:['Characters printed to the agent','Ký tự in ra cho agent'], nOpened:['Characters of files the agent opened','Ký tự file agent đã mở'], nJudge:['Tokens of the judging sub-session','Token của sub-session phán đoán'],
+ nTokens:['Tokens of the whole task','Token của cả task'], nTool:['Steps that broke for a tool reason','Bước hỏng do tool'], nFalse:['False fails','Fail giả'], nConf:['Findings confirmed / reported','Finding xác nhận / báo cáo'],
+ nPlant:['Planted faults caught','Lỗi cài bắt được'], nKit:['Kit fixes','Sửa kit'], nDisk:['Run folder','Thư mục run'], notSupplied:['not supplied','chưa có'],
+ sigOk:['Signal: this take confirmed real defects and caught every planted fault.','Tín hiệu: lần này xác nhận lỗi thật và bắt đủ lỗi cài.'], sigNo:['No signal: everything passed and nothing was proven able to fail.','Không có tín hiệu: mọi thứ đạt và chưa chứng minh được gì fail được.'],
+ dbgOn:['Debug details: on','Chi tiết debug: bật'], dbgOff:['Debug details: off','Chi tiết debug: tắt'], dbgLbl:['Debug','Debug'], dbgHint:['Off. Turn on "Debug details" at the top when you are looking into a bug.','Đang tắt. Bật "Chi tiết debug" ở trên khi cần soi bug.'],
+ dConsole:['Console','Console'], dNetwork:['Network','Network'], dServer:['Server log','Server log'], dSteps:['Reproduce','Tái hiện'], dNone:['nothing recorded','không ghi nhận gì'],
+ reviewed:['reviewed','đã xem'], copy:['Copy my feedback','Copy feedback của bạn'], clear:['Clear my marks','Xoá đánh dấu'], total:['total','tổng'], copied:['Copied','Đã copy'], cleared:['Cleared','Đã xoá']
+};
+const ICON = {measured:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="5" width="13" height="6" rx="1"/><path d="M4.5 5v2.5M7 5v3.5M9.5 5v2.5M12 5v3.5"/></svg>',
+ judged:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>'};
+const LS = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const MK = 'lcr.marks.'+location.pathname;
+let marks = {}; try { marks = JSON.parse(LS.get(MK)||'{}') } catch(e) {}
+const TAKE_AT = new Map(TAKES.map((x,i) => [x.id, i]));
+const state = {lang: LS.get('lcr.lang')==='vi'?'vi':'en', theme: LS.get('lcr.theme')||'', take: TAKES[TAKES.length-1].id, view:'eyes', area:'all', status:'all', find:null, v:{}, debug: false, dbgOpen:{}};
+const L = () => state.lang==='vi'?1:0;
+const t = k => I18N[k][L()];
+const tx = v => Array.isArray(v) ? String(v[L()] ?? v[0]) : String(v ?? '');
+const en = v => Array.isArray(v) ? String(v[0]) : String(v ?? '');
+const el = (tag, cls, txt) => {const e=document.createElement(tag); if(cls)e.className=cls; if(txt!==undefined)e.textContent=txt; return e};
+const takeIx = id => TAKE_AT.has(id) ? TAKE_AT.get(id) : -1;
+const takeLabel = id => { const x=TAKES[takeIx(id)]; return x ? x.name+' · '+x.at : String(id) };
+const fileOf = (run, v) => run.shot ? run.shot+'-'+v+'.png' : null;
+const srcOf = f => { const p = DATA.pictures && DATA.pictures[f]; return p && p.startsWith('data:image/') ? p : 'shots/'+encodeURIComponent(f); };
+const vStatus = (run, v) => (run.status_by_variant && run.status_by_variant[v]) || (run.status_by_variant && (run.st==='fail'||run.st==='unsure') ? 'pass' : run.st);
+const RANK = {fail:0, unsure:1, deferred:2, fixed:3, pass:4};
+
+const ALL = DATA.checks.map(c => ({...c, ids:c.findings||[], r:c.runs.map(r => ({...r, st: STATUSES.includes(r.status) ? r.status : 'unsure'})).sort((a,b) => takeIx(b.take)-takeIx(a.take))}));
+function changeOf(c, run) {
+  const prev = c.r.find(r => takeIx(r.take) < takeIx(run.take));
+  if (!prev) return takeIx(run.take)===0 ? null : 'new';
+  if (prev.st===run.st) return 'same';
+  return RANK[run.st] < RANK[prev.st] ? 'reg' : 'better';
+}
+const rowsNow = () => ALL.map(c => {
+  const run = state.take==='all' ? c.r[0] : c.r.find(r => r.take===state.take);
+  return run ? {c, run, old: c.r.filter(r => takeIx(r.take) < takeIx(run.take)), chg: changeOf(c, run)} : null;
+}).filter(Boolean);
+const needsEyes = x => x.run.st==='fail' || x.run.st==='unsure' || x.run.st==='fixed' || x.chg==='new' || x.chg==='reg' || marks[key(x)];
+const key = x => x.c.id+'@'+x.run.take;
+const visible = x => (state.area==='all'||x.c.area===state.area) && (state.status==='all'||x.run.st===state.status)
+  && (!state.find||x.c.ids.includes(state.find)) && (state.view==='all'||state.find||state.status!=='all'||needsEyes(x));
+const badge = st => el('span','badge b-'+st, t(st));
+const fixOf = c => FIND.find(f => f.fixed && c.ids.includes(f.id)) || null;
+function toast(msg){ const n=document.getElementById('toast'); n.textContent=msg; n.classList.add('on'); setTimeout(()=>n.classList.remove('on'),1300); }
+function copyText(s){ const done=()=>toast(t('copied')); if(navigator.clipboard&&window.isSecureContext!==false){navigator.clipboard.writeText(s).then(done,()=>fallback(s,done))}else fallback(s,done); }
+function fallback(s,done){ const a=el('textarea'); a.value=s; document.body.appendChild(a); a.select(); try{document.execCommand('copy')}catch(e){} a.remove(); done(); }
+
+let seq = [], cur = 0, lbMode = 'side', lbBoxes = true, lbCut = 50;
+function lbAdd(o){ return seq.push(o) - 1; }
+function picture(cls, file, index) {
+  const b = el('button', cls); b.type='button'; b.setAttribute('aria-label','open '+file);
+  const img = el('img'); img.src=srcOf(file); img.loading='lazy'; img.alt='';
+  img.onerror = () => { b.textContent=''; b.appendChild(el('span','warn',t('missing')+' '+file)); };
+  b.appendChild(img); b.onclick = () => openLb(index); return b;
+}
+function side(kind, part, st) {
+  const d = el('div', kind==='before'?'bef':'aft');
+  d.appendChild(el('b',null,t(kind)+': '+(kind==='before'?t('foundIn'):t('fixedIn'))+' '+takeLabel(part.take)));
+  if (kind==='after') d.appendChild(el('span','sha', part.sha ? t('fixSha')+' '+part.sha : t('noSha')));
+  d.appendChild(el('p',null,tx(part.text)));
+  if (part.shot) d.appendChild(picture('pic', part.shot, lbAdd({file:part.shot, cap:t(kind)+': '+tx(part.text), st, label:takeLabel(part.take)})));
+  else d.appendChild(el('div','nopic', kind==='before'?t('noBefore'):t('noAfter')));
+  return d;
+}
+function beforeAfter(fix, withAfter) {
+  const box = el('div','ba');
+  box.appendChild(side('before', fix.found, 'fail'));
+  if (withAfter && fix.fixed) box.appendChild(side('after', fix.fixed, 'fixed'));
+  return box;
+}
+function setMark(k, val, note) {
+  const m = marks[k] || {};
+  if (val!==undefined) m.v = m.v===val ? null : val;
+  if (note!==undefined) m.note = note;
+  if (!m.v && !m.note) delete marks[k]; else marks[k] = m;
+  LS.set(MK, JSON.stringify(marks));
+}
+function markRow(x, inLb) {
+  const k = key(x), m = marks[k] || {}, box = el('div', inLb?'row':'marks');
+  const ok = el('button','ok',t('ok')), con = el('button','con',t('concern'));
+  ok.type=con.type='button'; ok.setAttribute('aria-pressed',String(m.v==='ok')); con.setAttribute('aria-pressed',String(m.v==='concern'));
+  ok.onclick = () => { setMark(k,'ok'); render(); if(inLb) lbShow(); };
+  con.onclick = () => { setMark(k,'concern'); render(); if(inLb) lbShow(); };
+  box.appendChild(ok); box.appendChild(con);
+  if (!inLb && (m.v==='concern' || m.note)) {
+    const ta = el('textarea'); ta.placeholder = t('notePh'); ta.value = m.note||''; ta.setAttribute('aria-label',t('notePh'));
+    ta.onchange = () => { setMark(k, undefined, ta.value.trim()); progress(); };
+    box.appendChild(ta);
+  }
+  return box;
+}
+function cardOf(x) {
+  const {c, run, old, chg} = x, k = key(x), m = marks[k] || {};
+  const card = el('div','card s-'+run.st+(m.v?' m-'+m.v:'')); card.id = 'c-'+c.id;
+  const v = VARIANTS.includes(state.v[c.id]) ? state.v[c.id] : (VARIANTS.find(x => run.status_by_variant && run.status_by_variant[x]) || VARIANTS[0]);
+  if (run.shot) {
+    const first = seq.length;
+    VARIANTS.forEach(vv => lbAdd({x, v:vv, file:fileOf(run,vv), cap:tx(run.text), st:run.st, label:takeLabel(run.take)}));
+    card.appendChild(picture('shot', fileOf(run,v), first+VARIANTS.indexOf(v)));
+    const vr = el('div','vars');
+    VARIANTS.forEach(vv => { const b=el('button'); b.type='button'; b.setAttribute('aria-pressed',String(vv===v));
+      const d=el('span','dot '+vStatus(run,vv)); b.appendChild(d); b.appendChild(document.createTextNode(vv.replace('-',' ')));
+      b.onclick=()=>{state.v[c.id]=vv; render()}; vr.appendChild(b); });
+    card.appendChild(vr);
+  } else { const b = el('div','shot'); b.style.cursor='default'; b.style.aspectRatio='16/3'; b.appendChild(el('div','noimg',t('noimg'))); card.appendChild(b); }
+  const cap = el('div','cap');
+  cap.appendChild(el('p','ttl',tx(c.title)));
+  const meta = el('div','meta'); meta.appendChild(badge(run.st));
+  if (chg && state.take!=='all') meta.appendChild(el('span','chg '+chg, t({new:'cNew',reg:'cReg',better:'cBetter',same:'cSame'}[chg])));
+  const how = c.kind==='judged' ? 'judged' : 'measured';
+  const kd = el('span','kind '+how); kd.innerHTML = ICON[how]; kd.appendChild(document.createTextNode(t(how))); meta.appendChild(kd);
+  if (run.planted) meta.appendChild(el('span','kind','✓ '+t('canFail')));
+  c.ids.forEach(i => meta.appendChild(el('span','tag',i)));
+  cap.appendChild(meta);
+  cap.appendChild(el('p',null,tx(run.text)));
+  if (run.fail) {
+    const dl = el('dl','bundle'); dl.style.margin='0';
+    [['expected',run.fail.expected],['found',run.fail.found],['where',run.fail.where],['repeat',run.fail.repeat]].forEach(([kk,val]) => {
+      dl.appendChild(el('dt',null,t(kk))); const dd=el('dd'); dd.appendChild(kk==='where'||kk==='repeat'?el('code',null,val):document.createTextNode(val)); dl.appendChild(dd); });
+    const cp = el('button','cp',t('copyCmd')); cp.type='button';
+    cp.onclick = () => copyText('FAIL '+c.id+' ('+takeLabel(run.take)+')\nexpected: '+run.fail.expected+'\nfound: '+run.fail.found+'\nwhere: '+run.fail.where+'\nrepeat: '+run.fail.repeat);
+    dl.appendChild(cp); cap.appendChild(dl);
+  }
+  if (run.st==='fixed' && fixOf(c)) cap.appendChild(beforeAfter(fixOf(c), true));
+  if (old.length) {
+    const d = el('details','old'); d.appendChild(el('summary',null,t('history')+' ('+old.length+')'));
+    old.forEach(r => { const o = el('div','o'); o.appendChild(badge(r.st)); o.appendChild(el('span','sha',takeLabel(r.take))); o.appendChild(el('span',null,tx(r.text))); d.appendChild(o); });
+    cap.appendChild(d);
+  }
+  cap.appendChild(debugRow(x));
+  cap.appendChild(markRow(x, false));
+  card.appendChild(cap); return card;
+}
+// Debug lines: inline, or a script file beside the report, loaded only while the switch is on.
+const loaded = {}, asked = new Set();
+window.lcDebug = (k, lines) => { loaded[k] = lines; render(); };
+function load(file) {
+  if (asked.has(file) || !/^(?!.*\.\.)[\w-][\w./-]*\.js$/.test(file)) return;
+  asked.add(file); const s = document.createElement('script'); s.src = file; document.head.appendChild(s);
+}
+function debugRow(x) {
+  const {c, run} = x, spec = run.debug || {}, wrap = el('div'), row = el('div','dbg'+(state.debug?'':' off'));
+  const d = spec.file ? loaded[key(x)] : spec;
+  if (state.debug && spec.file && !d) load(String(spec.file));
+  wrap.style.cssText = 'display:flex;flex-direction:column;gap:5px';
+  if (!state.debug) row.title = t('dbgHint');
+  row.appendChild(el('span','lbl',t('dbgLbl')));
+  const open = state.dbgOpen[key(x)];
+  [['console','dConsole'],['network','dNetwork'],['server','dServer'],['steps','dSteps']].forEach(([k,lab],i) => {
+    const n = d ? (d[k]||[]).length : Number((spec.n||[])[i])||0, b = el('button',null,t(lab)+' '+n); b.type='button';
+    b.disabled = !state.debug; b.setAttribute('aria-pressed', String(state.debug && open===k));
+    b.onclick = () => { state.dbgOpen[key(x)] = open===k ? null : k; render(); };
+    row.appendChild(b);
+  });
+  wrap.appendChild(row);
+  if (state.debug && open) {
+    const pre = el('pre','dbgout'), lines = ((d||{})[open] || []).map(String);
+    if (!lines.length) pre.textContent = t('dNone');
+    lines.forEach((ln,i) => { const s = el('span', ln[0]==='!'?'e':null, (open==='steps' ? (i+1)+'. ' : '')+ln.replace(/^! /,'')+'\n'); pre.appendChild(s); });
+    wrap.appendChild(pre);
+    if (open==='steps' && run.fail) { const cp = el('button','cp',t('copyCmd')); cp.type='button'; cp.style.alignSelf='flex-start'; cp.style.fontSize='11px';
+      cp.onclick = () => copyText(run.fail.repeat+'\n'+lines.map((l,i)=>(i+1)+'. '+l).join('\n')); wrap.appendChild(cp); }
+  }
+  return wrap;
+}
+function health(rows) {
+  const body = document.getElementById('healthBody'); body.textContent='';
+  const tk = TAKES[takeIx(state.take==='all'?TAKES[TAKES.length-1].id:state.take)], m = tk.metrics || {};
+  const secs = mm => mm.phase_secs || {}, sum = mm => Object.values(secs(mm)).reduce((a,b)=>a+(Number(b)||0),0);
+  const left = el('div'); left.appendChild(el('h3',null,t('time')+' · '+tk.name));
+  const cols = {doctor:'#6b7280',setup:'#b54708',checks:'#4b5fd6',report:'#0f6cbd',cleanup:'#157347'};
+  const bar = el('div','phase'), leg = el('div','legend');
+  Object.entries(secs(m)).forEach(([p,s]) => { const sp=el('span',null,s>=4?s+' s':''); sp.style.flex=String(Number(s)||0); sp.style.background=cols[p]||'#6b7280'; sp.title=p+' '+s+' s'; bar.appendChild(sp);
+    const li=el('span'); const i=el('i'); i.style.background=cols[p]||'#6b7280'; li.appendChild(i); li.appendChild(document.createTextNode(p+' '+s+' s')); leg.appendChild(li); });
+  left.appendChild(bar); left.appendChild(leg);
+  const sig = m.defects_confirmed>0 || m.planted_caught>0;
+  left.appendChild(el('div','signal', sig ? t('sigOk') : t('sigNo')));
+  const right = el('div'); right.appendChild(el('h3',null,t('numbers')));
+  const tb = el('table','nums'), hr = el('tr'); hr.appendChild(el('th',null,'')); TAKES.forEach(x => hr.appendChild(el('th',null,x.name))); tb.appendChild(hr);
+  const fmt = n => n==null ? t('notSupplied') : n.toLocaleString('en');
+  const line = (lab, get, lowGood=true, show=fmt) => { const tr=el('tr'); tr.appendChild(el('td',null,lab));
+    TAKES.forEach((x,i) => { const mm=x.metrics||{}, val=get(mm), p=i?get(TAKES[i-1].metrics||{}):null, td=el('td',null,show(val, mm));
+      if (Number.isFinite(val) && Number.isFinite(p) && val!==p) td.className = (val<p)===lowGood ? 'down' : 'up'; tr.appendChild(td); }); tb.appendChild(tr); };
+  const of = (a, b) => (v, mm) => mm[a]==null || mm[b]==null ? t('notSupplied') : mm[a]+' / '+mm[b];
+  line(t('nSecs'), sum);
+  [['nPrinted','printed_chars'],['nOpened','files_opened_chars'],['nJudge','judge_tokens'],['nTokens','tokens'],['nTool','tool_failures'],['nFalse','false_fails']]
+    .forEach(([lab,k]) => line(t(lab), mm => mm[k]));
+  line(t('nConf'), mm => mm.defects_confirmed/mm.findings_reported, false, of('defects_confirmed','findings_reported'));
+  line(t('nPlant'), mm => mm.planted_caught/mm.planted, false, of('planted_caught','planted'));
+  line(t('nKit'), mm => mm.kit_fixes); line(t('nDisk'), mm => mm.run_dir_bytes, true, v => v==null ? t('notSupplied') : (v/1e6).toFixed(1)+' MB');
+  const scroll = el('div','numwrap'); scroll.appendChild(tb); right.appendChild(scroll); body.appendChild(left); body.appendChild(right);
+}
+function progress() {
+  const rows = rowsNow(), need = rows.filter(needsEyes), done = need.filter(x => (marks[key(x)]||{}).v);
+  document.getElementById('progTxt').textContent = done.length+' / '+need.length+' '+t('reviewed');
+  document.getElementById('progBar').style.width = (need.length ? 100*done.length/need.length : 100)+'%';
+}
+function feedback() {
+  const rows = rowsNow(), tk = state.take==='all' ? TAKES[TAKES.length-1] : TAKES[takeIx(state.take)];
+  const lines = ['Review of live check: '+en(REPORT.title)+(REPORT.pr?' (PR #'+REPORT.pr+')':'')+', '+tk.name+' '+tk.at+', code '+tk.sha];
+  const con = rows.filter(x => (marks[key(x)]||{}).v==='concern'), ok = rows.filter(x => (marks[key(x)]||{}).v==='ok');
+  const noted = rows.filter(x => { const m=marks[key(x)]||{}; return m.note && m.v!=='concern'; });
+  con.forEach(x => lines.push('CONCERN '+x.c.id+' ['+x.run.st.toUpperCase()+'] '+en(x.c.title)+': '+((marks[key(x)].note)||'(no note)')));
+  noted.forEach(x => lines.push('NOTE '+x.c.id+': '+marks[key(x)].note));
+  lines.push('OK ('+ok.length+'): '+(ok.map(x => x.c.id).join(', ')||'none'));
+  const left = rows.filter(needsEyes).filter(x => !(marks[key(x)]||{}).v);
+  lines.push('NOT REVIEWED ('+left.length+'): '+(left.map(x => x.c.id).join(', ')||'none'));
+  return lines.join('\n');
+}
+function render() {
+  document.documentElement.lang = state.lang;
+  if (state.theme) document.documentElement.dataset.theme = state.theme; else delete document.documentElement.dataset.theme;
+  document.querySelectorAll('[data-i]').forEach(n => { n.textContent = t(n.dataset.i); });
+  document.getElementById('sample').hidden = !DATA.sample;
+  document.title = document.querySelector('h1').textContent = t('title')+': '+tx(REPORT.title);
+  const dark = state.theme==='dark' || (!state.theme && matchMedia('(prefers-color-scheme:dark)').matches);
+  document.getElementById('themeBtn').textContent = dark ? t('light') : t('dark');
+  document.getElementById('langBtn').textContent = state.lang==='vi' ? 'EN' : 'VI';
+  const dg = document.getElementById('dbgBtn'); dg.textContent = t(state.debug?'dbgOn':'dbgOff'); dg.setAttribute('aria-pressed', String(state.debug));
+  const chip = (box, k, val, label) => { const b=el('button',null,label); b.type='button'; b.setAttribute('aria-pressed',String(state[k]===val)); b.onclick=()=>{state[k]=val; state.find=null; render()}; box.appendChild(b); return b; };
+  const fT = document.getElementById('fTake'); fT.textContent='';
+  [...TAKES].reverse().forEach(x => chip(fT,'take',x.id,x.name).appendChild(el('small',null,x.at+' · '+x.sha)));
+  chip(fT,'take','all',t('allTakes'));
+  const rows = rowsNow();
+  const fV = document.getElementById('fView'); fV.textContent='';
+  chip(fV,'view','eyes',t('eyes')+' ('+rows.filter(needsEyes).length+')'); chip(fV,'view','all',t('everything')+' ('+rows.length+')');
+  const fS = document.getElementById('fStatus'); fS.textContent=''; chip(fS,'status','all',t('all')); STATUSES.filter(s => rows.some(x=>x.run.st===s)).forEach(s=>chip(fS,'status',s,t(s)));
+  const fA = document.getElementById('fArea'); fA.textContent=''; chip(fA,'area','all',t('all'));
+  AREAS.forEach(a => { const n = rows.filter(x=>x.c.area===a[0]), bad = n.filter(x=>x.run.st==='fail'||x.run.st==='unsure').length;
+    const b = chip(fA,'area',a[0],tx(a[1])+' '+n.length); if (bad) { const d=el('span','dot fail'); d.style.marginLeft='5px'; b.appendChild(d); } });
+  const cnt = {}; rows.forEach(x => { cnt[x.run.st]=(cnt[x.run.st]||0)+1; });
+  const fails = cnt.fail||0, looks = (cnt.unsure||0), same = rows.filter(x => x.chg==='same' && x.run.st==='pass').length;
+  const vd = document.getElementById('verdict'); vd.textContent=''; vd.className = 'verdict '+(fails?'v-fail':looks?'v-look':'v-ok');
+  vd.appendChild(el('b','big', fails ? fails+' '+t('vFail') : looks ? t('vLook') : t('vOk')));
+  vd.appendChild(el('span','why', rows.filter(needsEyes).length+' '+t('vWhy')+' · '+rows.length+' '+t('ofChecks')+' · '+same+' '+t('sameN')
+    + (rows.some(x=>x.chg==='reg') ? ' · '+rows.filter(x=>x.chg==='reg').length+' '+t('cReg').toLowerCase() : '')));
+  vd.appendChild(el('span','sp')); vd.appendChild(el('span','sha',(REPORT.pr?'PR #'+REPORT.pr+' · ':'')+REPORT.tool));
+  const cb = document.getElementById('counts'); cb.textContent='';
+  STATUSES.forEach(s => { const d=el('div'); d.appendChild(badge(s)); d.appendChild(el('b',null,String(cnt[s]||0))); cb.appendChild(d); });
+  const tot = el('div'); tot.appendChild(el('span','sha',t('total'))); tot.appendChild(el('b',null,String(rows.length))); cb.appendChild(tot);
+  seq = [];
+  const fb = document.getElementById('finds'); fb.textContent='';
+  const now = state.take==='all' ? TAKES.length-1 : takeIx(state.take);
+  FIND.filter(f => takeIx(f.found.take) <= now).forEach(f => {
+    const st = f.fixed && now>=takeIx(f.fixed.take) ? 'fixed' : 'fail';
+    const li=el('li'); const b=el('button'); b.type='button'; b.setAttribute('aria-pressed',String(state.find===f.id));
+    b.appendChild(el('span','fid',f.id)); b.appendChild(badge(st)); b.appendChild(el('span','t',tx(f.title)));
+    b.onclick=()=>{state.find = state.find===f.id?null:f.id; state.area='all'; state.status='all'; render()}; li.appendChild(b);
+    li.appendChild(el('span','sub', t('foundIn')+' '+takeLabel(f.found.take)+(f.fixed?' → '+t('fixedIn')+' '+takeLabel(f.fixed.take):'')));
+    if (state.find===f.id) li.appendChild(beforeAfter(f, st==='fixed'));
+    fb.appendChild(li);
+  });
+  const db = document.getElementById('deferred'); db.textContent=''; db.appendChild(el('h3',null,t('deferredHead')));
+  DEFERRED.filter(d => takeIx(d.take)<=now).forEach(d => { const r=el('div','meta'); r.appendChild(badge('deferred')); r.appendChild(el('span',null,tx(d.text))); db.appendChild(r); });
+  const nc = document.getElementById('notcov'); nc.textContent=''; nc.appendChild(el('h3',null,t('notcovHead')));
+  NOT_COVERED.forEach(d => nc.appendChild(el('div',null,'· '+tx(d))));
+  health(rows);
+  const out = document.getElementById('out'); out.textContent='';
+  let shown = 0;
+  AREAS.forEach(a => {
+    const list = rows.filter(x => x.c.area===a[0] && visible(x)).sort((p,q) => RANK[p.run.st]-RANK[q.run.st]); if (!list.length) return;
+    const h = el('h2',null,tx(a[1])); h.appendChild(el('small',null,String(list.length))); out.appendChild(h);
+    const g = el('div','grid'); list.forEach(x => { shown++; g.appendChild(cardOf(x)); }); out.appendChild(g);
+  });
+  if (!shown) out.appendChild(el('div','empty',t('none')));
+  const hid = rows.filter(x => (state.area==='all'||x.c.area===state.area) && !visible(x)).length;
+  if (hid && state.view==='eyes' && !state.find && state.status==='all') { const n = el('div','hidden-note'); n.appendChild(el('span',null,hid+' '+t('hiddenSame')));
+    const b = el('button',null,t('showThem')); b.type='button'; b.onclick=()=>{state.view='all'; render()}; n.appendChild(b); out.appendChild(n); }
+  progress();
+}
+
+function openLb(i) { cur=i; lbShow(); document.getElementById('lb').classList.add('on'); document.getElementById('lbX').focus(); }
+function lbShow() {
+  const s = seq[cur]; if (!s) return;
+  const c = document.getElementById('lbCap'); c.textContent=''; c.appendChild(badge(s.st)); c.appendChild(document.createTextNode(' '+(s.x?tx(s.x.c.title)+' · ':'')+s.cap+'  '));
+  c.appendChild(el('span','sha',s.label+' · '+s.file));
+  document.getElementById('lbPos').textContent=(cur+1)+' / '+seq.length;
+  const run = s.x && s.x.run, pair = run && run.pair, boxes = (pair && run.boxes && run.boxes[s.v]) || [];
+  const vs = document.getElementById('lbVars'); vs.textContent='';
+  if (s.x) VARIANTS.forEach((vv,i) => { const b=el('button',null,(i+1)+' '+vv.replace('-',' ')); b.type='button'; b.setAttribute('aria-pressed',String(vv===s.v)); b.onclick=()=>lbVar(i); vs.appendChild(b); });
+  const md = document.getElementById('lbModes'); md.textContent='';
+  if (pair) {
+    [['side','side'],['overlay','overlay']].forEach(([m,lab]) => { const b=el('button',null,t(lab)); b.type='button'; b.setAttribute('aria-pressed',String(lbMode===m)); b.onclick=()=>{lbMode=m; lbShow()}; md.appendChild(b); });
+    if (boxes.length) { const b=el('button',null,t('boxes')); b.type='button'; b.setAttribute('aria-pressed',String(lbBoxes)); b.onclick=()=>{lbBoxes=!lbBoxes; lbShow()}; md.appendChild(b); }
+  }
+  const st = document.getElementById('lbStage'); st.textContent=''; const sl = document.getElementById('lbSlide'); sl.textContent='';
+  if (pair && lbMode==='overlay') {
+    st.className=''; st.style.width='100%'; st.style.display='flex'; st.style.justifyContent='center';
+    const ov = el('div','ov'), l = el('div','l'), r = el('div','r'), cut = el('div','cut');
+    const src = srcOf(s.file); l.style.backgroundImage = r.style.backgroundImage = 'url("'+src+'")';
+    const size = new Image(); size.onload = () => ov.style.setProperty('--ar', (size.naturalWidth/2)/size.naturalHeight); size.src = src;
+    const set = () => { r.style.clipPath='inset(0 0 0 '+lbCut+'%)'; cut.style.left=lbCut+'%'; };
+    ov.appendChild(l); ov.appendChild(r); ov.appendChild(cut); ov.appendChild(el('span','tagl',t('proto'))); ov.appendChild(el('span','tagr',t('built'))); set(); st.appendChild(ov);
+    const rg = el('input'); rg.type='range'; rg.min=0; rg.max=100; rg.value=lbCut; rg.setAttribute('aria-label',t('overlay')); rg.oninput=()=>{lbCut=+rg.value; set()}; sl.appendChild(rg);
+    ov.onmousemove = e => { if (e.buttons!==1) return; const b=ov.getBoundingClientRect(); lbCut=Math.max(0,Math.min(100,100*(e.clientX-b.left)/b.width)); rg.value=lbCut; set(); };
+  } else {
+    st.className='frame'; st.style.width=''; const img = el('img'); img.src=srcOf(s.file); img.alt=''; st.appendChild(img);
+    if (lbBoxes) boxes.forEach(([sd,x,y,w,h,n]) => { const d=el('div','bx'); Object.assign(d.style, {left:Number(x)+'%', top:Number(y)+'%', width:Number(w)+'%', height:Number(h)+'%'}); d.appendChild(el('b',null,String(n))); st.appendChild(d); });
+  }
+  const gp = document.getElementById('lbGaps'); gp.textContent='';
+  if (pair) { if (run.gaps && run.gaps.length) run.gaps.forEach(g => { const sp=el('span'); sp.appendChild(el('b',null,String(g[0]))); sp.appendChild(document.createTextNode(tx(g.slice(1)))); gp.appendChild(sp); });
+    else gp.appendChild(el('span',null,t('match'))); }
+  const mk = document.getElementById('lbMarks'); mk.textContent=''; if (s.x) { const cur0 = cur; mk.appendChild(markRow(s.x, true)); cur = cur0; }
+}
+function lbVar(i) { const s = seq[cur]; if (!s || !s.x) return; const base = cur - VARIANTS.indexOf(s.v); cur = base + i; lbShow(); }
+function lbMove(d) { const s = seq[cur]; let n = cur;
+  if (s && s.x) { const base = cur - VARIANTS.indexOf(s.v); n = d>0 ? base+VARIANTS.length : base-1; } else n = cur+d;
+  n = (n+seq.length)%seq.length; const z = seq[n];
+  if (z && z.x) { const b = n - VARIANTS.indexOf(z.v); const want = s && s.x ? VARIANTS.indexOf(s.v) : 0; n = b + want; }
+  cur = n; lbShow(); }
+const lbClose = () => document.getElementById('lb').classList.remove('on');
+document.getElementById('lbP').onclick=()=>lbMove(-1);
+document.getElementById('lbN').onclick=()=>lbMove(1);
+document.getElementById('lbX').onclick=lbClose;
+document.getElementById('lb').addEventListener('click',e=>{ if(e.target.classList.contains('stage')||e.target.id==='lb') lbClose(); });
+document.addEventListener('keydown',e=>{ if(!document.getElementById('lb').classList.contains('on')) return;
+  const s = seq[cur];
+  if(e.key==='ArrowRight')lbMove(1); else if(e.key==='ArrowLeft')lbMove(-1); else if(e.key==='Escape')lbClose();
+  else if(/^[1-9]$/.test(e.key) && +e.key<=VARIANTS.length) lbVar(+e.key-1);
+  else if((e.key==='o'||e.key==='O') && s && s.x){ const c0=cur; setMark(key(s.x),'ok'); render(); cur=c0; lbShow(); }
+  else if((e.key==='c'||e.key==='C') && s && s.x){ const c0=cur; setMark(key(s.x),'concern'); render(); cur=c0; lbShow(); } });
+document.getElementById('langBtn').onclick=()=>{state.lang=state.lang==='vi'?'en':'vi'; LS.set('lcr.lang',state.lang); render()};
+document.getElementById('themeBtn').onclick=()=>{
+  const dark = state.theme==='dark' || (!state.theme && matchMedia('(prefers-color-scheme:dark)').matches);
+  state.theme = dark?'light':'dark'; LS.set('lcr.theme',state.theme); render()};
+document.getElementById('dbgBtn').onclick=()=>{state.debug=!state.debug; render()};
+document.getElementById('copyBtn').onclick=()=>copyText(feedback());
+document.getElementById('clearBtn').onclick=()=>{ marks={}; LS.set(MK,'{}'); render(); toast(t('cleared')); };
+window.onerror = (m) => { document.title = 'JSERROR '+m; };
+render();
+</script>
+</body>
+</html>

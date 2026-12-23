@@ -17,7 +17,7 @@ The page's tier is the PR's risk label from `squadrant verify risk`. The tier de
 
 ## Kept from v1
 
-- **Local only, never posted.** Never put the page, or any part, on a PR, issue, ticket or chat. Write it under `<workspace>/artifacts/review-guides/`, not in a code repo.
+- **Local only, never posted.** Never put the page, or any part, on a PR, issue, ticket or chat. Write it to the path from `squadrant workspace new --kind report --project <project> --title "review guide PR <n>" --ext html`, not in a code repo.
 - **Written by the driving session** (normally the captain), which holds the context. Never hand it to a crew, side session or fresh subagent.
 - **Anchors pinned to the SHA.** Every `file:line` is at the PR head SHA shown on the page.
 - **Bilingual VI/EN toggle** and **interactive HTML**, not a wall of text.

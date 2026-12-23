@@ -7,13 +7,18 @@
 // (separate PID, read-only socket client) and bound to 127.0.0.1 with no auth.
 // Zero new deps: Node's built-in `http` + `EventSource` on the client.
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { sendRequest } from "@squadrant/core";
-import { daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+import { daemonLogPath, legacyDaemonLogPath, resolveReadPath, workspaceRoot, type DashboardPanel } from "@squadrant/shared";
 import type { DaemonSnapshot } from "@squadrant/core";
 import { mergeSnapshot, type FullSnapshot } from "./snapshot-merge.js";
 import { runExternalProbes, type ProbeRunners } from "./probes.js";
 import { renderHtml, renderTickJson } from "./web-render.js";
 import { LogTailer } from "./log-tail.js";
+import { ACT_TIMEOUT_MS, PANEL_TIMEOUT_MS, readSummaries, sortPanels } from "./panels.js";
+import { servePanel, servePanelAction } from "./panel-routes.js";
+import type { HomeData } from "./home-render.js";
 
 /** How often the log tail is polled for appends. Twice the freshness of the
  *  snapshot tick — a live tail should feel immediate, not 5s-batched. */
@@ -44,6 +49,26 @@ export interface WebServerOpts {
   /** Daemon log file to tail for the Logs tab. Defaults to daemonLogPath()
    *  (#983 6a), or the legacy ~/.config file while launchd still writes there. */
   logPath?: string;
+  /** Module panels, built by the CLI host; each gets a tab and a Home card. */
+  panels?: DashboardPanel[];
+  /** Defaults to <workspaceRoot()>/priorities.md. Read only, never created. */
+  prioritiesPath?: string;
+  panelTimeoutMs?: number;
+  /** For a panel's act(). Defaults to 30 seconds. */
+  actTimeoutMs?: number;
+}
+
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+/** Served until the first tick has run; the browser asks again every second. */
+const STARTING_HTML = `<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="1"><body>starting…</body>`;
+
+function readPriorities(path: string): string | null {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch {
+    return null;
+  }
 }
 
 export interface WebServerHandle {
@@ -55,7 +80,8 @@ export interface WebServerHandle {
 /**
  * Start the dashboard web server. Binds 127.0.0.1 only, serves the static page on
  * GET /, an SSE snapshot stream on GET /events, a live daemon-log tail on
- * GET /logs, and pushes a fresh snapshot every intervalMs. Returns a handle
+ * GET /logs, and pushes a fresh snapshot every intervalMs. Panels add GET routes
+ * under /panel/<id>/ and the one POST, /panel/<id>/act. Returns a handle
  * whose close() stops the tick loops and the server.
  */
 export async function startWebServer(opts: WebServerOpts): Promise<WebServerHandle> {
@@ -66,12 +92,21 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
   const logPath = opts.logPath ?? resolveReadPath(daemonLogPath(), legacyDaemonLogPath());
   const tailer = new LogTailer(logPath);
   let latest: FullSnapshot | null = null;
+  const panels = sortPanels(opts.panels ?? []);
+  const panelMs = opts.panelTimeoutMs ?? PANEL_TIMEOUT_MS;
+  const actMs = opts.actTimeoutMs ?? ACT_TIMEOUT_MS;
+  const prioritiesPath = opts.prioritiesPath ?? join(workspaceRoot(), "priorities.md");
+  let home: HomeData = { panels: [], priorities: null };
 
   async function tick(): Promise<void> {
     const daemon = await querySnapshot(opts.sockPath);
-    const external = await runExternalProbes(opts.runners, opts.probeTimeoutMs);
+    const [external, states] = await Promise.all([
+      runExternalProbes(opts.runners, opts.probeTimeoutMs),
+      readSummaries(panels, panelMs),
+    ]);
+    home = { panels: states, priorities: readPriorities(prioritiesPath) };
     latest = mergeSnapshot(daemon, external, now());
-    const payload = `data: ${renderTickJson(latest)}\n\n`;
+    const payload = `data: ${renderTickJson(latest, home)}\n\n`;
     for (const res of clients) {
       try { res.write(payload); } catch { /* client gone; pruned on close */ }
     }
@@ -85,11 +120,19 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
     }
   }
 
-  const server: Server = createServer((req, res) => {
+  // Only loopback names: a foreign Host means a page on another site reached us
+  // through DNS rebinding. requireHostHeader off so a missing one gets 403 too.
+  const server: Server = createServer({ requireHostHeader: false }, (req, res) => {
+    if (!LOCAL_HOST.test(req.headers.host ?? "")) { res.writeHead(403).end(); return; }
+    const action = req.method === "POST" ? /^\/panel\/([^/]+)\/act$/.exec(req.url ?? "") : null;
+    if (action) {
+      void servePanelAction(panels, action[1], req, res, actMs).catch(() => res.destroy());
+      return;
+    }
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(latest ? renderHtml(latest, { port: opts.port }) : "<!DOCTYPE html><body>starting…</body>");
+      res.end(latest ? renderHtml(latest, { port: opts.port, home }) : STARTING_HTML);
       return;
     }
     if (req.url === "/events") {
@@ -99,7 +142,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
         Connection: "keep-alive",
       });
       res.write("retry: 3000\n\n");
-      if (latest) res.write(`data: ${renderTickJson(latest)}\n\n`);
+      if (latest) res.write(`data: ${renderTickJson(latest, home)}\n\n`);
       clients.add(res);
       req.on("close", () => clients.delete(res));
       return;
@@ -115,6 +158,10 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
       if (backlog.length) res.write(`data: ${JSON.stringify({ lines: backlog })}\n\n`);
       logClients.add(res);
       req.on("close", () => logClients.delete(res));
+      return;
+    }
+    if (req.url?.startsWith("/panel/")) {
+      void servePanel(panels, req.url, res, panelMs).catch(() => res.destroy());
       return;
     }
     res.writeHead(404).end();
