@@ -50,9 +50,27 @@ When you have a root cause (with or without a draft patch):
 
 2. **On yes:**
 
-   a. Write the durable vault record (replace placeholders with actual values from the "Side-session context" block in your first turn):
+   a. Write the full report (replace placeholders with actual values from the "Side-session context" block in your first turn). The operator reads it months later: plain words, no transcript. Leave out a section with nothing in it. Keep the quotes around `'SIDE_REPORT'` so the text is saved as written:
    ```bash
-   ~/.config/squadrant/scripts/record-side-handoff.sh "<workspace>" "<topic>" "debug" "<one-line root cause>"
+   ~/.config/squadrant/scripts/record-side-handoff.sh "<workspace>" "<topic>" "debug" "<one-line root cause>" - <<'SIDE_REPORT'
+## Root cause
+<the cause, in full>
+
+## Evidence
+<what shows it: file:line, log lines, test output>
+
+## How to reproduce
+<steps>
+
+## Rejected causes
+<cause, and why not>
+
+## Documents, patches and issues
+<path, branch or link of each, with one line on it>
+
+## Next step
+<what a crew should implement>
+SIDE_REPORT
    ```
 
    b. Send the structured handoff to the primary captain via relay:
@@ -62,6 +80,7 @@ When you have a root cause (with or without a draft patch):
 Root cause: <one-line root cause>
 Artifacts: <list: failing test path | instrumentation: <file> | draft patch: scratch branch crew/<name> | issue #NNN>
 Next: <what a crew should implement to fix this>
+Report: <the path the script printed>
 HANDOFF
 )"
    ```

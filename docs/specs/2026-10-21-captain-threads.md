@@ -17,6 +17,8 @@ The captain did two jobs in one conversation: coordinating crews (little reasoni
 3. appends one line `[thread <id>] <topic>: <decision>` to `handoff.json` `session.decisions`,
 4. closes the tab last. The thread usually runs this command itself, so closing its tab ends it. The session id is kept.
 
+Added by #1292: between 1 and 2 it also writes the full record as a `decision` document in the project's workspace (never over an earlier one; none for a "not decided: …" record; a write failure is logged and the park goes on). Pane threads, parked through the daemon, do the same.
+
 **Reopen.**
 
 - Within 1h of the last activity (Claude's prompt-cache TTL): resume the same session, plus a delta made of the crew ledger now and decisions from other threads since this one parked.

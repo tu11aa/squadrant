@@ -83,6 +83,47 @@ function inbox(project: string): Array<{ kind: string; message: string }> {
   return fs.readFileSync(f, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
 }
 
+describe("park saves a decision document (#1292)", () => {
+  const park = async (over: Partial<DecisionRecord> = {}, save = vi.fn((_p: string, _t: string, _b: string) => "/doc.md"), log = vi.fn()) => {
+    const { deps } = makeDeps();
+    await openThread({ project: "app", topic: "Auth cache", crews: ["crew-a", "crew-b"] }, deps);
+    const out = await parkThread("app", "auth-cache", decision("2026-10-21T10:05:00Z", over), { ...deps, workspaceDir: ws, saveDecisionDocument: save, log });
+    return { out, save, log };
+  };
+
+  it("writes question, decision, reasons, rejected, actions, thread id, date and crews under the topic", async () => {
+    const { save } = await park();
+    expect(save).toHaveBeenCalledTimes(1);
+    const [project, title, body] = save.mock.calls[0];
+    expect([project, title]).toEqual(["app", "Auth cache"]);
+    expect(body).toBe([
+      "# Auth cache", "",
+      "- Thread: auth-cache (project app)",
+      "- Date: 2026-10-21T10:05:00Z",
+      "- Related crews: crew-a, crew-b", "",
+      "## Question", "", "Cache auth tokens?", "",
+      "## Decision", "", "Yes, 10 min TTL", "",
+      "## Reasons", "", "- cuts p95", "",
+      "## Rejected options", "", "- no cache — too slow", "",
+      "## Actions", "", "- crew-a → add TTL cache", "",
+    ].join("\n"));
+  });
+
+  it("an open question (\"not decided\") writes no document", async () => {
+    const { save, out } = await park({ decision: "Not decided: which TTL" });
+    expect(save).not.toHaveBeenCalled();
+    expect(out.thread.state).toBe("parked");
+  });
+
+  it("a failing writer still parks and says why in one line", async () => {
+    const log = vi.fn();
+    const { out } = await park({}, vi.fn(() => { throw new Error("disk\nfull"); }), log);
+    expect(out.thread.state).toBe("parked");
+    expect(inbox("app")).toHaveLength(1);
+    expect(log.mock.calls).toEqual([["thread auth-cache: decision document not written (disk full)"]]);
+  });
+});
+
 describe("thread registry I/O", () => {
   it("writes <stateRoot>/<project>/threads/<id>.json and reads it back", () => {
     const rec: ThreadRecord = {

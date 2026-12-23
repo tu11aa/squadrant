@@ -346,7 +346,7 @@ const slugOf = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(
  * Where a new document should be written: <project>/artifacts/<folder>/<feature>-<title>-<date>.<ext>. Creates the folder
  * only, and never answers a path that exists. date: false is for a document that stays alive (a plan, a decision log).
  */
-export function newPath(ctx: Ctx, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
+export function newPath(ctx: Pick<Ctx, "kinds" | "roots" | "now">, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
   checkKind(ctx.kinds, o.kind);
   if (o.kind === "link") throw new Error("a link has no file; save it with: squadrant workspace add <url> --project <project>");
   const root = ctx.roots.find((r) => r.project === o.project && !r.listed);
