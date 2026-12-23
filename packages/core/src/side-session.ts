@@ -336,9 +336,10 @@ export async function runSideSpawn(
   config: SquadrantConfig,
   deps: SideSpawnDeps,
 ): Promise<PaneRef> {
-  if (!SIDE_ROLES.includes(input.role as SideRole)) {
+  // A task's captain is opened from its task record, never by hand.
+  if (!SIDE_ROLES.includes(input.role as SideRole) || (input.role === "captain") !== !!input.plannerTask) {
     throw new Error(
-      `Unknown side role '${input.role}'. Valid roles: ${SIDE_ROLES.join(", ")}.`,
+      `Unknown side role '${input.role}'. Valid roles: ${SIDE_ROLES.filter((r) => r !== "captain").join(", ")}.`,
     );
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
@@ -381,6 +382,7 @@ export async function runSideSpawn(
         project: input.project,
         name,
         base: resolveWorktreeBase(proj.path),
+        ...(input.plannerTask ? { reuse: true } : {}),
       })
     : proj.path;
 

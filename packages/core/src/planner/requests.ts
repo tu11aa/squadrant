@@ -45,7 +45,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-log": return { path: p.writeLog(text(m, "project"), parseDay(text(m, "day"))) };
     // ── sessions squadrant opens ──
     case "planner-brief": return p.brief(text(m, "project"), text(m, "task"));
-    case "planner-crew-starting": return p.crewStarting({ project: text(m, "project"), task: optional(m, "task"), parent: optional(m, "parent"), title: text(m, "title"), text: text(m, "text"), step: optional(m, "step"), by: m.by });
+    case "planner-crew-starting": return p.crewStarting({ project: text(m, "project"), task: optional(m, "task"), parent: optional(m, "parent"), title: text(m, "title"), text: text(m, "text"), step: optional(m, "step"), by: m.by, internal: m.internal === true });
     case "planner-start-ok": p.startOk(text(m, "project"), text(m, "task")); return ok;
     case "planner-start-failed": p.startFailed(text(m, "project"), text(m, "task"), text(m, "reason")); return ok;
     case "planner-holder": return p.holder(text(m, "project"), text(m, "task"), holder(m), m.inPlace === true);

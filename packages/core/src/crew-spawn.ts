@@ -165,6 +165,8 @@ export interface CrewSpawnInput {
    *  enabling the crew to `Read ./<basename>` without hunting the main checkout (#458).
    *  Ignored for --shared spawns and when absent. */
   taskFile?: string;
+  /** #1298: go on in this crew name's worktree when a first try left one. */
+  reuseWorktree?: boolean;
 }
 
 // ─── CrewSpawnDeps ───────────────────────────────────────────────────────────
@@ -693,6 +695,7 @@ export async function runCrewSpawn(
         project: input.project,
         name,
         base,
+        ...(input.reuseWorktree ? { reuse: true } : {}),
       })
     : proj.path;
 

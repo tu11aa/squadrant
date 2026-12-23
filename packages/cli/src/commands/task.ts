@@ -7,7 +7,7 @@ import {
   type PlannerAction, type PlannerActor, type PlannerDifficulty, type PlannerHorizon, type PlannerReply,
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, plannerActionHelp, statusText, taskText } from "@squadrant/core";
-import { commanderOn, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
+import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
 import { closeTaskSession, deliverToTask, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
 
@@ -133,6 +133,7 @@ const readStdin = async () => { let t = ""; for await (const c of process.stdin)
 /** Leave at once: an open socket or timer of a driver must not hold the daemon's run. */
 const hidden = (usage: string, run: (project: string, id: string, extra: string) => Promise<unknown>) =>
   taskCommand.command(usage, { hidden: true }).action(async (project: string, id: string, extra: unknown) => {
+    if (!process.env[PLANNER_INTERNAL_ENV]) throw new Error("only the daemon runs this; use 'squadrant task start', 'resume' or 'close'");
     const out = await run(project, id, typeof extra === "string" ? extra : "");
     if (typeof out === "string") await new Promise<void>((r) => process.stdout.write(`${out}\n`, () => r()));
     process.exit(0);

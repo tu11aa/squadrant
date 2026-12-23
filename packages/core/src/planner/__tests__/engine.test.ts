@@ -92,6 +92,15 @@ describe("only the operator's word", () => {
     expect(x.get("t1").stage).toBe("done");
   });
 
+  it("the commander cannot get past a plan by moving the task back and forth", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.plan-ready", id: "t1", note: "steps" }, captain("t1"));
+    x.act({ type: "task.move", id: "t1", to: "backlog" }, CMD);
+    expect(() => x.act({ type: "task.move", id: "t1", to: "progress" }, CMD)).toThrow(/own words/);
+    expect(x.get("t1").stage).toBe("backlog");
+  });
+
   it("the commander never carries an answer", () => {
     const x = world();
     x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
@@ -120,6 +129,58 @@ describe("only the operator's word", () => {
 
   it("nobody outside can claim to be the daemon", () => {
     expect(parseActor({ role: "daemon", via: "daemon" })).toEqual({ role: "session", via: "cli" });
+  });
+});
+
+describe("starting a crew on a task that exists", () => {
+  const spawn = (x: ReturnType<typeof world>, task: string, by: object) => () => x.engine.internal.crewStarting({ project: "alpha", task, title: "x", text: "x", by: by as never });
+  it("a captain cannot get past its own plan by putting a crew on its own task", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.plan-ready", id: "t1", note: "steps" }, captain("t1"));
+    expect(spawn(x, "t1", captain("t1"))).toThrow(/refused/);
+    expect(x.get("t1")).toMatchObject({ stage: "planning", holder: { name: "t1-x" } });
+  });
+  it("an unknown session, another captain and a crew cannot take over or reopen a task", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A" }); x.act({ type: "task.done", id: "t1" });
+    for (const by of [{ role: "session", via: "cli" }, captain("t9"), { role: "crew", via: "cli", task: "t9" }]) expect(spawn(x, "t1", by)).toThrow(/refused/);
+    expect(spawn(x, "t1", OP)).toThrow(/is in Done/);
+    expect(x.get("t1").stage).toBe("done");
+    expect(() => x.engine.internal.crewStarting({ project: "alpha", title: "x", text: "x", by: { role: "crew", via: "cli" } })).toThrow(/starts no crews/);
+  });
+  it("a captain starts, and starts again, a crew on its own waiting child", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "task.create", title: "Kid", parent: "t1" }, captain("t1"));
+    spawn(x, "t2", captain("t1"))();
+    expect(spawn(x, "t2", captain("t1"))).toThrow(/being started/);
+    x.engine.internal.stepFailed("alpha", "t2", "start", "no room");
+    spawn(x, "t2", captain("t1"))();
+    expect(x.get("t2").setup!.steps.map((s) => s.state)).toEqual(["ok", "running", "waiting"]);
+  });
+});
+
+describe("a task that ends or changes hands", () => {
+  it("no session opens on a task that was dropped while it was being started", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" });
+    x.act({ type: "task.drop", id: "t1" });
+    expect(() => x.run("t1")).toThrow(/was dropped meanwhile/);
+    expect(x.get("t1").holder).toBeUndefined();
+  });
+  it("a message on its way is withdrawn when the task ends or goes to another session", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "task.move", id: "t1", to: "backlog" });
+    x.act({ type: "task.start", id: "t1", as: "crew" }); // a new session: the stop was for the old one
+    expect(x.get("t1").messages.map((m) => [m.kind, m.state])).toEqual([["stop", "not-delivered"]]);
+    x.run("t1", "crew");
+    x.engine.internal.crewEvent(crewRecord("crew-t1", "done"), { type: "task.done", id: "crew-t1", resultRef: "", message: "ok" });
+    x.w.lights.t1 = "idle"; x.w.crews["crew-t1"] = crewRecord("crew-t1", "done");
+    x.act({ type: "task.redo", id: "t1", comment: "again" });
+    x.act({ type: "task.drop", id: "t1" });
+    expect(x.get("t1").messages.filter((m) => m.state === "pending")).toEqual([]);
   });
 });
 

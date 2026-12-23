@@ -2,7 +2,7 @@
 // started by the daemon (planner-host.ts): the drivers live at the CLI edge.
 import { existsSync } from "node:fs";
 import {
-  loadConfig, stateRoot, type PlannerHolder, type PlannerTask, captainTabTitle,
+  loadConfig, stateRoot, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
   deliverToSession, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
@@ -27,11 +27,17 @@ const hasConversation = (h: PlannerHolder | undefined): boolean => {
 };
 
 /** The side record of a task's session; made now for a session the operator opened. */
-function sideRecordOf(t: PlannerTask): SideRecord {
+export function sideRecordOf(t: PlannerTask): SideRecord {
   const h = t.holder!;
-  const name = h.side ?? sessionName(t.id, t.title);
-  const known = readSideRecord(stateRoot(), t.project, name);
-  if (known) return known;
+  const base = h.side ?? sessionName(t.id, t.title);
+  // A record of that name may belong to another session that held the task before; its conversation stays its own.
+  let name = base;
+  for (let n = 2; ; n++) {
+    const known = readSideRecord(stateRoot(), t.project, name);
+    if (!known) break;
+    if (known.sessionId === h.sessionId) return known;
+    name = `${base}-${n}`;
+  }
   const now = new Date().toISOString();
   const rec: SideRecord = {
     name, project: t.project, role: h.role === "captain" ? "captain" : "crew", topic: t.title, agent: h.agent,
@@ -54,9 +60,9 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   }
   const agent = loadConfig().defaults.roles?.captain?.agent ?? "claude";
   if (agent !== "claude") throw new Error(`a task's captain needs an agent whose session can be reopened; '${agent}' cannot (set defaults.roles.captain.agent to claude)`);
-  // A first try that never got a conversation left its record behind.
+  // A first try that never got a conversation left its record behind (one that has a conversation is reopened above).
   const stale = readSideRecord(stateRoot(), project, name);
-  if (stale) writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
+  if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
   const { config, deps } = sideDeps(project, agent, "captain", brief);
   await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
     ...deps,
@@ -102,8 +108,15 @@ export async function deliverToTask(project: string, id: string, from: string, t
   const h = t.holder;
   if (!h) throw new Error(`${id} has no session`);
   if (h.crewTaskId) {
-    const r = await runCrewSend(project, h.name, text);
-    if (r.stateWarning) throw new Error(r.stateWarning);
+    try {
+      // A state warning says the crew's record lags behind; the message itself has arrived.
+      const r = await runCrewSend(project, h.name, text);
+      if (r.stateWarning) console.error(r.stateWarning);
+    } catch (e) {
+      // Held at a prompt in the crew's session: a person decides there. Sending it again would only stack prompts.
+      if (!/^Message to crew '.*' is held: /.test((e as Error).message)) throw e;
+      console.error((e as Error).message);
+    }
     return;
   }
   const socket = h.side ? sideSocketPath(project, h.side) : h.socket;
@@ -123,7 +136,7 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   if (!h) throw new Error(`${id} has no session`);
   if (h.crewTaskId) { await runCrewClose(project, h.name); return; }
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
-  const title = h.role === "captain" ? captainTabTitle(project, h.name) : undefined;
+  const title = h.side ? sideRecordTitle({ project, name: h.side, role: h.role }) : undefined;
   const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title) ?? h.pane;
   if (!pane) throw new Error("its tab was not found");
   await runtime.closePane(pane);

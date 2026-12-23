@@ -48,6 +48,8 @@ describe("who is asking", () => {
     expect(role({})).toBe("operator");
     expect(role({ CLAUDECODE: "1" })).toBe("session");
     expect(role({ CLAUDE_CODE_SESSION_ID: "s" })).toBe("session");
+    for (const env of [{ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "alpha" }, { SQUADRANT_THREAD_ID: "x" }, { SQUADRANT_AGENT: "codex" }]) expect(role(env)).toBe("session");
+    expect(role({ SQUADRANT_CONFIG: "/x", SQUADRANT_WORKSPACE_DIR: "/y" })).toBe("operator"); // a dev shell
     expect(role({ SQUADRANT_ROLE: "captain" })).toBe("session"); // a captain of a project with the switch off
     expect(role({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" })).toBe("commander");
     expect(role(crew)).toBe("crew");

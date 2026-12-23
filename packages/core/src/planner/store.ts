@@ -16,6 +16,8 @@ export interface PlannerMeta {
   lastEvening?: Day;
   /** Every day before this one has its final daily log. */
   closedUpTo?: Day;
+  /** The goal scope the project was in when it was last looked at. */
+  scope?: string;
 }
 
 export interface EventQuery { since?: number; until?: number; task?: string; goal?: string; limit?: number }
@@ -110,6 +112,22 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
       return q.limit ? all.slice(-q.limit) : all;
     },
     goals: (scope: string): PlannerGoal[] => readJson<{ goals: PlannerGoal[] }>(goalsFile(scope))?.goals ?? [],
+    /** Goal ids are unique over all scopes: a project may join or leave a group and its links must still mean the same. */
+    newGoalId(): string {
+      const d = join(roots.docsRoot, "goals");
+      let max = 0;
+      for (const f of existsSync(d) ? readdirSync(d) : []) {
+        if (!f.endsWith(".json")) continue;
+        const goals = readJson<{ goals: PlannerGoal[] }>(join(d, f))?.goals;
+        if (!goals) throw new Error(`${join(d, f)} cannot be read; no goal was made`);
+        for (const g of goals) max = Math.max(max, Number(g.id.slice(1)) || 0);
+      }
+      return `g${max + 1}`;
+    },
+    removeGoal(scope: string, id: string): void {
+      const goals = readJson<{ goals: PlannerGoal[] }>(goalsFile(scope))?.goals;
+      if (goals?.some((g) => g.id === id)) writeJson(goalsFile(scope), { scope, goals: goals.filter((g) => g.id !== id) });
+    },
     putGoal(g: PlannerGoal): void {
       const file = goalsFile(g.scope);
       // Never write over goals that cannot be read: they are the operator's document.

@@ -16,7 +16,9 @@ export function plannerActor(via: PlannerActor["via"], word?: string, env: NodeJ
   if (env.SQUADRANT_CREW_TASK_ID) return { role: "crew", ...rest };
   if (env.SQUADRANT_PLANNER_TASK) return { role: env.SQUADRANT_PLANNER_ROLE === "captain" ? "captain" : "crew", task: env.SQUADRANT_PLANNER_TASK, ...rest };
   if (env.SQUADRANT_ROLE === "captain" && env.SQUADRANT_COMMANDER === "1") return { role: "commander", ...rest };
-  if (sessionId || env.CLAUDECODE || env.AI_AGENT || env.SQUADRANT_ROLE) return { role: "session", ...rest };
+  // Side sessions and threads run any agent, and codex crews share one server with no variables of their own.
+  const agent = Object.keys(env).some((k) => /^SQUADRANT_(SIDE|THREAD|ROLE|AGENT)/.test(k));
+  if (sessionId || env.CLAUDECODE || env.AI_AGENT || agent) return { role: "session", ...rest };
   return { role: "operator", ...rest };
 }
 

@@ -18,14 +18,14 @@ export const WED = new Date(2026, 11, 23, 9).getTime();
 export function world() {
   const root = mkdtempSync(join(tmpdir(), "planner-"));
   const store = createPlannerStore({ stateRoot: join(root, "state"), docsRoot: join(root, "docs") });
-  const w = { now: WED, lights: {} as Record<string, SessionLight>, crews: {} as Record<string, TaskRecord>, loose: [] as PlannerLooseSession[], copies: [] as string[] };
+  const GROUP: Record<string, string> = { alpha: "group:shop", beta: "group:shop", solo: "project:solo" };
+  const w = { group: GROUP, now: WED, lights: {} as Record<string, SessionLight>, crews: {} as Record<string, TaskRecord>, loose: [] as PlannerLooseSession[], copies: [] as string[] };
   const activity = (t: PlannerTask): SessionActivity | undefined => {
     const l = w.lights[t.id];
     const a = l && ({ starting: "starting", working: "busy", idle: "idle", needs: "waiting", closed: "ended" } as const)[l as "idle"];
     return a ? { paneKey: t.id, agent: "claude", project: t.project, role: "crew", sessionId: "s", pid: 1, procStart: null, activity: a, source: "hook", at: w.now } : undefined;
   };
   const factsOf = (t: PlannerTask): SessionFacts => ({ activity: activity(t), crew: t.holder?.crewTaskId ? w.crews[t.holder.crewTaskId] : undefined });
-  const GROUP: Record<string, string> = { alpha: "group:shop", beta: "group:shop", solo: "project:solo" };
   const engine = createPlannerEngine({
     store, now: () => w.now,
     scopeOf: (p) => GROUP[p], projectsOf: (s) => Object.keys(GROUP).filter((p) => GROUP[p] === s),

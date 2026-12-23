@@ -23,6 +23,8 @@ export interface WorktreeSpec {
   name: string;
   /** Branch to base the new crew branch on (GitFlow: "develop"). */
   base: string;
+  /** #1298: a second try of the same task goes on in the worktree the first one made. */
+  reuse?: boolean;
 }
 
 /** Deterministic worktree path: <repoRoot>/<worktreeDir>/<project>-<name>. */
@@ -96,6 +98,10 @@ export function addWorktree(spec: WorktreeSpec): string {
   ensureSpotlightExcluded(spec.repoRoot, spec.worktreeDir);
 
   const originalBranch = crewBranch(spec.name);
+  if (spec.reuse) {
+    const own = worktreePath(spec.repoRoot, spec.worktreeDir, spec.project, spec.name);
+    if (fs.existsSync(own) && worktreeBranch(own) === originalBranch) return own;
+  }
 
   let targetName = spec.name;
   let targetBranch = originalBranch;

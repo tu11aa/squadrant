@@ -13,5 +13,5 @@ export function toldLine(task: PlannerTask, goal: PlannerGoal | undefined, linke
 
 /** The facts whose change is worth a message. Counts and days left move on their own and are not. */
 export function toldFacts(task: PlannerTask, goal: PlannerGoal | undefined): string | undefined {
-  return goal?.state === "open" ? JSON.stringify([goal.id, goal.text, goal.horizon, goal.deadline, task.due ?? null]) : undefined;
+  return goal?.state === "open" ? JSON.stringify([goal.text, goal.horizon, goal.deadline, task.due ?? null]) : undefined;
 }

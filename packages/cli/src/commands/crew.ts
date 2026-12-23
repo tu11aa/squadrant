@@ -97,17 +97,17 @@ export async function runCrewSpawn(
   // #1298: the task is on record before anything is opened; a crew that a captain starts is a child of its task.
   const by = plannerActor("cli");
   const parent = by.role === "captain" ? by.task : undefined;
+  const internal = !!process.env[PLANNER_INTERNAL_ENV];
   const t = (await squadrantdCall({
-    kind: "planner-crew-starting", project: input.project, by, text: input.task,
+    kind: "planner-crew-starting", project: input.project, by, text: input.task, internal,
     // A brief seldom starts with a title; the name the captain gave says more.
     title: opts.title ?? (input.name && !/^crew-\d+$/.test(input.name) ? input.name.replace(/[-_]+/g, " ") : taskTitle(input.task)),
-    ...(opts.plannerTask ? { task: opts.plannerTask } : {}), ...(parent && opts.plannerTask !== parent ? { parent } : {}), ...(opts.step ? { step: opts.step } : {}),
+    ...(opts.plannerTask ? { task: opts.plannerTask } : {}), ...(parent && !opts.plannerTask ? { parent } : {}), ...(opts.step ? { step: opts.step } : {}),
   })) as PlannerTask;
   // The daemon passes the whole brief; a crew started by hand gets its goal line here.
   const { brief } = await plannerBrief(input.project, t.id);
-  const internal = !!process.env[PLANNER_INTERNAL_ENV];
   try {
-    const pane = await spawnCrew({ ...input, name: input.name ?? sessionName(t.id, t.title), task: internal ? input.task : brief, taskFile: undefined }, { ...opts, plannerTask: t.id });
+    const pane = await spawnCrew({ ...input, name: input.name ?? sessionName(t.id, t.title), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
     if (!internal) await squadrantdCall({ kind: "planner-start-ok", project: input.project, task: t.id });
     return pane;
   } catch (e) {
@@ -131,7 +131,7 @@ async function spawnCrew(
     opencode: createOpencodeDriver(),
   });
   let dispatched: TaskRecord | undefined;
-  const pane = await coreRunCrewSpawn(input, config, {
+  const spawned = coreRunCrewSpawn(input, config, {
     runtime,
     // AgentDriver satisfies ResolvedAgent structurally; `role: any` in ResolvedAgent
     // bridges the Role vs string gap — only "crew" is ever passed at call sites.
@@ -197,6 +197,11 @@ async function spawnCrew(
         );
       }
     },
+  });
+  const pane = await spawned.catch(async (e: Error) => {
+    // #1298: a crew that never opened must not read as one that is starting, or its task could never be retried.
+    if (opts.plannerTask && dispatched) await squadrantdCall({ kind: "event", project: input.project, event: { type: "task.failed", id: dispatched.id, error: e.message } }).catch(() => {});
+    throw e;
   });
   return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
 }

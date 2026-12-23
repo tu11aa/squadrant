@@ -147,15 +147,27 @@ export function createPlanner(deps: PlannerDeps) {
   // ── effects ────────────────────────────────────────────────────────────────
 
   const key = (p: string, id: string) => `${p}/${id}`;
-  /** Tasks whose session is being opened, closed or messaged right now: one thing at a time. */
-  const busy = new Set<string>();
+  /** What is being done to a task's session: opened, closed, messaged. One thing at a time, in order, none dropped. */
+  const busy = new Map<string, Promise<void>>();
   const lastTry = new Map<string, number>();
 
-  async function exclusive(project: string, id: string, f: () => Promise<void>): Promise<void> {
+  function exclusive(project: string, id: string, f: () => Promise<void>): Promise<void> {
     const k = key(project, id);
-    if (busy.has(k)) return;
-    busy.add(k);
-    try { await f(); } finally { busy.delete(k); }
+    const run = (busy.get(k) ?? Promise.resolve()).then(f);
+    const quiet: Promise<void> = run.catch(() => {}).then(() => { if (busy.get(k) === quiet) busy.delete(k); });
+    busy.set(k, quiet);
+    return run;
+  }
+  /** Nothing the daemon starts and forgets may reject unheard: that would end the daemon. */
+  const forget = (p: Promise<unknown>, what: string): void => { p.catch((e: unknown) => deps.log(`planner: ${what}: ${(e as Error).message}`)); };
+
+  /** A closed session reads as open for a few seconds more; what comes next must not take it for a live one. */
+  async function closed(project: string, id: string): Promise<void> {
+    for (let i = 0; i < 40; i++) {
+      const t = store.get(project, id);
+      if (!t || !isUp(t)) return;
+      await new Promise((r) => { setTimeout(r, 250).unref?.(); });
+    }
   }
 
   /** What a reopened session is told: everything it has not seen since the last message that arrived. */
@@ -212,15 +224,15 @@ export function createPlanner(deps: PlannerDeps) {
       case "judge": {
         const t = store.get(project, id)!;
         void deps.toCommander(project, `Judge this task: hard (a captain plans it with the operator) or easy (straight to a crew). Read it, decide, and call planner_do with action {"type":"task.judge","id":"${id}","difficulty":"hard" or "easy","why":"one line"}. Do nothing else for it.\n\n${taskBrief(t)}`)
-          .catch((err: unknown) => internal.stepFailed(project, id, "judge", (err as Error).message));
+          .catch((err: unknown) => internal.stepFailed(project, id, "judge", (err as Error).message)).catch((err: unknown) => deps.log(`planner: judging ${project}/${id}: ${(err as Error).message}`));
         return;
       }
-      case "start": void exclusive(project, id, () => start(project, id)); return;
+      case "start": forget(exclusive(project, id, () => start(project, id)), `starting ${project}/${id}`); return;
       case "into-role": intoRole(project, id); return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
-      case "resume": void exclusive(project, id, () => reopen(project, id)).catch(failed("reopening the session")); return;
-      case "close": if (host) void exclusive(project, id, () => host.close(project, id)).catch(failed("closing the session")); return;
-      case "pick": if (host) void host.pick(project, id, e.option).catch(failed("answering the dialog")); return;
+      case "resume": forget(exclusive(project, id, () => reopen(project, id)).catch(failed("reopening the session")), `reopening ${project}/${id}`); return;
+      case "close": if (host) forget(exclusive(project, id, async () => { await host.close(project, id); await closed(project, id); }).catch(failed("closing the session")), `closing ${project}/${id}`); return;
+      case "pick": if (host) forget(host.pick(project, id, e.option).catch(failed("answering the dialog")), `the dialog of ${project}/${id}`); return;
     }
   }
 
@@ -237,7 +249,7 @@ export function createPlanner(deps: PlannerDeps) {
     lastTry.set(k, now);
     const host = deps.host();
     if (!host) return;
-    void exclusive(t.project, t.id, async () => {
+    forget(exclusive(t.project, t.id, async () => {
       try {
         await host.deliver(t.project, t.id, m.from, m.text);
         internal.settle(t.project, t.id, m.id, "delivered");
@@ -247,7 +259,7 @@ export function createPlanner(deps: PlannerDeps) {
         internal.settle(t.project, t.id, m.id, "not-delivered", (e as Error).message);
         lastTry.delete(k);
       }
-    });
+    }), `a message to ${k}`);
   }
 
   function watchSetup(t: PlannerTask, now: number): void {
@@ -300,7 +312,7 @@ export function createPlanner(deps: PlannerDeps) {
         if (t.pr) {
           const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => undefined) : undefined;
           if (s) internal.prState(p, t.id, s);
-        } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p].path && (t.stage === "planning" || t.stage === "progress")) {
+        } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
           const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
           if (pr) internal.prFound(p, t.id, pr.url, pr.state);
@@ -354,16 +366,18 @@ export function createPlanner(deps: PlannerDeps) {
   let dailyAt = 0;
   function tick(): void {
     const now = deps.now();
+    for (const p of projects()) internal.syncScope(p);
     for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); pump(store.get(p, t.id)!, now); }
     announce(now);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
-    if (now - prAt >= PR_EVERY_MS) { prAt = now; void checkPrs(); }
+    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
   }
 
   // ── requests ───────────────────────────────────────────────────────────────
 
   function act(project: unknown, action: unknown, by: unknown): PlannerReply {
     const p = need(project);
+    internal.syncScope(p);
     let a = parseAction(action);
     if (a.type === "session.take") {
       // A session says who it is; what it says is checked against what runs, and the folder and socket come from there.
@@ -391,7 +405,7 @@ export function createPlanner(deps: PlannerDeps) {
       const parent = parentOf(t);
       return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}) }) };
     },
-    crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown }) =>
+    crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
     /** A crew that could not be spawned: its step says why. */
     startFailed: (project: string, id: string, reason: string) => internal.stepFailed(need(project), id, "start", reason),
@@ -451,6 +465,7 @@ export function createPlanner(deps: PlannerDeps) {
     },
     boot(): void {
       for (const p of projects()) {
+        internal.syncScope(p);
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }

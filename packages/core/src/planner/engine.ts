@@ -131,6 +131,10 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (settled.length > KEEP_MESSAGES) t.messages = t.messages.filter((m) => m.state === "pending" || settled.indexOf(m) >= settled.length - KEEP_MESSAGES);
     deps.copy?.(t, "message", { from, text });
   }
+  /** What was still on its way when the task or its session changed is no longer for anyone. */
+  function withdraw(t: PlannerTask, reason: string): void {
+    for (const m of t.messages) if (m.state === "pending") Object.assign(m, { state: "not-delivered", reason, settledAt: deps.now() });
+  }
   const step = (t: PlannerTask, key: SetupStepKey) => t.setup?.steps.find((s) => s.key === key);
   const live = (t: PlannerTask) => !!t.holder && !["none", "closed", "failed"].includes(deps.view(t).light);
 
@@ -153,7 +157,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     // An accepted plan stays accepted: a captain that comes back goes on building.
     t.stage = as === "captain" && !t.plan?.acceptedAt ? "planning" : "progress";
     // A different role is a new session; the same one is reopened.
-    if (t.holder && t.holder.role !== as) delete t.holder;
+    if (t.holder && t.holder.role !== as) { withdraw(t, "it was for the session before"); delete t.holder; delete t.told; }
     else if (t.holder) message(t, "note", "operator", "The operator started this task again. Go on from where you stopped.");
     delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.endedAt;
   }
@@ -161,11 +165,15 @@ export function createPlannerEngine(deps: EngineDeps) {
   // ── who may do what ────────────────────────────────────────────────────────
 
   /** The actor to record, or a refusal. Decided here, in the daemon, never only in a prompt. */
-  function authorize(a: PlannerAction, by: PlannerActor, project: string): PlannerActor {
-    if (by.role === "daemon" ) return by;
+  function identify(project: string, by: PlannerActor): { who: PlannerActor; held?: PlannerTask } {
     // A session id that holds a task speaks for that task, whatever role it claims.
     const held = by.sessionId ? store.list(project).find((t) => t.holder?.sessionId === by.sessionId && t.stage !== "done" && t.stage !== "dropped") : undefined;
-    const who: PlannerActor = held && by.role !== "commander" ? { ...by, role: held.holder!.role === "session" ? "session" : held.holder!.role, task: held.id } : by;
+    return held && by.role !== "commander" ? { who: { ...by, role: held.holder!.role, task: held.id }, held } : { who: by };
+  }
+
+  function authorize(a: PlannerAction, by: PlannerActor, project: string): PlannerActor {
+    if (by.role === "daemon") return by;
+    const { who, held } = identify(project, by);
     const no = (why: string): never => { throw new Error(`refused: ${why}`); };
 
     if (who.role === "operator") {
@@ -525,6 +533,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.stage = stage;
     t.endedAt = deps.now();
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
+    withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
     if (t.holder && working) message(t, "stop", "operator", stage === "done" ? "The operator marked this task done. Stop here." : "The operator dropped this task. Stop at the next safe point; delete nothing.");
     save(t, stage === "done" ? "task.done" : "task.dropped", stage === "done" ? "Done" : "Dropped", by);
   }
@@ -556,6 +565,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (v.column === "backlog") {
       if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
       const as = t.parent ? "crew" : "captain";
+      // Past planning without a plan step is the operator's decision, like accepting a plan.
+      if (to === "progress") authorize({ type: "task.accept-plan", id: t.id }, by, t.project);
       if (to === "progress") t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
       return start(t, as, by, effects);
     }
@@ -586,9 +597,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function goalAction(project: string, a: Extract<PlannerAction, { type: `goal.${string}` }>, by: PlannerActor): PlannerReply {
     const today = dayOf(deps.now());
     if (a.type === "goal.create") {
-      const scope = deps.scopeOf(project);
-      const n = Math.max(0, ...store.goals(scope).map((g) => Number(g.id.slice(1)) || 0)) + 1;
-      const g: PlannerGoal = { id: `g${n}`, scope, text: a.text.trim(), horizon: a.horizon, deadline: a.deadline ?? periodEnd(a.horizon, today), state: "open", createdAt: deps.now(), carried: 0, history: [] };
+      const g: PlannerGoal = { id: store.newGoalId(), scope: deps.scopeOf(project), text: a.text.trim(), horizon: a.horizon, deadline: a.deadline ?? periodEnd(a.horizon, today), state: "open", createdAt: deps.now(), carried: 0, history: [] };
       saveGoal(project, g, "goal.created", `Goal for ${PERIOD_NAME[g.horizon]} created`, by);
       return { message: `${g.id}: a goal for ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
     }
@@ -630,14 +639,26 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   const internal = {
     /** A crew is being started by a session or the CLI: its task exists before it does. */
-    crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: PlannerActor }): PlannerTask {
+    crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: PlannerActor; internal?: boolean }): PlannerTask {
       let t: PlannerTask;
+      const { who } = identify(o.project, o.by);
       if (o.task) {
         t = need(o.project, o.task);
-        if (o.parent && t.parent !== o.parent) throw new Error(`${t.id} is not a child of ${o.parent}`);
+        if (o.internal) { // the daemon's own start of this task
+          if (step(t, "start")?.state !== "running") throw new Error(`${t.id} is not being started`);
+          return t;
+        }
+        // Starting a crew on a task that exists is starting that task: the same people, the same state.
+        if (who.role !== "operator" && who.role !== "commander" && !(who.role === "captain" && t.parent === who.task)) throw new Error(`refused: ${t.id} is not a child task of yours`);
+        const failed = t.setup?.steps.some((s) => s.state === "failed");
+        if (t.setup && !failed) throw new Error(`${t.id} is being started`);
+        if (t.stage !== "backlog" && !failed) throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in the backlog`);
+        if (live({ ...t, setup: undefined })) throw new Error(`${t.id} is held by ${holderSays(t)}; start it with 'squadrant task start ${t.id}'`);
+        delete t.holder;
         if (o.step) t.step = o.step;
-        if (t.setup) return t; // the daemon started this one
       } else {
+        if (who.role === "crew") throw new Error("refused: a crew starts no crews");
+        if (o.parent && who.role === "captain" && o.parent !== who.task) throw new Error("refused: a captain starts crews for its own task only");
         if (o.parent) checkParent(o.project, o.parent);
         t = blank(o.project, o.title, o.text, o.by);
         t.difficulty = "easy";
@@ -654,6 +675,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     /** The session is about to be launched: who it is, and what its brief says about the goal. */
     holder(project: string, id: string, h: PlannerHolder, inPlace = false): PlannerTask {
       const t = need(project, id);
+      if (t.stage === "done" || t.stage === "dropped") throw new Error(`${t.id} was ${t.stage === "done" ? "marked done" : "dropped"} meanwhile; no session is opened`);
       // Once squadrant launches it, it listens on the socket of its side record; it leaves the operator's own tab
       // unless it is restarted right there.
       const pane = inPlace ? t.holder?.pane : undefined;
@@ -794,6 +816,36 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.setup && t.finished) { delete t.setup; store.put(t); }
         else if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
       }
+    },
+    /**
+     * The project joined, left or changed its group. Its goals go with it: its own ones move into the new scope with
+     * their ids; of a group that others still use, it takes its own copy of each goal its tasks are linked to.
+     * Written to the new place before it leaves the old one, so a stop in between loses nothing.
+     */
+    syncScope(project: string): void {
+      const now = deps.scopeOf(project);
+      const was = store.meta(project).scope;
+      if (was === now) return;
+      if (was) {
+        const shared = was.startsWith("group:") && deps.projectsOf(was).some((p) => p !== project);
+        const where = now.startsWith("group:") ? `the group ${now.slice(6)}` : project;
+        const linked = store.list(project).filter((t) => t.goal);
+        for (const g of store.goals(was)) {
+          if (!shared) {
+            const moved = { ...g, scope: now };
+            if (g.state === "open") saveGoal(project, moved, "goal.moved", `Goal went with ${project} to ${where}`, DAEMON); else store.putGoal(moved);
+            store.removeGoal(was, g.id);
+            continue;
+          }
+          const mine = linked.filter((t) => t.goal === g.id);
+          if (!mine.length) continue;
+          const copy = { ...g, id: store.newGoalId(), scope: now, history: [...g.history] };
+          saveGoal(project, copy, "goal.created", `${project} left ${was.slice(6)} and keeps its own copy of ${g.id}`, DAEMON);
+          for (const t of mine) { t.goal = copy.id; save(t, "task.linked", `Linked to the copy ${copy.id} of ${g.id}: ${g.text}`, DAEMON); }
+        }
+      }
+      store.patchMeta(project, { scope: now });
+      refreshTold(project);
     },
     /** A due date passed while the task was open. */
     roll(project: string, today: Day): void {

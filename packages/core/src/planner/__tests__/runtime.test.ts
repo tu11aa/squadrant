@@ -13,11 +13,12 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
-    fail: {} as Partial<Record<"start" | "deliver" | "resume", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
   const step = async (what: "start" | "deliver" | "resume" | "close" | "pick", line: string) => {
     s.calls.push(line);
     if (s.hang) await new Promise(() => {});
+    if (s.gate) await s.gate;
     const why = s.fail[what as "start"];
     if (why) throw new Error(why);
   };
@@ -62,7 +63,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     planner.onCrewEvent(rec, ev);
     return planner.routeNotice({ project: "alpha", message, record: rec, event: ev });
   };
-  return { s, planner, tick, act, task, captainUp, crewUp, crewSays };
+  return { s, config, planner, tick, act, task, captainUp, crewUp, crewSays };
 }
 
 describe("starting", () => {
@@ -144,6 +145,46 @@ describe("starting", () => {
     await a.act({ type: "task.retry", id: "t1" });
     expect(a.s.intoRole).toEqual(["t1", "t1"]);
     expect(a.s.calls.filter((c) => !c.startsWith("bind"))).toEqual([]);
+  });
+});
+
+describe("one thing at a time", () => {
+  it("a start asked for while the session is being closed waits its turn and is not lost", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
+    const pane = taskPaneKey("alpha", "t1");
+    a.s.activity[pane] = "idle";
+    let release = () => {};
+    a.s.gate = new Promise<void>((r) => { release = r; });
+    await a.act({ type: "task.close-session", id: "t1" });
+    await a.act({ type: "task.move", id: "t1", to: "backlog" });
+    await a.act({ type: "task.start", id: "t1" });
+    expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
+    a.s.activity[pane] = "ended"; a.s.gate = undefined; release();
+    await flush();
+    expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(2);
+    expect(a.task("t1").setup!.steps.find((x) => x.key === "start")!.state).toBe("ok");
+  });
+
+  it("a crew whose tab never opened can be tried again", async () => {
+    const a = setup();
+    a.s.fail.start = "no tab";
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" });
+    a.planner.holder("alpha", "t1", { role: "crew", name: "t1", crewTaskId: "c", agent: "claude", sessionId: "s" });
+    a.s.crews.c = crewRecord("c", "failed");
+    delete a.s.fail.start;
+    await a.act({ type: "task.retry", id: "t1" });
+    expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(2);
+  });
+
+  it("a project taken out of the config while a PR is checked does not end the daemon", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
+    await a.act({ type: "task.create", title: "B", start: true, difficulty: "hard" }); await a.captainUp("t2");
+    for (const id of ["t1", "t2"]) a.planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: id, cwd: `/w/alpha/.worktrees/${id}` });
+    const check = a.planner.checkPrs();
+    delete (a.config.projects as Record<string, unknown>).alpha;
+    await expect(check).resolves.toBeUndefined();
   });
 });
 

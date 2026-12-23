@@ -57,9 +57,9 @@ const stepFailed = (t) => t.setup?.steps.some((s) => s.state === "failed");
 const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 const rows = [];
-let bad = 0;
+class NotProven extends Error {}
 async function check(name, f) {
-  try { rows.push(["pass", name, String((await f()) ?? "")]); } catch (e) { bad++; rows.push(["FAIL", name, e.message]); }
+  try { rows.push(["pass", name, String((await f()) ?? "")]); } catch (e) { rows.push([e instanceof NotProven ? "not proven" : "FAIL", name, e.message]); }
 }
 const expect = (ok, what) => { if (!ok) throw new Error(`expected ${what}`); };
 async function refused(p, re) { try { await p; } catch (e) { expect(re.test(e.message), `a refusal like ${re}, got: ${e.message}`); return e.message; } throw new Error("was accepted"); }
@@ -124,8 +124,11 @@ await check("let a goal go", async () => { const g = (await act({ type: "goal.cr
 await check("mark a goal reached", async () => { const g = (await act({ type: "goal.create", text: "Won", horizon: "day" })).goal; return (await act({ type: "goal.reach", id: g.id })).message; });
 await check("delete a goal; it stays in the history", async () => { const g = (await act({ type: "goal.create", text: "Oops", horizon: "day" })).goal; await act({ type: "goal.delete", id: g.id }); const v = (await board()).goals.find((x) => x.id === g.id); expect(v.state === "deleted" && v.history.length === 2, "a deleted goal with two events"); });
 await check("plan this goal", async () => { const r = await act({ type: "task.create", title: "Three screens", difficulty: "hard", goal, start: true }); expect(r.task.setup.as === "captain" && r.task.goal === goal, "a captain, linked"); return r.message; });
-await check("session without a card: make a card", async () => { const s = (await board()).loose[0]; if (!s) return refused(act({ type: "session.adopt", sessionId: "none" }), /without a task/); const r = await act({ type: "session.adopt", sessionId: s.sessionId, title: "Made from a session" }); expect((await card(r.task.id)).holder.sessionId === s.sessionId, "it to hold the card"); return r.message; });
-await check("session without a card: dismiss", async () => { const s = (await board()).loose[0]; if (!s) return refused(act({ type: "session.dismiss", sessionId: "none" }), /without a task/); await act({ type: "session.dismiss", sessionId: s.sessionId }); expect(!(await board()).loose.some((x) => x.sessionId === s.sessionId), "it to be gone from the list"); });
+// These two need an ordinary Claude session running in the project's folder; open two to prove both.
+const loose = async () => { const s = (await board()).loose[0]; if (!s) throw new NotProven(`no ordinary session runs in ${join(root, project)}; open one there and run this again`); return s; };
+await check("a session nobody knows is refused", async () => { await refused(act({ type: "session.adopt", sessionId: "none-such" }), /without a task/); return refused(act({ type: "session.dismiss", sessionId: "none-such" }), /without a task/); });
+await check("session without a card: make a card", async () => { const s = await loose(); const r = await act({ type: "session.adopt", sessionId: s.sessionId, title: "Made from a session" }); expect((await card(r.task.id)).holder.sessionId === s.sessionId, "it to hold the card"); return r.message; });
+await check("session without a card: dismiss", async () => { const s = await loose(); await act({ type: "session.dismiss", sessionId: s.sessionId }); expect(!(await board()).loose.some((x) => x.sessionId === s.sessionId), "it to be gone from the list"); return s.name; });
 await check("notifications and history: every change with its time and who made it", async () => { const e = await ask({ kind: "planner-events", project }); expect(e.length > 60 && e.every((x) => x.at && x.by?.role && x.text) && e.every((x, i) => !i || x.seq === e[i - 1].seq + 1), "a whole log"); expect(e.some((x) => x.by.role === "operator" && x.by.via === "board"), "the board as the way in"); return `${e.length} events`; });
 
 const b = await board();
@@ -141,5 +144,6 @@ await check("the board has everything a card and the sidebar draw", () => {
 
 if (process.argv.includes("--json")) console.log(JSON.stringify(b, null, 2));
 for (const [r, name, out] of rows) console.log(`${r}  ${name}${out ? `: ${out.slice(0, 150)}` : ""}`);
-console.log(`\n${rows.length - bad} of ${rows.length} passed`);
-process.exit(bad ? 1 : 0);
+const n0 = (k) => rows.filter(([r]) => r === k).length;
+console.log(`\n${n0("pass")} of ${rows.length} passed${n0("not proven") ? `, ${n0("not proven")} not proven` : ""}${n0("FAIL") ? `, ${n0("FAIL")} FAILED` : ""}`);
+process.exit(n0("FAIL") ? 1 : 0);
