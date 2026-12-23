@@ -31,11 +31,13 @@ function lastReconcile(): number | null {
 /** The host's tick. Remembers its own last start, so a run that fails is not started again every minute. */
 export function createWorkspaceTick(cli: string, log: (m: string) => void): () => void {
   let started: number | null = null;
+  let said = ""; // a failure that repeats every tick (a Node without node:sqlite) is logged once
+  const once = (m: string) => { if (m !== said) log((said = m)); };
   return () => {
     const now = Date.now();
     if (started !== null && now - started <= RECONCILE_EVERY_MS) return;
     const ran = maybeSpawnWorkspaceReconcile({
-      now: () => now, catalogExists, lastRun: lastReconcile, log,
+      now: () => now, catalogExists, lastRun: lastReconcile, log: once,
       spawn: () => {
         const child = spawn(process.execPath, [cli, "workspace", "reconcile"], { stdio: "ignore", detached: true });
         child.on("error", (e) => log(`workspace reconcile did not start: ${e.message}`));

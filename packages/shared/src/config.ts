@@ -499,6 +499,13 @@ export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
     const raw = readConfigFileSync(configPath);
     const config = JSON.parse(raw) as SquadrantConfig;
 
+    // A hand-written config may hold only "projects": fill what code reads unguarded, in memory only.
+    const fallback = getDefaultConfig();
+    config.commandName ??= fallback.commandName;
+    config.hubVault ??= fallback.hubVault;
+    config.projects ??= {};
+    config.defaults ??= fallback.defaults;
+
     // Backward compat: migrate models → roles if roles not set
     if (config.defaults.models && !config.defaults.roles) {
       const m = config.defaults.models;

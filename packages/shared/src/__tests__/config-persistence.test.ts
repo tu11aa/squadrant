@@ -18,6 +18,18 @@ describe("config persistence", () => {
     expect(shared.loadConfig(file).projects).toEqual({});
   });
 
+  // A hand-written config may hold only what its author cares about.
+  it.each(["defaults", "projects", "hubVault", "commandName"] as const)("fills a missing %s in memory, keeps the rest and writes nothing", (section) => {
+    const body = { ...shared.getDefaultConfig(), projects: { a: { path: "/a", captainName: "a-captain" } } } as Record<string, unknown>;
+    delete body[section];
+    const text = JSON.stringify(body);
+    fs.writeFileSync(file, text);
+    const config = shared.loadConfig(file);
+    expect(config[section]).toEqual(section === "projects" ? {} : shared.getDefaultConfig()[section]);
+    if (section !== "projects") expect(config.projects.a?.captainName).toBe("a-captain");
+    expect(fs.readFileSync(file, "utf-8")).toBe(text);
+  });
+
   it("throws a typed error naming the path for a file it cannot parse", () => {
     fs.writeFileSync(file, '{"projects": {"a":');
     expect(() => shared.loadConfig(file)).toThrow(shared.ConfigUnreadableError);

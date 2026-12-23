@@ -9,13 +9,14 @@ import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js"
 import { renderPage } from "./page.js";
 import { preview } from "./preview.js";
 import { formatSize, reconcile, status } from "./retention.js";
-import { catalogExists, openStore } from "./store.js";
+import { catalogExists, openStore, requireSqlite } from "./store.js";
 import type { Item } from "./types.js";
 
 const roots = (kinds: Kinds): Root[] => allRoots(kinds, Object.keys(loadConfig().projects));
 
 /** Opened per call and closed again, so a scan in another process is seen at once. ctx is null when there is no catalog. */
 function read<T>(fn: (ctx: Ctx | null, kinds: Kinds) => T): T {
+  requireSqlite(); // the tab and the Home card say why, even before there is a catalog
   const kinds = loadKinds(undefined, { create: false });
   if (!catalogExists()) return fn(null, kinds);
   const store = openStore(undefined, { readOnly: true });

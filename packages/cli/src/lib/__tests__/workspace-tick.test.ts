@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { maybeSpawnWorkspaceReconcile, RECONCILE_EVERY_MS } from "../workspace-tick.js";
+import { createWorkspaceTick, maybeSpawnWorkspaceReconcile, RECONCILE_EVERY_MS } from "../workspace-tick.js";
 
 const HOUR = 3_600_000, NOW = 1_800_000_000_000;
 const deps = (lastRun: () => number | null, exists = true) => ({ now: () => NOW, catalogExists: () => exists, lastRun: vi.fn(lastRun), spawn: vi.fn(), log: vi.fn() });
@@ -26,6 +27,17 @@ describe("maybeSpawnWorkspaceReconcile", () => {
     expect(maybeSpawnWorkspaceReconcile(d)).toBe(false);
     expect(d.log).toHaveBeenCalledWith(expect.stringContaining("locked"));
     expect(d.spawn).not.toHaveBeenCalled();
+  });
+
+  it("the daemon logs a catalog it cannot open once, not on every tick", () => {
+    const root = mkdtempSync(join(tmpdir(), "sq-tick-"));
+    vi.stubEnv("SQUADRANT_WORKSPACE_DIR", root);
+    mkdirSync(join(root, ".catalog", "catalog.db"), { recursive: true }); // there, but it can never be opened
+    const log = vi.fn(), tick = createWorkspaceTick("unused", log);
+    tick(); tick(); tick();
+    expect(log).toHaveBeenCalledTimes(1);
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true }); // the directory this test made just above
   });
 
   it("the daemon runs it on the 60 s tick", () => {
