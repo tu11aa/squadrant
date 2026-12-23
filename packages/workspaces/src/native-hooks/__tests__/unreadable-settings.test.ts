@@ -16,7 +16,7 @@ describe("installClaudeHooks on a settings file it cannot use", () => {
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it.each([['{"permissions": {"allow": ["Bash"]},}'], ["[1, 2]"], ["null"]])("leaves %s byte-identical and logs one line", (body) => {
+  it.each([['{"permissions": {"allow": ["Bash"]},}'], ["[1, 2]"], ["null"], ['{"hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "squadrant hooks claude workspace-turn-end"}]}]},}']])("leaves %s byte-identical and logs one line", (body) => {
     fs.writeFileSync(settingsPath, body);
     install();
     expect(fs.readFileSync(settingsPath, "utf-8")).toBe(body);

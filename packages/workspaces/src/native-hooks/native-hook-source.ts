@@ -241,7 +241,7 @@ const isInstalledHookCommand = (command: unknown, sub: string): boolean =>
   typeof command === "string" && new RegExp(`(^squadrant|dist/index\\.js'?) (hooks|gate) claude ${sub}$`).test(command);
 
 // The lifecycle subs a crew depends on (the rest are context injection and compaction).
-const LIFECYCLE_SUBS = new Set(["prompt-submit", "stop", "notification", "ask-question", "session-end", "stop-failure", "post-tool-failure"]);
+const LIFECYCLE_SUBS = new Set(["prompt-submit", "stop", "notification", "ask-question", "permission-request", "session-end", "stop-failure", "post-tool-failure"]);
 
 /**
  * True when the global install has every lifecycle hook a crew needs, so the crew must not install its own copy.

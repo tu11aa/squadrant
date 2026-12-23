@@ -18,6 +18,9 @@ describe("hook invocations skip the startup sync", () => {
 
   it.each([
     [["hooks", "claude", "pre-tool-use"]],
+    [["hooks", "claude", "workspace-session-start"]],
+    [["hooks", "claude", "workspace-record"]],
+    [["hooks", "claude", "workspace-turn-end"]],
     [["gate", "claude", "permission-request"]],
     [["crew", "_hook", "PostToolUse"]],
   ])("%j writes no runtime copy", (args) => {
