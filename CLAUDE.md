@@ -27,6 +27,10 @@ Seven packages in a one-way DAG: `shared ◄ core ◄ {agents, workspaces, web} 
 
 Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon). See [architecture diagram](docs/diagrams/2026-08-22-squadrant-architecture.html).
 
+## Where data goes (#1295)
+
+System data (state, queues, logs) goes in `~/.local/state/squadrant/`, settings in `~/.config/squadrant/`, and the operator's own documents in `~/squadrant/`. If losing a file would lose something the operator made, decided or wants to read again, it is a document. Rules and the per-module table: [docs/reference.md](docs/reference.md#where-a-module-stores-data-1295).
+
 ## Telegram (opt-in, #65)
 
 Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`/`state`/`bridge`/`setup`) and is wired into the daemon by the CLI host (`squadrantd.ts`) — a daemon-internal `TelegramBridge`, **not** a separate process. Outbound crew lifecycle events push to a per-project forum topic; inbound replies become a `captain.message` mailbox entry delivered to the captain pane. It is constructed only when `config.telegram` is present (zero behavior change otherwise) and uses plain `fetch` — no runtime SDK (`@grammyjs/types` is a dev-only type dep). Set up via `squadrant telegram setup` (interactive wizard) then `squadrant telegram link <project>` / `squadrant telegram status`; full guide + config block in [docs/reference.md](docs/reference.md#telegram-two-way-opt-in).

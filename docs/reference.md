@@ -32,6 +32,7 @@ guided first run — come back here when you need the details.
   - [Workspace catalog (#1268)](#workspace-catalog-1268)
   - [Knowledge System (opt-in writes)](#knowledge-system-opt-in-writes)
   - [Session Continuity](#session-continuity)
+  - [Where a module stores data (#1295)](#where-a-module-stores-data-1295)
   - [Runtime state (`~/.local/state/squadrant`, #983)](#runtime-state-localstatesquadrant-983)
 - [Dev daemon (`squadrant dev`)](#dev-daemon-squadrant-dev-1046)
 - [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150)
@@ -1160,6 +1161,48 @@ What each session gets:
 - **Handoff files** — captain writes context on shutdown, reads on startup (`~/squadrant/workspace/<p>/handoff.json`, archived to `handoffs/`)
 - **Session freshness** — auto-detects new day or template changes, forces fresh context. A claude captain resumes with `-c` only when `~/.claude/projects/<cwd>/` already holds a transcript; otherwise it starts fresh, so a boot that never started claude can't leave the next launch stuck on "No conversation found to continue" (#999)
 - **claude-mem** — cross-session memory via MCP plugin
+
+### Where a module stores data (#1295)
+
+Every package, module or integration keeps three things apart, from its first version:
+
+| What it writes | Where |
+|---|---|
+| **System**: state, queues, records, logs | `~/.local/state/squadrant/<module>/` |
+| **Config**: settings | `~/.config/squadrant/` |
+| **Documents**: the operator's own data | `~/squadrant/<module>/` |
+
+Not sure whether a file is system data or a document? Ask: **if this file disappeared, would the operator lose something they made, decided or want to read again?** Yes: it is the operator's data and goes in `~/squadrant/`. No, squadrant can make it again or go on without it: it goes in a system folder. Which package writes the file does not matter: the knowledge base is a package too, and its rules are still the operator's.
+
+| Place | What it holds | Back it up? |
+|---|---|---|
+| `~/squadrant/<module>/` | documents: the operator's data, one folder per package or module | yes |
+| `~/.config/squadrant/` | settings: what the operator chooses about how squadrant behaves | yes |
+| `~/.local/state/squadrant/<module>/` | what squadrant needs to run: queues, records, cursors, logs | no |
+| `~/.cache/squadrant/<module>/` | copies that can be rebuilt at any time | no |
+| `<repo>/docs/` | documents that belong to the code | with the repo |
+
+Where each module's data is today. State paths are relative to the [state root](#runtime-state-localstatesquadrant-983); some older ones sit directly in it rather than in a module folder.
+
+| Module | Operator's data in `~/squadrant/` | System data |
+|---|---|---|
+| Workspace (documents) | `workspace/<project>/artifacts/<kind>/`, and the index with how they were sorted (`workspace/.catalog/`, `workspace/kinds.yaml`) | none |
+| Knowledge base | `kb/<name>/`, `kb/_user/` (profile) | usage log (`audit/`), `verdicts/`, `knowledge-schedule.json`; search index in `~/.cache/squadrant/index/` |
+| Threads and side sessions | the decision or the report, as a workspace document | the session record and sockets (`<project>/threads/`, `<project>/side/`) |
+| Crews | briefs and reports, as workspace documents | task records and briefs as sent (`<project>/`), result messages (`_results/`), mailbox (`inbox/`) |
+| GitHub reactor | none | pools, sources, cursors (`reactor/`) |
+| Telegram | none | topics, offsets (`telegram-state.json`) |
+
+Rules for a new module or integration:
+
+1. Answer the question above for every file, before writing the first one. A module may use both sides.
+2. Use the shared path helpers (`stateRoot()`, `workspaceRoot()`, `kbPath()`) and their environment overrides. Never build these paths by hand.
+3. Never write the operator's data into state, cache, config or a temp folder.
+4. Something readable that comes out of system data (a decision, a report) is saved as a workspace document.
+5. One writer per file.
+6. Tests use temp folders only. `test/setup-env.ts` points `HOME` and the path overrides at temp dirs, and a test that writes into the real folders fails.
+7. Never delete the operator's data by itself. System data may have an age or size limit; write that limit in this reference.
+8. Add the module's row to the table above in the same PR.
 
 ### Runtime state (`~/.local/state/squadrant`, #983)
 
