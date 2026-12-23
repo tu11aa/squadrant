@@ -1806,7 +1806,7 @@ If the topic already contains all of this, it confirms and proceeds. Otherwise i
 1. Side session produces a result (root cause / artifact).
 2. Session asks: "Notify the primary captain now? (y/n)"
 3. On yes:
-   - Writes durable record: {spokeVault}/side-handoffs/<topic>.md
+   - Writes the full report into the project's workspace: `record-side-handoff.sh <workspace> <topic> <role> "<summary>" - <<'SIDE_REPORT'` (the script asks `squadrant workspace new` for the path and prints it)
    - Sends: squadrant runtime send <project> "🗒 Side handoff [<role>] — <topic> ..."
 4. Primary captain receives handoff delivered daemon-direct via cmux (#332).
 5. Captain does NOT auto-spawn a crew — waits for user's go.
@@ -1819,6 +1819,7 @@ If the topic already contains all of this, it confirms and proceeds. Otherwise i
 Summary: <one-line summary>
 Artifacts: <gh issue #NNN | spec: path/to/file.md | …>
 Next: <recommended next action>
+Report: <the path the script printed>
 ```
 
 ### Structured handoff format (debug)
@@ -1828,7 +1829,15 @@ Next: <recommended next action>
 Root cause: <one-line root cause>
 Artifacts: <failing test path | instrumentation: <file> | draft patch: scratch branch crew/<name> | issue #NNN>
 Next: <what a crew should implement to fix this>
+Report: <the path the script printed>
 ```
+
+### The full report
+
+The message above stays short; the report holds the whole result, so the operator can find later what was decided and where the documents are. Write it in plain words, not as a transcript, and leave out a section with nothing in it.
+
+- Research: Decided (each decision with its reason, and who decided), Findings, Rejected options, Documents and issues (path or link, one line on each), Open questions, Next step.
+- Debug: Root cause, Evidence, How to reproduce, Rejected causes, Documents, patches and issues, Next step.
 
 ## Spawn by the primary captain
 

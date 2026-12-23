@@ -296,6 +296,15 @@ describe("threadEventHandler and openPaneRecords", () => {
     return threadEventHandler({ route, stateRoot: root, now: () => NOW, log: () => {}, workspaceDir: () => ws });
   }
 
+  it("saves the decision document on the event path (#1292)", async () => {
+    writeThread(root, rec());
+    const save = vi.fn(() => "/doc.md");
+    const { route } = fakeRoute(() => picked({ status: "done" }));
+    const h = threadEventHandler({ route, stateRoot: root, now: () => NOW, log: () => {}, workspaceDir: () => ws, saveDecisionDocument: save });
+    expect(await h(park())).toEqual({ ok: true });
+    expect(save).toHaveBeenCalledWith("app", "Auth cache", expect.stringContaining("Yes, 10 min"));
+  });
+
   it("a genuine park delivers one message", async () => {
     writeThread(root, rec());
     expect(await handler()(park())).toEqual({ ok: true });

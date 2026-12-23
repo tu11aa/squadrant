@@ -105,6 +105,8 @@ export interface SquadrantdOpts {
    *  Supplied by the host (the session registry lives in the CLI package). Absent ⇒
    *  the context advisor is not constructed — zero behavior change. Suggest/warn only. */
   captainTranscript?: (project: string) => string | null;
+  /** #1292: writes a parked pane thread's decision document. Supplied by the host (the catalog is not core's). */
+  saveDecisionDocument?: import("../threads.js").SaveDecisionDocument;
 }
 
 export function defaultIsPidAlive(pid: number): boolean {

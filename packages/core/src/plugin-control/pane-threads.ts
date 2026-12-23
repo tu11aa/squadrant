@@ -5,7 +5,7 @@ import type { RuntimeDriver } from "@squadrant/shared";
 import { appendCaptainMessage } from "../mailbox.js";
 import {
   assertThreadCap, buildThreadPrompt, closeThread, listThreads, parkThread, parseDecisionRecord, readThread, removeThread, threadIdFor, writeThread,
-  type ThreadRecord,
+  type SaveDecisionDocument, type ThreadRecord,
 } from "../threads.js";
 import type { PluginEventReply, PluginOffer, PluginResult, PluginRoute, PluginThreadRef } from "./types.js";
 
@@ -30,6 +30,7 @@ export interface PaneThreadDeps {
   runtime?: RuntimeDriver;
   workspaceId?: string;
   workspaceDir: string;
+  saveDecisionDocument?: SaveDecisionDocument;
   now(): Date;
   log(line: string): void;
 }

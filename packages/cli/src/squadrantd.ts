@@ -39,6 +39,7 @@ import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
+import { saveDecisionDocument } from "./lib/thread-decision-doc.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
@@ -478,7 +479,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     }
   });
 
-  const h = startDaemon(ctx, { ...opts, launchHeadless }, PKG_VERSION);
+  const h = startDaemon(ctx, { ...opts, launchHeadless, saveDecisionDocument }, PKG_VERSION);
 
   // The fact pipeline resolves by taskId only — the strongest correlation
   // hint (SQUADRANT_CREW_TASK_ID), already threaded through by the bridge's

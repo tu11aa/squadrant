@@ -42,6 +42,15 @@ const put = (rel: string, body = rel) => { const p = path.join(ws, rel); fs.mkdi
 const hasCatalog = () => fs.existsSync(path.join(ws, ".catalog"));
 
 describe("squadrant workspace", () => {
+  it("add --also puts a document under another project; show and find say so", async () => {
+    await run("scan");
+    const file = put("alpha/spec/plan-a.md");
+    const a = (await run("add", file, "--also", "demo")).out.trim();
+    expect((await run("show", a)).out).toContain("also for: demo\n");
+    expect((await run("find", "plan", "--project", "demo")).out).toContain(a);
+    expect((await run("add", file, "--also", "nope")).err).toContain('no project or group "nope"; projects: alpha, demo; groups: none');
+  });
+
   it("add then find round trip; supersede shows in the left-out line", async () => {
     await run("scan");
     const a = (await run("add", put("alpha/spec/plan-a.md"), "--title", "Plan A", "--meta", "pr=12", "--meta", "note=a=b")).out.trim();

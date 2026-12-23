@@ -40,13 +40,21 @@ squadrant workspace new --kind plan --project demo --title "import order of work
 
 In Claude Code a file written with the Write tool is recorded by itself. From another agent, or for a file made by a script, register it: `squadrant workspace add <path>`. The daily scan picks up what nobody registered.
 
-When your turn ends, you may be asked once about a new document that has no place yet. Run the command it gives you, or leave the document if it is not yours; then stop.
+When your turn ends, you may be asked once about a document you made or changed that has no place yet. Run the command it gives you, or leave the document if it is not yours; then stop.
 
 Say what the file name does not:
 
 ```bash
 squadrant workspace add <path> --title "Import fix: root cause" --meta pr=12 --meta task=t1
 ```
+
+**For more than one project.** The file stays in its home project; say which others it is for, by project or by group (every other project of the group):
+
+```bash
+squadrant workspace add <path> --also demo-core
+```
+
+`find --project demo-core` then finds it too.
 
 **A tool and its runs.** A script or tool worth keeping is one document: a folder of its own, kind `tool` (`new --kind tool --no-date`). Each run is one document too: one folder per run, outside the tool's folder, in the kind named after the tool. A live check has the kind `live-check`:
 
