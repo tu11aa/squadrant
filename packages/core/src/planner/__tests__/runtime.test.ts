@@ -30,6 +30,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     prState: async () => s.pr,
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
+    notice: async () => {},
   };
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true }, off: { path: "/w/off", captainName: "o" } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
@@ -37,7 +38,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     crew: (_p, id) => s.crews[id],
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
-    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
+    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
     crewTier: () => "alert_only",
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };

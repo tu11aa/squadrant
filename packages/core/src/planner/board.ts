@@ -42,7 +42,8 @@ export function lightOf(t: PlannerTask, f: SessionFacts): SessionLight {
     // Finished on paper; its tab may still be open.
     case "done": return activityLight(f.activity) === "closed" ? "closed" : "idle";
     case "review": case "awaiting-input": return f.activity?.activity === "waiting" ? "needs" : "idle";
-    case "working": return f.activity?.activity === "waiting" ? "needs" : "working";
+    // The crew's record can lag behind its session.
+    case "working": return f.activity?.activity === "waiting" ? "needs" : f.activity?.activity === "idle" ? "idle" : "working";
   }
 }
 

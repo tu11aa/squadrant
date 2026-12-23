@@ -41,6 +41,8 @@ export interface PlannerHost {
   /** The pull request of the branch checked out in `cwd`, when there is one. */
   prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
   sessions(): RunningSession[];
+  /** Show the operator a notice on the task's tab. */
+  notice(project: string, task: string, text: string): Promise<void>;
 }
 
 export interface PlannerDeps {
@@ -58,8 +60,8 @@ export interface PlannerDeps {
   intoRole(project: string, task: string): void;
   /** Queue a message for the commander (the project's captain slot). */
   toCommander(project: string, text: string): Promise<unknown>;
-  /** Desktop notice, and Telegram where linked. */
-  toOperator(project: string, text: string): void;
+  /** A notice on the task's tab, and Telegram where linked. */
+  toOperator(project: string, task: string, text: string): void;
   /** Telegram only. */
   morning(project: string, text: string): void;
   crewTier(project: string): CrewTier;
@@ -203,7 +205,7 @@ export function createPlanner(deps: PlannerDeps) {
       deps.log(`planner: ${what} ${project}/${id} failed: ${why}`);
       const t = store.get(project, id);
       for (const m of t?.messages ?? []) if (m.state === "pending") internal.settle(project, id, m.id, "not-delivered", why);
-      deps.toOperator(project, `${id}: ${what} failed. ${why}`);
+      deps.toOperator(project, id, `${id}: ${what} failed. ${why}`);
     };
     const host = deps.host();
     switch (e.kind) {
@@ -282,7 +284,7 @@ export function createPlanner(deps: PlannerDeps) {
       announced.set(k, mark);
       if (first) continue; // after a daemon restart nothing here is new
       const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped" }[w.kind];
-      deps.toOperator(p, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
+      deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }
   }
 
@@ -441,7 +443,7 @@ export function createPlanner(deps: PlannerDeps) {
         const asks = a.event.type === "task.blocked" && !a.event.permission;
         const how = asks ? `\n\nAnswer it with crew_send if you can. If it is the operator's decision, or you are not sure, pass it up: planner_do with action {"type":"report.pass-up","id":"${t.id}","note":"what you would choose"}, and ask the operator in your tab.` : "";
         internal.post(a.project, parent.id, asks ? "crew-question" : "crew-report", `crew:${a.record.name ?? a.record.id.slice(0, 8)}`, `${t.id}${t.step ? ` (step ${t.step})` : ""}: ${a.message}${how}`);
-      } else if (!reported) deps.toOperator(a.project, `"${t.title}" [${t.id}] ${a.message}`); // the reported ones are announced from the records
+      } else if (!reported) deps.toOperator(a.project, t.id, `"${t.title}" [${t.id}] ${a.message}`); // the reported ones are announced from the records
       return true;
     },
     intoRoleDone(project: string, id: string, error?: string): void {

@@ -3,8 +3,10 @@
 import { execFile, execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, type DaemonContext, type RunningSession } from "@squadrant/core";
+import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
 import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
+import { resolveCmuxBin } from "@squadrant/shared";
+import { createCmuxDriver } from "@squadrant/workspaces";
 import { PLANNER_INTERNAL_ENV } from "./planner-client.js";
 
 const START_TIMEOUT_MS = 6 * 60_000;
@@ -69,8 +71,9 @@ const SESSIONS_FRESH_MS = 2000;
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 
-export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projects: () => Record<string, { path: string }> }): NonNullable<DaemonContext["plannerHost"]> {
+export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projects: () => Record<string, { path: string; captainName: string }> }): NonNullable<DaemonContext["plannerHost"]> {
   const alive = createAliveCheck();
+  const runtime = createCmuxDriver();
   let sessions: { at: number; list: RunningSession[] } | undefined;
   const task = (verb: string, project: string, id: string, more: string[] = [], stdin?: string, ms = START_TIMEOUT_MS) =>
     run(o.cliBin, ["task", verb, project, id, ...more], ms, stdin);
@@ -80,6 +83,16 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
     deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
     close: async (project, id) => { await task("_close", project, id, [], undefined, 60_000); },
     pick: async (project, id, option) => { await task("_pick", project, id, [option], undefined, 60_000); },
+    async notice(project, id, text) {
+      const t = ctx.planner?.task(project, id);
+      const ws = await runtime.status(o.projects()[project].captainName);
+      const tab = t && tabOf(t);
+      const pane = t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined);
+      const target = pane ? ["--workspace", pane.workspaceId, "--surface", pane.surfaceId] : ws ? ["--workspace", ws.id] : [];
+      await new Promise<void>((resolve, reject) => {
+        execFile(resolveCmuxBin(), ["notify", "--title", project, "--body", text, ...target], { timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
+      });
+    },
     prState: (url) => new Promise((resolve) => {
       execFile("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { timeout: 20_000 }, (err, stdout) => {
         const s = stdout.trim().toLowerCase();
