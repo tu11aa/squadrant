@@ -185,9 +185,10 @@ export type PlannerAction =
   | { type: "task.move"; id: string; to: PlannerColumn }
   | { type: "task.accept-plan"; id: string }
   | { type: "task.revise-plan"; id: string; comment: string }
-  | { type: "task.answer"; id: string; text: string }
-  /** Pick an option of the dialog that is open in the crew's tab. */
-  | { type: "task.pick"; id: string; option: string }
+  /** `askedAt`: the question the answer was written for; refused when another one is open by now. */
+  | { type: "task.answer"; id: string; text: string; askedAt?: number }
+  /** Pick an option of the dialog that is open in the crew's tab. `since`: the dialog it was shown for (`waiting.since`). */
+  | { type: "task.pick"; id: string; option: string; since?: number }
   | { type: "task.done"; id: string }
   | { type: "task.redo"; id: string; comment?: string }
   | { type: "task.drop"; id: string }

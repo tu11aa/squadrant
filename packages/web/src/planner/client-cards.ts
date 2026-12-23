@@ -22,8 +22,8 @@ function holderName(c){return c.holder?c.holder.role+' '+c.holder.name:'nobody';
 function btn(act,label,o){o=o||{};return '<button type="button" class="btn sm'+(o.pri?' pri':'')+(o.ghost?' ghost':'')+'" data-act="'+act+'"'+(o.c?' data-id="'+esc(keyOf(o.c))+'"':'')+(o.x||'')+'>'+label+'</button>';}
 function safeUrl(u){return /^https?:\/\//.test(u)?u:'';}
 
-function bandHtml(c){var L=lamp(c),at=c.column==='backlog'?0:c.lastActivityAt||c.updatedAt;
- return '<div class="band" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?ago(at,S.now):'')+'</span></div>';}
+function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0:c.lastActivityAt||c.updatedAt;
+ return '<div class="band'+(long?' long':'')+'" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'" title="'+L[0]+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?(long?ago(at,S.now).replace('yesterday','1 d').replace(' days ago',' d').replace(' min',' m'):ago(at,S.now)):'')+'</span></div>';}
 function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal: '+esc(g.text)+'">'+ic('target',12)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
  if(c.holder)o+='<span class="b" title="'+esc(c.holder.name+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
@@ -43,25 +43,29 @@ function kidsHtml(c){var L=kidsOf(M,c);if(!L.length)return '';var n={};
  var bar=L.map(function(s){var k=childState(s);n[k]=(n[k]||0)+1;return '<i class="'+k+'" title="'+esc((s.step?'step '+s.step+', ':'')+s.title)+': '+k+'"></i>';}).join('');
  return '<div class="kids">'+ic('crew',13)+'<span>sub-cards '+(n.done||0)+'/'+L.length+'</span><span class="kbar">'+bar+'</span>'+(n.blocked?'<span class="b warn">'+n.blocked+' blocked</span>':'')+(n.review?'<span class="b good">'+n.review+' to review</span>':'')+'</div>';}
 
-function formHtml(kind,c,hint,label){var k=kind+':'+keyOf(c);
+/** A draft belongs to what it was written for: an answer to one question is not one to the next. */
+function draftKey(f){return f.kind+':'+f.key+(f.asked?':'+f.asked:'');}
+function formHtml(c,hint,label){var k=draftKey(S.form);
  return '<textarea id="f-text" data-draft="'+esc(k)+'" aria-label="'+esc(hint)+'" placeholder="'+esc(hint)+'">'+esc(S.drafts[k]||'')+'</textarea><div class="acts" style="margin-top:0">'+btn('send',ic('send',13)+label,{pri:1,c:c})+btn('noform','Cancel',{ghost:1})+'</div>';}
 function formHere(kind,c,where){return S.form&&S.form.kind===kind&&S.form.key===keyOf(c)&&S.form.where===where;}
+/** The form of a question that is not the open one any more. */
+function lateForm(c,where){return formHere('answer',c,where)&&(!c.question||c.question.askedAt!==S.form.asked);}
 /** What the session wants, or says. */
 function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(q){var mine=q.for==='operator';
   o='<div class="q'+(mine?'':' soft')+'"><div class="who">'+ic('q',13)+esc(holderName(c))+(mine?' asks':' asked its captain')+'</div><p>'+esc(q.text)+'</p>'+(q.note?'<p class="typed">Its captain says: '+esc(q.note)+'</p>':'');
-  if(formHere('answer',c,where))o+=formHtml('answer',c,'Your answer goes to '+holderName(c),'Send answer');
+  if(formHere('answer',c,where)&&!lateForm(c,where))o+=formHtml(c,'Your answer goes to '+holderName(c),'Send answer');
   else if(mine||where==='drawer')o+=btn('form','Answer',{pri:mine,c:c,x:' data-kind="answer" data-where="'+where+'"'});
   o+='</div>';}
- else if(formHere('answer',c,where))o='<div class="q soft"><div class="who">'+ic('q',13)+'This question is closed. Your text is still here.</div><textarea id="f-text" data-draft="'+esc('answer:'+keyOf(c))+'" aria-label="Your text">'+esc(S.drafts['answer:'+keyOf(c)]||'')+'</textarea><div class="acts" style="margin-top:0">'+btn('noform','Close',{ghost:1})+'</div></div>';
- if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],opts=d&&d.since===w.since?d.options:[];
-  o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+
-  '<div class="acts" style="margin-top:0">'+(opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
+ if(lateForm(c,where))o+='<div class="q soft"><div class="who">'+ic('q',13)+'This question is closed. Your text is still here.</div><textarea id="f-text" data-draft="'+esc(draftKey(S.form))+'" aria-label="Your text">'+esc(S.drafts[draftKey(S.form)]||'')+'</textarea><div class="acts" style="margin-top:0">'+btn('noform','Close',{ghost:1})+'</div></div>';
+ if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[];
+  o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+
+  '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
  if(c.finished&&!ended(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p></div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
- if(formHere('redo',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should change?</div>'+formHtml('redo',c,'Optional. It goes to '+holderName(c),'Send back')+'</div>';
- if(formHere('revise',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should the plan change?</div>'+formHtml('revise',c,'Your comment goes to '+holderName(c),'Send back')+'</div>';
+ if(formHere('redo',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should change?</div>'+formHtml(c,'Optional. It goes to '+holderName(c),'Send back')+'</div>';
+ if(formHere('revise',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should the plan change?</div>'+formHtml(c,'Your comment goes to '+holderName(c),'Send back')+'</div>';
  return o;}
 function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="'+where+'"';
  function form(kind,label,pri){a.push(btn('form',label,{pri:pri,c:c,x:' data-kind="'+kind+'" data-i="'+kind+'"'+x}));}
@@ -177,8 +181,8 @@ function linked(text,p){return esc(text).replace(/\bt\d+\b/g,function(id){var c=
 function butlerHtml(){var g=grp(),p=S.bp;
  if(!S.butler)return '<button type="button" class="btn pri butler-b" data-act="butler" data-k="butler-b">'+ic('chat',16)+'Ask the butler</button>';
  var L=chatOf(M,p),open=L.length&&L[L.length-1].kind==='chat.asked';
- return '<section class="butler" data-k="butler" aria-label="Butler"><div class="bu-h">'+ic('chat',17)+'Butler of <select id="bp" data-v="'+esc(p)+'" aria-label="Project">'+g.projects.map(function(x){return opt(x,x,p);}).join('')+'</select><button type="button" class="x" data-act="butler" aria-label="Close">'+ic('x',17)+'</button></div><div class="bu-log" id="bulog" data-n="'+esc(p)+L.length+'">'+
+ return '<section class="butler" data-k="butler" aria-label="Butler"><div class="bu-h">'+ic('chat',17)+'Butler of <select id="bp" data-v="'+esc(p)+'" aria-label="Project">'+g.projects.map(function(x){return opt(x,x,p);}).join('')+'</select><button type="button" class="x" data-act="butler" aria-label="Close">'+ic('x',17)+'</button></div><div class="bu-log" id="bulog" data-n="'+esc(p)+(L.length?L[L.length-1].seq:0)+'">'+
  (L.length?L.map(function(m){return m.kind==='chat.asked'?'<div class="say me">'+esc(m.text)+'</div>':'<div class="say it">'+linked(m.text,p)+'</div>';}).join(''):'<div class="say it">I keep the cards of '+esc(p)+'. Ask me where you are, or tell me what to start.</div>')+
  (!butlerUp(p)?'<div class="lbl">The butler of '+esc(p)+' is not running'+(open?'; it reads this when it starts':'')+'. Start it: squadrant launch '+esc(p)+'</div>':open?'<div class="lbl">The butler is reading.</div>':'')+
- '</div><div class="bu-q">'+['Where am I?','What waits for me?','What did I finish today?'].map(function(q){return '<button type="button" class="btn sm" data-ask="'+q+'">'+q+'</button>';}).join('')+'</div><form class="bu-in" id="buf"><input id="bui" aria-label="Message to the butler" placeholder="Ask, or say what to start" autocomplete="off"><button class="btn pri" aria-label="Send">'+ic('send',15)+'</button></form></section>';}
+ '</div><div class="bu-q">'+['Where am I?','What waits for me?','What did I finish today?'].map(function(q){return '<button type="button" class="btn sm" data-ask="'+q+'">'+q+'</button>';}).join('')+'</div><form class="bu-in" id="buf"><input id="bui" data-k="bui:'+esc(p)+'" data-draft="chat:'+esc(p)+'" value="'+esc(S.drafts['chat:'+p]||'')+'" aria-label="Message to the butler" placeholder="Ask, or say what to start" autocomplete="off"><button class="btn pri" aria-label="Send">'+ic('send',15)+'</button></form></section>';}
 `;

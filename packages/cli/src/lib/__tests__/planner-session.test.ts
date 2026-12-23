@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSideRecord, runSideSpawn } from "@squadrant/core";
 import { addWorktree, getDefaultConfig, stateRoot, type PlannerTask } from "@squadrant/shared";
-import { sideRecordOf } from "../planner-session.js";
+import { rowOf, sideRecordOf } from "../planner-session.js";
 
 const task = (sessionId: string, side?: string) => ({ id: "t1", project: "shop", title: "Returns flow", holder: { role: "captain", name: "t1-returns-flow", agent: "claude", sessionId, cwd: `/w/${sessionId}`, ...(side ? { side } : {}) } }) as unknown as PlannerTask;
 
@@ -19,6 +19,13 @@ describe("the side record of a task's session", () => {
     expect(sideRecordOf(task("B", "t1-returns-flow-2")).name).toBe("t1-returns-flow-2");
     expect(sideRecordOf(task("A")).name).toBe("t1-returns-flow");
   });
+});
+
+it("an option is found by its whole label, then by its row, and never guessed", () => {
+  const rows = ["3", "5", "10", "Yes, and don't ask again"].map((label, i) => ({ index: i + 1, label }));
+  expect([rowOf(rows, "3").index, rowOf(rows, "10").index, rowOf(rows, "2").index]).toEqual([1, 3, 2]);
+  for (const o of ["Yes", "7", ""]) expect(() => rowOf(rows, o)).toThrow(/has no option/);
+  expect(() => rowOf([], "Yes")).toThrow(/no dialog is open/);
 });
 
 it("a task's captain is never opened by hand", async () => {

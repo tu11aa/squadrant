@@ -395,6 +395,14 @@ describe("what only the board asks for (#1269)", () => {
     expect(a.s.commander).toEqual([expect.stringMatching(/^Where am I\?[^]*chat\.reply/)]);
     expect(a.s.calls).toEqual([]);
   });
+  it("one pick at a time: a second one could land in the next dialog", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");
+    a.s.hang = true;
+    await a.act({ type: "task.pick", id: "t1", option: "Yes" });
+    await expect(a.act({ type: "task.pick", id: "t1", option: "Yes" })).rejects.toThrow(/on its way/);
+    expect(a.s.calls.filter((c) => c.startsWith("pick"))).toHaveLength(1);
+  });
   it("the options of a dialog are read for a crew only; a tab is shown for any session", async () => {
     const a = setup();
     await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");

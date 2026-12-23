@@ -36,6 +36,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | Chat is two actions and two events (`chat.ask`, `chat.reply`) | reading the commander's answers from its screen or its transcript |
 | A chat message carries no decision; the commander names the card and its button | treating chat text as the operator's word: a relayed message can be imitated, a button on the page cannot |
 | Dialog options are read from the crew's screen when a card with an open dialog is on the page, and only for crews | options on the record, which go stale; answering a captain's dialog, which `crew answer` cannot do |
+| An answer names the question it was written for and a pick the dialog it was shown for; the door refuses both when another one is open by now | trusting that the page is up to date: a "Yes" could approve the next dialog |
 | Seen marks and filters live in the browser | the record: they are about this screen, not about the task |
 | A panel page cannot be framed by another site | relying on the origin check alone, which a click guided by a frame passes |
 

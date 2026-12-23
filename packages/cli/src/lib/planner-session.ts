@@ -145,18 +145,29 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   process.kill(running.pid, "SIGTERM");
 }
 
+async function openDialog(project: string, crew: string): Promise<{ index: number; label: string }[]> {
+  const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  const pane = await findCrewPane(runtime, workspaceId, project, crew);
+  return (pane && (await readModalOptions(runtime, pane)))?.options ?? [];
+}
+
 /** What the dialog open in a crew's tab offers. A row that wants typed text is left to the tab. */
 export async function dialogOptions(project: string, id: string): Promise<string[]> {
   const { task: t } = await plannerBrief(project, id);
   if (!t.holder?.crewTaskId) return [];
-  const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
-  const pane = await findCrewPane(runtime, workspaceId, project, t.holder.name);
-  const modal = pane && (await readModalOptions(runtime, pane));
-  return (modal?.options ?? []).map((o) => o.label).filter((l) => !/^(type something|chat about this)/i.test(l));
+  return (await openDialog(project, t.holder.name)).map((o) => o.label).filter((l) => !/^(type something|chat about this)/i.test(l));
+}
+
+/** The row of an option: its whole label first, for a label can be a number too; then a row number. Never a guess. */
+export function rowOf(options: { index: number; label: string }[], option: string): { index: number; label: string } {
+  const row = options.find((o) => o.label === option) ?? (/^\d+$/.test(option) ? options.find((o) => o.index === Number(option)) : undefined);
+  if (!row) throw new Error(options.length ? `the open dialog has no option "${option}"` : "no dialog is open");
+  return row;
 }
 
 export async function pickForTask(project: string, id: string, option: string): Promise<void> {
   const { task: t } = await plannerBrief(project, id);
   if (!t.holder?.crewTaskId) throw new Error(`${id} is not held by a crew`);
-  await runCrewAnswer(project, t.holder.name, option);
+  const row = rowOf(await openDialog(project, t.holder.name), option);
+  await runCrewAnswer(project, t.holder.name, String(row.index), { expect: row.label });
 }

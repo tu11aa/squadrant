@@ -190,6 +190,8 @@ svg{flex:none}
 @media (prefers-reduced-motion:no-preference){.drawer.anim{animation:in .16s ease-out}@keyframes in{from{transform:translateX(24px);opacity:0}}}
 @media (max-width:760px){.pl{padding:16px 14px 0}.board{grid-template-columns:repeat(5,82vw)}.sh-status{display:none}}
 /* what the prototype did not have to show */
+.band{gap:6px}.band .st{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}.band .st i,.band .dot,.band .ago{flex:none}.band .ago{white-space:nowrap}
+.band.long{box-sizing:border-box;min-height:34px;gap:4px;padding-left:7px;padding-right:7px}.band.long .st{font-size:11px;padding:4px 6px;gap:4px}.band.long .ago{font-size:11px}
 .gev>div{display:flex}.gev span{flex:none}
 .kids{flex-wrap:wrap}.kids>span{white-space:nowrap}
 .pl-top p.down{color:var(--crit)}

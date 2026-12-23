@@ -4,7 +4,7 @@ import { PLANNER_MOVES } from "@squadrant/shared";
 import { VIEW_SCRIPT } from "../planner/view.js";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const V = new Function("MOVES", `${VIEW_SCRIPT}; return {model,cardsIn,hiddenWaiting,columnOf,lamp,movesOf,notes,isNews,changedCards,titleOf,dueText,goalsIn,goalOf,kidsOf,childState,ago,chatOf};`)(PLANNER_MOVES) as Any;
+const V = new Function("MOVES", `${VIEW_SCRIPT}; return {model,cardsIn,hiddenWaiting,columnOf,lamp,movesOf,notes,isNews,changedCards,titleOf,dueText,goalsIn,goalOf,kidsOf,childState,ago,boardAge,chatOf};`)(PLANNER_MOVES) as Any;
 
 const NOW = new Date(2026, 11, 23, 12).getTime(); // a Wednesday
 const HOUR = 36e5;
@@ -49,6 +49,9 @@ describe("filters", () => {
   it("a card just moved, and one being set up, stay whatever the filter", () => {
     const s = model([card("t1"), card("t2", { setup: { steps: [] } }), card("t3")]);
     expect(ids(V.cardsIn(s, "progress", view({ when: "today" }), { goal: null, fresh: { "alpha/t1": 1 } })).sort()).toEqual(["t1", "t2"]);
+  });
+  it("a card just made shows although its project is off", () => {
+    expect(ids(V.cardsIn(model([card("t1"), card("t2")]), "progress", view({ off: { alpha: 1 } }), { goal: null, fresh: { "alpha/t2": 1 } }))).toEqual(["t2"]);
   });
   it("dropped cards only show when Done's filter asks for them", () => {
     const d = model([card("t1", { column: "dropped", stage: "dropped", endedAt: NOW })]);
@@ -148,6 +151,7 @@ describe("notifications", () => {
 it("words for dates and titles", () => {
   expect([["2026-12-22"], ["2026-12-23"], ["2026-12-24"], ["2026-12-27"], ["2027-01-10"]].map(([d]) => V.dueText(d, "2026-12-23"))).toEqual(["overdue", "today", "tomorrow", "Sun", "in 18 days"]);
   expect([10_000, 5 * 6e4, 3 * HOUR, 26 * HOUR, 80 * HOUR].map((ms) => V.ago(NOW - ms, NOW))).toEqual(["now", "5 min", "3 h", "yesterday", "3 days ago"]);
+  expect([10_000, 5 * 6e4, 26 * HOUR, 80 * HOUR].map((ms) => V.boardAge(NOW - ms, NOW))).toEqual(["a moment ago", "5 min ago", "yesterday", "3 days ago"].map((a) => `This is the board of ${a}.`));
   expect(V.titleOf("  Fix it\nand more ")).toBe("Fix it");
   expect(V.titleOf(`${"word ".repeat(30)}`)).toMatch(/^word .*word…$/);
 });

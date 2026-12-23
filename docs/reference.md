@@ -148,9 +148,9 @@ A panel that changes something implements `act(action, input)` and its page post
 | content type is not `application/json` | 415 |
 | unknown panel, or a panel without `act` | 404 |
 | body over 64 KB | 413 |
+| not a JSON object with a string `action` | 400 |
 
 A panel page also refuses to be framed by another site (`frame-ancestors 'self'`), so no other page can lay its own picture over a button that acts.
-| not a JSON object with a string `action` | 400 |
 
 An `act` that throws is 500. One that has not answered after 30 seconds is 504 with "it may still finish": the work is not cancelled.
 
@@ -1049,13 +1049,13 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 
 Your move is saved at once. The session gets an ordinary message; the card shows "on its way", "delivered" or "not delivered", and the drawer has each message with the reason.
 
-**On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog; for a captain's dialog the card has "Go to its tab". Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
+**On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
 **Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards.
 
 **The butler box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
-**A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment; the blue dots and the unread count are kept by the browser.
+**A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment. The page reads the newest 200 events of each project, for the notifications and the chat together; `squadrant task events` has all of them. The blue dots and the unread count are kept by the browser.
 
 Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
 

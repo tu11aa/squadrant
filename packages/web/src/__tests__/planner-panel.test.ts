@@ -97,6 +97,11 @@ describe("acting", () => {
     const x = setup({ fail: "that move is not defined. From Done a task can go to: Backlog" });
     expect(await x.panel.act!("do", { project: "alpha", action: { type: "task.move", id: "t1", to: "progress" } })).toEqual({ ok: false, message: "that move is not defined. From Done a task can go to: Backlog" });
   });
+  it("no answer is said in words: not running, or maybe done", async () => {
+    const say = async (fail: string) => (await setup({ fail }).panel.act!("do", { project: "alpha", action: { type: "task.done", id: "t1" } })).message;
+    expect(await say("control plane unavailable: cannot reach squadrantd socket")).toBe("The daemon is not running. Nothing was changed.");
+    expect(await say("control plane unavailable: request timed out")).toBe("The daemon did not answer in time. It may still have been done; the card will show it.");
+  });
   it("what is not an action never reaches the daemon", async () => {
     const x = setup();
     for (const [a, i] of [["do", { project: "alpha", action: { type: "task.explode" } }], ["do", { project: "alpha", action: { type: "task.answer", id: "t1", text: " " } }], ["do", { action: { type: "task.done", id: "t1" } }], ["do", null], ["tab", { project: "alpha" }], ["other", { project: "alpha" }]] as const) {
@@ -104,10 +109,13 @@ describe("acting", () => {
     }
     expect(x.calls).toEqual([]);
   });
-  it("asks for the options of a dialog, and for the tab, by task", async () => {
-    const x = setup();
-    expect(await x.get("dialog/alpha/t1")).toEqual({ options: ["Yes", "No"] });
-    expect(x.last()).toEqual({ kind: "planner-tab", project: "alpha", task: "t1" });
+  it("reads the options of an open dialog of a crew, once, and brings a tab to the front", async () => {
+    const quiet = setup();
+    expect(await quiet.get("dialog/alpha/t1")).toEqual({ options: [] });
+    expect(quiet.calls.some((c) => c.kind === "planner-tab")).toBe(false);
+    const x = setup({ tasks: [{ ...TASK, holder: { role: "crew", name: "one", agent: "claude", crewTaskId: "c" }, waiting: { kind: "dialog", text: "Run it?", since: 7 } }] });
+    for (let i = 0; i < 3; i++) expect(await x.get("dialog/alpha/t1")).toEqual({ options: ["Yes", "No"] });
+    expect(x.calls.filter((c) => c.kind === "planner-tab")).toEqual([{ kind: "planner-tab", project: "alpha", task: "t1" }]);
     expect((await x.panel.act!("tab", { project: "alpha", id: "t1" })).ok).toBe(true);
     expect(x.last()).toEqual({ kind: "planner-tab", project: "alpha", task: "t1", show: true });
   });

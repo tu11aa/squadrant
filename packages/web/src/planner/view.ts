@@ -60,7 +60,7 @@ function cardsIn(m,col,v,o){
   var list=m.board.tasks.filter(function(c){
     var drop=c.column==='dropped';
     if(o.goal)return c.column===col&&c.goalId===o.goal.id&&m.scope[c.project]===o.goal.scope;
-    if(m.scope[c.project]!==v.group||v.off[c.project])return false;
+    if(m.scope[c.project]!==v.group||(v.off[c.project]&&!o.fresh[keyOf(c)]))return false;
     if(!v.kids&&c.parent&&!standsAlone(m,c))return false;
     if(drop?!(col==='done'&&v.dropped):columnOf(m,c,v)!==col)return false;
     return starting(c)||o.fresh[keyOf(c)]||inWhen(m,c,filterOf(col,v));
@@ -112,6 +112,8 @@ function ago(at,now){
   var n=days(dayOf(at),dayOf(now));
   return n===0||min<360?Math.floor(min/60)+' h':n===1?'yesterday':n+' days ago';
 }
+/** How old the board on the screen is, when the daemon does not answer. */
+function boardAge(at,now){var a=ago(at,now);return 'This is the board of '+(a==='now'?'a moment ago':/ago$|^yesterday$/.test(a)?a:a+' ago')+'.';}
 function dayAgo(at,now){var n=days(dayOf(at),dayOf(now));return n<=0?'today':n===1?'yesterday':n+' days ago';}
 function goalLeft(g){
   if(g.daysLeft<0)return 'from '+(g.horizon==='day'?'yesterday':g.horizon==='week'?'last week':'last month');

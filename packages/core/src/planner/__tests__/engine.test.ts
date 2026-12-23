@@ -23,6 +23,36 @@ describe("the chat box of the board (#1269)", () => {
   });
 });
 
+describe("what the board shows can be old (#1269)", () => {
+  it("an answer written for one question is refused for the next", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.ask", id: "t1", question: "A or B?" }, captain("t1"));
+    const askedAt = x.get("t1").question!.askedAt;
+    x.act({ type: "report.ask", id: "t1", question: "Delete the table?" }, captain("t1"));
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "yes", askedAt })).toThrow(/asks something else by now/);
+    x.act({ type: "task.answer", id: "t1", text: "no", askedAt: x.get("t1").question!.askedAt });
+    expect(x.get("t1").question).toBeUndefined();
+  });
+  it("a pick is refused when its dialog is not the open one", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); x.run("t1", "crew"); x.w.lights.t1 = "needs"; x.w.crews["crew-t1"].state = "blocked"; x.w.crews["crew-t1"].blockedOnPermission = true;
+    const since = x.card("t1").waiting!.since;
+    expect(x.act({ type: "task.pick", id: "t1", option: "Yes" }).effects).toHaveLength(1);
+    expect(() => x.act({ type: "task.pick", id: "t1", option: "Yes", since: since - 1 })).toThrow(/no longer the open one/);
+    x.w.lights.t1 = "working"; x.w.crews["crew-t1"] = crewRecord("crew-t1", "working");
+    expect(() => x.act({ type: "task.pick", id: "t1", option: "Yes", since })).toThrow(/no longer the open one/);
+  });
+  it("a task whose judging failed can be put back in the backlog", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true });
+    expect(() => x.act({ type: "task.move", id: "t1", to: "backlog" })).toThrow();
+    x.engine.internal.stepFailed("alpha", "t1", "judge", "no answer");
+    x.act({ type: "task.move", id: "t1", to: "backlog" });
+    expect(x.card("t1")).toMatchObject({ column: "backlog", light: "none", facts: [] });
+  });
+});
+
 describe("starting a task", () => {
   it("saves the task before anything is started, and only then asks for the session", () => {
     const x = world();

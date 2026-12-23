@@ -85,7 +85,7 @@ export interface DashboardWebInput {
 }
 
 /** Module panels shown by `dashboard --web`, one tab each. */
-const PANELS: DashboardPanel[] = [workspacePanel, createPlannerPanel({ call: (req) => sendRequest(SOCK, req), documentsBy })];
+const PANELS: DashboardPanel[] = [workspacePanel, createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from

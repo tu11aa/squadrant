@@ -417,12 +417,15 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.answer": {
         if (!t.question) throw new Error(`${t.id} has no open question`);
+        if (a.askedAt !== undefined && a.askedAt !== t.question.askedAt) throw new Error(`${t.id} asks something else by now; read it again`);
         tell("answer", `The operator answered your question.\n\nQuestion: ${t.question.text}\n\nAnswer: ${a.text}`);
         answered(t, a.text, by);
         return { message: `Answer to ${t.id} is on its way.`, task: t };
       }
       case "task.pick": {
         if (!t.holder?.crewTaskId) throw new Error(`only a crew's dialog can be answered from here; use the tab of ${holderSays(t)}`);
+        const open = a.since === undefined ? undefined : deps.view(t).waiting;
+        if (a.since !== undefined && (open?.kind !== "dialog" || open.since !== a.since)) throw new Error(`that dialog of ${t.id} is no longer the open one; look at the card again`);
         effects.push({ kind: "pick", project: t.project, task: t.id, option: a.option });
         log(t, "question.answered", `Picked "${a.option}" in the dialog of ${holderSays(t)}`, by);
         return { message: `Picking "${a.option}" in the tab of ${holderSays(t)}.`, task: t };
@@ -571,6 +574,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       return taskAction(t, a as never, authorize(a, by.via === "commander" ? { ...by, role: "commander" } : by, t.project), effects);
     };
     if (to === "waiting") throw new Error("a task gets to Waiting for you by itself: when its session asks, finishes or is lost");
+    // A task whose judging failed never left the backlog; there the move only clears the failure.
+    if (to === "backlog" && v.column === "backlog" && t.setup?.steps.some((s) => s.state === "failed")) return putAside(t, by);
     if (!PLANNER_MOVES[v.column].includes(to)) throw new Error(`that move is not defined. From ${COLUMN_NAME[v.column]} a task can go to: ${PLANNER_MOVES[v.column].map((c) => COLUMN_NAME[c]).join(", ")}`);
     if (to === "done") return go({ type: "task.done", id: t.id });
     if (v.column === "done" || v.column === "dropped") return go({ type: "task.reopen", id: t.id });

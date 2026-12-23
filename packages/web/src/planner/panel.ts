@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { addDays, parseAction, periodEnd, taskDocsDir } from "@squadrant/core";
+import { addDays, isDeliveryUnknownError, isSocketUnreachableError, parseAction, periodEnd, taskDocsDir } from "@squadrant/core";
 import {
   plannerRoot,
   type DashboardPanel, type Day, type PanelActResult, type PanelResponse, type PanelSummary,
@@ -24,6 +24,8 @@ export interface PlannerPanelDeps {
 const OPERATOR: PlannerActor = { role: "operator", via: "board" };
 /** The newest events of a project that the page gets with every read. */
 const EVENTS = 200;
+const OPTIONS_FRESH_MS = 25_000;
+const OPTIONS_WAIT_MS = 2_000;
 const JSON_TYPE = "application/json";
 const MAX_SERVED = 64 * 1024 * 1024;
 
@@ -68,6 +70,13 @@ function fileInfo(path: string) {
   try { const st = statSync(path); return st.isFile() ? st : undefined; } catch { return undefined; }
 }
 
+/** Why an action got no answer, for a person; any other sentence is the door's own. */
+function failure(e: unknown): string {
+  if (isSocketUnreachableError(e)) return "The daemon is not running. Nothing was changed.";
+  if (isDeliveryUnknownError(e)) return "The daemon did not answer in time. It may still have been done; the card will show it.";
+  return (e as Error).message;
+}
+
 export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
   const docsRoot = () => deps.docsRoot ?? plannerRoot();
   const board = async (projects?: string[]) => (await deps.call({ kind: "planner-board", ...(projects ? { projects } : {}) })) as PlannerBoard;
@@ -93,6 +102,23 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
 
   async function card(project: string, id: string): Promise<PlannerCard | undefined> {
     return (await board([project])).tasks.find((t) => t.id === id);
+  }
+
+  const reads = new Map<string, { since: number; at: number; options: Promise<string[] | null> }>();
+  /**
+   * The options of the dialog that is open on this card. Reading a crew's screen takes a process and can outlast one
+   * page read, so there is one at a time and the page asks again: null = still reading.
+   */
+  async function optionsOf(t: PlannerCard): Promise<string[] | null> {
+    if (t.waiting?.kind !== "dialog" || !t.holder?.crewTaskId) return [];
+    const key = `${t.project}/${t.id}`;
+    let r = reads.get(key);
+    if (r?.since !== t.waiting.since || Date.now() - r.at > OPTIONS_FRESH_MS) {
+      const mine = { since: t.waiting.since, at: Date.now(), options: Promise.resolve<string[] | null>(null) };
+      mine.options = (deps.call({ kind: "planner-tab", project: t.project, task: t.id }) as Promise<{ options: string[] }>).then((x) => x.options, () => []);
+      reads.set(key, (r = mine));
+    }
+    return Promise.race([r.options, new Promise<null>((done) => { setTimeout(done, OPTIONS_WAIT_MS, null).unref(); })]);
   }
 
   function documents(t: PlannerCard): CardDocument[] {
@@ -151,10 +177,10 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       if (path === "data") return json(await read(query.get("have")));
       const [what, project, id, name, ...rest] = path.split("/");
       if (!project || !id || rest.length) return null;
-      if (what === "dialog" && name === undefined) return json(await deps.call({ kind: "planner-tab", project, task: id }));
-      if (what !== "task" && what !== "doc") return null;
+      if (what !== "task" && what !== "doc" && what !== "dialog") return null;
       const t = await card(project, id);
       if (!t) return null;
+      if (what === "dialog") return name === undefined ? json({ options: await optionsOf(t) }) : null;
       if (what === "doc") { const f = Object.entries(filesOf(t, docsRoot())).find(([k]) => k === name); return f ? serve(f[1].path) : null; }
       if (name !== undefined) return null;
       return json({ task: t, events: await deps.call({ kind: "planner-events", project, task: id }), docs: documents(t) });
@@ -173,7 +199,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
         const r = (await deps.call({ kind: "planner-do", project: i.project, action: parseAction(i.action), by: OPERATOR })) as PlannerReply;
         return { ok: true, message: r.message, ...(r.task ? { id: `${r.task.project}/${r.task.id}` } : r.goal ? { id: r.goal.id } : {}) };
       } catch (e) {
-        return { ok: false, message: (e as Error).message };
+        return { ok: false, message: failure(e) };
       }
     },
   };

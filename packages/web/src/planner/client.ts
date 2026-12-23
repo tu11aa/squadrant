@@ -10,7 +10,7 @@ var V=load('sq-planner-view',{group:null,off:{},when:'any',colf:{backlog:'any',d
 var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
-var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,
+var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
   butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,addg:null,editg:null,anim:0,drag:null};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
@@ -61,7 +61,7 @@ function render(){
   var active=document.activeElement,fid=active&&active!==document.body?active.id:'',sel=null;
   try{if(fid&&active.selectionStart!==undefined&&active.selectionStart!==null)sel=[active.selectionStart,active.selectionEnd];}catch(e){}
   var g=grp(),n=waitingIn(M,V.group).length,news=notes(M).filter(function(x){return isNews(x,seen);}).length,loose=looseIn().length,G=S.goal;
-  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. This is the board of '+ago(M.board.at,S.now).replace(/^now$/,'a moment')+(/^now$/.test(ago(M.board.at,S.now))||/yesterday/.test(ago(M.board.at,S.now))?'':' ago')+'.':n?n+' card'+(n>1?'s wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
+  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):n?n+' card'+(n>1?'s wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
     (loose?'<button type="button" class="btn" data-act="loose" title="Sessions that hold no card">'+ic('crew',15)+'Without a card<span class="h-count">'+loose+'</span></button>':'')+
     '<button type="button" class="btn" data-act="log">'+ic('bell',15)+'Notifications'+(news?'<span class="sh-cnt">'+(news>99?'99+':news)+'</span>':'')+'</button><button type="button" class="btn pri" data-act="new">'+ic('plus',15)+'New card</button></div>'+
     '<div class="pl-bar"><div class="seg" role="group" aria-label="Project group">'+M.groups.map(function(x){var w=x.id===V.group?0:waitingIn(M,x.id).length;return '<button type="button" class="'+(x.id===V.group?'on':'')+'" aria-pressed="'+(x.id===V.group)+'" data-group="'+esc(x.id)+'">'+esc(x.name)+(w?'<span class="sh-cnt" title="'+w+' waiting for you">'+w+'</span>':'')+'</button>';}).join('')+'</div>'+
@@ -75,7 +75,7 @@ function render(){
   if(fid&&document.activeElement!==active){var f=document.getElementById(fid);if(f){f.focus({preventScroll:true});if(sel)try{f.setSelectionRange(sel[0],sel[1]);}catch(e){}}}
   dialogs();
 }
-function focus(id){var e=document.getElementById(id);if(e){e.focus();if(e.select&&e.nodeName==='INPUT')e.select();}}
+function focus(id){var e=document.getElementById(id);if(e){e.focus();if(id==='gein')e.select();else if(e.value&&e.setSelectionRange)e.setSelectionRange(e.value.length,e.value.length);}}
 var toastT;
 function toast(m,bad){toastEl.textContent=m.charAt(0).toUpperCase()+m.slice(1);toastEl.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){toastEl.hidden=true;},bad?8000:4200);}
 
@@ -93,22 +93,26 @@ function details(k){return get('task/'+path(k)).then(function(r){S.full[k]=r;if(
 /** The options of a dialog are read from the crew's screen, so only for one that is open, and again after a while. */
 function dialogs(){M.board.tasks.forEach(function(c){var w=c.waiting,k=keyOf(c),d=S.dialogs[k];
   if(!w||w.kind!=='dialog'||!c.holder||!c.holder.crewTaskId){delete S.dialogs[k];return;}
-  if(d&&d.since===w.since&&S.now-d.at<15000)return;
-  S.dialogs[k]={since:w.since,at:S.now,options:d&&d.since===w.since?d.options:[]};
-  get('dialog/'+path(k)).then(function(r){if(S.dialogs[k]){S.dialogs[k].options=r.options;render();}},function(){});});}
+  if(d&&d.since===w.since&&S.now-d.at<30000)return;
+  // After a while a pick that changed nothing may be tried again.
+  var n=S.dialogs[k]={since:w.since,at:S.now,options:d&&d.since===w.since?d.options:[]};
+  // null: the crew's screen is still being read; ask again with the next poll.
+  get('dialog/'+path(k)).then(function(r){if(S.dialogs[k]!==n)return;if(r.options)n.options=r.options;else n.at=0;render();},function(){});});}
 function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return;seen.cards[k]=at;store('sq-planner-seen',seen);}
 
 // ── changing ──
 var running={};
 function post(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input})}).then(function(r){return r.json();}).catch(function(){return {ok:false,message:'The dashboard does not answer. Nothing was changed as far as this page knows.'};});}
 /** The daemon names a task by its id; a person knows it by its title. */
-function named(text,p){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id];return c?pre+'"'+c.title+'"':all;});}
+function named(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
 /** One action through the door; the daemon's own sentence is shown. A second click on the same thing waits for the first. */
 function act(project,action){
   var id=project+JSON.stringify(action);if(running[id])return Promise.resolve({ok:false});running[id]=1;
   return post('do',{project:project,action:action}).then(function(r){
     if(r.ok&&r.id&&r.id.indexOf('/')>0)S.fresh[r.id]=1;
-    return refresh().then(function(){delete running[id];toast(named(r.message,project),!r.ok);return r;});});
+    // Said at once: the read that follows may take as long as the daemon does.
+    toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok);
+    return refresh().then(function(){delete running[id];return r;});});
 }
 function doCard(c,action){action.id=c.id;see(keyOf(c));return act(c.project,action);}
 function move(c,to){return doCard(c,{type:'task.move',to:to});}
@@ -133,7 +137,7 @@ function openCard(k,stacked){
 }
 /** Close the top one: a child goes back to its parent, a form keeps what was typed. */
 function closeOne(){
-  if(S.modal){S.draft=S.modal;readModal();S.modal=null;}
+  if(S.modal){readModal();if(S.modal.goal)S.plans[S.modal.goal]=S.modal;else S.draft=S.modal;S.modal=null;}
   else if(S.open&&S.stack.length){var b=S.stack.pop();S.open=b.key;S.tab=b.tab;S.whole=false;S.menu=null;render();details(b.key);var d=document.querySelector('.drawer');if(d){d.scrollTop=b.at;d.focus({preventScroll:true});}return;}
   else{
     if(S.logOpen){seen.log=Date.now();store('sq-planner-seen',seen);}
@@ -145,13 +149,14 @@ function closeOne(){
 }
 function readModal(){var t=document.getElementById('nt'),m=S.modal;if(!t||!m)return;
   m.t=t.value;m.p=document.getElementById('np').value;m.d=document.getElementById('nd').value;m.h=document.getElementById('nh').value;m.s=document.getElementById('ns').checked;}
-function newCard(m){S.modal=m||S.draft||{t:'',p:grp().projects.filter(function(p){return !V.off[p];})[0]||anyProject(),d:'',h:'',s:false};
-  if(grp().projects.indexOf(S.modal.p)<0)S.modal.p=anyProject();S.draft=null;opener=document.activeElement;render();focus('nt');}
+function newCard(m){S.modal=m?S.plans[m.goal]||m:S.draft||{t:'',p:grp().projects.filter(function(p){return !V.off[p];})[0]||anyProject(),d:'',h:'',s:false};
+  if(grp().projects.indexOf(S.modal.p)<0)S.modal.p=anyProject();if(m)delete S.plans[m.goal];else S.draft=null;opener=document.activeElement;render();focus('nt');}
 function send(c){
-  var f=S.form,k=f.kind+':'+f.key,v=(S.drafts[k]||'').trim();
+  var f=S.form,k=draftKey(f),v=(S.drafts[k]||'').trim();
   if(!v&&f.kind!=='redo'){toast(f.kind==='answer'?'Write an answer first.':'Write what should change first.');focus('f-text');return;}
-  doCard(c,f.kind==='answer'?{type:'task.answer',text:v}:f.kind==='revise'?{type:'task.revise-plan',comment:v}:v?{type:'task.redo',comment:v}:{type:'task.redo'}).then(function(r){
-    if(!r.ok)return;delete S.drafts[k];if(S.form===f)S.form=null;render();});
+  doCard(c,f.kind==='answer'?{type:'task.answer',text:v,askedAt:f.asked}:f.kind==='revise'?{type:'task.revise-plan',comment:v}:v?{type:'task.redo',comment:v}:{type:'task.redo'}).then(function(r){
+    // Typed on while it was sent: the rest stays.
+    if(!r.ok||(S.drafts[k]||'').trim()!==v)return;delete S.drafts[k];if(S.form===f)S.form=null;render();});
 }
 function copyText(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast('Session id copied.');},function(){toast('The browser did not allow it. Select the id and copy it.',1);});}
 
@@ -161,10 +166,10 @@ var ACTS={
   log:function(){openLayer();S.logOpen=true;S.logSeen={base:seen.base,log:seen.log,cards:Object.assign({},seen.cards)};render();},
   loose:function(){openLayer();S.looseOpen=true;render();},
   unhide:function(){delete V.colf.waiting;S.goal=null;grp().projects.forEach(function(p){delete V.off[p];});saveView();render();},
-  form:function(c,el){S.form={kind:el.getAttribute('data-kind'),key:keyOf(c),where:el.getAttribute('data-where')};render();focus('f-text');},
+  form:function(c,el){S.form={kind:el.getAttribute('data-kind'),key:keyOf(c),where:el.getAttribute('data-where')};if(S.form.kind==='answer')S.form.asked=c.question.askedAt;render();focus('f-text');},
   noform:function(){S.form=null;render();},
   send:send,
-  pick:function(c,el){var d=S.dialogs[keyOf(c)],o=d&&d.options[+el.getAttribute('data-i')];if(o)doCard(c,{type:'task.pick',option:o}).then(function(){if(S.dialogs[keyOf(c)])S.dialogs[keyOf(c)].at=0;});},
+  pick:function(c,el){var d=S.dialogs[keyOf(c)],o=d&&d.options[+el.getAttribute('data-i')];if(!o||d.picked)return;d.picked=o;d.at=Date.now();render();doCard(c,{type:'task.pick',option:o,since:d.since}).then(function(r){if(!r.ok){d.picked=null;render();}});},
   plan:function(c){move(c,'planning');},doit:function(c){move(c,'progress');},back:function(c){move(c,'backlog');},
   approve:function(c){doCard(c,{type:'task.accept-plan'});},
   done:function(c){doCard(c,{type:'task.done'});},
@@ -223,14 +228,16 @@ document.addEventListener('click',function(e){
   if((el=t.closest('[data-card]'))&&!t.closest('textarea,button,a')){if(!String(window.getSelection()))openCard(el.getAttribute('data-card'));}
 });
 document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;});
-var dueT;
+var dueT={};
+function setDue(k,t){clearTimeout(dueT[k]);var c=M.by[k];if(!c||(t.validity&&t.validity.badInput)||t.value===(c.due||'')||(t.value&&t.value<'2000'))return;doCard(c,{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});}
 document.addEventListener('change',function(e){var t=e.target,k;
   if(k=t.getAttribute('data-goalsel')){doCard(M.by[k],{type:'task.link',goal:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
-  // A date typed by hand passes through other valid dates on the way.
-  if(k=t.getAttribute('data-due')){clearTimeout(dueT);dueT=setTimeout(function(){if(t.value===(M.by[k].due||'')||(t.value&&t.value<'2000'))return;doCard(M.by[k],{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});},700);return;}
+  // A date typed by hand passes through other valid dates, and through none, on the way: no date counts when the field is left.
+  if(k=t.getAttribute('data-due')){clearTimeout(dueT[k]);if(t.value)dueT[k]=setTimeout(function(){setDue(k,t);},700);return;}
   if(t.id==='bp'){S.bp=t.value;render();return;}
   if(S.modal&&t.closest('#newf')){readModal();render();}
 });
+document.addEventListener('focusout',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-due');if(k)setDue(k,e.target);});
 document.addEventListener('submit',function(e){e.preventDefault();var v;
   if(e.target.id==='gedit'){var g=goalAt(S.editg),h=document.getElementById('geh').value;v=document.getElementById('gein').value.trim();
     if(!v)return;var a={type:'goal.edit',id:g.id};if(v!==g.text)a.text=v;if(h!==g.horizon)a.horizon=h;
@@ -239,10 +246,10 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
   if(e.target.id==='gform'){v=document.getElementById('gin').value.trim();if(!v){S.addg=null;render();return;}
     doGoal({type:'goal.create',text:v,horizon:S.addg}).then(function(r){if(r.ok){S.addg=null;render();}});return;}
   if(e.target.id==='buf'){var i=document.getElementById('bui');v=i.value.trim();if(!v)return;
-    act(S.bp,{type:'chat.ask',text:v}).then(function(r){if(r.ok&&i.value.trim()===v)i.value='';i.focus();});return;}
+    var bp=S.bp;act(bp,{type:'chat.ask',text:v}).then(function(r){if(!r.ok||(S.drafts['chat:'+bp]||'').trim()!==v)return;delete S.drafts['chat:'+bp];i.value='';render();});return;}
   if(e.target.id==='newf'){readModal();var m=S.modal,text=m.t.trim();if(!text)return;
     var n={type:'task.create',title:titleOf(text),text:text};if(m.d)n.due=dueOf(m.d);if(m.h){n.difficulty=m.h;n.why='the operator said so';}if(m.goal)n.goal=m.goal;if(m.s&&m.d)n.start=true;
-    act(m.p,n).then(function(r){if(r.ok&&S.modal===m){S.modal=null;render();}});}
+    act(m.p,n).then(function(r){if(!r.ok||S.modal!==m)return;readModal();S.modal=null;if(m.t.trim()!==text)S.draft=m;render();});}
 });
 // ── keys ──
 document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest)return;
@@ -266,7 +273,7 @@ document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest
 function each(q,f){[].forEach.call(document.querySelectorAll(q),f);}
 function unmark(q,cls,but){each(q,function(x){if(x!==but)x.classList.remove(cls);});}
 function clearMarks(){unmark('.drag','drag');unmark('.over','over');unmark('.no','no');unmark('.drop','drop');unmark('.gdrop','gdrop');}
-document.addEventListener('dragstart',function(e){var t=e.target;if(!t.closest)return;
+document.addEventListener('dragstart',function(e){var t=e.target;if(!t.closest||t.closest('textarea,input'))return;
   var c=t.closest('[data-card]'),g=!c&&t.closest('[data-goal]');if(!c&&!g)return;
   var id=c?c.getAttribute('data-card'):g.getAttribute('data-goal');
   e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',id);

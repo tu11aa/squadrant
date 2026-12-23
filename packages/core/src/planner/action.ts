@@ -2,7 +2,7 @@
 import type { PlannerAction, PlannerActor, PlannerRole, PlannerVia } from "@squadrant/shared";
 import { parseDay } from "./days.js";
 
-type Kind = "string" | "text" | "bool" | "day" | "nullable" | "nullable-day" | readonly string[];
+type Kind = "string" | "text" | "bool" | "time" | "day" | "nullable" | "nullable-day" | readonly string[];
 type Fields = Record<string, Kind>;
 
 const HARDNESS = ["hard", "easy"] as const;
@@ -20,8 +20,8 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.move": { id: "string", to: COLUMN },
   "task.accept-plan": { id: "string" },
   "task.revise-plan": { id: "string", comment: "text" },
-  "task.answer": { id: "string", text: "text" },
-  "task.pick": { id: "string", option: "string" },
+  "task.answer": { id: "string", text: "text", "askedAt?": "time" },
+  "task.pick": { id: "string", option: "string", "since?": "time" },
   "task.done": { id: "string" },
   "task.redo": { id: "string", "comment?": "text" },
   "task.drop": { id: "string" },
@@ -48,7 +48,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "chat.reply": { text: "text" },
 };
 
-const KIND_NAME: Record<string, string> = { string: "one line", text: "text", bool: "true|false", day: "YYYY-MM-DD", nullable: "id or null", "nullable-day": "YYYY-MM-DD or null" };
+const KIND_NAME: Record<string, string> = { string: "one line", text: "text", bool: "true|false", time: "ms", day: "YYYY-MM-DD", nullable: "id or null", "nullable-day": "YYYY-MM-DD or null" };
 
 /** One line per action with its fields, for a tool description or a refusal. */
 export function plannerActionHelp(only: (type: PlannerAction["type"]) => boolean = () => true): string {
@@ -62,6 +62,7 @@ function check(type: string, name: string, kind: Kind, v: unknown): void {
   const bad = (want: string) => new Error(`${type}: '${name}' must be ${want}`);
   if (typeof kind === "object") { if (!kind.includes(v as string)) throw bad(`one of ${kind.join(", ")}`); return; }
   if (kind === "bool") { if (typeof v !== "boolean") throw bad("true or false"); return; }
+  if (kind === "time") { if (typeof v !== "number" || !Number.isFinite(v)) throw bad("a time in ms"); return; }
   if (kind.startsWith("nullable") && v === null) return;
   if (typeof v !== "string" || !v.trim()) throw bad("a non-empty text");
   if (kind === "string" && /[\n\r]/.test(v)) throw bad("one line");

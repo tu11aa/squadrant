@@ -214,6 +214,9 @@ export function createPlanner(deps: PlannerDeps) {
     }
   }
 
+  /** Tasks whose dialog is being answered right now: a second pick could land in the dialog after it. */
+  const picking = new Set<string>();
+
   function carryOut(e: PlannerEffect): void {
     if (e.kind === "chat") {
       void deps.toCommander(e.project, `${e.text}\n\n(The operator wrote this in the chat box of the board and reads the answer there, not in this tab. Answer with planner_do, action {"type":"chat.reply","text":"..."}.)`, "dashboard")
@@ -241,7 +244,13 @@ export function createPlanner(deps: PlannerDeps) {
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
       case "resume": forget(exclusive(project, id, () => reopen(project, id)).catch(failed("reopening the session")), `reopening ${project}/${id}`); return;
       case "close": if (host) forget(exclusive(project, id, async () => { await host.close(project, id); await closed(project, id); }).catch(failed("closing the session")), `closing ${project}/${id}`); return;
-      case "pick": if (host) forget(host.pick(project, id, e.option).catch(failed("answering the dialog")), `the dialog of ${project}/${id}`); return;
+      case "pick": {
+        if (!host) return;
+        const k = key(project, id);
+        picking.add(k);
+        forget(host.pick(project, id, e.option).catch(failed("answering the dialog")).finally(() => picking.delete(k)), `the dialog of ${project}/${id}`);
+        return;
+      }
     }
   }
 
@@ -397,6 +406,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${p}`);
       a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
     }
+    if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
     const { effects, ...reply } = engine.apply(p, a, parseActor(by));
     for (const e of effects) carryOut(e);
     return reply;
