@@ -107,6 +107,11 @@ export function createPlanner(deps: PlannerDeps) {
   /** The session's own light, whatever step the task is in. */
   const sessionLight = (t: PlannerTask): SessionLight => lightOf({ ...t, setup: undefined }, factsOf(t));
   const isOpen = (l: SessionLight) => !["none", "closed", "failed"].includes(l);
+  /** Is there a live session to talk to? Its own report says so before any state of the task does. */
+  const isUp = (t: PlannerTask): boolean => {
+    const a = factsOf(t).activity?.activity;
+    return a && a !== "unknown" ? a !== "ended" && a !== "gone" : isOpen(sessionLight(t));
+  };
 
   function loose(project: string): PlannerLooseSession[] {
     const cfg = deps.config().projects[project];
@@ -160,6 +165,7 @@ export function createPlanner(deps: PlannerDeps) {
     const host = deps.host();
     const missed = undelivered(t);
     if (!host) throw new Error("the daemon has no way to open sessions");
+    if (isUp(t)) { internal.requeue(project, id); return; }
     await host.resume(project, id, missed.map((m) => m.text).join("\n\n---\n\n") || undefined);
     for (const m of missed) internal.settle(project, id, m.id, "delivered");
   }
@@ -179,10 +185,9 @@ export function createPlanner(deps: PlannerDeps) {
     try {
       const host = deps.host();
       if (!host) throw new Error("the daemon has no way to open sessions");
-      const l = sessionLight(t);
       // The operator's own session is still running: it only needs its role.
       if (t.holder?.pane && !t.holder.side && host.sessions().some((s) => s.sessionId === t.holder!.sessionId)) { intoRole(project, id); return; }
-      if (!(t.holder && isOpen(l))) await host.start(project, id);
+      if (!(t.holder && isUp(t))) await host.start(project, id);
       internal.stepOk(project, id, "start");
     } catch (e) {
       internal.stepFailed(project, id, "start", (e as Error).message);
@@ -221,9 +226,8 @@ export function createPlanner(deps: PlannerDeps) {
     const m = t.messages.find((x) => x.state === "pending");
     const step = t.setup?.steps.find((s) => s.state === "running" || s.state === "failed");
     if (!m || !t.holder || busy.has(key(t.project, t.id)) || (step && step.key !== "pickup")) return;
-    const l = sessionLight(t);
-    if (l === "starting") return;
-    if (!isOpen(l)) { internal.settle(t.project, t.id, m.id, "not-delivered", "its session is closed; it gets this when it is resumed"); return; }
+    if (sessionLight(t) === "starting") return;
+    if (!isUp(t)) { internal.settle(t.project, t.id, m.id, "not-delivered", "its session is closed; it gets this when it is resumed"); return; }
     const k = `${key(t.project, t.id)}/${m.id}`;
     if (now - (lastTry.get(k) ?? 0) < DELIVER_EVERY_MS) return;
     lastTry.set(k, now);
@@ -258,7 +262,7 @@ export function createPlanner(deps: PlannerDeps) {
     const stop = t.messages.filter((m) => m.kind === "stop").at(-1);
     if (!stop?.settledAt) return;
     const a = factsOf(t).activity;
-    if (!isOpen(sessionLight(t)) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
+    if (!isUp(t) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
   }
 
   /** The waiting each task was last announced for, so the operator hears of each once. */

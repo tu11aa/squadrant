@@ -177,6 +177,32 @@ describe("messages to a session", () => {
     expect(a.task("t1").messages.at(-1)!.state).toBe("delivered");
   });
 
+  it("a crew that gave up but still has its tab is messaged, not opened a second time", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");
+    a.crewSays("t1", "failed", { type: "task.failed", id: "crew-t1", error: "no access" }, "x");
+    a.s.activity["crew:crew-t1"] = "idle";
+    expect(a.task("t1")).toMatchObject({ column: "waiting", waiting: { kind: "gave-up", text: "no access" } });
+    await a.act({ type: "task.redo", id: "t1", comment: "you have access now" });
+    await a.tick();
+    expect(a.s.calls.filter((c) => /resume|deliver/.test(c))).toEqual([expect.stringMatching(/^deliver t1: .*[\s\S]*you have access now/)]);
+  });
+
+  it("a message missed while the session looked closed goes out once it turns out to be there", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");
+    a.crewSays("t1", "failed", { type: "task.failed", id: "crew-t1", error: "e" }, "x");
+    a.s.activity["crew:crew-t1"] = "gone";
+    a.s.fail.resume = "Crew 't1' is already open";
+    await a.act({ type: "task.redo", id: "t1", comment: "again" });
+    expect(a.task("t1").messages.at(-1)).toMatchObject({ state: "not-delivered", reason: "Crew 't1' is already open" });
+    a.s.activity["crew:crew-t1"] = "idle";
+    await a.act({ type: "task.resume", id: "t1" });
+    await a.tick();
+    expect(a.s.calls.at(-1)).toMatch(/^deliver t1: [\s\S]*again/);
+    expect(a.task("t1").messages.at(-1)!.state).toBe("delivered");
+  });
+
   it("a session asked to stop is stopped once its turn after the message has ended", async () => {
     const a = await running();
     await a.act({ type: "task.move", id: "t1", to: "backlog" });

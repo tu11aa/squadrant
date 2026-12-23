@@ -347,7 +347,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         step(t, "pickup")!.who = as;
         t.setup!.as = as;
         place(t, as);
-        save(t, "task.judged", `Judged ${a.difficulty}: ${a.why}. Starting a ${as}`, by);
+        save(t, "task.judged", `Judged ${a.difficulty}: ${a.why.replace(/\.+$/, "")}. Starting a ${as}`, by);
         effect("start");
         return { message: `${t.id} is ${a.difficulty}; the daemon starts a ${as} in the tab ${tabFor(t, as)}.`, task: t };
       }
@@ -415,7 +415,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.redo": {
         mustRun();
         if (!t.finished && !t.gaveUp) throw new Error(`${t.id} is not finished`);
-        delete t.finished; delete t.gaveUp;
+        delete t.finished; delete t.gaveUp; delete t.setup;
         t.stage = "progress";
         tell("redo", `The operator looked at the result and wants it done again.${a.comment ? `\n\n${a.comment}` : ""}\n\nReport finished again when it is.`);
         save(t, "task.redo", a.comment ? `Sent back: ${a.comment}` : "Sent back", by);
@@ -436,7 +436,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         // Resuming a task that was put aside starts it again.
         if (t.stage === "backlog") { const as = t.holder.role === "session" ? "crew" : t.holder.role; const role = t.holder.role; if (role === "session") t.stage = "progress"; else place(t, as); }
         else if (ended) throw new Error(`${t.id} is ${t.stage}; reopen it first`);
-        delete t.gaveUp;
+        delete t.gaveUp; delete t.setup;
         save(t, "session.resumed", `Reopening ${holderSays(t)}`, by);
         effect("resume");
         return { message: `Reopening ${holderSays(t)} with its conversation.`, task: t };
@@ -760,6 +760,14 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, `message.${state}`, `Message (${m.kind}) ${state === "delivered" ? "delivered" : `not delivered: ${reason ?? "unknown"}`}`, DAEMON);
       });
     },
+    /** The session is there after all: what it missed goes out like any other message. */
+    requeue(project: string, id: string): void {
+      change(project, id, (t) => {
+        const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
+        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered") { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
+        store.put(t);
+      });
+    },
     /** A message from the daemon to a task's session (a crew's report to its captain). */
     post(project: string, id: string, kind: PlannerMessage["kind"], from: string, text: string): void {
       change(project, id, (t) => { message(t, kind, from, text); store.put(t); });
@@ -767,7 +775,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     /** Boot: a start that was running when the daemon stopped cannot be trusted; it is offered again. */
     recover(project: string): void {
       for (const t of store.list(project)) {
-        if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
+        if (t.setup && t.finished) { delete t.setup; store.put(t); }
+        else if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
       }
     },
     /** A due date passed while the task was open. */
