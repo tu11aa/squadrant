@@ -148,7 +148,8 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
     if (typeof p?.session_id !== "string" || !p.session_id || typeof p.transcript_path !== "string" || p.stop_hook_active === true || p.agent_id !== undefined || !catalogExists()) return;
     if (typeof p.last_assistant_message === "string" && detectTrailingQuestion(p.last_assistant_message)) return; // it waits for an answer: look at the next turn end
     const config = loadConfig();
-    if (config.defaults?.documentTurnCheck === "off" || !squadrantProject(env, config)) return;
+    const project = squadrantProject(env, config);
+    if (config.defaults?.documentTurnCheck === "off" || !project) return;
     const kinds = loadKinds(undefined, { create: false }), session = p.session_id;
     const store = openStore(undefined, { busyMs: 200 });
     try {
@@ -157,8 +158,9 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
       let said: string | undefined;
       const names = (s: string) => (said ??= transcriptTail(p.transcript_path as string)).includes(s);
       // Other sessions work in the same project: a document is this session's when its transcript names the file, or the
-      // odd folder it is in (a script may have made up the file names).
-      const mine = (d: Place) => !inRepository(d.location, d.root.path)
+      // odd folder it is in (a script may have made up the file names). Only in its own project: a session that lists a
+      // folder of another one has not made what is in it.
+      const mine = (d: Place) => d.root.project === project && !inRepository(d.location, d.root.path)
         && (names(path.basename(d.location)) || (d.inbox && !/^[^/]+(\/artifacts)?$/.test(path.dirname(d.rel)) && names(path.dirname(d.rel))));
       const docs = store.transaction(() => {
         const made = newDocuments(ctx, since, session, mine);

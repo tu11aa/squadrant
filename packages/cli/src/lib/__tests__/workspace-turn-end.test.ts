@@ -10,7 +10,7 @@ import { addItem, allRoots, catalogExists, DEFAULT_KINDS_YAML, loadKinds, openSt
 const cfg = vi.hoisted(() => ({ defaults: {} as Record<string, unknown> }));
 vi.mock("@squadrant/shared", async (orig) => ({
   ...(await orig<typeof import("@squadrant/shared")>()),
-  loadConfig: () => ({ projects: { alpha: { path: "/nope" } }, defaults: cfg.defaults }),
+  loadConfig: () => ({ projects: { alpha: { path: "/nope" }, beta: { path: "/nope2" } }, defaults: cfg.defaults }),
 }));
 import { sessionStartText, turnEndReason } from "../workspace-hook.js";
 
@@ -32,9 +32,31 @@ const shell = (rel: string, said = rel) => { const p = path.join(ws, rel); fs.mk
 const stop = (more: object = {}) => ({ session_id: "s1", transcript_path: transcript, hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: "Done.", ...more });
 const end = (more: object = {}, env: NodeJS.ProcessEnv = CREW) => turnEndReason(stop(more), env, () => false);
 const items = () => { const s = openStore(undefined, { readOnly: true }); try { return s.list(); } finally { s.close(); } };
-const withCtx = <T>(fn: (ctx: Ctx) => T): T => { const kinds = loadKinds(undefined, { create: false }), store = openStore(); try { return fn({ store, kinds, roots: allRoots(kinds, ["alpha"]), by: "u", now: () => new Date() }); } finally { store.close(); } };
+const withCtx = <T>(fn: (ctx: Ctx) => T): T => { const kinds = loadKinds(undefined, { create: false }), store = openStore(); try { return fn({ store, kinds, roots: allRoots(kinds, ["alpha", "beta"]), by: "u", now: () => new Date() }); } finally { store.close(); } };
 
 describe("turnEndReason", () => {
+  const BETA = { SQUADRANT_CREW_TASK_ID: "t2", SQUADRANT_CREW_PROJECT: "beta" };
+
+  it.each([["folder", "beta/artifacts/odd"], ["file name", "pricing.md"]])("a file in another project is not this session's, though its transcript names the %s", (_, said) => {
+    start();
+    shell("beta/artifacts/odd/pricing.md", said);
+    expect(end()).toBeUndefined();
+    expect(items()).toEqual([]);
+  });
+
+  it("the session of that project which names it is asked", () => {
+    start();
+    shell("beta/artifacts/odd/pricing.md");
+    expect(end({}, BETA)).toContain("beta/artifacts/odd/pricing.md: no kind yet");
+  });
+
+  it("what the Write hook recorded for the session in another project is still asked about", () => {
+    start();
+    const p = shell("beta/a.md");
+    withCtx((ctx) => addItem(ctx, p, { meta: { session: "s1" } }));
+    expect(end()).toContain("beta/a.md");
+  });
+
   it("asks once about a file a shell command made: recorded, with the command to sort it; then the session may stop", () => {
     start();
     const p = shell("alpha/artifacts/odd/pricing.md");
