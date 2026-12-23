@@ -17,7 +17,8 @@ import { goalView } from "./board.js";
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind"; project: string; task: string }
   | { kind: "pick"; project: string; task: string; option: string }
-  | { kind: "into-role"; project: string; task: string };
+  | { kind: "into-role"; project: string; task: string }
+  | { kind: "chat"; project: string; text: string };
 
 export interface TaskView { light: SessionLight; column: PlannerColumn; waiting?: PlannerWaiting }
 
@@ -182,11 +183,13 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (who.role === "operator") {
       if (a.type.startsWith("report.")) no("a report comes from the session that holds the task");
       if (a.type === "session.take") no("a session takes a task itself; run it inside that session");
+      if (a.type === "chat.reply") no("the commander answers in the chat");
       return who;
     }
     if (who.role === "commander") {
       if (a.type === "task.answer" || a.type === "task.pick") no("the commander does not carry answers; the operator answers in the session's tab");
       if (a.type.startsWith("report.") || a.type === "session.take") no("the commander holds no task");
+      if (a.type === "chat.ask") no("only the operator asks in the chat");
       if (!OPERATOR_WORD.has(a.type)) return who;
       if (!who.word?.trim()) no(`${a.type} is the operator's decision; pass the operator's own words as 'word'`);
       return { role: "operator", via: "commander", word: who.word!.trim() };
@@ -249,6 +252,13 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete":
         return goalAction(project, a, by);
+      case "chat.ask":
+        store.append({ at: deps.now(), project, kind: "chat.asked", text: a.text, by });
+        effects.push({ kind: "chat", project, text: a.text });
+        return { message: "Sent to the commander." };
+      case "chat.reply":
+        store.append({ at: deps.now(), project, kind: "chat.answered", text: a.text, by });
+        return { message: "Shown on the board." };
       default: return taskAction(need(project, a.id), a, by, effects);
     }
   }
@@ -332,7 +342,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `You hold ${t.id} as its ${a.as}. End your turn now: this session restarts in place, with the same conversation, into the ${a.as} role.`, task: t };
   }
 
-  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" } | { type: `goal.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     const ended = t.stage === "done" || t.stage === "dropped";
     const effect = (kind: "judge" | "start" | "close" | "resume") => effects.push({ kind, project: t.project, task: t.id });
     /** Hand the session a message; a closed one is reopened with it. */

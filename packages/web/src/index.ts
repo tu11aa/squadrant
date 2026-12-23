@@ -10,5 +10,7 @@ export { LogTailer, LOG_TAIL_BYTES, LOG_RING_SIZE } from "./log-tail.js";
 export type { LogTailerDeps } from "./log-tail.js";
 export { defaultProbeRunners } from "./probes.js";
 export type { ProbeState, Probe, ExternalProbes, ProbeRunners } from "./probes.js";
+export { createPlannerPanel } from "./planner/panel.js";
+export type { PlannerPanelDeps } from "./planner/panel.js";
 export { mergeSnapshot } from "./snapshot-merge.js";
 export type { FullSnapshot } from "./snapshot-merge.js";

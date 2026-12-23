@@ -32,6 +32,8 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
     notice: async () => {},
+    options: async (_p, t) => { s.calls.push(`options ${t}`); return ["Yes", "No"]; },
+    showTab: async (_p, t) => { s.calls.push(`show ${t}`); },
   };
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true }, off: { path: "/w/off", captainName: "o" } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({

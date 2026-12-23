@@ -44,6 +44,8 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "goal.let-go": { id: "string" },
   "goal.reach": { id: "string" },
   "goal.delete": { id: "string" },
+  "chat.ask": { text: "text" },
+  "chat.reply": { text: "text" },
 };
 
 const KIND_NAME: Record<string, string> = { string: "one line", text: "text", bool: "true|false", day: "YYYY-MM-DD", nullable: "id or null", "nullable-day": "YYYY-MM-DD or null" };

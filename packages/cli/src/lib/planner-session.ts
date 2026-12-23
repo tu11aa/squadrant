@@ -5,12 +5,12 @@ import {
   loadConfig, stateRoot, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
-  deliverToSession, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
+  deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
   runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
 import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
-import { cmuxLocal, createCmuxDriver, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
+import { cmuxLocal, createCmuxDriver, readModalOptions, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
 import { sideDeps } from "../commands/side.js";
@@ -143,6 +143,16 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   const running = listClaudeSessions().find((s) => s.id === h.sessionId && s.status !== "stale");
   if (!running?.pid) throw new Error("its session was not found");
   process.kill(running.pid, "SIGTERM");
+}
+
+/** What the dialog open in a crew's tab offers. A row that wants typed text is left to the tab. */
+export async function dialogOptions(project: string, id: string): Promise<string[]> {
+  const { task: t } = await plannerBrief(project, id);
+  if (!t.holder?.crewTaskId) return [];
+  const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  const pane = await findCrewPane(runtime, workspaceId, project, t.holder.name);
+  const modal = pane && (await readModalOptions(runtime, pane));
+  return (modal?.options ?? []).map((o) => o.label).filter((l) => !/^(type something|chat about this)/i.test(l));
 }
 
 export async function pickForTask(project: string, id: string, option: string): Promise<void> {

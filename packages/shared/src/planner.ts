@@ -169,7 +169,8 @@ export type PlannerEventKind =
   | "report.finished" | "report.gave-up"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
-  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted";
+  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted"
+  | "chat.asked" | "chat.answered";
 
 // ── the one door ─────────────────────────────────────────────────────────────
 
@@ -211,7 +212,10 @@ export type PlannerAction =
   | { type: "goal.carry"; id: string }
   | { type: "goal.let-go"; id: string }
   | { type: "goal.reach"; id: string }
-  | { type: "goal.delete"; id: string };
+  | { type: "goal.delete"; id: string }
+  // the chat box of the board (#1269): both sides are only events, there is no other copy
+  | { type: "chat.ask"; text: string }
+  | { type: "chat.reply"; text: string };
 
 /** What a running session tells about itself when it takes a task. */
 export interface PlannerSessionRef {

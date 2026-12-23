@@ -6,7 +6,8 @@ import { errorPage, errorStatus, errorText, guard, withTheme } from "./panels.js
 
 // No page may reach the network: only inline content and, for the panel's own
 // page, this server.
-const PAGE_CSP = "default-src 'self' 'unsafe-inline' data: blob:";
+// Nor may another site frame a page and guide the operator's clicks onto its buttons.
+const PAGE_CSP = "default-src 'self' 'unsafe-inline' data: blob:; frame-ancestors 'self'";
 // A file served through get() must not run with the dashboard's origin. Not
 // applied to other types: a sandbox stops the browser's PDF viewer.
 const FILE_CSP = "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:";

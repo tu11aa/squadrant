@@ -41,6 +41,10 @@ export interface PlannerHost {
   /** The pull request of the branch checked out in `cwd`, when there is one. */
   prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
   sessions(): RunningSession[];
+  /** The options of the dialog that is open in the crew's tab; empty when none is. */
+  options(project: string, task: string): Promise<string[]>;
+  /** Bring the task's tab to the front. Only ever on the operator's own click. */
+  showTab(project: string, task: string): Promise<void>;
   /** Show the operator a notice on the task's tab. */
   notice(project: string, task: string, text: string): Promise<void>;
 }
@@ -59,7 +63,7 @@ export interface PlannerDeps {
   /** Restart the session in `h.pane` into its role. */
   intoRole(project: string, task: string): void;
   /** Queue a message for the commander (the project's captain slot). */
-  toCommander(project: string, text: string): Promise<unknown>;
+  toCommander(project: string, text: string, from?: string): Promise<unknown>;
   /** A notice on the task's tab, and Telegram where linked. */
   toOperator(project: string, task: string, text: string): void;
   /** Telegram only. */
@@ -211,6 +215,11 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   function carryOut(e: PlannerEffect): void {
+    if (e.kind === "chat") {
+      void deps.toCommander(e.project, `${e.text}\n\n(The operator wrote this in the chat box of the board and reads the answer there, not in this tab. Answer with planner_do, action {"type":"chat.reply","text":"..."}.)`, "dashboard")
+        .catch((err: unknown) => deps.log(`planner: chat for ${e.project} failed: ${(err as Error).message}`));
+      return;
+    }
     const { project, task: id } = e;
     const failed = (what: string) => (err: unknown) => {
       const why = (err as Error).message;
@@ -397,6 +406,16 @@ export function createPlanner(deps: PlannerDeps) {
     enabled, act, board, tick, checkPrs, writeLog,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
+    /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */
+    async tab(project: unknown, id: string, what: "options" | "show"): Promise<{ options: string[] }> {
+      const t = store.get(need(project), id);
+      if (!t?.holder) throw new Error(`${id} has no session`);
+      const host = deps.host();
+      if (!host) throw new Error("the daemon has no way to reach sessions");
+      if (what === "options") return { options: t.holder.crewTaskId ? await host.options(t.project, id) : [] };
+      await host.showTab(t.project, id);
+      return { options: [] };
+    },
     /** The brief of a session that is about to be opened. */
     brief(project: unknown, id: string): { task: PlannerTask; brief: string } {
       const t = store.get(need(project), id);

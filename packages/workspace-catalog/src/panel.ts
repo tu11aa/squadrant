@@ -132,6 +132,16 @@ function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
   return file.startsWith(folder + path.sep) && fs.statSync(file).isFile() ? serve({ ...i, location: file, title: name }) : null;
 }
 
+/** The documents these writers made, newest first (`crew:<task>`, `session:<id>`), for the card of their task (#1269). */
+export function documentsBy(by: string[]): { id: string; title: string; kind: string; location: string; at: number }[] {
+  return read((ctx) => {
+    if (!ctx) return [];
+    const made = new Set(ctx.store.events().filter((e) => e.type === "created" && by.includes(e.by)).map((e) => e.item));
+    return ctx.store.list({ status: ["current"] }).filter((i) => made.has(i.id) && !i.missing)
+      .map((i) => ({ id: i.id, title: i.title, kind: i.kind, location: i.location, at: Date.parse(i.updatedAt) })).sort((a, b) => b.at - a.at);
+  });
+}
+
 export const workspacePanel: DashboardPanel = {
   id: "workspace",
   title: "Documents",

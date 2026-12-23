@@ -77,21 +77,35 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
   let sessions: { at: number; list: RunningSession[] } | undefined;
   const task = (verb: string, project: string, id: string, more: string[] = [], stdin?: string, ms = START_TIMEOUT_MS) =>
     run(o.cliBin, ["task", verb, project, id, ...more], ms, stdin);
+  /** The tab of a task's session, and the project's workspace when the tab is not there. */
+  async function tabFor(project: string, id: string) {
+    const t = ctx.planner?.task(project, id);
+    const ws = await runtime.status(o.projects()[project].captainName);
+    const tab = t && tabOf(t);
+    return { ws, pane: t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined) };
+  }
+  const cmux = (args: string[]) => new Promise<void>((resolve, reject) => {
+    execFile(resolveCmuxBin(), args, { timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
+  });
   return {
     start: async (project, id) => { await task("_start", project, id); },
     resume: async (project, id, message) => { await task("_resume", project, id, [], message ?? ""); },
     deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
     close: async (project, id) => { await task("_close", project, id, [], undefined, 60_000); },
     pick: async (project, id, option) => { await task("_pick", project, id, [option], undefined, 60_000); },
+    options: async (project, id) => JSON.parse(await task("_options", project, id, [], undefined, 20_000)) as string[],
+    async showTab(project, id) {
+      const { pane } = await tabFor(project, id);
+      if (!pane) throw new Error("its tab was not found; the session may be closed");
+      await cmux(["select-workspace", "--workspace", pane.workspaceId]);
+      await cmux(["focus-panel", "--panel", pane.surfaceId, "--workspace", pane.workspaceId]);
+      // The operator clicked in a browser: the terminal comes to the front too.
+      await new Promise<void>((resolve) => { execFile("open", ["-a", "cmux"], { timeout: 5_000 }, () => resolve()); });
+    },
     async notice(project, id, text) {
-      const t = ctx.planner?.task(project, id);
-      const ws = await runtime.status(o.projects()[project].captainName);
-      const tab = t && tabOf(t);
-      const pane = t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined);
+      const { ws, pane } = await tabFor(project, id);
       const target = pane ? ["--workspace", pane.workspaceId, "--surface", pane.surfaceId] : ws ? ["--workspace", ws.id] : [];
-      await new Promise<void>((resolve, reject) => {
-        execFile(resolveCmuxBin(), ["notify", "--title", project, "--body", text, ...target], { timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
-      });
+      await cmux(["notify", "--title", project, "--body", text, ...target]);
     },
     prState: (url) => new Promise((resolve) => {
       execFile("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { timeout: 20_000 }, (err, stdout) => {

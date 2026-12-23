@@ -7,7 +7,7 @@ export type PlannerMcpRole = "commander" | "task-captain" | "task-crew";
 
 /** What each role is shown; the daemon refuses the rest anyway. */
 const SHOWN: Record<PlannerMcpRole, (type: string) => boolean> = {
-  commander: (t) => !t.startsWith("report.") && !["session.take", "task.answer", "task.pick"].includes(t),
+  commander: (t) => !t.startsWith("report.") && !["session.take", "task.answer", "task.pick", "chat.ask"].includes(t),
   "task-captain": (t) => t.startsWith("report.") || ["task.create", "task.edit", "task.due", "task.accept-plan"].includes(t),
   "task-crew": (t) => ["report.ask", "report.finished", "report.gave-up", "task.create"].includes(t),
 };
