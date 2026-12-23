@@ -284,22 +284,37 @@ function wireDrawer(i,edit){
   box.insertAdjacentHTML("afterend",'<div class="confirm" role="alert"><p>'+consequence(k,[i])+'</p><div class="row2"><button class="btn sure" id="yes">Set as '+esc(k)+'</button><button class="btn" id="no">Cancel</button></div></div>');
   q("#yes").onclick=()=>apply(k);q("#no").onclick=()=>{q(".confirm").remove();box.focus()};q("#yes").focus()};
  const menu=(open,from)=>{const m=q("#km"),b=q("#kb");if(!m)return;m.hidden=!open;b.setAttribute("aria-expanded",open);
-  if(q("#fb"))q("#fb").setAttribute("aria-expanded",false);
+  for(const o of $$("#fb,#pb",d))o.setAttribute("aria-expanded",false);
   if(!open)return;
   m.from=from||b;
   m.innerHTML=kindNames().map(k=>'<button class="kopt'+(k===i.kind?" on":"")+'" data-k="'+k+'" style="--c:'+color(K[k].group)+'"'+(k===i.kind?' aria-current="true"':"")+'>'+ico(D.groups[K[k].group].icon,15)+'<span><b>'+esc(k)+'</b><small>'+esc(short(k,i))+'</small></span></button>').join("");
   for(const o of $$(".kopt",m))o.onclick=()=>o.dataset.k===i.kind?menu(false):pick(o.dataset.k,o);
   placeMenu(m);(m.querySelector(".on")||m.firstChild).focus()};
  /* Features are changed the same way, one a click; the names are the project's list in kinds.yaml. */
- const featureMenu=open=>{const m=q("#km"),b=q("#fb");m.hidden=!open;b.setAttribute("aria-expanded",open);q("#kb").setAttribute("aria-expanded",false);
+ const featureMenu=open=>{const m=q("#km"),b=q("#fb");m.hidden=!open;b.setAttribute("aria-expanded",open);for(const o of $$("#kb,#pb",d))o.setAttribute("aria-expanded",false);
   if(!open)return;
   m.from=b;
   const list=featureList(i.project),has=f=>i.features.includes(f);
   m.innerHTML=list.map(f=>'<button class="kopt'+(has(f)?" on":"")+'" style="--c:var(--accent)" data-ft="'+esc(f)+'" aria-pressed="'+has(f)+'">'+ico(has(f)?"check":"tag",15)+'<span><b>'+esc(f)+'</b></span></button>').join("");
   for(const o of $$(".kopt",m))o.onclick=async()=>{if(busy)return;busy=true;const f=o.dataset.ft,res=await call("features",{id:i.id,features:list.filter(x=>x===f?!has(x):has(x))});busy=false;if(!res.ok)return;undo={id:i.id,features:i.features};reload(i.id)};
   placeMenu(m);(m.querySelector(".on")||m.firstChild).focus()};
+ /* The other projects it is also for, one a click; its home project is where the file is. */
+ const projectMenu=open=>{const m=q("#km"),b=q("#pb");m.hidden=!open;b.setAttribute("aria-expanded",open);for(const o of $$("#kb,#fb",d))o.setAttribute("aria-expanded",false);
+  if(!open)return;
+  m.from=b;
+  const others=[...new Set([...D.projects,...i.also])].filter(p=>p!==i.project),has=p=>i.also.includes(p);
+  const group=D.projectGroups[i.project],mates=group?D.projects.filter(p=>p!==i.project&&D.projectGroups[p]===group):[];
+  const opt=(on,attr,icon,name,note)=>'<button class="kopt'+(on?" on":"")+'" style="--c:var(--accent)" '+attr+'>'+ico(icon,15)+'<span><b>'+esc(name)+'</b>'+(note?'<small>'+esc(note)+'</small>':"")+'</span></button>';
+  m.innerHTML=opt(false,"disabled","docs",i.project,"the file is here")+
+   others.map(p=>opt(has(p),'data-proj="'+esc(p)+'" aria-pressed="'+has(p)+'"',has(p)?"check":"docs",p)).join("")+
+   (mates.length?opt(mates.every(has),"data-group",mates.every(has)?"check":"records","All of "+group,mates.join(", ")):"");
+  const save=async next=>{if(busy)return;busy=true;const res=await call("also",{id:i.id,projects:next});busy=false;if(!res.ok)return;undo={id:i.id,also:i.also};reload(i.id)};
+  for(const o of $$("[data-proj]",m))o.onclick=()=>{const p=o.dataset.proj;save(has(p)?i.also.filter(x=>x!==p):[...i.also,p])};
+  if(mates.length)m.querySelector("[data-group]").onclick=()=>mates.every(has)?closeMenu():save([...new Set([...i.also,...mates])]);
+  placeMenu(m);(m.querySelector(".on")||m.querySelector(".kopt:not(:disabled)")).focus()};
+ if(q("#pb"))q("#pb").onclick=()=>projectMenu(q("#km").hidden||q("#km").from!==q("#pb"));
  if(q("#fb"))q("#fb").onclick=()=>featureMenu(q("#km").hidden||q("#km").from!==q("#fb"));
- if(q("#kb"))q("#kb").onclick=()=>menu(q("#km").hidden||q("#km").from===q("#fb"));
+ if(q("#kb"))q("#kb").onclick=()=>menu(q("#km").hidden||q("#km").from===q("#fb")||q("#km").from===q("#pb"));
  if(q("#allk"))q("#allk").onclick=()=>menu(q("#km").hidden,q("#allk"));
  for(const b of $$("[data-pick]",d))b.onclick=()=>pick(b.dataset.pick,b);
  if(q("#mk"))q("#mk").onclick=()=>{closeItem();openKind(i.proposed)};
@@ -324,12 +339,12 @@ function placeMenu(m){
  m.style.maxHeight="320px";const up=below<Math.min(m.scrollHeight+2,320)&&above>below;
  m.style.left=c.left+"px";m.style.width=c.width+"px";m.style.top=up?"auto":a.bottom+8+"px";m.style.bottom=up?innerHeight-a.top+8+"px":"auto";
  m.style.maxHeight=Math.min(320,up?above:below)+"px"}
-function closeMenu(){const m=openMenu();if(!m)return;m.hidden=true;for(const b of $$("#kb,#fb"))b.setAttribute("aria-expanded",false);
+function closeMenu(){const m=openMenu();if(!m)return;m.hidden=true;for(const b of $$("#kb,#fb,#pb"))b.setAttribute("aria-expanded",false);
  if(!document.activeElement||document.activeElement===document.body||m.contains(document.activeElement))m.from.focus()}
 /* capture phase: Escape closes the menu before it can close the drawer */
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&openMenu()){e.stopPropagation();closeMenu()}},true);
 /* The first click outside an open menu only closes it. */
-document.addEventListener("click",e=>{const m=openMenu();if(!m||m.contains(e.target)||m.from.contains(e.target)||e.target.closest("#kb,#fb"))return;e.preventDefault();e.stopPropagation();closeMenu()},true);
+document.addEventListener("click",e=>{const m=openMenu();if(!m||m.contains(e.target)||m.from.contains(e.target)||e.target.closest("#kb,#fb,#pb"))return;e.preventDefault();e.stopPropagation();closeMenu()},true);
 /* Tabbing away closes it; a mouse press is left to the click below. */
 document.addEventListener("focusout",e=>{const m=held?null:openMenu(),to=e.relatedTarget;if(m&&to&&!m.contains(to)&&to!==m.from)closeMenu()});
 $("#drawer").addEventListener("scroll",()=>{const m=openMenu();if(m)placeMenu(m)});
@@ -384,6 +399,6 @@ function after(s){
  if(!u)return;
  const b=document.createElement("button");b.id="undo";b.textContent="Undo";t.classList.add("act");t.appendChild(b);
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
- b.onclick=async()=>{off();const r=u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
+ b.onclick=async()=>{off();const r=u.also?await call("also",{id:u.id,projects:u.also}):u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
 ACT={openSort,sortingHtml,moreHtml,wireDrawer,restore,after};
 `;

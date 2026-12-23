@@ -78,7 +78,7 @@ select.sort{font:inherit;color:var(--ink);background:var(--s1);border:1px solid 
 .badge-ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);flex:none}
 .row .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .m{display:flex;gap:8px;align-items:center;color:var(--ink2);font-size:12.5px;flex-wrap:wrap}
-.kind{color:var(--ink)}.proj{background:var(--s2);border:1px solid var(--line);border-radius:6px;padding:0 6px}
+.kind{color:var(--ink)}.proj{background:var(--s2);border:1px solid var(--line);border-radius:6px;padding:0 6px}.proj.also{background:none;color:var(--ink2)}
 .row .r{text-align:right;color:var(--ink2);font-size:12.5px;white-space:nowrap}
 .tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;border-radius:6px;padding:1px 7px}
 /* A badge never gives way to the title beside it, so its words stay whole; two of them stack on a narrow screen. */
@@ -182,11 +182,11 @@ input[type=number]{width:80px}
 .inplace{border-radius:6px;cursor:text;box-shadow:0 0 0 1px transparent}.inplace:hover{box-shadow:0 0 0 1px var(--line)}.inplace:focus{outline:2px solid var(--accent);outline-offset:2px;background:var(--s1)}
 .inplace[data-ph]:empty::before{content:attr(data-ph);color:var(--ink3)}
 .dbadges{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.dbadges .proj{font-size:12px}
-.kindbtn{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:0;border-radius:6px}.kindbtn .kbg{cursor:pointer}
+.kindbtn{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:0;border-radius:6px}.kindbtn .kbg,.kindbtn .proj{cursor:pointer}#pb{flex-wrap:wrap}
 .chev{width:5px;height:5px;border:solid var(--ink2);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 2px 3px 0}
 .kmenu{position:fixed;z-index:1;overflow:auto;background:var(--s1);border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:4px}
 .kopt{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:0;background:none;border-radius:6px;padding:5px 8px}.kopt:hover,.kopt.on{background:var(--s2)}
-.kopt svg{color:var(--c);flex:none;margin-top:3px}.kopt b{display:block;font-size:13px}.kopt small{display:block;font-size:12px;color:var(--ink2);line-height:1.35}
+.kopt:disabled{cursor:default}.kopt:disabled:hover{background:none}.kopt svg{color:var(--c);flex:none;margin-top:3px}.kopt b{display:block;font-size:13px}.kopt small{display:block;font-size:12px;color:var(--ink2);line-height:1.35}
 .confirm{margin:8px 0;font-size:13px}.confirm p{margin:0 0 8px}.kmenu .confirm{padding:0 8px 4px 33px}
 .drawer .acts2{margin:16px 0 0;gap:8px}
 .drawer .btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 16px;border-radius:8px;line-height:1}
@@ -265,9 +265,11 @@ const prNo=i=>i.meta.pr?"#"+i.meta.pr.replace(/^#/,""):"";
 for(const i of ITEMS){i.age=Math.max(0,days(i.updatedAt));i.hay=[i.title,i.location,i.kind,i.project,prNo(i)].concat(i.features,i.from||[],Object.values(i.meta)).join("\n").normalize("NFC").toLowerCase();
  if(i.supersedes)newer.set(i.supersedes,i.id)}
 const live=ITEMS.filter(i=>i.status==="current"),inbox=ITEMS.filter(i=>i.inbox&&i.status!=="deleted"),dels=ITEMS.filter(i=>i.del),missing=ITEMS.filter(i=>i.missing&&i.status!=="deleted");
-const PROJECTS=[...new Set(ITEMS.map(i=>i.project))].sort();
+/* A filter on a project matches the documents at home there and those also for it. */
+const projectsOf=i=>[i.project,...i.also],PROJECTS=[...new Set(ITEMS.flatMap(projectsOf))].sort();
+const inProjects=i=>!st.projects.size||projectsOf(i).some(p=>st.projects.has(p));
 /* The features of the chosen projects, and every ticked one. */
-const FEATURES=()=>[...new Set(ITEMS.filter(i=>!st.projects.size||st.projects.has(i.project)).flatMap(i=>i.features).concat(...st.features))].sort(),SOURCES=ITEMS.some(i=>i.from);
+const FEATURES=()=>[...new Set(ITEMS.filter(inProjects).flatMap(i=>i.features).concat(...st.features))].sort(),SOURCES=ITEMS.some(i=>i.from);
 /* A long list shows the ones with the most documents. Ticked ones always show; the order stays by name. */
 const FEW=8;
 const fewFeatures=(names,count,ticked)=>{const top=names.slice().sort((a,b)=>(count[b]||0)-(count[a]||0)).slice(0,FEW);return names.filter(f=>top.includes(f)||ticked.has(f))};
@@ -312,6 +314,7 @@ const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const kbg=i=>'<span class="kbg" style="--c:'+color(i.g)+'" title="'+esc(K[i.kind]?K[i.kind].describe:"No longer in kinds.yaml")+'">'+ico(D.groups[i.g].icon,13)+esc(i.kind)+'</span>';
 const featBadge=f=>'<span class="feat">'+ico("tag",12)+esc(f)+'</span>';
 const featBadges=i=>i.features.map(featBadge).join("");
+const projBadges=i=>'<span class="proj">'+esc(i.project)+'</span>'+i.also.map(p=>'<span class="proj also" title="Also for '+esc(p)+'">'+esc(p)+'</span>').join("");
 /* Where a document is: an outside place by its name, else the workspace. */
 const srcBadge=i=>'<span class="src">'+ico(i.from?"out":"docs",12)+esc(i.from||"Workspace")+'</span>';
 const fromBadge=i=>i.from?srcBadge(i):"";
@@ -320,8 +323,8 @@ const foundIn=i=>i.in&&i.in.length?'<span class="in">Found in '+esc(i.in[0])+(i.
 const STATE=[["superseded","clock","Old version",i=>i.status==="superseded"],["expired","eyeoff","Expired",i=>i.status==="expired"],["deleted","trash","Deleted",i=>i.status==="deleted"],["missing","missing","Missing",i=>i.missing&&i.status!=="deleted"],["closed","check","Closed",i=>!!i.closedAt]];
 const states=i=>STATE.filter(s=>s[3](i)).map(s=>'<span class="st '+s[0]+'">'+ico(s[1],12)+s[2]+'</span>').join("");
 const guessTag=i=>i.inbox&&i.proposed?'<span class="tag old">Guess: '+esc(i.proposed)+'</span>':"";
-function rowHtml(i,right){return '<div role="button" tabindex="0" '+attrs(i,right?"row said":"row")+'>'+badge(i,18)+'<div style="min-width:0"><div class="t">'+esc(i.title)+'</div><div class="m">'+kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+fromBadge(i)+(i.size?'<span>'+fmt(i.size)+'</span>':"")+states(i)+guessTag(i)+'</div>'+foundIn(i)+'</div><div class="r">'+(right||ago(i.updatedAt))+'</div></div>'}
-function cardHtml(i){const badges=kbg(i)+'<span class="proj">'+esc(i.project)+'</span>'+featBadges(i)+states(i)+(i.del?'<span class="st del">'+ico("trash",12)+'To delete</span>':"")+guessTag(i);
+function rowHtml(i,right){return '<div role="button" tabindex="0" '+attrs(i,right?"row said":"row")+'>'+badge(i,18)+'<div style="min-width:0"><div class="t">'+esc(i.title)+'</div><div class="m">'+kbg(i)+projBadges(i)+featBadges(i)+fromBadge(i)+(i.size?'<span>'+fmt(i.size)+'</span>':"")+states(i)+guessTag(i)+'</div>'+foundIn(i)+'</div><div class="r">'+(right||ago(i.updatedAt))+'</div></div>'}
+function cardHtml(i){const badges=kbg(i)+projBadges(i)+featBadges(i)+states(i)+(i.del?'<span class="st del">'+ico("trash",12)+'To delete</span>':"")+guessTag(i);
  return '<button '+attrs(i,"dc")+'><div class="cov"><span class="big">'+ico(D.groups[i.g].icon,46)+'</span>'+(SOURCES?srcBadge(i):"")+'</div><div class="bd"><div class="t">'+esc(i.title)+'</div><div class="m bs">'+badges+'</div>'+foundIn(i)+'<div class="m"><span>'+ago(i.updatedAt)+'</span>'+(i.size?'<span>'+fmt(i.size)+'</span>':"")+'</div></div></button>'}
 
 /** One pass over the items: the matches, and for every filter value how many items it would show. */
@@ -334,10 +337,10 @@ function compute(){
    i.in=i.inner.filter(n=>{const h=i.hay+"\n"+n.normalize("NFC").toLowerCase();return words.every(w=>h.includes(w))});
    if(!i.in.length)continue}
   const ss=i.missing&&i.status!=="deleted"?["missing",i.status]:[i.status];
-  const p=!st.projects.size||st.projects.has(i.project),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age),f=!st.features.size||i.features.some(x=>st.features.has(x));
+  const p=inProjects(i),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age),f=!st.features.size||i.features.some(x=>st.features.has(x));
   if(p&&k&&f&&s&&w)bump(c.o,src(i));
   if(st.off.has(src(i)))continue;
-  if(k&&f&&s&&w)bump(c.p,i.project);if(p&&f&&s&&w)bump(c.k,i.kind);if(p&&k&&f&&w)for(const x of ss)bump(c.s,x);
+  if(k&&f&&s&&w)for(const x of projectsOf(i))bump(c.p,x);if(p&&f&&s&&w)bump(c.k,i.kind);if(p&&k&&f&&w)for(const x of ss)bump(c.s,x);
   if(p&&k&&s&&w)for(const x of i.features)bump(c.f,x);
   if(p&&k&&f&&s){for(const x of WHEN)if(x[2](i.age))bump(c.w,x[0]);if(w)rows.push(i)}}
  const recent=(a,b)=>a.updatedAt<b.updatedAt?1:a.updatedAt>b.updatedAt?-1:0;
@@ -505,9 +508,10 @@ function openItem(id){
  const inside=!names.length?"":'<h3>Documents inside</h3><ul class="inside">'+names.slice(0,FEW).map(doc).join("")+'</ul>'+
   (names.length>FEW?'<ul class="inside" id="irest" hidden>'+names.slice(FEW).map(doc).join("")+'</ul><button class="link" id="iall" aria-expanded="false">Show all '+names.length+'</button>':"")+
   (i.innerTotal>names.length?'<p class="lbl">The first '+names.length+' of '+i.innerTotal+' are listed.</p>':"");
+ const proj=edit&&[...D.projects,...i.also].some(p=>p!==i.project)?'<button class="kindbtn" id="pb" aria-expanded="false" aria-controls="km" aria-label="Projects: '+esc(projectsOf(i).join(", "))+'. Change them">'+projBadges(i)+'<span class="chev"></span></button>':projBadges(i);
  d.style.setProperty("--c",color(i.g));d.dataset.id=i.id;
  d.innerHTML='<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+
- '<div class="dbadges">'+kind+'<span class="proj">'+esc(i.project)+'</span>'+feats+fromBadge(i)+states(i)+'</div>'+
+ '<div class="dbadges">'+kind+proj+feats+fromBadge(i)+states(i)+'</div>'+
  (edit?'<div id="km" class="kmenu" hidden></div>':"")+
  '<div class="acts2">'+(i.href?'<a class="btn primary" id="op" target="_blank" rel="noopener noreferrer" href="'+esc(i.href)+'">Open</a>':"")+'</div>'+
  (ACT?'<div class="ov" hidden></div>':"")+
