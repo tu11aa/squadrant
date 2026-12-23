@@ -1023,7 +1023,7 @@ The planner folder sits beside the workspace root, so a dev daemon keeps its own
 | `planner-do {project, action, by}` | every change (`PlannerAction`); `squadrant task actions` lists them. The dashboard sends `by: {role: "operator", via: "board"}` |
 | `planner-events {project, since?, until?, task?, goal?, limit?}` | the log |
 
-The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `planner_do`) use only these. `scripts/planner-gate-check.mjs` performs every action of the board on an isolated daemon and prints the board as data (`--json`). A read with 200 tasks and 30 running sessions takes about 2 ms; the list of sessions is at most 2 seconds old.
+The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `planner_do`) use only these. `scripts/planner-gate-check.mjs` performs every action of the board on an isolated daemon and prints the board as data (`--json`). Two of its checks need ordinary Claude sessions in the project's folder; without them it says "not proven". A read with 200 tasks and 30 running sessions takes about 2 ms; the list of sessions is at most 2 seconds old.
 
 ### Knowledge System (opt-in writes)
 
