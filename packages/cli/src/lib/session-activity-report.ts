@@ -20,7 +20,7 @@ export const ACTIVITY_REPORT_BUDGET_MS = 1500;
 /**
  * Pure. #1178 hook hygiene for the native session-activity report. Returns the signal to send, or
  * null when this invocation must report nothing:
- *   - not a squadrant pane (env-gated: SQUADRANT_ROLE=captain, or the crew env pair);
+ *   - not a squadrant pane (env-gated: SQUADRANT_ROLE=captain, the crew env pair, or a session that holds a task);
  *   - a subagent's event (`agent_id` on the payload) — it is not the session's turn;
  *   - another agent running Claude's hooks (Cursor / Copilot payload shapes, or no `session_id`);
  *   - a sub-command that is not a session-activity event.
@@ -40,10 +40,11 @@ export function buildActivityHookSignal(
 
   const taskId = env.SQUADRANT_CREW_TASK_ID;
   const crewProject = env.SQUADRANT_CREW_PROJECT;
-  let role: "captain" | "crew";
+  let role: "captain" | "crew" | "task";
   let project: string;
   let paneKey: string;
   if (taskId && crewProject) { role = "crew"; project = crewProject; paneKey = env.SQUADRANT_PANE_KEY || `crew:${taskId}`; }
+  else if (env.SQUADRANT_PLANNER_TASK && env.SQUADRANT_SIDE_PROJECT) { role = "task"; project = env.SQUADRANT_SIDE_PROJECT; paneKey = `task:${project}/${env.SQUADRANT_PLANNER_TASK}`; }
   else if (env.SQUADRANT_ROLE === "captain" && captainProject) { role = "captain"; project = captainProject; paneKey = env.SQUADRANT_PANE_KEY || `captain:${captainProject}`; }
   else return null;
 

@@ -160,6 +160,9 @@ export function ensureCmuxReady(headless: boolean): void {
   process.exit(0);
 }
 
+/** The commander only reads records and routes; `defaults.roles.commander` overrides this. */
+const COMMANDER_MODEL = "sonnet";
+
 const SIDE_RESUME_CAPTAIN_WAIT_MS = 60_000;
 
 /** Poll until a claude session has registered on `socketPath` (its session is chosen), or the timeout passes. */
@@ -237,12 +240,20 @@ export const launchCommand = new Command("launch")
       pinToTop = false,
       projectName?: string,
     ): Promise<void> {
-      const roleConfig = config.defaults.roles?.[role as keyof NonNullable<typeof config.defaults.roles>];
+      // #1298: the commander sits in the project's captain slot: same workspace, mailbox and restart, its own role file.
+      const commander = role === "captain" && !!projectName && config.projects[projectName]?.commander === true;
+      const roleFile = commander ? "commander" : role;
+      const roleConfig = config.defaults.roles?.[roleFile as keyof NonNullable<typeof config.defaults.roles>];
       const { agentName, model, thinking } = resolveLaunchAgent(
         { agent: opts.agent, model: opts.model, thinking: thinkingOverride },
         roleConfig,
-        config.defaults.models?.[role as keyof ModelRoutingConfig],
+        commander ? COMMANDER_MODEL : config.defaults.models?.[role as keyof ModelRoutingConfig],
       );
+      if (commander && agentName !== "claude") {
+        console.error(chalk.red(`\n  ✘ the commander runs on claude only for now ('${projectName}' asks for ${agentName}). Set defaults.roles.commander.agent to claude, or 'squadrant commander off ${projectName}'.\n`));
+        hadFailure = true;
+        return;
+      }
       // #772 follow-up: resolve the launch backend the same way crew spawn does
       // (explicit --backend > roles.<role>.backend > native; role backend only
       // when the resolved agent is claude, since direct/proxy are claude-only).
@@ -272,7 +283,9 @@ export const launchCommand = new Command("launch")
       }
 
       let initialPrompt: string | undefined;
-      if (role === "captain") {
+      if (commander) {
+        initialPrompt = "Call planner_status and tell the operator in short where the project stands: what waits for them first, then what is in work and the open goals. Then wait.";
+      } else if (role === "captain") {
         initialPrompt = "Run your startup checklist: use the squadrant:captain-startup skill, complete all startup steps, then report ready.";
       } else if (role === "command") {
         initialPrompt = "Run your startup checklist: use the squadrant:command-ops skill, complete your daily briefing, then report ready.";
@@ -374,6 +387,7 @@ export const launchCommand = new Command("launch")
         const launchOpts: LaunchOneOpts = {
           workspaceName,
           role,
+          ...(commander ? { roleFile } : {}),
           cwd,
           forceFreshOverride: opts.fresh,
           keepOverride: opts.keep,
@@ -401,7 +415,7 @@ export const launchCommand = new Command("launch")
             const captainResumeId = !agentFresh && agentName === "claude" && role === "captain" && projectName
               ? captainResumeSessionId(projectName, new Set(listSideRecords(stateRoot, projectName).flatMap((r) => (r.sessionId ? [r.sessionId] : []))))
               : undefined;
-            const agentCmd = buildAgentCmd(agentName, registry, role, agentFresh || !!captainResumeId,
+            const agentCmd = buildAgentCmd(agentName, registry, roleFile, agentFresh || !!captainResumeId,
               route?.permissionMode ?? permissionMode,
               route?.model ?? model,
               TEMPLATES_DIR,
@@ -410,7 +424,8 @@ export const launchCommand = new Command("launch")
               thinking,
               captainBoot,
               route?.settingsPath);
-            const baseCmd = (captainResumeId ? withClaudeResume(agentCmd, captainResumeId) : agentCmd) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
+            // #1298: a resumed claude keeps its first system prompt unless told not to.
+            const baseCmd = (captainResumeId ? withClaudeResume(agentCmd, captainResumeId) + (commander ? " --system-prompt-snapshot off" : "") : agentCmd) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
             // #828 P6-C phase 2: gate on + engine=auto-gate + credential present
             // ⇒ launch the opencode captain through the package's opencode
             // adapter instead of the bare command above (decision computed

@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from "vitest";
+import { plannerHook } from "../planner-hook.js";
+import { plannerActor } from "../planner-client.js";
+import { mcpRole, mcpToolList } from "../captain-mcp-tools.js";
+
+const crew = { SQUADRANT_CREW_TASK_ID: "c1", SQUADRANT_CREW_PROJECT: "alpha" };
+const captain = { SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "captain", SQUADRANT_SIDE_PROJECT: "alpha", SQUADRANT_SIDE_SESSION: "1" };
+
+describe("the planner hook", () => {
+  const run = async (sub: string, payload: object, env: object, on = true) => {
+    const call = vi.fn(async () => "You hold task t1");
+    const config = vi.fn(() => on);
+    const out = await plannerHook(sub, payload, env as NodeJS.ProcessEnv, call, config);
+    return { out, calls: call.mock.calls.map((c) => (c as unknown[])[0]), config: config.mock.calls.length };
+  };
+
+  it("costs a session squadrant does not know nothing: no daemon call, no config read", async () => {
+    for (const env of [{}, { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:alpha" }, { SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "alpha" }]) {
+      for (const sub of ["prompt-submit", "session-start", "stop", "pre-tool-use"]) {
+        expect(await run(sub, { prompt: "x", source: "compact" }, env)).toEqual({ out: "", calls: [], config: 0 });
+      }
+    }
+  });
+  it("with the switch off, a crew's hook stops at the config", async () => {
+    expect(await run("prompt-submit", { prompt: "x" }, crew, false)).toEqual({ out: "", calls: [], config: 1 });
+    expect(await run("pre-tool-use", {}, crew)).toEqual({ out: "", calls: [], config: 0 });
+  });
+  it("reports a prompt, and reminds after a resume or a compact but not at the first start", async () => {
+    expect((await run("prompt-submit", { prompt: "go" }, crew)).calls).toEqual([{ kind: "planner-prompted", project: "alpha", crewTaskId: "c1", text: "go" }]);
+    expect((await run("prompt-submit", { prompt: "go" }, captain)).calls).toEqual([{ kind: "planner-prompted", project: "alpha", task: "t1", text: "go" }]);
+    expect(await run("session-start", { source: "compact" }, captain)).toMatchObject({ out: "You hold task t1" });
+    expect(await run("session-start", { source: "startup" }, captain)).toMatchObject({ out: "", calls: [] });
+    expect((await run("prompt-submit", { prompt: "x", agent_id: "a" }, captain)).calls).toEqual([]);
+  });
+  it("a daemon that is down or slow never holds the session up", async () => {
+    expect(await plannerHook("prompt-submit", { prompt: "x" }, crew, async () => { throw new Error("down"); }, () => true)).toBe("");
+  });
+});
+
+describe("who is asking", () => {
+  it("is the operator only outside every agent session", () => {
+    const role = (env: object) => plannerActor("cli", undefined, env as NodeJS.ProcessEnv).role;
+    expect(role({})).toBe("operator");
+    expect(role({ CLAUDECODE: "1" })).toBe("session");
+    expect(role({ CLAUDE_CODE_SESSION_ID: "s" })).toBe("session");
+    expect(role({ SQUADRANT_ROLE: "captain" })).toBe("session"); // a captain of a project with the switch off
+    expect(role({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" })).toBe("commander");
+    expect(role(crew)).toBe("crew");
+    expect(plannerActor("mcp", undefined, captain as never)).toEqual({ role: "captain", task: "t1", via: "mcp" });
+  });
+});
+
+describe("tools per role", () => {
+  const names = (env: object) => mcpToolList(env as NodeJS.ProcessEnv).map((t) => t.name);
+  it("a captain without the switch, a crew and a side session see what they always saw", () => {
+    expect(names({ SQUADRANT_ROLE: "captain" })).toEqual(expect.arrayContaining(["crew_spawn", "thread_open"]));
+    expect(names({ SQUADRANT_ROLE: "captain" }).some((n) => n.startsWith("planner"))).toBe(false);
+    expect(names(crew).every((n) => n.startsWith("crew_signal"))).toBe(true);
+    expect(names({ SQUADRANT_SIDE_SESSION: "1" })).toEqual([]);
+  });
+  it("the commander has the records and no way to run a crew itself; a task's captain has both", () => {
+    const c = names({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" });
+    expect(c).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "captain_compact", "status", "rules_search", "check_inbox"]);
+    expect(names(captain)).toEqual(expect.arrayContaining(["planner_do", "crew_spawn", "crew_send"]));
+    const spawn = mcpToolList(captain as never).find((t) => t.name === "crew_spawn")!;
+    expect(Object.keys(spawn.inputSchema.properties)).toEqual(expect.arrayContaining(["step", "task_id"]));
+    expect(Object.keys(mcpToolList({ SQUADRANT_ROLE: "captain" } as never).find((t) => t.name === "crew_spawn")!.inputSchema.properties)).not.toContain("step");
+  });
+  it("shows each role the actions it may use", () => {
+    const text = (env: object) => mcpToolList(env as NodeJS.ProcessEnv).find((t) => t.name === "planner_do")!.description;
+    expect(text({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" })).toMatch(/task\.done[\s\S]*own words/);
+    expect(text(captain)).not.toContain("task.done");
+    expect(mcpRole({ SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "crew" } as never)).toBe("task-crew");
+  });
+});

@@ -219,6 +219,12 @@ export interface DaemonContext {
   cancelCrewCompact?: (project: string, crew: string) => { cancelled: boolean; running?: true };
   /** #1246: offer a message to the in-session module (set by start.ts); `{sent:false}` ⇒ the caller types it as before. */
   pluginSubmit?: (target: import("../plugin-control/types.js").PluginTarget, text: string, label: string, waitAnsweringMs?: number) => Promise<import("../plugin-control/submit.js").SubmitOutcome>;
+  /** #1298: task records and goals; does nothing for a project without the `commander` switch (set by start.ts). */
+  planner?: import("../planner/runtime.js").Planner;
+  /** #1298: restart the operator's own session into the role of the task it took (set by start.ts with a cmux driver). */
+  plannerIntoRole?: (project: string, task: string) => void;
+  /** #1298: how the planner opens, reopens and messages sessions; set by the host. */
+  plannerHost?: import("../planner/runtime.js").PlannerHost & { roleLaunchLine(project: string, task: string): Promise<string>; roleSocket(project: string, task: string): string | undefined };
   /** #1196: pane threads that run as agents inside the captain's session (set by start.ts); absent ⇒ no module can answer. */
   pluginThread?: import("../plugin-control/thread-rpc.js").PluginThread;
   /** #1015/#1034: true while the delivery loop is mid-pass for THIS project (set by createDelivery). */

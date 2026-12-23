@@ -1,0 +1,203 @@
+// #1298: `squadrant task`, `goal` and `commander`: the operator's and the agents' command line to the task records.
+// Every verb is one action through the daemon's door (planner-do); every answer comes from its one read.
+import { Command } from "commander";
+import chalk from "chalk";
+import {
+  loadConfig, saveConfig, resolveTextInput,
+  type PlannerAction, type PlannerActor, type PlannerDifficulty, type PlannerHorizon, type PlannerReply,
+} from "@squadrant/shared";
+import { addDays, dayOf, eventsText, goalLine, plannerActionHelp, statusText, taskText } from "@squadrant/core";
+import { commanderOn, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
+import { closeTaskSession, deliverToTask, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
+import { squadrantdCall } from "./crew-control.js";
+
+type Opts = Record<string, string | boolean | undefined>;
+const s = (o: Opts, k: string) => (typeof o[k] === "string" ? (o[k] as string) : undefined);
+
+/** "today", "tomorrow" or a day; the record holds only days. */
+export function dayArg(v: string, now = Date.now()): string {
+  const today = dayOf(now);
+  return v === "today" ? today : v === "tomorrow" ? addDays(today, 1) : v;
+}
+
+async function send(o: Opts, action: PlannerAction): Promise<PlannerReply> {
+  const by: PlannerActor = plannerActor("cli", s(o, "word"));
+  const r = await plannerDo(plannerProject(s(o, "project")), action, by);
+  console.log(o.json ? JSON.stringify(r, null, 2) : `✔ ${r.message}`);
+  return r;
+}
+
+const PROJECT = ["--project <name>", "project (default: the one this directory belongs to)"] as const;
+const WORD = ["--word <text>", "a session that passes on the operator's decision quotes the operator here"] as const;
+
+/** One verb: its arguments, its options and the action it sends. */
+function verb(parent: Command, usage: string, description: string, build: (args: string[], o: Opts) => PlannerAction | Promise<PlannerAction>, options: (readonly [string, string])[] = []): void {
+  const c = parent.command(usage).description(description).option(...PROJECT).option("--json", "print the reply as JSON").option(...WORD);
+  for (const o of options) c.option(...o);
+  c.action(async (...all: unknown[]) => {
+    const cmd = all.at(-1) as Command;
+    await send(cmd.opts() as Opts, await build(cmd.args, cmd.opts() as Opts));
+  });
+}
+
+const HARD = (o: Opts): { difficulty?: PlannerDifficulty; why?: string } => ({
+  ...(o.hard ? { difficulty: "hard" as const } : o.easy ? { difficulty: "easy" as const } : {}), ...(s(o, "why") ? { why: s(o, "why")! } : {}),
+});
+const HARD_OPTIONS = [["--hard", "a captain plans it with the operator first"], ["--easy", "straight to a crew"], ["--why <text>", "one line: why it is hard or easy"]] as const;
+const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+export const taskCommand = new Command("task").description("Task records of a project that runs the commander: see them, start them, answer, finish (#1298)");
+
+verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a session for it", async (a, o) => given({
+  type: "task.create" as const, title: a[0],
+  text: o.text || o.textFile ? await resolveTextInput({ positional: s(o, "text"), filePath: s(o, "textFile"), label: "text" }) : undefined,
+  due: s(o, "due") && dayArg(s(o, "due")!), ...HARD(o), start: o.start ? true : undefined, goal: s(o, "goal"), parent: s(o, "parent"), step: s(o, "step"),
+}) as PlannerAction, [
+  ["--text <text>", "the whole task, when the title is not enough"], ["--text-file <path>", "read it from a file ('-' for stdin)"], ["--due <day>", "today, tomorrow or YYYY-MM-DD"], ...HARD_OPTIONS,
+  ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1"],
+]);
+verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") }),
+  [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "step number"]]);
+verb(taskCommand, "judge <id>", "Say if a task is hard or easy, and why", (a, o) => { const h = HARD(o); if (!h.difficulty || !h.why) throw new Error("pass --hard or --easy, and --why"); return { type: "task.judge", id: a[0], difficulty: h.difficulty, why: h.why }; }, [...HARD_OPTIONS]);
+verb(taskCommand, "start <id>", "Start a backlog task: a captain when it is hard, a crew when it is easy", (a, o) => given({ type: "task.start" as const, id: a[0], as: o.captain ? "captain" as const : o.crew ? "crew" as const : undefined }), [["--captain", "with a captain"], ["--crew", "with a crew"]]);
+verb(taskCommand, "retry <id>", "Try the step that failed again", (a) => ({ type: "task.retry", id: a[0] }));
+verb(taskCommand, "move <id> <column>", "Move a task: backlog, planning, progress or done", (a) => ({ type: "task.move", id: a[0], to: a[1] as never }));
+verb(taskCommand, "accept-plan <id>", "Accept the captain's plan", (a) => ({ type: "task.accept-plan", id: a[0] }));
+verb(taskCommand, "revise-plan <id> <comment>", "Send the plan back with a comment", (a) => ({ type: "task.revise-plan", id: a[0], comment: a[1] }));
+verb(taskCommand, "answer <id> <text>", "Answer the open question of a task", (a) => ({ type: "task.answer", id: a[0], text: a[1] }));
+verb(taskCommand, "pick <id> <option>", "Pick an option of the dialog open in a crew's tab", (a) => ({ type: "task.pick", id: a[0], option: a[1] }));
+verb(taskCommand, "done <id>", "The task is done (the operator's word only)", (a) => ({ type: "task.done", id: a[0] }));
+verb(taskCommand, "redo <id> [comment]", "Send finished work back", (a) => given({ type: "task.redo" as const, id: a[0], comment: a[1] }));
+verb(taskCommand, "drop <id>", "Give a task up; its record stays", (a) => ({ type: "task.drop", id: a[0] }));
+verb(taskCommand, "reopen <id>", "Bring a done or dropped task back to the backlog", (a) => ({ type: "task.reopen", id: a[0] }));
+verb(taskCommand, "resume <id> [message]", "Reopen the task's closed session with its conversation", (a) => given({ type: "task.resume" as const, id: a[0], message: a[1] }));
+verb(taskCommand, "close <id>", "Close the task's session; it can be resumed", (a) => ({ type: "task.close-session", id: a[0] }));
+verb(taskCommand, "link <id> <goal>", "Link a task to a goal ('none' takes it off)", (a) => ({ type: "task.link", id: a[0], goal: a[1] === "none" ? null : a[1] }));
+verb(taskCommand, "due <id> <day>", "Set the due date: today, tomorrow, YYYY-MM-DD, or none", (a) => ({ type: "task.due", id: a[0], due: a[1] === "none" ? null : dayArg(a[1]) }));
+// what the session that holds a task reports
+verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path") }), [["--path <file>", "where the plan is written"]]);
+verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a) => ({ type: "report.ask", id: a[0], question: a[1] }));
+verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
+verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr") }), [["--report <file>", "the full report"], ["--pr <url>", "the pull request"]]);
+verb(taskCommand, "gave-up <id> <reason>", "(captain, crew) It cannot be done", (a) => ({ type: "report.gave-up", id: a[0], reason: a[1] }));
+// sessions
+verb(taskCommand, "take [id]", "Run inside a session: it takes a task (or a new one with --title) and becomes its captain or crew", (a, o) => {
+  const env = process.env;
+  if (!env.CLAUDE_CODE_SESSION_ID) throw new Error("run this inside the session that takes the task (no CLAUDE_CODE_SESSION_ID here)");
+  if (env.SQUADRANT_CREW_TASK_ID || env.SQUADRANT_PLANNER_TASK || env.SQUADRANT_ROLE || env.SQUADRANT_SIDE_SESSION) throw new Error("this session already has a role in squadrant");
+  if (!o.captain === !o.crew) throw new Error("pass --captain (hard) or --crew (easy)");
+  return given({
+    type: "session.take" as const, as: o.captain ? "captain" as const : "crew" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), why: s(o, "why"),
+    sessionId: env.CLAUDE_CODE_SESSION_ID, agent: "claude", cwd: process.cwd(),
+    socket: env.CLAUDE_CODE_MESSAGING_SOCKET, workspaceId: env.CMUX_WORKSPACE_ID, surfaceId: env.CMUX_SURFACE_ID,
+  });
+}, [["--captain", "the task is hard"], ["--crew", "the task is easy"], ["--title <text>", "title of a new task"], ["--text <text>", "the whole task"], HARD_OPTIONS[2]]);
+verb(taskCommand, "adopt <session>", "Make a running session without a task into one", async (a, o) => given({ type: "session.adopt" as const, sessionId: await fullSessionId(a[0], o), title: s(o, "title") }), [["--title <text>", "title of the task"]]);
+verb(taskCommand, "ignore <session>", "Stop listing a session without a task", async (a, o) => ({ type: "session.dismiss", sessionId: await fullSessionId(a[0], o) }));
+verb(taskCommand, "do <action>", "Send one action as JSON", (a) => JSON.parse(a[0]) as PlannerAction);
+
+/** The status shows the first 8 characters of a session id. */
+async function fullSessionId(short: string, o: Opts): Promise<string> {
+  const hits = (await plannerBoard([plannerProject(s(o, "project"))])).loose.filter((x) => x.sessionId.startsWith(short));
+  if (hits.length !== 1) throw new Error(hits.length ? `'${short}' names more than one session` : `no session '${short}' without a task`);
+  return hits[0].sessionId;
+}
+
+taskCommand.command("status").alias("list").description("Where am I: what waits for you, what is in work, done today, goals")
+  .option(...PROJECT).option("--all", "every project that runs the commander").option("--json", "the whole board as data")
+  .action(async (o: Opts) => {
+    const b = await plannerBoard(o.all ? undefined : [plannerProject(s(o, "project"))]);
+    console.log(o.json ? JSON.stringify(b, null, 2) : statusText(b));
+  });
+taskCommand.command("show <id>").description("One task in full, with its history").option(...PROJECT).option("--json", "as data")
+  .action(async (id: string, o: Opts) => {
+    const p = plannerProject(s(o, "project"));
+    const b = await plannerBoard([p]);
+    const t = b.tasks.find((x) => x.id === id);
+    if (!t) throw new Error(`no task '${id}' in ${p}`);
+    const events = await plannerEvents(p, { task: id });
+    console.log(o.json ? JSON.stringify({ task: t, events }, null, 2) : taskText(t, b, events));
+  });
+taskCommand.command("events").description("What happened: every change with its time and who made it").option(...PROJECT)
+  .option("--day <day>", "one day: today, yesterday or YYYY-MM-DD").option("--task <id>", "one task").option("--goal <id>", "one goal").option("--limit <n>", "only the newest n").option("--json", "as data")
+  .action(async (o: Opts) => {
+    const day = s(o, "day") === "yesterday" ? addDays(dayOf(Date.now()), -1) : s(o, "day") && dayArg(s(o, "day")!);
+    const start = day ? new Date(`${day}T00:00:00`).getTime() : undefined;
+    const events = await plannerEvents(plannerProject(s(o, "project")), {
+      ...(start ? { since: start, until: new Date(`${addDays(day!, 1)}T00:00:00`).getTime() } : {}), task: s(o, "task"), goal: s(o, "goal"), ...(s(o, "limit") ? { limit: Number(s(o, "limit")) } : {}),
+    });
+    console.log(o.json ? JSON.stringify(events, null, 2) : eventsText(events) || "Nothing was recorded.");
+  });
+taskCommand.command("log [day]").description("Write a day's log from the events now (it is written every evening by itself)").option(...PROJECT)
+  .action(async (day: string | undefined, o: Opts) => {
+    const r = (await squadrantdCall({ kind: "planner-log", project: plannerProject(s(o, "project")), day: dayArg(day ?? "today") })) as { path: string };
+    console.log(r.path);
+  });
+taskCommand.command("actions").description("Every action the daemon accepts, with its fields").action(() => console.log(plannerActionHelp()));
+
+// The daemon runs these (lib/planner-host.ts).
+const readStdin = async () => { let t = ""; for await (const c of process.stdin) t += c as string; return t; };
+/** Leave at once: an open socket or timer of a driver must not hold the daemon's run. */
+const hidden = (usage: string, run: (project: string, id: string, extra: string) => Promise<unknown>) =>
+  taskCommand.command(usage, { hidden: true }).action(async (project: string, id: string, extra: unknown) => {
+    const out = await run(project, id, typeof extra === "string" ? extra : "");
+    if (typeof out === "string") await new Promise<void>((r) => process.stdout.write(`${out}\n`, () => r()));
+    process.exit(0);
+  });
+hidden("_start <project> <id>", startTaskSession);
+hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
+hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));
+hidden("_close <project> <id>", closeTaskSession);
+hidden("_pick <project> <id> <option>", pickForTask);
+hidden("_role-line <project> <id>", roleLaunchLine);
+
+export const goalCommand = new Command("goal").description("Goals of the day, the week and the month of a project's group (#1298)");
+const DEADLINE = ["--deadline <day>", "another last day than the end of the period"] as const;
+const horizon = (o: Opts): PlannerHorizon | undefined => (o.day ? "day" : o.week ? "week" : o.month ? "month" : undefined);
+const HORIZON = [["--day", "for today"], ["--week", "for this week"], ["--month", "for this month"]] as const;
+const deadline = (o: Opts) => s(o, "deadline") && dayArg(s(o, "deadline")!);
+verb(goalCommand, "add <text>", "A new goal: --day, --week or --month", (a, o) => { const h = horizon(o); if (!h) throw new Error("pass --day, --week or --month"); return given({ type: "goal.create" as const, text: a[0], horizon: h, deadline: deadline(o) }) as PlannerAction; }, [...HORIZON, DEADLINE]);
+verb(goalCommand, "edit <id> [text]", "Change a goal's text or deadline, or move it to another period", (a, o) => given({ type: "goal.edit" as const, id: a[0], text: a[1], horizon: horizon(o), deadline: deadline(o) }) as PlannerAction, [...HORIZON, DEADLINE]);
+verb(goalCommand, "carry <id>", "Carry an unfinished goal over to the current period", (a) => ({ type: "goal.carry", id: a[0] }));
+verb(goalCommand, "let-go <id>", "Let a goal go; its tasks stay", (a) => ({ type: "goal.let-go", id: a[0] }));
+verb(goalCommand, "reach <id>", "The goal is reached", (a) => ({ type: "goal.reach", id: a[0] }));
+verb(goalCommand, "delete <id>", "Delete a goal; it stays in the history", (a) => ({ type: "goal.delete", id: a[0] }));
+verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
+  const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
+  if (!g) throw new Error(`no goal '${a[0]}'`);
+  return { type: "task.create", title: a[1] ?? g.text, text: `Plan this goal with the operator, then build it: ${g.text}`, difficulty: "hard", why: "a goal is planned first", start: true, goal: g.id };
+});
+goalCommand.command("list").description("Goals with their progress; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
+  .action(async (o: Opts) => {
+    const b = await plannerBoard([plannerProject(s(o, "project"))]);
+    const goals = b.goals.filter((g) => o.all || g.state === "open");
+    if (o.json) { console.log(JSON.stringify(goals, null, 2)); return; }
+    for (const g of goals) {
+      console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? ": left over, carry over or let go?" : g.state === "open" ? "" : `: ${g.state}`}`);
+      if (o.all) for (const h of g.history) console.log(chalk.dim(`    ${dayOf(h.at)} ${h.text} (${h.by.role})`));
+    }
+    if (!goals.length) console.log("No open goals.");
+  });
+
+export const commanderCommand = new Command("commander").description("One commander per project: it takes tasks, starts captains and crews, and answers where the project stands (#1298)");
+for (const on of [true, false]) {
+  commanderCommand.command(`${on ? "on" : "off"} <project>`)
+    .description(on ? "The project's captain slot runs the commander from its next launch" : "Back to one captain; task records and goals stay on disk")
+    .action(async (project: string) => {
+      if (plannerActor("cli").role !== "operator") throw new Error("only the operator switches a project; run this in your own terminal");
+      const cfg = loadConfig();
+      const p = cfg.projects[project];
+      if (!p) throw new Error(`no project '${project}'`);
+      if (!on) for (const t of commanderOn(project) ? (await plannerBoard([project])).tasks : []) {
+        if (t.setup || ["starting", "working", "needs"].includes(t.light)) throw new Error(`${t.id} "${t.title}" is still running; stop it first (squadrant task move ${t.id} backlog --project ${project})`);
+      }
+      if (on) p.commander = true; else delete p.commander;
+      saveConfig(cfg);
+      await squadrantdCall({ kind: "config-reload" });
+      console.log(`✔ The commander is ${on ? "on" : "off"} for ${project}. Restart its captain to change the running session: squadrant captain restart ${project}`);
+      if (on) console.log("  The old captain's open work does not move by itself: finish it or write it down as tasks first (squadrant task add).");
+    });
+}
+commanderCommand.command("status").description("Which projects run the commander").action(() => {
+  for (const [name, p] of Object.entries(loadConfig().projects)) console.log(`${name}: ${p.commander ? "on" : "off"}`);
+});

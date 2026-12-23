@@ -11,6 +11,7 @@ import { resolveRouterCredentials } from "../router/credentials.js";
 import { reloadDaemonConfig } from "./config-reload.js";
 import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 import { parseThreadRef } from "../plugin-control/thread-rpc.js";
+import { plannerRequest } from "../planner/requests.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
@@ -71,11 +72,13 @@ export function createServer(
             const restart = a.role === "captain" ? ctx.captainRestartState?.(a.project) : undefined;
             return {
               ...a,
-              label: a.role === "captain" ? "captain" : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
+              label: a.role === "captain" ? "captain" : a.role === "task" ? a.paneKey.replace(/^task:/, "") : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
               ...(restart ? { restart } : {}),
             };
           });
       }
+      // #1298: the one read, the one door, and what the CLI and the hooks report about sessions that hold a task.
+      if (typeof msg.kind === "string" && msg.kind.startsWith("planner-")) return plannerRequest(ctx, msg);
       // #1179: why captain delivery is held — senders that bypass the mailbox (ping, Telegram) queue during a restart.
       if (msg.kind === "captain-hold") {
         return { reason: ctx.captainHoldReason?.(msg.project as string) ?? null };

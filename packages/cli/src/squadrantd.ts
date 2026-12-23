@@ -45,6 +45,7 @@ import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } f
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry, resolveCaptainSocket } from "./lib/captain-channel-factory.js";
 import { buildCaptainRestartHost } from "./lib/captain-restart-host.js";
+import { buildPlannerHost } from "./lib/planner-host.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 // Bundled CLI bin sits next to this daemon entry (dist/index.js · dist/squadrantd.js).
@@ -405,6 +406,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // activity tracker holds for this captain (a captain not started by `squadrant launch`).
   const captainSocketFor = (project: string) => resolveCaptainSocket(project, { tracked: (p) => ctx.activity.get(`captain:${p}`) });
   if (!process.env.VITEST) {
+    ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
     // Build ONLY when the operator has opted in. This used to run unconditionally,

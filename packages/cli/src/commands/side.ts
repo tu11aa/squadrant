@@ -40,7 +40,7 @@ export { buildSideFirstTurn, type SideSpawnInput };
 const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 /** CLI-edge deps for one side session — shared by spawn and resume so a resume launches exactly like a spawn (#1065). */
-function sideDeps(project: string, agentName: string, role: string, topic: string): { config: SquadrantConfig; deps: SideSpawnDeps } {
+export function sideDeps(project: string, agentName: string, role: string, topic: string): { config: SquadrantConfig; deps: SideSpawnDeps } {
   const config = loadConfig();
   if (!config.projects[project]) {
     throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
@@ -57,25 +57,28 @@ function sideDeps(project: string, agentName: string, role: string, topic: strin
     throw new Error(`Unknown agent '${agentName}'. Known: claude, codex, gemini, opencode.`);
   }
 
-  const sideRole = config.defaults.roles?.side;
-  const sideModel = sideRole?.model;
+  // #1298: a session that holds a task runs as what it is, with that role's own model.
+  const held = role === "captain" || role === "crew" ? role : undefined;
+  const sideRole = config.defaults.roles?.[held ?? "side"];
+  const sideModel = sideRole?.model ?? (held === "captain" ? config.defaults.models?.captain : undefined);
   const sideThinking = sideRole?.thinking;
   const promptFile = path.join(
     TEMPLATES_DIR,
-    `side.${role}.${agent.templateSuffix}.md`,
+    `${held ? `task-${held}` : `side.${role}`}.${agent.templateSuffix}.md`,
   );
 
   const agentCmdFactory = (spawnCwd: string, init?: { initPromptFile: string }, messagingSocketPath?: string, session?: SideSessionLaunch) =>
     agent.buildCommand({
       prompt: topic,
       workdir: spawnCwd,
-      role: "side",
+      role: held ?? "side",
+      ...(held ? { freshSystemPrompt: true } : {}),
       promptFile: fs.existsSync(promptFile) ? promptFile : undefined,
       interactive: true,
       ...(init ? { initPromptFile: init.initPromptFile } : {}),
       ...(messagingSocketPath ? { messagingSocketPath } : {}),
       ...(session ? (session.kind === "resume" ? { resumeSessionId: session.id } : { sessionId: session.id }) : {}),
-      permissionMode: config.defaults.permissions?.crew ?? "auto",
+      permissionMode: (held === "captain" ? config.defaults.permissions?.captain : config.defaults.permissions?.crew) || "auto",
       ...(sideModel ? { model: sideModel } : {}),
       ...(sideThinking ? { thinking: sideThinking } : {}),
     });
@@ -116,7 +119,8 @@ export function runSideDone(project: string, name: string): SideRecord {
  */
 export async function runSideAutoResume(project: string, log: (line: string) => void): Promise<void> {
   if (loadConfig().defaults.sideAutoResume === false) return;
-  const records = listSideRecords(stateRoot(), project);
+  // #1298: a session that holds a task is reopened from its task, not here.
+  const records = listSideRecords(stateRoot(), project).filter((r) => !r.plannerTask);
   const open = records.filter((r) => r.state === "open");
   if (open.length === 0) return;
   const live = new Set((await runSideList(project).catch(() => [])).map((s) => s.name));
@@ -137,7 +141,7 @@ export async function runSideAutoResume(project: string, log: (line: string) => 
 export async function sideListLines(project: string, all = false): Promise<string[]> {
   // No live captain workspace ⇒ no live tabs, but the records still list (that is when they matter).
   const live = await runSideList(project).catch(() => []);
-  return sideListRows(listSideRecords(stateRoot(), project), live, all).map((r) => {
+  return sideListRows(listSideRecords(stateRoot(), project).filter((r) => !r.plannerTask), live, all).map((r) => {
     const where = r.live ? `live (${r.surfaceId})` : "no tab";
     const state = r.state === "finished" ? `finished (${r.record?.finishedBy ?? "done"})` : r.state;
     const meta = r.record ? `  ${r.record.role} · ${r.record.agent}${r.record.sessionId ? ` · session ${r.record.sessionId.slice(0, 8)}` : ""}` : "";
