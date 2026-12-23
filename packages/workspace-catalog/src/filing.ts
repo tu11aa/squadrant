@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { addItem, newPath, type Ctx } from "./catalog.js";
 import { fingerprint } from "./fingerprint.js";
-import { unitOf } from "./kinds.js";
+import { STAGING, unitOf } from "./kinds.js";
 import { catalogDir } from "./store.js";
 import type { Item } from "./types.js";
 
@@ -27,15 +27,25 @@ export function fileDocument(ctx: Ctx, o: FileRequest): Item {
   const title = o.title?.trim() || (isDir ? name : path.basename(name, ext));
   for (;;) {
     const place = newPath(ctx, { kind: o.kind, project: o.project, feature: o.feature, title, date: o.date, ext: wrap ? "" : ext });
+    // The copy is made beside its place and moved there whole, so a copy that fails leaves nothing under the name.
+    const stage = fs.mkdtempSync(path.join(path.dirname(place), STAGING));
     try {
-      if (wrap || isDir) fs.mkdirSync(place); // throws when it exists; so does each copy below
-      const dest = wrap ? path.join(place, name) : place;
-      if (isDir) fs.cpSync(source, place, { recursive: true, force: false, errorOnExist: true });
-      else if (source) fs.copyFileSync(source, dest, fs.constants.COPYFILE_EXCL);
-      else fs.writeFileSync(dest, (o.from as { bytes: Uint8Array }).bytes, { flag: "wx" });
+      const made = path.join(stage, "copy");
+      if (wrap) fs.mkdirSync(made);
+      const dest = wrap ? path.join(made, name) : made;
+      // The destination of cpSync must not exist yet: some Node versions refuse even an empty folder.
+      if (isDir) fs.cpSync(fs.realpathSync(source), made, { recursive: true });
+      else if (source) fs.copyFileSync(source, dest);
+      else fs.writeFileSync(dest, (o.from as { bytes: Uint8Array }).bytes);
+      // Claim the name, which throws when it is taken, then put the copy over our own empty claim.
+      if (wrap || isDir) fs.mkdirSync(place);
+      else fs.writeFileSync(place, "", { flag: "wx" });
+      fs.renameSync(made, place);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "EEXIST") continue; // someone took the name just now
+      if (["EEXIST", "ENOTEMPTY"].includes((e as NodeJS.ErrnoException).code ?? "")) continue; // someone took the name just now
       throw e;
+    } finally {
+      fs.rmSync(stage, { recursive: true, force: true });
     }
     const item = addItem(ctx, place, { kind: o.kind, title });
     return ctx.store.update(item.id, {}, "updated", ctx.by, { filed: source ?? name });

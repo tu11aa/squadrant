@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
 import { fingerprint, innerOf, listFiles, type Fingerprint, type Inner } from "./fingerprint.js";
-import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, unitOf, type Kinds, type Root } from "./kinds.js";
+import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, STAGING, unitOf, type Kinds, type Root } from "./kinds.js";
 import { movedOutOf, movedTo } from "./move.js";
 import { catalogDir, mintId, type Store } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
@@ -38,7 +38,7 @@ export function locate(ctx: Pick<Ctx, "roots">, abs: string): Located | null {
 /** True for names the catalog leaves alone: tool folders anywhere, and squadrant's own state directly under a project. */
 export const isSkipped = (rel: string, mode: "managed" | "linked") => {
   const segs = rel.split("/").slice(1);
-  return segs.some((s) => SKIP_NAMES.has(s)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]));
+  return segs.some((s) => SKIP_NAMES.has(s) || s.startsWith(STAGING)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]));
 };
 
 /** When a change noticed now really happened: the file's own time if that is plausible. */
