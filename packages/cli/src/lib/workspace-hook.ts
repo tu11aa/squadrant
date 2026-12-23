@@ -135,12 +135,67 @@ function transcriptTail(file: string): string {
   } finally { fs.closeSync(fd); }
 }
 
+/** One tool call of the session: what it was given, and when it ran. */
+type Call = { name: string; input: Record<string, unknown>; start: number; end: number; failed?: boolean; text?: string };
+
+/** The tool calls in the end of the transcript. What tools answered and what was said is left out: it shows nothing. */
+function toolCalls(transcript: string): Call[] {
+  const calls = new Map<string, Call>();
+  let outer = 0;
+  for (const line of transcriptTail(transcript).split("\n")) {
+    if (!line.includes('"tool_use')) continue;
+    try {
+      const d = JSON.parse(line), at = Date.parse(d.timestamp);
+      for (const b of d.message.content) {
+        if (b.type === "tool_use") {
+          // A call made from inside a REPL script (isVirtual) is written when it is over: it ran after the script started.
+          calls.set(b.id, { name: b.name, input: b.input ?? {}, start: d.isVirtual && outer ? outer : at, end: at });
+          if (b.name === "REPL") outer = at; // not the Poll that waits for the script
+        } else if (b.type === "tool_result") {
+          const c = calls.get(b.tool_use_id);
+          if (c) { c.end = at; c.failed = b.is_error === true; }
+        }
+      }
+    } catch { /* the cut first line of the tail, or a line of another shape */ }
+  }
+  return [...calls.values()];
+}
+
+const EDITS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+/** A project, or its artifacts/: a folder whose name alone says nothing about one document. */
+const PLAIN_FOLDER = /^[^/]+(\/artifacts)?$/;
+const SLACK_MS = 1000;
+
+/**
+ * Did this session make or change the document? Only its own tool calls count: an edit of that path since the last
+ * check, or a shell command that ran when the file changed and names it or its folder. In its own project a script may
+ * hold the name, so there any call may name it, unless another session is on record for the document.
+ */
+function madeBy(calls: () => Call[], project: string, since: number) {
+  return (d: Place, at: number, theirs: boolean) => {
+    const file = path.basename(d.location), folder = path.dirname(d.rel);
+    const named = (s: unknown) => typeof s === "string" && (s.includes(file) || (!PLAIN_FOLDER.test(folder) && s.includes(folder)));
+    const edited = () => calls().some((c) => {
+      const f = c.input.file_path ?? c.input.notebook_path;
+      if (!EDITS.has(c.name) || c.failed || c.end < since - SLACK_MS || typeof f !== "string") return false;
+      return f === d.location || f.startsWith(d.location + path.sep);
+    });
+    const shell = () => {
+      if (at < since) return false;
+      const running = calls().filter((c) => c.name === "Bash" && at >= c.start - SLACK_MS && at <= c.end + SLACK_MS);
+      return running.some((c) => named(c.input.command))
+        || (!theirs && d.root.project === project && running.length > 0 && calls().some((c) => named((c.text ??= JSON.stringify(c.input)))));
+    };
+    return (edited() || shell()) && !inRepository(d.location, d.root.path);
+  };
+}
+
 const MAX_ASKED = 10;
 
 /**
- * The reason to keep a captain, crew or side session going once: documents it made since its last turn end that nobody
- * could sort, or that lie outside artifacts/. undefined = let it stop, also on any error. A document is asked about
- * once, because the next check starts where this one did; a turn that this check already prolonged always ends.
+ * The reason to keep a captain, crew or side session going once: documents it made or changed since its last turn end,
+ * in any project, that nobody could sort, or that lie outside artifacts/. undefined = let it stop, also on any error.
+ * A document is asked about once per session; a turn that this check already prolonged always ends.
  */
 export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild: () => boolean = thisHookIsChildClaude): string | undefined {
   try {
@@ -155,13 +210,8 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
     try {
       const ctx: Ctx = { store, kinds, roots: allRoots(kinds, Object.keys(config.projects)), by: actor(env, session), now: () => new Date() };
       const key = `turn:${session}`, since = Date.parse(store.getState(key) ?? "") || fs.statSync(p.transcript_path).birthtimeMs;
-      let said: string | undefined;
-      const names = (s: string) => (said ??= transcriptTail(p.transcript_path as string)).includes(s);
-      // Other sessions work in the same project: a document is this session's when its transcript names the file, or the
-      // odd folder it is in (a script may have made up the file names). Only in its own project: a session that lists a
-      // folder of another one has not made what is in it.
-      const mine = (d: Place) => d.root.project === project && !inRepository(d.location, d.root.path)
-        && (names(path.basename(d.location)) || (d.inbox && !/^[^/]+(\/artifacts)?$/.test(path.dirname(d.rel)) && names(path.dirname(d.rel))));
+      let calls: Call[] | undefined;
+      const mine = madeBy(() => (calls ??= toolCalls(p.transcript_path as string)), project, since);
       const docs = store.transaction(() => {
         const made = newDocuments(ctx, since, session, mine);
         store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
@@ -180,7 +230,7 @@ function turnEndText(docs: (Item & { rel: string })[], kinds: Kinds): string {
   });
   const list = Object.entries(kinds.kinds).filter(([k]) => k !== "unsorted").map(([k, d]) => `${k} (${d.describe})`);
   return [
-    `You made ${docs.length === 1 ? "a document" : `${docs.length} documents`} in the workspace that still need${docs.length === 1 ? "s" : ""} a place. This is asked once.`,
+    `You made or changed ${docs.length === 1 ? "a document" : `${docs.length} documents`} in the workspace that still need${docs.length === 1 ? "s" : ""} a place. This is asked once.`,
     ...lines, ...(docs.length > MAX_ASKED ? [`- and ${docs.length - MAX_ASKED} more; they wait in the inbox`] : []),
     ...(docs.some((d) => d.inbox) ? [`Kinds: ${list.join(", ")}`, 'None fits? Add --propose-kind <name> --meta why="<one line>" instead of --kind, and tell the user.'] : []),
     "Not yours, or it should stay as it is? Leave it. Then stop; do not repeat your last message.",

@@ -864,9 +864,15 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 
 `scan` follows a renamed or moved file by its content and marks one that vanished as missing. Squadrant's own state (`handoff.json`, `handoffs/`, `inbox/`, the session registry) is skipped.
 
-**At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for captain, crew and side sessions, catches what the `Write` hook cannot see: files made by a shell command or a script. It looks for documents that appeared in the workspace since the session's last turn end and that its transcript names (the file, or the odd folder it is in), and records them. It takes this from the session's own project only: naming a folder of another project is not making what is in it. A document the `Write` hook recorded for the session is asked about wherever it is. If one is unsorted, or lies outside `<project>/artifacts/`, the session is asked once to sort or move it, and may then stop.
+**At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for captain, crew and side sessions, catches what the `Write` hook cannot see: files made by a shell command or a script, and changes to documents that were there before. A session is asked about a document it **made or changed**, in any project. Reading, listing or mentioning it is never enough: the hook looks only at the inputs of the session's own tool calls (in the last 8 MB of its transcript), never at what a tool answered or what was said. A document is the session's when:
 
-- It asks about a document once, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
+1. a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call since the last turn end has its path (or a path inside it, for a folder document); or
+2. it changed while a shell command of the session ran, and the command names the file or the folder it is in (a project folder or `artifacts/` alone does not count); or
+3. in the session's own project only: it changed while a shell command ran, and any of the session's tool calls names the file or that folder (a script may hold the path), unless another session is on record for it.
+
+A document recorded for the session by the `Write` hook is asked about too. Anything else is not asked about and not recorded for the session: the daily scan puts it in the inbox. If a document of the session is unsorted, or lies outside `<project>/artifacts/`, the session is asked once to sort or move it, and may then stop. A sorted document in its place is never asked about.
+
+- It asks about a document once per session, however often it is changed again, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
 - It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong.
 - The lifecycle hook `squadrant hooks claude stop` is separate and unchanged: the captain gets the crew's own last message at once. While the crew sorts, its task shows as working again for a moment.
 - Off switch: `defaults.documentTurnCheck: "off"`. Agents other than Claude have no such hook; the daily scan covers them.

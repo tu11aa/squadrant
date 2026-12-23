@@ -40,7 +40,7 @@ squadrant workspace new --kind plan --project demo --title "import order of work
 
 In Claude Code a file written with the Write tool is recorded by itself. From another agent, or for a file made by a script, register it: `squadrant workspace add <path>`. The daily scan picks up what nobody registered.
 
-When your turn ends, you may be asked once about a new document that has no place yet. Run the command it gives you, or leave the document if it is not yours; then stop.
+When your turn ends, you may be asked once about a document you made or changed that has no place yet. Run the command it gives you, or leave the document if it is not yours; then stop.
 
 Say what the file name does not:
 
