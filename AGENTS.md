@@ -36,7 +36,7 @@ Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`
 
 squadrant owns and reconciles `~/.claude/settings.json` via `installClaudeHooks` (`packages/workspaces/src/native-hooks/native-hook-source.ts`), called by `NativeHookSource.install()` on every daemon boot. It is idempotent and non-clobbering — unrelated top-level fields and non-squadrant hook entries (yours, cmux's, etc.) are always preserved.
 
-- **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd` / `PostToolUse` on `Read` (rules) and on `Write` (workspace catalog)) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
+- **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd` / `PostToolUse` on `Read` (rules) and on `Write` (workspace catalog, plus its own `SessionStart` and `Stop` entries)) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
 - **`env` overlay — opt-in only, `defaults.claudeEnv`.** Set `defaults.claudeEnv` in `~/.config/squadrant/config.json` to deep-merge extra keys into settings.json's `env` block. Absent ⇒ nothing is written to `env`. The merge is non-clobbering: a key already present with a different value is never overwritten, just logged.
 
   ```json
@@ -57,7 +57,9 @@ Squadrant is replacing screen-scraped liveness/delivery inference with native ag
 
 ## Workspace catalog (#1268)
 
-`squadrant workspace` catalogues the documents under the workspace root: `find` before you write, `new` for the path, `supersede` instead of deleting. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268). Never run `sweep --apply`: only the operator deletes. Kinds and rules change only in a tidy the operator asked for: [`plugin/skills/workspace-tidy/SKILL.md`](plugin/skills/workspace-tidy/SKILL.md). Claude sessions are recorded by a `PostToolUse` hook on `Write`; other agents register files with `add`, or the daily scan finds them.
+`squadrant workspace` catalogues the documents under the workspace root (`@squadrant/workspace-catalog`; files stay where they are): `find` before you write, `new` for the path, `supersede` instead of deleting, `move` to relocate. Never run `sweep --apply`: only the operator deletes. `kinds.yaml` holds the kinds, rules, `features` and outside `roots`; it changes only in a tidy the operator asked for ([`workspace-tidy`](plugin/skills/workspace-tidy/SKILL.md)). The dashboard's Documents tab shows and sorts the documents, and checks the disk itself when opened or on Refresh.
+
+Claude sessions: a `Write` hook records files, a session-start hook gives the kinds and features, and a turn-end `Stop` hook asks once about a document without a place (off switches: `defaults.documentSuggestions`, `defaults.documentTurnCheck`). Other agents register files with `add`, or the daily scan finds them. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268).
 
 ## Coding Discipline: Karpathy Principles
 
