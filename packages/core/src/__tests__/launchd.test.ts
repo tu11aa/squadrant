@@ -314,6 +314,14 @@ describe("isReadOnlyTopLevelCommand (#669)", () => {
     expect(isReadOnlyTopLevelCommand(["node", "squadrant", "mcp"])).toBe(true);
   });
 
+  it("never reconciles the daemon from a hook (it runs on every tool call)", () => {
+    expect(isReadOnlyTopLevelCommand(["node", "squadrant", "hooks", "claude", "stop"])).toBe(true);
+  });
+
+  it("never reconciles the daemon for `squadrant workspace` (file-backed, and the daemon itself starts its daily pass, #1268)", () => {
+    expect(isReadOnlyTopLevelCommand(["node", "squadrant", "workspace", "find", "x"])).toBe(true);
+  });
+
   it("does not treat mutating top-level commands as read-only", () => {
     expect(isReadOnlyTopLevelCommand(["node", "squadrant", "launch"])).toBe(false);
     expect(isReadOnlyTopLevelCommand(["node", "squadrant", "crew", "spawn"])).toBe(false);

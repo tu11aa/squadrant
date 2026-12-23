@@ -9,7 +9,7 @@ Squadrant uses **pnpm** (pinned to `pnpm@10.30.3` via `packageManager`):
 
 ```bash
 pnpm install      # install workspace deps
-pnpm build        # tsc -b across the six packages, then tsup bundles dist/
+pnpm build        # tsc -b across the seven packages, then tsup bundles dist/
 pnpm test         # vitest (run mode)
 pnpm lint         # tsc --noEmit
 ```
@@ -91,15 +91,17 @@ Every change follows [`plugin/skills/karpathy-principles/SKILL.md`](plugin/skill
 
 ## Monorepo shape
 
-Six packages in a one-way DAG — put each change in the right package:
+Seven packages in a one-way DAG — put each change in the right package:
 
 ```
 shared ◄ core ◄ {agents, workspaces, web} ◄ cli
+shared ◄ workspace-catalog ◄ cli
 ```
 
 | Package | Owns |
 |---|---|
 | `@squadrant/shared` | Config schema, types, constants — leaf, zero internal deps |
+| `@squadrant/workspace-catalog` | Document catalog behind `squadrant workspace` (imports `shared` only) |
 | `@squadrant/core` | Daemon, state-machine, protocol, `AgentDriver` interface |
 | `@squadrant/agents` | AI driver seam: claude / codex / opencode / gemini |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier drivers |

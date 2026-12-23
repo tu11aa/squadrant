@@ -1,7 +1,7 @@
 {
   "name": "squadrant",
   "packageManager": "pnpm@10.30.3",
-  "version": "0.43.0",
+  "version": "0.44.0",
   "description": "Multi-project orchestration for your coding agents (Claude, Codex, opencode, Gemini)",
   "type": "module",
   "bin": {
@@ -17,7 +17,7 @@
     "templates/"
   ],
   "scripts": {
-    "build": "tsc -b --force packages/shared packages/core packages/agents packages/workspaces packages/web packages/cli && tsup",
+    "build": "tsc -b --force packages/shared packages/workspace-catalog packages/core packages/agents packages/workspaces packages/web packages/cli && tsup",
     "dev": "tsup --watch",
     "test": "node scripts/heavy-lock.mjs -- vitest run",
     "test:watch": "vitest",
@@ -53,6 +53,7 @@
     "@squadrant/core": "workspace:*",
     "@squadrant/shared": "workspace:*",
     "@squadrant/web": "workspace:*",
+    "@squadrant/workspace-catalog": "workspace:*",
     "@squadrant/workspaces": "workspace:*",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.0.0",

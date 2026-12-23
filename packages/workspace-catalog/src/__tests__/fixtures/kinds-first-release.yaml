@@ -1,0 +1,59 @@
+# What the workspace catalog knows about your documents. Yours to edit; squadrant never rewrites this file.
+# Check a change with: squadrant workspace scan --dry-run
+
+# How the dashboard groups kinds. color: a dashboard colour name or a hex colour.
+groups:
+  plans: { label: "Plans and designs", color: "--f-plans", icon: plans }
+  work: { label: "Work output", color: "--f-work", icon: work }
+  records: { label: "Records", color: "--f-records", icon: records }
+  short: { label: "Short-lived", color: "--f-short", icon: short }
+  tools: { label: "Tools", color: "--f-tools", icon: tools }
+  unsorted: { label: "Not sorted", color: "--f-unsorted", icon: unsorted }
+
+# The closed list. retention: keep, or { fallback_days, closed_days (optional), then: hide | delete }.
+# "delete" only puts an item on the list of "squadrant workspace sweep"; you delete.
+kinds:
+  spec: { group: plans, describe: "Design, spec or plan", retention: keep }
+  research: { group: plans, describe: "Research notes and findings", retention: keep }
+  proto: { group: plans, describe: "UI prototype folder", retention: keep }
+  report: { group: work, describe: "Crew report, fix report, review or side-session record", retention: { fallback_days: 90, then: hide } }
+  log: { group: work, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
+  brief: { group: work, describe: "Brief that starts a crew or a session", retention: { closed_days: 30, fallback_days: 60, then: delete } }
+  meeting: { group: records, describe: "Meeting notes", retention: keep }
+  source: { group: records, describe: "Material from outside: PDF, export, sheet", retention: keep }
+  link: { group: records, describe: "A link worth keeping", retention: keep }
+  evidence: { group: short, describe: "Screenshots and live-check output", retention: { closed_days: 14, fallback_days: 30, then: delete } }
+  scratch: { group: short, describe: "Throwaway notes", retention: { fallback_days: 7, then: delete } }
+  tool: { group: tools, describe: "A small script or tool", retention: keep }
+  unsorted: { group: unsorted, describe: "Not classified yet", retention: keep }
+
+# Ordered; the first match wins. Paths are "<project>/<path inside the project>"; * is one name, ** is any depth,
+# also ? and {a,b}. unit: folder makes the whole folder one item. A file rule above the "unknown folder" rule
+# opens the folders it reaches into. A file under <project>/<kind>/ needs no rule.
+rules:
+  - { kind: proto, unit: folder, match: "*/artifacts/proto/*" }
+  - { kind: brief, match: "*/artifacts/briefs/**" }
+  - { kind: brief, match: "*/briefs/**" }
+  - { kind: spec, match: "*/artifacts/specs/**" }
+  - { kind: spec, match: "*/artifacts/plans/**" }
+  - { kind: research, unit: folder, match: "*/artifacts/research/*" }
+  - { kind: research, match: "*/artifacts/research/*" }
+  - { kind: research, unit: folder, match: "*/artifacts/architecture/*" }
+  - { kind: log, match: "*/artifacts/daily-logs/**" }
+  - { kind: log, match: "*/artifacts/standups/**" }
+  - { kind: report, unit: folder, match: "*/artifacts/{reports,crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
+  - { kind: report, match: "*/artifacts/reports/*" }
+  - { kind: report, match: "*/artifacts/crew-reports/**" }
+  - { kind: report, match: "*/artifacts/review-guides/**" }
+  - { kind: report, match: "*/artifacts/reviews/**" }
+  - { kind: report, match: "*/reports/**" }
+  - { kind: report, match: "*/side-handoffs/**" }
+  - { kind: evidence, unit: folder, match: "*/artifacts/live-check/*" }
+  - { kind: tool, unit: folder, match: "*/tools/*" }
+  - { kind: scratch, match: "*/artifacts/tmp/**" }
+  - { kind: unsorted, unit: folder, match: "*/*/*/*" }   # an unknown folder is one item, not a thousand
+  - { kind: unsorted, match: "**" }
+
+# Folders outside the workspace root, catalogued in place and never deleted by sweep:
+#   - { path: "~/notes", project: demo }
+roots: []

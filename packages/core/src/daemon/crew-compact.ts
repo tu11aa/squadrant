@@ -4,7 +4,7 @@
 // slash command, so the daemon types it through the pane behind the usual send guard.
 // Crew-bound delivery (`crew send`, a CLI-side path) asks `holdsCrew` and waits while a compact is
 // queued or running, so a message sent meanwhile lands after the compact, never inside its summary.
-import { loadConfig } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import { TERMINAL_STATES } from "@squadrant/shared";
 import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
@@ -73,7 +73,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
 
   const titleOf = (project: string): string => {
     if (deps.captainTitle) return deps.captainTitle(project);
-    const cfg = loadConfig();
+    const cfg = loadConfigOrLastGood();
     return project === cfg.commandName ? cfg.commandName : (cfg.projects?.[project]?.captainName ?? `${project}-captain`);
   };
 

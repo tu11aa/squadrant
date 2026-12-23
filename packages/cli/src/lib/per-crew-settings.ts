@@ -200,6 +200,8 @@ export function writeRouterSettings(o: {
 export function writePerCrewSettingsLocal(o: {
   projectCwd: string;
   hookCmd?: string;
+  /** The global hook set is installed (globalClaudeHooksInstalled): write only what it lacks. */
+  globalHooks?: boolean;
 }): string {
   const dir = join(o.projectCwd, ".claude");
   mkdirSync(dir, { recursive: true });
@@ -214,7 +216,7 @@ export function writePerCrewSettingsLocal(o: {
   } catch {
     // File doesn't exist or isn't valid JSON — start fresh
   }
-  const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook");
+  const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook", { globalHooks: o.globalHooks });
   const merged = mergeCrewPermissions(withHooks);
   writeFileSync(file, JSON.stringify(merged, null, 2));
   return file;

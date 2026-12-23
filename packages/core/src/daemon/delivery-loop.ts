@@ -5,7 +5,8 @@ import { statSync } from "node:fs";
 import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, captainBusy as isCaptainBusy, REOFFER_AFTER_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
-import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
+import { TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import { captainPaneAllows, isAddressedTurnEnd, isInformational, InformationalDigest } from "./captain-noise.js";
 import { crewTag } from "./reduce.js";
 import { STALE_THRESHOLD_MS } from "./interactive-probe.js";
@@ -393,7 +394,7 @@ export function createDelivery(
 
   const cmux = daemonCmux;
   // Read once at boot: delivery.* is listed in DAEMON_CACHED_PREFIXES, so `config set` restarts the daemon (#1224).
-  const cfg = loadConfig();
+  const cfg = loadConfigOrLastGood();
   const deliveries = new Map<string, CaptainDelivery>();
   const deliveryStats = (project: string): CaptainDeliveryStats | undefined => {
     const s = deliveries.get(project)?.stats();

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-23
+
+A Documents tab for your workspace. `squadrant workspace` catalogues the documents your sessions and crews write, and the web dashboard has a new Home page and a Documents tab where you can find, sort and correct them. This release also stops squadrant from overwriting config files it cannot read. PRs #1215, #1273–#1275, #1278, #1281, #1283–#1285.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and adds three document hooks to `~/.claude/settings.json`; they do nothing until you create a catalog with `squadrant workspace scan` (try `scan --dry-run` first; needs Node 22.13 or newer). Running crews keep their old hook set until they are respawned.
+
+### Added
+
+- **Document catalog (`squadrant workspace`).** One SQLite file and one hand-edited `kinds.yaml` under the workspace root record each document with its kind, project and history. Files stay where they are. Commands: `new`, `add`, `find`, `show`, `supersede`, `move` (with undo), `close`, `snapshot`, `scan`, `reconcile`, `sweep`, `kinds`, `status`, `open`. Links can be catalogued too. Only `sweep --apply` deletes a catalogued file, in a terminal, after a y/N question (#1268, #1274).
+- **Documents tab.** Cards, list and tree views, filters, and search that also looks inside folder documents. You can sort documents, edit them in place, add a kind or a link, and drop a file to file it. The page checks the disk on Refresh, and by itself when it is opened and the last check is over 5 minutes old. Nothing in the dashboard deletes (#1270, #1274).
+- **Dashboard Home and theme switch.** `squadrant dashboard --web` opens on a Home page (what needs you, priorities, one card per module). The six earlier tabs are under System. Theme: Auto, Light or Dark. Only a loopback Host header is answered (#1270, #1273). Panels can act through `POST /panel/<id>/act`, which accepts only the dashboard's own Origin. There is no token, so other programs on the same machine are not kept out (#1278).
+- **Document hooks for Claude sessions.** A written file is recorded, a new session gets the kinds and features, and a turn that leaves a document without a place is held once so the agent can sort it. Off switches: `defaults.documentSuggestions: "off"` and `defaults.documentTurnCheck: "off"`. For other agents, the daemon's daily check finds the files, or they run `workspace add` (#1268, #1274).
+- **New skills.** `workspace` and `workspace-tidy` for documents (#1274); `research`, which makes research side sessions check what already exists before they suggest anything (#1281); `live-check`, which guides an agent to build a project's own live-check tool (#1082, #1284).
+
+### Changed
+
+- **`crew spawn --agent gemini` stops with an error,** and so does a routing rule that names gemini. Gemini has no crew launcher; before, the spawn went wrong later (#1275).
+- **The old `squadrant workspace` vault subcommands are gone** (`read`, `write`, `list`, `exists`, `mkdir`). The command now works on the document catalog (#1274).
+- **Shorter captain handoff after a compact.** The text put back into the session is at most 6,000 characters: the current state, the next steps that fit, and the path of the full file. Settled decisions move to `artifacts/decision-log.md` and parked items to `artifacts/backlog.md` (#1207, #1215).
+
+### Fixed
+
+- **Config files that cannot be read are never overwritten.** A broken `config.json` used to read as "no projects", and the next save wrote that over the file. A broken `~/.claude/settings.json` was replaced by squadrant's hooks only. Both now stay as they are, with a message that names the file. The daemon keeps running on the last good config. Writes go through a temp file and a rename (#1275).
+- **Shell code in a task no longer runs.** `$(…)` and backticks in a prompt could be expanded by the shell at launch. Prompts are now single-quoted for all agents (#1275).
+- **No duplicate mailbox numbers.** The daemon and CLI commands that write to a captain's mailbox at the same time now share one lock (#1275).
+- **Crew events are reported once.** A Claude crew had two hook sets reporting the same events. The global set now owns them, and the crew's own set stays as a fallback. Hook commands also skip the CLI's startup work (#1275).
+- **Squadrant starts on Node 18 and 20 again.** Since v0.17.0 every command crashed on a Node without built-in SQLite. Only the document catalog needs it now: `squadrant workspace` and the Documents tab ask for Node 22.13 or newer, and everything else works.
+- **A config without a `defaults` section works.** Missing top-level sections use the built-in defaults, in memory only.
+- **`retro` and `standup` use your local day.** East of UTC, `retro` never read today's log. `retro` now also reads the "Key Decisions" section (#1282, #1283).
+
 ## [0.43.0] - 2026-12-14
 
 Bug sweep. A crew that runs past its time limit is no longer cancelled, stale and repeated crew alerts stop, `crew approve` stops opening duplicate PRs, and MCP tools are scoped to the session's role. PRs #1254–#1261 (via #1262).

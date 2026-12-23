@@ -5,6 +5,7 @@
 // runners are injected fakes. Asserts the page renders and degrades gracefully.
 import { describe, it, expect, afterEach } from "vitest";
 import { get } from "node:http";
+import { createServer, type AddressInfo } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +33,15 @@ function fetchText(port: number, path: string): Promise<string> {
   });
 }
 
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
 describe("startWebServer smoke", () => {
   let handle: WebServerHandle | undefined;
   afterEach(async () => { await handle?.close(); handle = undefined; });
@@ -48,6 +58,25 @@ describe("startWebServer smoke", () => {
     expect(html).toContain("SQUADRANT SYSTEM HEALTH");
     expect(html).toContain("DAEMON UNREACHABLE"); // no daemon socket → degraded, not blank
     expect(html).toContain("cmux"); // Tier 3 probes still rendered
+  });
+
+  it("a page asked for while starting reloads itself until the dashboard is ready", async () => {
+    let ready!: () => void;
+    const gate = new Promise<void>((r) => { ready = r; });
+    const port = await freePort();
+    const starting = startWebServer({
+      port,
+      intervalMs: 60_000,
+      sockPath: "/tmp/squadrant-nonexistent.sock",
+      runners: { ...fakeRunners(), probeCmuxBin: async () => { await gate; return true; } },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const early = await fetchText(port, "/");
+    ready();
+    handle = await starting;
+    expect(early).toContain('<meta http-equiv="refresh" content="1">');
+    expect(early).toContain("starting…");
+    expect(await fetchText(port, "/")).not.toContain('http-equiv="refresh"');
   });
 
   it("returns 404 for unknown paths", async () => {

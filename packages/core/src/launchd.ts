@@ -595,8 +595,17 @@ export function isReadOnlyCrewCommand(argv: readonly string[]): boolean {
  * #1029: `mcp` is started by every Claude session on the machine (user-scope registration), so with
  * SQUADRANT_ROLE=captain a reconcile here would restart the daemon under live crews on a session start.
  * Its tools reach the daemon through requireDaemon / squadrantdCall and report when it is down.
+ *
+ * `hooks` fires on every tool call of every session, captains included, so it is the same case as `gate`.
+ *
+ * #1268: `workspace` works on the document catalog only, and the daemon itself starts its daily reconcile.
  */
-export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp"]);
+export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace"]);
+
+/** Pure: is this process a Claude hook? Those skip every startup step (they run on every tool call). */
+export function isHookInvocation(argv: readonly string[]): boolean {
+  return argv[2] === "hooks" || argv[2] === "gate" || (argv[2] === "crew" && argv[3] === "_hook");
+}
 
 /** Pure: is this invocation one of the read-only top-level commands above? */
 export function isReadOnlyTopLevelCommand(argv: readonly string[]): boolean {

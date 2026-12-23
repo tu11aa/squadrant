@@ -12,8 +12,6 @@ import fs from "node:fs";
 import type { ClaudeMemSummary } from "./handoff-facts.js";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 
-const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-
 export const CLAUDE_MEM_RECENCY_LIMIT = 5;
 /** Per-decision text cap — old crew briefs run to several KB and the handoff already records them. */
 export const CLAUDE_MEM_DECISION_TEXT_MAX = 600;
@@ -54,6 +52,8 @@ export function queryClaudeMem(dbPath: string, project: string): ClaudeMemSummar
 
   let db: DatabaseSyncType;
   try {
+    // Loaded here, not at the top: the CLI is one bundle and must start on a Node without node:sqlite.
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     db = new DatabaseSync(dbPath, { readOnly: true });
   } catch {
     return null;

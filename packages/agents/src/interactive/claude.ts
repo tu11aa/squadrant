@@ -96,10 +96,39 @@ function installHookEntry(hooks: Record<string, unknown>, event: string, matcher
   }
 }
 
-/** Pure, idempotent merge of squadrant hooks into a Claude settings object. */
-export function mergeClaudeHooks(settings: any, hookCmd: string): any {
+// The global set (~/.claude/settings.json) owns every lifecycle event except these: it has no SubagentStop, and
+// its PostToolUse entry is Read-only and reports no liveness.
+const CREW_ONLY_EVENTS: readonly string[] = ["PostToolUse", "SubagentStop"];
+
+/** Drop `${hookCmd} <event>` handlers (an earlier spawn's) for events the global set owns. */
+function removeGloballyOwnedHandlers(hooks: Record<string, unknown>, hookCmd: string): void {
+  const owned = new Set([...EVENTS, ...MATCHED_EVENTS.map(([ev]) => ev)]
+    .filter((ev) => !CREW_ONLY_EVENTS.includes(ev)).map((ev) => `${hookCmd} ${ev}`));
+  for (const [event, entries] of Object.entries(hooks)) {
+    if (!Array.isArray(entries)) continue;
+    const kept = entries.flatMap((m: any) => {
+      if (!Array.isArray(m?.hooks)) return [m];
+      const rest = m.hooks.filter((h: any) => !owned.has(h?.command));
+      if (rest.length === m.hooks.length) return [m];
+      return rest.length ? [{ ...m, hooks: rest }] : [];
+    });
+    if (kept.length) hooks[event] = kept;
+    else delete hooks[event];
+  }
+}
+
+/**
+ * Pure, idempotent merge of squadrant hooks into a Claude settings object. With `globalHooks` the global set is
+ * installed, so only the events it lacks are written; without it this is the crew's whole lifecycle bridge.
+ */
+export function mergeClaudeHooks(settings: any, hookCmd: string, opts: { globalHooks?: boolean } = {}): any {
   const next = structuredClone(settings ?? {});
   next.hooks ??= {};
+  if (opts.globalHooks) {
+    removeGloballyOwnedHandlers(next.hooks, hookCmd);
+    for (const ev of CREW_ONLY_EVENTS) installHookEntry(next.hooks, ev, "", `${hookCmd} ${ev}`);
+    return next;
+  }
   for (const ev of EVENTS) {
     installHookEntry(next.hooks, ev, "", `${hookCmd} ${ev}`);
   }

@@ -45,7 +45,7 @@ describe("installClaudeHooks — #1046 isolated SQUADRANT_CONFIG", () => {
     const isolated = JSON.parse(readFileSync(written, "utf-8"));
     expect(isolated.enabledPlugins).toEqual({ "x@y": true });
     const stopCmds = isolated.hooks.Stop.flatMap((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command));
-    expect(stopCmds).toEqual([`${CLI} hooks claude stop`]);
+    expect(stopCmds).toEqual([`${CLI} hooks claude stop`, `${CLI} hooks claude workspace-turn-end`]);
   });
 
   it("writes the isolated file even when no global settings exist", () => {

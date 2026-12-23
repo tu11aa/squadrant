@@ -1,0 +1,123 @@
+// GET /panel/<id>[/] returns the panel's page(); GET /panel/<id>/<path> returns
+// its get(); POST /panel/<id>/act runs its act(). Every call runs behind the guard.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DashboardPanel, PanelActResult } from "@squadrant/shared";
+import { errorPage, errorStatus, errorText, guard, withTheme } from "./panels.js";
+
+// No page may reach the network: only inline content and, for the panel's own
+// page, this server.
+const PAGE_CSP = "default-src 'self' 'unsafe-inline' data: blob:";
+// A file served through get() must not run with the dashboard's origin. Not
+// applied to other types: a sandbox stops the browser's PDF viewer.
+const FILE_CSP = "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:";
+
+function send(res: ServerResponse, status: number, type: string, body: string | Uint8Array, csp?: string): void {
+  res.writeHead(status, {
+    "Content-Type": type,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...(csp ? { "Content-Security-Policy": csp } : {}),
+  });
+  res.end(body);
+}
+
+export async function servePanel(panels: DashboardPanel[], url: string, res: ServerResponse, ms: number): Promise<void> {
+  const { pathname, searchParams } = new URL(url, "http://127.0.0.1");
+  const match = /^\/panel\/([^/]+)(?:\/(.*))?$/.exec(pathname);
+  const panel = match && panels.find((p) => p.id === match[1]);
+  if (!panel) { res.writeHead(404).end(); return; }
+
+  let path: string;
+  try {
+    path = decodeURIComponent(match[2] ?? "");
+  } catch {
+    res.writeHead(404).end();
+    return;
+  }
+
+  if (path === "") {
+    const asked = searchParams.get("theme");
+    const theme = asked === "light" || asked === "dark" ? asked : undefined;
+    let status = 200, html: string;
+    try {
+      html = await guard(() => panel.page(), ms);
+    } catch (err) {
+      status = errorStatus(err);
+      html = errorPage(panel.title, errorText(err));
+    }
+    send(res, status, "text/html; charset=utf-8", withTheme(html, theme), PAGE_CSP);
+    return;
+  }
+
+  try {
+    const reply = await guard(async () => (await panel.get?.(path, searchParams)) ?? null, ms);
+    if (!reply) { res.writeHead(404).end(); return; }
+    const active = /html|svg|xml/i.test(reply.contentType);
+    send(res, 200, reply.contentType, reply.body, active ? FILE_CSP : undefined);
+  } catch (err) {
+    send(res, errorStatus(err), "text/plain; charset=utf-8", errorText(err));
+  }
+}
+
+const MAX_ACT_BYTES = 64 * 1024;
+
+/** The body as text, or null once it passes `max` bytes. */
+function readBody(req: IncomingMessage, max: number): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers["content-length"]) > max) return resolve(null);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) resolve(null);
+      else chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
+    req.on("error", reject);
+  });
+}
+
+function parseAction(body: string): { action: string; input: unknown } | null {
+  try {
+    const data = JSON.parse(body) as { action?: unknown; input?: unknown } | null;
+    return typeof data?.action === "string" ? { action: data.action, input: data.input } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The caller has already checked Host. Origin must be this server's own: another
+ * site sends its own, and a sandboxed or file:// page sends "null". The JSON
+ * content type means a cross-origin page cannot send it without a preflight,
+ * which gets no CORS headers. None of this stops another program on the machine.
+ */
+export async function servePanelAction(panels: DashboardPanel[], id: string, req: IncomingMessage, res: ServerResponse, ms: number): Promise<void> {
+  const answer = (status: number, result: PanelActResult) => send(res, status, "application/json", JSON.stringify(result));
+  const refuse = (status: number, message: string) => {
+    req.resume(); // drain an unread body so the client can read the answer
+    answer(status, { ok: false, message });
+  };
+
+  if (req.headers.origin !== `http://${req.headers.host}`) return refuse(403, "Only the dashboard's own pages can change things.");
+  if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") return refuse(415, "An action must be sent as JSON.");
+  const panel = panels.find((p) => p.id === id);
+  if (!panel?.act) return refuse(404, "There is no such action.");
+
+  const body = await readBody(req, panel.maxActBytes ?? MAX_ACT_BYTES);
+  if (body === null) return refuse(413, "That is too much to send at once.");
+  const asked = parseAction(body);
+  if (!asked) return refuse(400, "That is not an action.");
+
+  try {
+    const result = await guard(async () => {
+      const r = await panel.act!(asked.action, asked.input);
+      if (typeof r?.ok !== "boolean" || typeof r.message !== "string") throw new Error(`${panel.title} gave no result`);
+      return { ok: r.ok, message: r.message, ...(typeof r.id === "string" ? { id: r.id } : {}) };
+    }, ms);
+    answer(200, result);
+  } catch (err) {
+    const status = errorStatus(err);
+    answer(status, { ok: false, message: errorText(err) + (status === 504 ? "; it may still finish" : "") });
+  }
+}

@@ -9,16 +9,16 @@
 
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import type { LifecycleSource, LifecycleSourceDeps, LifecycleSnapshot, LifecycleState } from "@squadrant/core";
-import { isolatedClaudeSettingsPath } from "@squadrant/shared";
+import { isolatedClaudeSettingsPath, writeFileAtomicSync } from "@squadrant/shared";
 
 // ── Hook event matrix ─────────────────────────────────────────────────────────
 
 // Claude hook event name → sub-command alias → optional tool matcher (blueprint §9).
 // Other non-lifecycle hooks (SubagentStop) are intentionally excluded; they feed the existing
 // crew._hook bridge and are not part of the 4-state model. PostToolUse(Read) is installed only
-// for rules injection (#899) and never maps to a lifecycle event.
+// for rules injection (#899) and PostToolUse(Write) only for the workspace catalog (#1268); neither maps to a lifecycle event.
 //
 // Third element (matcher) is passed as the hook entry's "matcher" field.
 // AskUserQuestion is a TOOL, not an event — hook it via PreToolUse with a tool matcher.
@@ -28,9 +28,13 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["SessionStart",     "profile-session-start"],
   // #1109: the captain-ops core after a compact — its own command, so its own additionalContext string (Claude caps one at ~10k).
   ["SessionStart",     "captain-core"],
+  // #1268: how to save a document, the kinds and the project's features — its own command and string too.
+  ["SessionStart",     "workspace-session-start"],
   ["UserPromptSubmit", "prompt-submit"],
   ["PreToolUse",       "pre-tool-use"],
   ["Stop",             "stop"],
+  // #1268: may keep the session going once to sort a new document. Apart from "stop", which reports every turn end; never a lifecycle event.
+  ["Stop",             "workspace-turn-end"],
   ["Notification",     "notification"],
   ["PreToolUse",       "ask-question", "AskUserQuestion"],
   ["SessionEnd",       "session-end"],
@@ -45,6 +49,8 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["PreCompact", "pre-compact"],
   // #899: rules whose globs/anchors match the file just read are injected as context.
   ["PostToolUse", "post-tool-use", "Read"],
+  // #1268: a file written under the workspace goes into the catalog; never a lifecycle event.
+  ["PostToolUse", "workspace-record", "Write"],
   // #1157: a failed tool call fires PostToolUseFailure, never PostToolUse — closes the pendingTool window PreToolUse opened.
   ["PostToolUseFailure", "post-tool-failure"],
 ];
@@ -229,6 +235,32 @@ export interface ClaudeHooksInstallOpts {
   recordGateAction?: (entry: { action: "removed-foreign-gate" | "left-foreign-gate"; command: string }) => void;
 }
 
+// Wider than isSquadrantOwnedCommand (which decides what may be deleted): the installer's cliCmd is whatever
+// build runs the daemon, and a dev or checkout build's directory need not be named squadrant.
+const isInstalledHookCommand = (command: unknown, sub: string): boolean =>
+  typeof command === "string" && new RegExp(`(^squadrant|dist/index\\.js'?) (hooks|gate) claude ${sub}$`).test(command);
+
+// The lifecycle subs a crew depends on (the rest are context injection and compaction).
+const LIFECYCLE_SUBS = new Set(["prompt-submit", "stop", "notification", "ask-question", "permission-request", "session-end", "stop-failure", "post-tool-failure"]);
+
+/**
+ * True when the global install has every lifecycle hook a crew needs, so the crew must not install its own copy.
+ * False on anything doubtful (no file, unreadable, hooks disabled): the crew then keeps its full set.
+ */
+export function globalClaudeHooksInstalled(settingsPath = isolatedClaudeSettingsPath() ?? join(homedir(), ".claude", "settings.json")): boolean {
+  try {
+    const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as { disableAllHooks?: boolean; hooks?: Record<string, unknown> };
+    if (settings.disableAllHooks) return false;
+    return CLAUDE_HOOK_EVENTS.filter(([, sub]) => LIFECYCLE_SUBS.has(sub)).every(([eventName, sub, matcher]) => {
+      const entries = settings.hooks?.[eventName];
+      return Array.isArray(entries) && entries.some((m: { matcher?: string; hooks?: Array<{ command?: unknown }> }) =>
+        (m?.matcher ?? "") === (matcher ?? "") && Array.isArray(m?.hooks) && m.hooks.some((h) => isInstalledHookCommand(h?.command, sub)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Idempotent, non-clobbering installer for squadrant-owned hooks in ~/.claude/settings.json.
  *
@@ -250,20 +282,26 @@ export function installClaudeHooks(opts: ClaudeHooksInstallOpts = {}): string {
   const writeFile = opts.writeFile ?? defaultWriteFile;
   const log = opts.log ?? (() => {});
 
-  // Parse existing settings (start fresh if absent or malformed).
+  // Parse existing settings (start fresh only if absent). A file we cannot read or parse is never written over.
   let settings: Record<string, unknown> = {};
-  let raw = readFile(settingsPath);
-  const hadExistingSettings = raw !== undefined;
-  // #1046: seed a fresh isolated file from the user's settings so its sessions
-  // keep plugins/permissions/env; always written, even if no hook changes.
-  const seeding = isolatedPath !== null && raw === undefined;
-  if (seeding) raw = readFile(globalPath);
-  if (raw) {
-    try {
-      settings = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      log(`native-hook: failed to parse ${settingsPath} — hooks section will be reset`);
+  let hadExistingSettings = false;
+  let seeding = false;
+  let source = settingsPath;
+  try {
+    let raw = readFile(source);
+    hadExistingSettings = raw !== undefined;
+    // #1046: seed a fresh isolated file from the user's settings so its sessions
+    // keep plugins/permissions/env; always written, even if no hook changes.
+    seeding = isolatedPath !== null && raw === undefined;
+    if (seeding) raw = readFile((source = globalPath));
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not a JSON object");
+      settings = parsed as Record<string, unknown>;
     }
+  } catch (e) {
+    log(`native-hook: cannot read or parse ${source} — left untouched, hooks NOT verified (${(e as Error).message})`);
+    return settingsPath;
   }
 
   // Ensure hooks is a plain object.
@@ -637,12 +675,13 @@ function extractDetail(sub: string, payload: unknown): LifecycleSnapshot["detail
 function defaultReadFile(path: string): string | undefined {
   try {
     return readFileSync(path, "utf-8");
-  } catch {
-    return undefined;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
   }
 }
 
 function defaultWriteFile(path: string, content: string): void {
   mkdirSync(path.replace(/\/[^/]+$/, ""), { recursive: true });
-  writeFileSync(path, content, "utf-8");
+  writeFileAtomicSync(path, content);
 }

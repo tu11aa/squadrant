@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CONFIG_DIR } from "../config.js";
+import { writeFileAtomicSync } from "./fs-atomic.js";
 
 let didLogMigration = false;
 let migrationRun = false;
@@ -24,7 +25,7 @@ function tightenModeSync(p: string, expectedMode: number): void {
 
 export function writeConfigFileSync(filePath: string, content: string): void {
   ensureDirSync(path.dirname(filePath));
-  fs.writeFileSync(filePath, content, { mode: 0o600 });
+  writeFileAtomicSync(filePath, content, 0o600);
   tightenModeSync(filePath, 0o600);
 }
 

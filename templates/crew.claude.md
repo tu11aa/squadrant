@@ -35,6 +35,10 @@ When your captain assigns a **multi-step implementation task** (3+ distinct step
 
 GSD creates a `.planning/` directory in your worktree — this is normal and expected.
 
+## Saving Documents
+
+A report, brief, spec, plan, research note, log or draft goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints. Write there, never to a folder you made up; when your task names a path, use that one. `squadrant workspace status` lists the kinds. Load the `squadrant:workspace` skill before you save, look for or replace a document.
+
 ## Clean Up Before Finishing
 
 Before signaling done, TERMINATE every process you started — test runners, dev servers, file watchers, background jobs. Run tests one-shot only (`vitest run` / `npm test`, NEVER watch mode) and confirm the runner EXITED. Never run the full test suite repeatedly; run only the test files covering your change. Never leave a process running after your task — orphaned processes pile up and exhaust the machine's memory.

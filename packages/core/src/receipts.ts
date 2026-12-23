@@ -22,6 +22,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { withFileLock } from "./file-lock.js";
 
 export type ReceiptStage = "queued" | "handed" | "acked" | "replied" | "expired";
 
@@ -54,26 +55,14 @@ const inbox = (stateRoot: string) => join(stateRoot, "inbox");
 const receiptsPath = (stateRoot: string, project: string) => join(inbox(stateRoot), `${project}.receipts.jsonl`);
 const generationPath = (stateRoot: string, project: string) => join(inbox(stateRoot), `${project}.generation.json`);
 
-/** A lock older than this is left over from a crashed writer and is taken over. */
-const LOCK_STALE_MS = 10_000;
-
 /**
- * Cross-process lock on the receipts log (a mkdir lock: atomic on every platform). The daemon and the captain's
- * hook processes both append, and compaction rewrites the file — an append landing between compaction's read and
- * its rename would be lost (a lost ack re-offers a seen entry; a lost handed line reads as legacy-acked).
+ * Cross-process lock on the receipts log. The daemon and the captain's hook processes both append, and compaction
+ * rewrites the file — an append landing between compaction's read and its rename would be lost (a lost ack
+ * re-offers a seen entry; a lost handed line reads as legacy-acked).
  */
 async function withReceiptsLock<T>(stateRoot: string, project: string, fn: () => Promise<T>): Promise<T> {
   await fs.mkdir(inbox(stateRoot), { recursive: true });
-  const lock = `${receiptsPath(stateRoot, project)}.lock`;
-  for (;;) {
-    try { await fs.mkdir(lock); break; } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const st = await fs.stat(lock).catch(() => null);
-      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) { await fs.rmdir(lock).catch(() => {}); continue; }
-      await new Promise((r) => setTimeout(r, 5));
-    }
-  }
-  try { return await fn(); } finally { await fs.rmdir(lock).catch(() => {}); }
+  return withFileLock(`${receiptsPath(stateRoot, project)}.lock`, fn);
 }
 
 /** Append one receipt line. The caller decides the stage; `foldReceipts` enforces forward-only on read. */

@@ -29,6 +29,10 @@ When done:
 
 You were started by `squadrant crew spawn --agent opencode` as a new tab in the captain's workspace (or as a split pane if `--direction` was passed). Your task is in your initial prompt. When you finish, exit cleanly — the surface is disposable.
 
+## Saving Documents
+
+A report, brief, spec, plan, research note, log or draft goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints. Write there, never to a folder you made up; when your task names a path, use that one. `squadrant workspace status` lists the kinds. More: the `workspace` skill, or `squadrant workspace --help`.
+
 ## Clean Up Before Finishing
 
 Before signaling done, TERMINATE every process you started — test runners, dev servers, file watchers, background jobs. Run tests one-shot only (`vitest run` / `npm test`, NEVER watch mode) and confirm the runner EXITED. Never run the full test suite repeatedly; run only the test files covering your change. Never leave a process running after your task — orphaned processes pile up and exhaust the machine's memory.

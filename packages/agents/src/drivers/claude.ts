@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { posixQuote } from "./posix-quote.js";
 import type { AgentDriver, AgentProbeResult, AgentSession, SpawnOptions, AgentResult } from "./types.js";
 import { listClaudeSessions } from "../sessions/claude-sessions.js";
 import { isolatedClaudeFlags, runtimeDir } from "@squadrant/shared";
@@ -111,7 +112,7 @@ export function createClaudeDriver(): AgentDriver {
       }
 
       if (!opts.interactive) {
-        cmd += ` -p "${opts.prompt.replace(/"/g, '\\"')}"`;
+        cmd += ` -p ${posixQuote(opts.prompt)}`;
       }
       return cmd;
     },
@@ -142,8 +143,4 @@ export function createClaudeDriver(): AgentDriver {
       return listClaudeSessions();
     },
   };
-}
-
-function posixQuote(p: string): string {
-  return "'" + p.replace(/'/g, "'\\''") + "'";
 }

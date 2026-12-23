@@ -303,6 +303,6 @@ describe("buildAgentCmd — opencode captain interactive boot (#786)", () => {
 
   it("stays headless for a non-captain role when no interactive boot is requested", () => {
     const cmd = buildAgentCmd("opencode", registry, "crew", true, "auto");
-    expect(cmd).toBe('opencode run "You are a squadrant crew. Read your instructions from crew and begin."');
+    expect(cmd).toBe("opencode run 'You are a squadrant crew. Read your instructions from crew and begin.'");
   });
 });

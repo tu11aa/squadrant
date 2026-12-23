@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { boundForCaptain, type TaskRecord, type ControlEvent } from "@squadrant/shared";
 import { foldReceipts, compactReceipts } from "./receipts.js";
+import { withFileLock } from "./file-lock.js";
 
 export interface MailboxEntry {
   seq: number;
@@ -94,22 +95,21 @@ async function readMaxSeq(stateRoot: string, project: string): Promise<number> {
   return max;
 }
 
-// Per-project serial mutex. Node's event loop is single-threaded but async
-// readFile + writeFile can interleave; chaining all appends for the same
-// project through a single in-process Promise serializes them.
-//
-// For cross-process serialization (multi-daemon scenarios, e.g. launchctl
-// restart races), an OS-level flock would be needed on `<project>.log`.
-// Today squadrant runs a single daemon instance; the in-process mutex covers
-// the realistic concurrency model. flock can be added later if multi-process
-// access becomes a requirement.
+// Per-project lock. The daemon, the crew CLI, ping, runtime, knowledge and effort commands all append from
+// their own processes, so the mkdir lock serializes across processes; the promise chain keeps one process's
+// appends in call order and stops them polling against each other.
 const projectLocks = new Map<string, Promise<unknown>>();
 
-function withProjectLock<T>(project: string, fn: () => Promise<T>): Promise<T> {
-  const prev = projectLocks.get(project) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(fn);
+function withProjectLock<T>(stateRoot: string, project: string, fn: () => Promise<T>): Promise<T> {
+  const key = logPath(stateRoot, project);
+  const locked = async () => {
+    await fs.mkdir(inboxDir(stateRoot), { recursive: true });
+    return withFileLock(`${key}.lock`, fn);
+  };
+  const prev = projectLocks.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(locked);
   // Store a tail that does not reject so the chain never breaks on caller failure
-  projectLocks.set(project, next.catch(() => undefined));
+  projectLocks.set(key, next.catch(() => undefined));
   return next;
 }
 
@@ -120,9 +120,7 @@ function appendEntry(
   build: (seq: number) => MailboxEntry,
   key?: string,
 ): Promise<number> {
-  return withProjectLock(project, async () => {
-    const dir = inboxDir(stateRoot);
-    await fs.mkdir(dir, { recursive: true });
+  return withProjectLock(stateRoot, project, async () => {
     const file = logPath(stateRoot, project);
     // #1177: a retried send with the same key is applied once — return the entry the first attempt wrote. An entry
     // that expired (gave up unseen) does not count: the retry is queued again rather than reported as delivered.
@@ -429,7 +427,7 @@ async function oldestEntryAgeMs(file: string): Promise<number> {
 }
 
 export async function rotateIfNeeded(opts: RotateOpts): Promise<RotateResult> {
-  return withProjectLock(opts.project, async () => {
+  return withProjectLock(opts.stateRoot, opts.project, async () => {
     const file = logPath(opts.stateRoot, opts.project);
     let size = 0;
     try { size = (await fs.stat(file)).size; }

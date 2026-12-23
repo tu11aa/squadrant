@@ -614,6 +614,9 @@ async function launchClaudeCrewPane(o: ClaudeCrewLaunch): Promise<{ pane: PaneRe
   return { pane, title, hooksInstalled, preLaunchScreen };
 }
 
+/** Agents with a dedicated launch branch in runCrewSpawn. */
+const CREW_LAUNCHER_AGENTS = ["claude", "codex", "opencode"];
+
 // ─── runCrewSpawn ─────────────────────────────────────────────────────────────
 
 export async function runCrewSpawn(
@@ -665,6 +668,15 @@ export async function runCrewSpawn(
     );
   }
 
+  // Fail closed, before any worktree or tab exists: an agent without a launcher below would run outside its
+  // worktree with no task record.
+  if (!deps.resolveAgent(requestedAgent)) {
+    throw new Error(`Unknown agent '${requestedAgent}'. Known: claude, codex, gemini, opencode.`);
+  }
+  if (!CREW_LAUNCHER_AGENTS.includes(requestedAgent)) {
+    throw new Error(`Agent '${requestedAgent}' has no crew launcher. Crews run on ${CREW_LAUNCHER_AGENTS.join(", ")}; pick one with --agent.`);
+  }
+
   // Crews run in an isolated worktree+branch by default so multiple parallel
   // crews never collide on a shared HEAD (#296). Pass shared:true (CLI: --shared)
   // for small/one-off tasks that should run on the root checkout.
@@ -701,10 +713,7 @@ export async function runCrewSpawn(
   }
 
   const agentName = requestedAgent;
-  const agent = deps.resolveAgent(agentName);
-  if (!agent) {
-    throw new Error(`Unknown agent '${agentName}'. Known: claude, codex, gemini, opencode.`);
-  }
+  const agent = deps.resolveAgent(agentName)!;
 
   const crewRoleCfg = config.defaults.roles?.crew;
   const roleBackend = crewRoleCfg && crewRoleCfg.agent === agent.name ? crewRoleCfg.backend : undefined;
@@ -738,10 +747,6 @@ export async function runCrewSpawn(
   }
 
   const promptFile = path.join(TEMPLATES_DIR, `crew.${agent.templateSuffix}.md`);
-  // Claude crews run interactively (no -p) so the session stays alive between
-  // turns; the task is sent via cmux after the CLI boots. Other agents that
-  // don't yet honor `interactive` will keep their existing print-mode shape.
-  const interactive = agent.name === "claude" || agent.name === "opencode";
   // Honor configured model routing only when the spawn agent matches the
   // configured role agent — model names are agent-specific. Cross-agent crews
   // fall back to the agent's own default to avoid passing an invalid model arg.
@@ -962,28 +967,8 @@ export async function runCrewSpawn(
     return { ...pane, title };
   }
 
-  // Generic / fallback branch — agents that don't yet have a first-class branch.
-  const cliCommand = agent.buildCommand({
-    prompt: input.task,
-    workdir: spawnCwd,
-    role: "crew",
-    promptFile,
-    interactive,
-    model: crewModel,
-  });
-  const direction: PanePlacement = input.direction ?? "tab";
-  const title = titleFor(input.project, name);
-  const pane = await deps.runtime.newPane({ workspaceId: captain.id, direction, title });
-  await deps.runtime.sendToPane(pane, boundedLaunchLine(niceCrewCommand(cliCommand)));
-  if (interactive) {
-    const preLaunchScreen = (await deps.runtime.readPaneScreen(pane)) ?? "";
-    const genericResult = await deps.sendFirstTurn(pane, frameFirstTurn(firstTurnTask, { project: input.project }), preLaunchScreen);
-    // Generic branch has no daemon task record — only warn on non-delivery.
-    if (!genericResult.delivered) {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${name}' — use 'squadrant crew send ${input.project} ${name}' to re-send the task.\n`);
-    }
-  }
-  return { ...pane, title };
+  // Unreachable: every agent in CREW_LAUNCHER_AGENTS returned above.
+  throw new Error(`Agent '${agentName}' has no crew launcher.`);
 }
 
 // ─── runCrewResume (#1064) ────────────────────────────────────────────────────
