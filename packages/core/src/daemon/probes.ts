@@ -2,7 +2,7 @@
 // Surface-liveness probe logic for the daemon-direct delivery path.
 import { createInteractiveProbe, type ProbeErrorClass } from "./interactive-probe.js";
 import { createDirectCrewPaneReader, createDirectSurfaceLivenessProbe } from "../crew-pane-reader.js";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import type { DaemonContext } from "./context.js";
@@ -17,7 +17,7 @@ export interface ProbeHandlers {
 
 /** Resolve the captain pane name for a project from the config. */
 function captainNameForProject(project: string): string {
-  const cfg = loadConfig();
+  const cfg = loadConfigOrLastGood();
   return cfg.projects?.[project]?.captainName ?? `${project}-captain`;
 }
 

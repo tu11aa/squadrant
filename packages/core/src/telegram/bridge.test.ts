@@ -438,7 +438,8 @@ describe("/notify in a project topic", () => {
   it("/notify cap on (authorized) applies the preference and never appends", async () => {
     setTopic(stateRoot, "brove", 7);
     const d = deps();
-    const { bridge, drained } = drive({ cfg: ctrlCfg, ...d }, [topicMsg("/notify cap on", 7)]);
+    // configRoot: the preference is saved to disk, which must not be the operator's real config dir.
+    const { bridge, drained } = drive({ cfg: ctrlCfg, ...d, configRoot: stateRoot }, [topicMsg("/notify cap on", 7)]);
     await drained;
     expect(d.sendReply).toHaveBeenCalledWith(7, expect.stringContaining("cap = on"));
     expect(d.appendCaptainMessage).not.toHaveBeenCalled();

@@ -51,7 +51,7 @@ Right now → <one sentence: what just happened and what it unblocks>
 - **Live data only.** Run the commands above; do not recall from memory. A stale board is worse than no board.
 - **~20–35 lines total.** Omit rows with nothing to say — an empty ⏳ section is just noise.
 - **One punchline.** The `Right now →` line is one sentence capturing the net state change.
-- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex, opencode, and gemini crews alike.
+- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex and opencode crews alike.
 
 ### Replying to Telegram-originated tasks
 

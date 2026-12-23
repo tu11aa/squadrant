@@ -40,6 +40,7 @@ import {
   isGateMode,
   loadConfig,
   saveConfig,
+  getDefaultConfig,
   type GateMode,
   type SquadrantConfig,
 } from "@squadrant/shared";
@@ -142,7 +143,14 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
 
   const stdout = deps.stdout ?? (() => {});
   const log = deps.log ?? ((m: string) => process.stderr.write(`[squadrant] ${m}\n`));
-  const config = deps.config ?? (deps.loadConfigFn ?? loadConfig)();
+  let config: SquadrantConfig;
+  try {
+    config = deps.config ?? (deps.loadConfigFn ?? loadConfig)();
+  } catch (e) {
+    // A broken config must not crash the hook or lose the crew's blocked signal; the defaults are read-only here.
+    log((e as Error).message);
+    config = getDefaultConfig();
+  }
 
   // P6-C (#828): `mode=on + engine=auto-gate` hands the prompt to the standalone
   // package. The default (`router`) keeps the U7 path below byte-for-byte.

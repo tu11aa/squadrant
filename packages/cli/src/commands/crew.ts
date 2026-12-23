@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig, loadProjectOverride, resolveContextBudget, resolveTextInput, stateRoot, resolveControlChannelMode, parseThinkingLevel, THINKING_LEVELS, isBackendMode } from "@squadrant/shared";
 import type { PanePlacement, BackendMode, PaneRef } from "@squadrant/shared";
-import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort } from "@squadrant/workspaces";
+import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort, globalClaudeHooksInstalled } from "@squadrant/workspaces";
 import { CapabilityRegistry, createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver, OpencodeHttpChannel, ClaudePeerChannel, readClaudeStatus, writeLine, ensureClaudeApiKeyApproved, type EnsureApprovedResult } from "@squadrant/agents";
 import { connect as netConnect } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -108,7 +108,7 @@ export async function runCrewSpawn(
       dispatched = (await squadrantdCall(req)) as TaskRecord;
       return dispatched;
     },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
     writeOpencodeConfig: writePerCrewOpencodeConfig,
     writeRouterSettings,
     sendFirstTurn: (pane, firstTurn, preLaunchScreen, opts) =>
@@ -183,7 +183,7 @@ export async function runCrewResume(
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
     emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd }),
+    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
@@ -428,7 +428,7 @@ crewCommand
   .argument("[task]", "Initial task prompt for the crew session (omit with --task-file)")
   .option("--name <name>", "Crew name (default: auto-generated crew-N)")
   .option("--direction <dir>", "Placement: tab (default) or split direction (right|left|up|down)", "tab")
-  .option("--agent <name>", "Agent CLI to use (claude|codex|gemini|opencode)", "claude")
+  .option("--agent <name>", "Agent CLI to use (claude|codex|opencode)", "claude")
   .option("--approval", "gate risky tools so the captain approves them (codex: approvalPolicy='untrusted'; opencode: bash:'ask')", false)
   .option("--shared", "run the crew in the root checkout instead of an isolated worktree (for small/one-off tasks)", false)
   .option("--task-file <path>", "Read task prompt from file instead of positional arg ('-' for stdin)")

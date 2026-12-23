@@ -501,12 +501,10 @@ describe("installClaudeHooks — non-clobbering (D4: preserves existing hooks)",
     )).toBe(true);
   });
 
-  it("handles malformed JSON in settings file gracefully (resets hooks section)", () => {
+  it("handles malformed JSON in settings file gracefully (writes nothing)", () => {
     const { opts, written } = makeInstallOpts({ existingRaw: "not-valid-json{{" });
     expect(() => installClaudeHooks(opts)).not.toThrow();
-    expect(written).toHaveLength(1);
-    const result = JSON.parse(written[0].content);
-    expect(result.hooks.Stop).toBeDefined();
+    expect(written).toHaveLength(0);
   });
 
   it("resets hooks when existing value is a non-object (e.g. null)", () => {
@@ -1122,7 +1120,7 @@ describe("NativeHookSource — install()", () => {
     });
     src.install();
 
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("failed to parse"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("cannot read or parse"));
   });
 
   it("install() is idempotent when called twice", () => {

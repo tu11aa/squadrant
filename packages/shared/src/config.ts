@@ -484,6 +484,15 @@ export function getDefaultConfig(): SquadrantConfig {
   };
 }
 
+/** The config file exists but cannot be read or parsed. Never treat it as "no projects". */
+export class ConfigUnreadableError extends Error {
+  constructor(readonly configPath: string, cause: unknown) {
+    super(`config ${configPath} cannot be read or parsed: ${(cause as Error).message}. Fix or move the file; it was left untouched.`, { cause });
+    this.name = "ConfigUnreadableError";
+  }
+}
+
+/** Returns the defaults only when the file does not exist; otherwise throws ConfigUnreadableError. */
 export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
   migrateConfigPermsSync();
   try {
@@ -509,18 +518,21 @@ export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
     // #286: backfill crewRouting for configs written before routing existed
     if (!config.defaults.crewRouting) {
       config.defaults.crewRouting = getDefaultConfig().defaults.crewRouting;
-      saveConfig(config, configPath);
-      console.error(
-        chalk.cyan(
-          "⬆ squadrant upgrade: added default crew routing rules to your config (leveled routing now active). " +
-          "Edit defaults.crewRouting in ~/.config/squadrant/config.json or use the squadrant:add-pick-crew-rule skill.",
-        ),
-      );
+      try {
+        saveConfig(config, configPath);
+        console.error(
+          chalk.cyan(
+            "⬆ squadrant upgrade: added default crew routing rules to your config (leveled routing now active). " +
+            "Edit defaults.crewRouting in ~/.config/squadrant/config.json or use the squadrant:add-pick-crew-rule skill.",
+          ),
+        );
+      } catch { /* a read-only config still loads; the backfill stays in memory */ }
     }
 
     return config;
-  } catch {
-    return getDefaultConfig();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return getDefaultConfig();
+    throw new ConfigUnreadableError(configPath, e);
   }
 }
 
@@ -528,6 +540,12 @@ export function saveConfig(
   config: SquadrantConfig,
   configPath = DEFAULT_CONFIG_PATH,
 ): void {
+  // Never write over a file we could not parse (it may hold the operator's only copy of their projects).
+  try {
+    JSON.parse(readConfigFileSync(configPath));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new ConfigUnreadableError(configPath, e);
+  }
   writeConfigFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
 }
 

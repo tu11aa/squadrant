@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { posixQuote } from "./posix-quote.js";
 import type { AgentDriver, AgentProbeResult, AgentSession, SpawnOptions, AgentResult } from "./types.js";
 import { listOpencodeSessions } from "../sessions/opencode-sessions.js";
 
@@ -34,7 +35,7 @@ export function createOpencodeDriver(): AgentDriver {
         if (opts.port) cmd += ` --port ${opts.port}`;
         return cmd;
       }
-      let cmd = `opencode run "${opts.prompt.replace(/"/g, '\\"')}"`;
+      let cmd = `opencode run ${posixQuote(opts.prompt)}`;
       if (opts.jsonOutput) cmd += " --format json";
       if (opts.model) cmd += ` -m ${opts.model}`;
       return cmd;

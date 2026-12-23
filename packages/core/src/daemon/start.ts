@@ -31,9 +31,9 @@ import { formatDownAlertText } from "./down-alert.js";
 import { projectHealth, deriveCaptainState, type ComponentHealth } from "../liveness.js";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
-  loadConfig, TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, daemonLogPath, legacyDaemonLogPath, resolveReadPath,
-} from "@squadrant/shared";
+  TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
 import { SUSPENSION_TICK_MS } from "./suspensions.js";
@@ -96,7 +96,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   // for a post-wake grace window.
   // status.enabled=false turns the clock and observer off (budgets go back to wall time).
   // #1112 P1: the observer records conditions + incidents under <stateRoot>/status/; it never changes alerts.
-  const status = createStatusRuntime(loadConfig().status, stateRoot, log);
+  const status = createStatusRuntime(loadConfigOrLastGood().status, stateRoot, log);
   const suspensions = status?.clock;
   const observer = status?.observer;
   observer?.flush(true);
@@ -140,7 +140,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   const advisor = captainTranscript
     ? createContextAdvisor({
         now: () => Date.now(),
-        budgetFor: (project) => resolveContextBudget(loadConfig().defaults.contextBudget, loadProjectOverride(project)),
+        budgetFor: (project) => resolveContextBudget(loadConfigOrLastGood().defaults.contextBudget, loadProjectOverride(project)),
         captainTokens: (project) => {
           const p = captainTranscript(project);
           return p ? contextTokens(readClaudeContext(p)) : null;
@@ -178,7 +178,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   let crewHasPane: ((project: string, name: string) => Promise<boolean>) | undefined;
   const warmNudger = createWarmNudger({
     now: () => Date.now(),
-    budgetFor: (project) => resolveContextBudget(loadConfig().defaults.contextBudget, loadProjectOverride(project)),
+    budgetFor: (project) => resolveContextBudget(loadConfigOrLastGood().defaults.contextBudget, loadProjectOverride(project)),
     tasks: (project) => store.list(project),
     crewTokens: (t) => contextTokens(meterTask(t)),
     hasLiveSurface: async (project, name) => (crewHasPane ? crewHasPane(project, name) : false),
@@ -189,7 +189,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   // ── Health + snapshot ─────────────────────────────────────────────────────
 
   function buildHealth(only?: string): ComponentHealth[] {
-    const config = loadConfig();
+    const config = loadConfigOrLastGood();
     const now = Date.now();
     const known = new Set<string>([
       ...Object.keys(config.projects),
@@ -228,7 +228,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     const logPath = stateRoot === defaultStateRoot()
       ? resolveReadPath(daemonLogPath(), legacyDaemonLogPath())
       : join(stateRoot, "logs", "squadrantd.log");
-    const tier2Projects = opts.registeredProjects ?? Object.keys(loadConfig().projects);
+    const tier2Projects = opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects);
     const projects = await Promise.all(
       tier2Projects.map(async (project) => {
         const cursor = await readCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER });
@@ -298,7 +298,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     }
 
     // B1: start cmux native-events bridge. Skipped under vitest unless injected.
-    const enableCmuxEvents = loadConfig().defaults.cmuxEventsBridge !== false;
+    const enableCmuxEvents = loadConfigOrLastGood().defaults.cmuxEventsBridge !== false;
     const cmuxEventsSafe = !!opts.cmuxEventsBridge || !process.env.VITEST;
     if (enableCmuxEvents && cmuxEventsSafe) {
       try { ctx.cmuxEventsBridge.start(); }
@@ -354,7 +354,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       const text = formatDownAlertText({ startTs, endTs, minutes, reasonText });
       // Same project-list source as the Tier 2 snapshot below — injectable
       // for tests, defaults to every configured project in production.
-      const alertProjects = opts.registeredProjects ?? Object.keys(loadConfig().projects);
+      const alertProjects = opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects);
       for (const project of alertProjects) {
         appendCaptainMessage({ stateRoot, project, text, source: "daemon" })
           .catch((e) => log(`boot-gap alert failed project=${project}: ${(e as Error).message}`));
@@ -426,7 +426,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     pluginControl = createPluginControl({
       socketPath: pluginControlSocketPath(stateRoot),
       log,
-      mode: () => resolvePluginControlMode(loadConfig().defaults),
+      mode: () => resolvePluginControlMode(loadConfigOrLastGood().defaults),
       // #1196: pane-thread hello list and park/lost events; the registry exists once createPluginControl returns.
       threads: {
         openPane: (project) => openPaneRecords(stateRoot, project),
@@ -474,7 +474,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     ctx.pluginThread = createPluginThread({
       route: pluginControl.registry,
       stateRoot,
-      maxThreads: () => loadConfig().defaults.maxThreads ?? DEFAULT_MAX_THREADS,
+      maxThreads: () => loadConfigOrLastGood().defaults.maxThreads ?? DEFAULT_MAX_THREADS,
       workspaceDir: (project) => workspacePath(project),
       now: () => new Date(),
       log,
@@ -484,7 +484,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     ctx.captainHoldReason = captainHold.reason;
     ctx.captainCompactDone = compact.compactDone;
     const captainAgent = (project: string) =>
-      ctx.captainAgentFor?.(project) ?? readCaptainAddress(stateRoot, project)?.agent ?? loadConfig().defaults.roles?.captain?.agent;
+      ctx.captainAgentFor?.(project) ?? readCaptainAddress(stateRoot, project)?.agent ?? loadConfigOrLastGood().defaults.roles?.captain?.agent;
     const restart = createCaptainRestart({
       cmux: daemonCmux,
       log,
@@ -556,7 +556,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   let contextTimer: NodeJS.Timeout | undefined;
   if (opts.sweepMs && opts.sweepMs > 0) {
     contextTimer = setInterval(() => {
-      const projects = opts.registeredProjects ?? Object.keys(loadConfig().projects);
+      const projects = opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects);
       void advisor?.tick(projects);
       void warmNudger.tick(projects);
     }, 15_000);

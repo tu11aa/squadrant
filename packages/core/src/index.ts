@@ -73,3 +73,4 @@ export * from "./knowledge/index.js";
 export * from "./session-activity.js";
 export * from "./plugin-control/types.js";
 export * from "./plugin-control/registry.js";
+export * from "./daemon-config.js";

@@ -15,7 +15,7 @@ A crew is an **interactive Claude sub-session** running in a tab inside your wor
 squadrant crew spawn <project> "<task description>" \
     [--name <name>] \
     [--direction tab|right|left|up|down] \
-    [--agent claude|codex|gemini|opencode]
+    [--agent claude|codex|opencode]
 ```
 
 What it does:
@@ -121,4 +121,4 @@ To change the effort dial: `squadrant effort <max|balance|low>` or use the `squa
 - **For complex multi-step tasks** (3+ steps, multiple files), tell the crew to use GSD inside the task prompt: *"This is a complex task. Use `/gsd:plan-phase` and `/gsd:execute-phase` for wave-based execution with fresh context per step."*
 - **For simple tasks**, don't mention GSD — the crew will handle it directly.
 
-> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini currently still launches in print-mode (one-shot) rather than as an interactive session; `send` won't reach it yet.
+> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini has no crew launcher: `crew spawn --agent gemini` (or a routing rule naming it) fails with an error before any worktree or tab is created.

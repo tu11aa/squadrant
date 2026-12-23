@@ -3,7 +3,7 @@
 // compact itself and the peer socket can't run slash commands, so this goes
 // through the pane, behind the same send guard as every other pane delivery
 // (draft / modal / no-box all defer via DeferDelivery).
-import { loadConfig } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
@@ -106,7 +106,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
 
   const titleFor = (project: string): string => {
     if (deps.captainTitle) return deps.captainTitle(project);
-    const cfg = loadConfig();
+    const cfg = loadConfigOrLastGood();
     return project === cfg.commandName ? cfg.commandName : (cfg.projects?.[project]?.captainName ?? `${project}-captain`);
   };
 

@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { posixQuote } from "./posix-quote.js";
 import type { AgentDriver, AgentProbeResult, SpawnOptions, AgentResult } from "./types.js";
 
 export function createCodexDriver(): AgentDriver {
@@ -27,7 +28,7 @@ export function createCodexDriver(): AgentDriver {
     },
 
     buildCommand(opts: SpawnOptions): string {
-      let cmd = `codex exec "${opts.prompt.replace(/"/g, '\\"')}" --json`;
+      let cmd = `codex exec ${posixQuote(opts.prompt)} --json`;
       if (opts.autoApprove) cmd += " --full-auto";
       return cmd;
     },

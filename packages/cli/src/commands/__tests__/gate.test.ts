@@ -63,6 +63,14 @@ function harness(over: Partial<Parameters<typeof runGatePermissionRequest>[0]> =
 }
 
 describe("runGatePermissionRequest (#782)", () => {
+  it("an unreadable config neither crashes the hook nor loses the crew's blocked signal", async () => {
+    const { deps, out, events } = harness({ config: undefined, loadConfigFn: () => { throw new Error("config cannot be read"); } });
+    const res = await runGatePermissionRequest(deps);
+    expect(res.decision).toBe("ask");
+    expect(out).toHaveLength(0);
+    expect(events).toHaveLength(1);
+  });
+
   it("allow → prints decision.behavior allow, no task.blocked", async () => {
     const { deps, out, events } = harness({ fetchImpl: fetchReply("ALLOW") });
     const res = await runGatePermissionRequest(deps);

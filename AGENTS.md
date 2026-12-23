@@ -36,6 +36,8 @@ Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`
 
 squadrant owns and reconciles `~/.claude/settings.json` via `installClaudeHooks` (`packages/workspaces/src/native-hooks/native-hook-source.ts`), called by `NativeHookSource.install()` on every daemon boot. It is idempotent and non-clobbering — unrelated top-level fields and non-squadrant hook entries (yours, cmux's, etc.) are always preserved.
 
+- **Never written over (audit fix).** A `settings.json` that cannot be read, cannot be parsed, or is not a JSON object is left byte-identical: the installer logs one line and returns, so hooks are not verified on that boot. Writes go through a temp file in the same directory plus rename, keeping the file mode and a symlink (`writeFileAtomicSync`, `@squadrant/shared`).
+- **One owner per lifecycle event (crews).** The global set above owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`squadrant crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
 - **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd` / `PostToolUse` on `Read` (rules) and on `Write` (workspace catalog, plus its own `SessionStart` and `Stop` entries)) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
 - **`env` overlay — opt-in only, `defaults.claudeEnv`.** Set `defaults.claudeEnv` in `~/.config/squadrant/config.json` to deep-merge extra keys into settings.json's `env` block. Absent ⇒ nothing is written to `env`. The merge is non-clobbering: a key already present with a different value is never overwritten, just logged.
 
@@ -132,6 +134,8 @@ Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`
 
 squadrant owns and reconciles `~/.claude/settings.json` via `installClaudeHooks` (`packages/workspaces/src/native-hooks/native-hook-source.ts`), called by `NativeHookSource.install()` on every daemon boot. It is idempotent and non-clobbering — unrelated top-level fields and non-squadrant hook entries (yours, cmux's, etc.) are always preserved.
 
+- **Never written over (audit fix).** A `settings.json` that cannot be read, cannot be parsed, or is not a JSON object is left byte-identical: the installer logs one line and returns, so hooks are not verified on that boot. Writes go through a temp file in the same directory plus rename, keeping the file mode and a symlink (`writeFileAtomicSync`, `@squadrant/shared`).
+- **One owner per lifecycle event (crews).** The global set above owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`squadrant crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
 - **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd`) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
 - **`env` overlay — opt-in only, `defaults.claudeEnv`.** Set `defaults.claudeEnv` in `~/.config/squadrant/config.json` to deep-merge extra keys into settings.json's `env` block. Absent ⇒ nothing is written to `env`. The merge is non-clobbering: a key already present with a different value is never overwritten, just logged.
 
@@ -196,7 +200,7 @@ Each rule has the shape:
 {
   "tier":  "<label>",      // human label, e.g. "extreme" / "hard" / "daily"
   "match": "<regex>",      // case-insensitive regex tested against the task text
-  "agent": "claude|codex|gemini|opencode",
+  "agent": "claude|codex|opencode",
   "model": "opus|sonnet"   // omit for codex/opencode (they use their own defaults)
 }
 ```
@@ -215,7 +219,7 @@ Rules are evaluated in order; the **first match wins**.
 3. Build the new rule object. Validate:
    - `tier` is a non-empty string
    - `match` is a valid regex (test it mentally against a sample task string)
-   - `agent` is one of `claude`, `codex`, `gemini`, `opencode`
+   - `agent` is one of `claude`, `codex`, `opencode` (gemini has no crew launcher; a rule naming it makes the spawn fail)
    - `model` is only set for claude rules (`opus` or `sonnet`); omit for other agents
 
 4. Insert the rule at the correct position — **rules are evaluated in order**.
@@ -367,7 +371,7 @@ A crew is an **interactive Claude sub-session** running in a tab inside your wor
 squadrant crew spawn <project> "<task description>" \
     [--name <name>] \
     [--direction tab|right|left|up|down] \
-    [--agent claude|codex|gemini|opencode]
+    [--agent claude|codex|opencode]
 ```
 
 What it does:
@@ -512,7 +516,7 @@ Structure non-trivial task prompts into load-bearing markdown sections:
 - **For complex multi-step tasks** (3+ steps, multiple files), tell the crew to use GSD inside the task prompt: *"This is a complex task. Use `/gsd:plan-phase` and `/gsd:execute-phase` for wave-based execution with fresh context per step."*
 - **For simple tasks**, don't mention GSD — the crew will handle it directly.
 
-> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini currently still launches in print-mode (one-shot) rather than as an interactive session; `send` won't reach it yet.
+> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini has no crew launcher: `crew spawn --agent gemini` (or a routing rule naming it) fails with an error before any worktree or tab is created.
 
 ## Task Coordination
 
@@ -631,7 +635,7 @@ Right now → <one sentence: what just happened and what it unblocks>
 - **Live data only.** Run the commands above; do not recall from memory. A stale board is worse than no board.
 - **~20–35 lines total.** Omit rows with nothing to say — an empty ⏳ section is just noise.
 - **One punchline.** The `Right now →` line is one sentence capturing the net state change.
-- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex, opencode, and gemini crews alike.
+- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex and opencode crews alike.
 
 ### Replying to Telegram-originated tasks
 

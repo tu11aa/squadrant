@@ -12,7 +12,7 @@ Each rule has the shape:
 {
   "tier":  "<label>",      // human label, e.g. "extreme" / "hard" / "daily"
   "match": "<regex>",      // case-insensitive regex tested against the task text
-  "agent": "claude|codex|gemini|opencode",
+  "agent": "claude|codex|opencode",
   "model": "opus|sonnet|flash|<literal upstream id>",  // a squadrant alias or a literal
   "backend": "native|direct|proxy"   // optional; claude-only for direct/proxy
 }
@@ -45,7 +45,7 @@ not a defined alias is used verbatim, so existing configs keep working.
 3. Build the new rule object. Validate:
    - `tier` is a non-empty string
    - `match` is a valid regex (test it mentally against a sample task string)
-   - `agent` is one of `claude`, `codex`, `gemini`, `opencode`
+   - `agent` is one of `claude`, `codex`, `opencode` (gemini has no crew launcher; a rule naming it makes the spawn fail)
    - `backend` (optional) is one of `native`, `direct`, `proxy`; `direct`/`proxy` are claude-only and require `defaults.router` (only matters when `agent` is `claude`)
    - `model` applies to claude/opencode (codex does not consume it): may be a squadrant alias (see `defaults.router.models`) or a literal upstream id; aliases expand per agent
 
