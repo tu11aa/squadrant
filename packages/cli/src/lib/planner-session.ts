@@ -9,7 +9,7 @@ import {
   runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
-import { deriveTranscriptPath } from "@squadrant/agents";
+import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
 import { cmuxLocal, createCmuxDriver, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
@@ -129,7 +129,7 @@ export async function deliverToTask(project: string, id: string, from: string, t
   );
 }
 
-/** Close the tab. The record, the conversation and the worktree stay, so the task can be resumed. */
+/** Close the tab (or only end the session, in a tab the operator opened). The record, the conversation and the worktree stay, so the task can be resumed. */
 export async function closeTaskSession(project: string, id: string): Promise<void> {
   const { task: t } = await plannerBrief(project, id);
   const h = t.holder;
@@ -137,9 +137,12 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   if (h.crewTaskId) { await runCrewClose(project, h.name); return; }
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
   const title = h.side ? sideRecordTitle({ project, name: h.side, role: h.role }) : undefined;
-  const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title) ?? h.pane;
-  if (!pane) throw new Error("its tab was not found");
-  await runtime.closePane(pane);
+  const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title);
+  if (pane) { await runtime.closePane(pane); return; }
+  // The tab is the operator's own: end the session and leave the tab with its shell.
+  const running = listClaudeSessions().find((s) => s.id === h.sessionId && s.status !== "stale");
+  if (!running?.pid) throw new Error("its session was not found");
+  process.kill(running.pid, "SIGTERM");
 }
 
 export async function pickForTask(project: string, id: string, option: string): Promise<void> {

@@ -270,10 +270,11 @@ describe("pulling back, redo, done, drop", () => {
     expect(x.get("t1").stage).toBe("backlog");
   });
 
-  it("starting a pulled back task again keeps its session, so the conversation goes on", () => {
+  it("starting a pulled back task again keeps its session, and a stop that did not arrive yet is withdrawn", () => {
     const x = running();
     x.act({ type: "task.move", id: "t1", to: "backlog" });
     x.act({ type: "task.start", id: "t1" });
+    expect(x.get("t1").messages.map((m) => [m.kind, m.state]).slice(-2)).toEqual([["stop", "not-delivered"], ["note", "pending"]]);
     expect(x.get("t1")).toMatchObject({ stage: "progress", holder: { sessionId: "sess-t1" } });
   });
 });

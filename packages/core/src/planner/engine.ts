@@ -158,7 +158,10 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.stage = as === "captain" && !t.plan?.acceptedAt ? "planning" : "progress";
     // A different role is a new session; the same one is reopened.
     if (t.holder && t.holder.role !== as) { withdraw(t, "it was for the session before"); delete t.holder; delete t.told; }
-    else if (t.holder) message(t, "note", "operator", "The operator started this task again. Go on from where you stopped.");
+    else if (t.holder) {
+      if (t.stopping) withdraw(t, "the task was started again");
+      message(t, "note", "operator", "The operator started this task again. Go on from where you stopped.");
+    }
     delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.endedAt;
   }
 
