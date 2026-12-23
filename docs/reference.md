@@ -870,7 +870,7 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 2. it changed while a shell command of the session ran, and the command names the file or the folder it is in (a project folder or `artifacts/` alone does not count); or
 3. in the session's own project only: it changed while a shell command ran, and any of the session's tool calls names the file or that folder (a script may hold the path), unless another session is on record for it.
 
-A document recorded for the session by the `Write` hook is asked about too. Anything else is not asked about and not recorded for the session: the daily scan puts it in the inbox. If a document of the session is unsorted, or lies outside `<project>/artifacts/`, the session is asked once to sort or move it, and may then stop. A sorted document in its place is never asked about.
+A document recorded for the session by the `Write` hook is asked about too. Anything else is not asked about and not recorded for the session: the daily scan puts it in the inbox. A new document of the session that is unsorted, or lies outside `<project>/artifacts/`, gets the session asked once to sort or move it, and it may then stop. One that was there before and was only changed is asked about only when it has no kind: with a kind it is never asked about, wherever it lies.
 
 - It asks about a document once per session, however often it is changed again, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
 - It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong.

@@ -129,6 +129,16 @@ describe("turnEndReason", () => {
     expect(end()).toContain("beta/a.md: no kind yet");
   });
 
+  it.each(["alpha", "beta"])("a document with a kind that was there before is not asked about when changed (%s/tools)", (project) => {
+    start();
+    const p = put(`${project}/tools/kit/run.sh`), kit = path.dirname(p);
+    withCtx((ctx) => { addItem(ctx, kit); ctx.store.setState("turn:s1", new Date().toISOString()); });
+    expect(items()).toMatchObject([{ location: kit, kind: "tool", inbox: false }]);
+    call("Edit", { file_path: p }, () => put(`${project}/tools/kit/run.sh`));
+    call("Bash", { command: `touch ${project}/tools/kit/new.sh` }, () => put(`${project}/tools/kit/new.sh`));
+    expect(end()).toBeUndefined();
+  });
+
   it("a later line that repeats calls run side by side, without a time, takes nothing away", () => {
     start();
     const a = { type: "tool_use", id: "a", name: "Bash", input: { command: "make beta/a.md" } };

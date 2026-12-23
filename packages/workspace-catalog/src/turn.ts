@@ -12,8 +12,9 @@ const MAX_NEW = 100;
 const isHome = (rel: string) => rel.split("/")[1] === "artifacts";
 
 /**
- * Returns the documents this session made or changed that nobody could sort, or that lie outside <project>/artifacts/,
- * each once per session, and records the ones the catalog did not know. `mine` says whether the session's own work
+ * Returns the documents to ask this session about, each once per session: new since `since` and nobody could sort them
+ * or they lie outside <project>/artifacts/, or there before, changed, and still without a kind. Records the ones the
+ * catalog did not know. `mine` says whether the session's own work
  * shows it: `at` is when the file last changed, `theirs` that another session is on record for it.
  */
 export function newDocuments(ctx: Ctx, since: number, session: string, mine: (p: Place, at: number, theirs: boolean) => boolean): (Item & { rel: string })[] {
@@ -21,12 +22,13 @@ export function newDocuments(ctx: Ctx, since: number, session: string, mine: (p:
   const found: Place[] = [];
   eachPlace(ctx, ctx.roots.filter((r) => !r.listed), (p) => {
     const i = known.get(p.location);
-    // sorted, somebody answered, or this session was asked already
-    if (i && ((!i.inbox && isHome(p.rel)) || i.meta.proposed_kind || ctx.store.getState(asked(session, i.id)))) return;
+    const isNew = !!i && Date.parse(ctx.store.events(i.id)[0].at) > since;
+    // somebody answered, this session was asked already, or it has a kind and is in its place or was there before
+    if (i && (i.meta.proposed_kind || ctx.store.getState(asked(session, i.id)) || (!i.inbox && (isHome(p.rel) || !isNew)))) return;
     // ctime: also a file copied or moved in, which keeps its old modification time.
     const st = fs.lstatSync(p.location, { throwIfNoEntry: false });
     if (!st || (!i && st.ctimeMs < since)) return;
-    const recorded = i?.meta.session === session && Date.parse(ctx.store.events(i.id)[0].at) > since;
+    const recorded = isNew && i?.meta.session === session;
     if (recorded || mine(p, st.ctimeMs, !!i?.meta.session && i.meta.session !== session)) found.push(p);
   });
   if (found.length > MAX_NEW) return [];
