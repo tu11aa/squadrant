@@ -272,7 +272,8 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
 
   function start(t: PlannerTask, as: "captain" | "crew" | undefined, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
-    const role = as ?? (t.difficulty ? (t.difficulty === "hard" ? "captain" : "crew") : undefined);
+    // A child task runs on a crew, however hard it is.
+    const role = as ?? (t.parent ? "crew" : t.difficulty ? (t.difficulty === "hard" ? "captain" : "crew") : undefined);
     if (role === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
     effects.push(beginSetup(t, role, by));
     if (!role) {
