@@ -121,7 +121,7 @@ guided first run — come back here when you need the details.
 
 ## Web dashboard
 
-`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab has them ([below](#documents-tab-actions)); Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have them; Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
 
@@ -148,6 +148,8 @@ A panel that changes something implements `act(action, input)` and its page post
 | content type is not `application/json` | 415 |
 | unknown panel, or a panel without `act` | 404 |
 | body over 64 KB | 413 |
+
+A panel page also refuses to be framed by another site (`frame-ancestors 'self'`), so no other page can lay its own picture over a button that acts.
 | not a JSON object with a string `action` | 400 |
 
 An `act` that throws is 500. One that has not answered after 30 seconds is 504 with "it may still finish": the work is not cancelled.
@@ -1022,8 +1024,40 @@ The planner folder sits beside the workspace root, so a dev daemon keeps its own
 | `planner-board {projects?}` | everything the board draws (`PlannerBoard`, `packages/shared/src/planner.ts`) |
 | `planner-do {project, action, by}` | every change (`PlannerAction`); `squadrant task actions` lists them. The dashboard sends `by: {role: "operator", via: "board"}` |
 | `planner-events {project, since?, until?, task?, goal?, limit?}` | the log |
+| `planner-tab {project, task, show?}` | the options of the dialog open in a crew's tab; with `show: true` brings the task's tab to the front |
 
 The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `planner_do`) use only these. `scripts/planner-gate-check.mjs` performs every action of the board on an isolated daemon and prints the board as data (`--json`). Two of its checks need ordinary Claude sessions in the project's folder; without them it says "not proven". A read with 200 tasks and 30 running sessions takes about 2 ms; the list of sessions is at most 2 seconds old.
+
+### The board (#1269)
+
+The **Planner** tab of `squadrant dashboard --web` draws the task records and goals of every project that runs the commander: one board per group, and one for a project without a group. It is a screen and nothing else. It keeps no stage and no holder of its own, reads with `planner-board` and `planner-events`, and sends every change through `planner-do` as `{role: "operator", via: "board"}`; what it can do, the tab, the commander and the CLI can do too. Design: [spec](specs/2026-12-24-planner-board-design.md). Picture: [diagram](diagrams/2026-12-24-planner-board.html).
+
+**Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. Dropped cards show from the filter of Done. A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, the column says how many, and "Show" brings them back. The browser remembers the filters.
+
+**Moves.** Drag a card, or open it and use "Move to".
+
+| Move | What happens |
+|---|---|
+| Backlog to Planning or In progress | the daemon starts a captain (a crew for a child card) |
+| Planning, or a waiting plan, to In progress | the plan is accepted |
+| Waiting (lost) to In progress | the session is resumed |
+| Waiting (finished, gave up) to In progress | sent back to redo |
+| A running card to Backlog | its session is asked to stop at a safe point; nothing is deleted |
+| Any column to Done | done; open child cards and an open PR are named |
+| Done to Backlog | reopened |
+| Anything else | refused, and the refusal names the allowed moves |
+
+Your move is saved at once. The session gets an ordinary message; the card shows "on its way", "delivered" or "not delivered", and the drawer has each message with the reason.
+
+**On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog; for a captain's dialog the card has "Go to its tab". Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
+
+**Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards.
+
+**The butler box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
+
+**A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment; the blue dots and the unread count are kept by the browser.
+
+Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
 
 ### Knowledge System (opt-in writes)
 

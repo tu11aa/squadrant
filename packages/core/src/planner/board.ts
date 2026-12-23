@@ -68,7 +68,8 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   if (t.finished?.for === "operator") return at("finished", t.finished.note, t.finished.at);
   if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
-  if (light === "needs" && !t.question) return at("dialog", f.activity?.waitingFor ?? f.crew?.question ?? "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
+  // The crew's record has the words of the dialog; the session's own status only says that there is one.
+  if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
   // A child's lost session is its captain's business.
   if (!parent && t.holder && !t.stopping && (light === "closed" || light === "failed") && !t.setup) {
     return at("lost", light === "closed" ? "its session is closed and can be resumed" : (f.crew?.error ?? "its session failed"), f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);

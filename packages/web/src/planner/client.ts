@@ -101,15 +101,16 @@ function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return
 // ── changing ──
 var running={};
 function post(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input})}).then(function(r){return r.json();}).catch(function(){return {ok:false,message:'The dashboard does not answer. Nothing was changed as far as this page knows.'};});}
+/** The daemon names a task by its id; a person knows it by its title. */
+function named(text,p){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id];return c?pre+'"'+c.title+'"':all;});}
 /** One action through the door; the daemon's own sentence is shown. A second click on the same thing waits for the first. */
 function act(project,action){
   var id=project+JSON.stringify(action);if(running[id])return Promise.resolve({ok:false});running[id]=1;
   return post('do',{project:project,action:action}).then(function(r){
-    delete running[id];toast(r.message,!r.ok);
     if(r.ok&&r.id&&r.id.indexOf('/')>0)S.fresh[r.id]=1;
-    return refresh().then(function(){return r;});});
+    return refresh().then(function(){delete running[id];toast(named(r.message,project),!r.ok);return r;});});
 }
-function doCard(c,action){action.id=c.id;return act(c.project,action);}
+function doCard(c,action){action.id=c.id;see(keyOf(c));return act(c.project,action);}
 function move(c,to){return doCard(c,{type:'task.move',to:to});}
 function dueOf(w){return w==='today'?M.board.today:w==='tomorrow'?addDay(M.board.today,1):M.ends[w];}
 function anyProject(){return grp().projects[0];}

@@ -1,0 +1,46 @@
+# Planner board: the screen on the task records (#1269)
+
+Date: 2026-12-24. Status: built, on top of the [commander](2026-12-24-commander-design.md) (#1298).
+How to use it: [reference](../reference.md#the-board-1269). Picture: [diagram](../diagrams/2026-12-24-planner-board.html).
+
+## Why
+
+The commander answers "where am I?" in its tab. Several projects with several captains each still mean several tabs to look at. The board shows the same records on one page and lets the operator act on them there. It is a shortcut: every action also works in a tab, through the commander and in the CLI, with the same result.
+
+## Shape
+
+```
+browser page ── GET data / task / doc / dialog ──► dashboard server ── planner-board, planner-events, planner-tab ──► daemon
+             ── POST act {do, project, action} ──►   (own origin only)  ── planner-do, by operator via board ────────►
+```
+
+| Part | File in `packages/web/src/planner/` |
+|---|---|
+| The panel: reads, the one actor, files of a record | `panel.ts` |
+| What shows where: groups, filters, sorting, the light, moves, notifications. No DOM; the tests run it as it is | `view.ts` |
+| Markup | `client-cards.ts` |
+| State, drawing, clicks, keys, drags | `client.ts` |
+| Styles | `style.ts` |
+
+No front-end framework and no build step: the page is one HTML document with its script as text, like the Documents tab.
+
+## Decisions
+
+| Decision | Instead of |
+|---|---|
+| The page keeps no stage, holder or goal state. It asks every 2 seconds with a mark of what it has and gets nothing while nothing changed | a second store, or a push channel from the daemon |
+| A redraw patches the page in place, by key. The drawer, typed text, focus and scroll stay; while a card is dragged nothing is redrawn | replacing the HTML, which loses all of them |
+| A refused move is sent to the door and its own sentence is shown. The page only colours the column while dragging | the rules a second time in the page |
+| The board's filter starts on "Everything" | "This week": most tasks have no due date, and running work would be invisible at first sight |
+| What a filter hides from "Waiting for you" is counted in that column, and another group's waiting cards on its button | a filter that silently hides a question |
+| Chat is two actions and two events (`chat.ask`, `chat.reply`) | reading the commander's answers from its screen or its transcript |
+| A chat message carries no decision; the commander names the card and its button | treating chat text as the operator's word: a relayed message can be imitated, a button on the page cannot |
+| Dialog options are read from the crew's screen when a card with an open dialog is on the page, and only for crews | options on the record, which go stale; answering a captain's dialog, which `crew answer` cannot do |
+| Seen marks and filters live in the browser | the record: they are about this screen, not about the task |
+| A panel page cannot be framed by another site | relying on the origin check alone, which a click guided by a frame passes |
+
+## Not here
+
+- What happens while a session and the board disagree. The operator's move is saved, the session gets an ordinary message, the card shows if it arrived. The rest is a design of its own.
+- Starting the dashboard with the daemon.
+- More than one user.

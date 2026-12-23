@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlannerTask, TaskRecord } from "@squadrant/shared";
 import type { Activity, SessionActivity } from "../../session-activity.js";
-import { lightOf } from "../board.js";
+import { lightOf, waitingOf } from "../board.js";
 import { eventsText, sayAge, statusText } from "../status-text.js";
 import { captain, CMD, crewRecord, world } from "./helpers.js";
 
@@ -23,6 +23,13 @@ describe("the light", () => {
   it("nobody holds it, or its session is unknown", () => {
     expect([lightOf(task({}), {}), lightOf(cap, {}), lightOf(crew, {})]).toEqual(["none", "closed", "closed"]);
   });
+});
+
+it("an open dialog says what it asks when the crew's record knows it", () => {
+  const status = { ...act("waiting"), waitingFor: "permission prompt (AskUserQuestion)" };
+  expect(waitingOf(crew, "needs", { crew: crewRecord("c", "blocked", { question: "Which colour? (options: Red, Blue)" }), activity: status })?.text).toBe("Which colour? (options: Red, Blue)");
+  expect(waitingOf(crew, "needs", { crew: crewRecord("c", "working", { question: "an old one" }), activity: status })?.text).toBe("permission prompt (AskUserQuestion)");
+  expect(waitingOf(cap, "needs", { activity: act("waiting") })?.text).toBe("an open dialog");
 });
 
 describe("where am I", () => {

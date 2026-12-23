@@ -41,7 +41,7 @@ Free: how a captain plans, splits and which skills it uses.
 
 ## Not built here
 
-- Any screen (#1269).
+- Any screen: that is the [board](2026-12-24-planner-board-design.md) (#1269). It added three small things to this layer: a chat (`chat.ask`, `chat.reply`), and the request `planner-tab` (options of a crew's open dialog, or bring a task's tab to the front).
 - Questions between the commanders of two projects.
 - Agents other than Claude. Registering and reporting go through the CLI and MCP, so the door is open: opening and resuming a session is the Claude-only part.
 - What a session and the record do while they disagree for longer than one message. The record wins, the session is told once.

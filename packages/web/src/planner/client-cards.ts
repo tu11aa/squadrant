@@ -75,7 +75,7 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(c.light==='stalled'||(c.light==='failed'&&!ended(c)))b('resume','Wake it up');
  else if(c.column==='dropped')b('reopen','Back to backlog');
  if(where==='drawer'){
-  if(!c.setup&&c.holder&&!ended(c)&&c.column!=='backlog'&&['closed','failed','none'].indexOf(c.light)<0)b('back','Stop');
+  if(!c.setup&&c.holder&&!ended(c)&&c.column!=='backlog'&&['working','needs','starting'].indexOf(c.light)>=0)b('back','Stop');
   var to=movesOf(c);
   if(to.length)a.push('<span class="mv">'+btn('mv','Move to',{x:' aria-haspopup="menu" aria-expanded="'+(S.menu==='mv')+'"'})+(S.menu==='mv'?'<div class="menu" role="menu">'+to.map(function(t){return '<button type="button" role="menuitem" data-moveto="'+t+'" data-id="'+esc(keyOf(c))+'">'+ic(COLS.filter(function(k){return k[0]===t;})[0][2],14)+names(t)+'</button>';}).join('')+(ended(c)?'':'<div class="sep"></div><button type="button" role="menuitem" data-act="drop" data-id="'+esc(keyOf(c))+'">'+ic('x',14)+'Drop the card</button>')+'</div>':'')+'</span>');
  }
@@ -116,7 +116,7 @@ function goalSel(c){var g=goalOf(M,c);
 
 function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative"><button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),docs=full?full.docs:[],tab=S.tab==='subs'&&!kids.length?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
- var text=full&&full.task.text.trim()!==c.title?full.task.text.trim():'',long=text.length>700&&!S.whole;
+ var text=full?full.task.text.trim():'';if(text.indexOf(c.title)===0&&/^(\n|$)/.test(text.slice(c.title.length)))text=text.slice(c.title.length).trim();var long=text.length>700&&!S.whole;
  var tabs=(kids.length?[['subs','Sub-cards '+kids.length]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
  var body=tab==='subs'?kidsBody(kids):!full?'':tab==='docs'?docsBody(docs):tab==='msgs'?msgsBody(full):histBody(full);
  return side(c.title,(up?'<a class="crumb" href="#" data-close="1">‹ Back to '+esc(up.title)+'</a>':'')+'<h2>'+esc(c.title)+'</h2>'+badges(c),
