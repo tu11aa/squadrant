@@ -1,0 +1,314 @@
+// src/planner.ts — #1298: task records, goals, and the one read / one door of the commander way of working.
+//
+// The daemon is the only writer. Everything else reads `PlannerBoard` (request `planner-board`) and changes
+// things by sending one `PlannerAction` (request `planner-do`). The commander, the CLI and the MCP tools use
+// exactly these two; the dashboard board (#1269) is meant to use them unchanged.
+import path from "node:path";
+import { isolatedConfigDir } from "./lib/state-paths.js";
+import { workspaceRoot } from "./workspace.js";
+
+/** Local calendar day, `YYYY-MM-DD`. */
+export type Day = string;
+
+/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.column`. */
+export type PlannerStage = "backlog" | "planning" | "progress" | "done" | "dropped";
+export type PlannerColumn = PlannerStage | "waiting";
+export type PlannerDifficulty = "hard" | "easy";
+export type PlannerHorizon = "day" | "week" | "month";
+export type PlannerGoalState = "open" | "reached" | "let-go" | "deleted";
+
+/** Who made a change. `session` is an agent session squadrant knows nothing about. */
+export type PlannerRole = "operator" | "commander" | "captain" | "crew" | "session" | "daemon";
+/** Through what. `commander` = the commander passed on the operator's word. */
+export type PlannerVia = "cli" | "mcp" | "commander" | "tab" | "board" | "daemon";
+
+export interface PlannerActor {
+  role: PlannerRole;
+  via: PlannerVia;
+  /** The task the acting captain or crew holds. */
+  task?: string;
+  sessionId?: string;
+  /** The operator's own words, when a session passes them on. */
+  word?: string;
+}
+
+/** The session that holds a task. */
+export interface PlannerHolder {
+  role: "captain" | "crew" | "session";
+  /** Session name: the tab is `⚓ <project>:<name>` for a captain, `🔧 <project>:<name>` for a crew. */
+  name: string;
+  agent: string;
+  model?: string;
+  sessionId?: string;
+  /** Set when the holder is a control-plane crew: its `TaskRecord` id. */
+  crewTaskId?: string;
+  /** Set when the holder runs on a side-session record (captains, promoted sessions). */
+  side?: string;
+  cwd?: string;
+  /** A session the operator opened: its own peer socket and the tab it runs in. */
+  socket?: string;
+  pane?: { workspaceId: string; surfaceId: string };
+  startedBy: PlannerActor;
+  startedAt: number;
+}
+
+export interface PlannerQuestion {
+  text: string;
+  askedAt: number;
+  /** `captain`: the crew's captain answers it. `operator`: only the operator can. */
+  for: "captain" | "operator";
+  passedUpAt?: number;
+  /** What the captain added when it passed the question up. */
+  note?: string;
+}
+
+export type SetupStepKey = "saved" | "judge" | "start" | "pickup";
+export interface PlannerSetupStep {
+  key: SetupStepKey;
+  who: "operator" | "commander" | "daemon" | "captain" | "crew" | "session";
+  state: "waiting" | "running" | "ok" | "failed";
+  at?: number;
+  reason?: string;
+}
+/** The recorded steps between "the task is saved" and "a session works on it". */
+export interface PlannerSetup {
+  as?: "captain" | "crew";
+  steps: PlannerSetupStep[];
+}
+
+/** A message for the task's session. The record is the truth; the session gets one ordinary message. */
+export interface PlannerMessage {
+  id: string;
+  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note";
+  from: string;
+  text: string;
+  at: number;
+  state: "pending" | "delivered" | "not-delivered";
+  reason?: string;
+  settledAt?: number;
+}
+
+export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number }
+
+export interface PlannerTask {
+  /** `t<n>`, unique in its project. */
+  id: string;
+  project: string;
+  title: string;
+  /** The whole task as given; the brief of its session. */
+  text: string;
+  stage: PlannerStage;
+  createdAt: number;
+  createdBy: PlannerActor;
+  updatedAt: number;
+  difficulty?: PlannerDifficulty;
+  /** One line: why the commander judged it so. */
+  difficultyWhy?: string;
+  parent?: string;
+  /** Step number of the parent's plan: "1", "2.1", "2.2" (2.1 and 2.2 run in parallel). */
+  step?: string;
+  /** Goal id. Only a parent task stores one; a child takes its parent's (`PlannerCard.goalId`). */
+  goal?: string;
+  due?: Day;
+  /** How many times the task's own due date passed while it was open. */
+  rollovers: number;
+  rolledFor?: Day;
+  holder?: PlannerHolder;
+  setup?: PlannerSetup;
+  question?: PlannerQuestion;
+  plan?: { note: string; path?: string; at: number; acceptedAt?: number };
+  finished?: { note: string; report?: string; at: number; for: "captain" | "operator" };
+  gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
+  /** Asked to stop at a safe point; cleared when its session's turn ends. */
+  stopping?: { at: number };
+  pr?: PlannerPr;
+  messages: PlannerMessage[];
+  /** Last time the operator typed in this task's session. */
+  operatorPromptAt?: number;
+  /** The goal facts the session was last told. */
+  told?: string;
+  endedAt?: number;
+}
+
+export interface PlannerGoal {
+  /** `g<n>`, unique in its scope. */
+  id: string;
+  /** `group:<name>` or `project:<name>`. */
+  scope: string;
+  text: string;
+  horizon: PlannerHorizon;
+  deadline: Day;
+  state: PlannerGoalState;
+  createdAt: number;
+  carried: number;
+  history: { at: number; by: PlannerActor; text: string }[];
+}
+
+/** One line of the append-only log. Notifications, history and the daily log are read from these. */
+export interface PlannerEvent {
+  seq: number;
+  at: number;
+  project: string;
+  task?: string;
+  goal?: string;
+  kind: PlannerEventKind;
+  /** One plain sentence. */
+  text: string;
+  by: PlannerActor;
+}
+
+export type PlannerEventKind =
+  | "task.created" | "task.edited" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
+  | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
+  | "setup.step" | "setup.failed" | "setup.retried"
+  | "session.started" | "session.closed" | "session.resumed" | "session.taken" | "session.dismissed"
+  | "question.asked" | "question.passed-up" | "question.answered"
+  | "plan.ready" | "plan.accepted" | "plan.revise"
+  | "report.finished" | "report.gave-up"
+  | "message.delivered" | "message.not-delivered"
+  | "pr.open" | "pr.merged" | "pr.closed"
+  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted";
+
+// ── the one door ─────────────────────────────────────────────────────────────
+
+export type PlannerAction =
+  // anyone may file a task; `start` runs the setup steps
+  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
+  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string }
+  | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
+  | { type: "task.start"; id: string; as?: "captain" | "crew" }
+  | { type: "task.retry"; id: string }
+  /** A move between columns. Every other verb below is also reachable as a move where a move exists. */
+  | { type: "task.move"; id: string; to: PlannerColumn }
+  | { type: "task.accept-plan"; id: string }
+  | { type: "task.revise-plan"; id: string; comment: string }
+  | { type: "task.answer"; id: string; text: string }
+  /** Pick an option of the dialog that is open in the crew's tab. */
+  | { type: "task.pick"; id: string; option: string }
+  | { type: "task.done"; id: string }
+  | { type: "task.redo"; id: string; comment?: string }
+  | { type: "task.drop"; id: string }
+  | { type: "task.reopen"; id: string }
+  | { type: "task.resume"; id: string; message?: string }
+  | { type: "task.close-session"; id: string }
+  | { type: "task.link"; id: string; goal: string | null }
+  | { type: "task.due"; id: string; due: Day | null }
+  // reports of the session that holds the task
+  | { type: "report.plan-ready"; id: string; note: string; path?: string }
+  | { type: "report.ask"; id: string; question: string }
+  | { type: "report.pass-up"; id: string; note?: string }
+  | { type: "report.finished"; id: string; note: string; report?: string; pr?: string }
+  | { type: "report.gave-up"; id: string; reason: string }
+  // sessions
+  | ({ type: "session.take"; as: "captain" | "crew"; id?: string; title?: string; text?: string; why?: string } & PlannerSessionRef)
+  | { type: "session.adopt"; sessionId: string; title?: string }
+  | { type: "session.dismiss"; sessionId: string }
+  // goals
+  | { type: "goal.create"; text: string; horizon: PlannerHorizon; deadline?: Day }
+  | { type: "goal.edit"; id: string; text?: string; horizon?: PlannerHorizon; deadline?: Day }
+  | { type: "goal.carry"; id: string }
+  | { type: "goal.let-go"; id: string }
+  | { type: "goal.reach"; id: string }
+  | { type: "goal.delete"; id: string };
+
+/** What a running session tells about itself when it takes a task. */
+export interface PlannerSessionRef {
+  sessionId: string;
+  agent: string;
+  cwd: string;
+  socket?: string;
+  workspaceId?: string;
+  surfaceId?: string;
+}
+
+export interface PlannerReply {
+  /** One plain sentence: what happened, and what the caller should know (open children, an open PR). */
+  message: string;
+  task?: PlannerTask;
+  goal?: PlannerGoal;
+}
+
+// ── the one read ─────────────────────────────────────────────────────────────
+
+/** What the task's session is doing. Computed from crew states and session activity, never stored. */
+export type SessionLight = "none" | "starting" | "working" | "idle" | "needs" | "stalled" | "failed" | "closed";
+
+export interface PlannerWaiting {
+  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost";
+  text: string;
+  since: number;
+  /** The tab where the operator answers. */
+  where?: string;
+}
+
+export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered";
+
+/** A task with everything a card shows. */
+export interface PlannerCard extends PlannerTask {
+  column: PlannerColumn;
+  light: SessionLight;
+  /** Set exactly when `column` is `waiting`. */
+  waiting?: PlannerWaiting;
+  facts: PlannerFact[];
+  /** Own goal, or the parent's. */
+  goalId?: string;
+  /** What its session is told about the goal and the dates; absent without a goal and a due date. */
+  tells?: string;
+  children?: { total: number; done: number; finished: number; blocked: number };
+  lastActivityAt?: number;
+}
+
+export interface PlannerGoalView extends PlannerGoal {
+  linked: number;
+  done: number;
+  daysLeft: number;
+  /** Open and past its deadline: offer "carry over" or "let go". */
+  leftOver: boolean;
+}
+
+/** A running session of a project that holds no task. */
+export interface PlannerLooseSession {
+  project: string;
+  sessionId: string;
+  agent: string;
+  name: string;
+  cwd: string;
+  light: SessionLight;
+  since?: number;
+}
+
+export interface PlannerBoard {
+  at: number;
+  today: Day;
+  projects: { name: string; scope: string; commander: SessionLight }[];
+  tasks: PlannerCard[];
+  goals: PlannerGoalView[];
+  loose: PlannerLooseSession[];
+}
+
+export const PLANNER_MOVES: Record<PlannerColumn, readonly PlannerColumn[]> = {
+  backlog: ["planning", "progress", "done"],
+  planning: ["progress", "backlog", "done"],
+  progress: ["backlog", "done"],
+  waiting: ["backlog", "progress", "done"],
+  done: ["backlog"],
+  dropped: ["backlog"],
+};
+
+/**
+ * Goals, record copies and daily logs: the operator's documents. Beside the workspace root, so a dev daemon
+ * or a test that moved its workspace never writes the real folder; an isolated config without one stays in
+ * its own folder.
+ */
+export function plannerRoot(): string {
+  const isolated = isolatedConfigDir();
+  if (!process.env.SQUADRANT_WORKSPACE_DIR && isolated) return path.join(isolated, "planner");
+  return path.join(path.dirname(workspaceRoot()), "planner");
+}
+
+/** The goal scope of a project: its group, or itself. */
+export function plannerScope(project: string, group?: string): string {
+  return group ? `group:${group}` : `project:${project}`;
+}
+
+export const captainTabTitle = (project: string, name: string): string => `⚓ ${project}:${name}`;

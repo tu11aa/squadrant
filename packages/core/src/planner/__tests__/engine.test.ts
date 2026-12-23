@@ -1,0 +1,354 @@
+import { describe, expect, it } from "vitest";
+import { PLANNER_MOVES, type PlannerColumn } from "@squadrant/shared";
+import { parseAction, parseActor } from "../action.js";
+import { captain, CMD, crewRecord, OP, world } from "./helpers.js";
+
+const kinds = (x: ReturnType<typeof world>, task: string) => x.store.events("alpha", { task }).map((e) => e.kind);
+
+describe("starting a task", () => {
+  it("saves the task before anything is started, and only then asks for the session", () => {
+    const x = world();
+    const r = x.act({ type: "task.create", title: "Returns flow", start: true, difficulty: "hard" });
+    expect(r.effects).toEqual([{ kind: "start", project: "alpha", task: "t1" }]);
+    expect(x.get("t1")).toMatchObject({ stage: "planning", setup: { as: "captain", steps: [{ key: "saved", state: "ok", who: "operator" }, { key: "start", state: "running" }, { key: "pickup", state: "waiting" }] } });
+    expect(x.card("t1").light).toBe("starting");
+  });
+
+  it("an easy task goes straight to a crew, in progress", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "Fix rounding", start: true, difficulty: "easy" });
+    expect(x.get("t1")).toMatchObject({ stage: "progress", setup: { as: "crew" } });
+  });
+
+  it("without a difficulty the commander judges first", () => {
+    const x = world();
+    expect(x.act({ type: "task.create", title: "Something", start: true }).effects[0].kind).toBe("judge");
+    expect(x.get("t1").stage).toBe("backlog");
+    const r = x.act({ type: "task.judge", id: "t1", difficulty: "hard", why: "touches three screens" }, CMD);
+    expect(r.effects).toEqual([{ kind: "start", project: "alpha", task: "t1" }]);
+    expect(x.get("t1")).toMatchObject({ stage: "planning", difficultyWhy: "touches three screens" });
+  });
+
+  it("the commander must say how hard it is and why when it starts one", () => {
+    const x = world();
+    expect(() => x.act({ type: "task.create", title: "A", start: true }, CMD)).toThrow(/hard or easy, and why/);
+    expect(x.store.list("alpha")).toEqual([]);
+  });
+
+  it("a start cut off by a daemon stop keeps the task, names the step, and can be retried from it", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" });
+    x.engine.internal.recover("alpha");
+    expect(x.card("t1")).toMatchObject({ column: "planning", light: "failed", facts: ["setup-failed"] });
+    expect(x.get("t1").setup!.steps[1]).toMatchObject({ key: "start", state: "failed", reason: expect.stringContaining("daemon stopped") });
+    expect(x.act({ type: "task.retry", id: "t1" }).effects).toEqual([{ kind: "start", project: "alpha", task: "t1" }]);
+    expect(x.card("t1").light).toBe("starting");
+  });
+
+  it("a session that picks the task up after the step had failed clears the failure", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" });
+    x.engine.internal.stepFailed("alpha", "t1", "start", "x");
+    x.engine.internal.stepOk("alpha", "t1", "pickup");
+    expect(x.get("t1").setup).toBeUndefined();
+  });
+
+  it("does not start a task twice", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A" });
+    x.act({ type: "task.start", id: "t1", as: "captain" });
+    expect(() => x.act({ type: "task.start", id: "t1", as: "captain" })).toThrow(/not in the backlog/);
+    x.act({ type: "task.create", title: "B", start: true });
+    expect(() => x.act({ type: "task.start", id: "t2" })).toThrow(/being started/);
+  });
+});
+
+describe("only the operator's word", () => {
+  const finished = () => { const x = world(); x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1"); x.act({ type: "report.finished", id: "t1", note: "all done" }, captain("t1")); return x; };
+
+  it.each(["task.done", "task.drop", "task.redo", "task.reopen", "task.move"] as const)("a captain, a crew and an unknown session are refused %s", (type) => {
+    const x = finished();
+    const a = { type, id: "t1", ...(type === "task.move" ? { to: "done" } : {}) } as never;
+    for (const role of ["captain", "crew", "session"] as const) expect(() => x.act(a, { role, via: "cli", task: "t1" })).toThrow(/refused/);
+    expect(x.card("t1").column).toBe("waiting");
+  });
+
+  it("a session that claims to be the operator is known by the task it holds", () => {
+    const x = finished();
+    expect(() => x.act({ type: "task.done", id: "t1" }, { role: "operator", via: "cli", sessionId: "sess-t1" })).toThrow(/refused/);
+  });
+
+  it("the commander must quote the operator, and the event keeps the words", () => {
+    const x = finished();
+    expect(() => x.act({ type: "task.done", id: "t1" }, CMD)).toThrow(/own words/);
+    x.act({ type: "task.done", id: "t1" }, { ...CMD, word: "returns is done" });
+    expect(x.store.events("alpha", { task: "t1" }).at(-1)).toMatchObject({ kind: "task.done", by: { role: "operator", via: "commander", word: "returns is done" } });
+  });
+
+  it("a move by the commander to Done needs the same words", () => {
+    const x = finished();
+    expect(() => x.act({ type: "task.move", id: "t1", to: "done" }, CMD)).toThrow(/own words/);
+    x.act({ type: "task.move", id: "t1", to: "done" }, { ...CMD, word: "yes, done" });
+    expect(x.get("t1").stage).toBe("done");
+  });
+
+  it("the commander never carries an answer", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.ask", id: "t1", question: "Keep it?" }, captain("t1"));
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "yes" }, { ...CMD, word: "yes" })).toThrow(/does not carry answers/);
+  });
+
+  it("a captain passes on a plan acceptance only after the operator typed in its tab", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+    expect(x.card("t1")).toMatchObject({ column: "waiting", waiting: { kind: "plan", where: "⚓ alpha:t1-x" } });
+    expect(() => x.act({ type: "task.accept-plan", id: "t1" }, captain("t1"))).toThrow(/not answered/);
+    x.w.now += 1000;
+    x.engine.internal.operatorTyped("alpha", "t1", "go");
+    x.act({ type: "task.accept-plan", id: "t1" }, captain("t1"));
+    expect(x.get("t1").stage).toBe("progress");
+    expect(x.store.events("alpha", { task: "t1" }).at(-1)).toMatchObject({ kind: "plan.accepted", by: { role: "operator", via: "tab" } });
+  });
+
+  it("a report is only for the session that holds the task", () => {
+    const x = finished();
+    expect(() => x.act({ type: "report.finished", id: "t1", note: "x" }, captain("t9"))).toThrow(/only for the session/);
+    expect(() => x.act({ type: "report.finished", id: "t1", note: "x" }, OP)).toThrow(/comes from the session/);
+  });
+
+  it("nobody outside can claim to be the daemon", () => {
+    expect(parseActor({ role: "daemon", via: "daemon" })).toEqual({ role: "session", via: "cli" });
+  });
+});
+
+describe("moves", () => {
+  /** A task in each column, made through the door. */
+  function at(col: PlannerColumn) {
+    const x = world();
+    x.act({ type: "task.create", title: "A", difficulty: "hard" });
+    if (col === "backlog") return x;
+    x.act({ type: "task.start", id: "t1" }); x.run("t1");
+    if (col === "planning") return x;
+    x.act({ type: "task.accept-plan", id: "t1" });
+    if (col === "progress") return x;
+    if (col === "dropped") { x.act({ type: "task.drop", id: "t1" }); return x; }
+    x.act({ type: "report.finished", id: "t1", note: "ok" }, captain("t1"));
+    if (col === "done") x.act({ type: "task.done", id: "t1" });
+    return x;
+  }
+  const COLS: PlannerColumn[] = ["backlog", "planning", "progress", "waiting", "done", "dropped"];
+  for (const from of COLS) for (const to of COLS) {
+    if (from === to) continue;
+    const ok = PLANNER_MOVES[from].includes(to);
+    it(`${from} to ${to} is ${ok ? "allowed" : "refused"}`, () => {
+      const x = at(from);
+      expect(x.card("t1").column).toBe(from);
+      if (!ok) { expect(() => x.act({ type: "task.move", id: "t1", to })).toThrow(to === "waiting" ? /by itself/ : /not defined/); return; }
+      x.act({ type: "task.move", id: "t1", to });
+      expect(x.get("t1").stage).toBe(to);
+    });
+  }
+
+  it("dragging a backlog task to In progress starts a captain with no plan step", () => {
+    const x = at("backlog");
+    expect(x.act({ type: "task.move", id: "t1", to: "progress" }).effects[0].kind).toBe("start");
+    expect(x.get("t1")).toMatchObject({ stage: "progress", setup: { as: "captain" } });
+  });
+
+  it("an open question is answered, not moved away", () => {
+    const x = at("progress");
+    x.act({ type: "report.ask", id: "t1", question: "A or B?" }, captain("t1"));
+    expect(() => x.act({ type: "task.move", id: "t1", to: "progress" })).toThrow(/answer the question first/);
+  });
+});
+
+describe("pulling back, redo, done, drop", () => {
+  const running = () => { const x = world(); x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1"); x.act({ type: "task.accept-plan", id: "t1" }); x.engine.internal.settle("alpha", "t1", "m1", "delivered"); return x; };
+
+  it("asks a running session to stop at a safe point and keeps everything", () => {
+    const x = running();
+    x.act({ type: "task.move", id: "t1", to: "backlog" });
+    expect(x.card("t1")).toMatchObject({ column: "backlog", facts: ["stopping"], holder: { name: "t1-x" } });
+    const m = x.get("t1").messages.at(-1)!;
+    expect(m).toMatchObject({ kind: "stop", state: "pending" });
+    x.engine.internal.turnEnded("alpha", "t1"); // a turn that ended before the message arrived
+    expect(x.get("t1").stopping).toBeDefined();
+    x.engine.internal.settle("alpha", "t1", m.id, "delivered");
+    x.engine.internal.turnEnded("alpha", "t1");
+    expect(x.get("t1").stopping).toBeUndefined();
+  });
+
+  it("redo sends the comment and reopens a closed session", () => {
+    const x = running();
+    x.act({ type: "report.finished", id: "t1", note: "ok" }, captain("t1"));
+    x.w.lights.t1 = "closed";
+    const r = x.act({ type: "task.redo", id: "t1", comment: "the total is wrong" });
+    expect(r.effects).toEqual([{ kind: "resume", project: "alpha", task: "t1" }]);
+    expect(x.get("t1").messages.at(-1)!.text).toContain("the total is wrong");
+    expect(x.get("t1").finished).toBeUndefined();
+  });
+
+  it("done on a parent closes its finished children and names the open ones and the open PR", () => {
+    const x = running();
+    for (const [title, step] of [["One", "1"], ["Two", "2"]]) x.engine.internal.crewStarting({ project: "alpha", parent: "t1", title, text: title, step, by: captain("t1") });
+    x.run("t2", "crew"); x.run("t3", "crew");
+    x.engine.internal.crewEvent(crewRecord("crew-t2", "done"), { type: "task.done", id: "crew-t2", resultRef: "", message: "one is in" });
+    x.act({ type: "report.finished", id: "t1", note: "ok", pr: "https://github.com/x/y/pull/7" }, captain("t1"));
+    const r = x.act({ type: "task.done", id: "t1" });
+    expect(r.message).toBe("t1 is done. Still open: t3 Two. Its PR is still open: https://github.com/x/y/pull/7");
+    expect([x.get("t2").stage, x.get("t3").stage]).toEqual(["done", "progress"]);
+  });
+
+  it("a dropped task is kept and can come back", () => {
+    const x = running();
+    x.act({ type: "task.drop", id: "t1" });
+    expect(x.get("t1")).toMatchObject({ stage: "dropped", messages: expect.arrayContaining([expect.objectContaining({ kind: "stop" })]) });
+    x.act({ type: "task.reopen", id: "t1" });
+    expect(x.get("t1").stage).toBe("backlog");
+  });
+
+  it("starting a pulled back task again keeps its session, so the conversation goes on", () => {
+    const x = running();
+    x.act({ type: "task.move", id: "t1", to: "backlog" });
+    x.act({ type: "task.start", id: "t1" });
+    expect(x.get("t1")).toMatchObject({ stage: "progress", holder: { sessionId: "sess-t1" } });
+  });
+});
+
+describe("questions", () => {
+  function split() {
+    const x = world();
+    x.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "task.accept-plan", id: "t1" });
+    x.engine.internal.crewStarting({ project: "alpha", parent: "t1", title: "Child", text: "do it", step: "2.1", by: captain("t1") });
+    x.run("t2", "crew");
+    const ask = (q: string) => { x.w.now += 1000; const rec = crewRecord("crew-t2", "blocked", { question: q }); x.w.crews["crew-t2"] = rec; x.engine.internal.crewEvent(rec, { type: "task.blocked", id: "crew-t2", reason: "explicit", question: q }); };
+    return { ...x, ask };
+  }
+
+  it("a crew's question goes to its captain and does not wait for the operator", () => {
+    const x = split(); x.ask("Which table?");
+    expect(x.get("t2").question).toMatchObject({ for: "captain" });
+    expect([x.card("t1").column, x.card("t2").column]).toEqual(["progress", "progress"]);
+    x.w.now += 1000;
+    x.engine.internal.captainSent("alpha", "t2", "orders", captain("t1"));
+    expect(x.get("t2").question).toBeUndefined();
+    expect(x.store.events("alpha", { task: "t2" }).at(-1)).toMatchObject({ kind: "question.answered", by: { role: "captain" } });
+  });
+
+  it("a question passed up waits for the operator, and the captain cannot answer it alone", () => {
+    const x = split(); x.ask("Drop the column?");
+    x.act({ type: "report.pass-up", id: "t2", note: "I would keep it" }, captain("t1"));
+    expect(x.card("t2")).toMatchObject({ column: "waiting", waiting: { kind: "question", where: "⚓ alpha:t1-x or 🔧 alpha:t2-x" } });
+    x.engine.internal.captainSent("alpha", "t2", "keep it", captain("t1"));
+    expect(x.card("t2").column).toBe("waiting");
+    x.w.now += 1000;
+    x.engine.internal.operatorTyped("alpha", "t1", "keep it");
+    x.engine.internal.captainSent("alpha", "t2", "keep it", captain("t1"));
+    expect(x.card("t2").column).toBe("progress");
+    expect(x.store.events("alpha", { task: "t2" }).at(-1)).toMatchObject({ by: { role: "operator", via: "tab" } });
+  });
+
+  it("an answer typed in the crew's tab is shown to the captain", () => {
+    const x = split(); x.ask("Drop the column?");
+    x.act({ type: "report.pass-up", id: "t2" }, captain("t1"));
+    x.w.now += 1000;
+    x.engine.internal.operatorTyped("alpha", "t2", "drop it");
+    expect(x.get("t2").question).toBeUndefined();
+    expect(x.get("t1").messages.at(-1)).toMatchObject({ kind: "note", text: expect.stringContaining("drop it") });
+  });
+
+  it("only the captain of a crew passes its question up", () => {
+    const x = split(); x.ask("?");
+    expect(() => x.act({ type: "report.pass-up", id: "t2" }, { role: "crew", via: "mcp", task: "t2" })).toThrow(/only the captain/);
+  });
+
+  it("a permission prompt is no question for the captain", () => {
+    const x = split();
+    x.engine.internal.crewEvent(crewRecord("crew-t2", "blocked"), { type: "task.blocked", id: "crew-t2", reason: "permission", question: "Bash", permission: true });
+    expect(x.get("t2").question).toBeUndefined();
+  });
+
+  it("a crew without a captain asks the operator", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); x.run("t1", "crew");
+    x.engine.internal.crewEvent(crewRecord("crew-t1", "blocked"), { type: "task.blocked", id: "crew-t1", reason: "explicit", question: "Which?" });
+    expect(x.card("t1")).toMatchObject({ column: "waiting", waiting: { kind: "question", where: "🔧 alpha:t1-x" } });
+  });
+});
+
+describe("two levels", () => {
+  it("a child has no child, no goal of its own, and no captain", () => {
+    const x = world();
+    x.act({ type: "goal.create", text: "G", horizon: "week" });
+    x.act({ type: "task.create", title: "P" });
+    x.act({ type: "task.create", title: "C", parent: "t1", step: "1" });
+    expect(() => x.act({ type: "task.create", title: "D", parent: "t2" })).toThrow(/two levels/);
+    expect(() => x.act({ type: "task.link", id: "t2", goal: "g1" })).toThrow(/link its parent t1/);
+    expect(() => x.act({ type: "task.start", id: "t2", as: "captain" })).toThrow(/two levels/);
+  });
+  it("a captain adds children to its own task only", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "P" }); x.act({ type: "task.create", title: "Q" });
+    x.act({ type: "task.create", title: "C", parent: "t1" }, captain("t1"));
+    expect(() => x.act({ type: "task.create", title: "C", parent: "t2" }, captain("t1"))).toThrow(/own task only/);
+  });
+});
+
+describe("own sessions", () => {
+  const ref = { sessionId: "own-1", agent: "claude", cwd: "/w", surfaceId: "s", workspaceId: "w" };
+  it("takes a new task as a captain and is restarted into the role", () => {
+    const x = world();
+    const r = x.act({ type: "session.take", as: "captain", title: "Big thing", why: "many parts", ...ref }, { role: "session", via: "cli", sessionId: "own-1" });
+    expect(r.effects).toEqual([{ kind: "into-role", project: "alpha", task: "t1" }]);
+    expect(x.get("t1")).toMatchObject({ stage: "planning", holder: { role: "captain", sessionId: "own-1", pane: { workspaceId: "w", surfaceId: "s" } }, difficulty: "hard" });
+  });
+  it("takes a backlog task, but not one another session holds", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A" });
+    x.act({ type: "session.take", as: "crew", id: "t1", ...ref }, { role: "session", via: "cli" });
+    expect(x.get("t1").stage).toBe("progress");
+    x.engine.internal.stepOk("alpha", "t1", "pickup"); x.w.lights.t1 = "idle";
+    expect(() => x.act({ type: "session.take", as: "crew", id: "t1", ...ref, sessionId: "own-2" }, { role: "session", via: "cli" })).toThrow(/is held by crew/);
+  });
+  it("a session without a task can be made one, or ignored", () => {
+    const x = world();
+    x.w.loose = [{ project: "alpha", sessionId: "z", agent: "claude", name: "notes", cwd: "/w", light: "idle" }];
+    expect(x.act({ type: "session.adopt", sessionId: "z" }).effects).toEqual([{ kind: "bind", project: "alpha", task: "t1" }]);
+    expect(x.get("t1")).toMatchObject({ stage: "progress", holder: { role: "session", name: "notes" } });
+    x.act({ type: "session.dismiss", sessionId: "q" });
+    expect(x.store.meta("alpha").dismissed).toEqual(["q"]);
+  });
+});
+
+describe("events and due dates", () => {
+  it("every change is an event with its time and who made it", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A" }); x.act({ type: "task.due", id: "t1", due: "2026-12-22" }); x.act({ type: "task.due", id: "t1", due: null });
+    expect(kinds(x, "t1")).toEqual(["task.created", "task.due", "task.due"]);
+    const e = x.store.events("alpha");
+    expect(e.map((v) => v.seq)).toEqual([1, 2, 3]);
+    expect(e.every((v) => v.at > 0 && v.by.role === "operator")).toBe(true);
+  });
+  it("counts each due date that passes once", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", due: "2026-12-22" });
+    x.engine.internal.roll("alpha", "2026-12-23"); x.engine.internal.roll("alpha", "2026-12-24");
+    expect(x.get("t1").rollovers).toBe(1);
+    x.act({ type: "task.due", id: "t1", due: "2026-12-24" });
+    x.engine.internal.roll("alpha", "2026-12-24"); expect(x.get("t1").rollovers).toBe(1);
+    x.engine.internal.roll("alpha", "2026-12-25"); expect(x.get("t1").rollovers).toBe(2);
+  });
+});
+
+describe("the shape of an action", () => {
+  it("refuses what it does not know", () => {
+    expect(() => parseAction({ type: "task.explode" })).toThrow(/unknown action/);
+    expect(() => parseAction({ type: "task.done" })).toThrow(/'id' is missing/);
+    expect(() => parseAction({ type: "task.due", id: "t1", due: "tomorrow" })).toThrow(/not a day/);
+    expect(() => parseAction({ type: "goal.create", text: "x", horizon: "year" })).toThrow(/one of day, week, month/);
+    expect(parseAction({ type: "task.due", id: "t1", due: null, extra: 1 })).toEqual({ type: "task.due", id: "t1", due: null });
+  });
+});

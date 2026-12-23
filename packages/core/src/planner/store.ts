@@ -1,0 +1,125 @@
+// #1298: where planner records live. The daemon is the only writer, so tasks are cached after the first read.
+//
+//   <stateRoot>/_planner/<project>/tasks/<id>.json   task records (system state)
+//   <stateRoot>/_planner/<project>/events.jsonl      append-only log
+//   <stateRoot>/_planner/<project>/meta.json         counter, dismissed sessions, last daily runs
+//   <plannerRoot>/goals/<scope>.json                 goals (the operator's documents)
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerTask } from "@squadrant/shared";
+
+export interface PlannerMeta {
+  nextTask: number;
+  /** Sessions the operator said to ignore. */
+  dismissed: string[];
+  lastMorning?: Day;
+  lastEvening?: Day;
+  /** Every day before this one has its final daily log. */
+  closedUpTo?: Day;
+}
+
+export interface EventQuery { since?: number; until?: number; task?: string; goal?: string; limit?: number }
+
+/** Project, task and scope names reach the disk: one plain path segment each. */
+function segment(kind: string, s: unknown): string {
+  if (typeof s !== "string" || !s || s === "." || s === ".." || /[/\\\0]/.test(s)) throw new Error(`invalid ${kind} '${String(s)}'`);
+  return s;
+}
+
+const readJson = <T>(file: string): T | undefined => {
+  try { return JSON.parse(readFileSync(file, "utf-8")) as T; } catch { return undefined; }
+};
+const writeJson = (file: string, v: unknown) => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileAtomicSync(file, JSON.stringify(v, null, 2) + "\n");
+};
+
+export function createPlannerStore(roots: { stateRoot: string; docsRoot: string }) {
+  const dir = (project: string) => join(roots.stateRoot, "_planner", segment("project", project));
+  const taskFile = (project: string, id: string) => join(dir(project), "tasks", `${segment("task", id)}.json`);
+  const metaFile = (project: string) => join(dir(project), "meta.json");
+  const eventsFile = (project: string) => join(dir(project), "events.jsonl");
+  const goalsFile = (scope: string) => join(roots.docsRoot, "goals", `${segment("scope", scope).replace(":", "-")}.json`);
+
+  const cache = new Map<string, Map<string, PlannerTask>>();
+  const lastSeq = new Map<string, number>();
+
+  function load(project: string): Map<string, PlannerTask> {
+    let m = cache.get(project);
+    if (m) return m;
+    m = new Map();
+    const d = join(dir(project), "tasks");
+    if (existsSync(d)) {
+      for (const f of readdirSync(d)) {
+        const t = f.endsWith(".json") ? readJson<PlannerTask>(join(d, f)) : undefined;
+        if (t?.id) m.set(t.id, t);
+      }
+    }
+    cache.set(project, m);
+    return m;
+  }
+
+  function readEvents(project: string): PlannerEvent[] {
+    let raw: string;
+    try { raw = readFileSync(eventsFile(project), "utf-8"); } catch { return []; }
+    const out: PlannerEvent[] = [];
+    // A line cut short by a crash is skipped; the next append starts on a new line.
+    for (const line of raw.split("\n")) { if (line) { try { out.push(JSON.parse(line) as PlannerEvent); } catch { /* torn */ } } }
+    return out;
+  }
+
+  const meta = (project: string): PlannerMeta => {
+    const m = readJson<PlannerMeta>(metaFile(project));
+    const used = Math.max(0, ...[...load(project).keys()].map((id) => Number(id.slice(1)) || 0));
+    return { dismissed: [], ...m, nextTask: Math.max(m?.nextTask ?? 1, used + 1) };
+  };
+
+  return {
+    /** Copies: a caller may change them freely until `put`. Oldest first. */
+    list: (project: string): PlannerTask[] => [...load(project).values()].sort((a, b) => a.createdAt - b.createdAt || Number(a.id.slice(1)) - Number(b.id.slice(1))).map((t) => structuredClone(t)),
+    get: (project: string, id: string): PlannerTask | undefined => { const t = load(project).get(id); return t && structuredClone(t); },
+    put(t: PlannerTask): void {
+      writeJson(taskFile(t.project, t.id), t);
+      load(t.project).set(t.id, structuredClone(t));
+    },
+    newTaskId(project: string): string {
+      const m = meta(project);
+      writeJson(metaFile(project), { ...m, nextTask: m.nextTask + 1 });
+      return `t${m.nextTask}`;
+    },
+    meta,
+    patchMeta(project: string, patch: Partial<PlannerMeta>): void { writeJson(metaFile(project), { ...meta(project), ...patch }); },
+    append(e: Omit<PlannerEvent, "seq">): PlannerEvent {
+      const file = eventsFile(e.project);
+      let seq = lastSeq.get(e.project);
+      let lead = "";
+      if (seq === undefined) {
+        seq = readEvents(e.project).at(-1)?.seq ?? 0;
+        if (existsSync(file) && !readFileSync(file, "utf-8").endsWith("\n")) lead = "\n";
+      }
+      const full: PlannerEvent = { seq: seq + 1, ...e };
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, `${lead}${JSON.stringify(full)}\n`);
+      lastSeq.set(e.project, full.seq);
+      return full;
+    },
+    /** Oldest first; `limit` keeps the newest ones. */
+    events(project: string, q: EventQuery = {}): PlannerEvent[] {
+      const all = readEvents(project).filter((e) => (q.since === undefined || e.at >= q.since) && (q.until === undefined || e.at < q.until)
+        && (q.task === undefined || e.task === q.task) && (q.goal === undefined || e.goal === q.goal));
+      return q.limit ? all.slice(-q.limit) : all;
+    },
+    goals: (scope: string): PlannerGoal[] => readJson<{ goals: PlannerGoal[] }>(goalsFile(scope))?.goals ?? [],
+    putGoal(g: PlannerGoal): void {
+      const file = goalsFile(g.scope);
+      // Never write over goals that cannot be read: they are the operator's document.
+      if (existsSync(file) && !readJson(file)) throw new Error(`${file} cannot be read; goals were not changed`);
+      const goals = readJson<{ goals: PlannerGoal[] }>(file)?.goals ?? [];
+      const i = goals.findIndex((x) => x.id === g.id);
+      if (i < 0) goals.push(g); else goals[i] = g;
+      writeJson(file, { scope: g.scope, goals });
+    },
+  };
+}
+
+export type PlannerStore = ReturnType<typeof createPlannerStore>;

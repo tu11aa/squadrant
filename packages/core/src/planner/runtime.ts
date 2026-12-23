@@ -1,0 +1,423 @@
+// #1298: what the daemon does with the records: carries out the engine's effects, delivers messages, watches
+// the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
+import {
+  plannerScope,
+  type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
+  type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
+} from "@squadrant/shared";
+import { captainPaneAllows } from "../daemon/captain-noise.js";
+import type { SessionActivity } from "../session-activity.js";
+import { parseAction, parseActor } from "./action.js";
+import { buildBoard, lightOf, waitingOf, type SessionFacts } from "./board.js";
+import { taskBrief } from "./brief.js";
+import { addDays, dayOf } from "./days.js";
+import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { copyBrief, copyMessage, copyResult, writeDailyLog } from "./records.js";
+import { statusText } from "./status-text.js";
+import { createPlannerStore, type EventQuery } from "./store.js";
+
+/** One running agent session as its own status file shows it. */
+export interface RunningSession {
+  sessionId: string;
+  agent: string;
+  cwd: string;
+  name?: string;
+  activity: "busy" | "idle" | "waiting";
+  since?: number;
+  /** Its peer socket. */
+  socket?: string;
+}
+
+/** Everything that touches a session or the network. The daemon host builds it; tests pass a fake. */
+export interface PlannerHost {
+  /** Open the task's session, or reopen the recorded one. Resolves once it is launched. */
+  start(project: string, task: string): Promise<void>;
+  /** Reopen a closed session, with `message` as its next turn. */
+  resume(project: string, task: string, message?: string): Promise<void>;
+  deliver(project: string, task: string, from: string, text: string): Promise<void>;
+  close(project: string, task: string): Promise<void>;
+  pick(project: string, task: string, option: string): Promise<void>;
+  prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
+  sessions(): RunningSession[];
+}
+
+export interface PlannerDeps {
+  stateRoot: string;
+  docsRoot: string;
+  config(): SquadrantConfig;
+  now(): number;
+  log(line: string): void;
+  crew(project: string, id: string): TaskRecord | undefined;
+  activity(paneKey: string): SessionActivity | undefined;
+  /** Follow a session that reports through no hook of ours. */
+  bind(paneKey: string, project: string, h: PlannerHolder): void;
+  host(): PlannerHost | undefined;
+  /** Restart the session in `h.pane` into its role. */
+  intoRole(project: string, task: string): void;
+  /** Queue a message for the commander (the project's captain slot). */
+  toCommander(project: string, text: string): Promise<unknown>;
+  /** Desktop notice, and Telegram where linked. */
+  toOperator(project: string, text: string): void;
+  /** Telegram only. */
+  morning(project: string, text: string): void;
+  crewTier(project: string): CrewTier;
+}
+
+const JUDGE_TIMEOUT_MS = 10 * 60_000;
+const PICKUP_TIMEOUT_MS = 2 * 60_000;
+const DELIVER_FOR_MS = 5 * 60_000;
+const DELIVER_EVERY_MS = 10_000;
+const PR_EVERY_MS = 5 * 60_000;
+/** A dialog a gate answers by itself, or a session that is only restarting, is no news. */
+const SETTLE_MS: Partial<Record<PlannerWaiting["kind"], number>> = { dialog: 15_000, lost: 30_000 };
+const DEFAULT_TIMES = { morning: "08:30", evening: "21:00" };
+
+export const taskPaneKey = (project: string, task: string) => `task:${project}/${task}`;
+
+/** Text squadrant or Claude Code put into the session, as opposed to what the operator typed. */
+export const isRelayedPrompt = (text: string): boolean => /^\s*(📨|<cross-session-message|<task-notification|<system-reminder|Another Claude session)/u.test(text);
+
+export function createPlanner(deps: PlannerDeps) {
+  const store = createPlannerStore({ stateRoot: deps.stateRoot, docsRoot: deps.docsRoot });
+  const enabled = (project: string): boolean => deps.config().projects[project]?.commander === true;
+  const projects = (): string[] => Object.keys(deps.config().projects).filter(enabled);
+  const scopeOf = (project: string) => plannerScope(project, deps.config().projects[project]?.group);
+  const need = (project: unknown): string => {
+    if (typeof project !== "string" || !deps.config().projects[project]) throw new Error(`no project '${String(project)}'`);
+    if (!enabled(project)) throw new Error(`the commander is off for ${project}; switch it on with 'squadrant commander on ${project}'`);
+    return project;
+  };
+
+  const factsOf = (t: PlannerTask): SessionFacts => {
+    const id = t.holder?.crewTaskId;
+    return id ? { crew: deps.crew(t.project, id), activity: deps.activity(`crew:${id}`) } : { activity: deps.activity(taskPaneKey(t.project, t.id)) };
+  };
+  const parentOf = (t: PlannerTask) => (t.parent ? store.get(t.project, t.parent) : undefined);
+  const view = (t: PlannerTask) => {
+    const f = factsOf(t);
+    const light = lightOf(t, f);
+    const waiting = waitingOf(t, light, f, parentOf(t));
+    return { light, column: waiting ? "waiting" as const : t.stage, ...(waiting ? { waiting } : {}) };
+  };
+  /** The session's own light, whatever step the task is in. */
+  const sessionLight = (t: PlannerTask): SessionLight => lightOf({ ...t, setup: undefined }, factsOf(t));
+  const isOpen = (l: SessionLight) => !["none", "closed", "failed"].includes(l);
+
+  function loose(project: string): PlannerLooseSession[] {
+    const cfg = deps.config().projects[project];
+    if (!cfg) return [];
+    const held = new Set(store.list(project).flatMap((t) => (t.holder?.sessionId ? [t.holder.sessionId] : [])));
+    const ignored = new Set(store.meta(project).dismissed);
+    const commander = deps.activity(`captain:${project}`)?.sessionId;
+    return (deps.host()?.sessions() ?? [])
+      .filter((s) => (s.cwd === cfg.path || s.cwd.startsWith(`${cfg.path}/`)) && s.sessionId !== commander && !held.has(s.sessionId) && !ignored.has(s.sessionId))
+      .map((s) => ({
+        project, sessionId: s.sessionId, agent: s.agent, name: s.name ?? `session ${s.sessionId.slice(0, 8)}`, cwd: s.cwd,
+        light: ({ busy: "working", idle: "idle", waiting: "needs" } as const)[s.activity], ...(s.since ? { since: s.since } : {}),
+      }));
+  }
+
+  const engine = createPlannerEngine({
+    store, now: deps.now, scopeOf, view, loose,
+    projectsOf: (scope) => projects().filter((p) => scopeOf(p) === scope),
+    copy(t, what, entry) {
+      try {
+        if (what === "brief") copyBrief(deps.docsRoot, t);
+        else if (what === "result") copyResult(deps.docsRoot, t);
+        else if (entry) copyMessage(deps.docsRoot, t, entry, deps.now());
+      } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
+    },
+  });
+  const { internal } = engine;
+
+  // ── effects ────────────────────────────────────────────────────────────────
+
+  const key = (p: string, id: string) => `${p}/${id}`;
+  /** Tasks whose session is being opened, closed or messaged right now: one thing at a time. */
+  const busy = new Set<string>();
+  const lastTry = new Map<string, number>();
+
+  async function exclusive(project: string, id: string, f: () => Promise<void>): Promise<void> {
+    const k = key(project, id);
+    if (busy.has(k)) return;
+    busy.add(k);
+    try { await f(); } finally { busy.delete(k); }
+  }
+
+  /** What a reopened session is told: everything it has not seen since the last message that arrived. */
+  function undelivered(t: PlannerTask) {
+    const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
+    return t.messages.slice(last + 1);
+  }
+
+  async function reopen(project: string, id: string): Promise<void> {
+    const t = store.get(project, id)!;
+    const host = deps.host();
+    const missed = undelivered(t);
+    if (!host) throw new Error("the daemon has no way to open sessions");
+    await host.resume(project, id, missed.map((m) => m.text).join("\n\n---\n\n") || undefined);
+    for (const m of missed) internal.settle(project, id, m.id, "delivered");
+  }
+
+  async function start(project: string, id: string): Promise<void> {
+    const t = store.get(project, id);
+    if (!t?.setup) return;
+    try {
+      const host = deps.host();
+      if (!host) throw new Error("the daemon has no way to open sessions");
+      const l = sessionLight(t);
+      // The operator's own session is still running: it only needs its role.
+      if (t.holder?.pane && !t.holder.side && host.sessions().some((s) => s.sessionId === t.holder!.sessionId)) { deps.intoRole(project, id); return; }
+      if (!(t.holder && isOpen(l))) await host.start(project, id);
+      internal.stepOk(project, id, "start");
+    } catch (e) {
+      internal.stepFailed(project, id, "start", (e as Error).message);
+    }
+  }
+
+  function carryOut(e: PlannerEffect): void {
+    const { project, task: id } = e;
+    const failed = (what: string) => (err: unknown) => {
+      const why = (err as Error).message;
+      deps.log(`planner: ${what} ${project}/${id} failed: ${why}`);
+      const t = store.get(project, id);
+      for (const m of t?.messages ?? []) if (m.state === "pending") internal.settle(project, id, m.id, "not-delivered", why);
+      deps.toOperator(project, `${id}: ${what} failed. ${why}`);
+    };
+    const host = deps.host();
+    switch (e.kind) {
+      case "judge": {
+        const t = store.get(project, id)!;
+        void deps.toCommander(project, `Judge this task: hard (a captain plans it with the operator) or easy (straight to a crew). Read it, decide, and call planner_do with action {"type":"task.judge","id":"${id}","difficulty":"hard" or "easy","why":"one line"}. Do nothing else for it.\n\n${taskBrief(t)}`)
+          .catch((err: unknown) => internal.stepFailed(project, id, "judge", (err as Error).message));
+        return;
+      }
+      case "start": void exclusive(project, id, () => start(project, id)); return;
+      case "into-role": deps.intoRole(project, id); return;
+      case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
+      case "resume": void exclusive(project, id, () => reopen(project, id)).catch(failed("reopening the session")); return;
+      case "close": if (host) void exclusive(project, id, () => host.close(project, id)).catch(failed("closing the session")); return;
+      case "pick": if (host) void host.pick(project, id, e.option).catch(failed("answering the dialog")); return;
+    }
+  }
+
+  // ── the ticking part ───────────────────────────────────────────────────────
+
+  function pump(t: PlannerTask, now: number): void {
+    const m = t.messages.find((x) => x.state === "pending");
+    const step = t.setup?.steps.find((s) => s.state === "running" || s.state === "failed");
+    if (!m || !t.holder || busy.has(key(t.project, t.id)) || (step && step.key !== "pickup")) return;
+    const l = sessionLight(t);
+    if (l === "starting") return;
+    if (!isOpen(l)) { internal.settle(t.project, t.id, m.id, "not-delivered", "its session is closed; it gets this when it is resumed"); return; }
+    const k = `${key(t.project, t.id)}/${m.id}`;
+    if (now - (lastTry.get(k) ?? 0) < DELIVER_EVERY_MS) return;
+    lastTry.set(k, now);
+    const host = deps.host();
+    if (!host) return;
+    void exclusive(t.project, t.id, async () => {
+      try {
+        await host.deliver(t.project, t.id, m.from, m.text);
+        internal.settle(t.project, t.id, m.id, "delivered");
+        lastTry.delete(k);
+      } catch (e) {
+        if (deps.now() - m.at < DELIVER_FOR_MS) return; // tried again
+        internal.settle(t.project, t.id, m.id, "not-delivered", (e as Error).message);
+        lastTry.delete(k);
+      }
+    });
+  }
+
+  function watchSetup(t: PlannerTask, now: number): void {
+    const s = t.setup?.steps.find((x) => x.state === "running");
+    if (!s?.at) return;
+    if (s.key === "judge" && now - s.at > JUDGE_TIMEOUT_MS) internal.stepFailed(t.project, t.id, "judge", "the commander did not answer. Is it running?");
+    if (s.key === "pickup" && now - s.at > PICKUP_TIMEOUT_MS) internal.stepFailed(t.project, t.id, "pickup", `no sign of the ${s.who} after ${PICKUP_TIMEOUT_MS / 1000} s`);
+  }
+
+  function watchStop(t: PlannerTask): void {
+    if (!t.stopping) return;
+    const stop = t.messages.filter((m) => m.kind === "stop").at(-1);
+    if (!stop?.settledAt) return;
+    const a = factsOf(t).activity;
+    if (!isOpen(sessionLight(t)) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
+  }
+
+  /** The waiting each task was last announced for, so the operator hears of each once. */
+  let announced: Map<string, string> | undefined;
+  function announce(now: number): void {
+    const first = !announced;
+    announced ??= new Map();
+    for (const p of projects()) for (const t of store.list(p)) {
+      const w = view(t).waiting;
+      const k = key(p, t.id);
+      if (!w) { announced.delete(k); continue; }
+      if (now - w.since < (SETTLE_MS[w.kind] ?? 0)) continue;
+      const mark = w.kind === "dialog" || w.kind === "lost" ? w.kind : `${w.kind}:${w.since}`;
+      if (announced.get(k) === mark) continue;
+      announced.set(k, mark);
+      if (first) continue; // after a daemon restart nothing here is new
+      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped" }[w.kind];
+      deps.toOperator(p, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
+    }
+  }
+
+  let prAt = 0;
+  let checkingPrs = false;
+  async function checkPrs(): Promise<void> {
+    const host = deps.host();
+    if (!host || checkingPrs) return;
+    checkingPrs = true;
+    try {
+      for (const p of projects()) for (const t of store.list(p)) {
+        if (t.pr?.state !== "open" || t.stage === "dropped") continue;
+        const s = await host.prState(t.pr.url).catch(() => undefined);
+        if (s) internal.prState(p, t.id, s);
+      }
+    } finally { checkingPrs = false; }
+  }
+
+  function board(only?: string[]): PlannerBoard {
+    const names = only?.length ? only.map(need) : projects();
+    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`) }));
+    const scopes = [...new Set(list.map((p) => p.scope))];
+    // A goal counts the tasks of its whole group, also when one project of it is asked for.
+    const all = [...new Set([...names, ...projects().filter((p) => scopes.includes(scopeOf(p)))])];
+    const b = buildBoard({
+      now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
+      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose),
+    });
+    return { ...b, projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+  }
+
+  function writeLog(project: string, day: Day): string {
+    const [y, m, d] = day.split("-").map(Number);
+    const since = new Date(y, m - 1, d).getTime();
+    const until = new Date(y, m - 1, d + 1).getTime();
+    return writeDailyLog(deps.docsRoot, project, day, store.events(project, { since, until }), store.list(project));
+  }
+
+  function daily(now: number): void {
+    const today = dayOf(now);
+    const d = new Date(now);
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const times = deps.config().defaults.planner;
+    for (const p of projects()) {
+      internal.roll(p, today);
+      const meta = store.meta(p);
+      // A day that is over is written once more, whole: work after the evening run, or a machine that slept through it.
+      if (meta.closedUpTo !== today) {
+        for (let x = meta.closedUpTo ?? today; x < today; x = addDays(x, 1)) writeLog(p, x);
+        store.patchMeta(p, { closedUpTo: today });
+      }
+      if (hm >= (times?.eveningAt ?? DEFAULT_TIMES.evening) && meta.lastEvening !== today) { writeLog(p, today); store.patchMeta(p, { lastEvening: today }); }
+      if (hm >= (times?.morningAt ?? DEFAULT_TIMES.morning) && meta.lastMorning !== today) {
+        store.patchMeta(p, { lastMorning: today });
+        // The day the project was switched on has had its morning.
+        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${statusText(board([p]))}`);
+      }
+    }
+  }
+
+  let dailyAt = 0;
+  function tick(): void {
+    const now = deps.now();
+    for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); pump(store.get(p, t.id)!, now); }
+    announce(now);
+    if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
+    if (now - prAt >= PR_EVERY_MS) { prAt = now; void checkPrs(); }
+  }
+
+  // ── requests ───────────────────────────────────────────────────────────────
+
+  function act(project: unknown, action: unknown, by: unknown): PlannerReply {
+    const p = need(project);
+    let a = parseAction(action);
+    if (a.type === "session.take") {
+      // A session says who it is; what it says is checked against what runs, and the folder and socket come from there.
+      const id = a.sessionId;
+      const s = (deps.host()?.sessions() ?? []).find((x) => x.sessionId === id);
+      if (!s) throw new Error(`no running session ${id} was found`);
+      const root = deps.config().projects[p].path;
+      if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${p}`);
+      a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
+    }
+    const { effects, ...reply } = engine.apply(p, a, parseActor(by));
+    for (const e of effects) carryOut(e);
+    return reply;
+  }
+
+  return {
+    enabled, act, board, tick, checkPrs, writeLog,
+    events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
+    task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
+    /** The brief of a session that is about to be opened. */
+    brief(project: unknown, id: string): { task: PlannerTask; brief: string } {
+      const t = store.get(need(project), id);
+      if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
+      const tells = engine.tells(t);
+      const parent = parentOf(t);
+      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}) }) };
+    },
+    crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown }) =>
+      internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
+    /** A crew that could not be spawned: its step says why. */
+    startFailed: (project: string, id: string, reason: string) => internal.stepFailed(need(project), id, "start", reason),
+    startOk: (project: string, id: string) => internal.stepOk(need(project), id, "start"),
+    holder: (project: string, id: string, h: Omit<PlannerHolder, "startedBy" | "startedAt">, inPlace = false) => {
+      const t = store.get(need(project), id);
+      return internal.holder(project, id, { ...h, startedBy: t?.holder?.startedBy ?? { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
+    },
+    captainSent: (project: string, crewTaskId: string, text: string, by: unknown) => {
+      const t = store.list(need(project)).find((x) => x.holder?.crewTaskId === crewTaskId);
+      const actor: PlannerActor = parseActor(by);
+      if (t?.parent && actor.task === t.parent) internal.captainSent(project, t.id, text, actor);
+    },
+    /** A prompt reached a session that holds a task. */
+    prompted(project: unknown, o: { task?: string; crewTaskId?: string; text: string }): void {
+      if (typeof project !== "string" || !enabled(project)) return;
+      const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
+      if (!t) return;
+      if (t.setup) internal.stepOk(project, t.id, "pickup");
+      if (!isRelayedPrompt(o.text)) internal.operatorTyped(project, t.id, o.text);
+    },
+    /** What a session is told when it starts, resumes or was compacted. */
+    remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {
+      if (typeof project !== "string" || !enabled(project)) return undefined;
+      const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
+      if (!t) return undefined;
+      const tells = engine.tells(t);
+      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : [])].join("\n");
+    },
+    onCrewEvent(rec: TaskRecord, ev: ControlEvent): void { if (enabled(rec.project)) internal.crewEvent(rec, ev); },
+    /**
+     * A crew notice in a project that runs the commander never goes to the commander's pane: a captain's crew
+     * reports to that captain, and any other crew shows in the records. True ⇒ taken care of here.
+     */
+    routeNotice(a: { project: string; message: string; record: TaskRecord; event: ControlEvent }): boolean {
+      if (!enabled(a.project)) return false;
+      const t = store.list(a.project).find((x) => x.holder?.crewTaskId === a.record.id);
+      if (!t) return false;
+      const parent = parentOf(t);
+      if (!captainPaneAllows(deps.crewTier(a.project), a.event)) return true;
+      const reported = ["task.blocked", "task.done", "task.review", "task.failed"].includes(a.event.type);
+      if (parent) {
+        const asks = a.event.type === "task.blocked" && !a.event.permission;
+        const how = asks ? `\n\nAnswer it with crew_send if you can. If it is the operator's decision, or you are not sure, pass it up: planner_do with action {"type":"report.pass-up","id":"${t.id}","note":"what you would choose"}, and ask the operator in your tab.` : "";
+        internal.post(a.project, parent.id, asks ? "crew-question" : "crew-report", `crew:${a.record.name ?? a.record.id.slice(0, 8)}`, `${t.id}${t.step ? ` (step ${t.step})` : ""}: ${a.message}${how}`);
+      } else if (!reported) deps.toOperator(a.project, `"${t.title}" [${t.id}] ${a.message}`); // the reported ones are announced from the records
+      return true;
+    },
+    intoRoleDone(project: string, id: string, error?: string): void {
+      if (error) internal.stepFailed(project, id, "start", error); else internal.stepOk(project, id, "pickup");
+    },
+    boot(): void {
+      for (const p of projects()) {
+        internal.recover(p);
+        for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
+      }
+    },
+  };
+}
+
+export type Planner = ReturnType<typeof createPlanner>;

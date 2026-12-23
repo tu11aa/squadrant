@@ -1,0 +1,772 @@
+// #1298: the one door. An action and who asked for it go in; saved records and events come out.
+//
+// Everything is saved and logged before any session is touched: this file never starts, stops or messages a
+// session. It returns effects, and leaves messages `pending` on the task; the runtime (runtime.ts) does the rest.
+import {
+  PLANNER_MOVES,
+  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
+  type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
+  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent,
+} from "@squadrant/shared";
+import { dayOf, periodEnd, sayDay } from "./days.js";
+import type { PlannerStore } from "./store.js";
+import { toldFacts, toldLine } from "./told.js";
+import { goalView } from "./board.js";
+
+export type PlannerEffect =
+  | { kind: "judge" | "start" | "close" | "resume" | "bind"; project: string; task: string }
+  | { kind: "pick"; project: string; task: string; option: string }
+  | { kind: "into-role"; project: string; task: string };
+
+export interface TaskView { light: SessionLight; column: PlannerColumn; waiting?: PlannerWaiting }
+
+export interface EngineDeps {
+  store: PlannerStore;
+  now(): number;
+  scopeOf(project: string): string;
+  /** Projects that share a goal scope. */
+  projectsOf(scope: string): string[];
+  view(t: PlannerTask): TaskView;
+  loose(project: string): PlannerLooseSession[];
+  /** Keep the task's own copy of what concerns it. Best effort. */
+  copy?(t: PlannerTask, what: "brief" | "result" | "message", entry?: { from: string; text: string }): void;
+}
+
+export type PlannerApplied = PlannerReply & { effects: PlannerEffect[] };
+
+const COLUMN_NAME: Record<PlannerColumn, string> = { backlog: "Backlog", planning: "Planning", progress: "In progress", waiting: "Waiting for you", done: "Done", dropped: "Dropped" };
+const PERIOD_NAME = { day: "today", week: "this week", month: "this month" } as const;
+/** Settled messages kept on a record; the task's message copy keeps all of them. */
+const KEEP_MESSAGES = 30;
+
+/** The operator's decisions: a session never takes them, and the commander must quote the operator. */
+const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
+  "task.done", "task.redo", "task.drop", "task.accept-plan", "task.revise-plan",
+  "goal.carry", "goal.let-go", "goal.reach", "goal.delete",
+]);
+
+export const sessionName = (id: string, title: string): string => {
+  const slug = title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "");
+  return slug ? `${id}-${slug}` : id;
+};
+
+const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.holder?.name ?? t.id}"`;
+const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
+
+export function createPlannerEngine(deps: EngineDeps) {
+  const { store } = deps;
+
+  const need = (project: string, id: string): PlannerTask => {
+    const t = store.get(project, id);
+    if (!t) throw new Error(`no task '${id}' in ${project}`);
+    return t;
+  };
+  const parentOf = (t: PlannerTask) => (t.parent ? store.get(t.project, t.parent) : undefined);
+  const childrenOf = (t: PlannerTask) => store.list(t.project).filter((c) => c.parent === t.id);
+  const reportsTo = (t: PlannerTask): "captain" | "operator" => (t.parent ? "captain" : "operator");
+
+  const log = (t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor) =>
+    store.append({ at: deps.now(), project: t.project, task: t.id, kind, text, by });
+  function save(t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor): void {
+    t.updatedAt = deps.now();
+    store.put(t);
+    log(t, kind, text, by);
+  }
+
+  // ── goals ──────────────────────────────────────────────────────────────────
+
+  const goalsFor = (project: string) => store.goals(deps.scopeOf(project));
+  function openGoal(project: string, id: string): PlannerGoal {
+    const g = goalsFor(project).find((x) => x.id === id);
+    if (!g) throw new Error(`no goal '${id}' for ${project}`);
+    if (g.state !== "open") throw new Error(`goal ${id} is ${g.state}`);
+    return g;
+  }
+  const goalOf = (t: PlannerTask): PlannerGoal | undefined => {
+    const id = (parentOf(t) ?? t).goal;
+    return id ? goalsFor(t.project).find((g) => g.id === id) : undefined;
+  };
+  function saveGoal(project: string, g: PlannerGoal, kind: PlannerEventKind, text: string, by: PlannerActor): void {
+    g.history.push({ at: deps.now(), by, text });
+    store.putGoal(g);
+    store.append({ at: deps.now(), project, goal: g.id, kind, text: `${text}: ${g.text}`, by });
+  }
+  function tells(t: PlannerTask): string | undefined {
+    const g = goalOf(t);
+    if (!g) return undefined;
+    const v = goalView(g, deps.projectsOf(g.scope).flatMap((p) => store.list(p)), dayOf(deps.now()));
+    return toldLine(t, g, { total: v.linked, done: v.done }, dayOf(deps.now()));
+  }
+  /** One message to every session whose goal, deadline or due date is no longer what it was told. */
+  function refreshTold(project: string): void {
+    for (const p of deps.projectsOf(deps.scopeOf(project))) {
+      for (const t of store.list(p)) {
+        if (!t.holder || (t.stage !== "planning" && t.stage !== "progress")) continue;
+        const facts = toldFacts(t, goalOf(t));
+        if (facts === t.told) continue;
+        t.told = facts;
+        t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
+        message(t, "goal", "daemon", tells(t) ?? "This task no longer has a goal.");
+        store.put(t);
+      }
+    }
+  }
+
+  // ── messages and setup steps (callers save) ────────────────────────────────
+
+  function message(t: PlannerTask, kind: PlannerMessage["kind"], from: string, text: string): void {
+    const n = Math.max(0, ...t.messages.map((m) => Number(m.id.slice(1)))) + 1;
+    t.messages.push({ id: `m${n}`, kind, from, text, at: deps.now(), state: "pending" });
+    const settled = t.messages.filter((m) => m.state !== "pending");
+    if (settled.length > KEEP_MESSAGES) t.messages = t.messages.filter((m) => m.state === "pending" || settled.indexOf(m) >= settled.length - KEEP_MESSAGES);
+    deps.copy?.(t, "message", { from, text });
+  }
+  const step = (t: PlannerTask, key: SetupStepKey) => t.setup?.steps.find((s) => s.key === key);
+  const live = (t: PlannerTask) => !!t.holder && !["none", "closed", "failed"].includes(deps.view(t).light);
+
+  /** Record the steps from "saved" to "picked up" and put the task in its column; the effect starts the first one. */
+  function beginSetup(t: PlannerTask, as: "captain" | "crew" | undefined, by: PlannerActor): PlannerEffect {
+    const at = deps.now();
+    t.setup = {
+      ...(as ? { as } : {}),
+      steps: [
+        { key: "saved", who: by.role === "operator" ? "operator" : by.role, state: "ok", at },
+        ...(as ? [] : [{ key: "judge" as const, who: "commander" as const, state: "running" as const, at }]),
+        { key: "start", who: "daemon", state: as ? "running" : "waiting", ...(as ? { at } : {}) },
+        { key: "pickup", who: as ?? "crew", state: "waiting" },
+      ],
+    };
+    if (as) place(t, as);
+    return { kind: as ? "start" : "judge", project: t.project, task: t.id };
+  }
+  function place(t: PlannerTask, as: "captain" | "crew"): void {
+    // An accepted plan stays accepted: a captain that comes back goes on building.
+    t.stage = as === "captain" && !t.plan?.acceptedAt ? "planning" : "progress";
+    // A different role is a new session; the same one is reopened.
+    if (t.holder && t.holder.role !== as) delete t.holder;
+    else if (t.holder) message(t, "note", "operator", "The operator started this task again. Go on from where you stopped.");
+    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.endedAt;
+  }
+
+  // ── who may do what ────────────────────────────────────────────────────────
+
+  /** The actor to record, or a refusal. Decided here, in the daemon, never only in a prompt. */
+  function authorize(a: PlannerAction, by: PlannerActor, project: string): PlannerActor {
+    if (by.role === "daemon" ) return by;
+    // A session id that holds a task speaks for that task, whatever role it claims.
+    const held = by.sessionId ? store.list(project).find((t) => t.holder?.sessionId === by.sessionId && t.stage !== "done" && t.stage !== "dropped") : undefined;
+    const who: PlannerActor = held && by.role !== "commander" ? { ...by, role: held.holder!.role === "session" ? "session" : held.holder!.role, task: held.id } : by;
+    const no = (why: string): never => { throw new Error(`refused: ${why}`); };
+
+    if (who.role === "operator") {
+      if (a.type.startsWith("report.")) no("a report comes from the session that holds the task");
+      if (a.type === "session.take") no("a session takes a task itself; run it inside that session");
+      return who;
+    }
+    if (who.role === "commander") {
+      if (a.type === "task.answer" || a.type === "task.pick") no("the commander does not carry answers; the operator answers in the session's tab");
+      if (a.type.startsWith("report.") || a.type === "session.take") no("the commander holds no task");
+      if (!OPERATOR_WORD.has(a.type)) return who;
+      if (!who.word?.trim()) no(`${a.type} is the operator's decision; pass the operator's own words as 'word'`);
+      return { role: "operator", via: "commander", word: who.word!.trim() };
+    }
+    if (a.type === "session.take") { if (held) no(`this session already holds ${held.id}`); return who; }
+    if (a.type === "task.create") {
+      if (a.start) no("a session files a task in the backlog; the operator or the commander starts it");
+      if (a.goal) no("only the operator links a task to a goal");
+      if (a.parent && a.parent !== who.task) no("a session adds child tasks to its own task only");
+      if (a.parent && who.role !== "captain") no("only a captain has child tasks");
+      return who;
+    }
+    if ("id" in a && a.id && !a.type.startsWith("goal.")) {
+      const t = need(project, a.id);
+      const own = t.id === who.task;
+      const child = who.role === "captain" && t.parent === who.task;
+      if (a.type === "report.pass-up") { if (!child) no("only the captain of a crew passes its question up"); return who; }
+      if (a.type.startsWith("report.")) { if (!own) no(`${a.type} is only for the session that holds ${t.id}`); return who; }
+      if (a.type === "task.edit" && (own || child)) return who;
+      if (a.type === "task.due" && child) return who;
+      if (a.type === "task.accept-plan" && own && who.role === "captain") {
+        if (!t.plan) no("no plan was reported ready");
+        if ((t.operatorPromptAt ?? 0) <= t.plan!.at) no("the operator has not answered in this tab since the plan was ready");
+        return { role: "operator", via: "tab" };
+      }
+    }
+    return no(`${a.type} needs the operator's word; tell the operator what you need`);
+  }
+
+  // ── the actions ────────────────────────────────────────────────────────────
+
+  function apply(project: string, action: PlannerAction, asked: PlannerActor): PlannerApplied {
+    const by = authorize(action, asked, project);
+    const effects: PlannerEffect[] = [];
+    const reply = run(project, action, by, effects);
+    refreshTold(project);
+    const task = reply.task && store.get(project, reply.task.id);
+    return { ...reply, ...(task ? { task } : {}), effects };
+  }
+
+  function run(project: string, a: PlannerAction, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    switch (a.type) {
+      case "task.create": return create(project, a, by, effects);
+      case "session.take": return take(project, a, by, effects);
+      case "session.adopt": {
+        const s = deps.loose(project).find((x) => x.sessionId === a.sessionId);
+        if (!s) throw new Error(`no session '${a.sessionId}' without a task in ${project}`);
+        const t = blank(project, a.title ?? s.name, a.title ?? `Made from the session ${s.name}.`, by);
+        t.stage = "progress";
+        t.holder = { role: "session", name: s.name, agent: s.agent, sessionId: s.sessionId, cwd: s.cwd, startedBy: by, startedAt: deps.now() };
+        save(t, "task.created", `Made from the session ${s.name}`, by);
+        deps.copy?.(t, "brief");
+        effects.push({ kind: "bind", project, task: t.id });
+        return { message: `${t.id} made; the session ${s.name} holds it.`, task: t };
+      }
+      case "session.dismiss": {
+        store.patchMeta(project, { dismissed: [...new Set([...store.meta(project).dismissed, a.sessionId])] });
+        store.append({ at: deps.now(), project, kind: "session.dismissed", text: `Ignored the session ${a.sessionId.slice(0, 8)}`, by });
+        return { message: "Ignored. The session keeps running without a task." };
+      }
+      case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete":
+        return goalAction(project, a, by);
+      default: return taskAction(need(project, a.id), a, by, effects);
+    }
+  }
+
+  function blank(project: string, title: string, text: string, by: PlannerActor): PlannerTask {
+    const at = deps.now();
+    return { id: store.newTaskId(project), project, title: title.trim(), text, stage: "backlog", createdAt: at, createdBy: by, updatedAt: at, rollovers: 0, messages: [] };
+  }
+
+  function checkParent(project: string, id: string): PlannerTask {
+    const p = need(project, id);
+    if (p.parent) throw new Error(`${id} is a child task itself; two levels only`);
+    return p;
+  }
+
+  function create(project: string, a: Extract<PlannerAction, { type: "task.create" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    if (a.parent) checkParent(project, a.parent);
+    if (a.goal && a.parent) throw new Error("only a parent task has a goal; its child tasks take it");
+    if (a.goal) openGoal(project, a.goal);
+    if (by.role === "commander" && a.start && !(a.difficulty && a.why)) throw new Error("say if it is hard or easy, and why in one line");
+    const t = blank(project, a.title, a.text ?? a.title, by);
+    if (a.due) t.due = a.due;
+    if (a.difficulty) t.difficulty = a.difficulty;
+    if (a.why) t.difficultyWhy = a.why;
+    if (a.goal) t.goal = a.goal;
+    if (a.parent) t.parent = a.parent;
+    if (a.step) t.step = a.step;
+    save(t, "task.created", `Created: ${t.title}`, by);
+    deps.copy?.(t, "brief");
+    if (!a.start) return { message: `${t.id} is in the backlog.`, task: t };
+    return start(t, undefined, by, effects);
+  }
+
+  function start(t: PlannerTask, as: "captain" | "crew" | undefined, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    const role = as ?? (t.difficulty ? (t.difficulty === "hard" ? "captain" : "crew") : undefined);
+    if (role === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
+    effects.push(beginSetup(t, role, by));
+    if (!role) {
+      save(t, "setup.step", "Waiting for the commander to judge how hard it is", by);
+      return { message: `${t.id} is saved. The commander judges how hard it is, then the daemon starts a session.`, task: t };
+    }
+    save(t, "task.moved", `Moved to ${COLUMN_NAME[t.stage]}; starting a ${role}`, by);
+    return { message: `${t.id} is saved. The daemon starts a ${role} for it.`, task: t };
+  }
+
+  function take(project: string, a: Extract<PlannerAction, { type: "session.take" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    let t: PlannerTask;
+    if (a.id) {
+      t = need(project, a.id);
+      if (t.stage === "done" || t.stage === "dropped") throw new Error(`${t.id} is ${t.stage}; reopen it first`);
+      if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
+      if (live(t)) throw new Error(`${t.id} is held by ${holderSays(t)}`);
+      if (a.as === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
+      delete t.holder;
+    } else {
+      if (!a.title) throw new Error("say which task (id) or give a title for a new one");
+      t = blank(project, a.title, a.text ?? a.title, by);
+      store.put(t);
+      log(t, "task.created", `Created from a session: ${t.title}`, by);
+      deps.copy?.(t, "brief");
+    }
+    t.difficulty = a.as === "captain" ? "hard" : "easy";
+    if (a.why) t.difficultyWhy = a.why;
+    beginSetup(t, a.as, by);
+    const { sessionId, agent, cwd, socket, workspaceId, surfaceId } = a;
+    t.holder = {
+      role: a.as, name: sessionName(t.id, t.title), agent, sessionId, cwd, startedBy: by, startedAt: deps.now(),
+      ...(socket ? { socket } : {}), ...(workspaceId && surfaceId ? { pane: { workspaceId, surfaceId } } : {}),
+    };
+    t.told = toldFacts(t, goalOf(t));
+    save(t, "session.taken", `A running session took it as ${a.as}`, by);
+    effects.push({ kind: "into-role", project, task: t.id });
+    return { message: `You hold ${t.id} as its ${a.as}. End your turn now: this session restarts in place, with the same conversation, into the ${a.as} role.`, task: t };
+  }
+
+  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" } | { type: `goal.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    const ended = t.stage === "done" || t.stage === "dropped";
+    const effect = (kind: "judge" | "start" | "close" | "resume") => effects.push({ kind, project: t.project, task: t.id });
+    /** Hand the session a message; a closed one is reopened with it. */
+    const tell = (kind: PlannerMessage["kind"], text: string) => {
+      if (!t.holder) return;
+      message(t, kind, by.via === "tab" ? "daemon" : "operator", text);
+      if (["closed", "failed"].includes(deps.view(t).light)) effect("resume");
+    };
+    const mustRun = () => { if (t.stage !== "planning" && t.stage !== "progress") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}`); };
+
+    switch (a.type) {
+      case "task.edit": {
+        if (a.title) t.title = a.title;
+        if (a.text) t.text = a.text;
+        if (a.difficulty) t.difficulty = a.difficulty;
+        if (a.step) t.step = a.step;
+        if (a.text && live(t) && by.task !== t.id) message(t, "note", by.role, `The task text changed. It now reads:\n\n${a.text}`);
+        save(t, "task.edited", "Edited", by);
+        if (a.text) deps.copy?.(t, "brief");
+        return { message: `${t.id} changed.`, task: t };
+      }
+      case "task.judge": {
+        t.difficulty = a.difficulty;
+        t.difficultyWhy = a.why;
+        const judge = step(t, "judge");
+        if (!judge || judge.state === "ok") { save(t, "task.judged", `Judged ${a.difficulty}: ${a.why}`, by); return { message: `${t.id} is ${a.difficulty}.`, task: t }; }
+        const as = a.difficulty === "hard" && !t.parent ? "captain" : "crew";
+        Object.assign(judge, { state: "ok", at: deps.now() });
+        delete judge.reason;
+        Object.assign(step(t, "start")!, { state: "running", at: deps.now() });
+        step(t, "pickup")!.who = as;
+        t.setup!.as = as;
+        place(t, as);
+        save(t, "task.judged", `Judged ${a.difficulty}: ${a.why}. Starting a ${as}`, by);
+        effect("start");
+        return { message: `${t.id} is ${a.difficulty}; the daemon starts a ${as}.`, task: t };
+      }
+      case "task.start": {
+        if (t.stage !== "backlog") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in the backlog`);
+        if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
+        return start(t, a.as, by, effects);
+      }
+      case "task.retry": {
+        const failed = t.setup?.steps.find((s) => s.state === "failed");
+        if (!failed) throw new Error(`no step of ${t.id} failed`);
+        // A session that never picked the task up is started again; the host reuses one that is there.
+        const key: SetupStepKey = failed.key === "pickup" ? "start" : failed.key;
+        for (const s of t.setup!.steps) if (s.state === "failed" || s.key === key) { s.state = s.key === key ? "running" : "waiting"; s.at = deps.now(); delete s.reason; }
+        if (failed.key === "pickup" && t.holder) message(t, "brief", "daemon", `Your task (${t.id}): ${t.title}\n\n${t.text}`);
+        save(t, "setup.retried", `Trying again: ${STEP_NAME[key]}`, by);
+        effect(key === "judge" ? "judge" : "start");
+        return { message: `${t.id}: trying again (${STEP_NAME[key]}).`, task: t };
+      }
+      case "task.move": return move(t, a.to, by, effects);
+      case "task.accept-plan": {
+        if (t.stage !== "planning") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in Planning`);
+        if (t.setup) throw new Error(`${t.id} is being started`);
+        t.stage = "progress";
+        t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
+        delete t.question;
+        if (by.via !== "tab") tell("plan-accepted", "The operator accepted the plan. Start building.");
+        save(t, "plan.accepted", "Plan accepted", by);
+        return { message: `Plan of ${t.id} accepted.`, task: t };
+      }
+      case "task.revise-plan": {
+        if (t.stage !== "planning" || !t.plan) throw new Error(`${t.id} has no plan waiting`);
+        delete t.plan;
+        tell("plan-revise", `The operator wants the plan changed:\n\n${a.comment}`);
+        save(t, "plan.revise", `Plan sent back: ${a.comment}`, by);
+        return { message: `Plan of ${t.id} sent back.`, task: t };
+      }
+      case "task.answer": {
+        if (!t.question) throw new Error(`${t.id} has no open question`);
+        tell("answer", `The operator answered your question.\n\nQuestion: ${t.question.text}\n\nAnswer: ${a.text}`);
+        answered(t, a.text, by);
+        return { message: `Answer to ${t.id} is on its way.`, task: t };
+      }
+      case "task.pick": {
+        if (!t.holder?.crewTaskId) throw new Error(`only a crew's dialog can be answered from here; use the tab of ${holderSays(t)}`);
+        effects.push({ kind: "pick", project: t.project, task: t.id, option: a.option });
+        log(t, "question.answered", `Picked "${a.option}" in the dialog of ${holderSays(t)}`, by);
+        return { message: `Picking "${a.option}" in the tab of ${holderSays(t)}.`, task: t };
+      }
+      case "task.done": {
+        if (ended) throw new Error(`${t.id} is already ${t.stage}`);
+        const kids = childrenOf(t).filter((c) => c.stage !== "done" && c.stage !== "dropped");
+        finish(t, "done", by);
+        for (const c of kids.filter((k) => k.finished)) finish(c, "done", by);
+        const open = kids.filter((k) => !k.finished);
+        return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
+      }
+      case "task.drop": {
+        if (ended) throw new Error(`${t.id} is already ${t.stage}`);
+        finish(t, "dropped", by);
+        for (const c of childrenOf(t).filter((k) => k.stage !== "done" && k.stage !== "dropped")) finish(c, "dropped", by);
+        return { message: `${t.id} is dropped. Its branch, its PR and its record stay.`, task: t };
+      }
+      case "task.redo": {
+        mustRun();
+        if (!t.finished && !t.gaveUp) throw new Error(`${t.id} is not finished`);
+        delete t.finished; delete t.gaveUp;
+        t.stage = "progress";
+        tell("redo", `The operator looked at the result and wants it done again.${a.comment ? `\n\n${a.comment}` : ""}\n\nReport finished again when it is.`);
+        save(t, "task.redo", a.comment ? `Sent back: ${a.comment}` : "Sent back", by);
+        return { message: `${t.id} is sent back.`, task: t };
+      }
+      case "task.reopen": {
+        if (!ended) throw new Error(`${t.id} is not done or dropped`);
+        t.stage = "backlog";
+        delete t.endedAt; delete t.finished; delete t.gaveUp;
+        save(t, "task.reopened", "Reopened in the backlog", by);
+        return { message: `${t.id} is back in the backlog.`, task: t };
+      }
+      case "task.resume": {
+        if (!t.holder) throw new Error(`${t.id} has no session to resume`);
+        const v = deps.view(t).light;
+        if (!["closed", "failed", "stalled"].includes(v)) throw new Error(`the session of ${t.id} is ${v === "none" ? "not started" : "open"}${v === "none" ? "" : ` (${v})`}`);
+        if (a.message) message(t, "note", by.role, a.message);
+        // Resuming a task that was put aside starts it again.
+        if (t.stage === "backlog") { const as = t.holder.role === "session" ? "crew" : t.holder.role; const role = t.holder.role; if (role === "session") t.stage = "progress"; else place(t, as); }
+        else if (ended) throw new Error(`${t.id} is ${t.stage}; reopen it first`);
+        delete t.gaveUp;
+        save(t, "session.resumed", `Reopening ${holderSays(t)}`, by);
+        effect("resume");
+        return { message: `Reopening ${holderSays(t)} with its conversation.`, task: t };
+      }
+      case "task.close-session": {
+        if (!t.holder) throw new Error(`${t.id} has no session`);
+        save(t, "session.closed", `Closing ${holderSays(t)}`, by);
+        effect("close");
+        return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
+      }
+      case "task.link": {
+        if (t.parent) throw new Error(`${t.id} is a child task; link its parent ${t.parent}`);
+        if (a.goal === null) { delete t.goal; save(t, "task.linked", "Taken off its goal", by); return { message: `${t.id} has no goal now.`, task: t }; }
+        const g = openGoal(t.project, a.goal);
+        t.goal = g.id;
+        save(t, "task.linked", `Linked to the goal: ${g.text}`, by);
+        saveGoal(t.project, g, "goal.edited", `Task linked (${t.id} ${t.title})`, by);
+        return { message: `${t.id} belongs to the goal "${g.text}".`, task: t };
+      }
+      case "task.due": {
+        if (a.due === null) { delete t.due; save(t, "task.due", "Due date removed", by); return { message: `${t.id} has no due date now.`, task: t }; }
+        t.due = a.due;
+        save(t, "task.due", `Due ${a.due}`, by);
+        return { message: `${t.id} is due ${sayDay(a.due, dayOf(deps.now()))}.`, task: t };
+      }
+      case "report.plan-ready": {
+        mustRun();
+        t.stage = "planning";
+        t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), at: deps.now() };
+        save(t, "plan.ready", `Plan ready: ${a.note}`, by);
+        return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
+      }
+      case "report.ask": {
+        mustRun();
+        t.question = { text: a.question, askedAt: deps.now(), for: reportsTo(t) };
+        save(t, "question.asked", `Asks: ${a.question}`, by);
+        deps.copy?.(t, "message", { from: holderSays(t), text: `Question: ${a.question}` });
+        return { message: "Recorded. The operator answers in this tab.", task: t };
+      }
+      case "report.pass-up": {
+        if (!t.question) throw new Error(`${t.id} has no open question`);
+        Object.assign(t.question, { for: "operator", passedUpAt: deps.now(), ...(a.note ? { note: a.note } : {}) });
+        save(t, "question.passed-up", `Passed up to the operator: ${t.question.text}`, by);
+        return { message: "The operator sees the question now. Ask it in your tab too; when the operator answers you, send the answer to the crew.", task: t };
+      }
+      case "report.finished": {
+        mustRun();
+        finished(t, a.note, by, a.report, a.pr);
+        return { message: "Recorded. The operator decides if it is done.", task: t };
+      }
+      case "report.gave-up": {
+        mustRun();
+        t.gaveUp = { reason: a.reason, at: deps.now(), for: reportsTo(t) };
+        delete t.question;
+        save(t, "report.gave-up", `Gave up: ${a.reason}`, by);
+        return { message: "Recorded. The operator decides what happens next.", task: t };
+      }
+    }
+  }
+
+  function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string): void {
+    t.finished = { note, ...(report ? { report } : {}), at: deps.now(), for: reportsTo(t) };
+    if (pr) setPr(t, pr);
+    delete t.question; delete t.gaveUp;
+    save(t, "report.finished", `Finished: ${note}`, by);
+    deps.copy?.(t, "result");
+  }
+  function setPr(t: PlannerTask, url: string): void {
+    if (t.pr?.url === url) return;
+    const n = /\/pull\/(\d+)/.exec(url)?.[1];
+    t.pr = { url, ...(n ? { number: Number(n) } : {}), state: "open", at: deps.now() };
+  }
+
+  /** The operator ended the task. A session that is still at work is told once. */
+  function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor): void {
+    const working = ["working", "needs", "starting"].includes(deps.view(t).light);
+    t.stage = stage;
+    t.endedAt = deps.now();
+    delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
+    if (t.holder && working) message(t, "stop", "operator", stage === "done" ? "The operator marked this task done. Stop here." : "The operator dropped this task. Stop at the next safe point; delete nothing.");
+    save(t, stage === "done" ? "task.done" : "task.dropped", stage === "done" ? "Done" : "Dropped", by);
+  }
+
+  function answered(t: PlannerTask, text: string, by: PlannerActor): void {
+    const q = t.question!;
+    delete t.question;
+    deps.copy?.(t, "message", { from: by.role, text: `Answer: ${text}` });
+    save(t, "question.answered", `Answered by the ${by.role}: ${text}`, by);
+    // The other one is shown the answer, so nobody answers twice.
+    const parent = parentOf(t);
+    if (parent && by.role === "operator") {
+      message(parent, "note", "operator", `The operator answered ${holderSays(t)} directly. Do not answer it again.\n\nQuestion: ${q.text}\n\nAnswer: ${text}`);
+      store.put(parent);
+    }
+  }
+
+  function move(t: PlannerTask, to: PlannerColumn, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    const v = deps.view(t);
+    const go = (a: PlannerAction): PlannerReply => {
+      // The move carries the same authority as the verb it stands for.
+      return taskAction(t, a as never, authorize(a, by.via === "commander" ? { ...by, role: "commander" } : by, t.project), effects);
+    };
+    if (to === "waiting") throw new Error("a task gets to Waiting for you by itself: when its session asks, finishes or is lost");
+    if (!PLANNER_MOVES[v.column].includes(to)) throw new Error(`that move is not defined. From ${COLUMN_NAME[v.column]} a task can go to: ${PLANNER_MOVES[v.column].map((c) => COLUMN_NAME[c]).join(", ")}`);
+    if (to === "done") return go({ type: "task.done", id: t.id });
+    if (v.column === "done" || v.column === "dropped") return go({ type: "task.reopen", id: t.id });
+    if (to === "backlog") return putAside(t, by);
+    if (v.column === "backlog") {
+      if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
+      const as = t.parent ? "crew" : "captain";
+      if (to === "progress") t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
+      return start(t, as, by, effects);
+    }
+    if (v.column === "planning") return go({ type: "task.accept-plan", id: t.id });
+    switch (v.waiting?.kind) {
+      case "plan": return go({ type: "task.accept-plan", id: t.id });
+      case "lost": return go({ type: "task.resume", id: t.id });
+      case "finished": case "gave-up": return go({ type: "task.redo", id: t.id });
+      default: throw new Error("answer the question first, or the session stays stopped");
+    }
+  }
+
+  function putAside(t: PlannerTask, by: PlannerActor): PlannerReply {
+    if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
+    const running = live(t);
+    delete t.setup; delete t.question; delete t.finished; delete t.gaveUp;
+    t.stage = "backlog";
+    if (!running) {
+      save(t, "task.moved", "Back in the backlog", by);
+      return { message: `${t.id} is back in the backlog. Nothing is running for it.`, task: t };
+    }
+    t.stopping = { at: deps.now() };
+    message(t, "stop", "operator", "The operator pulled this task back. Stop at the next safe point: leave the work committed or saved, say in one or two lines where you are, then end your turn. Delete nothing.");
+    save(t, "task.stop-asked", `Back in the backlog; asked ${holderSays(t)} to stop at a safe point`, by);
+    return { message: `Asked ${holderSays(t)} to stop at a safe point. Nothing is deleted.`, task: t };
+  }
+
+  function goalAction(project: string, a: Extract<PlannerAction, { type: `goal.${string}` }>, by: PlannerActor): PlannerReply {
+    const today = dayOf(deps.now());
+    if (a.type === "goal.create") {
+      const scope = deps.scopeOf(project);
+      const n = Math.max(0, ...store.goals(scope).map((g) => Number(g.id.slice(1)) || 0)) + 1;
+      const g: PlannerGoal = { id: `g${n}`, scope, text: a.text.trim(), horizon: a.horizon, deadline: a.deadline ?? periodEnd(a.horizon, today), state: "open", createdAt: deps.now(), carried: 0, history: [] };
+      saveGoal(project, g, "goal.created", `Goal for ${PERIOD_NAME[g.horizon]} created`, by);
+      return { message: `${g.id}: a goal for ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
+    }
+    const g = openGoal(project, a.id);
+    const close = (state: PlannerGoal["state"], kind: PlannerEventKind, text: string) => {
+      g.state = state;
+      const n = deps.projectsOf(g.scope).flatMap((p) => store.list(p)).filter((t) => t.goal === g.id).length;
+      saveGoal(project, g, kind, text, by);
+      return { message: `${text}.${n && state !== "reached" ? ` Its ${n} task${n === 1 ? " stays" : "s stay"}.` : ""}`, goal: g };
+    };
+    switch (a.type) {
+      case "goal.edit": {
+        const moved = a.horizon && a.horizon !== g.horizon;
+        if (a.text) g.text = a.text.trim();
+        if (a.horizon) g.horizon = a.horizon;
+        if (a.deadline) g.deadline = a.deadline; else if (moved) g.deadline = periodEnd(g.horizon, today);
+        saveGoal(project, g, moved ? "goal.moved" : "goal.edited", moved ? `Goal moved to ${PERIOD_NAME[g.horizon]}` : "Goal edited", by);
+        return { message: `${g.id}: "${g.text}", ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}. Its sessions are told.`, goal: g };
+      }
+      case "goal.carry": {
+        g.deadline = periodEnd(g.horizon, today);
+        g.carried++;
+        saveGoal(project, g, "goal.carried", `Goal carried over to ${PERIOD_NAME[g.horizon]}`, by);
+        return { message: `Carried over to ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
+      }
+      case "goal.let-go": return close("let-go", "goal.let-go", "Goal let go");
+      case "goal.reach": return close("reached", "goal.reached", "Goal reached");
+      case "goal.delete": return close("deleted", "goal.deleted", "Goal deleted");
+    }
+  }
+
+  // ── what the daemon itself records (never reachable from the door) ─────────
+
+  const change = (project: string, id: string, f: (t: PlannerTask) => void): PlannerTask | undefined => {
+    const t = store.get(project, id);
+    if (t) f(t);
+    return t;
+  };
+
+  const internal = {
+    /** A crew is being started by a session or the CLI: its task exists before it does. */
+    crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: PlannerActor }): PlannerTask {
+      let t: PlannerTask;
+      if (o.task) {
+        t = need(o.project, o.task);
+        if (o.parent && t.parent !== o.parent) throw new Error(`${t.id} is not a child of ${o.parent}`);
+        if (o.step) t.step = o.step;
+        if (t.setup) return t; // the daemon started this one
+      } else {
+        if (o.parent) checkParent(o.project, o.parent);
+        t = blank(o.project, o.title, o.text, o.by);
+        t.difficulty = "easy";
+        if (o.parent) t.parent = o.parent;
+        if (o.step) t.step = o.step;
+        store.put(t);
+        log(t, "task.created", `Created for a crew: ${t.title}`, o.by);
+        deps.copy?.(t, "brief");
+      }
+      beginSetup(t, "crew", o.by);
+      save(t, "setup.step", "Starting a crew", o.by);
+      return t;
+    },
+    /** The session is about to be launched: who it is, and what its brief says about the goal. */
+    holder(project: string, id: string, h: PlannerHolder, inPlace = false): PlannerTask {
+      const t = need(project, id);
+      // Once squadrant launches it, it listens on the socket of its side record; it leaves the operator's own tab
+      // unless it is restarted right there.
+      const pane = inPlace ? t.holder?.pane : undefined;
+      t.holder = { ...h, ...(pane ? { pane } : {}) };
+      t.told = toldFacts(t, goalOf(t));
+      t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
+      save(t, "session.started", `Started ${holderSays(t)}`, DAEMON);
+      return t;
+    },
+    stepOk(project: string, id: string, key: "start" | "pickup"): void {
+      change(project, id, (t) => {
+        if (!t.setup) return;
+        const at = deps.now();
+        for (const s of t.setup.steps) {
+          if (s.state === "ok") continue;
+          if (key === "pickup" || s.key !== "pickup") { s.state = "ok"; s.at = at; delete s.reason; }
+          else { s.state = "running"; s.at = at; delete s.reason; }
+        }
+        if (key === "pickup") delete t.setup;
+        save(t, "setup.step", key === "pickup" ? `${holderSays(t)} picked it up` : `Started; waiting for ${holderSays(t)} to pick it up`, DAEMON);
+      });
+    },
+    stepFailed(project: string, id: string, key: SetupStepKey, reason: string): void {
+      change(project, id, (t) => {
+        const s = step(t, key);
+        if (!s || s.state === "ok") return;
+        Object.assign(s, { state: "failed", reason, at: deps.now() });
+        save(t, "setup.failed", `${STEP_NAME[key]} failed: ${reason}`, DAEMON);
+      });
+    },
+    /** The operator typed in the task's tab. */
+    operatorTyped(project: string, id: string, text: string): void {
+      change(project, id, (t) => {
+        t.operatorPromptAt = deps.now();
+        delete t.gaveUp;
+        if (t.question && t.question.askedAt < deps.now()) answered(t, text, { role: "operator", via: "tab" });
+        else store.put(t);
+      });
+    },
+    turnEnded(project: string, id: string): void {
+      change(project, id, (t) => {
+        // The stop message must have reached the session: an earlier turn may still have been running.
+        if (!t.stopping || t.messages.some((m) => m.kind === "stop" && m.state === "pending")) return;
+        delete t.stopping;
+        save(t, "task.stopped", `${holderSays(t)} stopped at a safe point`, DAEMON);
+      });
+    },
+    /** A captain sent its crew a message: an answer, or work sent back. */
+    captainSent(project: string, id: string, text: string, by: PlannerActor): void {
+      change(project, id, (t) => {
+        const q = t.question;
+        const parent = parentOf(t);
+        deps.copy?.(t, "message", { from: "captain", text });
+        if (t.finished?.for === "captain") { delete t.finished; store.put(t); }
+        if (t.gaveUp?.for === "captain") { delete t.gaveUp; store.put(t); }
+        if (!q) return;
+        if (q.for === "captain") { answered(t, text, by); return; }
+        // Passed up: only the operator's own words close it, and those came to the captain's tab.
+        if ((parent?.operatorPromptAt ?? 0) > (q.passedUpAt ?? q.askedAt)) {
+          delete t.question;
+          save(t, "question.answered", `Answered by the operator in the captain's tab: ${text}`, { role: "operator", via: "tab" });
+        }
+      });
+    },
+    /** A crew's own lifecycle event, already applied to its `TaskRecord`. */
+    crewEvent(rec: TaskRecord, ev: ControlEvent): void {
+      const t = store.list(rec.project).find((x) => x.holder?.crewTaskId === rec.id);
+      if (!t) return;
+      const by: PlannerActor = { role: "crew", via: "daemon", task: t.id };
+      const open = t.stage === "planning" || t.stage === "progress";
+      switch (ev.type) {
+        case "task.first-turn.confirmed": if (t.setup) internal.stepOk(t.project, t.id, "pickup"); return;
+        case "task.turn.completed": internal.turnEnded(t.project, t.id); return;
+        case "task.blocked":
+          if (!open || ev.permission || rec.state !== "blocked" || t.question?.text === ev.question) return;
+          t.question = { text: ev.question, askedAt: deps.now(), for: reportsTo(t) };
+          save(t, "question.asked", `Asks: ${ev.question}`, by);
+          deps.copy?.(t, "message", { from: holderSays(t), text: `Question: ${ev.question}` });
+          return;
+        case "task.review": case "task.done":
+          if (rec.state !== (ev.type === "task.done" ? "done" : "review")) return;
+          if (ev.type === "task.done" && ev.pr) { setPr(t, ev.pr.url); store.put(t); log(t, "pr.open", `PR open: ${ev.pr.url}`, by); }
+          if (!open || (t.finished && ev.type === "task.done" && ev.source === "approve")) return;
+          finished(t, ev.message ?? (ev.type === "task.review" ? "ready for review" : "finished"), by, undefined, /https:\/\/github\.com\/[^\s]+\/pull\/\d+/.exec(ev.message ?? "")?.[0]);
+          return;
+        case "task.failed":
+          if (!open || rec.state !== "failed") return;
+          t.gaveUp = { reason: ev.error, at: deps.now(), for: reportsTo(t) };
+          delete t.question;
+          if (t.setup) internal.stepFailed(t.project, t.id, "start", ev.error);
+          save({ ...need(t.project, t.id), gaveUp: t.gaveUp, question: undefined }, "report.gave-up", `Gave up: ${ev.error}`, by);
+          return;
+      }
+    },
+    prState(project: string, id: string, state: "open" | "merged" | "closed"): void {
+      change(project, id, (t) => {
+        if (!t.pr || t.pr.state === state) return;
+        t.pr = { ...t.pr, state, at: deps.now() };
+        save(t, `pr.${state}`, `PR ${state}: ${t.pr.url}`, DAEMON);
+      });
+    },
+    settle(project: string, id: string, messageId: string, state: "delivered" | "not-delivered", reason?: string): void {
+      change(project, id, (t) => {
+        const m = t.messages.find((x) => x.id === messageId);
+        if (!m || m.state === state || m.state === "delivered") return;
+        Object.assign(m, { state, settledAt: deps.now(), ...(reason ? { reason } : {}) });
+        save(t, `message.${state}`, `Message (${m.kind}) ${state === "delivered" ? "delivered" : `not delivered: ${reason ?? "unknown"}`}`, DAEMON);
+      });
+    },
+    /** A message from the daemon to a task's session (a crew's report to its captain). */
+    post(project: string, id: string, kind: PlannerMessage["kind"], from: string, text: string): void {
+      change(project, id, (t) => { message(t, kind, from, text); store.put(t); });
+    },
+    /** Boot: a start that was running when the daemon stopped cannot be trusted; it is offered again. */
+    recover(project: string): void {
+      for (const t of store.list(project)) {
+        if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
+      }
+    },
+    /** A due date passed while the task was open. */
+    roll(project: string, today: Day): void {
+      for (const t of store.list(project)) {
+        if (!t.due || t.due >= today || t.rolledFor === t.due || t.stage === "done" || t.stage === "dropped") continue;
+        t.rollovers++;
+        t.rolledFor = t.due;
+        save(t, "task.rolled", `Its due date ${t.due} passed`, DAEMON);
+      }
+    },
+  };
+
+  return { apply, tells, internal };
+}
+
+const STEP_NAME: Record<SetupStepKey, string> = { saved: "saving", judge: "judging how hard it is", start: "starting the session", pickup: "picking the task up" };
+
+export type PlannerEngine = ReturnType<typeof createPlannerEngine>;
