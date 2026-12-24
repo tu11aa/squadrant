@@ -593,3 +593,20 @@ it("a prompt the session set for itself does not accept its plan or answer its q
   await a.act({ type: "task.accept-plan", id: "t1" }, captain);
   expect(a.planner.events("alpha", { task: "t1" }).at(-1)!.by).toEqual({ role: "operator", via: "tab", word: "yes, build it" });
 });
+
+describe("a crew's next permission prompt (#1312)", () => {
+  it("is announced once with its own text", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1");
+    const crew = x.s.crews["crew-t1"]!;
+    const dialog = async (question: string) => {
+      x.s.crews["crew-t1"] = { ...crew, state: "blocked", question, blockedOnPermission: true };
+      x.s.activity["crew:crew-t1"] = "waiting"; x.s.activityAt["crew:crew-t1"] = x.s.now;
+      await x.tick(16_000); await x.tick();
+    };
+    await x.tick();
+    await dialog("run Bash(a)");
+    await dialog("run signal_done");
+    expect(x.s.operator.filter((m) => m.includes("has an open dialog")).map((m) => m.replace(/.*has an open dialog: (.*?)( \(.*)?$/, "$1"))).toEqual(["run Bash(a)", "run signal_done"]);
+  });
+});

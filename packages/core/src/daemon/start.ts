@@ -26,6 +26,8 @@ import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendD
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
+import { applyKeptReports } from "../crew-signal.js";
+import { PERMISSION_ANSWERED_NOTE } from "../state-machine.js";
 import { writeExitMarker, consumeExitMarker, writeRunningMarker, readRunningMarker, removeRunningMarker } from "./exit-marker.js";
 import { formatDownAlertText } from "./down-alert.js";
 import { projectHealth, deriveCaptainState, type ComponentHealth } from "../liveness.js";
@@ -110,9 +112,9 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   const d = createDaemon({
     store, now: () => Date.now(), isPidAlive, notify, taskTimeoutMs, takeoverNudgeHours: ctx.takeoverNudgeHours,
     awakeElapsed: suspensions?.awakeElapsed, timersPaused: suspensions?.paused,
-    onEvent: (rec, ev) => {
+    onEvent: (rec, ev, at) => {
       if (observer) feedEvent(observer, rec, ev);
-      planner.onCrewEvent(rec, ev);
+      planner.onCrewEvent(rec, ev, at);
     },
     isSurfaceAlive: surfaceProbe,
     resendFirstTurn: ctx.resendFirstTurn,
@@ -288,9 +290,20 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Boot recovery ─────────────────────────────────────────────────────────
 
+  const applyKept = () => applyKeptReports(stateRoot, (req) => d.handle(req), log)
+    ?.catch((e: unknown) => log(`applying kept reports failed: ${(e as Error).message}`));
+  // #1312: no hook fires when a permission prompt is answered; the session's status does.
+  ctx.activity.onAnswered = (s) => {
+    if (s.role !== "crew" || !s.paneKey.startsWith("crew:")) return;
+    void d.handle({ kind: "event", project: s.project, event: { type: "task.progress", id: s.paneKey.slice("crew:".length), note: PERMISSION_ANSWERED_NOTE } })
+      .catch((e: unknown) => log(`answered prompt of ${s.paneKey}: ${(e as Error).message}`));
+  };
+
   void (async () => {
     try { planner.boot(); }
     catch (e) { log(`planner boot failed: ${(e as Error).message}`); }
+    const kept = applyKept(); // before reconcile: what a crew said counts before what its tab looks like now
+    if (kept) await kept;
     try { await d.reconcile(); }
     catch (e) { log(`reconcile on boot failed: ${(e as Error).message}`); }
 
@@ -573,6 +586,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       sweeping = true;
       ctx.lastSweepAt.value = Date.now();
       tickClock(); // detect a wake BEFORE the sweep reads awake time
+      void applyKept(); // one kept just after boot
       observer?.syncSessions(store.listAll().filter((r) => !TERMINAL_STATES.has(r.state)).map((r) => ({ project: r.project, id: r.id })));
       void d.sweep()
         .catch((e: unknown) => log(`sweep failed: ${(e as Error).message}`))

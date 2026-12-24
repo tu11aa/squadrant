@@ -101,6 +101,7 @@ export function createSquadrantAutoGate(deps: SquadrantAutoGateDeps): SquadrantA
       id: taskId,
       reason: ctx.reason,
       question: `crew needs permission to run ${ctx.tool}`,
+      permission: true,
     };
     await deps.sendBlocked(project, event);
   };

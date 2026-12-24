@@ -432,7 +432,8 @@ export function createPlanner(deps: PlannerDeps) {
       // A silent captain is one notice, however often it runs and stops again until someone says something.
       if (!w) { if (!t.nudge?.silentAt) announced.delete(k); continue; }
       if (now - w.since < (SETTLE_MS[w.kind] ?? 0)) continue;
-      const mark = w.kind === "dialog" || w.kind === "lost" ? w.kind : `${w.kind}:${w.since}`;
+      // #1312: a dialog is told apart by its words; its time moves with every reading of the session.
+      const mark = w.kind === "lost" ? w.kind : w.kind === "dialog" ? `dialog:${w.text}` : `${w.kind}:${w.since}`;
       if (announced.get(k) === mark) continue;
       announced.set(k, mark);
       if (first) continue; // after a daemon restart nothing here is new
@@ -647,7 +648,7 @@ export function createPlanner(deps: PlannerDeps) {
       const tells = engine.tells(t);
       return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : [])].join("\n");
     },
-    onCrewEvent(rec: TaskRecord, ev: ControlEvent): void { if (enabled(rec.project)) internal.crewEvent(rec, ev); },
+    onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void { if (enabled(rec.project)) internal.crewEvent(rec, ev, at); },
     /**
      * A crew notice in a project that runs the commander never goes to the commander's pane: a captain's crew
      * reports to that captain, and any other crew shows in the records. True ⇒ taken care of here.

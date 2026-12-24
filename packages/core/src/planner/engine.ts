@@ -648,12 +648,12 @@ export function createPlannerEngine(deps: EngineDeps) {
     }
   }
 
-  function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string): void {
+  function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string, at = deps.now()): void {
     delete t.setup; // it is clearly up, whatever a step said
-    t.finished = { note, ...(report ? { report } : {}), at: deps.now(), for: reportsTo(t) };
+    t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t) };
     if (pr) setPr(t, pr);
     delete t.question; delete t.gaveUp;
-    save(t, "report.finished", `Finished: ${note}`, by);
+    save(t, "report.finished", `Finished: ${note}`, by, at);
     deps.copy?.(t, "result");
   }
   function setPr(t: PlannerTask, url: string): void {
@@ -1102,7 +1102,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       });
     },
     /** A crew's own lifecycle event, already applied to its `TaskRecord`. */
-    crewEvent(rec: TaskRecord, ev: ControlEvent): void {
+    crewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void {
       const t = store.list(rec.project).find((x) => x.holder?.crewTaskId === rec.id);
       if (!t) return;
       const by: PlannerActor = { role: "crew", via: "daemon", task: t.id };
@@ -1122,7 +1122,7 @@ export function createPlannerEngine(deps: EngineDeps) {
           if (ev.type === "task.done" && ev.pr) { setPr(t, ev.pr.url); store.put(t); log(t, "pr.open", `PR open: ${ev.pr.url}`, by); }
           if (t.finished && ev.type === "task.done" && ev.source === "approve") return;
           if (hasEnded(t)) { log(t, "report.finished", `Finished after the task was ${t.stage === "done" ? "marked done" : "dropped"}: ${ev.message ?? "finished"}`, by); return; }
-          finished(t, ev.message ?? (ev.type === "task.review" ? "ready for review" : "finished"), by, undefined, /https:\/\/github\.com\/[^\s]+\/pull\/\d+/.exec(ev.message ?? "")?.[0]);
+          finished(t, ev.message ?? (ev.type === "task.review" ? "ready for review" : "finished"), by, undefined, /https:\/\/github\.com\/[^\s]+\/pull\/\d+/.exec(ev.message ?? "")?.[0], at); // `at`: its own time, for a report that waited for the daemon
           return;
         case "task.failed":
           if (rec.state !== "failed") return;

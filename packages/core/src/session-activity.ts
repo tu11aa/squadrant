@@ -144,6 +144,8 @@ export class ActivityTracker implements ActivitySink {
   private readonly busyStaleMs: number;
   /** Set by the host after construction; see TrackerOpts.onGone. */
   onGone?: (s: SessionActivity) => void;
+  /** #1312: the session's status file went from waiting to busy: a dialog was answered and its turn goes on. */
+  onAnswered?: (s: SessionActivity) => void;
 
   constructor(opts: TrackerOpts = {}) {
     this.path = opts.path;
@@ -308,6 +310,9 @@ export class ActivityTracker implements ActivitySink {
     // The adapter re-reads every file each poll: an unchanged reading must not rewrite activity.json.
     const same = (["pid", "procStart", "activity", "waitingFor", "backgroundWork", "source", "at"] as const).every((k) => next[k] === pane[k]);
     if (!same) { this.panes.set(pane.paneKey, next); this.persist(); }
+    if (pane.activity === "waiting" && next.activity === "busy") {
+      try { this.onAnswered?.(next); } catch { /* observer must never break a file signal */ }
+    }
     return "applied";
   }
 
