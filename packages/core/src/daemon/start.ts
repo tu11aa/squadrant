@@ -651,6 +651,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       const ppid = process.ppid;
       const uptimeMs = Math.round(process.uptime() * 1000);
       const inFlight = inFlightDelivery();
+      planner.stop();
       log(
         `exit pid=${process.pid} reason=${reason} ppid=${ppid} launchd=${ppid === 1} ` +
         `uptimeMs=${uptimeMs} inFlightDelivery=${inFlight ? `${inFlight.project}#${inFlight.seq}(defers=${inFlight.deferCount})` : "none"}`,

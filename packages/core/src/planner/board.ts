@@ -2,7 +2,7 @@
 import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
-  type PlannerColumn, type PlannerHolder, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
   PLANNER_STAYS,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
@@ -64,6 +64,12 @@ export const inOwnTab = (h: PlannerHolder): boolean => !!h.crewTaskId || (!!h.si
 /** How long a session may take to end its turn after its task ended before the card says that it is still open. */
 const CLOSING_MS = 60_000;
 
+/** The step of the Done workflow that its session works on now. */
+export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
+
+/** A step of a Done that is not carried out any more: nobody may get it now. */
+export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && m.at < (sessionStep(t)?.at ?? Infinity);
+
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
 export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {
   if (t.stage !== "planning" && t.stage !== "progress") return undefined;
@@ -77,12 +83,18 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
     return captain ? { ...w, where: `${captain} or ${where}` } : w;
   }
   if (t.gaveUp?.for === "operator") return at("gave-up", t.gaveUp.reason, t.gaveUp.at);
-  if (t.finished?.for === "operator") return at("finished", t.finished.note, t.finished.at);
+  const stuck = t.finishing?.steps.find((s) => s.state === "failed");
+  if (stuck) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
+  // While Done is being carried out only a step that was given to the session can need its session, or the operator.
+  if (t.finishing && !sessionStep(t)) return undefined;
+  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.finished.note, t.finished.at);
   if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
   if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
   if (t.nudge?.silentAt && light === "idle" && !t.question && !t.finished && !t.gaveUp) return at("silent", "ended its turn without a report", t.nudge.silentAt);
+  // squadrant is reopening it for a step of Done.
+  if (t.finishing && t.op?.what === "reopen" && !t.op.failed) return undefined;
   // A child's lost session is its captain's business.
   if (!parent && t.holder && !t.stopping && (light === "closed" || light === "failed") && !t.setup) {
     return at("lost", light === "closed" ? "its session is closed and can be resumed" : (f.crew?.error ?? "its session failed"), f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
@@ -92,12 +104,12 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
 
 /** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
 export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
-  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.stage;
+  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.finishing ? "done" : t.stage;
 }
 
 export interface BoardInput {
   now: number;
-  projects: { name: string; scope: string; commander?: SessionActivity }[];
+  projects: { name: string; scope: string; commander?: SessionActivity; workflow?: string[]; workflowError?: string }[];
   tasks: PlannerTask[];
   goals: PlannerGoal[];
   factsOf(t: PlannerTask): SessionFacts;
@@ -173,7 +185,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
   });
   return {
     at: i.now, today,
-    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander) })),
+    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}) })),
     tasks: cards, goals, loose: i.loose,
   };
 }
