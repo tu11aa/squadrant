@@ -149,8 +149,22 @@ export function createPlanner(deps: PlannerDeps) {
         else if (entry) copyMessage(deps.docsRoot, t, entry, deps.now());
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
     },
+    failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
   });
   const { internal } = engine;
+
+  /** The card and the history have it already. The operator gets a notice; a commander or a captain who asked, a message. */
+  function tellFailure(t: PlannerTask, what: string, reason: string, by?: PlannerActor): void {
+    const text = `${t.id} "${t.title}": ${what} failed. ${reason}`;
+    deps.log(`planner: ${t.project}/${text}`);
+    deps.toOperator(t.project, t.id, text);
+    if (by?.role === "commander" || by?.via === "commander") forget(deps.toCommander(t.project, text), `telling the commander about ${t.project}/${t.id}`);
+    else if (by?.role === "captain" && by.task) {
+      const c = store.get(t.project, by.task);
+      // A message about a message that failed would only fail again.
+      if (c && !hasEnded(c)) internal.post(t.project, c.id, "note", "daemon", text);
+    }
+  }
 
   // ── effects ────────────────────────────────────────────────────────────────
 
@@ -194,6 +208,18 @@ export function createPlanner(deps: PlannerDeps) {
     for (const m of missed) internal.settle(project, id, m.id, "delivered");
   }
 
+  /** A reopen or a close: the record says it is on until it is done or has failed. */
+  async function session(project: string, id: string, what: "reopen" | "close", f: () => Promise<void>): Promise<void> {
+    try {
+      await f();
+      internal.opDone(project, id, what);
+    } catch (e) {
+      const why = (e as Error).message;
+      for (const m of store.get(project, id)?.messages ?? []) if (m.state === "pending") internal.settle(project, id, m.id, "not-delivered", why);
+      internal.opFailed(project, id, what, why);
+    }
+  }
+
   /** The daemon must follow the operator's session before it can tell when it is idle and when it has ended. */
   function intoRole(project: string, id: string): void {
     const h = store.get(project, id)?.holder;
@@ -206,6 +232,7 @@ export function createPlanner(deps: PlannerDeps) {
   async function start(project: string, id: string): Promise<void> {
     const t = store.get(project, id);
     if (!t?.setup) return;
+    const before = t.holder && { ...t.holder };
     try {
       const host = deps.host();
       if (!host) throw new Error("the daemon has no way to open sessions");
@@ -214,7 +241,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!(t.holder && isUp(t))) await host.start(project, id);
       internal.stepOk(project, id, "start");
     } catch (e) {
-      internal.stepFailed(project, id, "start", (e as Error).message);
+      internal.stepFailed(project, id, "start", (e as Error).message, { before });
     }
   }
 
@@ -224,17 +251,10 @@ export function createPlanner(deps: PlannerDeps) {
   function carryOut(e: PlannerEffect): void {
     if (e.kind === "chat") {
       void deps.toCommander(e.project, `${e.text}\n\n(The operator wrote this in the chat box of the board and reads the answer there, not in this tab. Answer with planner_do, action {"type":"chat.reply","text":"..."}.)`, "dashboard")
-        .catch((err: unknown) => deps.log(`planner: chat for ${e.project} failed: ${(err as Error).message}`));
+        .catch((err: unknown) => internal.chatFailed(e.project, (err as Error).message));
       return;
     }
     const { project, task: id } = e;
-    const failed = (what: string) => (err: unknown) => {
-      const why = (err as Error).message;
-      deps.log(`planner: ${what} ${project}/${id} failed: ${why}`);
-      const t = store.get(project, id);
-      for (const m of t?.messages ?? []) if (m.state === "pending") internal.settle(project, id, m.id, "not-delivered", why);
-      deps.toOperator(project, id, `${id}: ${what} failed. ${why}`);
-    };
     const host = deps.host();
     switch (e.kind) {
       case "judge": {
@@ -246,13 +266,21 @@ export function createPlanner(deps: PlannerDeps) {
       case "start": forget(exclusive(project, id, () => start(project, id)), `starting ${project}/${id}`); return;
       case "into-role": intoRole(project, id); return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
-      case "resume": forget(exclusive(project, id, () => reopen(project, id)).catch(failed("reopening the session")), `reopening ${project}/${id}`); return;
-      case "close": if (host) forget(exclusive(project, id, async () => { await host.close(project, id); await closed(project, id); }).catch(failed("closing the session")), `closing ${project}/${id}`); return;
+      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", () => reopen(project, id))), `reopening ${project}/${id}`); return;
+      case "close":
+        forget(exclusive(project, id, () => session(project, id, "close", async () => {
+          if (!host) throw new Error("the daemon has no way to close sessions");
+          await host.close(project, id); await closed(project, id);
+        })), `closing ${project}/${id}`);
+        return;
       case "pick": {
-        if (!host) return;
         const k = key(project, id);
         picking.add(k);
-        forget(host.pick(project, id, e.option).catch(failed("answering the dialog")).finally(() => picking.delete(k)), `the dialog of ${project}/${id}`);
+        const pick = async () => {
+          if (!host) throw new Error("the daemon has no way to reach sessions");
+          await host.pick(project, id, e.option);
+        };
+        forget(pick().then(() => internal.opDone(project, id, "answer"), (err: Error) => internal.opFailed(project, id, "answer", err.message)).finally(() => picking.delete(k)), `the dialog of ${project}/${id}`);
         return;
       }
     }
@@ -279,6 +307,8 @@ export function createPlanner(deps: PlannerDeps) {
       } catch (e) {
         if (deps.now() - m.at < DELIVER_FOR_MS) return; // tried again
         internal.settle(t.project, t.id, m.id, "not-delivered", (e as Error).message);
+        // A note the daemon wrote about a failure is not tried again.
+        if (!(m.from === "daemon" && m.kind === "note")) internal.opFailed(t.project, t.id, "message", (e as Error).message, m.by);
         lastTry.delete(k);
       }
     }), `a message to ${k}`);
@@ -428,6 +458,8 @@ export function createPlanner(deps: PlannerDeps) {
     const p = need(project);
     internal.syncScope(p);
     let a = parseAction(action);
+    // Known at once, so refused at once. A start records its failed step instead: the task is saved first.
+    if (["task.resume", "task.close-session", "task.pick"].includes(a.type) && !deps.host()) throw new Error("the daemon has no way to reach sessions");
     if (a.type === "session.take") {
       // A session says who it is; what it says is checked against what runs, and the folder and socket come from there.
       const id = a.sessionId;
@@ -468,7 +500,7 @@ export function createPlanner(deps: PlannerDeps) {
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
     /** A crew that could not be spawned: its step says why. */
-    startFailed: (project: string, id: string, reason: string) => internal.stepFailed(need(project), id, "start", reason),
+    startFailed: (project: string, id: string, reason: string) => internal.stepFailed(need(project), id, "start", reason, { quiet: true }),
     startOk: (project: string, id: string) => internal.stepOk(need(project), id, "start"),
     holder: (project: string, id: string, h: Omit<PlannerHolder, "startedBy" | "startedAt">, inPlace = false) => {
       const t = store.get(need(project), id);

@@ -66,6 +66,9 @@ export function runningClaudeSessions(alive: ReturnType<typeof createAliveCheck>
   return out.filter((s) => up.has(s.pid)).map(({ pid: _pid, ...s }) => s);
 }
 
+/** #1306: does an agent run this conversation now, by its own status file with a verified pid? */
+export const claudeSessionRuns = (sessionId: string): boolean => runningClaudeSessions(createAliveCheck()).some((s) => s.sessionId === sessionId);
+
 /** The dashboard will read the board every few seconds; the list of sessions need not be newer than this. */
 const SESSIONS_FRESH_MS = 2000;
 

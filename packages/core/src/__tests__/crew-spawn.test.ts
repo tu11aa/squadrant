@@ -2296,11 +2296,11 @@ describe("runCrewClose", () => {
     (runtime.closePane as any).mockRejectedValue(new Error("confirmation_required"));
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
-      await runCrewClose(PROJECT, "crew-1", runtime, "ws:1", {
+      await expect(runCrewClose(PROJECT, "crew-1", runtime, "ws:1", {
         listTasks: vi.fn().mockResolvedValue([]),
         emitEvent: vi.fn(),
         closeCodexThread: vi.fn(),
-      });
+      })).rejects.toThrow(/tab could not be closed: confirmation_required/);
       expect(stderrSpy.mock.calls.map((c) => c[0]).join("")).toMatch(/pane close failed: confirmation_required/);
     } finally {
       stderrSpy.mockRestore();

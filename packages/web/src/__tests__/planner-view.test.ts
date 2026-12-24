@@ -194,3 +194,12 @@ it("a captain is called what its tab is called", () => {
   const held = (role: string) => card("t1", { holder: { role, name: "t1-test-task", agent: "claude" } });
   expect([holderName(held("captain")), holderName(held("crew")), holderName(card("t2"))]).toEqual(["⚓ alpha:t1-test-task", "crew t1-test-task", "nobody"]);
 });
+
+it("#1306: a card says what failed and why, with Try again, and no retry where it cannot work", () => {
+  const { askHtml, actsHtml } = new Function("M", "S", "MOVES", "COLS", `${VIEW_SCRIPT}${CARD_SCRIPT}; return {askHtml,actsHtml};`)(model([]), { drafts: {}, dialogs: {} }, PLANNER_MOVES, []) as Any;
+  const failed = (what: string) => card("t1", { op: { what, failed: "its tab runs 'vim'" }, holder: { role: "captain", name: "t1", agent: "claude" } });
+  expect(askHtml(failed("reopen"), "board")).toContain("Resuming failed</div><p style=\"margin:0\">its tab runs 'vim'");
+  expect(actsHtml(failed("reopen"), "board")).toContain('data-act="retry"');
+  expect(actsHtml(failed("answer"), "board")).not.toContain('data-act="retry"');
+  expect(askHtml(card("t1", { closing: { failed: "held" } }), "board")).toContain("Closing failed");
+});

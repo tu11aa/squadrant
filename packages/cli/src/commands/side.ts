@@ -14,6 +14,7 @@ import {
 } from "@squadrant/agents";
 import { resolveCaptainWorkspace, sendFirstTurnWhenReady } from "@squadrant/workspaces";
 import { resolveTextInput } from "@squadrant/shared";
+import { claudeSessionRuns } from "../lib/planner-host.js";
 import { watchClaudeSideBoot } from "../lib/first-turn-peer.js";
 import { withSessionDelivery } from "../lib/session-delivery-factory.js";
 import {
@@ -90,7 +91,7 @@ export function sideDeps(project: string, agentName: string, role: string, topic
   // Claude takes the first turn as a launch-time init prompt; other agents keep the pane path.
   const watchBoot = agentName === "claude" ? (pane: PaneRef) => watchClaudeSideBoot(runtime, pane) : undefined;
 
-  return { config, deps: { runtime, agentCmdFactory, sendFirstTurn, ...(watchBoot ? { watchBoot } : {}) } };
+  return { config, deps: { runtime, agentCmdFactory, sendFirstTurn, agentRuns: claudeSessionRuns, ...(watchBoot ? { watchBoot } : {}) } };
 }
 
 export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef> {
@@ -115,7 +116,7 @@ export function runSideDone(project: string, name: string): SideRecord {
 
 /**
  * #1065: `squadrant launch <project>` (re)created the captain workspace — resume every
- * unfinished side session that is not already in a live tab. Opt out with
+ * unfinished side session whose agent is not running. Opt out with
  * `defaults.sideAutoResume: false`. One failure never stops the others.
  */
 export async function runSideAutoResume(project: string, log: (line: string) => void): Promise<void> {
@@ -124,11 +125,12 @@ export async function runSideAutoResume(project: string, log: (line: string) => 
   const records = listSideRecords(stateRoot(), project).filter((r) => !r.plannerTask);
   const open = records.filter((r) => r.state === "open");
   if (open.length === 0) return;
-  const live = new Set((await runSideList(project).catch(() => [])).map((s) => s.name));
-  for (const r of open.filter((x) => !live.has(x.name) && !x.sessionId)) {
+  const tabs = new Set((await runSideList(project).catch(() => [])).map((s) => s.name));
+  const running = new Set(open.filter((r) => r.sessionId && claudeSessionRuns(r.sessionId)).map((r) => r.name));
+  for (const r of open.filter((x) => !tabs.has(x.name) && !x.sessionId)) {
     log(`side '${r.name}' is unfinished but its agent '${r.agent}' cannot be resumed — 'squadrant side done ${project} ${r.name}' to drop it`);
   }
-  for (const r of sidesToResume(records, live)) {
+  for (const r of sidesToResume(records, running)) {
     try {
       const pane = await runSideResume(project, r.name);
       log(`✔ resumed side session '${pane.title}' (${r.role})`);

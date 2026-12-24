@@ -27,6 +27,7 @@ import {
   workspaceTitles,
 } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
+import { clearForReopen } from "./session-alive.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { roleEnvPrefix } from "./router/env.js";
 import { SIDE_SESSION_ENV } from "./permission-gate.js";
@@ -179,9 +180,9 @@ export function noteSideHandoff(stateRoot: string, project: string, from: string
   return markSideFinished(stateRoot, project, from.slice("side:".length), "handoff");
 }
 
-/** Unfinished side sessions that auto-resume can bring back: open, not in a live tab, with a session to resume. */
-export function sidesToResume(records: SideRecord[], liveNames: ReadonlySet<string>): SideRecord[] {
-  return records.filter((r) => r.state === "open" && !liveNames.has(r.name) && !!r.sessionId);
+/** Unfinished side sessions that auto-resume can bring back: open, with a session to resume that no agent runs. */
+export function sidesToResume(records: SideRecord[], running: ReadonlySet<string>): SideRecord[] {
+  return records.filter((r) => r.state === "open" && !running.has(r.name) && !!r.sessionId);
 }
 
 export interface SideListRow {
@@ -253,6 +254,8 @@ export interface SideSpawnDeps {
   watchBoot?: (pane: PaneRef) => Promise<{ booted: boolean }>;
   /** #1298: called with the finished record before the tab is opened; a throw stops the spawn. */
   beforeLaunch?: (rec: SideRecord) => Promise<void>;
+  /** #1306: does an agent process run this session id right now? */
+  agentRuns?: (sessionId: string) => boolean;
 }
 
 async function requireCaptain(config: SquadrantConfig, project: string, runtime: RuntimeDriver) {
@@ -301,7 +304,7 @@ async function launchSideTab(
   deps: SideSpawnDeps,
   workspaceId: string,
   o: { direction: PanePlacement; session?: SideSessionLaunch; initPath?: string; firstTurn?: string },
-): Promise<PaneRef> {
+): Promise<PaneRef & { booted: boolean }> {
   const { runtime } = deps;
   // Only claude (the agent with a boot watcher) honours a pinned socket. The pin is recorded next to
   // init.md so a later send never falls back to the pane once claude has exited (#1096); if it cannot
@@ -330,7 +333,7 @@ async function launchSideTab(
       process.stderr.write(`⚠️  First turn not delivered to side session '${rec.name}' — use 'squadrant side send ${rec.project} ${rec.name}' to send the topic.\n`);
     }
   }
-  return { ...pane, title };
+  return { ...pane, title, booted };
 }
 
 export async function runSideSpawn(
@@ -358,7 +361,7 @@ export async function runSideSpawn(
     const wantTitle = sideRecordTitle({ project: input.project, name: input.name, role: input.role });
     if (existing.some((s) => s.title === wantTitle)) {
       throw new Error(
-        `Side session '${input.name}' already exists for ${input.project}.`,
+        `Side session '${input.name}' already exists for ${input.project}. If its agent has ended, resume it with 'squadrant side resume ${input.project} ${input.name}'.`,
       );
     }
     if (unfinished.some((r) => r.name === input.name)) {
@@ -433,12 +436,13 @@ export async function runSideSpawn(
   }
   await deps.beforeLaunch?.(rec);
 
-  return launchSideTab(rec, config, deps, captain.id, {
+  const { booted: _, ...pane } = await launchSideTab(rec, config, deps, captain.id, {
     direction: input.direction ?? "tab",
     ...(rec.sessionId ? { session: { kind: "new", id: rec.sessionId } } : {}),
     ...(initPath ? { initPath } : {}),
     firstTurn,
   });
+  return pane;
 }
 
 /**
@@ -465,21 +469,23 @@ export async function runSideResume(
     throw new Error(`Side session '${rec.name}' runs agent '${rec.agent}', which squadrant cannot resume (no recorded session to reopen). Mark it finished with 'squadrant side done ${rec.project} ${rec.name}'.`);
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
-  const surfaces = await deps.runtime.listSurfaces(captain.id);
-  if (surfaces.some((s) => s.title === sideRecordTitle(rec))) {
-    throw new Error(`Side session '${rec.name}' is already open in a tab. Use 'squadrant side send ${rec.project} ${rec.name}'.`);
-  }
+  const tab = (await deps.runtime.listSurfaces(captain.id)).find((s) => s.title === sideRecordTitle(rec));
+  await clearForReopen(deps, { what: `Side session '${rec.name}'`, sessionId: rec.sessionId, tab });
   if (ownWorktree(rec.role) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }
   const initPath = input.message
     ? writeSideInitPrompt({ stateRoot: root, project: rec.project, name: rec.name, text: frameMessage({ from: "daemon", project: rec.project, kind: "side.resume" }, input.message) }).initPath
     : undefined;
-  const pane = await launchSideTab(rec, config, deps, captain.id, {
+  const { booted, ...pane } = await launchSideTab(rec, config, deps, captain.id, {
     direction: input.direction ?? "tab",
     session: { kind: "resume", id: rec.sessionId },
     ...(initPath ? { initPath } : {}),
   });
+  // Claude draws no input box when it cannot reopen the conversation: that is not a resume.
+  if (!booted && !deps.agentRuns?.(rec.sessionId)) {
+    throw new Error(`claude did not come up in the tab '${pane.title}'; look at that tab for its own message`);
+  }
   writeSideRecord(root, { ...rec, lastActiveAt: new Date().toISOString() });
   return pane;
 }
@@ -543,9 +549,11 @@ export async function runSideClose(
     );
   }
   // closePane force-closes the surface, which tears down the agent's pty (#895).
+  let tabLeft: Error | undefined;
   try {
     await runtime.closePane(pane);
   } catch (e) {
+    tabLeft = e as Error;
     process.stderr.write(`(pane close failed: ${(e as Error).message})\n`);
   }
   // #1065: closing is a deliberate end — keep the record (finished, never auto-resumed);
@@ -566,4 +574,6 @@ export async function runSideClose(
       }
     }
   }
+  // The cleanup above is done either way; a tab that is still there is not a close that worked.
+  if (tabLeft) throw new Error(`Side session '${name}' was marked finished, but its tab could not be closed: ${tabLeft.message}`);
 }
