@@ -43,6 +43,8 @@ export interface PlannerHost {
   /** The pull request of the branch checked out in `cwd`, when there is one. */
   prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
   sessions(): RunningSession[];
+  /** #1306: does an agent process run this conversation now? Asked when nothing else tells. */
+  runs?(sessionId: string): boolean;
   /** The options of the dialog that is open in the crew's tab; empty when none is. */
   options(project: string, task: string): Promise<string[]>;
   /** Bring the task's tab to the front. Only ever on the operator's own click. */
@@ -107,7 +109,13 @@ export function createPlanner(deps: PlannerDeps) {
 
   const factsOf = (t: PlannerTask): SessionFacts => {
     const id = t.holder?.crewTaskId;
-    return id ? { crew: deps.crew(t.project, id), activity: deps.activity(`crew:${id}`) } : { activity: deps.activity(taskPaneKey(t.project, t.id)) };
+    if (!id) return { activity: deps.activity(taskPaneKey(t.project, t.id)) };
+    const crew = deps.crew(t.project, id);
+    let activity = deps.activity(`crew:${id}`);
+    // #1306: a restarted daemon knows nothing of an agent that ended before; its own status files do.
+    const sessionId = crew?.sessionId ?? t.holder?.sessionId;
+    if (!activity && crew?.provider === "claude" && sessionId && deps.host()?.runs?.(sessionId) === false) activity = { activity: "gone" } as SessionActivity;
+    return { crew, activity };
   };
   const parentOf = (t: PlannerTask) => (t.parent ? store.get(t.project, t.parent) : undefined);
   const view = (t: PlannerTask) => {
@@ -374,6 +382,8 @@ export function createPlanner(deps: PlannerDeps) {
       if (announced.get(k) === mark) continue;
       announced.set(k, mark);
       if (first) continue; // after a daemon restart nothing here is new
+      // cmux keeps one notice per tab: "stopped" must not replace the one that says why resuming failed.
+      if (w.kind === "lost" && t.op?.failed) continue;
       const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped" }[w.kind];
       deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }

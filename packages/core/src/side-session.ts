@@ -470,7 +470,7 @@ export async function runSideResume(
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
   const tab = (await deps.runtime.listSurfaces(captain.id)).find((s) => s.title === sideRecordTitle(rec));
-  await clearForReopen(deps, { what: `Side session '${rec.name}'`, sessionId: rec.sessionId, tab });
+  await clearForReopen(deps, { what: `${rec.role === "captain" ? "Captain" : rec.role === "crew" ? "Crew" : "Side session"} '${rec.name}'`, sessionId: rec.sessionId, tab });
   if (ownWorktree(rec.role) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }

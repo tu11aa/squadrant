@@ -33,6 +33,9 @@ export function lightOf(t: PlannerTask, f: SessionFacts): SessionLight {
   if (!t.holder.crewTaskId) return activityLight(f.activity);
   const c = f.crew;
   if (!c) return "closed";
+  // #1306: its agent has exited, whatever the record still says.
+  const a = f.activity?.activity;
+  if ((a === "ended" || a === "gone") && c.state !== "submitted" && c.state !== "failed") return "closed";
   switch (c.state) {
     case "submitted": return "starting";
     case "failed": return "failed";

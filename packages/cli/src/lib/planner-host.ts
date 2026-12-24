@@ -90,7 +90,12 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
   const cmux = (args: string[]) => new Promise<void>((resolve, reject) => {
     execFile(resolveCmuxBin(), args, { timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
   });
+  let running: { at: number; ids: Set<string> } | undefined;
   return {
+    runs(sessionId) {
+      if (!running || Date.now() - running.at >= SESSIONS_FRESH_MS) running = { at: Date.now(), ids: new Set(runningClaudeSessions(alive).map((s) => s.sessionId)) };
+      return running.ids.has(sessionId);
+    },
     start: async (project, id) => { await task("_start", project, id); },
     resume: async (project, id, message) => { await task("_resume", project, id, [], message ?? ""); },
     deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
