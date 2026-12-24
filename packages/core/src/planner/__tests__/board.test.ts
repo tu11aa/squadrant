@@ -78,15 +78,27 @@ describe("where am I", () => {
 });
 
 describe("a card's worktree", () => {
-  it("is where its open session works, outside the project's own checkout", () => {
+  it("is where its session works when that is a worktree on disk, in every column, until there is a PR", () => {
     const x = world();
+    const wt = "/repo/alpha/.worktrees/alpha-t1";
+    x.w.worktrees.push(wt);
     x.act({ type: "task.create", title: "Own", start: true, difficulty: "easy" });
-    x.run("t1", "crew", { cwd: "/repo/alpha/.worktrees/alpha-t1" });
-    x.act({ type: "task.create", title: "Main", start: true, difficulty: "easy" });
-    x.run("t2", "crew", { cwd: "/repo/alpha" });
-    expect(x.card("t1").worktree).toBe("/repo/alpha/.worktrees/alpha-t1");
+    x.run("t1", "crew", { cwd: wt });
+    x.act({ type: "task.create", title: "Sub-folder", start: true, difficulty: "easy" });
+    x.run("t2", "crew", { cwd: "/repo/alpha/packages/api" });
+    expect(x.card("t1").worktree).toBe(wt);
     expect(x.card("t2").worktree).toBeUndefined();
     x.act({ type: "task.done", id: "t1" });
+    expect(x.card("t1").worktree).toBe(wt);
+    x.w.worktrees.pop();
+    expect(x.card("t1").worktree).toBeUndefined();
+  });
+  it("gives way to the PR", () => {
+    const x = world();
+    x.w.worktrees.push("/wt");
+    x.act({ type: "task.create", title: "PR", start: true, difficulty: "easy" });
+    x.run("t1", "crew", { cwd: "/wt" });
+    x.act({ type: "report.finished", id: "t1", note: "ok", pr: "https://github.com/o/r/pull/7" }, { role: "crew", via: "mcp", task: "t1" });
     expect(x.card("t1").worktree).toBeUndefined();
   });
 });

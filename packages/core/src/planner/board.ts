@@ -97,11 +97,12 @@ export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): P
 
 export interface BoardInput {
   now: number;
-  projects: { name: string; scope: string; path?: string; commander?: SessionActivity }[];
+  projects: { name: string; scope: string; commander?: SessionActivity }[];
   tasks: PlannerTask[];
   goals: PlannerGoal[];
   factsOf(t: PlannerTask): SessionFacts;
   loose: PlannerLooseSession[];
+  isWorktree(dir: string): boolean;
 }
 
 // The key of each is its last captured group.
@@ -130,7 +131,6 @@ export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): Plan
 export function buildBoard(i: BoardInput): PlannerBoard {
   const today = dayOf(i.now);
   const scopeOf = new Map(i.projects.map((p) => [p.name, p.scope]));
-  const pathOf = new Map(i.projects.map((p) => [p.name, p.path]));
   const byKey = new Map(i.tasks.map((t) => [`${t.project}/${t.id}`, t]));
   const inScope = (scope: string | undefined) => i.tasks.filter((t) => scopeOf.get(t.project) === scope);
   const goals = i.goals.map((g) => goalView(g, inScope(g.scope), today));
@@ -143,8 +143,8 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const goalId = (parent ?? t).goal;
     const goal = goals.find((g) => g.id === goalId && g.scope === scopeOf.get(t.project));
     const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today) : undefined;
-    const root = pathOf.get(t.project), cwd = t.holder?.cwd;
-    const worktree = !hasEnded(t) && root && cwd !== root ? cwd : undefined;
+    const cwd = t.holder?.cwd;
+    const worktree = !t.pr && cwd && i.isWorktree(cwd) ? cwd : undefined;
     const ticket = ticketOf(t);
     const facts: PlannerFact[] = [];
     if (t.setup?.steps.some((s) => s.state === "failed")) facts.push("setup-failed");

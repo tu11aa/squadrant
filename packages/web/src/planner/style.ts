@@ -134,6 +134,10 @@ svg{flex:none}
 .b.crit{border-color:transparent;background:color-mix(in srgb,var(--crit) 15%,transparent);color:var(--crit);font-weight:650}
 .b.good{border-color:transparent;background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good-text);font-weight:650}
 .b.soft{border-style:dashed}
+/* One colour per kind, so the badges of a card are told apart at a glance. */
+.b.k{--c:var(--ink3);border-color:transparent;background:color-mix(in srgb,var(--c) 15%,transparent);color:color-mix(in srgb,var(--c) 65%,var(--ink));font-weight:600}
+.b.k.ticket{--c:#2f7de1}.b.k.wt{--c:#0f9488}.b.k.hard{--c:#d6336c}
+.b.k.pr.open{--c:#1f9d4d}.b.k.pr.merged{--c:#8250df}.b.k.pr.closed{--c:#cf222e}
 .q{margin:9px 0 0;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--s1));padding:8px 9px;font-size:13px}
 .q .who{font-size:11.5px;color:var(--warn-text);font-weight:650;display:flex;gap:5px;align-items:center;margin-bottom:2px}
 .q p{margin:0 0 7px;overflow-wrap:anywhere}
@@ -206,7 +210,7 @@ svg{flex:none}
 .q.soft{background:var(--s2)}.q.soft .who{color:var(--ink2)}
 .q.bad{background:color-mix(in srgb,var(--crit) 10%,var(--s1))}.q.bad .who{color:var(--crit)}
 .q.fin{background:color-mix(in srgb,var(--f-records) 12%,var(--s1))}.q.fin .who{color:var(--good-text)}
-a.b{text-decoration:none}.drawer a.b{color:var(--ink2);text-decoration:none}.drawer a.b.good{color:var(--good-text)}
+a.b{text-decoration:none}.drawer a.b{color:var(--ink2);text-decoration:none}.drawer a.b.k{color:color-mix(in srgb,var(--c) 65%,var(--ink))}
 .drawer a.item{color:inherit;text-decoration:none}.drawer a.item:hover b{text-decoration:underline}
 .drawer input[type=date]{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:2px 8px;margin-left:6px}
 .drawer:focus{outline:0}

@@ -2,7 +2,7 @@
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
 import { rmSync } from "node:fs";
 import {
-  plannerScope,
+  isLinkedWorktree, plannerScope,
   type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
 } from "@squadrant/shared";
@@ -474,13 +474,13 @@ export function createPlanner(deps: PlannerDeps) {
 
   function board(only?: string[]): PlannerBoard {
     const names = only?.length ? only.map(need) : projects();
-    const list = names.map((name) => ({ name, scope: scopeOf(name), path: deps.config().projects[name]?.path, commander: deps.activity(`captain:${name}`) }));
+    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`) }));
     const scopes = [...new Set(list.map((p) => p.scope))];
     // A goal counts the tasks of its whole group, also when one project of it is asked for.
     const all = [...new Set([...names, ...projects().filter((p) => scopes.includes(scopeOf(p)))])];
     const b = buildBoard({
-      now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name), path: deps.config().projects[name]?.path }),
-      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose),
+      now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
+      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
     return { ...b, projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }

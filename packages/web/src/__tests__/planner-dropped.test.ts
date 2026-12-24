@@ -74,9 +74,10 @@ describe("how hard a card is", () => {
   it("shows on a card in every column, and in its drawer", () => {
     const at = (id: string, column: string, difficulty: string) => card(id, { stage: column, column, difficulty, difficultyWhy: "because", endedAt: Date.parse("2026-12-23T12:00:00Z") });
     const { P, pl, layer } = page([at("t1", "planning", "hard"), at("t2", "progress", "easy"), at("t3", "done", "hard")]);
-    expect(pl().match(/title="because">(hard|easy)</g)).toHaveLength(3);
+    expect(pl().match(/class="b k hard" [^>]*title="because">/g)).toHaveLength(2);
+    expect(pl().match(/class="b k easy" [^>]*title="because">/g)).toHaveLength(1);
     P.openCard("alpha/t2");
-    expect(layer()).toContain('title="because">easy<');
+    expect(layer()).toMatch(/class="b k easy" [^>]*title="because">/);
   });
 });
 

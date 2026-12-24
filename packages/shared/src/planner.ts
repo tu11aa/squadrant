@@ -314,7 +314,7 @@ export interface PlannerCard extends PlannerTask {
   tells?: string;
   children?: { total: number; done: number; finished: number; blocked: number };
   lastActivityAt?: number;
-  /** Where the session of an open task works, when that is not the project's own checkout. */
+  /** The git worktree its session works or worked in, while there is no PR and the folder is still on disk. */
   worktree?: string;
   /** The first issue link in the title or the text: GitHub, ClickUp, Linear or Jira. */
   ticket?: { url: string; key: string };
