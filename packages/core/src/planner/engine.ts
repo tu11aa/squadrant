@@ -8,7 +8,7 @@ import {
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp,
 } from "@squadrant/shared";
-import { dayOf, periodEnd, sayDay } from "./days.js";
+import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PlannerStore } from "./store.js";
 import { goalNews, toldFacts, toldLine } from "./told.js";
@@ -796,10 +796,13 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   function goalAction(project: string, a: Extract<PlannerAction, { type: `goal.${string}` }>, by: PlannerActor): PlannerReply {
     const today = dayOf(deps.now());
+    const given = a.type === "goal.create" || a.type === "goal.edit" ? a.deadline : undefined;
+    if (given && given < today) throw new Error(`${given} is in the past; a goal ends today or later`);
+    const outside = (h: PlannerGoal["horizon"]) => (given && given > periodEnd(h, today) ? ` That is after the end of ${PERIOD_NAME[h]}.` : "");
     if (a.type === "goal.create") {
       const g: PlannerGoal = { id: store.newGoalId(), scope: deps.scopeOf(project), text: a.text.trim(), horizon: a.horizon, deadline: a.deadline ?? periodEnd(a.horizon, today), state: "open", createdAt: deps.now(), carried: 0, history: [] };
       saveGoal(project, g, "goal.created", `Goal for ${PERIOD_NAME[g.horizon]} created`, by);
-      return { message: `${g.id}: a goal for ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
+      return { message: `${g.id}: a goal for ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.${outside(g.horizon)}`, goal: g };
     }
     if (a.type === "goal.reopen") {
       const g = goalsFor(project).find((x) => x.id === a.id);
@@ -823,13 +826,25 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (a.horizon) g.horizon = a.horizon;
         if (a.deadline) g.deadline = a.deadline; else if (moved) g.deadline = periodEnd(g.horizon, today);
         saveGoal(project, g, moved ? "goal.moved" : "goal.edited", moved ? `Goal moved to ${PERIOD_NAME[g.horizon]}` : "Goal edited", by);
-        return { message: `${g.id}: "${g.text}", ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}. Its sessions are told.`, goal: g };
+        return { message: `${g.id}: "${g.text}", ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}. Its sessions are told.${outside(g.horizon)}`, goal: g };
       }
       case "goal.carry": {
+        const was = g.deadline;
+        if (was >= today) throw new Error(`goal ${g.id} is not late: its last day is ${sayDay(was, today)}`);
         g.deadline = periodEnd(g.horizon, today);
         g.carried++;
         saveGoal(project, g, "goal.carried", `Goal carried over to ${PERIOD_NAME[g.horizon]}`, by);
-        return { message: `Carried over to ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
+        // #1309: a date of its open work moves along, as far from the last day as it was; never into the past.
+        let moved = 0;
+        for (const t of openWork(g, deps.projectsOf(g.scope).flatMap((p) => store.list(p)))) {
+          if (!t.due || t.due > was) continue;
+          const due = addDays(g.deadline, -daysBetween(t.due, was));
+          t.due = due < today ? today : due;
+          save(t, "task.due", `Due ${t.due}, moved with the goal`, by);
+          moved++;
+        }
+        const dates = moved ? ` ${moved} due date${moved === 1 ? "" : "s"} moved with it.` : "";
+        return { message: `Carried over to ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.${dates}`, goal: g };
       }
       case "goal.let-go": return close("let-go", "goal.let-go", "Goal let go");
       case "goal.reach": {

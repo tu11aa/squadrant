@@ -126,7 +126,7 @@ function ago(at,now){
 function boardAge(at,now){var a=ago(at,now);return 'This is the board of '+(a==='now'?'a moment ago':/ago$|^yesterday$/.test(a)?a:a+' ago')+'.';}
 function dayAgo(at,now){var n=days(dayOf(at),dayOf(now));return n<=0?'today':n===1?'yesterday':n+' days ago';}
 function goalLeft(g){
-  if(g.daysLeft<0)return 'from '+(g.horizon==='day'?'yesterday':g.horizon==='week'?'last week':'last month');
+  if(g.daysLeft<0)return g.daysLeft===-1?'from yesterday':'from '+-g.daysLeft+' days ago';
   return g.daysLeft===0?'ends today':g.daysLeft+(g.daysLeft===1?' day left':' days left');
 }
 

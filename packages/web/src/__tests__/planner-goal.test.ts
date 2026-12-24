@@ -59,6 +59,12 @@ describe("Mark reached on a goal", () => {
   });
 });
 
+describe("a late goal on the board", () => {
+  it.each([["day", -1, "from yesterday"], ["day", -22, "from 22 days ago"], ["month", -3, "from 3 days ago"]])("says how late it really is (%s, %i)", (horizon, daysLeft, text) => {
+    expect(page([goal({ horizon, daysLeft, leftOver: true })]).chip()).toContain(`<span>${text}</span>`);
+  });
+});
+
 describe("a closed goal on the board", () => {
   it("is reopened by Undo right after the click", async () => {
     for (const [act, type] of [["reach", "goal.reach"], ["letgo", "goal.let-go"], ["del", "goal.delete"]]) {
