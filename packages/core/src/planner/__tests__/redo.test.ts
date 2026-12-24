@@ -23,6 +23,7 @@ describe("a step that is done again", () => {
     const [m] = x.told();
     expect(m).toContain('The operator sent back t2 (step 1) "Child 0"');
     expect(m).toContain("use cents, not euros");
+    expect(m).toContain('crew "t2-x" already has this; do not send it again');
     expect(m.split("\n").filter((l) => l.startsWith("- "))).toEqual([
       '- t6 (step 2.1) "Child 4": Done',
       '- t5 (step 2.2) "Child 3": In progress',
@@ -39,6 +40,7 @@ describe("a step that is done again", () => {
     expect(x.told()).toHaveLength(1);
     expect(x.told()[0]).toContain('The operator reopened t2 (step 1) "Child 0"');
     expect(x.told()[0]).toContain('- t3 (step 2) "Child 1": In progress');
+    expect(x.told()[0]).not.toContain("already has this"); // a reopened child's session is not told
   });
 
   it.each([

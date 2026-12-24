@@ -451,7 +451,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         t.stage = "progress";
         tell("redo", `The operator looked at the result and wants it done again.${a.comment ? `\n\n${a.comment}` : ""}\n\nReport finished again when it is.`);
         save(t, "task.redo", a.comment ? `Sent back: ${a.comment}` : "Sent back", by);
-        redone(t, "sent back", by, a.comment);
+        redone(t, "sent back", by, a.comment, true);
         return { message: `${t.id} is sent back.`, task: t };
       }
       case "task.reopen": {
@@ -570,7 +570,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
 
   /** A step that is done again can leave the steps after it resting on the old result; the captain decides. */
-  function redone(t: PlannerTask, what: string, by: PlannerActor, comment?: string): void {
+  function redone(t: PlannerTask, what: string, by: PlannerActor, comment?: string, told?: boolean): void {
     const parent = parentOf(t);
     if (!parent?.holder || parent.stage === "done" || parent.stage === "dropped" || by.role !== "operator") return;
     const named = (c: PlannerTask) => `${c.id}${c.step ? ` (step ${c.step})` : ""} "${c.title}"`;
@@ -581,7 +581,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       .sort((a, b) => a.step!.localeCompare(b.step!, "en", { numeric: true }))
       .map((c) => `- ${named(c)}: ${COLUMN_NAME[c.stage]}${c.finished && c.stage === "progress" ? ", reported finished" : ""}`);
     message(parent, "note", "operator", [
-      `The operator ${what} ${named(t)}.`,
+      `The operator ${what} ${named(t)}.${told && t.holder ? ` ${holderSays(t)} already has this; do not send it again.` : ""}`,
       ...(comment ? [`Comment: ${comment}`] : []),
       ...(later.length ? [`Later steps:\n${later.join("\n")}`] : []),
     ].join("\n\n"));
