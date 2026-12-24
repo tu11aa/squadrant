@@ -16,13 +16,20 @@ const IDS = {
   idempotency_key: "Optional. A retry of the same signal with the same key is applied once.",
 };
 
+/** In a project with task records, done and review are refused until these are there; the refusal names what is missing. */
+const CLAIM = {
+  live_check: "The folder or report of the live check you ran on the changed product.",
+  no_live_check: "Instead of live_check: the reason why there was none. The operator sees it.",
+  pr_text: "File with the pull request's title (first line) and body, when there is no pull request yet.",
+};
+
 export const CREW_SIGNAL_TOOLS: CrewSignalTool[] = [
   {
     name: "crew_signal_done",
     state: "done",
     description:
       "Main session only — Agent-tool subagents must not call this; return your result to the parent. Declare this crew task done, after your own settle-check (work committed, git status clean). Same as `squadrant crew signal done`. Errors if the task is already terminal.",
-    fields: { message: "One-line summary for the captain. Append `Rules: <id>, <id>` if you applied knowledge-base rules.", ...IDS },
+    fields: { message: "One-line summary for the captain. Append `Rules: <id>, <id>` if you applied knowledge-base rules.", ...CLAIM, ...IDS },
   },
   {
     name: "crew_signal_blocked",
@@ -41,7 +48,7 @@ export const CREW_SIGNAL_TOOLS: CrewSignalTool[] = [
     state: "review",
     description:
       "Main session only — subagents return their result to the parent instead. Checkpoint for captain review: work is committed on the crew branch and awaits a diff review before push + PR. Not terminal. Same as `squadrant crew signal review`.",
-    fields: { message: "Review summary.", ...IDS },
+    fields: { message: "Review summary.", ...CLAIM, ...IDS },
   },
 ];
 
@@ -53,7 +60,7 @@ export interface CrewSignalToolResult {
 export async function callCrewSignalTool(
   name: string,
   args: Record<string, unknown>,
-  deps: { call: (req: unknown) => Promise<unknown> },
+  deps: { call: (req: unknown, opts?: { timeoutMs?: number }) => Promise<unknown> },
 ): Promise<CrewSignalToolResult> {
   const tool = CREW_SIGNAL_TOOLS.find((t) => t.name === name);
   if (!tool) return { text: `unknown tool '${name}'`, isError: true };
@@ -62,6 +69,9 @@ export async function callCrewSignalTool(
     ...(str("message") !== undefined ? { message: str("message")! } : {}),
     ...(str("question") !== undefined ? { question: str("question")! } : {}),
     ...(str("error") !== undefined ? { error: str("error")! } : {}),
+    ...(str("live_check") !== undefined ? { liveCheck: str("live_check")! } : {}),
+    ...(str("no_live_check") !== undefined ? { noLiveCheck: str("no_live_check")! } : {}),
+    ...(str("pr_text") !== undefined ? { prText: str("pr_text")! } : {}),
     ...(str("task_id") !== undefined ? { taskId: str("task_id")! } : {}),
     ...(str("project") !== undefined ? { project: str("project")! } : {}),
     ...(str("idempotency_key") !== undefined ? { idempotencyKey: str("idempotency_key")! } : {}),

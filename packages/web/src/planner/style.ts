@@ -58,6 +58,12 @@ svg{flex:none}
 .card.pend .band{background:transparent;border-bottom:1px dashed var(--line)}
 .card.pend .ct,.card.pend .bd{opacity:.55}
 .card.pend.fail{border-color:var(--crit)}
+.card.going{border-style:dashed;border-color:var(--ink3)}
+.card.going .band{border-bottom:1px dashed var(--line)}
+.card.going.fail{border-color:var(--crit)}
+.steps span,.runs li{overflow-wrap:anywhere;min-width:0}
+.runs{margin:0 0 12px;padding-left:22px;color:var(--ink2)}
+.q .bd{margin-top:7px}
 .steps{margin:9px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--ink2)}
 .steps li{display:flex;gap:8px;align-items:flex-start}
 .steps b{color:var(--ink);font-weight:650}
