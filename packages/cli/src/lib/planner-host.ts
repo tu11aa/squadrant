@@ -1,7 +1,7 @@
 // #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
 // daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
 import { execFile, execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
 import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
@@ -131,6 +131,34 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
         } catch { resolve(undefined); }
       });
     }),
+    async prFacts(cwd) {
+      const gh = (args: string[]) => new Promise<{ ok: boolean; out: string; err: string }>((resolve) => {
+        execFile("gh", args, { cwd, timeout: 20_000 }, (e, out, err) => resolve({ ok: !e, out, err: (e as NodeJS.ErrnoException | null)?.code === "ENOENT" ? "gh is not installed" : err.trim() || e?.message || "" }));
+      });
+      const unsure = (err: string) => new Error(`GitHub could not say how the pull request stands (${err.split("\n")[0].slice(0, 200)})`);
+      const pr = await gh(["pr", "view", "--json", "url,state,headRefOid"]);
+      if (!pr.ok) {
+        // Only these mean that there is none; anything else is no answer.
+        if (!/HTTP \d{3}/.test(pr.err) && /no pull requests found|gh is not installed|to get started with GitHub CLI|no git remotes|none of the git remotes|not a git repository/i.test(pr.err)) return undefined;
+        throw unsure(pr.err);
+      }
+      const { url, state, headRefOid } = JSON.parse(pr.out) as { url: string; state: string; headRefOid: string };
+      const facts = { url, state: state.toLowerCase() as "open" | "merged" | "closed", head: headRefOid };
+      if (facts.state !== "open") return { ...facts, ci: "none" };
+      // Just after a push GitHub lists no checks yet; a repo that has workflows is asked again.
+      const tries = existsSync(join(cwd, ".github", "workflows")) ? 4 : 1;
+      for (let n = 0; n < tries; n++) {
+        if (n) await new Promise((r) => { setTimeout(r, 5000); });
+        // The required checks decide; a repo that requires none is judged by all of them.
+        for (const only of [["--required"], []]) {
+          const r = await gh(["pr", "checks", url, ...only, "--json", "bucket"]);
+          let buckets: string[] | undefined;
+          try { buckets = (JSON.parse(r.out) as { bucket: string }[]).map((c) => c.bucket); } catch { if (!/checks reported/i.test(r.err)) throw unsure(r.err); }
+          if (buckets?.length) return { ...facts, ci: buckets.some((b) => b === "fail" || b === "cancel") ? "red" : buckets.includes("pending") ? "running" : "green" };
+        }
+      }
+      return { ...facts, ci: "none" };
+    },
     sessions() {
       if (sessions && Date.now() - sessions.at < SESSIONS_FRESH_MS) return sessions.list;
       const projects = o.projects();

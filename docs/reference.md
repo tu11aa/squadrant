@@ -984,7 +984,7 @@ Session and tab names: [names](#workspace-tab-and-session-names).
 
 #### A task
 
-Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task needs the operator is never stored and nobody can set it (`waiting` on the card): it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up, a session that is lost or a captain that stays silent. Counts, notices and the status answer go by it. Such a card stands under **Waiting for you**, with one exception: a question or a dialog while planning leaves it in Planning (`PLANNER_STAYS`). A plan that is ready closes a question nobody answered. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
+Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task needs the operator is never stored and nobody can set it (`waiting` on the card): it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up, a session that is lost a captain that stays silent, or a step of the Done workflow that failed. Counts, notices and the status answer go by it. Such a card stands under **Waiting for you**, with one exception: a question or a dialog while planning leaves it in Planning (`PLANNER_STAYS`). A plan that is ready closes a question nobody answered. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
@@ -995,6 +995,34 @@ A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **chil
 **The session of a task that is over closes.** After "done" or "dropped" the daemon ends the session and closes its tab, for a captain and for a crew; the answer to the operator does not wait for it. A session at work gets one message to stop at a safe point and is closed when that turn is over. A task's captain also gets one when it is idle ([#1305](https://github.com/tu11aa/squadrant/issues/1305)): who did it, done or dropped, the children that ended with it and those still open; idle crews get none. It is never cut off: after a minute the card says "session still open" and has "Close session" (`task.close-session`), which does not wait for the turn. A close that fails is a line in the history. A session the operator opened, also one that took a task as captain or crew, stays open and is only without a task again.
 
 The record, the conversation and the branch stay. The worktree squadrant made for the session is removed only when nothing would be lost with it (`worktreeUnsaved`): no changed, untracked or ignored file (what an install or a build makes again does not count) and no commit that only this branch has and that is on no remote. Otherwise it stays, and the history says why. Back in the backlog, "start" or "resume" reopens the same conversation and brings a removed worktree back on its branch.
+
+#### What "finished" needs
+
+A finished report is not taken on trust. Before it is recorded the daemon looks at the session's worktree (`planner/finish-check.ts`) and refuses it with everything that is missing:
+
+| Checked | Refused when | Who |
+|---|---|---|
+| Commits | files are not committed, or the work is on no branch or on a shared one | all |
+| Verify evidence | not green for exactly this commit ([Local verify](#local-verify-and-evidence-1136)); skipped in a repo that declares no steps, and with `verifyGate: off`. `warn` refuses here | all |
+| Live check | no path (`liveCheck`) that exists, and no reason (`noLiveCheck`) | not a captain's crew |
+| CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say | not a captain's crew |
+| Pull request text | Done runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
+
+A branch without commits of its own is work without code: nothing is checked and Done runs nothing. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
+
+#### What "done" does
+
+`~/squadrant/planner/<project>/done.yaml` lists the steps of a project. Each is a command (`run`) in the task's worktree, or an instruction for the task's session (`session`) with a `check`. The format, the variables and examples: `~/squadrant/planner/README.md`, which squadrant writes and keeps current. The skill `squadrant:done-workflow` sets the file up; `squadrant task workflow` shows it and runs nothing.
+
+- **No file, or `workflow: ignore`:** done marks the task done, and nothing else. The commander asks once per project what done should do; `workflow: ignore` is written when it asks, so it never asks again.
+- **The run** is on the record (`finishing`). The stage stays `progress`: goals and "done today" count the task when the last step is through. The card stands dashed in Done meanwhile.
+- **A failed step** puts the card under "Waiting for you" with the end of the output. `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run. The whole output is in `_planner/<project>/runs/<id>/` under the state root.
+- **Held back:** done for a task whose work was not checked is refused. `noWorkflow` (`--no-workflow`) only marks it done.
+- **Only what was checked:** before every step the branch must be the checked one, with a clean tree and no other commits; only a `session` step may add commits. Nothing runs from a shared branch (develop, main, master, the remote's default, the base).
+- **The pull request** is asked from GitHub for the branch, not taken from the card. Merged already with exactly the checked commit: nothing is run. The base is `base` in `done.yaml`, else in the verify file, else the nearest shared branch.
+- **No workflow** for a child task or work without code.
+- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A session that gives up stops it too. A daemon that stops ends its command; one that was killed ends what it left behind at the next start, and marks the step failed. A session that ends its turn without reporting its step fails it after a minute.
+- Task text reaches a command only as an environment variable. The commands run with the operator's own rights, so whoever can write the file can run commands as the operator.
 
 #### When a command fails
 
@@ -1076,7 +1104,9 @@ Running sessions that hold no task are listed in the status; `squadrant task ado
 | state root, `_planner/<project>/events.jsonl` | every change, with its time, who made it and through what. Never rotated |
 | state root, `_planner/_inbox/` | what session hooks saw and the daemon has not applied yet |
 | `~/squadrant/planner/goals/` | goals |
-| `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md` |
+| `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md`, and `pr.md` (the pull request text) |
+| `~/squadrant/planner/<project>/done.yaml` | what done does in the project |
+| `~/squadrant/planner/README.md` | the guide, written by squadrant |
 | `~/squadrant/planner/<project>/daily/<day>.md` | daily logs |
 
 The planner folder sits beside the workspace root, so a dev daemon keeps its own.
@@ -1087,6 +1117,7 @@ The planner folder sits beside the workspace root, so a dev daemon keeps its own
 |---|---|
 | `planner-board {projects?}` | everything the board draws (`PlannerBoard`, `packages/shared/src/planner.ts`) |
 | `planner-do {project, action, by}` | every change (`PlannerAction`); `squadrant task actions` lists them. The dashboard sends `by: {role: "operator", via: "board"}` |
+| `planner-check {project, crewTaskId, liveCheck?, noLiveCheck?, prText?, worktree?}` | look at a crew's work before its signal |
 | `planner-events {project, since?, until?, task?, goal?, limit?}` | the log |
 | `planner-tab {project, task, show?}` | the options of the dialog open in a crew's tab; with `show: true` brings the task's tab to the front |
 
@@ -1107,7 +1138,9 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 | Waiting (lost) to In progress | the session is resumed |
 | Waiting (finished, gave up) to In progress | sent back to redo |
 | A running card to Backlog | its session is asked to stop at a safe point; nothing is deleted |
-| Any column to Done | done; open child cards and an open PR are named |
+| Any column to Done | the project's [Done steps](#what-done-does) run, then done; open child cards and an open PR are named |
+| Waiting (Done stopped) to Done | the Done steps go on from the one that failed |
+| A card whose Done steps run, to Backlog | the steps are stopped |
 | Done to Backlog | reopened |
 | Anything else | refused, and the refusal names the allowed moves |
 
@@ -1120,6 +1153,8 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 **What a card shows of its work.** Hard or easy, once known. The ticket: the first GitHub issue, ClickUp, Linear or Jira link in the card's title or text, as a link (a bare `#12` is not one); when there is none, the first one attached to it. The pull request, as a link, once squadrant knows one; until then, the git worktree its session works or worked in, in every column, as long as the folder is on disk (so a done card shows a worktree kept for unpushed work; nothing for a session in the project's own checkout or a sub-folder of it). Each kind of badge has its own icon and colour: ticket blue, worktree teal, hard pink, easy grey, pull request green when open, purple when merged, red when closed. The drawer has the whole address, or the whole path with "Copy".
 
 **What a session makes for its card is put on the card.** `task.attach` (`squadrant task attach <id> <url> [--title <text>]`) adds a link: a captain does it for its own card and its crews' cards, a crew for its own. The brief and the role files ask for it. The first GitHub pull request becomes the card's PR; the rest are under "Links" in the drawer, and each is a line in the history. What a Claude session forgets is found at the end of its turn: the `Stop` hook reads its own transcript for tickets and pull requests it created since it took the task (`gh issue create`, `gh pr create`, or an MCP tool that creates a task, issue, ticket or pull request) and the daemon attaches the ones the card does not have. Not found this way: what a sub-agent or a script made, and anything of an agent without that hook; those rest on the instruction.
+
+**Done with steps.** When the project has a [Done workflow](#what-done-does), the dialog lists its steps first, every time, with "Just mark done" beside it; when they cannot run it says why. The card then stands dashed in Done with each step and its state. A step that failed moves it to "Waiting for you" with "Try again", "Redo" and "Just mark done" (which leaves the other steps out). A finished card shows what was checked: evidence, CI, the live check or the reason why there was none.
 
 **On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". When there are no options to pick, the card says why in one line. Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
