@@ -76,6 +76,16 @@ describe("a late goal on the board", () => {
   });
 });
 
+describe("what the board says about tasks", () => {
+  it("names a task once, also where the daemon gave its id and its title", async () => {
+    const task = { id: "t1", project: "alpha", title: "Build it", stage: "backlog", column: "backlog", light: "none", facts: [], createdAt: 1, updatedAt: 1, rollovers: 0, createdBy: { role: "operator" } };
+    const x = page([goal()], [task], () => ({ ok: true, message: 'Goal reached with work still open: t1 "Build it".' }));
+    x.P.GACTS.reach(x.P.goalAt("group:shop/g1"));
+    await x.settle();
+    expect(x.toast.textContent).toBe('Goal reached with work still open: "Build it".');
+  });
+});
+
 describe("a closed goal on the board", () => {
   it("is reopened by Undo right after the click", async () => {
     for (const [act, type] of [["reach", "goal.reach"], ["letgo", "goal.let-go"], ["del", "goal.delete"]]) {

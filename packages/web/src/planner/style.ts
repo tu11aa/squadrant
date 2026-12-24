@@ -112,7 +112,7 @@ svg{flex:none}
 .goal.done>b{color:var(--ink2)}
 .gm{display:flex;gap:8px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--ink2);flex-wrap:wrap}
 .gbar{flex:none;width:54px;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.gbar i{display:block;height:100%;background:var(--c)}
-.ga{display:flex;gap:6px;margin-top:7px}
+.ga{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .drawer select{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:4px 8px;max-width:100%}
 .goals .gl{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
 .goals .goal{flex:none;position:relative;padding-right:30px}

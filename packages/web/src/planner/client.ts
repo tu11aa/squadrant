@@ -110,7 +110,7 @@ function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return
 var running={},UNDO={'task.drop':'task.undo-drop','goal.reach':'goal.reopen','goal.let-go':'goal.reopen','goal.delete':'goal.reopen'};
 function post(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input})}).then(function(r){return r.json();}).catch(function(){return {ok:false,message:'The dashboard does not answer. Nothing was changed as far as this page knows.'};});}
 /** The daemon names a task by its id; a person knows it by its title. */
-function named(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
+function named(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])t\d+ (?=")/g,'$1').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
 /** One action through the door; the daemon's own sentence is shown. A second click on the same thing waits for the first. */
 function act(project,action){
   var id=project+JSON.stringify(action);if(running[id])return Promise.resolve({ok:false});running[id]=1;
