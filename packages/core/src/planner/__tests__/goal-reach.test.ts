@@ -53,7 +53,9 @@ describe("goal.reach", () => {
   it("answers the commander the same way, with the operator's words", () => {
     const x = withGoal();
     x.act({ type: "task.create", title: "Build it", goal: "g1" });
-    expect(x.act({ type: "goal.reach", id: "g1" }, { ...CMD, word: "we are there" }).open).toHaveLength(1);
+    const warned = x.act({ type: "goal.reach", id: "g1" }, { ...CMD, word: "we are there" });
+    expect(warned.open).toHaveLength(1);
+    expect(warned.message).toContain("only after their yes");
     x.act({ type: "goal.reach", id: "g1", withOpen: true }, { ...CMD, word: "yes, anyway" });
     expect(goal(x).state).toBe("reached");
   });

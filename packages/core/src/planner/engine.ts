@@ -855,7 +855,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "goal.let-go": return close("let-go", "goal.let-go", "Goal let go");
       case "goal.reach": {
         const open = openWork(g, deps.projectsOf(g.scope).flatMap((p) => store.list(p))).map((t) => `${t.project === project ? "" : `${t.project} `}${t.id} "${t.title}"`);
-        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}. To mark it reached anyway, send goal.reach with withOpen: true (in the terminal: --with-open).`, goal: g, open };
+        // The commander passes on the operator's word; the yes to this list has to be theirs too.
+        const anyway = by.via === "commander" ? "Name them to the operator and ask; only after their yes to that, send goal.reach with withOpen: true." : "To mark it reached anyway, send goal.reach with withOpen: true (in the terminal: --with-open).";
+        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}. ${anyway}`, goal: g, open };
         return close("reached", "goal.reached", open.length ? `Goal reached with work still open: ${open.join(", ")}` : "Goal reached");
       }
       case "goal.delete": return close("deleted", "goal.deleted", "Goal deleted");
