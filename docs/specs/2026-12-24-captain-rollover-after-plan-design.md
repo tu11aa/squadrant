@@ -22,7 +22,8 @@ The message of step 6 is an ordinary pending message on the record, held until t
 ## Rules
 
 - **Only then.** It runs when a plan of a task's captain is accepted, and never because a context grew. This is one narrow exception to "never auto-compact" (#1243).
-- **Small contexts are left alone.** Under 100k tokens, or when the size cannot be read, the captain builds at once, as today.
+- **Small contexts are left alone.** Under 100k tokens, or when the size cannot be read, the captain builds at once, as today. The size is read from the transcript under the folder's real path (Claude files it there, also for a project behind a symlink); an unknown size is written to the daemon log with the task id.
+- **A card pulled back while it is compacted** takes the build message with it: the captain is only told to stop.
 - **Never typed.** Without an answering module (plugin control off, or a session opened by an older version) there is no compact.
 - **A failed compact stops nothing.** The card gives the reason, without "Try again", until the captain's next report. The captain builds with its full context, and the message does not claim that it was compacted.
 - **A closed session** is reopened first, without a turn, then compacted, then told to build.

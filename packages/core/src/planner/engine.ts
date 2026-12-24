@@ -177,8 +177,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     deps.copy?.(t, "message", { from, text });
   }
   /** What was still on its way when the task or its session changed is no longer for anyone. */
-  function withdraw(t: PlannerTask, reason: string): void {
-    for (const m of t.messages) if (m.state === "pending") Object.assign(m, { state: "not-delivered", reason, settledAt: deps.now() });
+  function withdraw(t: PlannerTask, reason: string, kind?: PlannerMessage["kind"]): void {
+    for (const m of t.messages) if (m.state === "pending" && (!kind || m.kind === kind)) Object.assign(m, { state: "not-delivered", reason, settledAt: deps.now() });
   }
   const step = (t: PlannerTask, key: SetupStepKey) => t.setup?.steps.find((s) => s.key === key);
   const live = (t: PlannerTask) => !!t.holder && !["none", "closed", "failed"].includes(deps.view(t).light);
@@ -830,6 +830,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
     const running = live(t) && !itself(t, by);
     delete t.setup; delete t.question; delete t.finished; delete t.gaveUp;
+    // #1320: a build message that still waits for its compact must not follow the card here.
+    withdraw(t, "the task was pulled back", "plan-accepted");
     t.stage = "backlog";
     if (!running) {
       save(t, "task.moved", "Back in the backlog", by);

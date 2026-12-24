@@ -180,6 +180,7 @@ export function createPlanner(deps: PlannerDeps) {
       const h = t.holder;
       if (!deps.plugin?.() || !h?.side) return false;
       const size = (deps.meter ?? meterTask)({ provider: h.agent, sessionId: h.sessionId, cwd: h.cwd });
+      if (size === "unknown") deps.log(`planner: ${t.project}/${t.id}: the size of its context is unknown; it is not compacted before it builds`);
       return size !== "unknown" && size.tokens >= ROLL_FROM_TOKENS;
     },
   });

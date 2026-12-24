@@ -193,7 +193,17 @@ export interface MeterableTask {
  *  worktree, so the dir identifies it). `projectsDir` is injectable for tests. */
 export function crewTranscriptPath(task: MeterableTask, projectsDir: string = claudeProjectsDir()): string | null {
   if (!task.cwd) return null;
-  const dir = path.join(projectsDir, escapeClaudeProjectPath(task.cwd));
+  // Claude files it under the folder's real path (#1320); the written one when that has none.
+  let real = task.cwd;
+  try { real = fs.realpathSync(task.cwd); } catch { /* the folder is gone */ }
+  for (const cwd of new Set([real, task.cwd])) {
+    const p = transcriptIn(path.join(projectsDir, escapeClaudeProjectPath(cwd)), task);
+    if (p) return p;
+  }
+  return null;
+}
+
+function transcriptIn(dir: string, task: MeterableTask): string | null {
   if (task.sessionId) {
     const p = path.join(dir, `${task.sessionId}.jsonl`);
     return fs.existsSync(p) ? p : null;

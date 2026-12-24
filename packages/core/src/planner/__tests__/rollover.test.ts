@@ -25,6 +25,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
     reason: "", answering: true, resumeUp: true, resumeFails: "",
     finish: undefined as ((r: PluginResult) => void) | undefined,
     offered: [] as { target: PluginTarget; instructions?: string }[],
+    logs: [] as string[],
   };
   const plugin: PluginRoute = {
     answering: () => (s.answering ? "h" : undefined),
@@ -45,12 +46,12 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
       if (s.resumeUp) s.activity[taskPaneKey(p, t)] = "idle";
     },
     deliver: async (_p, t, _from, text) => { s.calls.push(`deliver ${t}: ${text}`); },
-    close: async () => {}, end: async () => "closed", pick: async () => {}, prState: async () => "open", prOf: async () => undefined,
+    close: async (p, t) => { s.activity[taskPaneKey(p, t)] = "ended"; }, end: async () => "closed", pick: async () => {}, prState: async () => "open", prOf: async () => undefined,
     sessions: () => [], notice: async () => {}, options: async () => [], showTab: async () => {},
   };
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
-    stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
+    stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: (l) => { s.logs.push(l); },
     crew: () => undefined,
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
     bind: () => {}, host: () => host, intoRole: () => {},
@@ -240,6 +241,56 @@ describe("the rollover after an accepted plan (#1320)", () => {
     await x.settle();
     expect(x.delivered().filter((c) => c.includes("Build now"))).toEqual([]);
     expect(x.task().op).toBeUndefined();
+  });
+
+  it("a task pulled back while it is compacted is told to stop, never to build", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = "hold";
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await x.act({ type: "task.move", id: "t1", to: "backlog" });
+    x.s.finish!({ status: "done" });
+    await flush();
+    await x.settle();
+    expect(x.delivered()).toHaveLength(1);
+    expect(x.delivered()[0]).toContain("pulled this task back");
+    expect(x.task()).toMatchObject({ stage: "backlog" });
+    expect(x.task().op).toBeUndefined();
+    expect(x.task().messages.find((m) => m.kind === "plan-accepted")).toMatchObject({ state: "not-delivered", reason: "the task was pulled back" });
+    // started again, its captain is told to go on
+    x.s.calls.length = 0;
+    await x.act({ type: "task.move", id: "t1", to: "progress" });
+    await x.settle();
+    expect(x.delivered()).toEqual([expect.stringContaining("Go on from where you stopped")]);
+  });
+
+  it("closing the session while it is compacted leaves nothing behind", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = "hold";
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await x.act({ type: "task.close-session", id: "t1" });
+    x.s.finish!({ status: "done" });
+    await flush();
+    await x.settle();
+    expect(x.delivered()).toEqual([]);
+    expect(x.task().op).toBeUndefined();
+    expect(x.task().messages.filter((m) => m.state === "pending")).toEqual([]);
+    expect(x.task()).toMatchObject({ stage: "progress" });
+    expect(x.task().messages.find((m) => m.kind === "plan-accepted")).toMatchObject({ state: "not-delivered" });
+    // resumed later, it is still told to build
+    await x.act({ type: "task.resume", id: "t1" });
+    expect(x.s.calls.at(-1)).toMatch(/^resume t1: The operator accepted the plan\. Build now\./);
+  });
+
+  it("logs one line when the size of the context is unknown", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.tokens = "unknown";
+    x.s.logs.length = 0;
+    await x.yesInTab();
+    await x.settle();
+    expect(x.s.logs.filter((l) => /t1.*unknown/.test(l))).toHaveLength(1);
   });
 
   it("keeps the handoff with the plan: brief, reminder, task show; a new plan replaces it", async () => {
