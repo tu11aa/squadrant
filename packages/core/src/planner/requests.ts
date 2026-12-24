@@ -50,7 +50,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-start-ok": p.startOk(text(m, "project"), text(m, "task")); return ok;
     case "planner-start-failed": p.startFailed(text(m, "project"), text(m, "task"), text(m, "reason")); return ok;
     case "planner-holder": return p.holder(text(m, "project"), text(m, "task"), holder(m), m.inPlace === true);
-    case "planner-captain-sent": p.captainSent(text(m, "project"), text(m, "crewTaskId"), text(m, "text"), m.by); return ok;
+    case "planner-captain-sent": p.captainSent(text(m, "project"), text(m, "crewTaskId"), text(m, "text"), m.by, typeof m.sentAt === "number" ? m.sentAt : undefined); return ok;
     // ── hooks ──
     case "planner-prompted": p.prompted(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: typeof m.text === "string" ? m.text : "" }); return ok;
     case "planner-scheduled": p.scheduled(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: text(m, "text") }); return ok;

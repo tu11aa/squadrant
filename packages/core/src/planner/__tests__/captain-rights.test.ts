@@ -152,6 +152,19 @@ describe("a send moves the crew's card (#1304, #1302)", () => {
   });
 });
 
+describe("a crew that answers before the send has returned", () => {
+  it("keeps its report, and the history reads in the order it happened", () => {
+    const x = plan("1");
+    const [k] = x.kids;
+    x.report(k);
+    const sentAt = (x.w.now += 1000);
+    x.w.now += 1000; x.report(k);
+    x.w.now += 1000; x.engine.internal.captainSent("alpha", k, "one change", captain("t1"), sentAt);
+    expect(x.get(k)).toMatchObject({ stage: "progress", finished: { note: "built" } });
+    expect(x.history(k).filter((t) => /^(Finished|Reopened)/.test(t))).toEqual(["Finished: built", "Reopened by the captain: one change", "Finished: built"]);
+  });
+});
+
 describe("no crew report is lost (#1304)", () => {
   it("shows on a backlog card", () => {
     const x = plan("1", "2");

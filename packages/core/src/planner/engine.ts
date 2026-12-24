@@ -87,12 +87,12 @@ export function createPlannerEngine(deps: EngineDeps) {
   const captainOf = (t: PlannerTask) => { const p = parentOf(t); return p && !hasEnded(p) ? p : undefined; };
   const reportsTo = (t: PlannerTask): "captain" | "operator" => (captainOf(t) ? "captain" : "operator");
 
-  const log = (t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor) =>
-    store.append({ at: deps.now(), project: t.project, task: t.id, kind, text, by });
-  function save(t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor): void {
+  const log = (t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at = deps.now()) =>
+    store.append({ at, project: t.project, task: t.id, kind, text, by });
+  function save(t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at?: number): void {
     t.updatedAt = deps.now();
     store.put(t);
-    log(t, kind, text, by);
+    log(t, kind, text, by, at);
   }
 
   // ── goals ──────────────────────────────────────────────────────────────────
@@ -830,22 +830,25 @@ export function createPlannerEngine(deps: EngineDeps) {
       });
     },
     /** A captain sent its crew a message: an answer, or work sent back. It has arrived; the card follows the crew. */
-    captainSent(project: string, id: string, text: string, by: PlannerActor): void {
+    captainSent(project: string, id: string, text: string, by: PlannerActor, sentAt = deps.now()): void {
       change(project, id, (t) => {
         const { who } = identify(project, by);
         if (who.role !== "captain" || who.task !== t.parent) return;
         const q = t.question;
         const parent = parentOf(t);
         deps.copy?.(t, "message", { from: "captain", text });
+        // The crew can answer before the send has returned: that report is about this message, and stays.
+        const answeredIt = (t.finished?.at ?? t.gaveUp?.at ?? 0) > sentAt;
         const again = hasEnded(t) || !!t.finished || !!t.gaveUp;
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
-          delete t.finished; delete t.gaveUp; delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt;
+          if (!answeredIt) { delete t.finished; delete t.gaveUp; }
+          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt;
           t.stage = "progress";
           const line = text.replace(/\s+/g, " ").trim();
-          save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who);
+          save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who, sentAt);
         }
-        if (!q) return;
+        if (!q || q.askedAt > sentAt) return;
         if (q.for === "captain") { answered(t, text, who); return; }
         // Passed up: only the operator's own words close it, and those came to the captain's tab.
         if (parent?.operatorPrompt && parent.operatorPrompt.at > (q.passedUpAt ?? q.askedAt)) {

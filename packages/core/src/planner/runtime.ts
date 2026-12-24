@@ -474,10 +474,10 @@ export function createPlanner(deps: PlannerDeps) {
       const t = store.get(need(project), id);
       return internal.holder(project, id, { ...h, startedBy: t?.holder?.startedBy ?? { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
     },
-    captainSent: (project: string, crewTaskId: string, text: string, by: unknown) => {
+    captainSent: (project: string, crewTaskId: string, text: string, by: unknown, sentAt?: number) => {
       const t = store.list(need(project)).find((x) => x.holder?.crewTaskId === crewTaskId);
       const actor: PlannerActor = parseActor(by);
-      if (t?.parent) internal.captainSent(project, t.id, text, actor);
+      if (t?.parent) internal.captainSent(project, t.id, text, actor, sentAt);
     },
     /** A prompt reached a session that holds a task. */
     prompted(project: unknown, o: { task?: string; crewTaskId?: string; text: string }): void {
