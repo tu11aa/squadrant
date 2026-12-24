@@ -687,6 +687,8 @@ export function createPlanner(deps: PlannerDeps) {
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
       drain();
+      // What waits now is old news; a report kept while the daemon was down is applied after this and is told.
+      announce(deps.now());
     },
   };
 }

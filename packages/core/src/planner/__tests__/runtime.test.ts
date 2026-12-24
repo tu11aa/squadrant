@@ -610,3 +610,17 @@ describe("a crew's next permission prompt (#1312)", () => {
     expect(x.s.operator.filter((m) => m.includes("has an open dialog")).map((m) => m.replace(/.*has an open dialog: (.*?)( \(.*)?$/, "$1"))).toEqual(["run Bash(a)", "run signal_done"]);
   });
 });
+
+describe("a report that waited for the daemon", () => {
+  it("is announced to the operator once, like any other", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1");
+    await x.tick();
+    const y = setup(x.s.root);
+    y.s.now = x.s.now; y.s.crews = x.s.crews; y.s.activity = { ...x.s.activity };
+    y.planner.boot();
+    y.crewSays("t1", "done", { type: "task.done", id: "crew-t1", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    await y.tick(); await y.tick();
+    expect(y.s.operator.filter((m) => m.includes("finished: built"))).toHaveLength(1);
+  });
+});
