@@ -998,14 +998,14 @@ The daemon decides, not a prompt.
 
 | | Operator | Commander | Captain, crew | Any other agent session |
 |---|---|---|---|---|
-| Done; plan accepted or sent back; goal carried over, let go, reached, deleted | yes | with the operator's words (`word`), kept in the event | no; a captain may pass on a plan's acceptance after the operator typed in its tab | no |
+| Done; plan accepted or sent back; goal carried over, let go, reached, deleted | yes | with the operator's words (`word`), kept in the event | no; a captain may pass on a plan's acceptance, or "done" for its own card after it reported finished, when the operator typed in its tab since | no |
 | Redo, drop | yes | with the operator's words | a captain: its own card and its children | no |
 | Start, retry, resume, move, put aside, reopen, close the session | yes | yes | a captain: its own card and its children, also one the operator dropped | no |
 | Create, link, due date, goals | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
 | Answer a question | yes | no | a captain answers its crews | no |
 | Report (plan ready, question, finished, gave up) | no | no | for its own task | no |
 
-**A captain's cards ([#1304](https://github.com/tu11aa/squadrant/issues/1304)).** A captain moves its own card and its children without the operator's word, each move in the history in its name, and gets no message about its own moves. "Done" stays with the operator, also through a move. Its own card goes from the backlog to In progress only if the plan was accepted before; otherwise it goes to Planning. A `crew send` or `crew resume --message` that reaches a crew puts its card In progress when it was finished, done, dropped or in the backlog, with one line (`Reopened by the captain: …` or `Started by the captain: …`); a message to a crew at work adds nothing. A crew's report is never dropped: on a backlog card it shows on the card, on a done or dropped card it is a history line and the captain is told.
+**A captain's cards ([#1304](https://github.com/tu11aa/squadrant/issues/1304)).** A captain moves its own card and its children without the operator's word, each move in the history in its name, and gets no message about its own moves. "Done" stays the operator's, also through a move: a captain only passes it on for its own card, when the operator typed in its tab after its finished report (kept in the event as the operator's words, `via: tab`; no message back to the captain, and its session closes after that turn). Its own card goes from the backlog to In progress only if the plan was accepted before; otherwise it goes to Planning. A `crew send` or `crew resume --message` that reaches a crew puts its card In progress when it was finished, done, dropped or in the backlog, with one line (`Reopened by the captain: …` or `Started by the captain: …`); a message to a crew at work adds nothing. A crew's report is never dropped: on a backlog card it shows on the card, on a done or dropped card it is a history line and the captain is told.
 
 **Limit.** Who is asking comes from the environment of the process and its session id. This stops mistakes and a session that oversteps its role. It does not stop a hostile process that removes those variables: a local socket gives the daemon no proof of who is calling.
 

@@ -228,6 +228,13 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
       }
       if (who.role === "captain" && (own || child) && CAPTAIN_MOVES.has(a.type)) return who;
+      // "Done" is the operator's: their captain passes it on for its own card, after its report and their answer to it.
+      if (a.type === "task.done" && who.role === "captain") {
+        if (!own) no("task.done needs the operator's word; you pass it on for your own card only");
+        if (!t.finished) no("task.done needs the operator's word, and you have not reported it finished");
+        if ((t.operatorPrompt?.at ?? 0) <= t.finished!.at) no("task.done needs the operator's word, and the operator has not typed in this tab since you reported finished");
+        return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
+      }
     }
     return no(`${a.type} needs the operator's word; tell the operator what you need (a button on the board, or the commander, does it)`);
   }
@@ -585,7 +592,9 @@ export function createPlannerEngine(deps: EngineDeps) {
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
     const closes = !!t.holder && inOwnTab(t.holder);
     if (closes) t.closing = { at: deps.now() };
-    if (t.holder && hears && !itself(t, by)) {
+    // "Done" passed on from its own tab: that captain made the call, and gets no message about it.
+    const passedOn = by.via === "tab" && t.holder?.role === "captain";
+    if (t.holder && hears && !itself(t, by) && !passedOn) {
       const list = (head: string, of: PlannerTask[] = []) => (of.length ? [`${head}: ${of.map((c) => `${c.id} "${c.title}"`).join(", ")}.`] : []);
       const did = `${whoDid(by)} ${stage === "done" ? "marked this task done" : "dropped this task"}.`;
       const after = closes ? " This session is closed after that; it can be reopened." : "";

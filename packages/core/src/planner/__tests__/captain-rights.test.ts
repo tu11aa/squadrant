@@ -93,7 +93,7 @@ describe("a captain and its own cards (#1304)", () => {
     const [k] = x.kids;
     for (const id of ["t1", k]) {
       expect(() => x.act({ type: "task.done", id }, by)).toThrow(refused);
-      expect(() => x.act({ type: "task.move", id, to: "done" }, by)).toThrow(refused);
+      expect(() => x.act({ type: "task.move", id, to: "done" }, by)).toThrow(/refused/);
       expect(() => x.act({ type: "task.revise-plan", id, comment: "x" }, by)).toThrow(refused);
     }
     x.act({ type: "report.plan-ready", id: "t1", note: "the plan" }, by);
@@ -239,5 +239,48 @@ describe("the captain is told when its task is over (#1305)", () => {
     const x = plan("1");
     x.act({ type: "task.drop", id: "t1" }, by);
     expect(told(x)).toEqual([]);
+  });
+});
+
+describe("a captain passes on the operator's \"done\" for its own card", () => {
+  const ready = () => {
+    const x = plan("1");
+    x.act({ type: "report.finished", id: "t1", note: "all done" }, by);
+    return x;
+  };
+  const type = (x: ReturnType<typeof plan>, text = "ok, done", id = "t1") => { x.w.now += 1000; x.engine.internal.operatorTyped("alpha", id, text); };
+
+  it.each([["task.done", {}], ["task.move", { to: "done" }]] as const)("with %s, after the operator typed: recorded as the operator's, with the words, and no message back", (t, extra) => {
+    const x = ready();
+    type(x);
+    x.act({ type: t, id: "t1", ...extra } as PlannerAction, by);
+    expect(x.get("t1")).toMatchObject({ stage: "done" });
+    expect(x.store.events("alpha", { task: "t1" }).at(-1)).toMatchObject({ kind: "task.done", by: { role: "operator", via: "tab", word: "ok, done" } });
+    expect(x.get("t1").messages.filter((m) => m.kind === "stop")).toEqual([]);
+    expect(x.get("t1").closing).toBeDefined();
+  });
+
+  it("is refused, saying why", () => {
+    const x = plan("1");
+    const [k] = x.kids;
+    type(x);
+    expect(() => x.act({ type: "task.done", id: "t1" }, by)).toThrow(/you have not reported it finished/);
+    x.act({ type: "report.finished", id: "t1", note: "all done" }, by);
+    expect(() => x.act({ type: "task.done", id: "t1" }, by)).toThrow(/has not typed in this tab since/);
+    type(x); type(x, "ok", k); x.report(k);
+    expect(() => x.act({ type: "task.done", id: k }, by)).toThrow(/your own card only/);
+    expect(() => x.act({ type: "task.done", id: x.other }, by)).toThrow(/your own card only/);
+    expect(() => x.act({ type: "task.done", id: "t1" }, { role: "crew", via: "mcp", task: k })).toThrow(refused);
+  });
+
+  it.each(["task.redo", "task.reopen"] as const)("needs a new word after %s and a new report", (again) => {
+    const x = ready();
+    type(x);
+    if (again === "task.reopen") x.act({ type: "task.drop", id: "t1" }, by);
+    x.act({ type: again, id: "t1" }, by);
+    if (again === "task.reopen") x.act({ type: "task.start", id: "t1" }, by);
+    x.act({ type: "report.plan-ready", id: "t1", note: "p" }, by); x.act({ type: "task.accept-plan", id: "t1" });
+    x.act({ type: "report.finished", id: "t1", note: "again" }, by);
+    expect(() => x.act({ type: "task.done", id: "t1" }, by)).toThrow(/has not typed in this tab since/);
   });
 });
