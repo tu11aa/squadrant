@@ -145,6 +145,8 @@ function dueOf(w){return w==='today'?M.board.today:w==='tomorrow'?addDay(M.board
 function anyProject(){return grp().projects[0];}
 function doGoal(action){return act(anyProject(),action);}
 function top(c){return parentOf(M,c)||c;}
+/** The card a goal dropped on c is linked to; a done one stays itself, so that the door says why it keeps its goal. */
+function linkable(c){return c.stage==='done'?c:top(c);}
 
 // ── drawers and dialogs ──
 var opener=null;
@@ -333,11 +335,11 @@ document.addEventListener('dragover',function(e){var d=S.drag,t=e.target;if(!d||
 document.addEventListener('drop',function(e){var d=S.drag,t=e.target;if(!d||!t.closest)return;e.preventDefault();
   var on=t.closest('[data-card]'),box=t.closest('[data-hz]'),goal=t.closest('[data-goal]'),col=t.closest('[data-col]');endDrag();
   if(d.goal){var g=goalAt(d.goal);
-    if(on)doCard(top(M.by[on.getAttribute('data-card')]),{type:'task.link',goal:g.id});
+    if(on)doCard(linkable(M.by[on.getAttribute('data-card')]),{type:'task.link',goal:g.id});
     else if(box&&box.getAttribute('data-hz')!==g.horizon)doGoal({type:'goal.edit',id:g.id,horizon:box.getAttribute('data-hz')});
     return;}
   var c=M.by[d.card];
-  if(goal){doCard(top(c),{type:'task.link',goal:goalAt(goal.getAttribute('data-goal')).id});return;}
+  if(goal){doCard(linkable(c),{type:'task.link',goal:goalAt(goal.getAttribute('data-goal')).id});return;}
   if(box){var h=box.getAttribute('data-hz');doCard(c,{type:'task.due',due:dueOf(h==='day'?'today':h)});return;}
   // A move that is not allowed goes to the door too: its refusal names the ones that are.
   if(col&&columnOf(M,c,V)!==col.getAttribute('data-col'))move(c,col.getAttribute('data-col'));});

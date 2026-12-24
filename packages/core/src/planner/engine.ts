@@ -337,7 +337,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function create(project: string, a: Extract<PlannerAction, { type: "task.create" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     if (a.parent) checkParent(project, a.parent);
     if (a.goal && a.parent) throw new Error("only a parent task has a goal; its child tasks take it");
-    if (a.goal) openGoal(project, a.goal);
+    const goal = a.goal ? openGoal(project, a.goal) : undefined;
     if (by.role === "commander" && a.start && !(a.difficulty && a.why)) throw new Error("say if it is hard or easy, and why in one line");
     const t = blank(project, a.title, a.text ?? a.title, by);
     if (a.due) t.due = a.due;
@@ -347,6 +347,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (a.parent) t.parent = a.parent;
     if (a.step) t.step = a.step;
     save(t, "task.created", `Created: ${t.title}`, by);
+    if (goal) saveGoal(project, goal, "goal.edited", `Task created with it (${t.id} ${t.title})`, by);
     deps.copy?.(t, "brief");
     if (!a.start) return { message: `${t.id} is in the backlog.`, task: t };
     return start(t, undefined, by, effects);
@@ -592,13 +593,18 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
       }
       case "task.link": {
+        // #1310: what was done counts for the goal it was done for.
+        if (t.stage === "done") throw new Error(`${t.id} is done and keeps its goal; reopen it first`);
         if (t.parent) throw new Error(`${t.id} is a child task; link its parent ${t.parent}`);
-        if (a.goal === null) { delete t.goal; save(t, "task.linked", "Taken off its goal", by); return { message: `${t.id} has no goal now.`, task: t }; }
-        const g = openGoal(t.project, a.goal);
-        t.goal = g.id;
-        save(t, "task.linked", `Linked to the goal: ${g.text}`, by);
-        saveGoal(t.project, g, "goal.edited", `Task linked (${t.id} ${t.title})`, by);
-        return { message: `${t.id} belongs to the goal "${g.text}".`, task: t };
+        const was = goalOf(t);
+        if (a.goal === (t.goal ?? null)) return { message: was ? `${t.id} already belongs to the goal "${was.text}".` : `${t.id} has no goal.`, task: t };
+        const g = a.goal === null ? undefined : openGoal(t.project, a.goal);
+        const line = (goal: PlannerGoal, what: string) => saveGoal(t.project, goal, "goal.edited", `Task ${what} (${t.id} ${t.title})`, by);
+        if (g) t.goal = g.id; else delete t.goal;
+        save(t, "task.linked", g ? `Linked to the goal: ${g.text}` : "Taken off its goal", by);
+        if (was) line(was, g ? `moved to ${g.id}` : "taken off");
+        if (g) line(g, was ? `moved here from ${was.id}` : "linked");
+        return { message: g ? `${t.id} belongs to the goal "${g.text}".` : `${t.id} has no goal now.`, task: t };
       }
       case "task.due": {
         if (a.due === null) { delete t.due; save(t, "task.due", "Due date removed", by); return { message: `${t.id} has no due date now.`, task: t }; }

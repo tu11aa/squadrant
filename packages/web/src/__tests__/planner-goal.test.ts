@@ -59,6 +59,17 @@ describe("Mark reached on a goal", () => {
   });
 });
 
+describe("the goal of a done card", () => {
+  const done = { id: "t1", project: "alpha", title: "T", stage: "done", column: "done", light: "none", facts: [], createdAt: 1, updatedAt: 1, endedAt: 1, rollovers: 0, createdBy: { role: "operator" }, goal: "g1", goalId: "g1" };
+  it("is plain text, with no picker", () => {
+    const x = page([goal()], [done]);
+    x.P.S.open = "alpha/t1";
+    x.P.render();
+    expect(x.layer()).toMatch(/<dt>Goal<\/dt><dd><span class="b p"[^>]*>[^]*?Ship<\/span><\/dd>/);
+    expect(x.layer()).not.toContain("data-goalsel");
+  });
+});
+
 describe("a late goal on the board", () => {
   it.each([["day", -1, "from yesterday"], ["day", -22, "from 22 days ago"], ["month", -3, "from 3 days ago"]])("says how late it really is (%s, %i)", (horizon, daysLeft, text) => {
     expect(page([goal({ horizon, daysLeft, leftOver: true })]).chip()).toContain(`<span>${text}</span>`);
