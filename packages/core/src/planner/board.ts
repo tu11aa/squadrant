@@ -68,7 +68,7 @@ const CLOSING_MS = 60_000;
 export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
 
 /** A step of a Done that is not carried out any more: nobody may get it now. */
-export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && !(sessionStep(t) && m.at >= t.finishing!.at);
+export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && m.at < (sessionStep(t)?.at ?? Infinity);
 
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
 export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {

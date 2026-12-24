@@ -91,6 +91,8 @@ describe("the check on finished work", () => {
     pr({ ci: "none" }); expect((await r.check({ liveCheck: r.live })).ci).toBe("none");
     pr({ state: "closed", ci: "red" }); await expect(r.check({ liveCheck: r.live })).rejects.toThrow("No text for the pull request");
     pr({ state: "merged", ci: "red" }); expect((await r.check({ liveCheck: r.live })).ci).toBe("none");
+    // Merged before this commit: the new work needs a pull request, and so a text, of its own.
+    pr({ state: "merged", head: "older" }); await expect(r.check({ liveCheck: r.live })).rejects.toThrow("No text for the pull request");
   });
   it("wants a text for the pull request only where Done runs steps, and with a title", async () => {
     const r = repo(); r.commit();
@@ -125,6 +127,11 @@ describe("which branch the work goes into", () => {
     r.git(r.root, "update-ref", "refs/remotes/origin/main", "main"); r.git(r.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     expect((await r.check()).base).toBe("develop");
     expect((await r.check(undefined, { base: "main" })).base).toBe("main");
+    r.git(r.root, "update-ref", "refs/remotes/origin/main", "develop"); // both equally near, as after a release
+    await expect(r.check()).rejects.toThrow("not clear which branch");
+    expect((await r.check(undefined, { base: "develop" })).base).toBe("develop");
+    r.git(r.wt, "reset", "-q", "--hard", "develop");
+    expect((await r.check({})).code).toBe(false);
   });
   it("is asked for when it cannot be told, where Done runs steps", async () => {
     const r = plain("trunk"); r.commit();

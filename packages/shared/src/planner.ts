@@ -157,6 +157,8 @@ export interface PlannerRun {
   at: number;
   by: PlannerActor;
   keepSessions?: boolean;
+  /** Its first step was started: from here on a merged pull request may be its own doing. */
+  begun?: true;
   steps: PlannerRunStep[];
 }
 

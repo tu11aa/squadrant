@@ -188,6 +188,25 @@ describe("Done", () => {
     await x.until(() => x.card().stage === "done");
     expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("1\n2\n3\n");
   });
+  it("Try again never runs a step that was taken out of the file", async () => {
+    const stopped = async () => { const x = setup("steps:\n  - name: One\n    run: 'true'\n  - name: Merge\n    run: echo merge >> ../log; exit 1\n"); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" }); await x.until(() => x.card().waiting?.kind === "workflow"); return x; };
+    const x = await stopped();
+    x.workflow("workflow: ignore\n");
+    await expect(x.act({ type: "task.retry", id: "t1" })).rejects.toThrow("no Done steps any more");
+    x.workflow("steps:\n  - name: Other\n    run: 'true'\n");
+    await expect(x.act({ type: "task.retry", id: "t1" })).rejects.toThrow("not the first ones in done.yaml any more");
+    x.workflow("steps:\n  - name: One\n    run: 'true'\n");
+    await x.act({ type: "task.retry", id: "t1" });
+    await x.until(() => x.card().stage === "done");
+    expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("merge\n");
+  });
+  it("on a card that gave up starts clean", async () => {
+    const x = setup(HANG); await x.work(); await x.report();
+    await x.act({ type: "report.gave-up", id: "t1", reason: "tired" }, x.cap());
+    await x.act({ type: "task.done", id: "t1" });
+    expect(x.card()).toMatchObject({ column: "done" }); expect(x.card().waiting).toBeUndefined();
+    await x.act({ type: "task.drop", id: "t1" });
+  });
   it("going on after a stop needs the operator's word, as Done does", async () => {
     const x = setup("steps:\n  - name: One\n    run: test -f ../ok\n"); await x.work(); await x.report();
     x.s.now += 1000; x.w.planner.prompted("alpha", { task: "t1", text: "done" });
@@ -290,6 +309,28 @@ describe("a step for the session", () => {
     expect(x.s.calls.at(-1)).toContain("tried before and failed: exit 1");
     await x.act({ type: "report.step-done", id: "t1", note: "asked" }, x.cap());
     await x.until(() => x.card().stage === "done");
+  });
+  it("that merges does not skip what comes after it", async () => {
+    const x = setup(`${ASK}  - name: Deploy\n    run: echo "$SQUADRANT_PR" > ../deployed\n`); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.s.calls.some((c) => c.includes("Ask for a review.")));
+    x.s.pr = { url: "https://github.com/x/y/pull/5", state: "merged", head: x.card().finished!.check!.sha!, ci: "none" };
+    writeFileSync(join(x.dir, "asked"), "");
+    await x.act({ type: "report.step-done", id: "t1", note: "merged" }, x.cap());
+    await x.until(() => x.card().stage === "done");
+    expect(readFileSync(join(x.dir, "deployed"), "utf-8")).toBe("https://github.com/x/y/pull/5\n");
+  });
+  it("that was corrected reaches the session without the old one", async () => {
+    const x = setup(ASK); await x.work(); await x.report();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "starting";
+    await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.card().messages.some((m) => m.kind === "step"));
+    await x.act({ type: "report.step-failed", id: "t1", reason: "wrong person" }, x.cap());
+    x.workflow(ASK.replace("Ask for a review.", "Ask someone else."));
+    await x.act({ type: "task.retry", id: "t1" });
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    await x.until(() => x.s.calls.some((c) => c.includes("Ask someone else.")));
+    for (let i = 0; i < 12; i++) await x.tick(3000);
+    expect(x.s.calls.filter((c) => c.includes("Ask for a review."))).toEqual([]);
   });
   it("may ask the operator, and goes on after the answer", async () => {
     const x = await begin();

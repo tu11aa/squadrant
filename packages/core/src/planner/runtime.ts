@@ -509,7 +509,7 @@ export function createPlanner(deps: PlannerDeps) {
     const carry = async () => {
       const c = t.finished!.check!, host = deps.host();
       const facts = async () => (host?.prFacts ? host.prFacts(c.cwd) : undefined);
-      if (!i) {
+      if (!run.begun) {
         // The card's own word on its pull request can be old, or about another one: GitHub is asked about this branch.
         const pr = await facts();
         if (pr?.state === "merged" && pr.head === c.sha) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this commit`); return; }
@@ -523,9 +523,11 @@ export function createPlanner(deps: PlannerDeps) {
       if (s.state === "waiting") internal.workflowStep(project, id, run.at, s.name, "running");
       if (s.session && !s.reported) { if (!isUp(t)) { internal.reopenFor(project, id); carryOut({ kind: "resume", project, task: id }); } return; }
       const command = s.run ?? s.check;
+      // A merged one counts only when this run merged it: on a branch that is used again it is an old one.
+      const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
       const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
-      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before?.state === "closed" ? undefined : before?.url), timeoutMs: s.timeoutMs, logFile: join(runsDir(t), `step-${i + 1}.log`), signal: stop.signal });
+      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile: join(runsDir(t), `step-${i + 1}.log`), signal: stop.signal });
       const pr = await host?.prOf(c.cwd).catch(() => undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state);
       internal.workflowStep(project, id, run.at, s.name, "ok");

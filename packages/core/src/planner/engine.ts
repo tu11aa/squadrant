@@ -180,6 +180,9 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** What Done was carrying out is off: a step the session has not got yet must not reach it any more. */
   function endRun(t: PlannerTask, reason: string): void {
     delete t.finishing;
+    stepOff(t, reason);
+  }
+  function stepOff(t: PlannerTask, reason: string): void {
     for (const m of t.messages) if (m.kind === "step" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason, settledAt: deps.now() });
   }
   const failedStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "failed");
@@ -556,7 +559,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (steps?.length) {
           if (!t.finished?.check) throw new Error(`${t.id} ${t.finished ? "was reported finished without a check of its work" : "is not reported finished"}, so its Done workflow does not run. ${t.finished ? "Send it back, so that its session reports finished again" : "Wait for that report"}, or mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow).`);
           t.finishing = { at: deps.now(), by, ...(a.keepSessions ? { keepSessions: true } : {}), steps: steps.map((s) => ({ ...s, state: "waiting" as const })) };
-          delete t.question;
+          delete t.question; delete t.gaveUp;
           save(t, "workflow.started", `Marked done; first its workflow runs: ${steps.map((s) => s.name).join(", ")}`, by);
           return { message: `Not done yet: the Done workflow of ${t.id} runs (${steps.map((s) => s.name).join(", ")}). It is done when that is through; a step that fails shows on the card.${openKids(t)}`, task: t };
         }
@@ -725,9 +728,15 @@ export function createPlannerEngine(deps: EngineDeps) {
     const i = run.steps.findIndex((x) => x.state === "failed");
     if (i < 0) throw new Error(`the Done workflow of ${t.id} runs already`);
     // The operator may have corrected the file: what is not done yet is read again, when what is done is still its beginning.
+    // Never a step the file does not have any more.
     const now = deps.workflow?.(t.project) ?? [];
-    if (now.length > i && run.steps.slice(0, i).every((x, n) => x.name === now[n].name)) run.steps = [...run.steps.slice(0, i), ...now.slice(i).map((x, n) => ({ ...x, state: "waiting" as const, ...(n ? {} : { reason: run.steps[i].reason }) }))];
+    const plain = "mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow), or send it back";
+    if (!now.length) throw new Error(`the project has no Done steps any more. To end this one, ${plain}`);
+    if (!run.steps.slice(0, i).every((x, n) => x.name === now[n]?.name)) throw new Error(`the steps that are done (${run.steps.slice(0, i).map((x) => x.name).join(", ")}) are not the first ones in done.yaml any more, so it is not clear where to go on. Put them back, ${plain}`);
+    const { name, reason } = run.steps[i];
+    run.steps = [...run.steps.slice(0, i), ...now.slice(i).map((x) => ({ ...x, state: "waiting" as const, ...(x.name === name && reason ? { reason } : {}) }))];
     const s = run.steps[i];
+    if (!s) { save(t, "workflow.step", `${name} was taken out of done.yaml; nothing is left to run`, by); return { message: `${t.id}: no step is left; it is done now.`, task: t }; }
     // The reason stays for a session that gets the step again.
     s.state = "waiting"; delete s.reported;
     save(t, "workflow.step", `Trying again: ${s.name}`, by);
@@ -740,6 +749,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function stepFailed(t: PlannerTask, s: PlannerRunStep, reason: string, by: PlannerActor): void {
     Object.assign(s, { state: "failed", reason, at: deps.now() });
     delete s.proc;
+    stepOff(t, "the step failed");
     save(t, "workflow.failed", `${s.name} failed: ${reason}`, by);
   }
 
@@ -1269,6 +1279,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       change(project, id, (t) => {
         const s = t.finishing?.at === run ? t.finishing.steps.find((x) => x.state !== "ok") : undefined;
         if (s?.name !== name) return;
+        if (state === "running") t.finishing!.begun = true;
         const before = s.reason;
         Object.assign(s, { state, at: deps.now() });
         delete s.reason; delete s.proc;

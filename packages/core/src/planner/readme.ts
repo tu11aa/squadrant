@@ -66,7 +66,7 @@ steps:
 
 ### The file
 
-\`steps:\` is the list. \`base: <branch>\` beside it names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to.
+\`steps:\` is the list. \`base: <branch>\` beside it names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to. When two are equally near, it asks for \`base:\`.
 
 ### A step
 
@@ -85,7 +85,7 @@ A command can use these variables. Always put them in double quotes.
 | \`SQUADRANT_PROJECT\`, \`SQUADRANT_TASK\` | The project and the task id |
 | \`SQUADRANT_BRANCH\`, \`SQUADRANT_BASE\` | The task's branch, and the branch it goes into |
 | \`SQUADRANT_SHA\` | The commit that was checked when the work was reported finished |
-| \`SQUADRANT_PR\` | The address of the pull request, empty while there is none |
+| \`SQUADRANT_PR\` | The address of the open pull request, or of the one these steps merged; else empty |
 | \`SQUADRANT_PR_TITLE\`, \`SQUADRANT_PR_BODY\` | The title, and a file with the body, as the session wrote them. Empty when it wrote none because a pull request was open already |
 
 ### When a step fails

@@ -139,7 +139,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
       const pr = await gh(["pr", "view", "--json", "url,state,headRefOid"]);
       if (!pr.ok) {
         // Only these mean that there is none; anything else is no answer.
-        if (/no pull requests found|gh is not installed|gh auth login|no git remotes|none of the git remotes|not a git repository/i.test(pr.err)) return undefined;
+        if (!/HTTP \d{3}/.test(pr.err) && /no pull requests found|gh is not installed|to get started with GitHub CLI|no git remotes|none of the git remotes|not a git repository/i.test(pr.err)) return undefined;
         throw unsure(pr.err);
       }
       const { url, state, headRefOid } = JSON.parse(pr.out) as { url: string; state: string; headRefOid: string };
