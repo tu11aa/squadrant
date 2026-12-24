@@ -158,6 +158,7 @@ verb(goalCommand, "edit <id> [text]", "Change a goal's text or deadline, or move
 verb(goalCommand, "carry <id>", "Carry an unfinished goal over to the current period", (a) => ({ type: "goal.carry", id: a[0] }));
 verb(goalCommand, "let-go <id>", "Let a goal go; its tasks stay", (a) => ({ type: "goal.let-go", id: a[0] }));
 verb(goalCommand, "reach <id>", "The goal is reached", (a) => ({ type: "goal.reach", id: a[0] }));
+verb(goalCommand, "reopen <id>", "Open a reached, let-go or deleted goal again", (a) => ({ type: "goal.reopen", id: a[0] }));
 verb(goalCommand, "delete <id>", "Delete a goal; it stays in the history", (a) => ({ type: "goal.delete", id: a[0] }));
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);

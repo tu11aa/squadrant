@@ -45,6 +45,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "goal.let-go": { id: "string" },
   "goal.reach": { id: "string" },
   "goal.delete": { id: "string" },
+  "goal.reopen": { id: "string" },
   "chat.ask": { text: "text" },
   "chat.reply": { text: "text" },
 };

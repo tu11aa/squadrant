@@ -11,7 +11,7 @@ import {
 import { dayOf, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PlannerStore } from "./store.js";
-import { toldFacts, toldLine } from "./told.js";
+import { goalNews, toldFacts, toldLine } from "./told.js";
 import { goalView, hasEnded, inOwnTab } from "./board.js";
 
 export type PlannerEffect =
@@ -49,7 +49,7 @@ const CARRIED_FOR_MS = 5 * 60_000;
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.done", "task.redo", "task.drop", "task.undo-drop", "task.accept-plan", "task.revise-plan",
-  "goal.carry", "goal.let-go", "goal.reach", "goal.delete",
+  "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen",
 ]);
 
 /** What a captain may do to its own card and its children without the operator's word (#1304). "Done" and plans are not here. */
@@ -125,6 +125,13 @@ export function createPlannerEngine(deps: EngineDeps) {
     store.putGoal(g);
     store.append({ at: deps.now(), project, goal: g.id, kind, text: `${text}: ${g.text}`, by });
   }
+  /** #1307: a reached goal is open again as soon as one of its tasks is. Let-go and deleted ones stay closed. */
+  function goalBack(t: PlannerTask, by: PlannerActor): void {
+    const g = goalOf(t);
+    if (g?.state !== "reached") return;
+    g.state = "open";
+    saveGoal(t.project, g, "goal.reopened", `Goal reopened, as ${t.id} "${t.title}" was reopened`, by);
+  }
   function tells(t: PlannerTask): string | undefined {
     const g = goalOf(t);
     if (!g) return undefined;
@@ -137,11 +144,14 @@ export function createPlannerEngine(deps: EngineDeps) {
       for (const t of store.list(p)) {
         // Finished work has no scope left to fit; it is told if it is sent back.
         if (!t.holder || t.finished || (t.stage !== "planning" && t.stage !== "progress")) continue;
-        const facts = toldFacts(t, goalOf(t));
-        if (facts === t.told) continue;
+        const goal = goalOf(t);
+        const facts = toldFacts(t, goal);
+        const was = t.told;
+        if (facts === was) continue;
         t.told = facts;
         t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
-        message(t, "goal", "daemon", tells(t) ?? "This task no longer has a goal.");
+        const news = goalNews(goal, was, tells(t));
+        if (news) message(t, "goal", "daemon", news);
         store.put(t);
       }
     }
@@ -292,7 +302,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         store.append({ at: deps.now(), project, kind: "session.dismissed", text: `Ignored the session ${s.name} (${s.sessionId.slice(0, 8)})`, by });
         return { message: "Ignored. The session keeps running without a task." };
       }
-      case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete":
+      case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete": case "goal.reopen":
         return goalAction(project, a, by);
       case "chat.ask":
         store.append({ at: deps.now(), project, kind: "chat.asked", text: a.text, by });
@@ -537,6 +547,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id);
         back(t, "Reopened in the backlog");
         for (const c of along) back(c, `Reopened in the backlog with ${t.id}`);
+        goalBack(t, by);
         redone(t, "reopened", by);
         return { message: along.length ? `${t.id} is back in the backlog, and with it ${along.map((c) => c.id).join(", ")}.` : `${t.id} is back in the backlog.`, task: t };
       }
@@ -547,6 +558,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (parent?.stage === "dropped") throw new Error(`${parent.id}, the parent of ${t.id}, is dropped; bring that back first`);
         const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id && c.beforeDrop);
         for (const c of [t, ...along]) undrop(c, by, effects);
+        goalBack(t, by);
         const closed = t.holder && !live(t) ? " Its session is closed; you can resume it." : "";
         return { message: `${t.id} is back in ${COLUMN_NAME[t.stage]}${along.length ? `, and with it ${along.map((c) => c.id).join(", ")}` : ""}.${closed}`, task: t };
       }
@@ -787,6 +799,14 @@ export function createPlannerEngine(deps: EngineDeps) {
       const g: PlannerGoal = { id: store.newGoalId(), scope: deps.scopeOf(project), text: a.text.trim(), horizon: a.horizon, deadline: a.deadline ?? periodEnd(a.horizon, today), state: "open", createdAt: deps.now(), carried: 0, history: [] };
       saveGoal(project, g, "goal.created", `Goal for ${PERIOD_NAME[g.horizon]} created`, by);
       return { message: `${g.id}: a goal for ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
+    }
+    if (a.type === "goal.reopen") {
+      const g = goalsFor(project).find((x) => x.id === a.id);
+      if (!g) throw new Error(`no goal '${a.id}' for ${project}`);
+      if (g.state === "open") throw new Error(`goal ${g.id} is open already`);
+      g.state = "open";
+      saveGoal(project, g, "goal.reopened", "Goal reopened", by);
+      return { message: `Goal open again, by ${sayDay(g.deadline, today)}.`, goal: g };
     }
     const g = openGoal(project, a.id);
     const close = (state: PlannerGoal["state"], kind: PlannerEventKind, text: string) => {
@@ -1035,7 +1055,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         const answeredIt = (t.finished?.at ?? t.gaveUp?.at ?? 0) > sentAt;
         // Then only the history knows whether the card had finished before, or was simply at work.
         const last = answeredIt ? store.events(project, { task: id, until: sentAt }).filter((e) => SETTLES.has(e.kind) || STARTS_AGAIN.has(e.kind)).at(-1) : undefined;
-        const again = hasEnded(t) || (answeredIt ? !!last && SETTLES.has(last.kind) : !!t.finished || !!t.gaveUp);
+        const ended = hasEnded(t);
+        const again = ended || (answeredIt ? !!last && SETTLES.has(last.kind) : !!t.finished || !!t.gaveUp);
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }
@@ -1043,6 +1064,7 @@ export function createPlannerEngine(deps: EngineDeps) {
           t.stage = "progress";
           const line = text.replace(/\s+/g, " ").trim();
           save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who, sentAt);
+          if (ended) { goalBack(t, who); refreshTold(project); }
         }
         if (!q || q.askedAt > sentAt) return;
         if (q.for === "captain") { answered(t, text, who); return; }

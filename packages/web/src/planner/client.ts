@@ -105,7 +105,7 @@ function dialogs(){M.board.tasks.forEach(function(c){var w=c.waiting,k=keyOf(c),
 function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return;seen.cards[k]=at;store('sq-planner-seen',seen);}
 
 // ── changing ──
-var running={};
+var running={},UNDO={'task.drop':'task.undo-drop','goal.reach':'goal.reopen','goal.let-go':'goal.reopen','goal.delete':'goal.reopen'};
 function post(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input})}).then(function(r){return r.json();}).catch(function(){return {ok:false,message:'The dashboard does not answer. Nothing was changed as far as this page knows.'};});}
 /** The daemon names a task by its id; a person knows it by its title. */
 function named(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
@@ -115,7 +115,7 @@ function act(project,action){
   return post('do',{project:project,action:action}).then(function(r){
     if(r.ok&&r.id&&r.id.indexOf('/')>0)S.fresh[r.id]=1;
     // Said at once: the read that follows may take as long as the daemon does.
-    toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok,r.ok&&action.type==='task.drop'?function(){act(project,{type:'task.undo-drop',id:action.id});}:undefined);
+    toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok,r.ok&&UNDO[action.type]?function(){act(project,{type:UNDO[action.type],id:action.id});}:undefined);
     return refresh().then(function(){delete running[id];return r;});});
 }
 function doCard(c,action){action.id=c.id;see(keyOf(c));return act(c.project,action);}
@@ -222,7 +222,8 @@ var GACTS={
   del:function(g){S.editg=null;doGoal({type:'goal.delete',id:g.id});},
   carry:function(g){doGoal({type:'goal.carry',id:g.id});},
   letgo:function(g){doGoal({type:'goal.let-go',id:g.id});},
-  reach:function(g){doGoal({type:'goal.reach',id:g.id});}
+  reach:function(g){doGoal({type:'goal.reach',id:g.id});},
+  reopen:function(g){doGoal({type:'goal.reopen',id:g.id});}
 };
 
 // ── clicks ──
