@@ -43,7 +43,8 @@ const PERIOD_NAME = { day: "today", week: "this week", month: "this month" } as 
 /** Settled messages kept on a record; the task's message copy keeps all of them. */
 const KEEP_MESSAGES = 30;
 /** How much of what the operator typed is kept as their word. */
-const MAX_WORD = 500;/** How long an announced `crew answer` covers the dialog answer that follows it. */
+const MAX_WORD = 500;
+/** How long an announced `crew answer` covers the dialog answer that follows it. */
 const CARRIED_FOR_MS = 5 * 60_000;
 
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
