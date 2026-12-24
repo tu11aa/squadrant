@@ -3,6 +3,7 @@
 // callers don't break; prints a warning and delegates to runCrewSpawn so the
 // session opens as a tab in the captain (same UX as `--agent claude`).
 import { Command } from "commander";
+import { spawnedText } from "@squadrant/core";
 import { runCrewSpawn } from "./crew.js";
 
 export const crewChatCommand = new Command("chat")
@@ -32,5 +33,5 @@ export const crewChatCommand = new Command("chat")
       agent: "codex",
       ...(opts.approval ? { approvalPolicy: "untrusted" } : {}),
     });
-    process.stdout.write(`Crew '${pane.title}' spawned (${pane.surfaceId})\n`);
+    process.stdout.write(`${spawnedText("Crew", pane)}\n`);
   });

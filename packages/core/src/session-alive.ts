@@ -24,20 +24,28 @@ export async function clearForReopen(deps: ReopenDeps, o: { what: string; sessio
 }
 
 /**
- * #1311: one resume of a conversation at a time, across processes. Until claude is up its new tab holds only a
- * shell, which the next resume would close as a dead one. Returns the release.
+ * #1311: one start or resume of a conversation at a time, across processes. Until claude is up its new tab holds only
+ * a shell, which the next resume would close as a dead one. Returns the release.
  */
-export function claimResume(sessionId: string, what: string): () => void {
+export function claimResume(sessionId: string, what: string, doing: "started" | "resumed" = "resumed"): () => void {
   const file = path.join(stateRoot(), "resuming", sessionId);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
-    fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  } catch (e) {
+    // A start is not stopped by a state folder that cannot be written; a resume needs its claim.
+    if (doing !== "started") throw e;
+    process.stderr.write(`(session start not claimed: ${(e as Error).message})\n`);
+    return () => {};
+  }
+  try {
+    fs.writeFileSync(file, `${process.pid} ${doing}`, { flag: "wx" });
   } catch {
     let held = true;
+    const [pid, by = "resumed"] = fs.readFileSync(file, "utf-8").split(" ");
     // The claim of a process that died is stale.
-    try { process.kill(Number(fs.readFileSync(file, "utf-8")), 0); } catch (e) { held = (e as NodeJS.ErrnoException).code === "EPERM"; }
-    if (held) throw new Error(`${what} is being resumed right now; wait for it.`);
-    fs.writeFileSync(file, String(process.pid));
+    try { process.kill(Number(pid), 0); } catch (e) { held = (e as NodeJS.ErrnoException).code === "EPERM"; }
+    if (held) throw new Error(`${what} is being ${by} right now; wait for it.`);
+    fs.writeFileSync(file, `${process.pid} ${doing}`);
   }
   return () => fs.rmSync(file, { force: true });
 }

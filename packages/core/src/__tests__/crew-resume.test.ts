@@ -236,6 +236,39 @@ describe("crew resume refusals (#1064)", () => {
     expect(events.at(-1)).toMatchObject({ type: "task.failed", error: "resume failed: cmux is gone" });
   });
 
+  it("#1306: claude does not come up: an error, no terminal event, so a late claude still lands on an open task", async () => {
+    const { runtime } = fakeRuntime();
+    const { agent } = fakeAgent();
+    const { deps, events } = resumeDeps(runtime, agent, [base]);
+    deps.watchClaudeBoot = async () => ({ booted: false });
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), deps)).rejects.toThrow(/claude did not come up in the tab .*c9.*comes up late/s);
+    expect(events.map((e) => e.type)).toEqual(["task.reopened"]);
+  });
+
+  it("#1306: an agent that runs the session counts as resumed, registered or not", async () => {
+    const { runtime } = fakeRuntime();
+    const { agent } = fakeAgent();
+    const { deps } = resumeDeps(runtime, agent, [base]);
+    deps.watchClaudeBoot = async () => ({ booted: false });
+    let asked = 0;
+    deps.agentRuns = () => ++asked > 1; // not before the launch, running after it
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), deps)).resolves.toBeTruthy();
+  });
+
+  it("#1311: a resume right after a spawn is refused: the session is being started", async () => {
+    const { runtime, raw } = fakeRuntime();
+    const { agent } = fakeAgent();
+    let booted!: (v: { booted: boolean }) => void;
+    const first = runCrewSpawn({ project: PROJECT, task: "Fix the widget.", name: "c1", agent: "claude", agentExplicit: true }, config(), { ...spawnDeps(runtime, agent), watchClaudeBoot: () => new Promise<{ booted: boolean }>((r) => { booted = r; }) });
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    const { deps } = resumeDeps(runtime, agent, [dispatched!]);
+    await expect(runCrewResume({ project: PROJECT, target: "c1" }, config(), deps)).rejects.toThrow(/Crew 'c1' is being started/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+    await expect(runCrewResume({ project: PROJECT, target: "c1" }, config(), deps)).resolves.toBeTruthy();
+  });
+
   it("#1311: a second resume while the first boots is refused and leaves its tab alone", async () => {
     const { runtime, raw } = fakeRuntime();
     const { agent } = fakeAgent();

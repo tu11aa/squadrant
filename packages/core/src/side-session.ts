@@ -304,7 +304,7 @@ async function launchSideTab(
   deps: SideSpawnDeps,
   workspaceId: string,
   o: { direction: PanePlacement; session?: SideSessionLaunch; initPath?: string; firstTurn?: string },
-): Promise<PaneRef & { booted: boolean }> {
+): Promise<PaneRef & { booted: boolean; warning?: string }> {
   const { runtime } = deps;
   // Only claude (the agent with a boot watcher) honours a pinned socket. The pin is recorded next to
   // init.md so a later send never falls back to the pane once claude has exited (#1096); if it cannot
@@ -324,23 +324,41 @@ async function launchSideTab(
   const booted = deps.watchBoot && (o.initPath || o.session?.kind === "resume")
     ? await deps.watchBoot(pane).then((b) => b.booted, () => false)
     : false;
+  let warning: string | undefined;
   if (o.firstTurn !== undefined && !(booted && o.initPath)) {
     // #864: same spill as the crew path (#730) — a long multi-line topic pasted
     // into the pane gets truncated mid-render; send a pointer to a temp file instead.
     const sent = await deps.sendFirstTurn(pane, frameFirstTurn(spillOversizedFirstTurn(o.firstTurn, `side-${rec.project}-${rec.name}`), { project: rec.project, kind: "side.open" }), preLaunchScreen);
     // #1100: the tab is open, but a miss must not look like a delivered topic.
     if (!sent.delivered) {
-      process.stderr.write(`⚠️  First turn not delivered to side session '${rec.name}' — use 'squadrant side send ${rec.project} ${rec.name}' to send the topic.\n`);
+      // A task's captain has no 'side send' tab title: its card sends the brief again.
+      warning = rec.role === "captain"
+        ? `First turn not delivered to captain '${rec.name}': it is open but does not have its brief. Send it with: squadrant task retry ${rec.plannerTask} --project ${rec.project}`
+        : `First turn not delivered to side session '${rec.name}': it is open but does not have its topic. Send it with: squadrant side send ${rec.project} ${rec.name} "<the topic>"`;
     }
   }
-  return { ...pane, title, booted };
+  return { ...pane, title, booted, ...(warning ? { warning } : {}) };
 }
 
 export async function runSideSpawn(
   input: SideSpawnInput,
   config: SquadrantConfig,
   deps: SideSpawnDeps,
-): Promise<PaneRef> {
+): Promise<PaneRef & { warning?: string }> {
+  const claims: (() => void)[] = [];
+  try {
+    return await spawnSide(input, config, deps, claims);
+  } finally {
+    claims.forEach((release) => release());
+  }
+}
+
+async function spawnSide(
+  input: SideSpawnInput,
+  config: SquadrantConfig,
+  deps: SideSpawnDeps,
+  claims: (() => void)[],
+): Promise<PaneRef & { warning?: string }> {
   // A task's captain is opened from its task record, never by hand.
   if (!SIDE_ROLES.includes(input.role as SideRole) || (input.role === "captain") !== !!input.plannerTask) {
     throw new Error(
@@ -429,6 +447,8 @@ export async function runSideSpawn(
     createdAt: now,
     lastActiveAt: now,
   };
+  // #1311: claimed before the record can be resumed.
+  if (rec.sessionId) claims.push(claimResume(rec.sessionId, `${input.role === "captain" ? "Captain" : "Side session"} '${name}'`, "started"));
   try {
     writeSideRecord(root, rec);
   } catch (e) {

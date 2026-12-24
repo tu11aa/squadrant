@@ -101,9 +101,9 @@ function dialogs(){M.board.tasks.forEach(function(c){var w=c.waiting,k=keyOf(c),
   if(!w||w.kind!=='dialog'||!c.holder||!c.holder.crewTaskId){delete S.dialogs[k];return;}
   if(d&&d.since===w.since&&S.now-d.at<30000)return;
   // After a while a pick that changed nothing may be tried again.
-  var n=S.dialogs[k]={since:w.since,at:S.now,options:d&&d.since===w.since?d.options:[]};
+  var n=S.dialogs[k]={since:w.since,at:S.now,options:d&&d.since===w.since?d.options:[],why:d&&d.since===w.since?d.why:''};
   // null: the crew's screen is still being read; ask again with the next poll.
-  get('dialog/'+path(k)).then(function(r){if(S.dialogs[k]!==n)return;if(r.options)n.options=r.options;else n.at=0;render();},function(){});});}
+  get('dialog/'+path(k)).then(function(r){if(S.dialogs[k]!==n)return;if(r.options){n.options=r.options;n.why=r.why;}else n.at=0;render();},function(){});});}
 function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return;seen.cards[k]=at;store('sq-planner-seen',seen);}
 
 // ── changing ──

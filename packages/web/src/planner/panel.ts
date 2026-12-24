@@ -104,18 +104,23 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     return (await board([project])).tasks.find((t) => t.id === id);
   }
 
-  const reads = new Map<string, { since: number; at: number; options: Promise<string[] | null> }>();
+  /** `why`: there is nothing to pick, and this is the reason. */
+  type Options = { options: string[]; why?: string };
+  const reads = new Map<string, { since: number; at: number; options: Promise<Options | null> }>();
   /**
    * The options of the dialog that is open on this card. Reading a crew's screen takes a process and can outlast one
    * page read, so there is one at a time and the page asks again: null = still reading.
    */
-  async function optionsOf(t: PlannerCard): Promise<string[] | null> {
-    if (t.waiting?.kind !== "dialog" || !t.holder?.crewTaskId) return [];
+  async function optionsOf(t: PlannerCard): Promise<Options | null> {
+    if (t.waiting?.kind !== "dialog" || !t.holder?.crewTaskId) return { options: [] };
     const key = `${t.project}/${t.id}`;
     let r = reads.get(key);
     if (r?.since !== t.waiting.since || Date.now() - r.at > OPTIONS_FRESH_MS) {
-      const mine = { since: t.waiting.since, at: Date.now(), options: Promise.resolve<string[] | null>(null) };
-      mine.options = (deps.call({ kind: "planner-tab", project: t.project, task: t.id }) as Promise<{ options: string[] }>).then((x) => x.options, () => []);
+      const mine = { since: t.waiting.since, at: Date.now(), options: Promise.resolve<Options | null>(null) };
+      mine.options = (deps.call({ kind: "planner-tab", project: t.project, task: t.id }) as Promise<{ options: string[] }>).then(
+        (x): Options => (x.options.length ? { options: x.options } : { options: [], why: "The options of this dialog could not be read from its tab." }),
+        (e): Options => ({ options: [], why: `The options of this dialog could not be read: ${failure(e)}` }),
+      );
       reads.set(key, (r = mine));
     }
     return Promise.race([r.options, new Promise<null>((done) => { setTimeout(done, OPTIONS_WAIT_MS, null).unref(); })]);
@@ -188,7 +193,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       const t = await card(project, id);
       if (!t) return null;
       if (what === "unsaved") return name === undefined ? json({ why: unsaved(t.holder?.cwd) }) : null;
-      if (what === "dialog") return name === undefined ? json({ options: await optionsOf(t) }) : null;
+      if (what === "dialog") return name === undefined ? json((await optionsOf(t)) ?? { options: null }) : null;
       if (what === "doc") { const f = Object.entries(filesOf(t, docsRoot())).find(([k]) => k === name); return f ? serve(f[1].path) : null; }
       if (name !== undefined) return null;
       return json({ task: t, events: await deps.call({ kind: "planner-events", project, task: id }), docs: documents(t) });
