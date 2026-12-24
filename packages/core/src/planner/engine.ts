@@ -10,12 +10,13 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
+import { planLines } from "./brief.js";
 import type { PlannerStore } from "./store.js";
 import { goalNews, toldFacts, toldLine } from "./told.js";
 import { goalView, hasEnded, inOwnTab, oldStep, openWork, sessionStep } from "./board.js";
 
 export type PlannerEffect =
-  | { kind: "judge" | "start" | "close" | "resume" | "bind"; project: string; task: string }
+  | { kind: "judge" | "start" | "close" | "resume" | "bind" | "compact"; project: string; task: string }
   | { kind: "pick"; project: string; task: string; option: string }
   | { kind: "into-role"; project: string; task: string }
   | { kind: "chat"; project: string; text: string };
@@ -30,6 +31,8 @@ export interface EngineDeps {
   projectsOf(scope: string): string[];
   view(t: PlannerTask): TaskView;
   loose(project: string): PlannerLooseSession[];
+  /** #1320: is the context of this task's captain large enough to be compacted before it builds? */
+  rolls?(t: PlannerTask): boolean;
   /** What Done runs in this project; throws a sentence when the operator's file cannot be used. */
   workflow?(project: string): PlannerWorkflowStep[] | undefined;
   /** Keep the text for the pull request with the task; gives the path of the copy. */
@@ -84,8 +87,12 @@ const tabFor = (t: PlannerTask, as: "captain" | "crew") => {
 };
 const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.holder?.name ?? t.id}"`;
 const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
+const compacting = (t: PlannerTask) => t.op?.what === "compact" && !t.op.failed;
+/** #1320: what a captain is told after the accepted plan. It claims a compact only when there was one. */
+const buildNow = (t: PlannerTask, compacted: boolean) =>
+  [compacted ? "The plan is accepted and your context was compacted. Build now." : "The operator accepted the plan. Build now.", ...planLines(t)].join("\n");
 
-export const OP_NAME: Record<PlannerOp["what"], string> = { reopen: "reopening", close: "closing", answer: "answering the dialog of", message: "sending a message to" };
+export const OP_NAME: Record<PlannerOp["what"], string> = { reopen: "reopening", close: "closing", answer: "answering the dialog of", message: "sending a message to", compact: "compacting" };
 const opLine = (t: PlannerTask, what: PlannerOp["what"]) => `${OP_NAME[what]} ${holderSays(t)}`;
 /** These go on in the background after the reply. */
 const BACKGROUND: ReadonlySet<PlannerEffect["kind"]> = new Set(["judge", "start", "resume", "close", "pick", "into-role"]);
@@ -174,8 +181,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     deps.copy?.(t, "message", { from, text });
   }
   /** What was still on its way when the task or its session changed is no longer for anyone. */
-  function withdraw(t: PlannerTask, reason: string): void {
-    for (const m of t.messages) if (m.state === "pending") Object.assign(m, { state: "not-delivered", reason, settledAt: deps.now() });
+  function withdraw(t: PlannerTask, reason: string, kind?: PlannerMessage["kind"]): void {
+    for (const m of t.messages) if (m.state === "pending" && (!kind || m.kind === kind)) Object.assign(m, { state: "not-delivered", reason, settledAt: deps.now() });
   }
   /** What Done was carrying out is off: a step the session has not got yet must not reach it any more. */
   function endRun(t: PlannerTask, reason: string): void {
@@ -443,7 +450,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const reopening = () => t.op?.what === "reopen" && !t.op.failed;
     const effect = (kind: "judge" | "start" | "close" | "resume") => {
       // One is under way: a message queued now goes to the session it brings up, and `before` stays the first one's.
-      if (kind === "resume" && reopening()) return;
+      if (kind === "resume" && (reopening() || compacting(t))) return;
       if (kind === "resume") t.op = { what: "reopen", by, at: deps.now(), ...(t.holder ? { before: { ...t.holder } } : {}) };
       if (kind === "close") t.op = { what: "close", by, at: deps.now() };
       effects.push({ kind, project: t.project, task: t.id });
@@ -455,6 +462,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (["closed", "failed"].includes(deps.view(t).light)) effect("resume");
     };
     const mustRun = () => { if (t.stage !== "planning" && t.stage !== "progress") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}`); };
+
+    // A compact that failed is on the card until the captain reports again.
+    if (a.type.startsWith("report.") && a.type !== "report.pass-up" && t.op?.what === "compact" && t.op.failed) delete t.op;
 
     switch (a.type) {
       case "task.edit": {
@@ -497,6 +507,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (!failed && !t.op?.failed && t.finishing) return again(t, by);
         if (!failed && t.op?.failed) {
           const { what } = t.op;
+          if (what === "compact") throw new Error(`a compact that failed is not tried again; the captain of ${t.id} builds with its full context`);
           if (what === "answer") throw new Error(`pick again in the dialog on the card of ${t.id}`);
           if (what === "message") {
             const m = t.messages.filter((x) => x.state === "not-delivered").at(-1);
@@ -524,9 +535,20 @@ export function createPlannerEngine(deps: EngineDeps) {
         t.stage = "progress";
         t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
         delete t.question;
-        if (by.via !== "tab") tell("plan-accepted", "The operator accepted the plan. Start building.");
+        // #1320: a large captain is compacted first; the message waits on the record until that is over.
+        const roll = t.holder?.role === "captain" && !reopening() && !!deps.rolls?.(t);
+        if (roll) {
+          message(t, "plan-accepted", sender(by), buildNow(t, false), by);
+          t.op = { what: "compact", by, at: deps.now() };
+          effects.push({ kind: "compact", project: t.project, task: t.id });
+        } else if (by.via !== "tab") tell("plan-accepted", "The operator accepted the plan. Start building.");
         save(t, "plan.accepted", "Plan accepted", by);
-        return { message: `Plan of ${t.id} accepted.`, task: t };
+        if (!roll) return { message: `Plan of ${t.id} accepted.`, task: t };
+        log(t, "session.asked", `Asked to compact ${holderSays(t)} before it builds`, by);
+        const next = by.via === "tab"
+          ? "End your turn now: squadrant compacts this session, then tells you to build."
+          : "Its captain is compacted first, then told to build.";
+        return { message: `Plan of ${t.id} accepted. ${next}`, task: t };
       }
       case "task.revise-plan": {
         if (t.stage !== "planning" || !t.plan) throw new Error(`${t.id} has no plan waiting`);
@@ -614,6 +636,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.resume": {
         if (!t.holder) throw new Error(`${t.id} has no session to resume`);
         // #1311: the light says closed until the session is up, so the running work has to be asked.
+        if (compacting(t)) throw new Error(`${t.id} is being compacted before it builds; wait for it. The card shows when it failed.`);
         if (reopening()) throw new Error(`${t.id} is already being resumed, asked ${Math.round((deps.now() - t.op!.at) / 1000)} s ago; wait for it. The card shows when it failed.`);
         if (step(t, "start")?.state === "running") throw new Error(`${t.id} is being started; wait for it`);
         const v = deps.view(t).light;
@@ -663,7 +686,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         mustRun();
         if (t.finishing) throw new Error(`${t.id} was marked done and its Done workflow is not through; a plan comes after it is sent back`);
         t.stage = "planning";
-        t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), at: deps.now() };
+        t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), ...(a.handoff ? { handoff: a.handoff } : {}), at: deps.now() };
         delete t.question; // the plan is what it wants from the operator now
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
@@ -915,6 +938,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     const running = live(t) && !itself(t, by);
     endRun(t, "the task went back to the backlog");
     delete t.setup; delete t.question; delete t.finished; delete t.gaveUp;
+    // #1320: a build message that still waits for its compact must not follow the card here.
+    withdraw(t, "the task was pulled back", "plan-accepted");
     t.stage = "backlog";
     if (!running) {
       save(t, "task.moved", "Back in the backlog", by);
@@ -1096,8 +1121,23 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (what === "close") t.closedAt = deps.now();
         if (what === "reopen") save(t, "session.resumed", `Reopened ${holderSays(t)}`, DAEMON);
         else if (what === "close") save(t, "session.closed", `Closed ${holderSays(t)}`, DAEMON);
+        else if (what === "compact") save(t, "session.compacted", `Compacted ${holderSays(t)}`, DAEMON);
         else if (what === "answer") save(t, "question.answered", `Picked "${option}" in the dialog of ${holderSays(t)}`, DAEMON);
         else store.put(t);
+      });
+    },
+    /** #1320: the compact is over. Only now what waited for it may arrive. */
+    compactOver(project: string, id: string, failed?: string): void {
+      change(project, id, (t) => {
+        if (!compacting(t)) return;
+        // Its time to arrive counts from here, and a turn that ended before it says nothing.
+        for (const m of t.messages) if (m.state === "pending") {
+          m.at = deps.now();
+          if (failed === undefined && m.kind === "plan-accepted") m.text = buildNow(t, true);
+        }
+        store.put(t);
+        if (failed === undefined) internal.opDone(project, id, "compact");
+        else internal.opFailed(project, id, "compact", failed);
       });
     },
     /** A chat message that never reached the commander shows where it was written. */
@@ -1378,7 +1418,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       for (const t of store.list(project)) {
         if (t.setup && t.finished) { delete t.setup; store.put(t); }
         else if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
-        if (t.op && !t.op.failed) internal.opFailed(project, t.id, t.op.what, "the daemon stopped while this was running");
+        const stopped = "the daemon stopped while this was running";
+        if (compacting(t)) internal.compactOver(project, t.id, stopped);
+        else if (t.op && !t.op.failed) internal.opFailed(project, t.id, t.op.what, stopped);
         const s = t.finishing?.steps.find((x) => x.state === "running" && !x.session);
         if (s) internal.workflowFailed(project, t.id, t.finishing!.at, s.name, "the daemon stopped while it ran");
       }

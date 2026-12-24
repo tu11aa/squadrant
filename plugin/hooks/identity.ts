@@ -33,7 +33,7 @@ export function buildHello(env: Env, extra: { sessionId?: string; claudeVersion?
   if (env("SQUADRANT_SIDE_SESSION") === "1") {
     const project = env("SQUADRANT_SIDE_PROJECT");
     const side = env("SQUADRANT_SIDE_NAME");
-    return project && side ? { ...base, role: "side", project, side, verbs: ["submit"] } : null;
+    return project && side ? { ...base, role: "side", project, side, verbs: ["compact", "submit"] } : null;
   }
   return null;
 }

@@ -8,11 +8,13 @@ import {
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
 } from "@squadrant/shared";
+import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
+import { REGISTRY_CLOSED, type PluginRoute, type PluginTarget } from "../plugin-control/types.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
 import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
-import { taskBrief } from "./brief.js";
+import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
 import { checkFinished, movedSince, type PrFacts } from "./finish-check.js";
@@ -87,6 +89,11 @@ export interface PlannerDeps {
   /** Telegram only. */
   morning(project: string, text: string): void;
   crewTier(project: string): CrewTier;
+  /** #1320: the module inside a session; without it no captain is compacted. */
+  plugin?(): PluginRoute | undefined;
+  meter?(session: MeterableTask): ContextMeter;
+  /** How long a reopened session may take until its module answers. */
+  moduleWaitMs?: number;
   /** How strict the evidence gate is; only `off` differs here. */
   verifyGate?(project: string): VerifyGatePolicy;
 }
@@ -96,6 +103,10 @@ const PICKUP_TIMEOUT_MS = 2 * 60_000;
 const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
+/** #1320: a smaller context is not worth a compact. */
+const ROLL_FROM_TOKENS = 100_000;
+const MODULE_WAIT_MS = 60_000;
+const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
 /** A session that got a message and is still idle after this long has nothing more to say. */
 const SETTLED_MS = 10_000;
 /** How long after a captain's turn end it is asked for a missing report: the operator may be about to type. */
@@ -187,6 +198,13 @@ export function createPlanner(deps: PlannerDeps) {
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
     },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
+    rolls(t) {
+      const h = t.holder;
+      if (!deps.plugin?.() || !h?.side) return false;
+      const size = (deps.meter ?? meterTask)({ provider: h.agent, sessionId: h.sessionId, cwd: h.cwd });
+      if (size === "unknown") deps.log(`planner: ${t.project}/${t.id}: the size of its context is unknown; it is not compacted before it builds`);
+      return size !== "unknown" && size.tokens >= ROLL_FROM_TOKENS;
+    },
   });
   const { internal } = engine;
 
@@ -257,6 +275,44 @@ export function createPlanner(deps: PlannerDeps) {
     }
   }
 
+  /**
+   * #1320: compact the captain of an accepted plan, through the module in its session and never by typing. A closed
+   * session is opened first, with no turn. However it ends, the message that waits on the record goes out after.
+   */
+  async function compact(project: string, id: string): Promise<void> {
+    const on = () => { const t = store.get(project, id); return t?.op?.what === "compact" && !t.op.failed ? t : undefined; };
+    const t = on();
+    if (!t) return;
+    try {
+      const plugin = deps.plugin!()!;
+      const target: PluginTarget = { role: "side", project, name: t.holder!.side! };
+      if (!isUp(t)) {
+        const host = deps.host();
+        if (!host) throw new Error("the daemon has no way to open sessions");
+        await host.resume(project, id);
+        // It says hello a few seconds after it started.
+        for (let waited = 0; waited < (deps.moduleWaitMs ?? MODULE_WAIT_MS); waited += 250) {
+          const now = on();
+          if (!now || (isUp(now) && plugin.answering(target, "compact") !== undefined)) break;
+          await new Promise((r) => { setTimeout(r, 250).unref?.(); });
+        }
+      }
+      if (!on()) return; // dropped or closed meanwhile
+      const offer = await plugin.offer(target, { verb: "compact", args: { instructions: KEEP } });
+      if (!offer.picked) {
+        internal.compactOver(project, id, offer.why === "off" ? "plugin control is off"
+          : "no module answered in its session; a session opened by an older version has to be closed and resumed once");
+        return;
+      }
+      const r = await offer.result;
+      // The daemon is stopping: the next one records it.
+      if (r.reason === REGISTRY_CLOSED) return;
+      internal.compactOver(project, id, r.status === "done" ? undefined : r.reason ?? r.status);
+    } catch (e) {
+      internal.compactOver(project, id, (e as Error).message);
+    }
+  }
+
   /** The task's worktree first (it may install dependencies for minutes), then the restart: the tab never sits empty for it. */
   async function placeThenRole(project: string, id: string): Promise<void> {
     await deps.host()!.place!(project, id);
@@ -309,6 +365,7 @@ export function createPlanner(deps: PlannerDeps) {
           .catch((err: unknown) => internal.stepFailed(project, id, "judge", (err as Error).message)).catch((err: unknown) => deps.log(`planner: judging ${project}/${id}: ${(err as Error).message}`));
         return;
       }
+      case "compact": forget(exclusive(project, id, () => compact(project, id)), `compacting ${project}/${id}`); return;
       case "start": forget(exclusive(project, id, () => start(project, id)), `starting ${project}/${id}`); return;
       case "into-role":
         if (!host?.place) { intoRole(project, id); return; }
@@ -429,7 +486,7 @@ export function createPlanner(deps: PlannerDeps) {
     if (!end) { if (a?.activity === "ended" || a?.activity === "gone") internal.sessionGone(project, id, a.at); return; }
     if (end.told || now - end.at < SETTLED_MS) return;
     const ours = (t.closedAt !== undefined && Math.abs(end.at - t.closedAt) < OURS_FOR_MS)
-      || !!t.closing || !!t.setup || t.op?.what === "close" || t.op?.what === "reopen"
+      || !!t.closing || !!t.setup || t.op?.what === "close" || t.op?.what === "reopen" || t.op?.what === "compact"
       || (!!t.holder.side && (readSideRecord(deps.stateRoot, project, t.holder.side)?.state ?? "open") !== "open");
     internal.endSeen(project, id, ours ? undefined
       : `The session of ${t.holder.role} "${t.holder.name}" ended, not closed by squadrant${a?.source === "pid-floor" ? " (noticed then; when exactly is not known)" : ""}`);
@@ -827,7 +884,7 @@ export function createPlanner(deps: PlannerDeps) {
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
       if (!t || hasEnded(t)) return undefined;
       const tells = engine.tells(t);
-      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : [])].join("\n");
+      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...planLines(t)].join("\n");
     },
     onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void { if (enabled(rec.project)) internal.crewEvent(rec, ev, at); },
     /**

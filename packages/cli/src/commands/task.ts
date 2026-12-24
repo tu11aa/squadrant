@@ -80,7 +80,7 @@ verb(taskCommand, "close <id>", "Close the task's session; it can be resumed", (
 verb(taskCommand, "link <id> <goal>", "Link a task to a goal ('none' takes it off)", (a) => ({ type: "task.link", id: a[0], goal: a[1] === "none" ? null : a[1] }));
 verb(taskCommand, "due <id> <day>", "Set the due date: today, tomorrow, YYYY-MM-DD, or none", (a) => ({ type: "task.due", id: a[0], due: a[1] === "none" ? null : dayArg(a[1]) }));
 // what the session that holds a task reports
-verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path") }), [["--path <file>", "where the plan is written"]]);
+verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path"), handoff: s(o, "handoff") }), [["--path <file>", "where the plan is written"], ["--handoff <text>", "what to build from: decisions, dead ends, the first step"]]);
 verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a) => ({ type: "report.ask", id: a[0], question: a[1] }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
