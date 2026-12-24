@@ -1,6 +1,6 @@
 # A task's captain rolls over when its plan is accepted (#1320)
 
-Date: 2026-12-24. Status: built (#1320); the live check is still to do. Builds on the [commander](2026-12-24-commander-design.md) (#1298) and [Claude plugin control](2026-12-08-claude-plugin-control-design.md) (#1243, #1245).
+Date: 2026-12-24. Status: built (#1320) and checked live with real captains. Builds on the [commander](2026-12-24-commander-design.md) (#1298) and [Claude plugin control](2026-12-08-claude-plugin-control-design.md) (#1243, #1245).
 
 ## Why
 
@@ -56,6 +56,8 @@ The message of step 6 is an ordinary pending message on the record, held until t
 
 - The build still grows the context (one captain went from 236k to 572k). Not solved here; the same step could be offered later between build steps.
 - Captains already open when this ships must be closed and resumed once to get the new module.
+- For about 5 seconds after a daemon restart a session's module is not connected again: a plan accepted then is built without a compact, and the card says so.
+- A daemon that stops during a compact records it as failed, although it may have finished inside the session. The captain is told to build either way.
 - t9 (finished gate, Done workflow) and t10 (skills in ordinary sessions, #1317) change the same files. Whichever merges later is rebased.
 
 ## Order of work
