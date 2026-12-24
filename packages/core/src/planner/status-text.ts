@@ -11,8 +11,8 @@ export function sayAge(ms: number): string {
 }
 
 const oneLine = (s: string, max = 160) => { const l = s.replace(/\s+/g, " ").trim(); return l.length > max ? `${l.slice(0, max - 1)}…` : l; };
-const SAYS = { question: "asks", dialog: "has an open dialog", plan: "plan ready", finished: "finished", "gave-up": "gave up", lost: "lost", silent: "is silent" } as const;
-const ORDER = ["question", "dialog", "plan", "gave-up", "lost", "silent", "finished"] as const;
+const SAYS = { question: "asks", dialog: "has an open dialog", plan: "plan ready", finished: "finished", "gave-up": "gave up", lost: "lost", silent: "is silent", workflow: "could not finish Done" } as const;
+const ORDER = ["question", "dialog", "plan", "gave-up", "workflow", "lost", "silent", "finished"] as const;
 const FACT: Partial<Record<PlannerCard["facts"][number], string>> = {
   stalled: "stalled", failed: "failed", "session-closed": "session closed, can be resumed", "pr-merged-unreported": "PR merged, nobody reported",
   overdue: "overdue", stopping: "stopping at a safe point", "not-delivered": "last message not delivered", "session-open": "its session is still open",
@@ -39,11 +39,25 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
   const kids = b.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped" && k.stage !== "done")
     .sort((x, y) => (x.step ?? "").localeCompare(y.step ?? "", "en", { numeric: true }));
   const notes = [
-    t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
+    t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finishing ? doneNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ];
   return [`${"  ".repeat(depth + 1)}${head(t, b)}: ${[...new Set(notes)].join(", ")}`, ...kids.flatMap((k) => running(k, b, depth + 1))];
+}
+
+/** "finishing Done: Wait for CI (3 of 4)" */
+const doneNow = (t: PlannerCard) => { const { steps } = t.finishing!; const i = steps.findIndex((s) => s.state !== "ok"); return i < 0 ? "finishing Done" : `finishing Done: ${steps[i].name} (${i + 1} of ${steps.length})`; };
+/** What squadrant found when the work was reported finished. */
+export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
+  const c = t.finished?.check;
+  if (!c) return [];
+  if (!c.code) return ["No code of its own"];
+  return [
+    `Commit ${c.sha?.slice(0, 8)} on ${c.branch}`, ...(c.evidence === "green" ? ["Verify evidence green"] : []), ...(c.ci === "green" ? ["CI green"] : []),
+    ...(c.liveCheck ? [`Live check${c.liveCheckOlder ? ", older than the last commit" : ""}: ${c.liveCheck}`] : []), ...(c.noLiveCheck ? [`No live check: ${c.noLiveCheck}`] : []),
+    ...(c.prText ? [`PR text: ${c.prText}`] : []),
+  ];
 }
 
 const section = (name: string, lines: string[], n = lines.length) => (lines.length ? [`${name} (${n})`, ...lines, ""] : []);
@@ -113,7 +127,8 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.plan?.handoff ? [`Handoff from planning: ${t.plan.handoff}`] : []),
     ...(t.op ? [`${t.op.failed ? "Failed" : "Under way"}: ${DOING[t.op.what]}, asked by the ${t.op.by.via === "commander" ? "operator through the commander" : t.op.by.role}${t.op.failed ? `. ${t.op.failed}` : ""}`] : []),
     ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
-    ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`] : []),
+    ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
+    ...(t.finishing ? ["Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
     ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.waiting ? "waiting" : k.column}, ${LIGHT[k.light]}`)] : []),
     ...(t.messages.at(-1) ? [`Last message to the session: ${t.messages.at(-1)!.kind}, ${t.messages.at(-1)!.state}${t.messages.at(-1)!.reason ? ` (${t.messages.at(-1)!.reason})` : ""}`] : []),
     "", t.text, "", "History:", eventsText(events),

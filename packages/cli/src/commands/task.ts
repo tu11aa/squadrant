@@ -1,12 +1,13 @@
 // #1298: `squadrant task`, `goal` and `commander`: the operator's and the agents' command line to the task records.
 // Every verb is one action through the daemon's door (planner-do); every answer comes from its one read.
+import { resolve } from "node:path";
 import { Command } from "commander";
 import chalk from "chalk";
 import {
-  loadConfig, saveConfig, resolveTextInput,
+  loadConfig, plannerRoot, saveConfig, resolveTextInput,
   type PlannerAction, type PlannerActor, type PlannerDifficulty, type PlannerHorizon, type PlannerReply,
 } from "@squadrant/shared";
-import { addDays, dayOf, eventsText, goalLine, plannerActionHelp, statusText, taskText } from "@squadrant/core";
+import { addDays, dayOf, eventsText, goalLine, loadWorkflow, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
@@ -45,6 +46,7 @@ const HARD = (o: Opts): { difficulty?: PlannerDifficulty; why?: string } => ({
   ...(o.hard ? { difficulty: "hard" as const } : o.easy ? { difficulty: "easy" as const } : {}), ...(s(o, "why") ? { why: s(o, "why")! } : {}),
 });
 const HARD_OPTIONS = [["--hard", "a captain plans it with the operator first"], ["--easy", "straight to a crew"], ["--why <text>", "one line: why it is hard or easy"]] as const;
+const here = (p: string | undefined) => (p === undefined ? undefined : resolve(p));
 const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 export const taskCommand = new Command("task").description("Task records of a project that runs the commander: see them, start them, answer, finish (#1298)");
@@ -69,7 +71,7 @@ verb(taskCommand, "revise-plan <id> <comment>", "Send the plan back with a comme
 verb(taskCommand, "answer <id> <text>", "Answer the open question of a task", (a) => ({ type: "task.answer", id: a[0], text: a[1] }));
 verb(taskCommand, "pick <id> <option>", "Pick an option of the dialog open in a crew's tab", (a) => ({ type: "task.pick", id: a[0], option: a[1] }));
 const KEEP = [["--keep-sessions", "leave its session and its children's open; `task close` closes one later"]] as const;
-verb(taskCommand, "done <id>", "The task is done (the operator's word only)", (a, o) => given({ type: "task.done" as const, id: a[0], keepSessions: o.keepSessions ? true : undefined }), [...KEEP]);
+verb(taskCommand, "done <id>", "The task is done (the operator's word only)", (a, o) => given({ type: "task.done" as const, id: a[0], keepSessions: o.keepSessions ? true : undefined, noWorkflow: o.workflow === false ? true : undefined }), [...KEEP, ["--no-workflow", "only mark it done; run none of the project's Done steps"]]);
 verb(taskCommand, "redo <id> [comment]", "Send finished work back", (a) => given({ type: "task.redo" as const, id: a[0], comment: a[1] }));
 verb(taskCommand, "drop <id>", "Give a task up; its record stays", (a, o) => given({ type: "task.drop" as const, id: a[0], keepSessions: o.keepSessions ? true : undefined }), [...KEEP]);
 verb(taskCommand, "reopen <id>", "Bring a done or dropped task back to the backlog", (a) => ({ type: "task.reopen", id: a[0] }));
@@ -81,7 +83,12 @@ verb(taskCommand, "due <id> <day>", "Set the due date: today, tomorrow, YYYY-MM-
 verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path"), handoff: s(o, "handoff") }), [["--path <file>", "where the plan is written"], ["--handoff <text>", "what to build from: decisions, dead ends, the first step"]]);
 verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a) => ({ type: "report.ask", id: a[0], question: a[1] }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
-verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr") }), [["--report <file>", "the full report"], ["--pr <url>", "the pull request"]]);
+verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
+  ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder or report of the live check"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
+  ["--pr-text <file>", "title (first line) and body for the pull request, when there is none yet"], ["--worktree <dir>", "where the work is, when this session runs elsewhere"],
+]);
+verb(taskCommand, "step-done <id> <note>", "(captain, crew) The step of the Done workflow you were given is done", (a) => ({ type: "report.step-done", id: a[0], note: a[1] }));
+verb(taskCommand, "step-failed <id> <reason>", "(captain, crew) That step cannot be done", (a) => ({ type: "report.step-failed", id: a[0], reason: a[1] }));
 verb(taskCommand, "gave-up <id> <reason>", "(captain, crew) It cannot be done", (a) => ({ type: "report.gave-up", id: a[0], reason: a[1] }));
 // sessions
 verb(taskCommand, "take [id]", "Run inside a session: it takes a task (or a new one with --title) and becomes its captain or crew", (a, o) => {
@@ -128,6 +135,20 @@ taskCommand.command("log [day]").description("Write a day's log from the events 
   .action(async (day: string | undefined, o: Opts) => {
     const r = (await squadrantdCall({ kind: "planner-log", project: plannerProject(s(o, "project")), day: dayArg(day ?? "today") })) as { path: string };
     console.log(r.path);
+  });
+taskCommand.command("workflow").description("What Done does in this project: read its done.yaml and show the steps; runs nothing").option(...PROJECT)
+  .action((o: Opts) => {
+    const project = plannerProject(s(o, "project"));
+    const w = loadWorkflow(plannerRoot(), project), steps = w?.steps;
+    const file = workflowPath(plannerRoot(), project);
+    if (!steps?.length) { console.log(`${project}: Done only marks a task done. ${steps ? `${file} says so.` : `There is no ${file}.`}`); return; }
+    console.log(`${project}: Done runs ${steps.length} step${steps.length === 1 ? "" : "s"} (${file})${w!.base ? `, into ${w!.base}` : ""}`);
+    steps.forEach((x, i) => {
+      const lines = (label: string, text: string) => text.trim().split("\n").forEach((l, n) => console.log(`     ${n ? " ".repeat(label.length) : label} ${l}`));
+      console.log(`  ${i + 1}. ${x.name}${x.run ? ` (at most ${x.timeoutMs / 60_000} min)` : ""}`);
+      if (x.run) lines("run:", x.run); else lines("session:", x.session!);
+      if (x.check) lines("check:", x.check);
+    });
   });
 taskCommand.command("actions").description("Every action the daemon accepts, with its fields").action(() => console.log(plannerActionHelp()));
 

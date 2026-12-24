@@ -4,7 +4,7 @@ export const VIEW_SCRIPT = String.raw`
 var COLS=[['backlog','Backlog','inbox'],['planning','Planning','pen'],['progress','In progress','play'],['waiting','Waiting for you','hand'],['done','Done','check']];
 var WHEN=[['follow','Same as the board'],['today','Today'],['week','This week'],['month','This month'],['any','Any time']];
 var HZ=[['day','Today','var(--f-work)'],['week','This week','var(--f-plans)'],['month','This month','var(--f-know)']];
-var WAIT={question:0,dialog:0,plan:1,lost:2,'gave-up':2,finished:3};
+var WAIT={question:0,dialog:0,plan:1,workflow:1,lost:2,'gave-up':2,finished:3};
 
 function keyOf(c){return c.project+'/'+c.id;}
 function pad(n){return(n<10?'0':'')+n;}
@@ -12,7 +12,9 @@ function dayOf(ms){var d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth(
 function noon(day){var p=day.split('-');return new Date(+p[0],p[1]-1,+p[2],12);}
 function days(from,to){return Math.round((noon(to)-noon(from))/864e5);}
 function addDay(day,n){var d=noon(day);d.setDate(d.getDate()+n);return dayOf(d.getTime());}
-function ended(c){return c.column==='done'||c.column==='dropped';}
+/** Marked done, with the project's Done steps still running: it stands in Done and is not done. */
+function going(c){return !!c.finishing;}
+function ended(c){return (c.column==='done'&&!going(c))||c.column==='dropped';}
 
 /** The data of one read, with what the page looks up all the time. */
 function model(data){
@@ -69,7 +71,7 @@ function cardsIn(m,col,v,o){
     if(!v.kids&&c.parent&&!standsAlone(m,c))return false;
     if(drop?!(col==='done'&&v.dropped):columnOf(m,c,v)!==col)return false;
     // The board's filter hides nothing that needs the operator; only the column's own one does.
-    return starting(c)||o.fresh[keyOf(c)]||(!ownFilter(col,v)&&reasonOf(m,c,v,o))||inWhen(m,c,filterOf(col,v));
+    return starting(c)||going(c)||o.fresh[keyOf(c)]||(!ownFilter(col,v)&&reasonOf(m,c,v,o))||inWhen(m,c,filterOf(col,v));
   });
   return list.sort(function(a,b){
     var x=reasonOf(m,a,v,o),y=reasonOf(m,b,v,o);
@@ -96,12 +98,13 @@ function lamp(c){
     var f=c.setup.steps.filter(function(s){return s.state==='failed';})[0];
     return f?[f.key==='pickup'?'Cannot pick up':'Interrupted','var(--crit)']:['Being set up','var(--f-unsorted)'];
   }
-  if(c.column==='done')return ['Done','var(--good)'];
+  if(c.column==='done')return going(c)?['Finishing','var(--f-plans)',1]:['Done','var(--good)'];
   if(c.column==='dropped')return ['Dropped','var(--f-unsorted)'];
   if(c.op&&c.op.what==='compact'&&!c.op.failed)return ['Compacting','var(--f-plans)',1];
   if(c.waiting){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
     if(c.waiting.kind==='question'||c.waiting.kind==='dialog')return ['Needs you','var(--warn)'];
+    if(c.waiting.kind==='workflow')return ['Done stopped','var(--crit)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];
@@ -138,7 +141,7 @@ function movesOf(c){
 }
 
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask',
-  'setup.failed':'error','session.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
+  'setup.failed':'error','session.failed':'error','workflow.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){
   var t=e.text,m=/^(Asks|Finished|Gave up|Plan ready): ([^]*)$/.exec(t),h=c&&c.holder?c.holder.role+' '+c.holder.name:'';
