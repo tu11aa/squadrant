@@ -126,7 +126,7 @@ function ago(at,now){
 function boardAge(at,now){var a=ago(at,now);return 'This is the board of '+(a==='now'?'a moment ago':/ago$|^yesterday$/.test(a)?a:a+' ago')+'.';}
 function dayAgo(at,now){var n=days(dayOf(at),dayOf(now));return n<=0?'today':n===1?'yesterday':n+' days ago';}
 function goalLeft(g){
-  if(g.daysLeft<0)return 'from '+(g.horizon==='day'?'yesterday':g.horizon==='week'?'last week':'last month');
+  if(g.daysLeft<0)return g.daysLeft===-1?'from yesterday':'from '+-g.daysLeft+' days ago';
   return g.daysLeft===0?'ends today':g.daysLeft+(g.daysLeft===1?' day left':' days left');
 }
 
@@ -136,7 +136,7 @@ function movesOf(c){
   return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
-var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done',
+var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask',
   'setup.failed':'error','session.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){
@@ -147,7 +147,7 @@ function sentence(e,c){
 }
 /** Every notification, newest first: the log, and what only the light knows (an open dialog, a lost session). */
 function notes(m){
-  var out=m.events.filter(function(e){return e.kind.indexOf('chat.')!==0&&e.kind!=='message.delivered'&&e.kind!=='session.closed'&&!(e.kind==='goal.edited'&&/^Task linked/.test(e.text));}).map(function(e){
+  var out=m.events.filter(function(e){return e.kind.indexOf('chat.')!==0&&e.kind!=='message.delivered'&&e.kind!=='session.closed'&&!(e.kind==='goal.edited'&&/^Task /.test(e.text));}).map(function(e){
     var c=e.task&&m.by[e.project+'/'+e.task],k=NOTE[e.kind]||'info';
     // A question for its captain is not one for the operator.
     if(e.kind==='question.asked'&&c&&c.parent)k='info';

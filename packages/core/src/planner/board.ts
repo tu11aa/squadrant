@@ -104,10 +104,18 @@ export interface BoardInput {
   loose: PlannerLooseSession[];
 }
 
+const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
+
+/** The work of a goal that has not ended: its tasks, and their children. */
+export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
+  const linked = linkedTo(g, tasks);
+  return tasks.filter((t) => !hasEnded(t) && linked.some((l) => l.project === t.project && (l.id === t.id || l.id === t.parent)));
+}
+
 export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
-  const linked = tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
+  const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  return { ...g, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0 };
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0 };
 }
 
 export function buildBoard(i: BoardInput): PlannerBoard {

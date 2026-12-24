@@ -63,10 +63,10 @@ describe("goals", () => {
     expect(() => x.act({ type: "goal.let-go", id: "g1" }, CMD)).toThrow(/own words/);
     const r = x.act({ type: "goal.let-go", id: "g1" });
     expect(r.message).toBe("Goal let go. Its 1 task stays.");
-    expect(x.get("t1").messages.at(-1)!.text).toBe("This task no longer has a goal.");
+    expect(x.get("t1").messages.at(-1)!.text).toBe('The goal "Finish the four screens" was let go. Go on with your task unless you are told otherwise.');
     const g = x.board().goals[0];
     expect(g.state).toBe("let-go");
-    expect(g.history.map((h) => h.text)).toEqual(["Goal for this week created", "Goal let go"]);
+    expect(g.history.map((h) => h.text)).toEqual(["Goal for this week created", "Task created with it (t1 Returns)", "Goal let go"]);
   });
 
   it("an unfinished goal of yesterday is offered, never rolled by itself", () => {

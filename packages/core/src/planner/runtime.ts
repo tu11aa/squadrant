@@ -580,6 +580,7 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) internal.syncScope(p);
     for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
     announce(now);
+    for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, task.id, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
   }

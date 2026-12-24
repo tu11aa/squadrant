@@ -62,7 +62,7 @@ export function dailyLogText(project: string, day: Day, events: PlannerEvent[], 
     ...list("New tasks", ["task.created"], name),
     ...list("Dropped", ["task.dropped"], name),
     ...list("Problems", ["setup.failed", "report.gave-up", "message.not-delivered"], (e) => `${name(e)}: ${e.text}`),
-    ...list("Goals changed", ["goal.created", "goal.moved", "goal.carried", "goal.let-go", "goal.deleted"], (e) => e.text),
+    ...list("Goals changed", ["goal.created", "goal.moved", "goal.carried", "goal.let-go", "goal.deleted", "goal.reopened"], (e) => e.text),
     ...list("Pull requests", ["pr.open", "pr.merged", "pr.closed"], (e) => `${name(e)}: ${e.text}`),
   ];
   return [`# ${project}, ${day}`, "", "Generated from the task records.", "", ...(body.length ? body : ["Nothing was recorded.", ""])].join("\n");

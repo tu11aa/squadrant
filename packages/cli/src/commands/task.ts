@@ -23,7 +23,8 @@ export function dayArg(v: string, now = Date.now()): string {
 async function send(o: Opts, action: PlannerAction): Promise<PlannerReply> {
   const by: PlannerActor = plannerActor("cli", s(o, "word"));
   const r = await plannerDo(plannerProject(s(o, "project")), action, by);
-  console.log(o.json ? JSON.stringify(r, null, 2) : `✔ ${r.message}`);
+  console.log(o.json ? JSON.stringify(r, null, 2) : `${r.open ? "✖" : "✔"} ${r.message}`);
+  if (r.open) process.exitCode = 1;
   return r;
 }
 
@@ -157,7 +158,8 @@ verb(goalCommand, "add <text>", "A new goal: --day, --week or --month", (a, o) =
 verb(goalCommand, "edit <id> [text]", "Change a goal's text or deadline, or move it to another period", (a, o) => given({ type: "goal.edit" as const, id: a[0], text: a[1], horizon: horizon(o), deadline: deadline(o) }) as PlannerAction, [...HORIZON, DEADLINE]);
 verb(goalCommand, "carry <id>", "Carry an unfinished goal over to the current period", (a) => ({ type: "goal.carry", id: a[0] }));
 verb(goalCommand, "let-go <id>", "Let a goal go; its tasks stay", (a) => ({ type: "goal.let-go", id: a[0] }));
-verb(goalCommand, "reach <id>", "The goal is reached", (a) => ({ type: "goal.reach", id: a[0] }));
+verb(goalCommand, "reach <id>", "The goal is reached", (a, o) => given({ type: "goal.reach" as const, id: a[0], withOpen: o.withOpen ? true : undefined }), [["--with-open", "also when it still has open tasks"]]);
+verb(goalCommand, "reopen <id>", "Open a reached, let-go or deleted goal again", (a) => ({ type: "goal.reopen", id: a[0] }));
 verb(goalCommand, "delete <id>", "Delete a goal; it stays in the history", (a) => ({ type: "goal.delete", id: a[0] }));
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
@@ -170,7 +172,7 @@ goalCommand.command("list").description("Goals with their progress; --all adds t
     const goals = b.goals.filter((g) => o.all || g.state === "open");
     if (o.json) { console.log(JSON.stringify(goals, null, 2)); return; }
     for (const g of goals) {
-      console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? ": left over, carry over or let go?" : g.state === "open" ? "" : `: ${g.state}`}`);
+      console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? (g.allDone ? ": left over, or carry it over, or let it go" : ": left over, carry over or let go?") : g.state === "open" ? "" : `: ${g.state}`}`);
       if (o.all) for (const h of g.history) console.log(chalk.dim(`    ${dayOf(h.at)} ${h.text} (${h.by.role})`));
     }
     if (!goals.length) console.log("No open goals.");

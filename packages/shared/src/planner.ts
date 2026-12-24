@@ -185,6 +185,8 @@ export interface PlannerGoal {
   state: PlannerGoalState;
   createdAt: number;
   carried: number;
+  /** Since when all its tasks are done; kept so that the operator is told once. */
+  allDoneAt?: number;
   history: { at: number; by: PlannerActor; text: string }[];
 }
 
@@ -212,7 +214,7 @@ export type PlannerEventKind =
   | "report.finished" | "report.gave-up"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
-  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted"
+  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done"
   | "chat.asked" | "chat.answered" | "chat.failed";
 
 // ── the one door ─────────────────────────────────────────────────────────────
@@ -257,8 +259,10 @@ export type PlannerAction =
   | { type: "goal.edit"; id: string; text?: string; horizon?: PlannerHorizon; deadline?: Day }
   | { type: "goal.carry"; id: string }
   | { type: "goal.let-go"; id: string }
-  | { type: "goal.reach"; id: string }
+  /** With open work it changes nothing and names it, unless `withOpen` says the operator has seen that. */
+  | { type: "goal.reach"; id: string; withOpen?: boolean }
   | { type: "goal.delete"; id: string }
+  | { type: "goal.reopen"; id: string }
   // the chat box of the board (#1269): both sides are only events, there is no other copy
   | { type: "chat.ask"; text: string }
   | { type: "chat.reply"; text: string };
@@ -278,6 +282,8 @@ export interface PlannerReply {
   message: string;
   task?: PlannerTask;
   goal?: PlannerGoal;
+  /** goal.reach: the open work that held it back; nothing was changed. */
+  open?: string[];
 }
 
 // ── the one read ─────────────────────────────────────────────────────────────
@@ -311,6 +317,8 @@ export interface PlannerCard extends PlannerTask {
 }
 
 export interface PlannerGoalView extends PlannerGoal {
+  /** It has tasks and none of them, nor a child of one, is open. */
+  allDone: boolean;
   linked: number;
   done: number;
   daysLeft: number;
