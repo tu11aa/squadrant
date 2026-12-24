@@ -451,6 +451,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         t.stage = "progress";
         tell("redo", `The operator looked at the result and wants it done again.${a.comment ? `\n\n${a.comment}` : ""}\n\nReport finished again when it is.`);
         save(t, "task.redo", a.comment ? `Sent back: ${a.comment}` : "Sent back", by);
+        redone(t, "sent back", by, a.comment);
         return { message: `${t.id} is sent back.`, task: t };
       }
       case "task.reopen": {
@@ -458,6 +459,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         t.stage = "backlog";
         delete t.endedAt; delete t.finished; delete t.gaveUp;
         save(t, "task.reopened", "Reopened in the backlog", by);
+        redone(t, "reopened", by);
         return { message: `${t.id} is back in the backlog.`, task: t };
       }
       case "task.resume": {
@@ -565,6 +567,25 @@ export function createPlannerEngine(deps: EngineDeps) {
       message(parent, "note", "operator", `The operator answered ${holderSays(t)} directly. Do not answer it again.\n\nQuestion: ${q.text}\n\nAnswer: ${text}`);
       store.put(parent);
     }
+  }
+
+  /** A step that is done again can leave the steps after it resting on the old result; the captain decides. */
+  function redone(t: PlannerTask, what: string, by: PlannerActor, comment?: string): void {
+    const parent = parentOf(t);
+    if (!parent?.holder || parent.stage === "done" || parent.stage === "dropped" || by.role !== "operator") return;
+    const named = (c: PlannerTask) => `${c.id}${c.step ? ` (step ${c.step})` : ""} "${c.title}"`;
+    // 2.1 and 2.2 run side by side: only a higher first number is later.
+    const at = parseInt(t.step ?? "", 10);
+    const later = childrenOf(parent)
+      .filter((c) => parseInt(c.step ?? "", 10) > at)
+      .sort((a, b) => a.step!.localeCompare(b.step!, "en", { numeric: true }))
+      .map((c) => `- ${named(c)}: ${COLUMN_NAME[c.stage]}${c.finished && c.stage === "progress" ? ", reported finished" : ""}`);
+    message(parent, "note", "operator", [
+      `The operator ${what} ${named(t)}.`,
+      ...(comment ? [`Comment: ${comment}`] : []),
+      ...(later.length ? [`Later steps:\n${later.join("\n")}`] : []),
+    ].join("\n\n"));
+    store.put(parent);
   }
 
   function move(t: PlannerTask, to: PlannerColumn, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {

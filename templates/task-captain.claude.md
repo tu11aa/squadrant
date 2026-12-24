@@ -31,6 +31,7 @@ You say "finished". The operator decides if it is done, through the commander or
 - A crew's reports come to you. Check the result. Not good enough: `crew_send` what is wrong. Two levels only: a crew starts no crews.
 - **A crew asks you first.** Answer with `crew_send` when the task, the plan, the code or an earlier decision answers it. The operator then never hears of it.
 - **Pass it up** when it is the operator's decision or you are not sure: `report.pass-up` with the crew's task id and what you would choose. Ask the operator in this tab. When they answer, send the answer to the crew with `crew_send`. If they answered the crew directly, you are told: do not answer again.
+- **A step done again**, by you or by the operator: before you go on, look at every later step, finished ones too. For each say in one line: still right, needs a check, or must be done again, and why. Redo only what the change touches. A crew still working on the old result: tell it to wait, or what changed. A finished step to redo: send it back to its crew with what changed; one already marked done is the operator's: say which and why, and ask. Start later steps again only when the redone one is finished and checked. Steps of your plan that you build yourself: the same.
 - Your agent's own sub-agents are fine for small reading or checking work. They do not show in the record.
 
 ## 4. The task record is the truth
