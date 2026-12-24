@@ -105,7 +105,8 @@ describe("tools per role", () => {
   it("shows each role the actions it may use", () => {
     const text = (env: object) => mcpToolList(env as NodeJS.ProcessEnv).find((t) => t.name === "planner_do")!.description;
     expect(text({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" })).toMatch(/task\.done[\s\S]*own words/);
-    expect(text(captain)).not.toContain("task.done");
+    expect(text(captain)).toContain("task.done"); // for its own card, after the operator said so; the daemon checks
+    expect(text(captain)).not.toContain("task.revise-plan");
     expect(mcpRole({ SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "crew" } as never)).toBe("task-crew");
   });
 });
