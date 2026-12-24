@@ -15,7 +15,7 @@ function plan(...steps: string[]) {
   const other = x.act({ type: "task.create", title: "Other", start: true, difficulty: "hard" }).task!.id; x.run(other);
   const stranger = kid(other, "Stranger", "1");
   const report = (id: string, ev: Partial<ControlEvent> & { type: "task.done" | "task.failed" } = { type: "task.done" }) =>
-    x.engine.internal.crewEvent(crewRecord(`crew-${id}`, ev.type === "task.done" ? "done" : "failed"), { id: `crew-${id}`, message: "built", error: "broke", ...ev } as ControlEvent);
+    x.engine.internal.crewEvent(crewRecord(`crew-${id}`, ev.type === "task.done" ? "done" : "failed"), { id: `crew-${id}`, message: "built", error: "broke", ...ev } as unknown as ControlEvent);
   const send = (id: string, text = "do it again", by: PlannerActor = captain("t1")) => x.engine.internal.captainSent("alpha", id, text, by);
   const history = (id: string) => x.store.events("alpha", { task: id }).map((e) => e.text);
   const added = (id: string, f: () => void) => { const n = history(id).length; f(); return history(id).slice(n); };

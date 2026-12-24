@@ -227,6 +227,7 @@ export async function runCrewResume(
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
   });
+  if (opts.message) await noteCaptainSent(project, task.id, opts.message);
   return { title: pane.title, surfaceId: pane.surfaceId, task, state };
 }
 
@@ -293,9 +294,10 @@ export async function runCrewSend(project: string, name: string, message: string
 }
 
 /** #1298: the crew's task record learns that its captain answered (or sent work back). The message itself has already gone out. */
-async function noteCaptainSent(project: string, name: string, text: string): Promise<void> {
+async function noteCaptainSent(project: string, nameOrId: string, text: string): Promise<void> {
   if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
-  const task = findCrewTask((await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[], name);
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const task = tasks.find((t) => t.id === nameOrId) ?? findCrewTask(tasks, nameOrId);
   if (!task) return;
   await squadrantdCall({ kind: "planner-captain-sent", project, crewTaskId: task.id, text, by: plannerActor("cli") })
     .catch((e: Error) => console.error(chalk.yellow(`⚠ the task record was not updated: ${e.message}`)));

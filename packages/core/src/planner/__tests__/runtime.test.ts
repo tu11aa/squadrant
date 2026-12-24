@@ -77,7 +77,7 @@ describe("a crew of an ended card (#1304)", () => {
     x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: { role: "captain", via: "mcp", task: "t1" } });
     x.crewUp("t2");
     await x.act({ type: "task.drop", id: "t2" });
-    expect(x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" }, "CREW DONE: built")).toBe(true);
+    expect(x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built")).toBe(true);
     expect(x.planner.task("alpha", "t1")!.messages.at(-1)).toMatchObject({ kind: "crew-report", text: expect.stringContaining("CREW DONE: built") });
   });
 });
