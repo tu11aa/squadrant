@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mirrorDir, mirrorFlat, ensureRuntimeSynced, CREW_SKILLS } from "../runtime-sync.js";
+import { mirrorDir, mirrorFlat, ensureRuntimeSynced, linkEntrySkills, CREW_SKILLS, ENTRY_SKILLS } from "../runtime-sync.js";
 
 let tmp: string;
 
@@ -285,6 +285,68 @@ describe("ensureRuntimeSynced", () => {
     ensureRuntimeSynced({ sourceRoot, runtimeRoot });
 
     expect(fs.existsSync(path.join(runtimeRoot, "plugin-crew", "skills", "stale-skill"))).toBe(false);
+  });
+});
+
+// #1317: the entry skills of every Claude session.
+describe("the entry skills", () => {
+  const repo = path.resolve(__dirname, "../../../../..");
+  const synced = () => {
+    const runtimeRoot = path.join(tmp, "rt"), skillsRoot = path.join(tmp, "home", ".claude", "skills");
+    ensureRuntimeSynced({ sourceRoot: repo, runtimeRoot });
+    return { runtimeRoot, skillsRoot, entry: path.join(runtimeRoot, "plugin-entry"), link: path.join(skillsRoot, "squadrant"), run: () => linkEntrySkills({ runtimeRoot, skillsRoot }) };
+  };
+
+  it("are a plugin of their own with squadrant's name, only these skills, and no hooks", () => {
+    const { entry } = synced();
+    expect(fs.readdirSync(path.join(entry, "skills")).sort()).toEqual([...ENTRY_SKILLS].sort());
+    expect(JSON.parse(fs.readFileSync(path.join(entry, ".claude-plugin", "plugin.json"), "utf-8")).name).toBe("squadrant");
+    expect(fs.existsSync(path.join(entry, "hooks"))).toBe(false);
+    for (const s of ENTRY_SKILLS) expect(fs.existsSync(path.join(entry, "skills", s, "SKILL.md"))).toBe(true);
+  });
+
+  it("are linked once, and again when the link is gone", () => {
+    const { entry, link, run } = synced();
+    expect([run(), run()]).toEqual(["linked", "unchanged"]);
+    expect(fs.readlinkSync(link)).toBe(entry);
+    fs.unlinkSync(link);
+    expect(run()).toBe("linked");
+  });
+
+  it("never replace a folder, a file or a link that is not ours", () => {
+    const { skillsRoot, link, run } = synced();
+    write(path.join(link, "SKILL.md"), "mine");
+    expect(run()).toBe("foreign");
+    expect(fs.readFileSync(path.join(link, "SKILL.md"), "utf-8")).toBe("mine");
+    fs.rmSync(link, { recursive: true });
+    fs.symlinkSync(path.join(tmp, "gone"), link);
+    expect(run()).toBe("foreign");
+    expect(fs.readlinkSync(link)).toBe(path.join(tmp, "gone"));
+    expect(fs.readdirSync(skillsRoot)).toEqual(["squadrant"]);
+  });
+
+  it("take away the link to take-task that was made by hand, and only that", () => {
+    const { runtimeRoot, skillsRoot, run } = synced();
+    const byHand = path.join(skillsRoot, "take-task");
+    fs.mkdirSync(skillsRoot, { recursive: true });
+    fs.symlinkSync(path.join(runtimeRoot, "plugin", "skills", "take-task"), byHand);
+    run();
+    expect(fs.lstatSync(byHand, { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.existsSync(path.join(runtimeRoot, "plugin", "skills", "take-task", "SKILL.md"))).toBe(true);
+
+    fs.symlinkSync(path.join(tmp, "elsewhere"), byHand);
+    run();
+    expect(fs.readlinkSync(byHand)).toBe(path.join(tmp, "elsewhere"));
+    fs.unlinkSync(byHand);
+    write(path.join(byHand, "SKILL.md"), "mine");
+    run();
+    expect(fs.readFileSync(path.join(byHand, "SKILL.md"), "utf-8")).toBe("mine");
+  });
+
+  it("are not linked to a plugin that is not there", () => {
+    const skillsRoot = path.join(tmp, "s");
+    expect(linkEntrySkills({ runtimeRoot: path.join(tmp, "none"), skillsRoot })).toBe("no-source");
+    expect(fs.existsSync(skillsRoot)).toBe(false);
   });
 });
 

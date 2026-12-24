@@ -76,3 +76,4 @@ export * from "./plugin-control/types.js";
 export * from "./plugin-control/registry.js";
 export * from "./daemon-config.js";
 export * from "./planner/index.js";
+export type { SessionJoin } from "./daemon/planner.js";

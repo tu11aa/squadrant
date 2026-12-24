@@ -8,7 +8,7 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, plannerActionHelp, statusText, taskText } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
-import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
+import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -87,7 +87,7 @@ verb(taskCommand, "gave-up <id> <reason>", "(captain, crew) It cannot be done", 
 verb(taskCommand, "take [id]", "Run inside a session: it takes a task (or a new one with --title) and becomes its captain or crew", (a, o) => {
   const env = process.env;
   if (!env.CLAUDE_CODE_SESSION_ID) throw new Error("run this inside the session that takes the task (no CLAUDE_CODE_SESSION_ID here)");
-  if (env.SQUADRANT_CREW_TASK_ID || env.SQUADRANT_PLANNER_TASK || env.SQUADRANT_ROLE || env.SQUADRANT_SIDE_SESSION) throw new Error("this session already has a role in squadrant");
+  if (env.SQUADRANT_CREW_TASK_ID || env.SQUADRANT_PLANNER_TASK || env.SQUADRANT_ROLE || (env.SQUADRANT_SIDE_SESSION && env.SQUADRANT_SIDE_ROLE !== "captain")) throw new Error("this session already has a role in squadrant");
   if (!o.captain === !o.crew) throw new Error("pass --captain (hard) or --crew (easy)");
   return given({
     type: "session.take" as const, as: o.captain ? "captain" as const : "crew" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), why: s(o, "why"),
@@ -148,6 +148,7 @@ hidden("_close <project> <id>", closeTaskSession);
 hidden("_end <project> <id>", endTaskSession);
 hidden("_pick <project> <id> <option>", pickForTask);
 hidden("_options <project> <id>", async (p, id) => JSON.stringify(await dialogOptions(p, id)));
+hidden("_place <project> <id>", placeTaskSession);
 hidden("_role-line <project> <id>", roleLaunchLine);
 
 export const goalCommand = new Command("goal").description("Goals of the day, the week and the month of a project's group (#1298)");

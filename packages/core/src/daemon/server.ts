@@ -95,6 +95,12 @@ export function createServer(
         if (!ctx.requestCaptainRestart) throw new Error("captain restart needs the cmux runtime — the daemon has no pane driver");
         return ctx.requestCaptainRestart(msg.project as string, { fresh: !!msg.fresh, timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : undefined });
       }
+      // #1317: an ordinary session becomes a captain without a task, in its own tab once its turn ends.
+      if (msg.kind === "session-join") {
+        if (!ctx.joinSession) throw new Error("joining needs the cmux runtime — the daemon has no pane driver");
+        const text = (k: string): string => { const v = msg[k]; if (typeof v !== "string" || !v) throw new Error(`session-join: '${k}' must be a non-empty text`); return v; };
+        return ctx.joinSession(text("project"), { sessionId: text("sessionId"), ...(msg.name === undefined ? {} : { name: text("name") }), pane: { workspaceId: text("workspaceId"), surfaceId: text("surfaceId") } });
+      }
       // #44 dashboard: read-only full system snapshot (Tier 0/1/2).
       if (msg.kind === "snapshot") {
         const now = Date.now();

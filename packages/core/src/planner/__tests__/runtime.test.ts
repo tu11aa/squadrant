@@ -67,7 +67,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     planner.onCrewEvent(rec, ev);
     return planner.routeNotice({ project: "alpha", message, record: rec, event: ev });
   };
-  return { s, config, planner, tick, act, task, captainUp, crewUp, crewSays };
+  return { s, config, host, planner, tick, act, task, captainUp, crewUp, crewSays };
 }
 
 describe("a crew of an ended card (#1304)", () => {
@@ -161,6 +161,29 @@ describe("starting", () => {
     await a.act({ type: "task.retry", id: "t1" });
     expect(a.s.intoRole).toEqual(["t1", "t1"]);
     expect(a.s.calls.filter((c) => !c.startsWith("bind"))).toEqual([]);
+  });
+
+  it("#1317: finds the task's folder before the restart, and restarts nothing when the task was dropped meanwhile", async () => {
+    const a = setup();
+    const ref = { sessionId: "own", agent: "claude", cwd: "/w/alpha", workspaceId: "w", surfaceId: "f" };
+    a.s.sessions = [{ ...ref, activity: "busy", openCaptain: true }];
+    let ready = () => {};
+    a.host.place = async (_p, t) => { a.s.calls.push(`place ${t}`); await new Promise<void>((r) => { ready = r; }); };
+    const settle = () => new Promise((r) => { setTimeout(r, 5); });
+    // A captain without a task is nobody's loose end, and may take one.
+    expect(a.planner.board().loose).toEqual([]);
+    await a.act({ type: "session.take", as: "captain", title: "Mine", ...ref }, { role: "session", via: "cli" });
+    await settle();
+    expect([a.s.calls, a.s.intoRole]).toEqual([["place t1"], []]);
+    ready(); await settle();
+    expect(a.s.intoRole).toEqual(["t1"]);
+
+    a.s.sessions = [{ ...ref, sessionId: "two", activity: "busy" }];
+    await a.act({ type: "session.take", as: "captain", title: "Other", ...ref, sessionId: "two" }, { role: "session", via: "cli" });
+    await settle();
+    await a.act({ type: "task.drop", id: "t2" });
+    ready(); await settle();
+    expect(a.s.intoRole).toEqual(["t1"]);
   });
 });
 

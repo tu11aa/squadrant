@@ -126,7 +126,7 @@ describe("tools per role", () => {
   });
   it("the commander has the records and no way to run a crew itself; a task's captain has both", () => {
     const c = names({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" });
-    expect(c).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "captain_compact", "status", "rules_search", "check_inbox"]);
+    expect(c).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "captain_open", "captain_compact", "status", "rules_search", "check_inbox"]);
     expect(names(captain)).toEqual(expect.arrayContaining(["planner_do", "crew_spawn", "crew_send"]));
     const spawn = mcpToolList(captain as never).find((t) => t.name === "crew_spawn")!;
     expect(Object.keys(spawn.inputSchema.properties)).toEqual(expect.arrayContaining(["step", "task_id"]));

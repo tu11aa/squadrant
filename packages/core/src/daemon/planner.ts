@@ -5,6 +5,8 @@ import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage } from "../mailbox.js";
 import { createPlanner, taskPaneKey, type Planner } from "../planner/runtime.js";
+import { sideSocketPath } from "../session-delivery.js";
+import { openCaptainName, openCaptainPaneKey } from "../side-session.js";
 import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import type { DaemonContext } from "./context.js";
@@ -50,16 +52,30 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
   });
 }
 
+/** #1317: an ordinary session that becomes a captain without a task. */
+export interface SessionJoin {
+  project: string;
+  name: string;
+  sessionId: string;
+  cwd: string;
+  /** The tab it runs in, and stays in. */
+  pane: { workspaceId: string; surfaceId: string };
+  /** Where it listens now. */
+  socket?: string;
+}
+
 /**
  * Restart the operator's own session, in its own tab and with its own conversation, into the role of the task it
- * took. The captain restart does the work; its key is `<project>/<task>` here.
+ * took, or into a captain without one (#1317). The captain restart does the work; its key is `<project>/<task>`
+ * here, or the pane key of the captain it becomes. Nothing here asks if the project runs the commander.
  */
-export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver) {
+export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver, notify: (project: string, text: string) => Promise<void> = async () => {}) {
   const split = (key: string): [string, string] => { const i = key.lastIndexOf("/"); return [key.slice(0, i), key.slice(i + 1)]; };
+  const joins = new Map<string, SessionJoin>();
   const restart = createCaptainRestart({
     cmux, log: ctx.log, hold: createCaptainHold(), keepsSession: true,
-    resolveSurface: async (key) => (ctx.planner!.task(...split(key))?.holder?.pane as PaneRef | undefined) ?? null,
-    activity: (key) => ctx.activity.get(taskPaneKey(...split(key))),
+    resolveSurface: async (key) => (joins.get(key)?.pane as PaneRef | undefined) ?? (ctx.planner!.task(...split(key))?.holder?.pane as PaneRef | undefined) ?? null,
+    activity: (key) => ctx.activity.get(joins.has(key) ? key : taskPaneKey(...split(key))),
     agentFor: () => "claude",
     signal: (pid) => { process.kill(pid, "SIGTERM"); },
     channelExpected: () => true,
@@ -69,10 +85,12 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver)
       return base && planner && {
         ...base,
         retitle: undefined, // its tab is not the slot's
-        launchLine: (key) => planner.roleLaunchLine(...split(key)),
+        launchLine: (key) => { const j = joins.get(key); return j ? planner.joinLaunchLine(j) : planner.roleLaunchLine(...split(key)); },
         launchFresh: async () => { throw new Error("the session is not tracked, so it cannot be restarted in place"); },
         // Before the restart the session listens where it always did; after it, on the socket of its role.
         captainSocket: (key) => {
+          const j = joins.get(key);
+          if (j) return restart.state(key)?.phase === "relaunching" ? sideSocketPath(j.project, j.name) : j.socket;
           const [project, task] = split(key);
           const held = ctx.planner!.task(project, task)?.holder;
           return restart.state(key)?.phase === "relaunching" ? planner.roleSocket(project, task) : held?.socket;
@@ -80,11 +98,37 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver)
       };
     },
     notify: async (key, text) => {
-      ctx.planner!.intoRoleDone(...split(key), restart.state(key)?.error ?? `the session never went idle (${/last: ([^)]*)\)/.exec(text)?.[1] ?? "busy"}), so it was not restarted`);
+      const why = restart.state(key)?.error ?? `the session never went idle (${/last: ([^)]*)\)/.exec(text)?.[1] ?? "busy"}), so it was not restarted`;
+      const j = joins.get(key);
+      if (!j) { ctx.planner!.intoRoleDone(...split(key), why); return; }
+      // Nothing was lost: the conversation is Claude's own, whether or not the old process is still there.
+      await notify(j.project, `Session "${j.name}" did not become a captain of ${j.project}: ${why}. Its conversation is kept: if the session has ended, reopen it with 'claude --resume ${j.sessionId}' in ${j.cwd}, then join again.`);
     },
   });
   ctx.plannerIntoRole = (project, task) => {
     try { restart.request(`${project}/${task}`); } catch (e) { ctx.planner!.intoRoleDone(project, task, (e as Error).message); }
+  };
+  ctx.joinSession = (project, o) => {
+    const root = loadConfigOrLastGood().projects[project]?.path;
+    if (!root) throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
+    const s = ctx.plannerHost?.sessions().find((x) => x.sessionId === o.sessionId);
+    if (!s) throw new Error(`no running session ${o.sessionId} was found`);
+    if (s.openCaptain) throw new Error("this session is a captain already");
+    if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${project}`);
+    // What is over is forgotten here; what still runs keeps its name and its session.
+    for (const [key, j] of joins) {
+      const phase = restart.state(key)?.phase;
+      if (!phase || phase === "failed") joins.delete(key);
+      else if (j.sessionId === o.sessionId) return { name: j.name };
+    }
+    const name = openCaptainName(ctx.stateRoot, project, o.name);
+    const key = openCaptainPaneKey(project, name);
+    if (joins.has(key)) throw new Error(`another session is just becoming '${name}'; pick another name`);
+    joins.set(key, { project, name, sessionId: s.sessionId, cwd: s.cwd, pane: o.pane, ...(s.socket ? { socket: s.socket } : {}) });
+    // The session reports through no hook of ours yet; its own status file does, once the pane is bound to its id.
+    ctx.activity.applyHook({ kind: "hook", at: Date.now(), paneKey: key, agent: s.agent, project, role: "task", event: "SessionStart", source: "resume", sessionId: s.sessionId });
+    restart.request(key);
+    return { name };
   };
   return restart;
 }

@@ -99,7 +99,8 @@ export function buildSideFirstTurn(
 // by hand or a workspace that went away leaves it open.
 
 export type SideState = "open" | "finished";
-export type SideFinishedBy = "handoff" | "close" | "done";
+/** `task`: the session took a task, whose own record goes on (#1317). */
+export type SideFinishedBy = "handoff" | "close" | "done" | "task";
 
 export interface SideRecord {
   name: string;
@@ -116,6 +117,10 @@ export interface SideRecord {
   sessionId?: string;
   /** #1298: the task record this session holds (role `captain`, or `crew` for a session that took a task itself). */
   plannerTask?: string;
+  /** #1317: the operator's own tab, where a session that joined was restarted. A resume opens a tab of ours instead. */
+  pane?: { workspaceId: string; surfaceId: string };
+  /** #1317: the folder it left when it took its task, or why it could not leave it. */
+  left?: { from: string; problem?: string };
   state: SideState;
   createdAt: string;
   lastActiveAt: string;
@@ -207,12 +212,35 @@ export function sideListRows(records: SideRecord[], live: Array<{ name: string; 
 
 // ─── spawn / resume orchestration ─────────────────────────────────────────────
 
+/** #1317: a captain that holds no task: it researches, discusses and writes documents, and may take a task later. */
+export const isOpenCaptain = (rec: Pick<SideRecord, "role" | "plannerTask"> | undefined): boolean => rec?.role === "captain" && !rec.plannerTask;
+
+/** The pane key of an open captain, as its hooks report it. */
+export const openCaptainPaneKey = (project: string, name: string): string => `side:${project}/${name}`;
+
+/**
+ * The name of a new open captain. Its tab is `⚓ <project>:<name>` like every captain's, so it may be neither the
+ * slot's name nor look like a task's.
+ */
+export function openCaptainName(stateRoot: string, project: string, wanted?: string): string {
+  const open = new Set(listSideRecords(stateRoot, project).filter((r) => r.state === "open").map((r) => r.name));
+  if (wanted === undefined) {
+    let n = 1;
+    while (open.has(`captain-${n}`)) n++;
+    return `captain-${n}`;
+  }
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/i.test(wanted)) throw new Error(`'${wanted}' cannot be a name: use letters, digits and dashes, at most 40`);
+  if (/^(captain|commander|t\d+(-.*)?)$/i.test(wanted)) throw new Error(`the name '${wanted}' is kept for the project's own captain and for tasks; pick another`);
+  if (open.has(wanted)) throw new Error(`an unfinished session of ${project} is called '${wanted}'; pick another name, or reopen that one with 'squadrant side resume ${project} ${wanted}'`);
+  return wanted;
+}
+
 /** The tab of a side record: a task's captain looks like a captain. */
 export const sideRecordTitle = (rec: Pick<SideRecord, "project" | "name" | "role">): string =>
   rec.role === "captain" ? captainTabTitle(rec.project, rec.name) : sideTitleFor(rec.project, rec.name);
 
-/** Roles that work in their own worktree. */
-const ownWorktree = (role: string) => role === "debug" || role === "captain";
+/** Who works in a worktree of their own: a debug session, and a captain as soon as it has a task. */
+const ownWorktree = (rec: Pick<SideRecord, "role" | "plannerTask">) => rec.role === "debug" || (rec.role === "captain" && !!rec.plannerTask);
 
 const SIDE_ROLES = ["research", "debug", "captain"] as const;
 type SideRole = (typeof SIDE_ROLES)[number];
@@ -227,6 +255,8 @@ export interface SideSpawnInput {
   agent?: string;
   /** #1298: role `captain` only: the task record it holds. */
   plannerTask?: string;
+  /** #1317: role `captain` only: it holds no task, on purpose. */
+  withoutTask?: boolean;
 }
 
 /** How the agent session starts: a new one with this id, or the recorded one reopened. */
@@ -274,7 +304,9 @@ export function sideLaunchLine(rec: SideRecord, config: SquadrantConfig, agentCm
   // #1298: the hooks and the MCP server know the task a session holds from here.
   const task = rec.plannerTask
     ? `SQUADRANT_PLANNER_TASK=${shellQuote(rec.plannerTask)} SQUADRANT_PLANNER_ROLE=${role} SQUADRANT_PANE_KEY=${shellQuote(`task:${rec.project}/${rec.plannerTask}`)} `
-    : "";
+    : isOpenCaptain(rec)
+      ? `SQUADRANT_SIDE_ROLE=captain SQUADRANT_PANE_KEY=${shellQuote(openCaptainPaneKey(rec.project, rec.name))} `
+      : "";
   // #782: mark the tab so the permission gate (commands/gate.ts) can identify a
   // squadrant side session without a crew task id. Harmless for non-claude agents.
   return boundedLaunchLine(`cd ${shellQuote(rec.cwd)} && ${roleEnvPrefix(config.defaults.roles?.[role]?.env)}${isolatedSessionEnvPrefix()}${SIDE_SESSION_ENV}=1 SQUADRANT_SIDE_PROJECT=${shellQuote(rec.project)} SQUADRANT_SIDE_NAME=${shellQuote(rec.name)} ${task}${agentCmd}`);
@@ -332,7 +364,7 @@ async function launchSideTab(
     // #1100: the tab is open, but a miss must not look like a delivered topic.
     if (!sent.delivered) {
       // A task's captain has no 'side send' tab title: its card sends the brief again.
-      warning = rec.role === "captain"
+      warning = rec.plannerTask
         ? `First turn not delivered to captain '${rec.name}': it is open but does not have its brief. Send it with: squadrant task retry ${rec.plannerTask} --project ${rec.project}`
         : `First turn not delivered to side session '${rec.name}': it is open but does not have its topic. Send it with: squadrant side send ${rec.project} ${rec.name} "<the topic>"`;
     }
@@ -360,7 +392,7 @@ async function spawnSide(
   claims: (() => void)[],
 ): Promise<PaneRef & { warning?: string }> {
   // A task's captain is opened from its task record, never by hand.
-  if (!SIDE_ROLES.includes(input.role as SideRole) || (input.role === "captain") !== !!input.plannerTask) {
+  if (!SIDE_ROLES.includes(input.role as SideRole) || (input.role === "captain") !== (!!input.plannerTask || !!input.withoutTask)) {
     throw new Error(
       `Unknown side role '${input.role}'. Valid roles: ${SIDE_ROLES.filter((r) => r !== "captain").join(", ")}.`,
     );
@@ -388,7 +420,7 @@ async function spawnSide(
       );
     }
   }
-  const name = input.name ?? sideNextAutoName([...existingTitles, ...unfinished.map((r) => sideTitleFor(input.project, r.name))], input.project);
+  const name = input.withoutTask ? openCaptainName(root, input.project, input.name) : input.name ?? sideNextAutoName([...existingTitles, ...unfinished.map((r) => sideTitleFor(input.project, r.name))], input.project);
   // A finished session's dir (record, init.md, socket marker) never carries over to a new one.
   try {
     fs.rmSync(sideStateDir(root, input.project, name), { recursive: true, force: true });
@@ -398,7 +430,7 @@ async function spawnSide(
   // edits never touch the captain's checkout. Research sessions share the root
   // checkout. The #279 fix (cd into spawnCwd before launching CLI) applies to both.
   // A task's captain may write code itself, beside other captains: its own worktree too (#1298).
-  const spawnCwd = ownWorktree(input.role)
+  const spawnCwd = ownWorktree(input)
     ? addWorktree({
         repoRoot: proj.path,
         worktreeDir: config.defaults.worktreeDir ?? ".worktrees",
@@ -410,7 +442,7 @@ async function spawnSide(
     : proj.path;
 
   // A captain's topic is its whole brief; the handoff context of a side session is not for it.
-  const firstTurn = input.role === "captain" ? input.topic : buildSideFirstTurn(
+  const firstTurn = input.plannerTask ? input.topic : buildSideFirstTurn(
     input.topic,
     input.project,
     input.role,
@@ -440,7 +472,7 @@ async function spawnSide(
     topic: input.topic,
     agent: input.agent ?? "claude",
     cwd: spawnCwd,
-    ...(ownWorktree(input.role) ? { branch: worktreeBranch(spawnCwd) ?? crewBranch(path.basename(spawnCwd).slice(input.project.length + 1)) } : {}),
+    ...(ownWorktree(input) ? { branch: worktreeBranch(spawnCwd) ?? crewBranch(path.basename(spawnCwd).slice(input.project.length + 1)) } : {}),
     ...(deps.watchBoot ? { sessionId: randomUUID() } : {}),
     ...(input.plannerTask ? { plannerTask: input.plannerTask } : {}),
     state: "open",
@@ -507,7 +539,7 @@ async function resumeSide(
   const what = `${rec.role === "captain" ? "Captain" : rec.role === "crew" ? "Crew" : "Side session"} '${rec.name}'`;
   claims.push(claimResume(rec.sessionId, what));
   await clearForReopen(deps, { what, sessionId: rec.sessionId, tab });
-  if (ownWorktree(rec.role) && !fs.existsSync(rec.cwd)) {
+  if (ownWorktree(rec) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }
   const initPath = input.message
@@ -522,7 +554,8 @@ async function resumeSide(
   if (!booted && !deps.agentRuns?.(rec.sessionId)) {
     throw new Error(`claude did not come up in the tab '${pane.title}'; look at that tab for its own message`);
   }
-  writeSideRecord(root, { ...rec, lastActiveAt: new Date().toISOString() });
+  const { pane: _own, ...now } = rec; // from here on it runs in a tab squadrant opened
+  writeSideRecord(root, { ...now, lastActiveAt: new Date().toISOString() });
   return pane;
 }
 
@@ -535,6 +568,24 @@ export function runSideDone(project: string, name: string): SideRecord {
 
 // ─── send / list / close ─────────────────────────────────────────────────────
 
+/**
+ * The live tab of a side session, or a refusal. A task's captain is reached through its task, never here. A session
+ * that joined (#1317) may sit in another workspace than the project's: its record says where.
+ */
+async function sideTab(runtime: RuntimeDriver, workspaceId: string, project: string, name: string): Promise<PaneRef> {
+  const rec = readSideRecord(stateRoot(), project, name);
+  const want = isOpenCaptain(rec) ? sideRecordTitle(rec!) : sideTitleFor(project, name);
+  const find = async (ws: string) => (await runtime.listSurfaces(ws)).find((s) => s.title === want);
+  const own = isOpenCaptain(rec) ? rec!.pane : undefined;
+  const pane = (await find(workspaceId)) ?? (own && own.workspaceId !== workspaceId ? await find(own.workspaceId).catch(() => undefined) : undefined);
+  if (!pane) {
+    throw new Error(
+      `Side session '${name}' not found for ${project}. Run 'squadrant side list ${project}'.`,
+    );
+  }
+  return pane;
+}
+
 export async function runSideSend(
   runtime: RuntimeDriver,
   workspaceId: string,
@@ -543,14 +594,7 @@ export async function runSideSend(
   message: string,
   delivery: SessionDeliveryDeps,
 ): Promise<SessionDelivery> {
-  const want = sideTitleFor(project, name);
-  const surfaces = await runtime.listSurfaces(workspaceId);
-  const pane = surfaces.find((s) => s.title === want) ?? null;
-  if (!pane) {
-    throw new Error(
-      `Side session '${name}' not found for ${project}. Run 'squadrant side list ${project}'.`,
-    );
-  }
+  const pane = await sideTab(runtime, workspaceId, project, name);
   return deliverToSession(pane, sideSocketPath(project, name), isSidePinned(sideStateDir(stateRoot(), project, name)), frameMessage({ from: `captain:${project}`, project, kind: "side.send" }, message), delivery);
 }
 
@@ -559,11 +603,15 @@ export async function runSideList(
   workspaceId: string,
   project: string,
 ): Promise<Array<{ name: string; surfaceId: string }>> {
-  const surfaces = await runtime.listSurfaces(workspaceId);
+  const surfaces = [...(await runtime.listSurfaces(workspaceId))];
+  const open = listSideRecords(stateRoot(), project).filter((r) => r.state === "open" && isOpenCaptain(r));
+  const captains = new Map(open.map((r) => [sideRecordTitle(r), r.name]));
+  // One that joined in a tab of another workspace is only there.
+  for (const ws of new Set(open.flatMap((r) => (r.pane && r.pane.workspaceId !== workspaceId ? [r.pane.workspaceId] : [])))) surfaces.push(...(await runtime.listSurfaces(ws).catch(() => [])).filter((s) => captains.has(s.title ?? "")));
   return surfaces
-    .filter((s) => s.title && isSideTitle(project, s.title))
+    .filter((s) => s.title && (isSideTitle(project, s.title) || captains.has(s.title)))
     .map((s) => ({
-      name: sideNameFromTitle(project, s.title!),
+      name: captains.get(s.title!) ?? sideNameFromTitle(project, s.title!),
       surfaceId: s.surfaceId,
     }));
 }
@@ -576,14 +624,7 @@ export async function runSideClose(
   projPath: string | undefined,
   worktreeDir: string,
 ): Promise<void> {
-  const want = sideTitleFor(project, name);
-  const surfaces = await runtime.listSurfaces(workspaceId);
-  const pane = surfaces.find((s) => s.title === want) ?? null;
-  if (!pane) {
-    throw new Error(
-      `Side session '${name}' not found for ${project}. Run 'squadrant side list ${project}'.`,
-    );
-  }
+  const pane = await sideTab(runtime, workspaceId, project, name);
   // closePane force-closes the surface, which tears down the agent's pty (#895).
   let tabLeft: Error | undefined;
   try {

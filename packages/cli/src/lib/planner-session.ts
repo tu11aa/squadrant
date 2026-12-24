@@ -1,15 +1,17 @@
 // #1298: opening, reopening, messaging and closing the session that holds a task. Runs as `squadrant task _…`,
 // started by the daemon (planner-host.ts): the drivers live at the CLI edge.
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import {
-  loadConfig, removeGeneratedWorktreeFiles, removeWorktree, stateRoot, worktreeBranch, worktreeUnsaved, type PlannerHolder, type PlannerTask,
+  addWorktree, crewBranch, isLinkedWorktree, loadConfig, removeGeneratedWorktreeFiles, removeWorktree, resolveWorktreeBase, restoreWorktree, stateRoot,
+  worktreeBranch, worktreePath, worktreeUnsaved, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
-  deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
+  deliverToSession, findCrewPane, frameMessage, isOpenCaptain, LAUNCH_LINE_MARKER, listSideRecords, markSideFinished, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
   runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeCrewResumeInfo, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
-import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
+import { findTranscript, listClaudeSessions } from "@squadrant/agents";
 import { cmuxLocal, createCmuxDriver, readModalOptions, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
@@ -22,8 +24,7 @@ const setHolder = (t: PlannerTask, holder: Partial<PlannerHolder>, inPlace = fal
 
 /** A session that never wrote a line has nothing to reopen. */
 const hasConversation = (h: PlannerHolder | undefined): boolean => {
-  const file = h?.sessionId && h.cwd ? deriveTranscriptPath(h.sessionId, h.cwd) : null;
-  return !!file && existsSync(file);
+  return !!(h?.sessionId && h.cwd && findTranscript(h.sessionId, h.cwd));
 };
 
 /** The side record of a task's session; made now for a session the operator opened. */
@@ -87,6 +88,64 @@ export async function resumeTaskSession(project: string, id: string, message?: s
   await coreRunSideResume({ project, name: rec.name, ...(message ? { message } : {}) }, config, deps);
 }
 
+const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-C", cwd, ...args], { stdio: ["ignore", "pipe", "ignore"] }).toString().trimEnd();
+
+/** The worktree a task already has: the one squadrant made for an earlier session of it, brought back when it was tidied away. */
+function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string | undefined {
+  const made = listSideRecords(stateRoot(), t.project).filter((r) => r.plannerTask === t.id && r.branch && r.cwd !== root).reverse();
+  const here = made.find((r) => existsSync(r.cwd));
+  if (here) return here.cwd;
+  for (const r of made) {
+    try { return restoreWorktree(root, r.cwd, r.branch!); } catch { /* its branch is gone; nothing of it is left */ }
+  }
+  // A crew's has no side record; its folder and branch are named after the task.
+  const own = worktreePath(root, worktreeDir, t.project, sessionName(t.id, t.title));
+  if (existsSync(own)) return isLinkedWorktree(own) ? own : undefined;
+  const branch = crewBranch(sessionName(t.id, t.title));
+  try {
+    if (git(root, "log", "--oneline", "-1", `${resolveWorktreeBase(root)}..${branch}`)) return restoreWorktree(root, own, branch);
+  } catch { /* no such branch */ }
+  return undefined;
+}
+
+/**
+ * #1317: where the operator's own session works once it has a task: in the worktree of that task when there is one,
+ * else in a new one. A session that sits in another worktree of its own stays there. Never fails: a session that
+ * cannot be moved keeps its folder, and is told why.
+ */
+export async function placeTaskSession(project: string, id: string): Promise<void> {
+  const { task: t } = await plannerBrief(project, id);
+  const rec = sideRecordOf(t);
+  const cfg = loadConfig();
+  const root = cfg.projects[project].path;
+  const worktreeDir = cfg.defaults.worktreeDir ?? ".worktrees";
+  try {
+    const top = git(rec.cwd, "rev-parse", "--show-toplevel");
+    const known = worktreeOf(t, root, worktreeDir);
+    if (known && realpathSync(known) === realpathSync(top)) return;
+    if (!known && isLinkedWorktree(top)) return;
+    const cwd = known ?? addWorktree({ repoRoot: root, worktreeDir, project, name: sessionName(t.id, t.title), base: resolveWorktreeBase(root) });
+    const branch = worktreeBranch(cwd);
+    writeSideRecord(stateRoot(), { ...rec, cwd, ...(branch ? { branch } : {}), left: { from: rec.cwd } });
+  } catch (e) {
+    writeSideRecord(stateRoot(), { ...rec, left: { from: rec.cwd, problem: (e as Error).message.trim().split("\n")[0] } });
+  }
+}
+
+/** What a session is told about the folder it is in now. */
+export function folderNote(rec: Pick<SideRecord, "cwd" | "left">): string {
+  if (!rec.left) return "";
+  if (rec.left.problem) return `\n\nNo worktree could be made for this task (${rec.left.problem}), so you are still in ${rec.cwd}. Tell the operator, and make one yourself before you change code.`;
+  const lines = [`\n\nYou now work in the task's own worktree, ${rec.cwd}. Before, you were in ${rec.left.from}: file paths from the conversation so far point there.`];
+  let files: string[] = [];
+  try { files = git(rec.left.from, "status", "--porcelain").split("\n").filter(Boolean); } catch { /* not a repository any more */ }
+  if (files.length) {
+    lines.push(`These files are not committed there and were not moved. Name them to the operator, and bring over only what belongs to this task:`, ...files.slice(0, 20));
+    if (files.length > 20) lines.push(`… and ${files.length - 20} more`);
+  }
+  return lines.join("\n");
+}
+
 /** The line that restarts the operator's own session, in the tab it runs in, into the role of its task. */
 export async function roleLaunchLine(project: string, id: string): Promise<string> {
   const { task: t, brief } = await plannerBrief(project, id);
@@ -95,8 +154,10 @@ export async function roleLaunchLine(project: string, id: string): Promise<strin
   const socket = pinSideSocket(rec);
   const { initPath } = writeSideInitPrompt({
     stateRoot: stateRoot(), project, name: rec.name,
-    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.\n\n${brief}`),
+    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.${folderNote(rec)}\n\n${brief}`),
   });
+  // A captain without a task (#1317) has one now: the task's record goes on with the conversation.
+  for (const r of listSideRecords(stateRoot(), project)) if (r.sessionId === rec.sessionId && isOpenCaptain(r)) markSideFinished(stateRoot(), project, r.name, "task");
   await setHolder(t, { role: t.holder!.role, name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd }, true);
   if (t.holder?.pane) {
     // Its tab was named by the operator's shell; from now on it is found by its task.
