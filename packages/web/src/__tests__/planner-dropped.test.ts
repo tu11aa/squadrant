@@ -79,3 +79,22 @@ describe("how hard a card is", () => {
     expect(layer()).toContain('title="because">easy<');
   });
 });
+
+describe("the PR and the worktree of a card", () => {
+  const wt = "/repo/alpha/.worktrees/alpha-t1-x";
+  it("shows the worktree while there is no PR, and the PR link once there is one", () => {
+    const none = page([card("t1", { stage: "progress", column: "progress", worktree: wt })]);
+    expect(none.pl()).toContain('title="Worktree: ' + wt + '"');
+    none.P.openCard("alpha/t1");
+    expect(none.layer()).toContain("<dt>Worktree</dt>");
+    expect(none.layer()).toContain('data-act="copywt"');
+
+    const url = "https://github.com/o/r/pull/7";
+    const pr = page([card("t1", { stage: "progress", column: "progress", worktree: wt, pr: { url, number: 7, state: "open", at: 1 } })]);
+    expect(pr.pl()).toContain('href="' + url + '"');
+    expect(pr.pl()).not.toContain("Worktree");
+    pr.P.openCard("alpha/t1");
+    expect(pr.layer()).toContain("<dt>PR</dt>");
+    expect(pr.layer()).not.toContain("<dt>Worktree</dt>");
+  });
+});

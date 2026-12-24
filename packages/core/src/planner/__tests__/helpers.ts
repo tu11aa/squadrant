@@ -36,7 +36,7 @@ export function world() {
   const act = (a: PlannerAction, by: PlannerActor = OP, project = "alpha") => { w.now += 1000; return engine.apply(project, a, by); };
   const get = (id: string, project = "alpha") => store.get(project, id)!;
   const board = (projects = ["alpha"]) => buildBoard({
-    now: w.now, projects: projects.map((name) => ({ name, scope: GROUP[name] })), tasks: projects.flatMap((p) => store.list(p)),
+    now: w.now, projects: projects.map((name) => ({ name, scope: GROUP[name], path: `/repo/${name}` })), tasks: projects.flatMap((p) => store.list(p)),
     goals: [...new Set(projects.map((p) => GROUP[p]))].flatMap((s) => store.goals(s)), factsOf, loose: w.loose,
   });
   const card = (id: string) => board().tasks.find((t) => t.id === id)!;

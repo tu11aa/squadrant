@@ -314,6 +314,8 @@ export interface PlannerCard extends PlannerTask {
   tells?: string;
   children?: { total: number; done: number; finished: number; blocked: number };
   lastActivityAt?: number;
+  /** Where the session of an open task works, when that is not the project's own checkout. */
+  worktree?: string;
 }
 
 export interface PlannerGoalView extends PlannerGoal {

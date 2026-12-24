@@ -152,7 +152,7 @@ svg{flex:none}
 .drawer .desc{color:var(--ink2);margin:14px 0}
 .drawer .desc,.drawer .msg p,.drawer .q p{max-width:80ch}
 .rows{display:grid;grid-template-columns:104px minmax(0,1fr);gap:9px 12px;margin:16px 0;font-size:13.5px}
-.rows dt{color:var(--ink3)}.rows dd{margin:0}
+.rows dt{color:var(--ink3)}.rows dd{margin:0;overflow-wrap:anywhere}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:22px 0 12px}
 .tabs button{border:0;background:none;padding:7px 11px;color:var(--ink2);border-bottom:2px solid transparent;margin-bottom:-1px}
 .tabs button.on{color:var(--ink);font-weight:650;border-color:var(--accent)}

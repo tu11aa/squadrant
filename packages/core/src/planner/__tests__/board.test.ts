@@ -76,3 +76,17 @@ describe("where am I", () => {
     expect([30_000, 5 * 60_000, 90 * 60_000, 50 * 3_600_000].map(sayAge)).toEqual(["1 min", "5 min", "2 h", "2 days"]);
   });
 });
+
+describe("a card's worktree", () => {
+  it("is where its open session works, outside the project's own checkout", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "Own", start: true, difficulty: "easy" });
+    x.run("t1", "crew", { cwd: "/repo/alpha/.worktrees/alpha-t1" });
+    x.act({ type: "task.create", title: "Main", start: true, difficulty: "easy" });
+    x.run("t2", "crew", { cwd: "/repo/alpha" });
+    expect(x.card("t1").worktree).toBe("/repo/alpha/.worktrees/alpha-t1");
+    expect(x.card("t2").worktree).toBeUndefined();
+    x.act({ type: "task.done", id: "t1" });
+    expect(x.card("t1").worktree).toBeUndefined();
+  });
+});
