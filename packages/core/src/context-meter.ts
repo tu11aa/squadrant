@@ -200,6 +200,14 @@ export function crewTranscriptPath(task: MeterableTask, projectsDir: string = cl
     const p = transcriptIn(path.join(projectsDir, escapeClaudeProjectPath(cwd)), task);
     if (p) return p;
   }
+  if (!task.sessionId) return null;
+  // A session that moved to another folder keeps its file where the conversation began (#1317): the id decides.
+  try {
+    for (const d of fs.readdirSync(projectsDir)) {
+      const p = path.join(projectsDir, d, `${task.sessionId}.jsonl`);
+      if (fs.existsSync(p)) return p;
+    }
+  } catch { /* no transcripts at all */ }
   return null;
 }
 

@@ -20,13 +20,13 @@ export function parseDay(v: string): Day {
   return v;
 }
 
-/** The last day of the period `today` is in. A week ends on Friday; from Saturday on, on Sunday. */
+/** The last day of the period `today` is in. A week ends on Sunday. */
 export function periodEnd(horizon: PlannerHorizon, today: Day): Day {
   if (horizon === "day") return today;
   const d = noon(today);
   if (horizon === "month") return dayOf(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12).getTime());
   const weekday = d.getDay() || 7; // Monday 1 … Sunday 7
-  return addDays(today, (weekday <= 5 ? 5 : 7) - weekday);
+  return addDays(today, 7 - weekday);
 }
 
 /** "today", "tomorrow", "Fri 25 Dec". */

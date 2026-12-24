@@ -24,12 +24,12 @@ import { readFileSync, writeFileSync, renameSync } from "node:fs";
 
 export type Activity = "starting" | "busy" | "idle" | "waiting" | "ended" | "gone" | "unknown";
 export type ActivitySource = "session-file" | "hook" | "pid-floor" | "restored";
-/** `task`: a session that holds a task record and is neither (#1298). */
+/** `task`: a session that holds a task record and is neither (#1298), or a captain without a task (#1317). */
 export type SessionRole = "captain" | "crew" | "task";
 
 /** One tracked session — the current occupant of one pane. */
 export interface SessionActivity {
-  /** squadrant's own pane key (`captain:<project>` / `crew:<taskId>` / `task:<project>/<id>`); never a cmux id. */
+  /** squadrant's own pane key (`captain:<project>` / `crew:<taskId>` / `task:<project>/<id>` / `side:<project>/<name>`); never a cmux id. */
   paneKey: string;
   agent: string;
   project: string;

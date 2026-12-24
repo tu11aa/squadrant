@@ -1146,7 +1146,7 @@ function pickMostRecentTask(tasks: TaskRecord[]): TaskRecord {
 export type SpawnedPane = PaneRef & { warning?: string };
 
 /** The success reply of `crew spawn` / `side spawn` and their MCP tools. */
-export const spawnedText = (what: "Crew" | "Side session", p: { title?: string; surfaceId: string; warning?: string }): string =>
+export const spawnedText = (what: "Crew" | "Side session" | "Captain", p: { title?: string; surfaceId: string; warning?: string }): string =>
   [`✔ ${what} '${p.title}' spawned (${p.surfaceId})`, ...(p.warning ? [`⚠️  ${p.warning}`] : [])].join("\n");
 
 const crewNotDelivered = (project: string, name: string, why?: string): string =>

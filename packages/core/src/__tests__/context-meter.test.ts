@@ -154,6 +154,13 @@ describe("a session folder behind a symlink (#1320)", () => {
     expect(meterTask({ provider: "claude", cwd: written, sessionId }, path.join(dir, "projects"))).toMatchObject({ tokens: 5 });
   });
 
+  it("finds a session that moved to another folder by its id (#1317)", () => {
+    const { real } = link();
+    transcript(path.join(dir, "projects"), "/where/it/began", 9);
+    expect(meterTask({ provider: "claude", cwd: real, sessionId: "S1" }, path.join(dir, "projects"))).toMatchObject({ tokens: 9 });
+    expect(meterTask({ provider: "claude", cwd: real, sessionId: "S2" }, path.join(dir, "projects"))).toBe("unknown");
+  });
+
   it("keeps the written path when the real one has no transcript, or the folder is gone", () => {
     const { written, real } = link();
     transcript(path.join(dir, "projects"), written, 7);
