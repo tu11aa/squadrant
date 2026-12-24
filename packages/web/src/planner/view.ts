@@ -98,6 +98,7 @@ function lamp(c){
   }
   if(c.column==='done')return ['Done','var(--good)'];
   if(c.column==='dropped')return ['Dropped','var(--f-unsorted)'];
+  if(c.op&&c.op.what==='compact'&&!c.op.failed)return ['Compacting','var(--f-plans)',1];
   if(c.waiting){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
     if(c.waiting.kind==='question'||c.waiting.kind==='dialog')return ['Needs you','var(--warn)'];

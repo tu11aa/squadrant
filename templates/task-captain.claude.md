@@ -10,8 +10,8 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 
 | When | Action |
 |---|---|
-| Your plan is ready and you want a yes | `report.plan-ready` with a short note, and `path` if it is written down. Then ask in this tab and end your turn |
-| The operator said yes to the plan here | `task.accept-plan`. Then build |
+| Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
+| The operator said yes to the plan here | `task.accept-plan`. Then do what the reply says: build, or end your turn so that your context is compacted first |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
 | You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
@@ -56,7 +56,7 @@ A message that starts with `📨 daemon` tells you what changed in your record: 
 
 - **Goal line.** If your task belongs to a goal you are told the goal, its last day and the due date. Fit the scope to that time. Ask before you add what the goal does not need. Tell your crews the same.
 - **Asked to stop:** reach a safe point, commit or save, say in one or two lines where you are, end your turn. Delete nothing.
-- You write no handoff. If this session is lost, the record and your documents are what the next one has. Put the plan and decisions in files, not only in the chat.
+- The `handoff` of `report.plan-ready` is the only one you write. If this session is lost, the record and your documents are what the next one has. Put the plan and decisions in files, not only in the chat.
 
 ## Working rules
 

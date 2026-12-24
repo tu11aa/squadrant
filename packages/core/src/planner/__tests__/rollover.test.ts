@@ -1,0 +1,255 @@
+// #1320: a task's captain is compacted when its plan is accepted, before it builds.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { SquadrantConfig } from "@squadrant/shared";
+import type { SessionActivity } from "../../session-activity.js";
+import type { PluginOffer, PluginResult, PluginRoute, PluginTarget } from "../../plugin-control/types.js";
+import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
+import type { ContextMeter } from "../../context-meter.js";
+import { taskBrief } from "../brief.js";
+import { statusText, taskText } from "../status-text.js";
+import { OP, WED } from "./helpers.js";
+
+const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+const CMD = { role: "commander", via: "mcp", word: "yes, build it" };
+const TAB = { role: "captain", via: "mcp", task: "t1" };
+
+function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
+  const s = {
+    root, now: WED, calls: [] as string[], operator: [] as string[],
+    activity: {} as Record<string, SessionActivity["activity"]>,
+    tokens: 200_000 as number | "unknown",
+    offer: "done" as "done" | "rejected" | "failed" | "not-answering" | "off" | "hold",
+    reason: "", answering: true, resumeUp: true, resumeFails: "",
+    finish: undefined as ((r: PluginResult) => void) | undefined,
+    offered: [] as { target: PluginTarget; instructions?: string }[],
+  };
+  const plugin: PluginRoute = {
+    answering: () => (s.answering ? "h" : undefined),
+    moduleState: () => undefined,
+    async offer(target, req): Promise<PluginOffer> {
+      s.calls.push(req.verb);
+      s.offered.push({ target, ...(req.verb === "compact" ? { instructions: req.args.instructions } : {}) });
+      if (s.offer === "not-answering" || s.offer === "off") return { picked: false, why: s.offer };
+      const result = s.offer === "hold" ? new Promise<PluginResult>((r) => { s.finish = r; }) : Promise.resolve<PluginResult>({ status: s.offer, ...(s.reason ? { reason: s.reason } : {}) });
+      return { picked: true, result, dropped: new Promise<string>(() => {}) };
+    },
+  };
+  const host: PlannerHost = {
+    start: async (_p, t) => { s.calls.push(`start ${t}`); },
+    resume: async (p, t, m) => {
+      s.calls.push(`resume ${t}: ${m ?? ""}`);
+      if (s.resumeFails) throw new Error(s.resumeFails);
+      if (s.resumeUp) s.activity[taskPaneKey(p, t)] = "idle";
+    },
+    deliver: async (_p, t, _from, text) => { s.calls.push(`deliver ${t}: ${text}`); },
+    close: async () => {}, end: async () => "closed", pick: async () => {}, prState: async () => "open", prOf: async () => undefined,
+    sessions: () => [], notice: async () => {}, options: async () => [], showTab: async () => {},
+  };
+  const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true } }, defaults: {} } as unknown as SquadrantConfig;
+  const planner = createPlanner({
+    stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
+    crew: () => undefined,
+    activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
+    bind: () => {}, host: () => host, intoRole: () => {},
+    toCommander: async () => {}, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: () => {},
+    crewTier: () => "alert_only",
+    plugin: () => plugin,
+    meter: (): ContextMeter => (s.tokens === "unknown" ? "unknown" : { tokens: s.tokens, measuredAt: 0 }),
+    moduleWaitMs: 50,
+  });
+  const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
+  const act = async (a: object, by: object = OP) => { s.now += 1000; const r = planner.act("alpha", a, by); await flush(); return r; };
+  const task = () => planner.board().tasks.find((t) => t.id === "t1")!;
+  const delivered = () => s.calls.filter((c) => c.startsWith("deliver "));
+  /** A captain with a plan waiting for a yes. */
+  const planned = async (extra: object = {}) => {
+    await act({ type: "task.create", title: "Big", start: true, difficulty: "hard" });
+    planner.holder("alpha", "t1", { role: "captain", name: "t1-big", side: "t1-big", agent: "claude", sessionId: "s1", cwd: "/w/alpha/wt" });
+    s.activity[taskPaneKey("alpha", "t1")] = "busy";
+    planner.prompted("alpha", { task: "t1", text: "📨 daemon → side.open" });
+    await act({ type: "report.plan-ready", id: "t1", note: "three steps", path: "/docs/plan.md", handoff: "Decided: use X. Start with the parser.", ...extra }, TAB);
+    s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    s.calls.length = 0;
+  };
+  /** The operator's yes in the captain's tab. */
+  const yesInTab = async () => {
+    s.now += 1000;
+    planner.prompted("alpha", { task: "t1", text: "yes" });
+    return act({ type: "task.accept-plan", id: "t1" }, TAB);
+  };
+  /** Ticks until everything due has gone out. */
+  const settle = async () => { for (let i = 0; i < 4; i++) await tick(11_000); };
+  return { s, planner, act, tick, task, delivered, planned, yesInTab, settle };
+}
+
+const COMPACTED = "your context was compacted";
+
+describe("the rollover after an accepted plan (#1320)", () => {
+  it.each([
+    ["on the board", (x: ReturnType<typeof setup>) => x.act({ type: "task.accept-plan", id: "t1" }, { role: "operator", via: "board" })],
+    ["through the commander", (x: ReturnType<typeof setup>) => x.act({ type: "task.accept-plan", id: "t1" }, CMD)],
+    ["by a move on the board", (x: ReturnType<typeof setup>) => x.act({ type: "task.move", id: "t1", to: "progress" }, { role: "operator", via: "board" })],
+    ["in the tab", (x: ReturnType<typeof setup>) => x.yesInTab()],
+  ])("accepted %s: compacts the same session, then delivers one message", async (_n, accept) => {
+    const x = setup();
+    await x.planned();
+    await accept(x);
+    await x.settle();
+    expect(x.s.calls[0]).toBe("compact");
+    expect(x.s.offered[0]).toMatchObject({ target: { role: "side", project: "alpha", name: "t1-big" } });
+    expect(x.delivered()).toHaveLength(1);
+    const msg = x.delivered()[0];
+    expect(msg).toContain(COMPACTED);
+    expect(msg).toContain("/docs/plan.md");
+    expect(msg).toContain("Start with the parser.");
+    expect(x.task()).toMatchObject({ stage: "progress" });
+    expect(x.task().op).toBeUndefined();
+    expect(x.planner.events("alpha").map((e) => e.kind)).toContain("session.compacted");
+  });
+
+  it("shows the compact as under way, holds every message and tells the tab to end its turn", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = "hold";
+    const r = await x.yesInTab();
+    expect(r.message).toContain("End your turn now");
+    await x.settle();
+    expect(x.delivered()).toEqual([]);
+    expect(x.task().op).toMatchObject({ what: "compact" });
+    expect(x.task().op!.failed).toBeUndefined();
+    expect(statusText(x.planner.board())).toContain("compacting");
+    x.s.finish!({ status: "done" });
+    await flush();
+    await x.settle();
+    expect(x.delivered()).toHaveLength(1);
+  });
+
+  it("does not ask the captain for a report right after a long compact", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = "hold";
+    await x.yesInTab();
+    x.planner.stopped("alpha", { task: "t1", waits: false, at: x.s.now });
+    await x.tick(3 * 60_000);
+    x.s.finish!({ status: "done" });
+    await flush();
+    await x.tick(11_000);
+    await x.tick(1000);
+    expect(x.delivered()).toHaveLength(1);
+    expect(x.task().nudge).toBeUndefined();
+  });
+
+  it.each([["under 100k", 99_999], ["of unknown size", "unknown" as const]])("leaves a context %s alone, as before", async (_n, tokens) => {
+    const x = setup();
+    await x.planned();
+    x.s.tokens = tokens;
+    const r = await x.yesInTab();
+    expect(r.message).toBe("Plan of t1 accepted.");
+    await x.settle();
+    expect(x.s.calls).toEqual([]);
+    const y = setup();
+    await y.planned();
+    y.s.tokens = tokens;
+    await y.act({ type: "task.accept-plan", id: "t1" });
+    await y.settle();
+    expect(y.s.calls).toEqual(["deliver t1: The operator accepted the plan. Start building."]);
+  });
+
+  it.each([
+    ["no module answers", "not-answering" as const, "", /no module/],
+    ["plugin control is off", "off" as const, "", /plugin control is off/],
+    ["the compact is rejected", "rejected" as const, "the session is busy", /the session is busy/],
+    ["the compact fails", "failed" as const, "compaction was skipped", /compaction was skipped/],
+  ])("when %s the captain still builds, and the card says why, with no retry", async (_n, offer, reason, why) => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = offer;
+    x.s.reason = reason;
+    await x.yesInTab();
+    await x.settle();
+    expect(x.delivered()).toHaveLength(1);
+    expect(x.delivered()[0]).toContain("Build now");
+    expect(x.delivered()[0]).not.toContain(COMPACTED);
+    expect(x.task().op).toMatchObject({ what: "compact", failed: expect.stringMatching(why) });
+    expect(x.task().facts).toContain("action-failed");
+    await expect(x.act({ type: "task.retry", id: "t1" })).rejects.toThrow(/not tried again/);
+    // until the captain's next report
+    await x.act({ type: "report.ask", id: "t1", question: "which?" }, TAB);
+    expect(x.task().op).toBeUndefined();
+  });
+
+  it("opens a closed session without a turn, compacts it, then tells it to build", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await x.settle();
+    expect(x.s.calls.slice(0, 2)).toEqual(["resume t1: ", "compact"]);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+    expect(x.delivered()).toHaveLength(1);
+    expect(x.delivered()[0]).toContain(COMPACTED);
+  });
+
+  it("keeps the message for later when the closed session cannot be opened", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+    x.s.resumeFails = "cmux is not running";
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await x.settle();
+    expect(x.s.calls).toEqual(["resume t1: "]);
+    expect(x.task().op).toMatchObject({ what: "compact", failed: "cmux is not running" });
+    expect(x.task().messages.at(-1)).toMatchObject({ kind: "plan-accepted", state: "not-delivered" });
+  });
+
+  it("a message sent while a closed session is reopened waits for the compact", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+    x.s.resumeUp = false;
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await expect(x.act({ type: "task.resume", id: "t1" })).rejects.toThrow(/compact/);
+  });
+
+  it("a daemon stopped while it runs: the card says so and the message still goes out, once", async () => {
+    const a = setup();
+    await a.planned();
+    a.s.offer = "hold";
+    await a.act({ type: "task.accept-plan", id: "t1" });
+    const b = setup(a.s.root);
+    b.s.now = a.s.now + 60_000;
+    b.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    b.planner.boot();
+    await b.settle();
+    expect(b.task().op).toMatchObject({ what: "compact", failed: expect.stringContaining("daemon stopped") });
+    expect(b.delivered()).toHaveLength(1);
+    expect(b.delivered()[0]).not.toContain(COMPACTED);
+  });
+
+  it("a task dropped while it is compacted gets no build message", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = "hold";
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    await x.act({ type: "task.drop", id: "t1" });
+    x.s.finish!({ status: "failed", reason: "no" });
+    await flush();
+    await x.settle();
+    expect(x.delivered().filter((c) => c.includes("Build now"))).toEqual([]);
+    expect(x.task().op).toBeUndefined();
+  });
+
+  it("keeps the handoff with the plan: brief, reminder, task show; a new plan replaces it", async () => {
+    const x = setup();
+    await x.planned();
+    expect(x.planner.brief("alpha", "t1").brief).toContain("Start with the parser.");
+    expect(x.planner.remind("alpha", { task: "t1" })).toContain("Start with the parser.");
+    expect(taskText(x.task(), x.planner.board(), [])).toContain("Start with the parser.");
+    expect(taskBrief(x.task())).toContain("Start with the parser.");
+    await x.act({ type: "report.plan-ready", id: "t1", note: "two steps" }, TAB);
+    expect(x.task().plan!.handoff).toBeUndefined();
+  });
+});

@@ -72,14 +72,14 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(c.finished&&!ended(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p></div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
- if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
+ if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message',compact:'Compacting'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
  if(formHere('redo',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should change?</div>'+formHtml(c,'Optional. It goes to '+holderName(c),'Send back')+'</div>';
  if(formHere('revise',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should the plan change?</div>'+formHtml(c,'Your comment goes to '+holderName(c),'Send back')+'</div>';
  return o;}
 function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="'+where+'"';
  function form(kind,label,pri){a.push(btn('form',label,{pri:pri,c:c,x:' data-kind="'+kind+'" data-i="'+kind+'"'+x}));}
  function b(act,label,pri){a.push(btn(act,label,{pri:pri,c:c}));}
- var again=c.op&&c.op.failed&&c.op.what!=='answer'&&!c.setup&&!ended(c);
+ var again=c.op&&c.op.failed&&c.op.what!=='answer'&&c.op.what!=='compact'&&!c.setup&&!ended(c);
  if(again)b('retry','Try again',1);
  if(c.setup){if(c.setup.steps.some(function(s){return s.state==='failed';})){b('retry','Try again',1);b('back','Back to backlog');}}
  else if(c.column==='backlog'){if(!c.parent)b('plan','Plan');b('doit','Do it now');}
@@ -154,7 +154,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
   (parentOf(M,c)?'<dt>Part of</dt><dd><a href="#" data-openc="'+esc(keyOf(parentOf(M,c)))+'">'+esc(parentOf(M,c).title)+'</a>'+(c.step?', step '+esc(c.step):'')+'</dd>':'')+
   (c.ticket?'<dt>Ticket</dt><dd><a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'">'+esc(c.ticket.url)+'</a></dd>':'')+
   (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
-  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
+  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
 function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}

@@ -101,7 +101,7 @@ export interface PlannerPr { url: string; number?: number; state: "open" | "merg
  * when, and why it failed. Gone once it worked.
  */
 export interface PlannerOp {
-  what: "reopen" | "close" | "answer" | "message";
+  what: "reopen" | "close" | "answer" | "message" | "compact";
   by: PlannerActor;
   at: number;
   failed?: string;
@@ -140,7 +140,7 @@ export interface PlannerTask {
   holder?: PlannerHolder;
   setup?: PlannerSetup;
   question?: PlannerQuestion;
-  plan?: { note: string; path?: string; at: number; acceptedAt?: number };
+  plan?: { note: string; path?: string; handoff?: string; at: number; acceptedAt?: number };
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator" };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
@@ -210,7 +210,7 @@ export type PlannerEventKind =
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
-  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
+  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
   | "report.finished" | "report.gave-up"
@@ -249,7 +249,7 @@ export type PlannerAction =
   | { type: "task.link"; id: string; goal: string | null }
   | { type: "task.due"; id: string; due: Day | null }
   // reports of the session that holds the task
-  | { type: "report.plan-ready"; id: string; note: string; path?: string }
+  | { type: "report.plan-ready"; id: string; note: string; path?: string; handoff?: string }
   | { type: "report.ask"; id: string; question: string }
   | { type: "report.pass-up"; id: string; note?: string }
   | { type: "report.finished"; id: string; note: string; report?: string; pr?: string }

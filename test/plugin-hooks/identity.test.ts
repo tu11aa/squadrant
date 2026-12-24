@@ -13,7 +13,7 @@ describe("buildHello", () => {
     expect(buildHello(env({ SQUADRANT_CREW_TASK_ID: "t" }), {})?.verbs).toEqual(["compact", "submit"]);
   });
   it("side hello needs SQUADRANT_SIDE_PROJECT and SQUADRANT_SIDE_NAME", () => {
-    expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p", SQUADRANT_SIDE_NAME: "s1" }), {})).toMatchObject({ role: "side", project: "p", side: "s1", verbs: ["submit"] });
+    expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p", SQUADRANT_SIDE_NAME: "s1" }), {})).toMatchObject({ role: "side", project: "p", side: "s1", verbs: ["compact", "submit"] });
     expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p" }), {})).toBeNull();
     expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_NAME: "s1" }), {})).toBeNull();
   });

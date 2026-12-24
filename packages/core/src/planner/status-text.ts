@@ -17,7 +17,7 @@ const FACT: Partial<Record<PlannerCard["facts"][number], string>> = {
   stalled: "stalled", failed: "failed", "session-closed": "session closed, can be resumed", "pr-merged-unreported": "PR merged, nobody reported",
   overdue: "overdue", stopping: "stopping at a safe point", "not-delivered": "last message not delivered", "session-open": "its session is still open",
 };
-const DOING = { reopen: "reopening", close: "closing", answer: "answering its dialog", message: "sending it a message" } as const;
+const DOING = { reopen: "reopening", close: "closing", answer: "answering its dialog", message: "sending it a message", compact: "compacting" } as const;
 const saysFact = (t: PlannerCard, f: PlannerCard["facts"][number]) => (f === "action-failed" ? `${DOING[t.op!.what]} failed: ${oneLine(t.op!.failed!)}` : FACT[f]);
 const LIGHT = { none: "no session", starting: "starting", working: "working", idle: "idle", needs: "needs you", stalled: "stalled", failed: "failed", closed: "session closed" } as const;
 
@@ -39,7 +39,7 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
   const kids = b.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped" && k.stage !== "done")
     .sort((x, y) => (x.step ?? "").localeCompare(y.step ?? "", "en", { numeric: true }));
   const notes = [
-    t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finished ? "finished, its captain checks it" : LIGHT[t.light],
+    t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ];
@@ -110,6 +110,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.links?.length ? ["Attached:", ...t.links.map((l) => `  ${l.title ? `${l.title}: ` : ""}${l.url}`)] : []),
     ...(t.setup ? ["Setup:", ...t.setup.steps.map((s) => `  ${s.key} (${s.who}): ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
     ...(t.plan?.note ? [`Plan: ${t.plan.note}${t.plan.path ? ` (${t.plan.path})` : ""}${t.plan.acceptedAt ? ", accepted" : ""}`] : []),
+    ...(t.plan?.handoff ? [`Handoff from planning: ${t.plan.handoff}`] : []),
     ...(t.op ? [`${t.op.failed ? "Failed" : "Under way"}: ${DOING[t.op.what]}, asked by the ${t.op.by.via === "commander" ? "operator through the commander" : t.op.by.role}${t.op.failed ? `. ${t.op.failed}` : ""}`] : []),
     ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`] : []),

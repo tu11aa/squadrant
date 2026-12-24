@@ -35,6 +35,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
       if (h.sessionId) ctx.activity.applyHook({ kind: "hook", at: Date.now(), paneKey, agent: h.agent, project, role: "task", event: "SessionStart", source: "resume", sessionId: h.sessionId });
     },
     host: () => ctx.plannerHost,
+    plugin: () => ctx.plugin,
     intoRole: (project, task) => ctx.plannerIntoRole?.(project, task),
     toOperator: (project, task, text) => {
       void ctx.plannerHost?.notice(project, task, text).catch((e: Error) => log(`planner: notice for ${project}/${task} failed: ${e.message}`));
