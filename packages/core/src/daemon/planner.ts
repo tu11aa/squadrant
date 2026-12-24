@@ -1,6 +1,6 @@
 // #1298: the planner wired to the daemon's own parts.
 import { statSync } from "node:fs";
-import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
+import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage } from "../mailbox.js";
@@ -47,6 +47,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
       if (a && a !== "ended" && a !== "gone") void toCommander(project, `Morning. Tell the operator this in short, with what waits first:\n\n${text}`).catch(() => {});
     },
     crewTier: (project) => resolveCaptainCrewTier(loadProjectOverride(project)),
+    verifyGate: (project) => resolveVerifyGate(loadConfigOrLastGood().defaults.verifyGate, loadProjectOverride(project)),
   });
 }
 

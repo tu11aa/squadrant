@@ -1,22 +1,27 @@
 // #1298: what the daemon does with the records: carries out the engine's effects, delivers messages, watches
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
-import { rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   isLinkedWorktree, plannerScope,
   type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
+  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
 } from "@squadrant/shared";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { checkFinished, movedSince, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
-import { copyBrief, copyMessage, copyResult, writeDailyLog } from "./records.js";
+import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
+import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
+import { loadWorkflow, markAsked, runCommand } from "./workflow.js";
 import { readSideRecord } from "../side-session.js";
 
 /** One running agent session as its own status file shows it. */
@@ -45,6 +50,8 @@ export interface PlannerHost {
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
   /** The pull request of the branch checked out in `cwd`, when there is one. */
   prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
+  /** The same pull request with its newest commit and what its checks say. */
+  prFacts?(cwd: string): Promise<PrFacts | undefined>;
   sessions(): RunningSession[];
   /** #1306: does an agent process run this conversation now? Asked when nothing else tells. */
   runs?(sessionId: string): boolean;
@@ -76,6 +83,8 @@ export interface PlannerDeps {
   /** Telegram only. */
   morning(project: string, text: string): void;
   crewTier(project: string): CrewTier;
+  /** How strict the evidence gate is; only `off` differs here. */
+  verifyGate?(project: string): VerifyGatePolicy;
 }
 
 const JUDGE_TIMEOUT_MS = 10 * 60_000;
@@ -91,6 +100,8 @@ const SILENT_AFTER_MS = 60_000;
 const OURS_FOR_MS = 5 * 60_000;
 /** A dialog a gate answers by itself, or a session that is only restarting, is no news. */
 const SETTLE_MS: Partial<Record<PlannerWaiting["kind"], number>> = { dialog: 15_000, lost: 30_000 };
+/** A session that got a step of the Done workflow and has been idle this long since has forgotten to report it. */
+const STEP_SILENT_MS = 60_000;
 const DEFAULT_TIMES = { morning: "08:30", evening: "21:00" };
 
 export const taskPaneKey = (project: string, task: string) => `task:${project}/${task}`;
@@ -156,6 +167,7 @@ export function createPlanner(deps: PlannerDeps) {
 
   const engine = createPlannerEngine({
     store, now: deps.now, scopeOf, view, loose,
+    workflow: (project) => loadWorkflow(deps.docsRoot, project),
     projectsOf: (scope) => projects().filter((p) => scopeOf(p) === scope),
     copy(t, what, entry) {
       try {
@@ -446,9 +458,105 @@ export function createPlanner(deps: PlannerDeps) {
       if (first) continue; // after a daemon restart nothing here is new
       // cmux keeps one notice per tab: "stopped" must not replace the one that says why resuming failed.
       if (w.kind === "lost" && t.op?.failed) continue;
-      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent" }[w.kind];
+      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: "could not finish Done" }[w.kind];
       deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }
+  }
+
+  // ── what Done runs ─────────────────────────────────────────────────────────
+
+  /** The step of a task that is being carried out, and how to stop it. */
+  const steps = new Map<string, { run: number; stop: AbortController }>();
+  const runsDir = (t: PlannerTask) => join(deps.stateRoot, "_planner", t.project, "runs", t.id);
+
+  /** What the commands know about the task. Only ever variables: a title is never part of a command. */
+  function stepEnv(t: PlannerTask, c: PlannerCheck): Record<string, string> {
+    const text = c.prText ? readFileSync(c.prText, "utf-8") : t.title;
+    const [title, ...body] = text.split("\n");
+    const file = join(runsDir(t), "pr-body.md");
+    mkdirSync(runsDir(t), { recursive: true });
+    writeFileSync(file, `${body.join("\n").trim()}\n`);
+    return {
+      SQUADRANT_PROJECT: t.project, SQUADRANT_TASK: t.id, SQUADRANT_BRANCH: c.branch ?? "", SQUADRANT_SHA: c.sha ?? "", SQUADRANT_BASE: c.base ?? "",
+      SQUADRANT_PR: t.pr?.url ?? "", SQUADRANT_PR_TITLE: title.trim(), SQUADRANT_PR_BODY: file,
+    };
+  }
+
+  /** Take the next step of every task the operator marked done. Asked often: what runs, waits or stopped is left alone. */
+  function drive(project: string, id: string, now: number): void {
+    const t = store.get(project, id);
+    const run = t?.finishing;
+    const k = key(project, id);
+    if (!t || !run || steps.has(k) || run.steps.some((s) => s.state === "failed")) return;
+    const i = run.steps.findIndex((s) => s.state !== "ok");
+    const s = run.steps[i];
+    if (!s) {
+      if (internal.workflowDone(project, id, run.at)) deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
+      return;
+    }
+    if (sessionStep(t)) { watchStep(t, now); return; }
+    const stop = new AbortController();
+    steps.set(k, { run: run.at, stop });
+    if (s.state === "waiting") internal.workflowStep(project, id, run.at, s.name, "running");
+    const carry = async () => {
+      const c = t.finished!.check!;
+      // A session step may commit; after one the commands work with what it left.
+      const moved = run.steps.slice(0, i).some((x) => x.session) || s.session ? undefined : await movedSince(c);
+      if (moved) throw new Error(`${moved}. Send it back, so that its work is checked again`);
+      if (s.session && !s.reported) { if (!isUp(t)) { internal.reopenFor(project, id); carryOut({ kind: "resume", project, task: id }); } return; }
+      const command = s.run ?? s.check;
+      if (command) await runCommand(command, { cwd: c.cwd, env: stepEnv(t, c), timeoutMs: s.timeoutMs, logFile: join(runsDir(t), `step-${i + 1}.log`), signal: stop.signal });
+      const pr = await deps.host()?.prOf(c.cwd).catch(() => undefined);
+      if (pr) internal.prFound(project, id, pr.url, pr.state);
+      internal.workflowStep(project, id, run.at, s.name, "ok");
+    };
+    forget(carry().catch((e: Error) => { if (!stop.signal.aborted) internal.workflowFailed(project, id, run.at, s.name, e.message); }).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `Done of ${k}`);
+  }
+  /** Its session has the step, ended its turn and said nothing. */
+  function watchStep(t: PlannerTask, now: number): void {
+    const a = factsOf(t).activity;
+    const sent = t.messages.filter((m) => m.kind === "step").at(-1);
+    if (sent?.state === "not-delivered" && !t.op) { internal.workflowFailed(t.project, t.id, t.finishing!.at, sessionStep(t)!.name, `its session could not be told: ${sent.reason ?? "not delivered"}`); return; }
+    if (t.question || t.turn?.waits || t.messages.some((m) => m.state === "pending") || !sent?.settledAt) return;
+    if (a?.activity !== "idle" || a.backgroundWork || a.at <= sent.settledAt || now - a.at < STEP_SILENT_MS) return;
+    internal.workflowFailed(t.project, t.id, t.finishing!.at, sessionStep(t)!.name, "its session ended its turn without reporting the step");
+  }
+  /** A task sent back, dropped or put aside: what still runs for it ends. */
+  function stopSteps(): void {
+    for (const [k, s] of steps) { const i = k.lastIndexOf("/"); if (store.get(k.slice(0, i), k.slice(i + 1))?.finishing?.at !== s.run) s.stop.abort(); }
+  }
+
+  /** Look at the work of a task that is being reported finished. Throws what is missing. */
+  async function checkWork(t: PlannerTask, claim: PlannerClaim): Promise<void> {
+    const root = deps.config().projects[t.project].path;
+    let workflow = true;
+    try { workflow = !!loadWorkflow(deps.docsRoot, t.project)?.length; } catch { /* a file that cannot be read stops Done, not the report */ }
+    const parent = parentOf(t);
+    const check = await checkFinished({
+      root, claim, workflow, child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
+      ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
+      prOf: async (cwd) => deps.host()?.prFacts?.(cwd).catch(() => undefined),
+    });
+    if (check.prText) {
+      // The card keeps it: the session's own file may go with its folder.
+      const file = join(taskDocsDir(deps.docsRoot, t), "pr.md");
+      const text = readFileSync(check.prText, "utf-8");
+      mkdirSync(taskDocsDir(deps.docsRoot, t), { recursive: true });
+      writeFileSync(file, text);
+      check.prText = file;
+    }
+    internal.checked(t.project, t.id, check);
+  }
+
+  /** Ask once per project what Done should do. The answer is the operator's file; until there is one, Done does nothing more. */
+  function askAboutDone(project: string): void {
+    const a = deps.activity(`captain:${project}`)?.activity;
+    if (!a || a === "unknown" || a === "ended" || a === "gone" || a === "starting") return;
+    try {
+      if (loadWorkflow(deps.docsRoot, project) !== undefined || !markAsked(deps.docsRoot, project)) return;
+    } catch { return; }
+    writeReadme(deps.docsRoot);
+    forget(deps.toCommander(project, ASK_ABOUT_DONE), `asking about Done in ${project}`);
   }
 
   let prAt = 0;
@@ -472,9 +580,13 @@ export function createPlanner(deps: PlannerDeps) {
     } finally { checkingPrs = false; }
   }
 
+  function workflowOf(project: string): { workflow?: string[]; workflowError?: string } {
+    try { return { workflow: loadWorkflow(deps.docsRoot, project)?.map((s) => s.name) ?? [] }; } catch (e) { return { workflowError: (e as Error).message }; }
+  }
+
   function board(only?: string[]): PlannerBoard {
     const names = only?.length ? only.map(need) : projects();
-    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`) }));
+    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`), ...workflowOf(name) }));
     const scopes = [...new Set(list.map((p) => p.scope))];
     // A goal counts the tasks of its whole group, also when one project of it is asked for.
     const all = [...new Set([...names, ...projects().filter((p) => scopes.includes(scopeOf(p)))])];
@@ -584,10 +696,11 @@ export function createPlanner(deps: PlannerDeps) {
     const now = deps.now();
     drain();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
+    stopSteps();
     announce(now);
     for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, task.id, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
-    if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
+    if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
   }
 
@@ -612,11 +725,31 @@ export function createPlanner(deps: PlannerDeps) {
     if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
     const { effects, ...reply } = engine.apply(p, a, parseActor(by));
     for (const e of effects) carryOut(e);
+    stopSteps();
+    if ("id" in a && a.id) drive(p, a.id, deps.now());
     return reply;
   }
 
+  /** The door as the outside uses it: finished work is looked at before the report counts. */
+  async function door(project: unknown, action: unknown, by: unknown): Promise<PlannerReply> {
+    const a = parseAction(action);
+    if (a.type !== "report.finished") return act(project, action, by);
+    const t = store.get(need(project), a.id);
+    // Anything else that is wrong with the report is the engine's to say.
+    if (t && !t.finishing?.steps.every((s) => s.state !== "failed") && (t.stage === "planning" || t.stage === "progress")) await checkWork(t, a);
+    return act(project, action, by);
+  }
+  /** A crew is about to signal that it is done. False: this crew holds no task here, the old gate counts. */
+  async function checkCrew(project: unknown, crewTaskId: string, claim: PlannerClaim): Promise<{ checked: boolean }> {
+    if (typeof project !== "string" || !enabled(project)) return { checked: false };
+    const t = store.list(project).find((x) => x.holder?.crewTaskId === crewTaskId);
+    if (!t || hasEnded(t) || (t.finishing && sessionStep(t))) return { checked: !!t };
+    await checkWork(t, claim);
+    return { checked: true };
+  }
+
   return {
-    enabled, act, board, tick, checkPrs, writeLog,
+    enabled, act, door, checkCrew, board, tick, checkPrs, writeLog,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */
@@ -691,6 +824,7 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
+      if (projects().length) { try { writeReadme(deps.docsRoot); } catch (e) { deps.log(`planner: the README was not written: ${(e as Error).message}`); } }
       drain();
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.
       announce(deps.now());

@@ -81,7 +81,7 @@ export interface PlannerSetup {
 /** A message for the task's session. The record is the truth; the session gets one ordinary message. */
 export interface PlannerMessage {
   id: string;
-  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note" | "nudge";
+  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note" | "nudge" | "step";
   from: string;
   text: string;
   at: number;
@@ -109,6 +109,53 @@ export interface PlannerOp {
   before?: PlannerHolder;
   /** answer: the picked row of the dialog. */
   option?: string;
+}
+
+/** What squadrant itself found in the task's worktree when its session reported finished. */
+export interface PlannerCheck {
+  at: number;
+  /** Has the branch commits of its own? Without them nothing else is checked and Done runs no workflow. */
+  code: boolean;
+  cwd: string;
+  branch?: string;
+  /** The commit that was checked; Done uses exactly this one. */
+  sha?: string;
+  base?: string;
+  /** `none`: the repo declares no verify steps, or the gate is off. */
+  evidence?: "green" | "none";
+  liveCheck?: string;
+  /** Commits came after the live check. */
+  liveCheckOlder?: true;
+  /** Why there was no live check. */
+  noLiveCheck?: string;
+  /** `none`: no pull request yet, or a repo without checks. */
+  ci?: "green" | "none";
+  /** The file with the pull request's title (first line) and body. */
+  prText?: string;
+}
+
+/** One step of a project's Done workflow: a command the daemon runs, or an instruction for the task's session. */
+export interface PlannerWorkflowStep {
+  name: string;
+  run?: string;
+  session?: string;
+  /** session: the command that proves the result. */
+  check?: string;
+  timeoutMs: number;
+}
+export interface PlannerRunStep extends PlannerWorkflowStep {
+  state: "waiting" | "running" | "ok" | "failed";
+  at?: number;
+  reason?: string;
+  /** session: it reported the step done; the check is what is left. */
+  reported?: true;
+}
+/** The operator said "done": what is still being carried out before the task is. Gone once it is, or was stopped. */
+export interface PlannerRun {
+  at: number;
+  by: PlannerActor;
+  keepSessions?: boolean;
+  steps: PlannerRunStep[];
 }
 
 /** The session of an open task that ended: `told` once the history has it, or squadrant's own closing explains it. */
@@ -141,7 +188,10 @@ export interface PlannerTask {
   setup?: PlannerSetup;
   question?: PlannerQuestion;
   plan?: { note: string; path?: string; at: number; acceptedAt?: number };
-  finished?: { note: string; report?: string; at: number; for: "captain" | "operator" };
+  finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck };
+  /** A crew's work was checked; kept until its signal arrives. */
+  checked?: PlannerCheck;
+  finishing?: PlannerRun;
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
@@ -214,10 +264,14 @@ export type PlannerEventKind =
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
   | "report.finished" | "report.gave-up"
+  | "workflow.started" | "workflow.step" | "workflow.failed"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done"
   | "chat.asked" | "chat.answered" | "chat.failed";
+
+/** What a session says about its own work when it reports finished. */
+export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
 
 // ── the one door ─────────────────────────────────────────────────────────────
 
@@ -238,7 +292,8 @@ export type PlannerAction =
   | { type: "task.answer"; id: string; text: string; askedAt?: number }
   /** Pick an option of the dialog that is open in the crew's tab. `since`: the dialog it was shown for (`waiting.since`). */
   | { type: "task.pick"; id: string; option: string; since?: number }
-  | { type: "task.done"; id: string; keepSessions?: boolean }
+  /** Runs the project's Done workflow first, when there is one. `noWorkflow`: only mark it done. */
+  | { type: "task.done"; id: string; keepSessions?: boolean; noWorkflow?: boolean }
   | { type: "task.redo"; id: string; comment?: string }
   | { type: "task.drop"; id: string; keepSessions?: boolean }
   | { type: "task.reopen"; id: string }
@@ -252,7 +307,11 @@ export type PlannerAction =
   | { type: "report.plan-ready"; id: string; note: string; path?: string }
   | { type: "report.ask"; id: string; question: string }
   | { type: "report.pass-up"; id: string; note?: string }
-  | { type: "report.finished"; id: string; note: string; report?: string; pr?: string }
+  /** Refused until the work is checked (`PlannerCheck`). `worktree`: where the work is, when the session itself runs elsewhere. */
+  | ({ type: "report.finished"; id: string; note: string; report?: string; pr?: string } & PlannerClaim)
+  /** The step of the Done workflow that was given to the session. */
+  | { type: "report.step-done"; id: string; note: string }
+  | { type: "report.step-failed"; id: string; reason: string }
   | { type: "report.gave-up"; id: string; reason: string }
   // sessions
   | ({ type: "session.take"; as: "captain" | "crew"; id?: string; title?: string; text?: string; why?: string } & PlannerSessionRef)
@@ -296,7 +355,7 @@ export interface PlannerReply {
 export type SessionLight = "none" | "starting" | "working" | "idle" | "needs" | "stalled" | "failed" | "closed";
 
 export interface PlannerWaiting {
-  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost" | "silent";
+  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost" | "silent" | "workflow";
   text: string;
   since: number;
   /** The tab where the operator answers. */
@@ -348,7 +407,8 @@ export interface PlannerLooseSession {
 export interface PlannerBoard {
   at: number;
   today: Day;
-  projects: { name: string; scope: string; commander: SessionLight }[];
+  /** `workflow`: the names of the steps that Done runs. `workflowError`: why its file cannot be used. */
+  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; workflowError?: string }[];
   tasks: PlannerCard[];
   goals: PlannerGoalView[];
   loose: PlannerLooseSession[];

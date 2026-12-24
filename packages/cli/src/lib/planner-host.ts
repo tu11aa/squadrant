@@ -131,6 +131,24 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
         } catch { resolve(undefined); }
       });
     }),
+    async prFacts(cwd) {
+      const gh = (args: string[]) => new Promise<{ code: number; out: string; err: string }>((resolve) => {
+        execFile("gh", args, { cwd, timeout: 20_000 }, (e, out, err) => resolve({ code: e ? (typeof e.code === "number" ? e.code : 1) : 0, out, err }));
+      });
+      const pr = await gh(["pr", "view", "--json", "url,state,headRefOid"]);
+      if (pr.code) return undefined;
+      const { url, state, headRefOid } = JSON.parse(pr.out) as { url: string; state: string; headRefOid: string };
+      const facts = { url, state: state.toLowerCase() as "open" | "merged" | "closed", head: headRefOid };
+      if (facts.state !== "open") return { ...facts, ci: "none" };
+      // The required checks decide; a repo that requires none is judged by all of them.
+      for (const only of [["--required"], []]) {
+        const r = await gh(["pr", "checks", url, ...only, "--json", "bucket"]);
+        let buckets: string[] = [];
+        try { buckets = (JSON.parse(r.out) as { bucket: string }[]).map((c) => c.bucket); } catch { /* none are reported */ }
+        if (buckets.length) return { ...facts, ci: buckets.some((b) => b === "fail" || b === "cancel") ? "red" : buckets.includes("pending") ? "running" : "green" };
+      }
+      return { ...facts, ci: "none" };
+    },
     sessions() {
       if (sessions && Date.now() - sessions.at < SESSIONS_FRESH_MS) return sessions.list;
       const projects = o.projects();

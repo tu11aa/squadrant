@@ -6,13 +6,13 @@ import {
   captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
-  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp,
+  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerRunStep, type PlannerWorkflowStep,
 } from "@squadrant/shared";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PlannerStore } from "./store.js";
 import { goalNews, toldFacts, toldLine } from "./told.js";
-import { goalView, hasEnded, inOwnTab, openWork } from "./board.js";
+import { goalView, hasEnded, inOwnTab, openWork, sessionStep } from "./board.js";
 
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind"; project: string; task: string }
@@ -30,6 +30,8 @@ export interface EngineDeps {
   projectsOf(scope: string): string[];
   view(t: PlannerTask): TaskView;
   loose(project: string): PlannerLooseSession[];
+  /** What Done runs in this project; throws a sentence when the operator's file cannot be used. */
+  workflow?(project: string): PlannerWorkflowStep[] | undefined;
   /** Keep the task's own copy of what concerns it. Best effort. */
   copy?(t: PlannerTask, what: "brief" | "result" | "message", entry?: { from: string; text: string }): void;
   /** Something squadrant was doing failed and is on the record: tell whoever asked. Once per failure. */
@@ -201,7 +203,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (t.stopping) withdraw(t, "the task was started again");
       if (!itself(t, by)) message(t, "note", sender(by), `${whoDid(by)} started this task again. Go on from where you stopped.`);
     }
-    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept;
+    delete t.finished; delete t.finishing; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept;
   }
 
   const goOn = (t: PlannerTask, from: string) => message(t, "note", from, "The drop was undone: the task goes on. Go on from where you stopped.");
@@ -461,6 +463,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.retry": {
         const failed = t.setup?.steps.find((s) => s.state === "failed");
+        if (!failed && !t.op?.failed && t.finishing) return again(t, by);
         if (!failed && t.op?.failed) {
           const { what } = t.op;
           if (what === "answer") throw new Error(`pick again in the dialog on the card of ${t.id}`);
@@ -519,11 +522,17 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.done": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
-        const kids = childrenOf(t).filter((c) => c.stage !== "done" && c.stage !== "dropped");
-        const open = kids.filter((k) => !k.finished);
-        finish(t, "done", by, a.keepSessions, { ended: kids.filter((k) => k.finished), open });
-        for (const c of kids.filter((k) => k.finished)) finish(c, "done", by, a.keepSessions);
-        for (const c of open) orphan(c);
+        // Done once more on a card whose workflow stopped: go on with it.
+        if (t.finishing && !a.noWorkflow) return again(t, by);
+        const steps = a.noWorkflow || t.parent || !t.holder || t.pr?.state === "merged" || t.finished?.check?.code === false ? undefined : deps.workflow?.(t.project);
+        if (steps?.length) {
+          if (!t.finished?.check) throw new Error(`${t.id} ${t.finished ? "was reported finished without a check of its work" : "is not reported finished"}, so its Done workflow does not run. ${t.finished ? "Send it back, so that its session reports finished again" : "Wait for that report"}, or mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow).`);
+          t.finishing = { at: deps.now(), by, ...(a.keepSessions ? { keepSessions: true } : {}), steps: steps.map((s) => ({ ...s, state: "waiting" as const })) };
+          delete t.question;
+          save(t, "workflow.started", `Marked done; first its workflow runs: ${steps.map((s) => s.name).join(", ")}`, by);
+          return { message: `Not done yet: the Done workflow of ${t.id} runs (${steps.map((s) => s.name).join(", ")}). It is done when that is through; a step that fails shows on the card.`, task: t };
+        }
+        const open = endAsDone(t, by, a.keepSessions);
         return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
       }
       case "task.drop": {
@@ -536,7 +545,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.redo": {
         mustRun();
         if (!t.finished && !t.gaveUp) throw new Error(`${t.id} is not finished`);
-        delete t.finished; delete t.gaveUp; delete t.setup;
+        delete t.finishing; delete t.finished; delete t.gaveUp; delete t.setup;
         t.stage = "progress";
         tell("redo", `${whoDid(by)} looked at the result and wants it done again.${a.comment ? `\n\n${a.comment}` : ""}\n\nReport finished again when it is.`);
         save(t, "task.redo", a.comment ? `Sent back: ${a.comment}` : "Sent back", by);
@@ -640,8 +649,18 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "report.finished": {
         mustRun();
+        if (t.finishing && !t.finishing.steps.some((s) => s.state === "failed")) throw new Error(`the Done workflow of ${t.id} runs. ${sessionStep(t) ? "Report the step you were given with report.step-done or report.step-failed" : "There is nothing to report now"}`);
         finished(t, a.note, by, a.report, a.pr);
-        return { message: "Recorded. The operator decides if it is done.", task: t };
+        const c = t.finished?.check;
+        return { message: `Recorded. The operator decides if it is done.${c && !c.code ? ` No commits of its own were found in ${c.cwd}, so it counts as work without code. If there is code in another worktree, report again with 'worktree'.` : ""}`, task: t };
+      }
+      case "report.step-done": case "report.step-failed": {
+        const s = sessionStep(t);
+        if (!s) throw new Error(`${t.id} has no step of a Done workflow that waits for its session`);
+        delete t.question;
+        if (a.type === "report.step-done") { stepReported(t, s, a.note, by); return { message: "Recorded. squadrant checks the result and goes on with Done.", task: t }; }
+        stepFailed(t, s, a.reason, by);
+        return { message: "Recorded. The operator decides what happens next.", task: t };
       }
       case "report.gave-up": {
         mustRun();
@@ -653,9 +672,40 @@ export function createPlannerEngine(deps: EngineDeps) {
     }
   }
 
+  /** Done, with the children that are finished; the ones that are not are returned. */
+  function endAsDone(t: PlannerTask, by: PlannerActor, keep?: boolean): PlannerTask[] {
+    const kids = childrenOf(t).filter((c) => !hasEnded(c));
+    const open = kids.filter((k) => !k.finished);
+    finish(t, "done", by, keep, { ended: kids.filter((k) => k.finished), open });
+    for (const c of kids.filter((k) => k.finished)) finish(c, "done", by, keep);
+    for (const c of open) orphan(c);
+    return open;
+  }
+
+  // ── what Done runs ─────────────────────────────────────────────────────────
+
+  function again(t: PlannerTask, by: PlannerActor): PlannerReply {
+    const s = t.finishing!.steps.find((x) => x.state === "failed");
+    if (!s) throw new Error(`the Done workflow of ${t.id} runs already`);
+    // The reason stays for a session that gets the step again.
+    s.state = "waiting"; delete s.reported;
+    save(t, "workflow.step", `Trying again: ${s.name}`, by);
+    return { message: `${t.id}: trying again, "${s.name}".`, task: t };
+  }
+  function stepReported(t: PlannerTask, s: PlannerRunStep, note: string, by: PlannerActor): void {
+    s.reported = true;
+    save(t, "workflow.step", `${s.name}: ${note}`, by);
+  }
+  function stepFailed(t: PlannerTask, s: PlannerRunStep, reason: string, by: PlannerActor): void {
+    Object.assign(s, { state: "failed", reason, at: deps.now() });
+    save(t, "workflow.failed", `${s.name} failed: ${reason}`, by);
+  }
+
   function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string, at = deps.now()): void {
     delete t.setup; // it is clearly up, whatever a step said
-    t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t) };
+    delete t.finishing;
+    t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t), ...(t.checked ? { check: t.checked } : {}) };
+    delete t.checked;
     if (pr) setPr(t, pr);
     delete t.question; delete t.gaveUp;
     save(t, "report.finished", `Finished: ${note}`, by, at);
@@ -691,7 +741,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     } else delete t.beforeDrop;
     t.stage = stage;
     t.endedAt = deps.now();
-    delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
+    delete t.finishing; delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
     const own = !!t.holder && inOwnTab(t.holder);
     const closes = own && !keep, kept = own && !!keep;
@@ -779,6 +829,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (to === "backlog" && v.column === "backlog" && t.setup?.steps.some((s) => s.state === "failed")) return putAside(t, by);
     if (!PLANNER_MOVES[v.column].includes(to)) throw new Error(`that move is not defined. From ${COLUMN_NAME[v.column]} a task can go to: ${PLANNER_MOVES[v.column].map((c) => COLUMN_NAME[c]).join(", ")}`);
     if (to === "done") return go({ type: "task.done", id: t.id });
+    // Its card stands in Done already, the task does not: taking it out stops the workflow.
+    if (t.finishing && to === "backlog") return putAside(t, by);
     if (v.column === "done" || v.column === "dropped") return go({ type: "task.reopen", id: t.id });
     if (to === "backlog") return putAside(t, by);
     if (v.column === "backlog") {
@@ -798,7 +850,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     switch (v.waiting?.kind) {
       case "plan": return go({ type: "task.accept-plan", id: t.id });
       case "lost": return go({ type: "task.resume", id: t.id });
-      case "finished": case "gave-up": return go({ type: "task.redo", id: t.id });
+      case "finished": case "gave-up": case "workflow": return go({ type: "task.redo", id: t.id });
       default: throw new Error("answer the question first, or the session stays stopped");
     }
   }
@@ -806,7 +858,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function putAside(t: PlannerTask, by: PlannerActor): PlannerReply {
     if (t.setup && !t.setup.steps.some((s) => s.state === "failed")) throw new Error(`${t.id} is being started`);
     const running = live(t) && !itself(t, by);
-    delete t.setup; delete t.question; delete t.finished; delete t.gaveUp;
+    delete t.setup; delete t.question; delete t.finishing; delete t.finished; delete t.gaveUp;
     t.stage = "backlog";
     if (!running) {
       save(t, "task.moved", "Back in the backlog", by);
@@ -1141,6 +1193,8 @@ export function createPlannerEngine(deps: EngineDeps) {
           if (rec.state !== (ev.type === "task.done" ? "done" : "review")) return;
           if (ev.type === "task.done" && ev.pr) { setPr(t, ev.pr.url); store.put(t); log(t, "pr.open", `PR open: ${ev.pr.url}`, by); }
           if (t.finished && ev.type === "task.done" && ev.source === "approve") return;
+          { const s = sessionStep(t); if (s) { stepReported(t, s, ev.message ?? "done", by); return; } }
+          if (t.finishing && !t.finishing.steps.some((s) => s.state === "failed")) return;
           if (hasEnded(t)) { log(t, "report.finished", `Finished after the task was ${t.stage === "done" ? "marked done" : "dropped"}: ${ev.message ?? "finished"}`, by); return; }
           finished(t, ev.message ?? (ev.type === "task.review" ? "ready for review" : "finished"), by, undefined, /https:\/\/github\.com\/[^\s]+\/pull\/\d+/.exec(ev.message ?? "")?.[0], at); // `at`: its own time, for a report that waited for the daemon
           return;
@@ -1158,6 +1212,44 @@ export function createPlannerEngine(deps: EngineDeps) {
     /** What the session created, read from its transcript. What it made before it took this task is not this task's. */
     made(project: string, id: string, links: { url: string; at: number }[]): void {
       change(project, id, (t) => { for (const l of links) if (l.at >= (t.holder?.startedAt ?? Infinity)) attach(t, l.url, DAEMON); });
+    },
+    /** The work was looked at; it counts for the finished report that follows. */
+    checked(project: string, id: string, check: PlannerCheck): void {
+      change(project, id, (t) => { t.checked = check; store.put(t); });
+    },
+    // `run` is the time Done was said: news of a run that was stopped meanwhile changes nothing.
+    workflowStep(project: string, id: string, run: number, name: string, state: "running" | "ok"): void {
+      change(project, id, (t) => {
+        const s = t.finishing?.at === run ? t.finishing.steps.find((x) => x.state !== "ok") : undefined;
+        if (s?.name !== name) return;
+        const before = s.reason;
+        Object.assign(s, { state, at: deps.now() });
+        delete s.reason;
+        if (state === "running" && s.session) message(t, "step", "daemon", `The operator marked ${t.id} done. Its Done workflow has a step for you, "${name}":\n\n${s.session}${before ? `\n\nIt was tried before and failed: ${before}` : ""}\n\nDo only this. When it is done, report it with planner_do: report.step-done with a short note. If it cannot be done: report.step-failed with the reason. If you need the operator: report.ask, and ask in this tab too.`);
+        if (state === "ok") save(t, "workflow.step", `Done workflow: ${name}, ok`, DAEMON); else store.put(t);
+      });
+    },
+    workflowFailed(project: string, id: string, run: number, name: string, reason: string): void {
+      change(project, id, (t) => {
+        const s = t.finishing?.at === run ? t.finishing.steps.find((x) => x.name === name && x.state !== "ok") : undefined;
+        if (s && s.state !== "failed") stepFailed(t, s, reason, DAEMON);
+      });
+    },
+    /** Every step is through: now the task is done, by the one who said so. False when the run is not there any more. */
+    workflowDone(project: string, id: string, run: number): boolean {
+      const t = store.get(project, id);
+      if (t?.finishing?.at !== run) return false;
+      endAsDone(t, t.finishing.by, t.finishing.keepSessions);
+      refreshTold(project);
+      return true;
+    },
+    /** A message waits for a session that is closed: the runtime reopens it. */
+    reopenFor(project: string, id: string): void {
+      change(project, id, (t) => {
+        if (!t.holder || t.op) return;
+        t.op = { what: "reopen", by: DAEMON, at: deps.now(), before: { ...t.holder } };
+        save(t, "session.asked", `Asked to reopen ${holderSays(t)}`, DAEMON);
+      });
     },
     prFound(project: string, id: string, url: string, state: "open" | "merged" | "closed"): void {
       change(project, id, (t) => {
@@ -1206,6 +1298,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.setup && t.finished) { delete t.setup; store.put(t); }
         else if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
         if (t.op && !t.op.failed) internal.opFailed(project, t.id, t.op.what, "the daemon stopped while this was running");
+        const s = t.finishing?.steps.find((x) => x.state === "running" && !x.session);
+        if (s) internal.workflowFailed(project, t.id, t.finishing!.at, s.name, "the daemon stopped while it ran");
       }
     },
     /**
