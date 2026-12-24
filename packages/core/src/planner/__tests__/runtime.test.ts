@@ -70,6 +70,18 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   return { s, config, planner, tick, act, task, captainUp, crewUp, crewSays };
 }
 
+describe("a crew of an ended card (#1304)", () => {
+  it("tells its captain what it reports", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: { role: "captain", via: "mcp", task: "t1" } });
+    x.crewUp("t2");
+    await x.act({ type: "task.drop", id: "t2" });
+    expect(x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built")).toBe(true);
+    expect(x.planner.task("alpha", "t1")!.messages.at(-1)).toMatchObject({ kind: "crew-report", text: expect.stringContaining("CREW DONE: built") });
+  });
+});
+
 describe("starting", () => {
   it("is on disk before the session is opened, survives a daemon stop midway, and is retried", async () => {
     const a = setup();
@@ -335,6 +347,12 @@ describe("a task that is over closes its session", () => {
     await a.act({ type, id: "t1" });
     expect(ends(a)).toEqual([]); // the operator's click waited for nothing
     a.s.activity[a.key] = "idle";
+    if (as === "captain") { // an idle captain is told first (#1305) and closed when it has read it
+      a.s.activityAt[a.key] = a.s.now;
+      await a.tick(); await a.tick();
+      expect([a.s.calls.filter((c) => c.startsWith("deliver")).length, ends(a)]).toEqual([1, []]);
+      a.s.activityAt[a.key] = a.s.now + 500;
+    }
     await a.tick();
     expect(ends(a)).toEqual(["end t1"]);
     await a.tick();
@@ -351,7 +369,7 @@ describe("a task that is over closes its session", () => {
     const a = await up("captain", "busy");
     await a.act({ type: "task.done", id: "t1" });
     await a.tick(); await a.tick();
-    expect(a.s.calls.at(-1)).toMatch(/^deliver t1: The operator marked this task done\. Stop at the next safe point/);
+    expect(a.s.calls.at(-1)).toMatch(/^deliver t1: The operator marked this task done\.\nThere is nothing left to do/);
     await a.tick(30_000);
     expect([ends(a), a.task("t1").facts]).toEqual([[], []]);
     await a.tick(40_000);
@@ -364,6 +382,14 @@ describe("a task that is over closes its session", () => {
     expect(ends(b)).toEqual(["end t1"]);
     await a.act({ type: "task.close-session", id: "t1" });
     await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+  });
+
+  it("an idle captain whose message cannot be delivered is closed all the same", async () => {
+    const a = await up("captain", "idle");
+    a.s.fail.deliver = "no socket";
+    await a.act({ type: "task.done", id: "t1" });
+    for (let i = 0; i < 12; i++) await a.tick(60_000);
     expect(ends(a)).toEqual(["end t1"]);
   });
 
@@ -427,7 +453,7 @@ describe("a task that is over closes its session", () => {
     expect(ends(a).sort()).toEqual(["end t1", "end t2"]);
     expect(a.crewSays("t2", "cancelled", { type: "task.cancelled", id: "crew-t2", reason: "closed by captain" }, "CREW gone")).toBe(true);
     await a.tick();
-    expect(a.s.calls.slice(delivered).filter((c) => c.startsWith("deliver"))).toEqual([]);
+    expect(a.s.calls.slice(delivered).filter((c) => c.startsWith("deliver")).map((c) => c.slice(0, 10))).toEqual(["deliver t1"]);
     expect(a.task("t3")).toMatchObject({ column: "waiting", waiting: { kind: "question", where: "🔧 alpha:t3" } });
     expect(a.s.operator).toEqual(['"Open" [t3] asks: Which? (🔧 alpha:t3)']);
     expect(a.s.commander).toEqual([]);

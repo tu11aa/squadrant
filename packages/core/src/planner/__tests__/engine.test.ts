@@ -162,10 +162,11 @@ describe("starting a task", () => {
 describe("only the operator's word", () => {
   const finished = () => { const x = world(); x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1"); x.act({ type: "report.finished", id: "t1", note: "all done" }, captain("t1")); return x; };
 
-  it.each(["task.done", "task.drop", "task.redo", "task.reopen", "task.move"] as const)("a captain, a crew and an unknown session are refused %s", (type) => {
+  it.each(["task.done", "task.drop", "task.redo", "task.reopen", "task.move"] as const)("a crew and an unknown session are refused %s, a captain only \"done\" on its own card", (type) => {
     const x = finished();
     const a = { type, id: "t1", ...(type === "task.move" ? { to: "done" } : {}) } as never;
-    for (const role of ["captain", "crew", "session"] as const) expect(() => x.act(a, { role, via: "cli", task: "t1" })).toThrow(/refused/);
+    const roles = type === "task.done" || type === "task.move" ? (["captain", "crew", "session"] as const) : (["crew", "session"] as const);
+    for (const role of roles) expect(() => x.act(a, { role, via: "cli", task: "t1" })).toThrow(/refused/);
     expect(x.card("t1").column).toBe("waiting");
   });
 
