@@ -409,7 +409,8 @@ describe("a task that is over closes its session", () => {
     expect(ends(a)).toHaveLength(1);
     expect(last(a)).toMatchObject({ kind: "session.close-failed", text: "Its session could not be closed: Crew 't1' is under operator takeover" });
     expect(a.task("t1")).toMatchObject({ column: "done", facts: ["session-open"] });
-    expect(a.s.operator).toEqual([]);
+    // #1306: a command that failed is never silent.
+    expect(a.s.operator).toEqual([expect.stringContaining("operator takeover")]);
   });
 
   it("the operator's own session stays open and is without a task again", async () => {
