@@ -2,7 +2,7 @@ import { Command } from "commander";
 import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
-import { loadConfig, runtimeDir, stateRoot, type SquadrantConfig } from "@squadrant/shared";
+import { crewSessionName, loadConfig, runtimeDir, stateRoot, taskCaptainSessionName, type SquadrantConfig } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { PaneRef, PanePlacement } from "@squadrant/workspaces";
 import {
@@ -40,7 +40,7 @@ export { buildSideFirstTurn, type SideSpawnInput };
 const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
 
 /** CLI-edge deps for one side session — shared by spawn and resume so a resume launches exactly like a spawn (#1065). */
-export function sideDeps(project: string, agentName: string, role: string, topic: string): { config: SquadrantConfig; deps: SideSpawnDeps } {
+export function sideDeps(project: string, agentName: string, role: string, topic: string, name?: string): { config: SquadrantConfig; deps: SideSpawnDeps } {
   const config = loadConfig();
   if (!config.projects[project]) {
     throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
@@ -73,6 +73,7 @@ export function sideDeps(project: string, agentName: string, role: string, topic
       workdir: spawnCwd,
       role: held ?? "side",
       ...(held ? { freshSystemPrompt: true } : {}),
+      ...(held && name ? { sessionName: (held === "captain" ? taskCaptainSessionName : crewSessionName)(project, name) } : {}),
       promptFile: fs.existsSync(promptFile) ? promptFile : undefined,
       interactive: true,
       ...(init ? { initPromptFile: init.initPromptFile } : {}),
@@ -103,7 +104,7 @@ export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef> {
 export async function runSideResume(project: string, name: string): Promise<PaneRef> {
   const rec = readSideRecord(stateRoot(), project, name);
   // No record: core refuses with the right message; the deps only need a valid agent.
-  const { config, deps } = sideDeps(project, rec?.agent ?? "claude", rec?.role ?? "research", rec?.topic ?? "");
+  const { config, deps } = sideDeps(project, rec?.agent ?? "claude", rec?.role ?? "research", rec?.topic ?? "", name);
   return coreRunSideResume({ project, name }, config, deps);
 }
 

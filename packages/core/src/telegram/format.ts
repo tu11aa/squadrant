@@ -1,5 +1,5 @@
 // Pure formatters for the Telegram bridge. No I/O, no side effects.
-import type { ControlEvent } from "@squadrant/shared";
+import type { ControlEvent, SlotRole } from "@squadrant/shared";
 import type { ProjectUsage } from "../router/usage-ledger.js";
 
 /** Forum-topic title for a project. v1 uses the project name verbatim. */
@@ -94,10 +94,10 @@ export function inboundBody(text: string | undefined, kind: string | undefined):
 /** Operator-facing receipt for an attachment we did not forward (#768). A file
  *  that never arrives must not look like one that did, so the line says exactly
  *  what reached the captain and what did not. */
-export function formatMediaReceipt(kind: string, hasCaption: boolean): string {
+export function formatMediaReceipt(kind: string, hasCaption: boolean, role: SlotRole = "captain"): string {
   return hasCaption
-    ? `📎 ${kind} not forwarded — your caption reached the captain`
-    : `📎 ${kind} not forwarded — the captain was told it arrived, nothing else was sent`;
+    ? `📎 ${kind} not forwarded — your caption reached the ${role}`
+    : `📎 ${kind} not forwarded — the ${role} was told it arrived, nothing else was sent`;
 }
 
 /** One-line routed-cost summary for a project, appended to terminal crew events.

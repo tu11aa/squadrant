@@ -18,7 +18,8 @@ function hz(g){return HZ.filter(function(h){return h[0]===g.horizon;})[0];}
 function grp(){return M.groups.filter(function(g){return g.id===V.group;})[0];}
 function names(col){return (COLS.filter(function(k){return k[0]===col;})[0]||[0,'Dropped'])[1];}
 function whenName(w){return WHEN.filter(function(x){return x[0]===w;})[0][1];}
-function holderName(c){return c.holder?c.holder.role+' '+c.holder.name:'nobody';}
+// A captain is called what its tab is called.
+function holderName(c){return !c.holder?'nobody':c.holder.role==='captain'?'⚓ '+c.project+':'+c.holder.name:c.holder.role+' '+c.holder.name;}
 function btn(act,label,o){o=o||{};return '<button type="button" class="btn sm'+(o.pri?' pri':'')+(o.ghost?' ghost':'')+'" data-act="'+act+'"'+(o.c?' data-id="'+esc(keyOf(o.c))+'"':'')+(o.x||'')+'>'+label+'</button>';}
 function safeUrl(u){return /^https?:\/\//.test(u)?u:'';}
 
@@ -26,7 +27,7 @@ function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0
  return '<div class="band'+(long?' long':'')+'" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'" title="'+L[0]+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?(long?ago(at,S.now).replace('yesterday','1 d').replace(' days ago',' d').replace(' min',' m'):ago(at,S.now)):'')+'</span></div>';}
 function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal: '+esc(g.text)+'">'+ic('target',12)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
- if(c.holder)o+='<span class="b" title="'+esc(c.holder.name+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
+ if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
  if(!ended(c)&&c.due)o+='<span class="b'+(c.due<=today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,today)+'</span>';
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b'+(c.pr.state==='merged'?' good':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}

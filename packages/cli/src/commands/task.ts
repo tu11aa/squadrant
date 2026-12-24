@@ -189,7 +189,7 @@ for (const on of [true, false]) {
       if (on) p.commander = true; else delete p.commander;
       saveConfig(cfg);
       await squadrantdCall({ kind: "config-reload" });
-      console.log(`✔ The commander is ${on ? "on" : "off"} for ${project}. Restart its captain to change the running session: squadrant captain restart ${project}`);
+      console.log(`✔ The commander is ${on ? "on" : "off"} for ${project}. The running session is still the ${on ? "captain" : "commander"}; restart it to change it (its tab is renamed too): squadrant captain restart ${project}`);
       if (on) console.log("  The old captain's open work does not move by itself: finish it or write it down as tasks first (squadrant task add).");
     });
 }

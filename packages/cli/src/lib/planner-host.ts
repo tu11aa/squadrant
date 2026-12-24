@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
 import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
-import { resolveCmuxBin } from "@squadrant/shared";
+import { resolveCmuxBin, workspaceTitles } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { PLANNER_INTERNAL_ENV } from "./planner-client.js";
 
@@ -80,7 +80,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
   /** The tab of a task's session, and the project's workspace when the tab is not there. */
   async function tabFor(project: string, id: string) {
     const t = ctx.planner?.task(project, id);
-    const ws = await runtime.status(o.projects()[project].captainName);
+    const ws = await runtime.status(workspaceTitles(project, o.projects()[project]));
     const tab = t && tabOf(t);
     return { ws, pane: t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined) };
   }

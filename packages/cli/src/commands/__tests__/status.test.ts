@@ -80,6 +80,10 @@ describe("activityRow (#1178)", () => {
     expect(row).toContain("5s ago");
     expect(row).toContain("waiting for permission prompt");
   });
+  it("names the slot by who sits there and a task's session by its tab", () => {
+    expect(activityRow({ ...base, label: "commander" }, 6000)).toMatch(/^ {2}p +commander +waiting/);
+    expect(activityRow({ ...base, role: "task", label: "⚓ p:t1-fix-login" }, 6000)).toMatch(/^ {2}p +⚓ p:t1-fix-login +waiting/);
+  });
   it("paints only the activity cell, never a project or label with the same word (#1186 review)", () => {
     const row = activityRow({ ...base, project: "busy", activity: "busy", waitingFor: undefined }, 6000, (s) => `<${s}>`);
     expect(row.startsWith("  busy ")).toBe(true);

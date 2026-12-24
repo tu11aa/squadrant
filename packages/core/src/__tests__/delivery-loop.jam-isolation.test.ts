@@ -76,7 +76,7 @@ describe("delivery-loop per-project jam isolation (#590a)", () => {
     const sent: string[] = [];
     const cmux = {
       listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-      findWorkspaceId: async (title: string) => title,
+      findWorkspaceId: async (title: string | string[]) => [title].flat().at(-1)!,
       readScreen: async () => "",
       send: async (surface: any, text: string) => {
         if (surface.title === "stuck-captain") throw new DeferDelivery("draft");
@@ -106,7 +106,8 @@ describe("delivery-loop per-project exception isolation (#590b)", () => {
     const logs: string[] = [];
     const cmux = {
       listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-      findWorkspaceId: async (title: string) => {
+      findWorkspaceId: async (titles: string | string[]) => {
+        const title = [titles].flat().at(-1)!;
         if (title === "boom-captain") throw new Error("cmux runtime unreachable");
         return title;
       },
@@ -134,7 +135,7 @@ describe("delivery-loop per-project exception isolation (#590b)", () => {
     const sent: string[] = [];
     const cmux = {
       listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-      findWorkspaceId: async (title: string) => { if (fail) throw new Error("transient"); return title; },
+      findWorkspaceId: async (title: string | string[]) => { if (fail) throw new Error("transient"); return [title].flat().at(-1)!; },
       readScreen: async () => "",
       send: async (_surface: any, text: string) => { sent.push(unframe(text)); },
     };
@@ -164,7 +165,7 @@ describe("delivery-loop stuck-project backoff (#590c)", () => {
       let n = 0;
       const cmux = {
         listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-        findWorkspaceId: async (title: string) => title,
+        findWorkspaceId: async (title: string | string[]) => [title].flat().at(-1)!,
         readScreen: async () => "",
         send: async () => { sendCalls++; throw new DeferDelivery(`typing-${n++}`); },
       };
@@ -210,7 +211,7 @@ describe("delivery-loop stuck-project backoff (#590c)", () => {
       let n = 0;
       const cmux = {
         listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-        findWorkspaceId: async (title: string) => title,
+        findWorkspaceId: async (title: string | string[]) => [title].flat().at(-1)!,
         readScreen: async () => "",
         send: async () => { sendCalls++; throw new DeferDelivery(`typing-${n++}`); },
       };
@@ -259,7 +260,7 @@ describe("delivery-loop stuck-project backoff (#590c)", () => {
       const sent: string[] = [];
       const cmux = {
         listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-        findWorkspaceId: async (title: string) => title,
+        findWorkspaceId: async (title: string | string[]) => [title].flat().at(-1)!,
         readScreen: async () => "",
         send: async (_s: any, text: string) => {
           if (blocked) throw new DeferDelivery(`typing-${n++}`);
@@ -325,7 +326,7 @@ describe("delivery-loop inFlightDelivery accessor (#589)", () => {
     let fail = true;
     const cmux = {
       listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-      findWorkspaceId: async (title: string) => title,
+      findWorkspaceId: async (title: string | string[]) => [title].flat().at(-1)!,
       send: async () => { if (fail) throw new DeferDelivery("draft"); },
     };
     const deliv = createDelivery({
@@ -353,7 +354,7 @@ describe("delivery-loop inFlightDelivery accessor (#589)", () => {
       let milderBlocked = true;
       const cmux = {
         listSurfaces: async (wsId: string) => [{ id: "s1", title: wsId, command: "bash" }],
-        findWorkspaceId: async (title: string) => title,
+        findWorkspaceId: async (title: string | string[]) => [title].flat().at(-1)!,
         send: async (surface: any) => {
           if (surface.title === "worse-captain") throw new DeferDelivery("draft-worse");
           if (milderBlocked) throw new DeferDelivery("draft-milder");

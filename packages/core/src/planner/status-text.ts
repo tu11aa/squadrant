@@ -25,7 +25,8 @@ export function goalLine(g: PlannerGoalView, today: string): string {
 }
 
 function head(t: PlannerCard, b: PlannerBoard): string {
-  const who = t.holder ? `${t.holder.role} ` : "";
+  // A captain is called what its tab is called.
+  const who = !t.holder ? "" : `${t.holder.role === "captain" ? tabOf(t) : t.holder.role} `;
   const due = t.due && t.stage !== "done" ? `, due ${sayDay(t.due, b.today)}` : "";
   return `${t.step ? `step ${t.step} ` : ""}${who}"${oneLine(t.title, 80)}" [${t.id}]${due}`;
 }

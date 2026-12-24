@@ -62,6 +62,14 @@ describe("shutdown: crew task terminalization on captain close (#225 Fix A)", ()
     expect(cancelEvents).toHaveLength(1);
   });
 
+  it("closes the workspace under its new title and under either old one", async () => {
+    loadConfig.mockReturnValue({ projects: { brove: { captainName: "⚓ brove-captain", path: "/p/brove" } }, commandName: "command" });
+    squadrantdCall.mockResolvedValue([]);
+    listMock.mockResolvedValue([{ id: "ws1", name: "⚓ brove-workspace" }, { id: "ws2", name: "⚓ brove-captain" }, { id: "ws3", name: "brove-captain" }, { id: "ws4", name: "brove" }]);
+    await shutdownCommand.parseAsync(["node", "shutdown", "brove"]);
+    expect(stopMock.mock.calls.map((c) => c[0])).toEqual(["ws1", "ws2", "ws3"]);
+  });
+
   it("daemon errors during terminalization do not prevent workspace close (try/catch)", async () => {
     loadConfig.mockReturnValue({
       projects: {

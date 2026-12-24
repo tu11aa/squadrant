@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { loadConfig, cachedMinSafeWarning } from "@squadrant/shared";
+import { loadConfig, cachedMinSafeWarning, workspaceTitle } from "@squadrant/shared";
 import { installedVersion } from "./update.js";
 import { queryHealth, printServiceHealth } from "./health-view.js";
 import { sendRequest, ageText } from "@squadrant/core";
@@ -29,6 +29,9 @@ function colorActivity(a: SessionActivity["activity"]): string {
   }
 }
 
+/** The slot by who sits there, a crew by name, a session that holds a task by its tab. */
+const sessionCell = (r: ActivityRow): string => (r.role === "captain" || r.role === "task" ? r.label : r.role === "crew" ? `crew:${r.label}` : r.role);
+
 /**
  * Pure. One line per tracked session: its activity and WHO said so (session-file / hook / pid-floor /
  * restored), so a stale or fallback reading is visible rather than passed off as ground truth.
@@ -42,7 +45,7 @@ export function activityRow(r: ActivityRow, now: number, paint: (activity: Activ
     r.backgroundWork ? "background work" : "",
     r.lastError ? `last error: ${r.lastError}` : "",
   ].filter(Boolean).join(" · ");
-  return `  ${r.project.padEnd(18)} ${`${r.role}${r.role === "crew" ? `:${r.label}` : ""}`.padEnd(22)} ${act} ${`(${r.source})`.padEnd(14)} ${r.at > 0 ? ageText(r.at, now) : "—"}${extra ? `  ${extra}` : ""}`;
+  return `  ${r.project.padEnd(18)} ${sessionCell(r).padEnd(22)} ${act} ${`(${r.source})`.padEnd(14)} ${r.at > 0 ? ageText(r.at, now) : "—"}${extra ? `  ${extra}` : ""}`;
 }
 
 export function printActivity(rows: ActivityRow[] | null, now: number = Date.now()): void {
@@ -98,7 +101,7 @@ export function projectStatusRows(config: ReturnType<typeof loadConfig>, health:
   for (const c of health ?? []) {
     if (c.kind === "captain") captainStateByProject.set(c.project, c.state);
   }
-  return Object.entries(config.projects).map(([name, project]) => formatProjectRow(name, project.captainName, captainStateByProject.get(name)));
+  return Object.entries(config.projects).map(([name, project]) => formatProjectRow(name, workspaceTitle(name, project), captainStateByProject.get(name)));
 }
 
 export const statusCommand = new Command("status")
@@ -127,7 +130,7 @@ export const statusCommand = new Command("status")
     } catch { /* best-effort */ }
 
     console.log(chalk.bold("\nProject Status\n"));
-    console.log(chalk.dim(`  ${"PROJECT".padEnd(18)} CAPTAIN`));
+    console.log(chalk.dim(`  ${"PROJECT".padEnd(18)} WORKSPACE`));
     console.log(chalk.dim("  " + "─".repeat(35)));
 
     for (const row of projectStatusRows(config, health)) console.log(row);

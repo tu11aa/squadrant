@@ -3,7 +3,7 @@
 // they are unit-testable with a mock RuntimeDriver.
 
 import net from "node:net";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, workspaceTitle, workspaceTitles } from "@squadrant/shared";
 import type { PaneRef, RuntimeDriver, ModalOption } from "@squadrant/shared";
 import { RuntimeRegistry } from "./runtimes/registry.js";
 import { createCmuxDriver, parseDraftFromScreen, hasCCInputBox, hasAgentInputBox, hasModalOptionList, parseModal, classifyStartupSurface, settleInputBox, submitAndConfirm, POST_SEND_CHECK_MS, SUBMIT_RETRY_LIMIT } from "./runtimes/cmux.js";
@@ -78,10 +78,10 @@ export async function resolveCaptainWorkspace(project: string): Promise<{
     throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
   }
   const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
-  const captain = await runtime.status(proj.captainName);
+  const captain = await runtime.status(workspaceTitles(project, proj));
   if (!captain) {
     throw new Error(
-      `Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${project}' first.`,
+      `Workspace '${workspaceTitle(project, proj)}' is not running. Run 'squadrant launch ${project}' first.`,
     );
   }
   return { runtime, workspaceId: captain.id };
@@ -175,12 +175,12 @@ export async function confirmedSendToPane(
  */
 export async function resendCrewFirstTurn(
   runtime: Pick<RuntimeDriver, "status" | "listSurfaces" | "readPaneScreen" | "pasteToPane" | "sendKeyToPane">,
-  captainName: string,
+  titles: string | readonly string[],
   project: string,
   name: string,
   message: string,
 ): Promise<{ delivered: boolean }> {
-  const captain = await runtime.status(captainName);
+  const captain = await runtime.status(titles);
   if (!captain) return { delivered: false };
   const surfaces = await runtime.listSurfaces(captain.id);
   const want = titleFor(project, name);

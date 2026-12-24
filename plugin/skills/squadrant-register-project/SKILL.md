@@ -44,7 +44,6 @@ Then decide:
 
 ```bash
 squadrant projects add <name> <path> \
-  --captain "⚓ <name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```

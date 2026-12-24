@@ -136,6 +136,7 @@ vi.mock("node:fs", async (importOriginal) => {
 import fsActual from "node:fs";
 import os from "node:os";
 import {
+  sideDeps,
   runSideSpawn,
   runSideSend,
   runSideList,
@@ -167,6 +168,20 @@ const baseConfig = {
 };
 
 let stateDir = "";
+
+it("a session that holds a task is named after its role and task, at start and at resume; a research session has no name", () => {
+  loadConfig.mockReturnValue(baseConfig);
+  existsSyncMock.mockReturnValue(true);
+  buildCommand.mockReset();
+  const nameOf = (role: string, session: { kind: "new" | "resume"; id: string }) => {
+    sideDeps("brove", "claude", role, "x", "t1-test-task").deps.agentCmdFactory("/w", undefined, undefined, session);
+    return buildCommand.mock.calls.at(-1)![0].sessionName;
+  };
+  expect(nameOf("captain", { kind: "new", id: "s" })).toBe("squadrant-captain-brove-t1-test-task");
+  expect(nameOf("captain", { kind: "resume", id: "s" })).toBe("squadrant-captain-brove-t1-test-task");
+  expect(nameOf("crew", { kind: "resume", id: "s" })).toBe("squadrant-crew-brove-t1-test-task");
+  expect(nameOf("research", { kind: "new", id: "s" })).toBeUndefined();
+});
 
 describe("squadrant side spawn", () => {
   beforeEach(() => {

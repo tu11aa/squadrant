@@ -12,7 +12,7 @@
 // core/daemon/captain-restart.ts).
 import { Command, Option } from "commander";
 import chalk from "chalk";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, slotRole } from "@squadrant/shared";
 import type { RestartRequestResult } from "@squadrant/core";
 import { squadrantdCall } from "./crew-control.js";
 
@@ -27,7 +27,10 @@ export async function runCaptainCompact(
   await call({ kind: "captain-compact", project, focus });
 }
 
-export const compactQueuedLine = (project: string): string => `✔ Compact queued for '${project}' — it runs once the captain's turn ends.`;
+/** What the session in the slot is called. */
+const roleOf = (project: string) => slotRole(loadConfig().projects[project]);
+
+export const compactQueuedLine = (project: string): string => `✔ Compact queued for '${project}' — it runs once the ${roleOf(project)}'s turn ends.`;
 
 function parseTimeoutMs(v: string | undefined): number | undefined {
   if (v === undefined) return undefined;
@@ -52,10 +55,11 @@ export async function runCaptainRestart(
 
 export function restartResultLine(project: string, r: RestartRequestResult): string {
   if (r.status === "pending") return `⏸ A ${r.mode} restart for '${project}' is already in progress (${r.phase}) — not queued again.`;
+  const role = roleOf(project);
   const what = r.mode === "quick"
-    ? "the daemon relaunches only the captain in its own tab once its turn ends; crews and other tabs keep running"
-    : "the daemon closes the captain workspace and launches it fresh once its turn ends";
-  return `✔ Restart (${r.mode}) queued for '${project}' — delivery to the captain is held; ${what}.${r.note ? ` (${r.note})` : ""}`;
+    ? `the daemon relaunches only the ${role} in its own tab once its turn ends; crews and other tabs keep running`
+    : "the daemon closes the workspace and launches it fresh once its turn ends";
+  return `✔ Restart (${r.mode}) queued for '${project}' — delivery to the ${role} is held; ${what}.${r.note ? ` (${r.note})` : ""}`;
 }
 
 export const captainCommand = new Command("captain").description("Captain session controls (#1010, #1137)");
@@ -77,7 +81,7 @@ captainCommand
 captainCommand
   .command("restart <project>")
   .description("Restart the project's captain once its turn ends: quick (default) relaunches only the agent in its own tab; --fresh relaunches the whole workspace (returns immediately)")
-  .option("--fresh", "close the whole captain workspace and launch it fresh (today's #1137 behaviour)")
+  .option("--fresh", "close the whole workspace and launch it fresh (today's #1137 behaviour)")
   .addOption(new Option("--timeout-ms <ms>", "give up if the captain is not idle within this time (default 10 min)").hideHelp())
   .action(async (project: string, opts: { fresh?: boolean; timeoutMs?: string }) => {
     try {
