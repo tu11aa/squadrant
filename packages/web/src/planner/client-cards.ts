@@ -66,18 +66,22 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
  if(c.finished&&!ended(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p></div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
+ var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
+ if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
  if(formHere('redo',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should change?</div>'+formHtml(c,'Optional. It goes to '+holderName(c),'Send back')+'</div>';
  if(formHere('revise',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should the plan change?</div>'+formHtml(c,'Your comment goes to '+holderName(c),'Send back')+'</div>';
  return o;}
 function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="'+where+'"';
  function form(kind,label,pri){a.push(btn('form',label,{pri:pri,c:c,x:' data-kind="'+kind+'" data-i="'+kind+'"'+x}));}
  function b(act,label,pri){a.push(btn(act,label,{pri:pri,c:c}));}
+ var again=c.op&&c.op.failed&&c.op.what!=='answer'&&!c.setup&&!ended(c);
+ if(again)b('retry','Try again',1);
  if(c.setup){if(c.setup.steps.some(function(s){return s.state==='failed';})){b('retry','Try again',1);b('back','Back to backlog');}}
  else if(c.column==='backlog'){if(!c.parent)b('plan','Plan');b('doit','Do it now');}
  else if(w==='plan'){b('approve','Approve plan',1);form('revise','Revise');}
  else if(w==='finished'){b('done','Done',1);form('redo','Redo');b('drop','Drop');}
  else if(w==='gave-up'){form('redo','Redo',1);b('drop','Drop');}
- else if(w==='lost')b('resume','Resume session',1);
+ else if(w==='lost'){if(!again)b('resume','Resume session',1);}
  else if(c.light==='stalled'||(c.light==='failed'&&!ended(c)))b('resume','Wake it up');
  else if(c.column==='dropped')b('reopen','Back to backlog');
  if(c.facts.indexOf('session-open')>=0)b('close','Close session');

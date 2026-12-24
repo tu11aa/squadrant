@@ -304,7 +304,7 @@ async function launchSideTab(
   deps: SideSpawnDeps,
   workspaceId: string,
   o: { direction: PanePlacement; session?: SideSessionLaunch; initPath?: string; firstTurn?: string },
-): Promise<PaneRef> {
+): Promise<PaneRef & { booted: boolean }> {
   const { runtime } = deps;
   // Only claude (the agent with a boot watcher) honours a pinned socket. The pin is recorded next to
   // init.md so a later send never falls back to the pane once claude has exited (#1096); if it cannot
@@ -333,7 +333,7 @@ async function launchSideTab(
       process.stderr.write(`⚠️  First turn not delivered to side session '${rec.name}' — use 'squadrant side send ${rec.project} ${rec.name}' to send the topic.\n`);
     }
   }
-  return { ...pane, title };
+  return { ...pane, title, booted };
 }
 
 export async function runSideSpawn(
@@ -436,12 +436,13 @@ export async function runSideSpawn(
   }
   await deps.beforeLaunch?.(rec);
 
-  return launchSideTab(rec, config, deps, captain.id, {
+  const { booted: _, ...pane } = await launchSideTab(rec, config, deps, captain.id, {
     direction: input.direction ?? "tab",
     ...(rec.sessionId ? { session: { kind: "new", id: rec.sessionId } } : {}),
     ...(initPath ? { initPath } : {}),
     firstTurn,
   });
+  return pane;
 }
 
 /**
@@ -476,11 +477,15 @@ export async function runSideResume(
   const initPath = input.message
     ? writeSideInitPrompt({ stateRoot: root, project: rec.project, name: rec.name, text: frameMessage({ from: "daemon", project: rec.project, kind: "side.resume" }, input.message) }).initPath
     : undefined;
-  const pane = await launchSideTab(rec, config, deps, captain.id, {
+  const { booted, ...pane } = await launchSideTab(rec, config, deps, captain.id, {
     direction: input.direction ?? "tab",
     session: { kind: "resume", id: rec.sessionId },
     ...(initPath ? { initPath } : {}),
   });
+  // Claude draws no input box when it cannot reopen the conversation: that is not a resume.
+  if (!booted && !deps.agentRuns?.(rec.sessionId)) {
+    throw new Error(`claude did not come up in the tab '${pane.title}'; look at that tab for its own message`);
+  }
   writeSideRecord(root, { ...rec, lastActiveAt: new Date().toISOString() });
   return pane;
 }

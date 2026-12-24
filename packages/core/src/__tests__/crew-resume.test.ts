@@ -227,6 +227,15 @@ describe("crew resume refusals (#1064)", () => {
     expect(raw.newPane).toHaveBeenCalledTimes(1);
   });
 
+  it("#1306: a launch that fails leaves the task failed, not open", async () => {
+    const { runtime, raw } = fakeRuntime();
+    raw.newPane.mockRejectedValue(new Error("cmux is gone"));
+    const { agent } = fakeAgent();
+    const { deps, events } = resumeDeps(runtime, agent, [base]);
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), deps)).rejects.toThrow("cmux is gone");
+    expect(events.at(-1)).toMatchObject({ type: "task.failed", error: "resume failed: cmux is gone" });
+  });
+
   it("#1306: another program in the tab is left alone", async () => {
     await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9", config(), "vim")).rejects.toThrow(/runs 'vim'/);
   });

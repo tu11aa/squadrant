@@ -136,7 +136,7 @@ function movesOf(c){
 }
 
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done',
-  'setup.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
+  'setup.failed':'error','session.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){
   var t=e.text,m=/^(Asks|Finished|Gave up|Plan ready): ([^]*)$/.exec(t),h=c&&c.holder?c.holder.role+' '+c.holder.name:'';

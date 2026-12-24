@@ -184,6 +184,14 @@ describe("side resume (#1065)", () => {
     expect(raw.newPane).toHaveBeenCalledTimes(1);
   });
 
+  it("#1306: a resume whose claude never comes up is an error, not a resume", async () => {
+    writeSideRecord(stateDir, rec());
+    const { runtime } = fakeRuntime();
+    const deps = { ...claudeDeps(runtime).deps, watchBoot: async () => ({ booted: false }) };
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), deps)).rejects.toThrow(/claude did not come up/);
+    expect(readSideRecord(stateDir, "p", "r1")!.lastActiveAt).toBe(rec().lastActiveAt);
+  });
+
   it("#1306: a running agent refuses even with no tab", async () => {
     writeSideRecord(stateDir, rec());
     const { runtime, raw } = fakeRuntime();

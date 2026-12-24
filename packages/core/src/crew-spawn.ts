@@ -1075,6 +1075,11 @@ export async function runCrewResume(
 
   ensureSocksDir();
   fs.rmSync(task.messagingSocketPath, { force: true });
+  // The record is open again by now: a launch that fails must not leave it looking so.
+  const failed = async (e: unknown): Promise<never> => {
+    await deps.emitEvent(input.project, { type: "task.failed", id: task.id, error: `resume failed: ${(e as Error).message}` }).catch(() => {});
+    throw e;
+  };
   const { pane, title } = await launchClaudeCrewPane({
     config, deps, agent, project: input.project, name, taskId: task.id, cwd, workspaceId: captain.id,
     direction: input.direction ?? "tab", promptFile: path.join(TEMPLATES_DIR, `crew.${agent.templateSuffix}.md`),
@@ -1083,7 +1088,7 @@ export async function runCrewResume(
     backend, routerEnv, crewModel, crewThinking,
     ...(initPromptFile ? { initPromptFile } : {}),
     ...(fs.existsSync(bDir) ? { addDirs: [bDir] } : {}),
-  });
+  }).catch(failed);
   const boot = deps.watchClaudeBoot
     ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => ({ booted: false, agentNotStarted: false }))
     : { booted: true };
