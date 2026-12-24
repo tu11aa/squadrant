@@ -8,7 +8,7 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, plannerActionHelp, statusText, taskText } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
-import { closeTaskSession, deliverToTask, dialogOptions, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
+import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -142,6 +142,7 @@ hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));
 hidden("_close <project> <id>", closeTaskSession);
+hidden("_end <project> <id>", endTaskSession);
 hidden("_pick <project> <id> <option>", pickForTask);
 hidden("_options <project> <id>", async (p, id) => JSON.stringify(await dialogOptions(p, id)));
 hidden("_role-line <project> <id>", roleLaunchLine);

@@ -2,11 +2,11 @@
 // started by the daemon (planner-host.ts): the drivers live at the CLI edge.
 import { existsSync } from "node:fs";
 import {
-  loadConfig, stateRoot, type PlannerHolder, type PlannerTask,
+  loadConfig, removeGeneratedWorktreeFiles, removeWorktree, stateRoot, worktreeBranch, worktreeUnsaved, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
   deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
-  runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeSideInitPrompt, writeSideRecord,
+  runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeCrewResumeInfo, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
 import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
@@ -143,6 +143,54 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   const running = listClaudeSessions().find((s) => s.id === h.sessionId && s.status !== "stale");
   if (!running?.pid) throw new Error("its session was not found");
   process.kill(running.pid, "SIGTERM");
+}
+
+/** Remove the worktree squadrant made for this session when nothing in it would be lost. Says what became of it. */
+export function tidyWorktree(t: PlannerTask, sessions: () => { cwd?: string }[]): string {
+  const h = t.holder!;
+  const root = loadConfig().projects[t.project].path;
+  const rec = h.side ? readSideRecord(stateRoot(), t.project, h.side) : undefined;
+  // A side record names a branch only for a worktree that was made for it.
+  if (!h.cwd || h.cwd === root || !existsSync(h.cwd) || !(h.crewTaskId || rec?.branch)) return "";
+  const other = sessions().some((s) => s.cwd === h.cwd || s.cwd?.startsWith(`${h.cwd}/`));
+  const why = other ? "another session runs in it" : worktreeUnsaved(h.cwd);
+  const kept = (reason: string) => `; its worktree ${h.cwd} is kept: ${reason}`;
+  if (why) return kept(why);
+  // Resume brings the worktree back on the branch it had last.
+  const branch = worktreeBranch(h.cwd);
+  if (!branch) return kept("no branch is checked out");
+  if (rec) writeSideRecord(stateRoot(), { ...rec, branch });
+  else writeCrewResumeInfo(t.project, h.crewTaskId!, { branch });
+  try {
+    removeGeneratedWorktreeFiles(h.cwd);
+    removeWorktree(root, h.cwd);
+  } catch (e) { return kept((e as Error).message.trim().split("\n").at(-1)!); }
+  return `; its worktree had nothing unsaved and is removed, the branch ${branch} stays`;
+}
+
+/** The task is over: end its session, close its tab, tidy its worktree. The record and the conversation stay. Returns the line for the history. */
+export async function endTaskSession(project: string, id: string): Promise<string> {
+  const { task: t } = await plannerBrief(project, id);
+  const h = t.holder;
+  if (!h) throw new Error(`${id} has no session`);
+  const sessions = () => listClaudeSessions().filter((s) => s.status !== "stale");
+  const running = () => sessions().some((s) => s.id === h.sessionId);
+  try {
+    if (h.crewTaskId) await runCrewClose(project, h.name, { keepWorktree: true });
+    else {
+      const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+      const title = sideRecordTitle({ project, name: h.side!, role: h.role });
+      const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title);
+      if (pane) await runtime.closePane(pane);
+      else if (running()) throw new Error("its tab was not found");
+    }
+  } catch (e) {
+    // Its workspace or its tab is gone and so is the session: nothing is left to close.
+    if (running()) throw e;
+  }
+  for (let i = 0; i < 40 && running(); i++) await new Promise((r) => setTimeout(r, 250));
+  if (running()) throw new Error("its session did not end");
+  return `Closed ${h.role} "${h.name}"${tidyWorktree(t, sessions)}`;
 }
 
 async function openDialog(project: string, crew: string): Promise<{ index: number; label: string }[]> {

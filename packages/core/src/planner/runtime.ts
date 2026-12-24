@@ -8,7 +8,7 @@ import {
 import { captainPaneAllows } from "../daemon/captain-noise.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, lightOf, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, waitingOf, type SessionFacts } from "./board.js";
 import { taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
@@ -36,6 +36,8 @@ export interface PlannerHost {
   resume(project: string, task: string, message?: string): Promise<void>;
   deliver(project: string, task: string, from: string, text: string): Promise<void>;
   close(project: string, task: string): Promise<void>;
+  /** The task is over: close its session and its tab, and its worktree when nothing in it would be lost. Resolves with one line for the history. */
+  end(project: string, task: string): Promise<string>;
   pick(project: string, task: string, option: string): Promise<void>;
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
   /** The pull request of the branch checked out in `cwd`, when there is one. */
@@ -76,6 +78,8 @@ const PICKUP_TIMEOUT_MS = 2 * 60_000;
 const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
+/** A session that got a message and is still idle after this long has nothing more to say. */
+const SETTLED_MS = 10_000;
 /** A dialog a gate answers by itself, or a session that is only restarting, is no news. */
 const SETTLE_MS: Partial<Record<PlannerWaiting["kind"], number>> = { dialog: 15_000, lost: 30_000 };
 const DEFAULT_TIMES = { morning: "08:30", evening: "21:00" };
@@ -110,7 +114,7 @@ export function createPlanner(deps: PlannerDeps) {
     const f = factsOf(t);
     const light = lightOf(t, f);
     const waiting = waitingOf(t, light, f, parentOf(t));
-    return { light, column: waiting ? "waiting" as const : t.stage, ...(waiting ? { waiting } : {}) };
+    return { light, column: columnOf(t, waiting), ...(waiting ? { waiting } : {}) };
   };
   /** The session's own light, whatever step the task is in. */
   const sessionLight = (t: PlannerTask): SessionLight => lightOf({ ...t, setup: undefined }, factsOf(t));
@@ -124,7 +128,7 @@ export function createPlanner(deps: PlannerDeps) {
   function loose(project: string): PlannerLooseSession[] {
     const cfg = deps.config().projects[project];
     if (!cfg) return [];
-    const held = new Set(store.list(project).flatMap((t) => (t.holder?.sessionId ? [t.holder.sessionId] : [])));
+    const held = new Set(store.list(project).flatMap((t) => (t.holder?.sessionId && !(hasEnded(t) && !inOwnTab(t.holder)) ? [t.holder.sessionId] : [])));
     const ignored = new Set(store.meta(project).dismissed);
     const commander = deps.activity(`captain:${project}`)?.sessionId;
     return (deps.host()?.sessions() ?? [])
@@ -177,7 +181,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** What a reopened session is told: everything it has not seen since the last message that arrived. */
   function undelivered(t: PlannerTask) {
     const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
-    return t.messages.slice(last + 1);
+    return t.messages.slice(last + 1).filter((m) => m.kind !== "stop");
   }
 
   async function reopen(project: string, id: string): Promise<void> {
@@ -299,6 +303,33 @@ export function createPlanner(deps: PlannerDeps) {
     if (!isUp(t) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
   }
 
+  /** Is the turn over that ran when the task ended? */
+  function turnOver(t: PlannerTask, now: number): boolean {
+    const a = factsOf(t).activity;
+    // After a daemon restart nothing is known for a few seconds.
+    if (a?.activity !== "idle") return !a && !["starting", "working", "needs"].includes(sessionLight(t));
+    const stop = t.messages.filter((m) => m.kind === "stop" && m.at >= t.closing!.at).at(-1);
+    if (stop?.state === "pending") return false;
+    // The message starts a turn of its own, or is read in the running one; a session that stays idle has had it.
+    return stop?.state !== "delivered" || a.at > stop.settledAt! || now - stop.settledAt! > SETTLED_MS;
+  }
+
+  /** The task ended: close its session once its turn is over. One that never ends its turn stays, and the card says so. */
+  function watchClosing(t: PlannerTask, now: number): void {
+    const { project, id } = t;
+    const host = deps.host();
+    if (!t.closing || t.closing.failed || !hasEnded(t) || !host || busy.has(key(project, id))) return;
+    if (!t.closing.now && isUp(t) && !turnOver(t, now)) return;
+    forget(exclusive(project, id, async () => {
+      if (!store.get(project, id)?.closing) return; // reopened meanwhile
+      try {
+        const text = await host.end(project, id);
+        await closed(project, id);
+        internal.sessionEnded(project, id, text);
+      } catch (e) { internal.closeFailed(project, id, (e as Error).message); }
+    }), `ending the session of ${key(project, id)}`);
+  }
+
   /** The waiting each task was last announced for, so the operator hears of each once. */
   let announced: Map<string, string> | undefined;
   function announce(now: number): void {
@@ -385,7 +416,7 @@ export function createPlanner(deps: PlannerDeps) {
   function tick(): void {
     const now = deps.now();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); pump(store.get(p, t.id)!, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
     announce(now);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
@@ -466,7 +497,7 @@ export function createPlanner(deps: PlannerDeps) {
     remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {
       if (typeof project !== "string" || !enabled(project)) return undefined;
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
-      if (!t) return undefined;
+      if (!t || hasEnded(t)) return undefined;
       const tells = engine.tells(t);
       return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : [])].join("\n");
     },
@@ -479,7 +510,10 @@ export function createPlanner(deps: PlannerDeps) {
       if (!enabled(a.project)) return false;
       const t = store.list(a.project).find((x) => x.holder?.crewTaskId === a.record.id);
       if (!t) return false;
-      const parent = parentOf(t);
+      // Its task is over and its session is being closed: no news for anyone.
+      if (hasEnded(t)) return true;
+      const its = parentOf(t);
+      const parent = its && !hasEnded(its) ? its : undefined;
       if (!captainPaneAllows(deps.crewTier(a.project), a.event)) return true;
       const reported = ["task.blocked", "task.done", "task.review", "task.failed"].includes(a.event.type);
       if (parent) {

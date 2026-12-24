@@ -1385,7 +1385,8 @@ export async function runCrewClose(
     /** Injectable for tests; defaults to a real delay. */
     sleep?: (ms: number) => Promise<void>;
   },
-  opts?: { force?: boolean }
+  /** `keepWorktree`: only the session ends; what is in its worktree is no reason to refuse. */
+  opts?: { force?: boolean; keepWorktree?: boolean }
 ): Promise<void> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   // resolveCaptainWorkspace already validated the project exists; reload for its
@@ -1436,7 +1437,7 @@ export async function runCrewClose(
   }
 
   // Pre-check dirty worktree before ANY mutation (#649)
-  if (worktreeCwd && projRoot) {
+  if (worktreeCwd && projRoot && !opts?.keepWorktree) {
     const dirty = worktreeDirtyFiles(worktreeCwd);
     if (dirty.length > 0 && !opts?.force) {
       const transcriptStr = buildRecoveryHint(sessId, provider, worktreeCwd, project, name);
@@ -1496,7 +1497,7 @@ export async function runCrewClose(
   // Auto-clean the crew's worktree AFTER its processes are gone, so we don't
   // yank a dir out from under a live shell. Best-effort: a failed removal must
   // not break close (the branch is preserved regardless).
-  if (worktreeCwd && projRoot) {
+  if (worktreeCwd && projRoot && !opts?.keepWorktree) {
     // #1064: the branch the crew left checked out, so `crew resume` recreates the worktree on it.
     const branch = worktreeBranch(worktreeCwd);
     if (branch && taskId) writeCrewResumeInfo(project, taskId, { branch });

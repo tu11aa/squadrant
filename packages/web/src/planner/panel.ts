@@ -159,7 +159,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       // Home already says that the daemon is unreachable.
       try { b = await board(); } catch { return { level: "ok", lines: ["The daemon gives no board."] }; }
       if (!b.projects.length) return { level: "ok", lines: ["No project runs the commander yet."] };
-      const n = b.tasks.filter((t) => t.column === "waiting").length;
+      const n = b.tasks.filter((t) => t.waiting).length;
       const text = `${n} ${n === 1 ? "card waits" : "cards wait"} for you`;
       return n
         ? { level: "attention", badge: n, lines: [`${text}.`], needs: [{ level: "attention", text: "Cards wait for you", count: n }] }

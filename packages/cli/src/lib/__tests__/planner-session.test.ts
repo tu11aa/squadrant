@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSideRecord, runSideSpawn } from "@squadrant/core";
-import { addWorktree, getDefaultConfig, stateRoot, type PlannerTask } from "@squadrant/shared";
+import { readCrewResumeInfo, readSideRecord, runSideSpawn, writeSideRecord } from "@squadrant/core";
+import { addWorktree, getDefaultConfig, restoreWorktree, saveConfig, stateRoot, type PlannerTask } from "@squadrant/shared";
 import { crewNameFor } from "../../commands/crew.js";
-import { rowOf, sideRecordOf } from "../planner-session.js";
+import { rowOf, sideRecordOf, tidyWorktree } from "../planner-session.js";
 
 const task = (sessionId: string, side?: string) => ({ id: "t1", project: "shop", title: "Returns flow", holder: { role: "captain", name: "t1-returns-flow", agent: "claude", sessionId, cwd: `/w/${sessionId}`, ...(side ? { side } : {}) } }) as unknown as PlannerTask;
 
@@ -50,4 +50,48 @@ it("a second try of a task goes on in its own worktree, with or without commits;
   writeFileSync(join(first, "a"), "a"); git(first, "add", "a"); git(first, "commit", "-q", "-m", "work");
   expect(addWorktree({ ...spec, reuse: true })).toBe(first);
   expect(existsSync(join(addWorktree({ ...spec, name: "t2-y", reuse: true }), ".git"))).toBe(true);
+});
+
+describe("the worktree of a task that is over", () => {
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd, stdio: "pipe" }).toString();
+  function made(name: string, holder: object, record = true) {
+    const repo = mkdtempSync(join(tmpdir(), "tidy-"));
+    git(repo, "init", "-q", "-b", "main"); git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    const cfg = getDefaultConfig();
+    cfg.projects.shop = { path: repo, captainName: "c", spokeVault: "", host: "local" };
+    saveConfig(cfg);
+    const cwd = addWorktree({ repoRoot: repo, worktreeDir: ".worktrees", project: "shop", name, base: "main" });
+    if (record) writeSideRecord(stateRoot(), { name, project: "shop", role: "captain", topic: "x", agent: "claude", cwd, branch: `crew/${name}`, sessionId: "S", state: "open", createdAt: "", lastActiveAt: "" });
+    return { repo, cwd, t: { id: "t1", project: "shop", title: "x", holder: { name, agent: "claude", sessionId: "S", cwd, ...holder } } as unknown as PlannerTask };
+  }
+
+  it("a captain's clean one is removed, its branch stays, and the branch it had last brings it back", () => {
+    const { repo, cwd, t } = made("t1-a", { role: "captain", side: "t1-a" });
+    git(cwd, "checkout", "-q", "-b", "feature");
+    expect(tidyWorktree(t, () => [])).toBe("; its worktree had nothing unsaved and is removed, the branch feature stays");
+    expect(existsSync(cwd)).toBe(false);
+    const rec = readSideRecord(stateRoot(), "shop", "t1-a")!;
+    expect(rec).toMatchObject({ state: "open", branch: "feature" });
+    restoreWorktree(repo, rec.cwd, rec.branch!);
+    expect(git(cwd, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("feature");
+  });
+  it("a crew's clean one too, with the branch where crew resume looks for it", () => {
+    const { cwd, t } = made("t1-b", { role: "crew", crewTaskId: "crew-b" }, false);
+    expect(tidyWorktree(t, () => [])).toContain("the branch crew/t1-b stays");
+    expect(existsSync(cwd)).toBe(false);
+    expect(readCrewResumeInfo("shop", "crew-b")).toMatchObject({ branch: "crew/t1-b" });
+  });
+  it("one with work in it, or with another session in it, is kept and says why", () => {
+    const { cwd, t } = made("t1-c", { role: "captain", side: "t1-c" });
+    expect(tidyWorktree(t, () => [{ cwd }])).toBe(`; its worktree ${cwd} is kept: another session runs in it`);
+    writeFileSync(join(cwd, "a"), "a");
+    expect(tidyWorktree(t, () => [])).toBe(`; its worktree ${cwd} is kept: 1 file is not committed`);
+    expect(existsSync(join(cwd, "a"))).toBe(true);
+  });
+  it("a folder that was not made for the session is not touched", () => {
+    const { repo, cwd, t } = made("t1-d", { role: "captain", side: "t1-d" }, false);
+    expect(tidyWorktree(t, () => [])).toBe("");
+    expect(tidyWorktree({ ...t, holder: { ...t.holder!, cwd: repo, crewTaskId: "x" } }, () => [])).toBe("");
+    expect(existsSync(cwd)).toBe(true);
+  });
 });

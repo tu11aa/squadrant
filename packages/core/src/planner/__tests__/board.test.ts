@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlannerTask, TaskRecord } from "@squadrant/shared";
 import type { Activity, SessionActivity } from "../../session-activity.js";
 import { lightOf, waitingOf } from "../board.js";
-import { eventsText, sayAge, statusText } from "../status-text.js";
+import { eventsText, sayAge, statusText, taskText } from "../status-text.js";
 import { captain, CMD, crewRecord, world } from "./helpers.js";
 
 const act = (activity: Activity) => ({ activity, at: 1 }) as SessionActivity;
@@ -61,6 +61,16 @@ describe("where am I", () => {
       "Goals this week (1)", '  g1 "Four screens" by Fri 25 Dec (2 days left), 0 of 1 tasks done',
     ].join("\n"));
     expect(eventsText(x.store.events("alpha", { task: "t5" }))).toMatch(/Done \(operator, through the commander: "rename is done"\)$/);
+  });
+  it("a question while planning waits for the operator like any other", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "Returns flow", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.ask", id: "t1", question: "Keep the old endpoint?" }, captain("t1"));
+    const b = x.board();
+    expect(b.tasks[0].column).toBe("planning");
+    expect(statusText(b)).toContain('Waiting for you (1)\n  captain "Returns flow" [t1] asks: Keep the old endpoint? (0 min). Answer in ⚓ alpha:t1-x');
+    expect(statusText(b)).toContain('captain "Returns flow" [t1]: waits for you: asks');
+    expect(taskText(b.tasks[0], b, [])).toContain("Stage: planning (asks: Keep the old endpoint?)");
   });
   it("says ages the way people do", () => {
     expect([30_000, 5 * 60_000, 90 * 60_000, 50 * 3_600_000].map(sayAge)).toEqual(["1 min", "5 min", "2 h", "2 days"]);

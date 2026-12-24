@@ -78,9 +78,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/crew-control.ts:340
   - packages/cli/src/commands/task.ts:69
   - packages/core/src/crew-signal.ts:63
-  - packages/core/src/planner/engine.ts:580
+  - packages/core/src/planner/engine.ts:600
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:192
+  - packages/shared/src/planner.ts:194
   - packages/web/src/planner/client.ts:175
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122
@@ -145,7 +145,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.cancelled`
   - packages/cli/src/commands/shutdown.ts:83
   - packages/cli/src/commands/shutdown.ts:121
-  - packages/core/src/crew-spawn.ts:1461
+  - packages/core/src/crew-spawn.ts:1462
 - `task.first-turn.confirmed`
   - packages/agents/src/interactive/claude.ts:729
   - packages/cli/src/commands/hooks.ts:64

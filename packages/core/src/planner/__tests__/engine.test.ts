@@ -53,6 +53,54 @@ describe("what the board shows can be old (#1269)", () => {
   });
 });
 
+describe("where a card that needs the operator stands (#1269)", () => {
+  /** A captain's task in this stage that needs the operator for this reason. */
+  function needing(stage: "planning" | "progress", kind: string) {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    if (stage === "progress") x.act({ type: "task.accept-plan", id: "t1" });
+    if (kind === "question") x.act({ type: "report.ask", id: "t1", question: "A or B?" }, captain("t1"));
+    if (kind === "dialog") x.w.lights.t1 = "needs";
+    if (kind === "plan") x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+    if (kind === "finished") x.act({ type: "report.finished", id: "t1", note: "ok" }, captain("t1"));
+    if (kind === "gave-up") x.act({ type: "report.gave-up", id: "t1", reason: "no access" }, captain("t1"));
+    if (kind === "lost") x.w.lights.t1 = "closed";
+    return x;
+  }
+  it.each([
+    ["planning", "question", "planning"], ["planning", "dialog", "planning"],
+    ["planning", "plan", "waiting"], ["planning", "finished", "waiting"], ["planning", "gave-up", "waiting"], ["planning", "lost", "waiting"],
+    ["progress", "question", "waiting"], ["progress", "dialog", "waiting"], ["progress", "finished", "waiting"], ["progress", "gave-up", "waiting"], ["progress", "lost", "waiting"],
+  ] as const)("in %s, %s: %s", (stage, kind, column) => {
+    const x = needing(stage, kind);
+    expect(x.card("t1")).toMatchObject({ column, waiting: { kind } });
+    // The read and the door agree on where it stands.
+    if (column === "planning") expect(() => x.act({ type: "task.move", id: "t1", to: "planning" })).toThrow(/From Planning/);
+  });
+
+  it("a planning question: answered it stays, a second or a late answer is refused, and its plan moves it once", () => {
+    const x = needing("planning", "question");
+    const askedAt = x.get("t1").question!.askedAt;
+    x.act({ type: "task.answer", id: "t1", text: "A", askedAt });
+    expect(x.card("t1").column).toBe("planning");
+    expect(x.card("t1").waiting).toBeUndefined();
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "B", askedAt })).toThrow(/no open question/);
+    x.act({ type: "report.ask", id: "t1", question: "C or D?" }, captain("t1"));
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "B", askedAt })).toThrow(/asks something else by now/);
+    // A plan that is ready replaces a question nobody answered.
+    x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+    expect(x.card("t1")).toMatchObject({ column: "waiting", waiting: { kind: "plan" } });
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "C" })).toThrow(/no open question/);
+  });
+
+  it.each(["progress", "backlog", "done"] as const)("a planning card with an open question can be moved to %s", (to) => {
+    const x = needing("planning", "question");
+    x.act({ type: "task.move", id: "t1", to });
+    expect(x.get("t1").stage).toBe(to);
+    expect(x.card("t1").waiting).toBeUndefined();
+  });
+});
+
 describe("starting a task", () => {
   it("saves the task before anything is started, and only then asks for the session", () => {
     const x = world();

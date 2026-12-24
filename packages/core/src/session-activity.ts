@@ -242,6 +242,10 @@ export class ActivityTracker implements ActivitySink {
     if (prev?.sessionId && prev.sessionId !== sig.sessionId) this.noteEnded(prev);
     const sameSession = prev?.sessionId === sig.sessionId;
     this.fileDriven.delete(sig.paneKey);
+    // A session holds one task at a time (#1269): bound to the next one, it leaves the one before.
+    for (const p of this.panes.values()) {
+      if (p.role === "task" && p.paneKey !== sig.paneKey && p.agent === sig.agent && p.sessionId === sig.sessionId) this.panes.delete(p.paneKey);
+    }
     // Only /clear is guaranteed to be the same process. startup/resume may be a relaunch with a new pid, and
     // carrying the old one would let the floor mark the new session gone before its file names the new pid.
     const sameProcess = sig.source === "clear";
