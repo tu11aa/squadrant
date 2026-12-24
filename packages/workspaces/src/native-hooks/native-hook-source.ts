@@ -18,7 +18,7 @@ import { isolatedClaudeSettingsPath, writeFileAtomicSync } from "@squadrant/shar
 // Claude hook event name → sub-command alias → optional tool matcher (blueprint §9).
 // Other non-lifecycle hooks (SubagentStop) are intentionally excluded; they feed the existing
 // crew._hook bridge and are not part of the 4-state model. PostToolUse(Read) is installed only
-// for rules injection (#899) and PostToolUse(Write) only for the workspace catalog (#1268); neither maps to a lifecycle event.
+// for rules injection (#899) and PostToolUse(Write) only for the workspace catalog (#1268) and PostToolUse(AskUserQuestion) only for task records; none maps to a lifecycle event.
 //
 // Third element (matcher) is passed as the hook entry's "matcher" field.
 // AskUserQuestion is a TOOL, not an event — hook it via PreToolUse with a tool matcher.
@@ -51,6 +51,8 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   ["PostToolUse", "post-tool-use", "Read"],
   // #1268: a file written under the workspace goes into the catalog; never a lifecycle event.
   ["PostToolUse", "workspace-record", "Write"],
+  // What a person picked or typed in a question dialog is their word to a task record; typed prompts alone miss it.
+  ["PostToolUse", "dialog-answered", "AskUserQuestion"],
   // #1157: a failed tool call fires PostToolUseFailure, never PostToolUse — closes the pendingTool window PreToolUse opened.
   ["PostToolUseFailure", "post-tool-failure"],
 ];

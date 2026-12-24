@@ -984,7 +984,7 @@ Session and tab names: [names](#workspace-tab-and-session-names).
 
 #### A task
 
-Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task needs the operator is never stored and nobody can set it (`waiting` on the card): it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up or a session that is lost. Counts, notices and the status answer go by it. Such a card stands under **Waiting for you**, with one exception: a question or a dialog while planning leaves it in Planning (`PLANNER_STAYS`). A plan that is ready closes a question nobody answered. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
+Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task needs the operator is never stored and nobody can set it (`waiting` on the card): it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up, a session that is lost or a captain that stays silent. Counts, notices and the status answer go by it. Such a card stands under **Waiting for you**, with one exception: a question or a dialog while planning leaves it in Planning (`PLANNER_STAYS`). A plan that is ready closes a question nobody answered. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
@@ -1015,6 +1015,12 @@ The daemon decides, not a prompt.
 
 **Questions.** A crew asks its captain first. The captain answers (`crew_send`) or passes the question up (`report.pass-up`); then it waits for the operator, with both tabs named. Whatever the operator types in the tab of a session with an open question closes it; typed in the crew's tab, the answer is shown to the captain. A question that was passed up is not closed by the captain's message unless the operator typed in the captain's tab after it. Messages squadrant relays, notices of Claude Code, slash commands and prompts a session scheduled for itself do not count as typed. When the operator sends back or reopens a child task and its parent is open and has a session, the captain is told: the child, its step, the comment and the children of later steps with their stage, so it can redo them in plan order. The daemon redoes nothing by itself.
 
+**What counts as typed.** A typed prompt, and an answer picked or typed in Claude's question dialog (`PostToolUse` on `AskUserQuestion`), for a captain and for a crew that holds a task. Not: a dialog that was cancelled (no hook runs) or closed by itself (`afkTimeoutMs` or a "continued without an answer" text in its result), an answer given by `squadrant crew answer` (the daemon is told before the keys are sent; the next dialog answer of that crew within 5 minutes is not counted), a sub-agent's dialog.
+
+**Nothing is lost while the daemon is down.** The hooks of a session that holds a task write what they saw (a prompt, a dialog answer, a self-scheduled prompt, a captain's turn end) to `_planner/_inbox/` under the state root and then tell the daemon. The daemon applies the files in order when it can, each once, with the time at which it happened, and before any `planner-do`. So text typed before a plan or a finished report never counts for it, however late it is recorded.
+
+**A captain that ends its turn without a report.** 60 seconds after its turn ended (the `Stop` hook), with the task in Planning or In progress and nothing to explain it, the daemon sends it one message that names the four reports, or says to go on. Not while: a question, plan, finished or gave-up report is open; a child works, is being started or has a question out to the operator; a message to it is pending; it is being started, stopped or closed; it has a background task or a wakeup. A turn that was interrupted reports no end and is not asked about. If it ends its turn again without a report, the card is **Waiting for you** ("is silent: ended its turn without a report"), with one notice. It is asked again only after the operator typed, a message reached it or someone else changed the record; its own changes do not count. Crews are not asked: they have their signals.
+
 **Crew notices** of such a project go to the captain that started the crew. A crew the commander started shows in the records, with a desktop notice and Telegram where linked. Nothing is typed into the commander for them.
 
 #### Goals
@@ -1043,6 +1049,7 @@ Running sessions that hold no task are listed in the status; `squadrant task ado
 |---|---|
 | state root, `_planner/<project>/tasks/<id>.json`, `meta.json` | task records |
 | state root, `_planner/<project>/events.jsonl` | every change, with its time, who made it and through what. Never rotated |
+| state root, `_planner/_inbox/` | what session hooks saw and the daemon has not applied yet |
 | `~/squadrant/planner/goals/` | goals |
 | `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md` |
 | `~/squadrant/planner/<project>/daily/<day>.md` | daily logs |

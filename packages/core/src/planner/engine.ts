@@ -44,6 +44,8 @@ const PERIOD_NAME = { day: "today", week: "this week", month: "this month" } as 
 const KEEP_MESSAGES = 30;
 /** How much of what the operator typed is kept as their word. */
 const MAX_WORD = 500;
+/** How long an announced `crew answer` covers the dialog answer that follows it. */
+const CARRIED_FOR_MS = 5 * 60_000;
 
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
@@ -151,6 +153,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function message(t: PlannerTask, kind: PlannerMessage["kind"], from: string, text: string, by?: PlannerActor): void {
     const n = Math.max(0, ...t.messages.map((m) => Number(m.id.slice(1)))) + 1;
     t.messages.push({ id: `m${n}`, kind, from, text, at: deps.now(), state: "pending", ...(by ? { by } : {}) });
+    if (kind !== "nudge") delete t.nudge;
     const settled = t.messages.filter((m) => m.state !== "pending");
     if (settled.length > KEEP_MESSAGES) t.messages = t.messages.filter((m) => m.state === "pending" || settled.indexOf(m) >= settled.length - KEEP_MESSAGES);
     deps.copy?.(t, "message", { from, text });
@@ -259,6 +262,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     const reply = run(project, action, by, effects);
     refreshTold(project);
     const task = reply.task && store.get(project, reply.task.id);
+    // Someone else changed the record; a captain's own changes must not have the daemon ask it again.
+    if (task?.nudge && !(by.role === "captain" && by.task === task.id)) { delete task.nudge; store.put(task); }
     const waits = effects.find((e) => e.kind !== "chat" && BACKGROUND.has(e.kind));
     const message = waits && "task" in waits
       ? `Requested, not done yet: ${reply.message} A failure shows on the card and in 'squadrant task show ${waits.task} --project ${project}', and you are told.`
@@ -655,11 +660,11 @@ export function createPlannerEngine(deps: EngineDeps) {
     store.put(t);
   }
 
-  function answered(t: PlannerTask, text: string, by: PlannerActor): void {
+  function answered(t: PlannerTask, text: string, by: PlannerActor, at?: number): void {
     const q = t.question!;
     delete t.question;
     deps.copy?.(t, "message", { from: by.role, text: `Answer: ${text}` });
-    save(t, "question.answered", `Answered by the ${by.role}: ${text}`, by);
+    save(t, "question.answered", `Answered by the ${by.role}: ${text}`, by, at);
     // The other one is shown the answer, so nobody answers twice.
     const parent = captainOf(t);
     if (parent && by.role === "operator") {
@@ -884,14 +889,55 @@ export function createPlannerEngine(deps: EngineDeps) {
     chatFailed(project: string, reason: string): void {
       store.append({ at: deps.now(), project, kind: "chat.failed", text: `Not delivered to the commander: ${reason}`, by: DAEMON });
     },
-    /** The operator typed in the task's tab. */
-    operatorTyped(project: string, id: string, text: string): void {
+    /** The operator typed in the task's tab, at `at`: it can be recorded later than it was typed. */
+    operatorTyped(project: string, id: string, text: string, at = deps.now()): void {
       change(project, id, (t) => {
-        t.operatorPrompt = { at: deps.now(), text: text.trim().slice(0, MAX_WORD) };
-        delete t.gaveUp;
-        if (t.question && t.question.askedAt < deps.now()) answered(t, text, { role: "operator", via: "tab", word: t.operatorPrompt.text });
+        const word = text.trim().slice(0, MAX_WORD);
+        const last = t.operatorPrompt;
+        if (last && (last.at > at || (last.at === at && last.text === word))) return; // recorded already
+        t.operatorPrompt = { at, text: word };
+        delete t.nudge;
+        if (t.gaveUp && t.gaveUp.at < at) delete t.gaveUp;
+        if (t.question && t.question.askedAt < at) answered(t, text, { role: "operator", via: "tab", word }, at);
         else store.put(t);
       });
+    },
+    /** Something reached the session: its last turn end says nothing any more. */
+    turnStarted(project: string, id: string): void {
+      change(project, id, (t) => { if (t.turn) { delete t.turn; store.put(t); } });
+    },
+    turnReported(project: string, id: string, at: number, waits: boolean): void {
+      change(project, id, (t) => { t.turn = { at, ...(waits ? { waits } : {}) }; store.put(t); });
+    },
+    /** Its turn is over, the record says it is at work and nothing explains why: ask once. */
+    askForReport(project: string, id: string): void {
+      change(project, id, (t) => {
+        t.nudge = { at: deps.now() };
+        message(t, "nudge", "daemon", `Your turn ended and the record of ${t.id} says you are still at work. Report now with planner_do: report.ask (you need the operator), report.plan-ready (a plan waits for a yes), report.finished, or report.gave-up. If none fits because you are not done, go on with the task. You are asked this once.`);
+        save(t, "report.asked-for", "Ended its turn without a report; asked for it", DAEMON);
+      });
+    },
+    /** It was asked and is silent again (`true`), or turns out to be waiting for something after all. */
+    silent(project: string, id: string, silent: boolean): void {
+      change(project, id, (t) => {
+        if (!t.nudge || !!t.nudge.silentAt === silent) return;
+        if (!silent) { delete t.nudge.silentAt; store.put(t); return; }
+        t.nudge.silentAt = deps.now();
+        save(t, "report.missing", "Ended its turn without a report again", DAEMON);
+      });
+    },
+    /** `squadrant crew answer` is about to answer its dialog. */
+    answerCarried(project: string, id: string, at: number): void {
+      change(project, id, (t) => { t.carried = { at }; store.put(t); });
+    },
+    /** True once, for the dialog answer that `crew answer` gave. */
+    takeCarried(project: string, id: string, at: number): boolean {
+      const t = store.get(project, id);
+      if (!t?.carried) return false;
+      const its = at >= t.carried.at && at - t.carried.at < CARRIED_FOR_MS;
+      delete t.carried;
+      store.put(t);
+      return its;
     },
     /** The session scheduled a prompt for itself. */
     scheduled(project: string, id: string, text: string): void {
@@ -1002,6 +1048,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         const m = t.messages.find((x) => x.id === messageId);
         if (!m || m.state === state || m.state === "delivered") return;
         Object.assign(m, { state, settledAt: deps.now(), ...(reason ? { reason } : {}) });
+        if (state === "delivered" && t.turn && t.turn.at <= m.at) delete t.turn; // it has something to take up
         if (state === "delivered" && t.op?.what === "message") delete t.op;
         save(t, `message.${state}`, `Message (${m.kind}) ${state === "delivered" ? "delivered" : `not delivered: ${reason ?? "unknown"}`}`, DAEMON);
       });
@@ -1010,7 +1057,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     requeue(project: string, id: string): void {
       change(project, id, (t) => {
         const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
-        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered" && m.kind !== "stop") { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
+        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered" && m.kind !== "stop" && m.kind !== "nudge") { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
         store.put(t);
       });
     },
