@@ -91,14 +91,14 @@ export function createCrewCompact(deps: CrewCompactDeps) {
   }
 
   /** #1125: one captain notice when a queued compact is dropped — it never ran, so the captain must not assume it did. */
-  function dropped(label: string, project: string, why: string): void {
+  function dropped(label: string, project: string, why: string): Promise<unknown> {
     log(`crew-compact ${label}: ${why} — not compacted`);
-    tell(project, `CREW COMPACT DROPPED [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${project} ${label.split(":")[1]}' when you want it.`);
+    return tell(project, `CREW COMPACT DROPPED [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${project} ${label.split(":")[1]}' when you want it.`);
   }
 
   /** #1125/#1227: one captain mailbox line (best effort; absent notify ⇒ log only). */
-  function tell(project: string, text: string): void {
-    void Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+  function tell(project: string, text: string): Promise<unknown> {
+    return Promise.resolve(deps.notify?.(project, text)).catch(() => {});
   }
 
   /** True when the crew still has a live pane (the same lookup `crew compact` uses). */
@@ -342,5 +342,12 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     } finally { ticking = false; }
   }
 
-  return { request, cancel, tick, holdsCrew, hasPane, compactBegin, compactDone, pendingCount: () => pending.size };
+  /** #1306: the queue is in memory; a daemon that stops says what it will never run. */
+  async function abandon(): Promise<void> {
+    const lost = [...pending.values()];
+    pending.clear();
+    await Promise.all(lost.map((p) => dropped(`${p.project}:${p.name}`, p.project, "the daemon stopped before it ran")));
+  }
+
+  return { request, cancel, abandon, tick, holdsCrew, hasPane, compactBegin, compactDone, pendingCount: () => pending.size };
 }

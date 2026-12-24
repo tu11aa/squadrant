@@ -39,6 +39,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | Dialog options are read from the crew's screen when a card with an open dialog is on the page, and only for crews | options on the record, which go stale; answering a captain's dialog, which `crew answer` cannot do |
 | An answer names the question it was written for and a pick the dialog it was shown for; the door refuses both when another one is open by now | trusting that the page is up to date: a "Yes" could approve the next dialog |
 | Closing the session of a finished card is quiet: a line in its history, no notification. Only a session that is still open after a minute shows, with a button | a notice for every card that is ticked done |
+| The daemon holds "Mark reached" back and names the open work; the page only shows its list and sends the second yes (#1308). "Undo" after a drop, Mark reached, Let go or Delete is one action of the door | the page deciding what is open, or remembering what to put back |
 | Seen marks and filters live in the browser | the record: they are about this screen, not about the task |
 | A panel page cannot be framed by another site | relying on the origin check alone, which a click guided by a frame passes |
 

@@ -55,7 +55,8 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   const name = sessionName(t.id, t.title);
   if ((t.setup?.as ?? t.holder?.role) !== "captain") {
     const input = await buildCrewSpawnInput(project, brief, { name }, false);
-    await runCrewSpawn(input, { plannerTask: t.id });
+    const crew = await runCrewSpawn(input, { plannerTask: t.id });
+    if (crew.warning) throw new Error(crew.warning);
     return;
   }
   const agent = loadConfig().defaults.roles?.captain?.agent ?? "claude";
@@ -64,13 +65,14 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   const stale = readSideRecord(stateRoot(), project, name);
   if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
   const { config, deps } = sideDeps(project, agent, "captain", brief, name);
-  await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
+  const pane = await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
     ...deps,
     beforeLaunch: async (rec) => {
       const model = config.defaults.roles?.captain?.model ?? config.defaults.models?.captain;
       await setHolder(t, { role: "captain", name, side: name, agent, sessionId: rec.sessionId, cwd: rec.cwd, ...(model ? { model } : {}) });
     },
   });
+  if (pane.warning) throw new Error(pane.warning);
 }
 
 export async function resumeTaskSession(project: string, id: string, message?: string): Promise<void> {

@@ -58,6 +58,13 @@ const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `$
 
 const rows = [];
 class NotProven extends Error {}
+/** A goal of an earlier period cannot be made through the door, so its last day is set back in the dev root's file. */
+function age(goal) {
+  const file = join(root, "planner", "goals", `${goal.scope.replace(":", "-")}.json`);
+  const all = JSON.parse(readFileSync(file, "utf8"));
+  all.goals.find((g) => g.id === goal.id).deadline = day(-1);
+  writeFileSync(file, JSON.stringify(all));
+}
 async function check(name, f) {
   try { rows.push(["pass", name, String((await f()) ?? "")]); } catch (e) { rows.push([e instanceof NotProven ? "not proven" : "FAIL", name, e.message]); }
 }
@@ -106,6 +113,7 @@ await check("Pick an option of an open dialog", async () => { const { id } = awa
 await check("Done, with open children and an open PR named", async () => { const { id, me } = await running(); await act({ type: "task.create", title: "Left open", parent: id }, me); await act({ type: "report.finished", id, note: "ok", report: "/r.md", pr: "https://github.com/example/example/pull/1" }, me); const t = await card(id); expect(t.waiting.kind === "finished" && t.pr.number === 1, "the finished note and the PR"); const r = await act({ type: "task.done", id }); expect(/Still open: .*Left open.*PR is still open/.test(r.message), "both named"); return r.message; });
 await check("Redo with a comment", async () => { const { id, me } = await running(); await act({ type: "report.finished", id, note: "ok" }, me); const r = await act({ type: "task.redo", id, comment: "the total is wrong" }); expect(!(await card(id)).finished, "no finished note"); return r.message; });
 await check("Drop: the card is kept", async () => { const { id, me } = await running(); await act({ type: "report.finished", id, note: "ok" }, me); const r = await act({ type: "task.drop", id }); expect((await card(id)).column === "dropped", "a dropped card"); return r.message; });
+await check("Undo a drop: the card is back where it was", async () => { const { id, me } = await running(); await act({ type: "report.finished", id, note: "ok" }, me); await act({ type: "task.drop", id }); const r = await act({ type: "task.undo-drop", id }); expect((await card(id)).finished, "its finished note"); return r.message; });
 await check("Resume a lost session", async () => { const { id } = await running(); const t = await wait(id, (x) => x.waiting?.kind === "lost", "the session to be seen as lost"); expect(t.holder.sessionId, "its session id"); return (await act({ type: "task.resume", id })).message; });
 await check("pull a running card back to Backlog", async () => { const { id } = await running(); const r = await act({ type: "task.move", id, to: "backlog" }); expect((await card(id)).column === "backlog", "Backlog"); return r.message; });
 await check("reopen a done card", async () => { const { task } = await act({ type: "task.create", title: "Again" }); await act({ type: "task.move", id: task.id, to: "done" }); await act({ type: "task.move", id: task.id, to: "backlog" }); expect((await card(task.id)).column === "backlog", "Backlog"); });
@@ -120,7 +128,9 @@ await check("goal removed from a card", async () => (await act({ type: "task.lin
 await check("edit a goal", async () => (await act({ type: "goal.edit", id: goal, text: "Three screens" })).message);
 await check("goal onto another period", async () => { const r = await act({ type: "goal.edit", id: goal, horizon: "month" }); expect(r.goal.horizon === "month", "the month"); return r.message; });
 await check("card onto a period: its due date, its goal stays", async () => { const t = (await board()).tasks.find((x) => x.goal === goal); await act({ type: "task.due", id: t.id, due: day(0) }); const c = await card(t.id); expect(c.due === day(0) && c.goal === goal, "both"); return `due ${c.due}`; });
-await check("carry over a goal of an earlier period", async () => { const g = (await act({ type: "goal.create", text: "Old", horizon: "day", deadline: day(-1) })).goal; expect((await board()).goals.find((x) => x.id === g.id).leftOver, "it to be left over"); return (await act({ type: "goal.carry", id: g.id })).message; });
+await check("carry over a goal of an earlier period", async () => { const g = (await act({ type: "goal.create", text: "Old", horizon: "day" })).goal; age(g); expect((await board()).goals.find((x) => x.id === g.id).leftOver, "it to be left over"); return (await act({ type: "goal.carry", id: g.id })).message; });
+await check("reopen a closed goal", async () => { const g = (await act({ type: "goal.create", text: "Again", horizon: "day" })).goal; await act({ type: "goal.let-go", id: g.id }); return (await act({ type: "goal.reopen", id: g.id })).message; });
+await check("mark reached with open work: warned, then confirmed", async () => { const g = (await act({ type: "goal.create", text: "Early", horizon: "day" })).goal; await act({ type: "task.create", title: "Still open", goal: g.id }); const r = await act({ type: "goal.reach", id: g.id }); expect(r.open?.length === 1 && r.goal.state === "open", "a warning and no change"); return (await act({ type: "goal.reach", id: g.id, withOpen: true })).message; });
 await check("let a goal go", async () => { const g = (await act({ type: "goal.create", text: "Gone", horizon: "day" })).goal; return (await act({ type: "goal.let-go", id: g.id })).message; });
 await check("mark a goal reached", async () => { const g = (await act({ type: "goal.create", text: "Won", horizon: "day" })).goal; return (await act({ type: "goal.reach", id: g.id })).message; });
 await check("delete a goal; it stays in the history", async () => { const g = (await act({ type: "goal.create", text: "Oops", horizon: "day" })).goal; await act({ type: "goal.delete", id: g.id }); const v = (await board()).goals.find((x) => x.id === g.id); expect(v.state === "deleted" && v.history.length === 2, "a deleted goal with two events"); });

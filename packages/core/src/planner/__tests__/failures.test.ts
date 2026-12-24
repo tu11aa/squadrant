@@ -336,3 +336,27 @@ describe("a daemon that stops in the middle", () => {
     expect(y.s.operator).toHaveLength(1);
   });
 });
+
+describe("a session that comes up after its resume failed (#1306)", () => {
+  it("is Reopened on the record and the history at its first sign of life, not before", async () => {
+    const x = await closedCaptain();
+    x.s.fail.resume = "claude did not come up in the tab";
+    await x.act({ type: "task.resume", id: "t1" });
+    await x.tick();
+    expect(rec(x, "t1").op).toMatchObject({ what: "reopen", failed: "claude did not come up in the tab" });
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    await x.tick();
+    expect(rec(x, "t1").op).toBeUndefined();
+    expect(history(x, "t1").at(-1)).toBe('Reopened captain "t1"');
+  });
+
+  it("activity from before the resume does not count", async () => {
+    const x = await closedCaptain();
+    x.s.fail.resume = "no";
+    await x.act({ type: "task.resume", id: "t1" });
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    x.s.activityAt[taskPaneKey("alpha", "t1")] = WED;
+    await x.tick();
+    expect(rec(x, "t1").op).toMatchObject({ failed: "no" });
+  });
+});

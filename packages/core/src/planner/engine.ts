@@ -43,7 +43,8 @@ const PERIOD_NAME = { day: "today", week: "this week", month: "this month" } as 
 /** Settled messages kept on a record; the task's message copy keeps all of them. */
 const KEEP_MESSAGES = 30;
 /** How much of what the operator typed is kept as their word. */
-const MAX_WORD = 500;/** How long an announced `crew answer` covers the dialog answer that follows it. */
+const MAX_WORD = 500;
+/** How long an announced `crew answer` covers the dialog answer that follows it. */
 const CARRIED_FOR_MS = 5 * 60_000;
 
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
@@ -855,7 +856,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "goal.let-go": return close("let-go", "goal.let-go", "Goal let go");
       case "goal.reach": {
         const open = openWork(g, deps.projectsOf(g.scope).flatMap((p) => store.list(p))).map((t) => `${t.project === project ? "" : `${t.project} `}${t.id} "${t.title}"`);
-        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}. To mark it reached anyway, send goal.reach with withOpen: true (in the terminal: --with-open).`, goal: g, open };
+        // The commander passes on the operator's word; the yes to this list has to be theirs too.
+        const anyway = by.via === "commander" ? "Name them to the operator and ask; only after their yes to that, send goal.reach with withOpen: true." : "To mark it reached anyway, send goal.reach with withOpen: true (in the terminal: --with-open).";
+        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}. ${anyway}`, goal: g, open };
         return close("reached", "goal.reached", open.length ? `Goal reached with work still open: ${open.join(", ")}` : "Goal reached");
       }
       case "goal.delete": return close("deleted", "goal.deleted", "Goal deleted");

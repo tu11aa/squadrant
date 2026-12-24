@@ -16,7 +16,7 @@ const TASK = {
 function setup(o: { tasks?: object[]; projects?: object[]; fail?: string } = {}) {
   const docsRoot = mkdtempSync(join(tmpdir(), "planner-panel-"));
   const calls: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
-  const s = { fail: o.fail };
+  const s = { fail: o.fail, options: ["Yes", "No"], tabFails: undefined as string | undefined };
   const board = { at: 1, today: "2026-12-23", projects: o.projects ?? [{ name: "alpha", scope: "project:alpha", commander: "idle" }], tasks: o.tasks ?? [TASK], goals: [], loose: [] };
   const panel = createPlannerPanel({
     docsRoot, documentsBy: (by) => (by.includes("session:s1") ? [{ id: "wabc", title: "A prototype", kind: "proto", location: "/x", at: 9 }] : []),
@@ -26,7 +26,7 @@ function setup(o: { tasks?: object[]; projects?: object[]; fail?: string } = {})
       switch (req.kind) {
         case "planner-board": return { ...board, at: Date.now() };
         case "planner-events": return [{ seq: 1, at: 1, project: "alpha", task: "t1", kind: "task.created", text: "Created: One", by: TASK.createdBy }];
-        case "planner-tab": return { options: ["Yes", "No"] };
+        case "planner-tab": if (s.tabFails) throw new Error(s.tabFails); return { options: s.options };
         case "planner-do": return { message: "t1 is done.", task: TASK };
       }
       throw new Error(`unexpected ${String(req.kind)}`);
@@ -121,6 +121,16 @@ describe("acting", () => {
     expect((await x.panel.act!("tab", { project: "alpha", id: "t1" })).ok).toBe(true);
     expect(x.last()).toEqual({ kind: "planner-tab", project: "alpha", task: "t1", show: true });
   });
+});
+
+it("a dialog whose options cannot be read says why, and the card shows it", async () => {
+  const held = { ...TASK, holder: { role: "crew", name: "one", agent: "claude", crewTaskId: "c" }, waiting: { kind: "dialog", text: "Run it?", since: 7 } };
+  const none = setup({ tasks: [held] });
+  none.s.options = [];
+  expect(await none.get("dialog/alpha/t1")).toEqual({ options: [], why: "The options of this dialog could not be read from its tab." });
+  const broken = setup({ tasks: [held] });
+  broken.s.tabFails = "cmux is gone";
+  expect(await broken.get("dialog/alpha/t1")).toEqual({ options: [], why: "The options of this dialog could not be read: cmux is gone" });
 });
 
 it("another site can neither send an action nor frame the page", async () => {

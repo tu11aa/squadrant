@@ -86,6 +86,12 @@ describe("tools call the shared function", () => {
     expect(r).toEqual({ text: "✔ Crew 'crew-1' spawned (s1)", isError: false });
   });
 
+  it("crew_spawn, side_spawn: a first turn that was not delivered is in the reply", async () => {
+    const d = fakes({ runCrewSpawn: vi.fn().mockResolvedValue({ title: "c", surfaceId: "s1", warning: "no task; send it with: x" }), runSideSpawn: vi.fn().mockResolvedValue({ title: "side-1", surfaceId: "s2", warning: "no topic" }) });
+    expect(await call("crew_spawn", { project: "p", task: "x" }, d)).toEqual({ text: "✔ Crew 'c' spawned (s1)\n⚠️  no task; send it with: x", isError: false });
+    expect((await call("side_spawn", { project: "p", topic: "t", role: "research" }, d)).text).toBe("✔ Side session 'side-1' spawned (s2)\n⚠️  no topic");
+  });
+
   it("crew_spawn without an agent leaves agentExplicit false", async () => {
     const d = fakes({ runCrewSpawn: vi.fn().mockResolvedValue({ title: "t", surfaceId: "s" }) });
     await call("crew_spawn", { task: "x" }, d);
