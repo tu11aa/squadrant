@@ -47,6 +47,7 @@ describe("a session that takes a task", () => {
     const note = folderNote(mine());
     expect(note).toContain(wt("t1-price-list"));
     expect(note).toMatch(/not committed there and were not moved[\s\S]*draft\.md/);
+    expect(note).not.toContain("?? .worktrees");
     // A second try finds the same one.
     await placeTaskSession("shop", "t1");
     expect(mine().cwd).toBe(wt("t1-price-list"));

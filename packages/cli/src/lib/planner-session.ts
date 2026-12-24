@@ -138,7 +138,9 @@ export function folderNote(rec: Pick<SideRecord, "cwd" | "left">): string {
   if (rec.left.problem) return `\n\nNo worktree could be made for this task (${rec.left.problem}), so you are still in ${rec.cwd}. Tell the operator, and make one yourself before you change code.`;
   const lines = [`\n\nYou now work in the task's own worktree, ${rec.cwd}. Before, you were in ${rec.left.from}: file paths from the conversation so far point there.`];
   let files: string[] = [];
-  try { files = git(rec.left.from, "status", "--porcelain").split("\n").filter(Boolean); } catch { /* not a repository any more */ }
+  // A project may not ignore the folder squadrant keeps its worktrees in; that is no work of anybody.
+  const ours = `?? ${loadConfig().defaults.worktreeDir ?? ".worktrees"}/`;
+  try { files = git(rec.left.from, "status", "--porcelain").split("\n").filter((l) => l && l !== ours); } catch { /* not a repository any more */ }
   if (files.length) {
     lines.push(`These files are not committed there and were not moved. Name them to the operator, and bring over only what belongs to this task:`, ...files.slice(0, 20));
     if (files.length > 20) lines.push(`… and ${files.length - 20} more`);
