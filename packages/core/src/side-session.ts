@@ -27,6 +27,7 @@ import {
   workspaceTitles,
 } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
+import { clearForReopen } from "./session-alive.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { roleEnvPrefix } from "./router/env.js";
 import { SIDE_SESSION_ENV } from "./permission-gate.js";
@@ -179,9 +180,9 @@ export function noteSideHandoff(stateRoot: string, project: string, from: string
   return markSideFinished(stateRoot, project, from.slice("side:".length), "handoff");
 }
 
-/** Unfinished side sessions that auto-resume can bring back: open, not in a live tab, with a session to resume. */
-export function sidesToResume(records: SideRecord[], liveNames: ReadonlySet<string>): SideRecord[] {
-  return records.filter((r) => r.state === "open" && !liveNames.has(r.name) && !!r.sessionId);
+/** Unfinished side sessions that auto-resume can bring back: open, with a session to resume that no agent runs. */
+export function sidesToResume(records: SideRecord[], running: ReadonlySet<string>): SideRecord[] {
+  return records.filter((r) => r.state === "open" && !running.has(r.name) && !!r.sessionId);
 }
 
 export interface SideListRow {
@@ -253,6 +254,8 @@ export interface SideSpawnDeps {
   watchBoot?: (pane: PaneRef) => Promise<{ booted: boolean }>;
   /** #1298: called with the finished record before the tab is opened; a throw stops the spawn. */
   beforeLaunch?: (rec: SideRecord) => Promise<void>;
+  /** #1306: does an agent process run this session id right now? */
+  agentRuns?: (sessionId: string) => boolean;
 }
 
 async function requireCaptain(config: SquadrantConfig, project: string, runtime: RuntimeDriver) {
@@ -358,7 +361,7 @@ export async function runSideSpawn(
     const wantTitle = sideRecordTitle({ project: input.project, name: input.name, role: input.role });
     if (existing.some((s) => s.title === wantTitle)) {
       throw new Error(
-        `Side session '${input.name}' already exists for ${input.project}.`,
+        `Side session '${input.name}' already exists for ${input.project}. If its agent has ended, resume it with 'squadrant side resume ${input.project} ${input.name}'.`,
       );
     }
     if (unfinished.some((r) => r.name === input.name)) {
@@ -465,10 +468,8 @@ export async function runSideResume(
     throw new Error(`Side session '${rec.name}' runs agent '${rec.agent}', which squadrant cannot resume (no recorded session to reopen). Mark it finished with 'squadrant side done ${rec.project} ${rec.name}'.`);
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
-  const surfaces = await deps.runtime.listSurfaces(captain.id);
-  if (surfaces.some((s) => s.title === sideRecordTitle(rec))) {
-    throw new Error(`Side session '${rec.name}' is already open in a tab. Use 'squadrant side send ${rec.project} ${rec.name}'.`);
-  }
+  const tab = (await deps.runtime.listSurfaces(captain.id)).find((s) => s.title === sideRecordTitle(rec));
+  await clearForReopen(deps, { what: `Side session '${rec.name}'`, sessionId: rec.sessionId, tab });
   if (ownWorktree(rec.role) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }

@@ -36,6 +36,7 @@ function fakeRuntime(surfaces: Array<{ title: string; surfaceId: string }> = [])
     sendToPane: vi.fn(async (_p: unknown, line: string) => { lines.push(line); }),
     readPaneScreen: vi.fn(async () => ""),
     closePane: vi.fn(async () => {}),
+    paneProgram: vi.fn(async (): Promise<string | null | undefined> => null),
   };
   return { runtime: runtime as unknown as RuntimeDriver, lines, raw: runtime };
 }
@@ -199,8 +200,9 @@ describe("crew resume refusals (#1064)", () => {
     createdAt: 1, lastHeartbeat: 1, lastEvent: "task.done", heartbeatBudgetMs: 1, attempts: [],
   };
 
-  async function refuse(tasks: TaskRecord[], surfaces: Array<{ title: string; surfaceId: string }>, target: string, cfg = config()) {
+  async function refuse(tasks: TaskRecord[], surfaces: Array<{ title: string; surfaceId: string }>, target: string, cfg = config(), program: string | null = "claude") {
     const { runtime, raw } = fakeRuntime(surfaces);
+    raw.paneProgram.mockResolvedValue(program);
     const { agent } = fakeAgent();
     const { deps, events } = resumeDeps(runtime, agent, tasks);
     const p = runCrewResume({ project: PROJECT, target }, cfg, deps);
@@ -213,7 +215,20 @@ describe("crew resume refusals (#1064)", () => {
   beforeEach(() => { base.cwd = repo; });
 
   it("a live crew with that name (never twice)", async () => {
-    await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9")).rejects.toThrow(/already open.*crew send/);
+    await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9")).rejects.toThrow(/already open/);
+  });
+
+  it("#1306: a dead tab with only a shell is closed and the crew resumed", async () => {
+    const { runtime, raw } = fakeRuntime([{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }]);
+    const { agent } = fakeAgent();
+    const { deps } = resumeDeps(runtime, agent, [base]);
+    await runCrewResume({ project: PROJECT, target: "c9" }, config(), deps);
+    expect(raw.closePane).toHaveBeenCalledWith(expect.objectContaining({ surfaceId: "s:9" }));
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1306: another program in the tab is left alone", async () => {
+    await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9", config(), "vim")).rejects.toThrow(/runs 'vim'/);
   });
 
   it("a non-claude crew", async () => {

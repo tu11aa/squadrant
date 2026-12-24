@@ -35,6 +35,7 @@ function fakeRuntime(surfaces: Array<{ title: string; surfaceId: string }> = [])
     sendToPane: vi.fn(async (_p: unknown, line: string) => { sent.push(line); }),
     readPaneScreen: vi.fn(async () => ""),
     closePane: vi.fn(async () => {}),
+    paneProgram: vi.fn(async (): Promise<string | null | undefined> => null),
   };
   return { runtime: runtime as unknown as RuntimeDriver, sent, raw: runtime };
 }
@@ -166,10 +167,27 @@ describe("side resume (#1065)", () => {
     expect(raw.newPane).not.toHaveBeenCalled();
   });
 
-  it("never resumes twice: a live tab refuses", async () => {
+  it("never resumes twice: a tab in which its agent runs refuses", async () => {
     writeSideRecord(stateDir, rec());
     const { runtime, raw } = fakeRuntime([{ title: "🗒 p:r1", surfaceId: "s:1" }]);
-    await expect(runSideResume({ project: "p", name: "r1" }, config(), claudeDeps(runtime).deps)).rejects.toThrow(/already open in a tab/);
+    raw.paneProgram.mockResolvedValue("claude");
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), claudeDeps(runtime).deps)).rejects.toThrow(/already open/);
+    expect(raw.newPane).not.toHaveBeenCalled();
+    expect(raw.closePane).not.toHaveBeenCalled();
+  });
+
+  it.each([["research", "🗒 p:r1"], ["captain", "⚓ p:r1"]])("#1306: a dead %s tab with only a shell is closed and the session resumed", async (role, title) => {
+    writeSideRecord(stateDir, rec({ role }));
+    const { runtime, raw } = fakeRuntime([{ title, surfaceId: "s:1" }]);
+    await runSideResume({ project: "p", name: "r1" }, config(), claudeDeps(runtime).deps);
+    expect(raw.closePane).toHaveBeenCalledWith(expect.objectContaining({ surfaceId: "s:1" }));
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1306: a running agent refuses even with no tab", async () => {
+    writeSideRecord(stateDir, rec());
+    const { runtime, raw } = fakeRuntime();
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), { ...claudeDeps(runtime).deps, agentRuns: () => true })).rejects.toThrow(/already open/);
     expect(raw.newPane).not.toHaveBeenCalled();
   });
 
