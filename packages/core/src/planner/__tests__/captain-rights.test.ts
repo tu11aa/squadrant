@@ -153,6 +153,16 @@ describe("a send moves the crew's card (#1304, #1302)", () => {
 });
 
 describe("a crew that answers before the send has returned", () => {
+  it("adds no line when it was only at work", () => {
+    const x = plan("1");
+    const [k] = x.kids;
+    const sentAt = (x.w.now += 1000);
+    x.w.now += 1000; x.report(k);
+    x.w.now += 1000;
+    expect(x.added(k, () => x.engine.internal.captainSent("alpha", k, "one more thing", captain("t1"), sentAt))).toEqual([]);
+    expect(x.get(k)).toMatchObject({ stage: "progress", finished: { note: "built" } });
+  });
+
   it("keeps its report, and the history reads in the order it happened", () => {
     const x = plan("1");
     const [k] = x.kids;

@@ -59,6 +59,10 @@ const itself = (t: PlannerTask, by: PlannerActor) => by.role === "captain" && by
 const whoDid = (by: PlannerActor) => (by.role === "captain" ? "Your captain" : "The operator");
 const sender = (by: PlannerActor) => (by.role === "captain" ? "captain" : by.via === "tab" ? "daemon" : "operator");
 
+/** The history lines that say whether a card was at work, or had finished or ended. */
+const SETTLES: ReadonlySet<PlannerEventKind> = new Set(["report.finished", "report.gave-up", "task.done", "task.dropped"]);
+const STARTS_AGAIN: ReadonlySet<PlannerEventKind> = new Set(["task.redo", "task.reopened", "task.moved"]);
+
 export const sessionName = (id: string, title: string): string => {
   const words = title.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^a-z0-9]+/).filter(Boolean);
   let slug = words[0]?.slice(0, 24) ?? "";
@@ -848,7 +852,9 @@ export function createPlannerEngine(deps: EngineDeps) {
         deps.copy?.(t, "message", { from: "captain", text });
         // The crew can answer before the send has returned: that report is about this message, and stays.
         const answeredIt = (t.finished?.at ?? t.gaveUp?.at ?? 0) > sentAt;
-        const again = hasEnded(t) || !!t.finished || !!t.gaveUp;
+        // Then only the history knows whether the card had finished before, or was simply at work.
+        const last = answeredIt ? store.events(project, { task: id, until: sentAt }).filter((e) => SETTLES.has(e.kind) || STARTS_AGAIN.has(e.kind)).at(-1) : undefined;
+        const again = hasEnded(t) || (answeredIt ? !!last && SETTLES.has(last.kind) : !!t.finished || !!t.gaveUp);
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }

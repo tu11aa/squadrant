@@ -78,7 +78,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/crew-control.ts:340
   - packages/cli/src/commands/task.ts:69
   - packages/core/src/crew-signal.ts:63
-  - packages/core/src/planner/engine.ts:658
+  - packages/core/src/planner/engine.ts:662
   - packages/core/src/telegram/bridge.test.ts:201
   - packages/shared/src/planner.ts:194
   - packages/web/src/planner/client.ts:176
