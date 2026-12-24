@@ -101,7 +101,7 @@ describe("Done", () => {
     const wt = await x.work(); await x.report();
     expect(x.w.planner.board().projects[0].workflow).toEqual(["One", "Two"]);
     expect((await x.act({ type: "task.done", id: "t1" })).message).toContain("Not done yet");
-    await x.tick();
+    await x.until(() => x.card().finishing?.steps[0].state === "running");
     expect(x.card()).toMatchObject({ column: "done", stage: "progress", finishing: { steps: [{ state: "running" }, { state: "waiting" }] } });
     expect(x.card().waiting).toBeUndefined();
     expect(statusText(x.w.planner.board())).toContain("finishing Done: One (1 of 2)");
@@ -141,7 +141,7 @@ describe("Done", () => {
     await x.act({ type: "task.done", id: "t1" });
     expect(x.card()).toMatchObject({ stage: "done", column: "done" });
   });
-  it("runs nothing for work without code, a merged pull request, or a child", async () => {
+  it("runs nothing for work without code, or a branch that is merged as it was checked", async () => {
     const x = setup(HANG);
     await x.act({ type: "task.create", title: "Read", difficulty: "hard", why: "x", start: true });
     x.w.planner.holder("alpha", "t1", { role: "captain", name: "t1", side: "t1", agent: "claude", cwd: x.root });
@@ -149,11 +149,69 @@ describe("Done", () => {
     await x.act({ type: "task.done", id: "t1" });
     expect(x.card().stage).toBe("done");
     await x.work("t2");
-    await x.act({ type: "task.attach", id: "t2", url: "https://github.com/x/y/pull/2" });
-    x.s.pr = { url: "https://github.com/x/y/pull/2", state: "merged", head: "", ci: "none" };
-    await x.w.planner.checkPrs();
+    await x.report("t2");
+    x.s.pr = { url: "https://github.com/x/y/pull/2", state: "merged", head: x.card("t2").finished!.check!.sha!, ci: "none" };
     await x.act({ type: "task.done", id: "t2" });
-    expect(x.card("t2").stage).toBe("done");
+    await x.until(() => x.card("t2").stage === "done");
+    expect(x.card("t2").pr).toMatchObject({ number: 2, state: "merged" });
+    expect(x.events("t2").join()).toContain("nothing to run");
+  });
+  it("runs for new work on a task whose earlier pull request was merged, and shows the new one", async () => {
+    const x = setup("steps:\n  - run: echo \"$SQUADRANT_PR\" > ../ran\n"); const wt = await x.work();
+    await x.act({ type: "task.attach", id: "t1", url: "https://github.com/x/y/pull/1" });
+    x.s.pr = { url: "https://github.com/x/y/pull/1", state: "merged", head: "older", ci: "none" };
+    await x.w.planner.checkPrs();
+    x.git(wt, "commit", "-q", "--allow-empty", "-m", "more"); await x.report();
+    x.s.pr = { url: "https://github.com/x/y/pull/3", state: "open", head: x.git(wt, "rev-parse", "HEAD"), ci: "green" };
+    await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.card().stage === "done");
+    expect(readFileSync(join(x.dir, "ran"), "utf-8")).toBe("https://github.com/x/y/pull/3\n");
+    expect(x.card().pr).toMatchObject({ number: 3, state: "open" });
+  });
+  it("never gives a task's own title to a command", async () => {
+    const x = setup("workflow: ignore\n"); await x.work("t1", "Private words");
+    await x.act({ type: "report.finished", id: "t1", note: "n", noLiveCheck: "x" }, x.cap());
+    x.workflow("steps:\n  - run: echo \"[$SQUADRANT_PR_TITLE]\" > ../title\n");
+    await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    expect(x.card().waiting!.text).toContain("no text for one");
+    x.s.pr = { url: "https://github.com/x/y/pull/3", state: "open", head: "", ci: "green" };
+    await x.act({ type: "task.retry", id: "t1" });
+    await x.until(() => x.card().stage === "done");
+    expect(readFileSync(join(x.dir, "title"), "utf-8")).toBe("[]\n");
+  });
+  it("Try again reads what is left from the file again", async () => {
+    const x = setup("steps:\n  - name: One\n    run: echo 1 >> ../log\n  - name: Two\n    run: exti 0\n"); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    x.workflow("steps:\n  - name: One\n    run: echo 1 >> ../log\n  - name: Two\n    run: echo 2 >> ../log\n  - name: Three\n    run: echo 3 >> ../log\n");
+    await x.act({ type: "task.retry", id: "t1" });
+    await x.until(() => x.card().stage === "done");
+    expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("1\n2\n3\n");
+  });
+  it("going on after a stop needs the operator's word, as Done does", async () => {
+    const x = setup("steps:\n  - name: One\n    run: test -f ../ok\n"); await x.work(); await x.report();
+    x.s.now += 1000; x.w.planner.prompted("alpha", { task: "t1", text: "done" });
+    await x.act({ type: "task.done", id: "t1" }, x.cap());
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    for (const type of ["task.retry", "task.done"]) await expect(x.act({ type, id: "t1" }, x.cap())).rejects.toThrow("has not typed in this tab since");
+    await expect(x.act({ type: "task.retry", id: "t1" }, { role: "commander", via: "mcp" })).rejects.toThrow("operator's decision");
+    writeFileSync(join(x.dir, "ok"), "");
+    x.s.now += 1000; x.w.planner.prompted("alpha", { task: "t1", text: "try again" });
+    await x.act({ type: "task.retry", id: "t1" }, x.cap());
+    await x.until(() => x.card().stage === "done");
+  });
+  it("names the child tasks that stay open", async () => {
+    const x = setup(HANG); await x.work(); await x.act({ type: "task.create", title: "Kid", parent: "t1" }, x.cap()); await x.report();
+    expect((await x.act({ type: "task.done", id: "t1" })).message).toContain("Still open: t2 Kid.");
+    await x.act({ type: "task.drop", id: "t1" });
+  });
+  it("a daemon that stops ends its command", async () => {
+    const x = setup("steps:\n  - run: touch ../started; sleep 1; touch ../late\n"); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => existsSync(join(x.dir, "started")));
+    x.w.planner.stop();
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(existsSync(join(x.dir, "late"))).toBe(false);
+    expect(x.card().finishing!.steps[0].state).toBe("running"); // the next start says what happened
   });
   it("stops with the reason when the file is bad, before anything changes", async () => {
     const x = setup(HANG); await x.work(); await x.report();
@@ -192,13 +250,15 @@ describe("Done", () => {
   it("a command that ran when the daemon stopped is failed, and can go on", async () => {
     const x = setup("steps:\n  - name: One\n    run: test -f ../again || sleep 30\n"); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" });
     await x.tick();
-    const before = x.w.planner;
+    await x.until(() => !!x.card().finishing?.steps[0].proc);
+    const { pid } = x.card().finishing!.steps[0].proc!;
     x.w.planner = x.make(); x.w.planner.boot();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(() => process.kill(pid, 0)).toThrow();
     expect(x.card().waiting).toMatchObject({ kind: "workflow", text: "One: the daemon stopped while it ran" });
     writeFileSync(join(x.dir, "again"), "");
     await x.act({ type: "task.retry", id: "t1" });
     await x.until(() => x.card().stage === "done");
-    void before;
   });
   it("finished again after a failed step is a new report", async () => {
     const x = setup("steps:\n  - run: exit 1\n"); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" });
@@ -249,6 +309,40 @@ describe("a step for the session", () => {
     await y.tick(60_000);
     expect(y.card().waiting!.text).toContain("without reporting the step");
   });
+  it("never reaches the session once Done is off", async () => {
+    for (const off of [[{ type: "task.redo", id: "t1" }], [{ type: "task.drop", id: "t1" }, { type: "task.undo-drop", id: "t1" }], [{ type: "task.move", id: "t1", to: "backlog" }, { type: "task.start", id: "t1", as: "captain" }]]) {
+      const x = setup(ASK); await x.work(); await x.report();
+      x.s.activity[taskPaneKey("alpha", "t1")] = "starting"; // it cannot be told yet
+      await x.act({ type: "task.done", id: "t1" });
+      await x.until(() => x.card().messages.some((m) => m.kind === "step"));
+      for (const a of off) await x.act(a);
+      x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+      await x.act({ type: "task.resume", id: "t1" }).catch(() => {});
+      for (let i = 0; i < 12; i++) await x.tick(3000);
+      expect(x.s.calls.filter((c) => c.includes("Ask for a review."))).toEqual([]);
+    }
+  });
+  it("does not start on work nobody checked, and nothing after it runs on another branch", async () => {
+    const x = setup(`${ASK}  - run: touch ../ran\n`); const wt = await x.work(); await x.report();
+    writeFileSync(join(wt, "new"), "x");
+    await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    expect(x.card().waiting!.text).toContain("not committed");
+    x.git(wt, "clean", "-fdq");
+    await x.act({ type: "task.retry", id: "t1" });
+    await x.until(() => x.s.calls.some((c) => c.includes("Ask for a review.")));
+    writeFileSync(join(x.dir, "asked"), ""); x.git(wt, "checkout", "-q", "-b", "elsewhere");
+    await x.act({ type: "report.step-done", id: "t1", note: "asked" }, x.cap());
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    expect(x.card().waiting!.text).toContain("on the branch elsewhere");
+    expect(existsSync(join(x.dir, "ran"))).toBe(false);
+  });
+  it("is off when the session gives up", async () => {
+    const x = await begin();
+    await expect(x.act({ type: "report.plan-ready", id: "t1", note: "p" }, x.cap())).rejects.toThrow("was marked done");
+    await x.act({ type: "report.gave-up", id: "t1", reason: "it breaks" }, x.cap());
+    expect(x.card()).toMatchObject({ waiting: { kind: "gave-up" } }); expect(x.card().finishing).toBeUndefined();
+  });
   it("reopens a session that is closed", async () => {
     const x = setup(ASK); await x.work(); await x.report();
     x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
@@ -256,6 +350,14 @@ describe("a step for the session", () => {
     await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("Ask for a review.")));
     expect(x.card()).toMatchObject({ column: "done" });
   });
+});
+
+it("a report for another task is refused before anything of that task changes", async () => {
+  const x = setup(HANG); await x.work("t1"); await x.report("t1"); await x.work("t2");
+  const mine = readFileSync(join(x.dir, "docs/alpha/tasks/t1/pr.md"), "utf-8");
+  const other = join(x.dir, "other.md"); writeFileSync(other, "someone else's\n");
+  await expect(x.act({ type: "report.finished", id: "t1", note: "n", noLiveCheck: "x", prText: other }, x.cap("t2"))).rejects.toThrow("only for the session that holds t1");
+  expect(readFileSync(join(x.dir, "docs/alpha/tasks/t1/pr.md"), "utf-8")).toBe(mine);
 });
 
 describe("asking about Done", () => {

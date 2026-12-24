@@ -1002,10 +1002,10 @@ A finished report is not taken on trust. Before it is recorded the daemon looks 
 
 | Checked | Refused when | Who |
 |---|---|---|
-| Commits | files are not committed | all |
+| Commits | files are not committed, or the work is on no branch or on a shared one | all |
 | Verify evidence | not green for exactly this commit ([Local verify](#local-verify-and-evidence-1136)); skipped in a repo that declares no steps, and with `verifyGate: off`. `warn` refuses here | all |
 | Live check | no path (`liveCheck`) that exists, and no reason (`noLiveCheck`) | not a captain's crew |
-| CI | the open pull request lacks the newest commit, or its required checks (all, when none is required) failed or still run | not a captain's crew |
+| CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say | not a captain's crew |
 | Pull request text | Done runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
 
 A branch without commits of its own is work without code: nothing is checked and Done runs nothing. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
@@ -1016,11 +1016,12 @@ A branch without commits of its own is work without code: nothing is checked and
 
 - **No file, or `workflow: ignore`:** done marks the task done, and nothing else. The commander asks once per project what done should do; `workflow: ignore` is written when it asks, so it never asks again.
 - **The run** is on the record (`finishing`). The stage stays `progress`: goals and "done today" count the task when the last step is through. The card stands dashed in Done meanwhile.
-- **A failed step** puts the card under "Waiting for you" with the end of the output. `task.retry` goes on from it; `task.redo` sends the work back; a new finished report replaces the run. The whole output is in `_planner/<project>/runs/<id>/` under the state root.
+- **A failed step** puts the card under "Waiting for you" with the end of the output. `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run. The whole output is in `_planner/<project>/runs/<id>/` under the state root.
 - **Held back:** done for a task whose work was not checked is refused. `noWorkflow` (`--no-workflow`) only marks it done.
-- **Only what was checked:** the steps do not start when the branch has other commits or changed files since, or is the base branch itself. After a `session` step, which may commit, the commands take the branch as it is.
-- **No workflow** for a child task, work without code, or a pull request that is merged already.
-- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A command that ran when the daemon stopped is marked failed. A session that ends its turn without reporting its step fails it after a minute.
+- **Only what was checked:** before every step the branch must be the checked one, with a clean tree and no other commits; only a `session` step may add commits. Nothing runs from a shared branch (develop, main, master, the remote's default, the base).
+- **The pull request** is asked from GitHub for the branch, not taken from the card. Merged already with exactly the checked commit: nothing is run. The base is `base` in `done.yaml`, else in the verify file, else the nearest shared branch.
+- **No workflow** for a child task or work without code.
+- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A session that gives up stops it too. A daemon that stops ends its command; one that was killed ends what it left behind at the next start, and marks the step failed. A session that ends its turn without reporting its step fails it after a minute.
 - Task text reaches a command only as an environment variable. The commands run with the operator's own rights, so whoever can write the file can run commands as the operator.
 
 #### When a command fails

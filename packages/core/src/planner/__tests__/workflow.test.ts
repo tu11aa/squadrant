@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadWorkflow, markAsked, runCommand, workflowPath } from "../workflow.js";
+import { endLeftover, loadWorkflow, markAsked, runCommand, workflowPath } from "../workflow.js";
 
 const docs = (text?: string) => {
   const root = mkdtempSync(join(tmpdir(), "wf-"));
@@ -13,14 +13,15 @@ const load = (text?: string) => loadWorkflow(docs(text), "p");
 
 describe("done.yaml", () => {
   it("gives the steps in order, with a name and a time limit for each", () => {
-    expect(load("steps:\n  - name: Push\n    run: git push\n  - session: Ask a reviewer.\n    check: test 1 = 1\n    timeout: 2h\n")).toEqual([
+    expect(load("steps:\n  - name: Push\n    run: git push\n  - session: Ask a reviewer.\n    check: test 1 = 1\n    timeout: 2h\n")).toEqual({ steps: [
       { name: "Push", run: "git push", timeoutMs: 600_000 },
       { name: "Ask a reviewer.", session: "Ask a reviewer.", check: "test 1 = 1", timeoutMs: 7_200_000 },
-    ]);
+    ] });
+    expect(load("base: trunk\nsteps:\n  - run: ls\n")?.base).toBe("trunk");
   });
   it("is undefined without a file, and has no steps when it says ignore", () => {
     expect(load()).toBeUndefined();
-    expect(load("workflow: ignore\n")).toEqual([]);
+    expect(load("workflow: ignore\n")).toEqual({ steps: [] });
   });
   it.each([
     ["", "it must say 'steps:' or 'workflow: ignore'"],
@@ -35,6 +36,7 @@ describe("done.yaml", () => {
     ["steps:\n  - run: ls\n    cwd: /", "does not know 'cwd'"],
     ["steps:\n  - ls", "step 1: must be a list item"],
     ["steps: [", "done.yaml: "],
+    ["base: \"$(id)\"\nsteps:\n  - run: ls", "'base' must be the name of a branch"],
   ])("refuses %j with a sentence that names the file", (text, says) => {
     expect(() => load(text)).toThrow(says);
     expect(() => load(text)).toThrow("done.yaml");
@@ -42,7 +44,7 @@ describe("done.yaml", () => {
   it("is written once, to say that the operator was asked, and never over a file", () => {
     const root = docs();
     expect(markAsked(root, "p")).toBe(true);
-    expect(loadWorkflow(root, "p")).toEqual([]);
+    expect(loadWorkflow(root, "p")).toEqual({ steps: [] });
     const mine = docs("steps:\n  - run: ls\n");
     expect(markAsked(mine, "p")).toBe(false);
     expect(readFileSync(workflowPath(mine, "p"), "utf-8")).toContain("run: ls");
@@ -80,6 +82,15 @@ describe("one command", () => {
     setTimeout(() => stop.abort(), 100);
     await expect(p).rejects.toThrow("stopped");
     await expect(run("true", { signal: stop.signal })).rejects.toThrow("stopped");
+  });
+  it("left behind by a daemon that was killed is ended, and nothing else with its number", async () => {
+    let proc = { pid: 0, start: "" };
+    const p = run("sleep 0.6; touch left; sleep 30", { onStart: (x) => { proc = x; } }).catch((e: Error) => e.message);
+    expect(endLeftover({ ...proc, start: "Mon Jan  1 00:00:00 2001" })).toBe(false);
+    expect(endLeftover(proc)).toBe(true);
+    expect(await p).toContain("SIGKILL");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(existsSync(join(dir, "left"))).toBe(false);
   });
   it("says when it cannot start", async () => {
     await expect(run("true", { cwd: join(dir, "gone") })).rejects.toThrow("could not be started");

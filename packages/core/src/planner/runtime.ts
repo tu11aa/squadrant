@@ -11,7 +11,7 @@ import {
 import { captainPaneAllows } from "../daemon/captain-noise.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, sessionStep, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
@@ -21,7 +21,7 @@ import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
-import { loadWorkflow, markAsked, runCommand } from "./workflow.js";
+import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
 import { readSideRecord } from "../side-session.js";
 
 /** One running agent session as its own status file shows it. */
@@ -167,7 +167,13 @@ export function createPlanner(deps: PlannerDeps) {
 
   const engine = createPlannerEngine({
     store, now: deps.now, scopeOf, view, loose,
-    workflow: (project) => loadWorkflow(deps.docsRoot, project),
+    workflow: (project) => loadWorkflow(deps.docsRoot, project)?.steps,
+    // The card keeps the text: the session's own file may go with its folder.
+    keepText(t, path) {
+      const file = join(taskDocsDir(deps.docsRoot, t), "pr.md");
+      if (path === file) return file;
+      try { mkdirSync(taskDocsDir(deps.docsRoot, t), { recursive: true }); writeFileSync(file, readFileSync(path, "utf-8")); return file; } catch (e) { deps.log(`planner: the pull request text of ${t.project}/${t.id} was not copied: ${(e as Error).message}`); return path; }
+    },
     projectsOf: (scope) => projects().filter((p) => scopeOf(p) === scope),
     copy(t, what, entry) {
       try {
@@ -222,7 +228,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** What a reopened session is told: everything it has not seen since the last message that arrived. */
   function undelivered(t: PlannerTask) {
     const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
-    return t.messages.slice(last + 1).filter((m) => m.kind !== "stop" && m.kind !== "nudge");
+    return t.messages.slice(last + 1).filter((m) => m.kind !== "stop" && m.kind !== "nudge" && !oldStep(t, m));
   }
 
   async function reopen(project: string, id: string): Promise<void> {
@@ -467,18 +473,21 @@ export function createPlanner(deps: PlannerDeps) {
 
   /** The step of a task that is being carried out, and how to stop it. */
   const steps = new Map<string, { run: number; stop: AbortController }>();
+  /** The daemon is going: nothing new begins. */
+  let leaving = false;
   const runsDir = (t: PlannerTask) => join(deps.stateRoot, "_planner", t.project, "runs", t.id);
 
   /** What the commands know about the task. Only ever variables: a title is never part of a command. */
-  function stepEnv(t: PlannerTask, c: PlannerCheck): Record<string, string> {
-    const text = c.prText ? readFileSync(c.prText, "utf-8") : t.title;
+  function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Record<string, string> {
+    // Without a text both stay empty: the title of a task is private.
+    const text = c.prText ? readFileSync(c.prText, "utf-8") : "";
     const [title, ...body] = text.split("\n");
     const file = join(runsDir(t), "pr-body.md");
     mkdirSync(runsDir(t), { recursive: true });
     writeFileSync(file, `${body.join("\n").trim()}\n`);
     return {
       SQUADRANT_PROJECT: t.project, SQUADRANT_TASK: t.id, SQUADRANT_BRANCH: c.branch ?? "", SQUADRANT_SHA: c.sha ?? "", SQUADRANT_BASE: c.base ?? "",
-      SQUADRANT_PR: t.pr?.url ?? "", SQUADRANT_PR_TITLE: title.trim(), SQUADRANT_PR_BODY: file,
+      SQUADRANT_PR: pr ?? "", SQUADRANT_PR_TITLE: title.trim(), SQUADRANT_PR_BODY: file,
     };
   }
 
@@ -487,7 +496,7 @@ export function createPlanner(deps: PlannerDeps) {
     const t = store.get(project, id);
     const run = t?.finishing;
     const k = key(project, id);
-    if (!t || !run || steps.has(k) || run.steps.some((s) => s.state === "failed")) return;
+    if (leaving || !t || !run || steps.has(k) || run.steps.some((s) => s.state === "failed")) return;
     const i = run.steps.findIndex((s) => s.state !== "ok");
     const s = run.steps[i];
     if (!s) {
@@ -497,17 +506,28 @@ export function createPlanner(deps: PlannerDeps) {
     if (sessionStep(t)) { watchStep(t, now); return; }
     const stop = new AbortController();
     steps.set(k, { run: run.at, stop });
-    if (s.state === "waiting") internal.workflowStep(project, id, run.at, s.name, "running");
     const carry = async () => {
-      const c = t.finished!.check!;
-      // A session step may commit; after one the commands work with what it left.
-      const moved = run.steps.slice(0, i).some((x) => x.session) || s.session ? undefined : await movedSince(c);
+      const c = t.finished!.check!, host = deps.host();
+      const facts = async () => (host?.prFacts ? host.prFacts(c.cwd) : undefined);
+      if (!i) {
+        // The card's own word on its pull request can be old, or about another one: GitHub is asked about this branch.
+        const pr = await facts();
+        if (pr?.state === "merged" && pr.head === c.sha) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this commit`); return; }
+        if (pr?.state !== "open" && !c.prText) throw new Error("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again");
+      }
+      // A session step may commit; everything else that was checked must still hold, before every step.
+      const moved = s.reported ? undefined : await movedSince(c, { commits: run.steps.slice(0, i).some((x) => x.session) });
       if (moved) throw new Error(`${moved}. Send it back, so that its work is checked again`);
+      if (stop.signal.aborted) return;
+      // Only now: a session is told of its step when this is written.
+      if (s.state === "waiting") internal.workflowStep(project, id, run.at, s.name, "running");
       if (s.session && !s.reported) { if (!isUp(t)) { internal.reopenFor(project, id); carryOut({ kind: "resume", project, task: id }); } return; }
       const command = s.run ?? s.check;
-      if (command) await runCommand(command, { cwd: c.cwd, env: stepEnv(t, c), timeoutMs: s.timeoutMs, logFile: join(runsDir(t), `step-${i + 1}.log`), signal: stop.signal });
-      const pr = await deps.host()?.prOf(c.cwd).catch(() => undefined);
-      if (pr) internal.prFound(project, id, pr.url, pr.state);
+      const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
+      if (stop.signal.aborted) return;
+      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before?.state === "closed" ? undefined : before?.url), timeoutMs: s.timeoutMs, logFile: join(runsDir(t), `step-${i + 1}.log`), signal: stop.signal });
+      const pr = await host?.prOf(c.cwd).catch(() => undefined);
+      if (pr) internal.workflowPr(project, id, pr.url, pr.state);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
     forget(carry().catch((e: Error) => { if (!stop.signal.aborted) internal.workflowFailed(project, id, run.at, s.name, e.message); }).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `Done of ${k}`);
@@ -527,25 +547,16 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   /** Look at the work of a task that is being reported finished. Throws what is missing. */
-  async function checkWork(t: PlannerTask, claim: PlannerClaim): Promise<void> {
+  async function checkWork(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     const root = deps.config().projects[t.project].path;
-    let workflow = true;
-    try { workflow = !!loadWorkflow(deps.docsRoot, t.project)?.length; } catch { /* a file that cannot be read stops Done, not the report */ }
+    let workflow = true, base: string | undefined;
+    try { const w = loadWorkflow(deps.docsRoot, t.project); workflow = !!w?.steps.length; base = w?.base; } catch { /* a file that cannot be read stops Done, not the report */ }
     const parent = parentOf(t);
-    const check = await checkFinished({
-      root, claim, workflow, child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
+    return checkFinished({
+      root, claim, workflow, ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
       ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
-      prOf: async (cwd) => deps.host()?.prFacts?.(cwd).catch(() => undefined),
+      prOf: async (cwd) => deps.host()?.prFacts?.(cwd),
     });
-    if (check.prText) {
-      // The card keeps it: the session's own file may go with its folder.
-      const file = join(taskDocsDir(deps.docsRoot, t), "pr.md");
-      const text = readFileSync(check.prText, "utf-8");
-      mkdirSync(taskDocsDir(deps.docsRoot, t), { recursive: true });
-      writeFileSync(file, text);
-      check.prText = file;
-    }
-    internal.checked(t.project, t.id, check);
   }
 
   /** Ask once per project what Done should do. The answer is the operator's file; until there is one, Done does nothing more. */
@@ -580,7 +591,7 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   function workflowOf(project: string): { workflow?: string[]; workflowError?: string } {
-    try { return { workflow: loadWorkflow(deps.docsRoot, project)?.map((s) => s.name) ?? [] }; } catch (e) { return { workflowError: (e as Error).message }; }
+    try { return { workflow: loadWorkflow(deps.docsRoot, project)?.steps.map((s) => s.name) ?? [] }; } catch (e) { return { workflowError: (e as Error).message }; }
   }
 
   function board(only?: string[]): PlannerBoard {
@@ -714,7 +725,7 @@ export function createPlanner(deps: PlannerDeps) {
 
   // ── requests ───────────────────────────────────────────────────────────────
 
-  function act(project: unknown, action: unknown, by: unknown): PlannerReply {
+  function act(project: unknown, action: unknown, by: unknown, check?: PlannerCheck): PlannerReply {
     const p = need(project);
     internal.syncScope(p);
     drain(); // what was typed before this request must count in it
@@ -731,7 +742,7 @@ export function createPlanner(deps: PlannerDeps) {
       a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
     }
     if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
-    const { effects, ...reply } = engine.apply(p, a, parseActor(by));
+    const { effects, ...reply } = engine.apply(p, a, parseActor(by), check);
     for (const e of effects) carryOut(e);
     stopSteps();
     if ("id" in a && a.id) drive(p, a.id, deps.now());
@@ -742,17 +753,16 @@ export function createPlanner(deps: PlannerDeps) {
   async function door(project: unknown, action: unknown, by: unknown): Promise<PlannerReply> {
     const a = parseAction(action);
     if (a.type !== "report.finished") return act(project, action, by);
-    const t = store.get(need(project), a.id);
-    // Anything else that is wrong with the report is the engine's to say.
-    if (t && !t.finishing?.steps.every((s) => s.state !== "failed") && (t.stage === "planning" || t.stage === "progress")) await checkWork(t, a);
-    return act(project, action, by);
+    const p = need(project);
+    engine.mayReport(p, a, parseActor(by));
+    return act(project, action, by, await checkWork(store.get(p, a.id)!, a));
   }
   /** A crew is about to signal that it is done. False: this crew holds no task here, the old gate counts. */
   async function checkCrew(project: unknown, crewTaskId: string, claim: PlannerClaim): Promise<{ checked: boolean }> {
     if (typeof project !== "string" || !enabled(project)) return { checked: false };
     const t = store.list(project).find((x) => x.holder?.crewTaskId === crewTaskId);
-    if (!t || hasEnded(t) || (t.finishing && sessionStep(t))) return { checked: !!t };
-    await checkWork(t, claim);
+    if (!t || hasEnded(t) || (t.finishing && t.finishing.steps.every((s) => s.state !== "failed"))) return { checked: !!t };
+    internal.checked(t.project, t.id, await checkWork(t, claim));
     return { checked: true };
   }
 
@@ -826,8 +836,12 @@ export function createPlanner(deps: PlannerDeps) {
     intoRoleDone(project: string, id: string, error?: string): void {
       if (error) internal.stepFailed(project, id, "start", error); else internal.stepOk(project, id, "pickup");
     },
+    /** The daemon goes: nothing it runs for a task may go on without it. */
+    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); },
     boot(): void {
       for (const p of projects()) {
+        // A daemon that was killed could not end its commands; they must not go on beside a card that says they stopped.
+        for (const t of store.list(p)) for (const s of t.finishing?.steps ?? []) if (s.proc && endLeftover(s.proc)) deps.log(`planner: ended a command left from before: ${p}/${t.id} ${s.name}`);
         internal.syncScope(p);
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);

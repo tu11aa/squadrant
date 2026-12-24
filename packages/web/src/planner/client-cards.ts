@@ -85,7 +85,7 @@ function checkHtml(c){var k=c.finished.check,o='';function b(cls,t,tip){o+='<spa
  return o?'<div class="bd">'+o+'</div>'+(k.noLiveCheck?'<p class="why">Why no live check: '+esc(k.noLiveCheck)+'</p>':''):'';}
 /** What Done would run for this card: its steps, or why they cannot run. Null: Done only marks it done. */
 function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c.project;})[0]||{},k=c.finished&&c.finished.check;
- if(c.parent||!c.holder||(c.pr&&c.pr.state==='merged')||(k&&!k.code))return null;
+ if(c.parent||!c.holder||(k&&!k.code))return null;
  if(p.workflowError)return {why:p.workflowError};if(!p.workflow)return null;
  return k?{steps:p.workflow}:{why:c.finished?'Its work was reported finished without a check. Send it back, so that its session reports again.':'Its session has not reported the work finished.'};}
 /** The steps of Done, as far as they are. */
@@ -100,9 +100,9 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(w==='plan'){b('approve','Approve plan',1);form('revise','Revise');}
  else if(w==='finished'){b('done','Done',1);form('redo','Redo');b('drop','Drop');}
  else if(w==='workflow'){b('retry','Try again',1);form('redo','Redo');b('plain','Just mark done');}
- else if(going(c)){if(where==='drawer'&&!w)form('redo','Stop and send back');}
  else if(w==='gave-up'){form('redo','Redo',1);b('drop','Drop');}
  else if(w==='lost'){if(!again)b('resume','Resume session',1);}
+ else if(going(c)){if(where==='drawer')form('redo','Stop and send back');}
  else if(c.light==='stalled'||(c.light==='failed'&&!ended(c)))b('resume','Wake it up');
  else if(c.column==='dropped')b('reopen','Back to backlog');
  if(c.facts.indexOf('session-open')>=0)b('close','Close session');

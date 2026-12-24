@@ -139,10 +139,10 @@ taskCommand.command("log [day]").description("Write a day's log from the events 
 taskCommand.command("workflow").description("What Done does in this project: read its done.yaml and show the steps; runs nothing").option(...PROJECT)
   .action((o: Opts) => {
     const project = plannerProject(s(o, "project"));
-    const steps = loadWorkflow(plannerRoot(), project);
+    const w = loadWorkflow(plannerRoot(), project), steps = w?.steps;
     const file = workflowPath(plannerRoot(), project);
     if (!steps?.length) { console.log(`${project}: Done only marks a task done. ${steps ? `${file} says so.` : `There is no ${file}.`}`); return; }
-    console.log(`${project}: Done runs ${steps.length} step${steps.length === 1 ? "" : "s"} (${file})`);
+    console.log(`${project}: Done runs ${steps.length} step${steps.length === 1 ? "" : "s"} (${file})${w!.base ? `, into ${w!.base}` : ""}`);
     steps.forEach((x, i) => {
       const lines = (label: string, text: string) => text.trim().split("\n").forEach((l, n) => console.log(`     ${n ? " ".repeat(label.length) : label} ${l}`));
       console.log(`  ${i + 1}. ${x.name}${x.run ? ` (at most ${x.timeoutMs / 60_000} min)` : ""}`);

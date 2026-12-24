@@ -2,7 +2,7 @@
 import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
-  type PlannerColumn, type PlannerHolder, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
   PLANNER_STAYS,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
@@ -67,6 +67,9 @@ const CLOSING_MS = 60_000;
 /** The step of the Done workflow that its session works on now. */
 export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
 
+/** A step of a Done that is not carried out any more: nobody may get it now. */
+export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && !(sessionStep(t) && m.at >= t.finishing!.at);
+
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
 export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {
   if (t.stage !== "planning" && t.stage !== "progress") return undefined;
@@ -90,6 +93,8 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
   if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
   if (t.nudge?.silentAt && light === "idle" && !t.question && !t.finished && !t.gaveUp) return at("silent", "ended its turn without a report", t.nudge.silentAt);
+  // squadrant is reopening it for a step of Done.
+  if (t.finishing && t.op?.what === "reopen" && !t.op.failed) return undefined;
   // A child's lost session is its captain's business.
   if (!parent && t.holder && !t.stopping && (light === "closed" || light === "failed") && !t.setup) {
     return at("lost", light === "closed" ? "its session is closed and can be resumed" : (f.crew?.error ?? "its session failed"), f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);

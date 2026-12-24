@@ -18,8 +18,10 @@ export interface FinishInput {
   child: boolean;
   claim: PlannerClaim;
   policy: VerifyGatePolicy;
-  /** Does Done run steps here? Only then is a pull request's text needed. */
+  /** Does Done run steps here? Only then is a pull request's text needed. `base`: what its file names. */
   workflow: boolean;
+  base?: string;
+  /** Undefined: there is none. Throws when GitHub could not say. */
   prOf(cwd: string): Promise<PrFacts | undefined>;
   now: number;
 }
@@ -32,25 +34,40 @@ const git = (cwd: string, ...args: string[]): Promise<string | undefined> => new
 const uncommitted = async (cwd: string): Promise<string[] | undefined> =>
   (await git(cwd, "status", "--porcelain", "--untracked-files=all"))?.split("\n").filter((l) => l && !(l.startsWith("??") && SQUADRANT_GENERATED_PATHS.includes(l.slice(3))));
 
-/** The branch the work goes into: what the repo's verify file names, else the remote's own default, else a usual name. */
-async function baseOf(cwd: string): Promise<{ name: string; ref: string } | undefined> {
-  const names: string[] = [];
-  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) names.push(b); } catch { /* none */ }
-  const head = await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
-  if (head) names.push(head.replace(/^origin\//, ""));
-  for (const name of [...names, "develop", "main", "master"]) {
-    for (const ref of [`origin/${name}`, name]) if (await git(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)) return { name, ref };
-  }
-  return undefined;
+const SHARED = ["develop", "main", "master"];
+const remoteDefault = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
+
+/**
+ * The branch the work goes into: the one that is named (`done.yaml`, then the repo's verify file), else the shared
+ * branch this one is nearest to. A name that does not exist is no base.
+ */
+async function baseOf(cwd: string, named?: string): Promise<{ name: string; ahead: number } | undefined> {
+  const mine = await git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
+  const ahead = async (name: string) => {
+    // A branch is never its own base.
+    for (const ref of [`refs/remotes/origin/${name}`, ...(name === mine ? [] : [`refs/heads/${name}`])]) { const n = await git(cwd, "rev-list", "--count", `${ref}..HEAD`); if (n) return { name, ahead: Number(n) }; }
+    return undefined;
+  };
+  if (named) return ahead(named);
+  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* none */ }
+  const all = await Promise.all([...new Set([await remoteDefault(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
+  return all.filter((x) => !!x).sort((a, b) => a.ahead - b.ahead)[0];
 }
 
-/** Why the branch is not what was checked any more, or undefined when it still is. */
-export async function movedSince(c: PlannerCheck): Promise<string | undefined> {
+/** Is this a branch that others work from? Nothing is ever pushed from it by a task. */
+const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await remoteDefault(cwd);
+
+/**
+ * Why the branch is not what was checked any more, or undefined when it still is. `commits`: a step for the session
+ * came before, which may commit; everything else must still hold.
+ */
+export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {}): Promise<string | undefined> {
   if (!existsSync(c.cwd)) return `its worktree ${c.cwd} is gone`;
   const branch = await git(c.cwd, "rev-parse", "--abbrev-ref", "HEAD");
   if (!branch || branch === "HEAD") return "it is on no branch";
-  if (branch === c.base) return `it works on ${c.base} itself, not on a branch of its own`;
-  if ((await git(c.cwd, "rev-parse", "HEAD")) !== c.sha) return `there are other commits than the checked one (${c.sha?.slice(0, 8)})`;
+  if (await shared(c.cwd, branch, c.base)) return `it works on ${branch} itself, not on a branch of its own`;
+  if (branch !== c.branch) return `it is on the branch ${branch}, and ${c.branch} was checked`;
+  if (!o.commits && (await git(c.cwd, "rev-parse", "HEAD")) !== c.sha) return `there are other commits than the checked one (${c.sha?.slice(0, 8)})`;
   const files = await uncommitted(c.cwd);
   return !files ? "git could not read it" : files.length ? "it has files that are not committed" : undefined;
 }
@@ -73,15 +90,20 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const sha = top && await git(top, "rev-parse", "HEAD");
   // Not a git repo, or a worktree that is gone: there is no code to check.
   if (!top || !sha) return { at: i.now, code: false, cwd };
-  const [branch, files, base] = await Promise.all([git(top, "rev-parse", "--abbrev-ref", "HEAD"), uncommitted(top), baseOf(top)]);
-  const ahead = base ? Number(await git(top, "rev-list", "--count", `${base.ref}..HEAD`) ?? 1) : 1;
-  const own = resolve(top) !== resolve(i.root);
-  // Changes in the project's own checkout may be anyone's; those in a worktree are this task's.
-  if (!ahead && !(own && files?.length)) return { at: i.now, code: false, cwd: top };
+  const [branch, files, base, rootTop] = await Promise.all([git(top, "rev-parse", "--abbrev-ref", "HEAD"), uncommitted(top), baseOf(top, i.base), git(i.root, "rev-parse", "--show-toplevel")]);
+  const own = top !== (rootTop ?? resolve(i.root)), detached = !branch || branch === "HEAD";
+  const onShared = !detached && await shared(top, branch, base?.name);
+  // What lies in the project's own checkout may be anyone's: files, and commits on a branch that others use too.
+  const ahead = base ? base.ahead : 1;
+  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top };
 
   const missing: string[] = [];
   if (!files) missing.push("git could not read the worktree.");
   else if (files.length) { const n = files.length; missing.push(`${n} file${n === 1 ? " is" : "s are"} not committed. Commit the work, or remove what does not belong to it.`); }
+
+  if (detached) missing.push("The work is on no branch. Put it on a branch of its own.");
+  else if (onShared) missing.push(`The work is on ${branch} itself. Put it on a branch of its own.`);
+  else if (!base && i.workflow) missing.push(`It is not clear which branch the work goes into${i.base ? `: ${i.base}, named in done.yaml, is not there` : ""}. The operator can name it in the project's done.yaml ('base:').`);
 
   const check: PlannerCheck = { at: i.now, code: true, cwd: top, sha, ...(branch ? { branch } : {}), ...(base ? { base: base.name } : {}) };
   const v = i.policy === "off" ? { kind: "skipped" as const } : evidenceVerdict(top);
@@ -100,7 +122,8 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
     } else if (claim.noLiveCheck) check.noLiveCheck = claim.noLiveCheck;
     else missing.push("No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.");
 
-    const pr = await i.prOf(top);
+    let pr: PrFacts | undefined;
+    try { pr = await i.prOf(top); } catch (e) { missing.push(`${(e as Error).message}. Try again in a moment.`); }
     const open = pr?.state === "open" ? pr : undefined;
     if (open && open.head !== sha) missing.push(`The pull request ${open.url} does not have the newest commit. Push it, and let its checks pass.`);
     else if (open?.ci === "red") missing.push(`The checks of ${open.url} failed. Fix them.`);

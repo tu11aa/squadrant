@@ -66,7 +66,7 @@ describe("pressing Done", () => {
     p.confirm();
     expect(p.sent).toEqual([{ type: "task.done", id: "t1", noWorkflow: true }]);
   });
-  it.each([["no workflow", card(), {}], ["no code", card({ finished: { note: "ok", at: 1, for: "operator", check: { at: 1, code: false, cwd: "/w" } } }), undefined], ["a merged pull request", card({ pr: { url: "u", state: "merged", at: 1 } }), undefined]])("goes straight through with %s", (_n, c, project) => {
+  it.each([["no workflow", card(), {}], ["no code", card({ finished: { note: "ok", at: 1, for: "operator", check: { at: 1, code: false, cwd: "/w" } } }), undefined]])("goes straight through with %s", (_n, c, project) => {
     const p = page(c, project);
     p.P.ACTS.done(p.c());
     expect(p.dialog()).toBe("");
@@ -92,5 +92,8 @@ describe("while the steps run", () => {
     expect(p.sent).toEqual([{ type: "task.done", id: "t1" }]);
     p.P.ACTS.plain(p.c());
     expect(p.sent.at(-1)).toEqual({ type: "task.done", id: "t1", noWorkflow: true });
+  });
+  it.each([["lost", "resume"], ["gave-up", "drop"]])("a session that is %s in its step can be helped from the card", (kind, act) => {
+    expect(page(card({ ...running, column: "waiting", waiting: { kind, text: "x", since: 1 } })).column("waiting")).toContain(`data-act="${act}"`);
   });
 });

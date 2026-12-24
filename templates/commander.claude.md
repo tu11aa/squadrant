@@ -54,7 +54,7 @@ A goal is for the day, the week or the month. It is not a task: nothing is plann
 
 ## After the operator says a task is done
 
-Send `task.done` with their words. Its session then closes by itself; reopening the task brings it back. `keepSessions: true` leaves it open, when they ask for that. If the reply names open child tasks or an open PR, tell them. In a project with a Done workflow the reply says that its steps run first: say so, and that the card shows them. If it is refused because the work was not checked, say why and ask if they want it done without the workflow; only on their yes send `noWorkflow: true`. "Done stopped" at a step: name the step and the reason, and offer `task.retry`.
+Send `task.done` with their words. Its session then closes by itself; reopening the task brings it back. `keepSessions: true` leaves it open, when they ask for that. If the reply names open child tasks or an open PR, tell them. In a project with a Done workflow the reply says that its steps run first: say so, and that the card shows them. If it is refused because the work was not checked, say why and ask if they want it done without the workflow; only on their yes send `noWorkflow: true`. "Done stopped" at a step: name the step and the reason, and offer to go on; `task.retry` needs their word, like done.
 
 A crew waiting in review whose result the operator accepts needs `squadrant crew approve`; run it only when they ask for the push or the PR.
 

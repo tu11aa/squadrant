@@ -13,7 +13,7 @@ The file decides what reaches other people. Write it only after a clear yes to t
 
 1. **Look at what is there.** `squadrant task workflow --project <project>`: a list of steps means you are changing it, so start from the file. If the operator already told you what they want, do not ask it again in step 3.
 2. **Look at the repo**, so that you propose what fits it:
-   - the base branch: `base` in `.squadrant/verify.json`, else the default branch on the remote;
+   - the base branch: `base` in `.squadrant/verify.json`; without that file, write `base:` into `done.yaml`;
    - CI: `gh pr checks <a recent PR> --required`, and the workflow files. No required checks: the wait must not use `--required`. No CI at all: no such step;
    - how earlier pull requests were merged: `gh pr list --state merged --limit 5 --json number,title,mergeCommit`, and which ways the repo allows;
    - who reviews, and whether a skill of the operator already does the request (its name goes into a `session` step).

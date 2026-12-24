@@ -64,6 +64,10 @@ steps:
     check: test "$(gh pr view --json isDraft --jq .isDraft)" = false
 \`\`\`
 
+### The file
+
+\`steps:\` is the list. \`base: <branch>\` beside it names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to.
+
 ### A step
 
 | Field | Meaning |
@@ -82,13 +86,15 @@ A command can use these variables. Always put them in double quotes.
 | \`SQUADRANT_BRANCH\`, \`SQUADRANT_BASE\` | The task's branch, and the branch it goes into |
 | \`SQUADRANT_SHA\` | The commit that was checked when the work was reported finished |
 | \`SQUADRANT_PR\` | The address of the pull request, empty while there is none |
-| \`SQUADRANT_PR_TITLE\`, \`SQUADRANT_PR_BODY\` | The title, and a file with the body, as the session wrote them |
+| \`SQUADRANT_PR_TITLE\`, \`SQUADRANT_PR_BODY\` | The title, and a file with the body, as the session wrote them. Empty when it wrote none because a pull request was open already |
 
 ### When a step fails
 
-The card goes to "Waiting for you" with the end of the output. "Try again" goes on from that step, so write each command so that it can run twice. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
+The card goes to "Waiting for you" with the end of the output. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. Write each command so that it can run twice. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
 
-The steps do not start when the branch changed after the work was checked. Send it back then, and it is checked again.
+No step runs when the branch is not as it was checked: other commits, files that are not committed, another branch. Send the work back then, and it is checked again. Only a \`session\` step may add commits. Nothing ever runs from develop, main, master, the remote's default branch or the base itself.
+
+When the pull request of the branch is merged already, with exactly the checked commit, there is nothing to run and the task is done.
 
 ### Test your file
 

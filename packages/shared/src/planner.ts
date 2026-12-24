@@ -149,6 +149,8 @@ export interface PlannerRunStep extends PlannerWorkflowStep {
   reason?: string;
   /** session: it reported the step done; the check is what is left. */
   reported?: true;
+  /** The command that runs now: its process group and when that started, so that a daemon that comes back can end it. */
+  proc?: { pid: number; start: string };
 }
 /** The operator said "done": what is still being carried out before the task is. Gone once it is, or was stopped. */
 export interface PlannerRun {

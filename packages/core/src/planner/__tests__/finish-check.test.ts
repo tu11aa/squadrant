@@ -117,6 +117,46 @@ describe("the check on finished work", () => {
   });
 });
 
+describe("which branch the work goes into", () => {
+  const plain = (branch: string) => { const r = repo(); r.git(r.root, "branch", "-m", branch); return r; };
+  it("is the shared branch it is nearest to, not simply the remote's default", async () => {
+    const r = repo(); // develop, with main one commit behind
+    r.git(r.root, "branch", "main"); r.commit(r.root, "on-develop"); r.git(r.wt, "reset", "-q", "--hard", "develop"); r.commit();
+    r.git(r.root, "update-ref", "refs/remotes/origin/main", "main"); r.git(r.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    expect((await r.check()).base).toBe("develop");
+    expect((await r.check(undefined, { base: "main" })).base).toBe("main");
+  });
+  it("is asked for when it cannot be told, where Done runs steps", async () => {
+    const r = plain("trunk"); r.commit();
+    await expect(r.check()).rejects.toThrow("not clear which branch");
+    expect((await r.check(undefined, { base: "trunk" })).base).toBe("trunk");
+    await expect(r.check(undefined, { base: "gone" })).rejects.toThrow("gone, named in done.yaml, is not there");
+    expect((await r.check(undefined, { workflow: false })).code).toBe(true);
+  });
+});
+
+describe("work that Done could never take", () => {
+  it("is refused at the report: on no branch, or on a shared one", async () => {
+    const r = repo(); r.commit(); r.git(r.wt, "checkout", "-q", "--detach");
+    await expect(r.check()).rejects.toThrow("on no branch");
+    const s = repo(); s.git(s.wt, "checkout", "-q", "-b", "master"); s.commit(s.wt);
+    await expect(s.check()).rejects.toThrow("on master itself");
+  });
+  it("in the project's own checkout, commits on a shared branch are not this task's", async () => {
+    const r = repo(); r.git(r.root, "update-ref", "refs/remotes/origin/develop", "develop"); r.commit(r.root);
+    expect((await r.check({}, { cwd: r.root })).code).toBe(false);
+  });
+  it("a project in a folder of a repo: files of someone else do not block research", async () => {
+    const r = repo(); mkdirSync(join(r.root, "app")); writeFileSync(join(r.root, "notes"), "x");
+    expect((await r.check({}, { root: join(r.root, "app"), cwd: join(r.root, "app") })).code).toBe(false);
+  });
+});
+
+it("a pull request GitHub cannot tell about is not taken for none", async () => {
+  const r = repo(); r.commit();
+  await expect(r.check(undefined, { prOf: async () => { throw new Error("GitHub could not say (timeout)"); } })).rejects.toThrow("GitHub could not say (timeout). Try again");
+});
+
 describe("what was checked and what is there now", () => {
   it("sees new commits, new files, a branch that is the base, and a worktree that is gone", async () => {
     const r = repo(); r.commit();
@@ -128,5 +168,9 @@ describe("what was checked and what is there now", () => {
     expect(await movedSince(c)).toContain("other commits than the checked one");
     expect(await movedSince({ ...c, cwd: r.root, sha: r.git(r.root, "rev-parse", "HEAD") })).toContain("works on develop itself");
     expect(await movedSince({ ...c, cwd: "/no/such" })).toContain("is gone");
+    // After a step for the session new commits are fine; nothing else is.
+    expect(await movedSince(c, { commits: true })).toBeUndefined();
+    r.git(r.wt, "checkout", "-q", "-b", "other");
+    expect(await movedSince(c, { commits: true })).toContain("on the branch other");
   });
 });

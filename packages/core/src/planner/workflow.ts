@@ -1,6 +1,6 @@
 // What "done" does in a project: the operator's own list of steps (`<plannerRoot>/<project>/done.yaml`), and how one
 // command of it is run. The file is the operator's; squadrant writes it once, to say that the question was asked.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
@@ -8,6 +8,9 @@ import type { PlannerWorkflowStep } from "@squadrant/shared";
 
 export const DEFAULT_STEP_MS = 10 * 60_000;
 const UNIT = { s: 1000, m: 60_000, h: 3_600_000 } as const;
+
+/** `base`: the branch the work goes into, when squadrant should not work it out. No steps: the file says "ignore". */
+export interface Workflow { base?: string; steps: PlannerWorkflowStep[] }
 
 export const workflowPath = (docsRoot: string, project: string) => join(docsRoot, project, "done.yaml");
 
@@ -39,7 +42,7 @@ function step(raw: unknown, n: number): PlannerWorkflowStep {
 }
 
 /** The steps; none for a file that says "ignore"; undefined when the project was never asked. Throws one sentence for a bad file. */
-export function loadWorkflow(docsRoot: string, project: string): PlannerWorkflowStep[] | undefined {
+export function loadWorkflow(docsRoot: string, project: string): Workflow | undefined {
   const file = workflowPath(docsRoot, project);
   let text: string;
   try { text = readFileSync(file, "utf-8"); } catch (e) {
@@ -49,15 +52,16 @@ export function loadWorkflow(docsRoot: string, project: string): PlannerWorkflow
   try {
     const y = yaml.load(text) as Record<string, unknown> | null | undefined;
     if (!y || typeof y !== "object" || Array.isArray(y)) throw new Error("it must say 'steps:' or 'workflow: ignore'");
-    const unknown = Object.keys(y).filter((k) => k !== "steps" && k !== "workflow");
-    if (unknown.length) throw new Error(`it does not know '${unknown[0]}'. Known: steps, workflow`);
+    const unknown = Object.keys(y).filter((k) => k !== "steps" && k !== "workflow" && k !== "base");
+    if (unknown.length) throw new Error(`it does not know '${unknown[0]}'. Known: steps, base, workflow`);
     if (y.workflow !== undefined) {
       if (y.workflow !== "ignore") throw new Error("'workflow' can only be 'ignore'; list what to do under 'steps:'");
       if (y.steps !== undefined) throw new Error("it says both 'workflow: ignore' and 'steps:'");
-      return [];
+      return { steps: [] };
     }
+    if (y.base !== undefined && (typeof y.base !== "string" || !/^[\w][\w./-]*$/.test(y.base))) throw new Error("'base' must be the name of a branch");
     if (!Array.isArray(y.steps) || !y.steps.length) throw new Error("'steps:' must be a list with at least one step");
-    return y.steps.map((s, i) => step(s, i + 1));
+    return { steps: y.steps.map((s, i) => step(s, i + 1)), ...(y.base ? { base: y.base as string } : {}) };
   } catch (e) { throw new Error(`${file}: ${(e as Error).message.split("\n")[0]}`); }
 }
 
@@ -89,6 +93,17 @@ export interface CommandRun {
   /** All it prints; written anew for every run. */
   logFile: string;
   signal?: AbortSignal;
+  onStart?(proc: { pid: number; start: string }): void;
+}
+
+/** When this process started, as `ps` says it; empty when it is not there. A pid alone may be someone else's by now. */
+function startOf(pid: number): string {
+  try { return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim(); } catch { return ""; }
+}
+/** End a command an earlier daemon left behind, with what it started. Only when it is still that very process. */
+export function endLeftover(proc: { pid: number; start: string }): boolean {
+  if (!proc.start || startOf(proc.pid) !== proc.start) return false;
+  try { process.kill(-proc.pid, "SIGKILL"); return true; } catch { return false; }
 }
 
 /** Run one command in a shell of its own. Resolves on exit 0; rejects with the end of its output. Nobody is there to answer it. */
@@ -103,6 +118,7 @@ export function runCommand(command: string, o: CommandRun): Promise<void> {
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", GIT_EDITOR: "true", ...o.env },
     });
     closeSync(fd);
+    if (child.pid && o.onStart) o.onStart({ pid: child.pid, start: startOf(child.pid) });
     let why = "";
     // The whole group: what the shell started ends with it.
     const kill = (sig: NodeJS.Signals) => { try { process.kill(-child.pid!, sig); } catch { /* gone */ } };
