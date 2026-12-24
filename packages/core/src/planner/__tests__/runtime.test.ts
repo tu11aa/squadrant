@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import { createPlanner, isRelayedPrompt, taskPaneKey, type PlannerHost } from "../runtime.js";
@@ -44,7 +44,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
     toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
-    crewTier: () => "alert_only",
+    crewTier: () => "alert_only", reopenAgainMs: 4,
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
   const act = async (a: object, by: object = OP) => { s.now += 1000; const r = planner.act("alpha", a, by); await flush(); return r; };
@@ -184,6 +184,97 @@ describe("starting", () => {
     await a.act({ type: "task.drop", id: "t2" });
     ready(); await settle();
     expect(a.s.intoRole).toEqual(["t1"]);
+  });
+});
+
+describe("starting a card whose session was closed (#1325)", () => {
+  const pane = taskPaneKey("alpha", "t1");
+  /** In the backlog, its session closed; `s.activity` still says "ended" when it is started again. */
+  async function closedInBacklog() {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
+    a.s.activity[pane] = "idle";
+    await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick(); await a.tick();
+    a.s.activity[pane] = "ended";
+    await a.act({ type: "task.close-session", id: "t1" }); await a.tick();
+    expect(a.task("t1")).toMatchObject({ column: "backlog", light: "closed" });
+    a.s.calls.length = 0;
+    return a;
+  }
+  const delivered = (a: ReturnType<typeof setup>) => a.s.calls.filter((c) => c.startsWith("deliver"));
+  const goOn = expect.stringContaining("Go on from where you stopped");
+
+  it("keeps the note until the session reports that it is open", async () => {
+    const a = await closedInBacklog();
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.tick(); await a.tick();
+    expect(delivered(a)).toEqual([]);
+    expect(a.task("t1").messages.at(-1)).toMatchObject({ kind: "note", state: "pending" });
+    a.s.activity[pane] = "idle"; // its SessionStart hook came
+    await a.tick();
+    expect(delivered(a)).toEqual([goOn]);
+    a.planner.prompted("alpha", { task: "t1", text: "📨 note" });
+    expect(a.task("t1").setup).toBeUndefined();
+  });
+
+  it("gives the note up only when the session never comes", async () => {
+    const a = await closedInBacklog();
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.tick(121_000);
+    expect(a.task("t1").setup!.steps.at(-1)).toMatchObject({ key: "pickup", state: "failed" });
+    expect(a.task("t1").messages.at(-1)).toMatchObject({ state: "not-delivered", reason: expect.stringContaining("closed") });
+  });
+
+  it("also gets what it missed while it was closed, first", async () => {
+    const a = await closedInBacklog();
+    a.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: { role: "captain", via: "mcp", task: "t1" } });
+    a.crewUp("t2");
+    a.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    await a.tick();
+    expect(a.planner.task("alpha", "t1")!.messages.at(-1)).toMatchObject({ kind: "crew-report", state: "not-delivered" });
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    a.s.activity[pane] = "idle";
+    await a.tick(); await a.tick();
+    expect(delivered(a)).toEqual([expect.stringContaining("CREW DONE: built"), goOn]);
+  });
+
+  it("a new session gets nothing that was for the one before", async () => {
+    const a = await closedInBacklog();
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.tick(121_000); // the note is dropped with the reason "closed"
+    a.host.start = async (_p, t) => { a.s.calls.push(`start ${t}`); a.planner.holder("alpha", t, { role: "captain", name: t, side: t, agent: "claude", sessionId: "another" }); };
+    await a.act({ type: "task.retry", id: "t1" });
+    a.s.activity[pane] = "idle";
+    await a.tick(); await a.tick();
+    expect(delivered(a)).toEqual([expect.stringContaining("Your task (t1)")]);
+  });
+
+  it("a reopening that fails is tried three more times, with growing waits, before the step fails", async () => {
+    const a = await closedInBacklog();
+    const starts = () => a.s.calls.filter((c) => c.startsWith("start")).length;
+    a.s.fail.start = "claude did not come up";
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    expect(starts()).toBe(1);
+    expect(a.task("t1").light).toBe("starting");
+    await vi.waitFor(() => expect(a.task("t1").setup!.steps.find((x) => x.key === "start")).toMatchObject({ state: "failed", reason: "claude did not come up" }));
+    expect(starts()).toBe(4);
+    // one that works on the way is not a failure
+    const b = await closedInBacklog();
+    b.s.fail.start = "request timed out";
+    await b.act({ type: "task.move", id: "t1", to: "planning" });
+    delete b.s.fail.start;
+    await vi.waitFor(() => expect(b.task("t1").setup!.steps.at(-1)).toMatchObject({ key: "pickup", state: "running" }));
+    expect(b.s.calls).toEqual(["start t1", "start t1"]);
+    expect(b.s.operator.join()).not.toContain("failed");
+  });
+
+  it("a dropped card is not reopened any more", async () => {
+    const a = await closedInBacklog();
+    a.s.fail.start = "claude did not come up";
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.act({ type: "task.drop", id: "t1" });
+    await new Promise((r) => { setTimeout(r, 40); });
+    expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
   });
 });
 

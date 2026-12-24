@@ -993,6 +993,8 @@ Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task 
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
+**A card whose session was closed ([#1325](https://github.com/tu11aa/squadrant/issues/1325)).** Starting it again reopens that session. The message to go on, and whatever the session missed while it was closed, stay on their way until the session reports that it is open; only when the pickup step fails are they "not delivered". A reopening that fails is tried again after 5, 10 and 20 seconds before the step fails. The first start of a session is not repeated by itself: that could open a second tab.
+
 A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **child task**. Two levels only. The operator's "done" on a parent also closes its finished children, one event each, and names the open ones. A child that stays open keeps its session and asks the operator from then on.
 
 **Keeping the sessions ([#1305](https://github.com/tu11aa/squadrant/issues/1305)).** `task.done` and `task.drop` take `keepSessions` (CLI: `--keep-sessions`): no session is closed, for the card and the children that end with it, the history says so, and "Close session" closes one later. Without it they close, as below.
