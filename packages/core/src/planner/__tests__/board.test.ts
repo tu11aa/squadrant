@@ -90,3 +90,15 @@ describe("a card's worktree", () => {
     expect(x.card("t1").worktree).toBeUndefined();
   });
 });
+
+describe("a card's ticket", () => {
+  it("is the first issue link in its text", () => {
+    const x = world();
+    const of = (text: string) => { const id = x.act({ type: "task.create", title: "T", text }).task!.id; return x.card(id).ticket; };
+    expect(of("see https://github.com/o/r/issues/12.")).toEqual({ url: "https://github.com/o/r/issues/12", key: "#12" });
+    expect(of("(https://app.clickup.com/t/9001/86abc)")).toEqual({ url: "https://app.clickup.com/t/9001/86abc", key: "86abc" });
+    expect(of("https://linear.app/acme/issue/ENG-4/some-title")).toEqual({ url: "https://linear.app/acme/issue/ENG-4", key: "ENG-4" });
+    expect(of("https://acme.atlassian.net/browse/AB-7")).toEqual({ url: "https://acme.atlassian.net/browse/AB-7", key: "AB-7" });
+    expect(of("#12, and https://github.com/o/r/pull/3")).toBeUndefined();
+  });
+});

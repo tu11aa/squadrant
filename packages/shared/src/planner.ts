@@ -316,6 +316,8 @@ export interface PlannerCard extends PlannerTask {
   lastActivityAt?: number;
   /** Where the session of an open task works, when that is not the project's own checkout. */
   worktree?: string;
+  /** The first issue link in the title or the text: GitHub, ClickUp, Linear or Jira. */
+  ticket?: { url: string; key: string };
 }
 
 export interface PlannerGoalView extends PlannerGoal {

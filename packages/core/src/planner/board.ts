@@ -104,6 +104,15 @@ export interface BoardInput {
   loose: PlannerLooseSession[];
 }
 
+// The key of each is its last captured group.
+const TICKET = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+)|app\.clickup\.com\/t\/(?:\d+\/)?([\w-]+)|linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)|[\w-]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9]+-\d+))/;
+function ticketOf(t: PlannerTask): PlannerCard["ticket"] {
+  const m = TICKET.exec(`${t.title}\n${t.text}`);
+  if (!m) return undefined;
+  const key = m.slice(1).find(Boolean)!;
+  return { url: m[0], key: m[1] ? `#${key}` : key };
+}
+
 const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
 
 /** The work of a goal that has not ended: its tasks, and their children. */
@@ -136,6 +145,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today) : undefined;
     const root = pathOf.get(t.project), cwd = t.holder?.cwd;
     const worktree = !hasEnded(t) && root && cwd !== root ? cwd : undefined;
+    const ticket = ticketOf(t);
     const facts: PlannerFact[] = [];
     if (t.setup?.steps.some((s) => s.state === "failed")) facts.push("setup-failed");
     else if (open && light === "stalled") facts.push("stalled");
@@ -158,7 +168,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,
         finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,
       } } : {}),
-      ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}),
+      ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}), ...(ticket ? { ticket } : {}),
     };
   });
   return {

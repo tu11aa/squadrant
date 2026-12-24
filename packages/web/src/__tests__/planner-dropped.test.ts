@@ -98,3 +98,13 @@ describe("the PR and the worktree of a card", () => {
     expect(pr.layer()).not.toContain("<dt>Worktree</dt>");
   });
 });
+
+describe("the ticket of a card", () => {
+  it("is a link on the card and in its drawer", () => {
+    const url = "https://github.com/o/r/issues/12";
+    const { P, pl, layer } = page([card("t1", { ticket: { url, key: "#12" } })]);
+    expect(pl()).toContain('href="' + url + '"');
+    P.openCard("alpha/t1");
+    expect(layer()).toContain("<dt>Ticket</dt>");
+  });
+});
