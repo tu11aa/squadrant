@@ -12,6 +12,8 @@ import { reloadDaemonConfig } from "./config-reload.js";
 import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 import { parseThreadRef } from "../plugin-control/thread-rpc.js";
 import { plannerRequest } from "../planner/requests.js";
+import { tabOf } from "../planner/board.js";
+import { slotRoleOf } from "../daemon-config.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
@@ -38,6 +40,11 @@ export function createServer(
 ) {
   const { store, log, attachConns } = ctx;
   const { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast } = handlers;
+  /** A session that holds a task (`<project>/<task>`) is called what its tab is called. */
+  const taskLabel = (project: string, key: string): string => {
+    const t = ctx.planner?.task(project, key.slice(project.length + 1));
+    return (t && tabOf(t)) ?? key;
+  };
 
   return startServer(ctx.sockPath, {
     handler: async (msg: any) => {
@@ -72,7 +79,7 @@ export function createServer(
             const restart = a.role === "captain" ? ctx.captainRestartState?.(a.project) : undefined;
             return {
               ...a,
-              label: a.role === "captain" ? "captain" : a.role === "task" ? a.paneKey.replace(/^task:/, "") : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
+              label: a.role === "captain" ? slotRoleOf(a.project) : a.role === "task" ? taskLabel(a.project, a.paneKey.replace(/^task:/, "")) : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
               ...(restart ? { restart } : {}),
             };
           });

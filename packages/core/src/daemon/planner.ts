@@ -68,6 +68,7 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver)
       const planner = ctx.plannerHost;
       return base && planner && {
         ...base,
+        retitle: undefined, // its tab is not the slot's
         launchLine: (key) => planner.roleLaunchLine(...split(key)),
         launchFresh: async () => { throw new Error("the session is not tracked, so it cannot be restarted in place"); },
         // Before the restart the session listens where it always did; after it, on the socket of its role.

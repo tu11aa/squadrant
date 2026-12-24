@@ -34,7 +34,8 @@ function configWithProjects(projects: Record<string, ProjectConfig>): SquadrantC
 
 function makeDriver(sent: Array<{ captain: string; message: string }>, failing = new Set<string>()) {
   return {
-    async status(name: string) {
+    async status(names: string | readonly string[]) {
+      const name = [names].flat()[0] as string;
       if (failing.has(name)) throw new Error(`unreachable: ${name}`);
       return { id: name };
     },

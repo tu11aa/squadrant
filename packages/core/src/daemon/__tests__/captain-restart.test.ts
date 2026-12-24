@@ -359,3 +359,21 @@ describe("captain restart: module input state", () => {
     expect(h.sent).toEqual(["/exit"]);
   });
 });
+
+describe("titles after a restart", () => {
+  it("the workspace and the slot's tab are renamed once the launch line is typed, and a refused rename does not fail the restart", async () => {
+    const h = harness();
+    const retitle = vi.fn(async () => { expect(h.typed).toHaveLength(1); throw new Error("cmux said no"); });
+    h.host.retitle = retitle;
+    h.r.request("demo");
+    await h.ticks(4);
+    expect(retitle).not.toHaveBeenCalled();
+    exitOld(h);
+    await h.ticks(2);
+    expect(retitle).toHaveBeenCalledExactlyOnceWith("demo", SURFACE);
+    newUp(h);
+    await h.ticks(1);
+    expect(h.r.state("demo")).toBeUndefined();
+    expect(h.logs.join("\n")).toContain("old titles kept: cmux said no");
+  });
+});

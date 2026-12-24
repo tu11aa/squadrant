@@ -8,6 +8,7 @@ import type { KnowledgeKbConfig } from "./knowledge.js";
 
 export interface ProjectConfig {
   path: string;
+  /** The workspace's title. Read it through `workspaceTitle` (lib/workspace-names.ts): the old default still stands in existing configs. */
   captainName: string;
   /** @deprecated #983: exchange moved to workspacePath(project); still read for dual-read, migrate and learnings/wiki until phase 4b. */
   spokeVault: string;

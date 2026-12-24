@@ -21,6 +21,7 @@ import type { DaemonSurfaceDriver } from "../interfaces.js";
 import type { SessionActivity } from "../session-activity.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { shellQuote } from "../crew-protocol.js";
+import { slotRoleOf } from "../daemon-config.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS } from "./captain-idle.js";
 import type { CaptainHold } from "./captain-hold.js";
 import type { PluginRoute } from "../plugin-control/types.js";
@@ -52,6 +53,8 @@ export interface CaptainRestartHost {
   launchLine(project: string): Promise<string>;
   /** Paste a line into the surface and press Enter (a bare shell: no agent input-box guard). */
   typeLine(surface: PaneRef, line: string): Promise<void>;
+  /** Give the workspace and the slot's tab their current titles, once the new session is launched in it. */
+  retitle?(project: string, surface: PaneRef): Promise<void>;
   /** The surface's CMUX_* ids, read fresh from the live tree (undefined when they can't be resolved). */
   paneEnv(surface: PaneRef): Promise<Record<string, string> | undefined>;
   /** `squadrant launch <project> --fresh --headless` — closes the captain workspace; throws on failure. */
@@ -163,7 +166,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
   async function fail(project: string, job: Job, reason: string): Promise<void> {
     toPhase(job, "failed");
     job.error = reason;
-    const text = `captain restart ${project} failed: ${reason}. Messages to the captain stay held. Fix the cause, then run \`squadrant captain restart ${project}\` again (it skips the stop step once the old session is over).`;
+    const text = `captain restart ${project} failed: ${reason}. Messages to the ${slotRoleOf(project)} stay held. Fix the cause, then run \`squadrant captain restart ${project}\` again (it skips the stop step once the old session is over).`;
     log(`captain-restart ${project}: FAILED — ${reason} (delivery stays held)`);
     await deps.notify(project, text).catch((e: unknown) => log(`captain-restart ${project}: operator notice failed: ${(e as Error).message}`));
   }
@@ -200,7 +203,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       jobs.delete(project);
       deps.hold.release(project, "restart");
       const waited = Math.round((job.idleDeadline - job.phaseAt) / 60_000);
-      const text = `captain restart ${project}: gave up after ${waited} min — the captain never went idle (last: ${job.lastReason ?? "busy"}). Nothing was restarted and delivery resumed; end the turn and run \`squadrant captain restart ${project}\` again.`;
+      const text = `captain restart ${project}: gave up after ${waited} min — the ${slotRoleOf(project)} never went idle (last: ${job.lastReason ?? "busy"}). Nothing was restarted and delivery resumed; end the turn and run \`squadrant captain restart ${project}\` again.`;
       log(`captain-restart ${project}: ${text}`);
       await deps.notify(project, text).catch(() => {});
       return;
@@ -328,6 +331,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       }
       try { await host.typeLine(surface, exports + line); } catch (e) { await fail(project, job, `typing the launch command failed: ${(e as Error).message}`); return; }
       job.launchedAt = now();
+      await host.retitle?.(project, surface).catch((e: unknown) => log(`captain-restart ${project}: old titles kept: ${(e as Error).message}`));
       log(`captain-restart ${project}: launch command typed into ${surface.workspaceId}/${surface.surfaceId}`);
       return;
     }

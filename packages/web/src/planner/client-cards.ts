@@ -18,7 +18,8 @@ function hz(g){return HZ.filter(function(h){return h[0]===g.horizon;})[0];}
 function grp(){return M.groups.filter(function(g){return g.id===V.group;})[0];}
 function names(col){return (COLS.filter(function(k){return k[0]===col;})[0]||[0,'Dropped'])[1];}
 function whenName(w){return WHEN.filter(function(x){return x[0]===w;})[0][1];}
-function holderName(c){return c.holder?c.holder.role+' '+c.holder.name:'nobody';}
+// A captain is called what its tab is called.
+function holderName(c){return !c.holder?'nobody':c.holder.role==='captain'?'⚓ '+c.project+':'+c.holder.name:c.holder.role+' '+c.holder.name;}
 function btn(act,label,o){o=o||{};return '<button type="button" class="btn sm'+(o.pri?' pri':'')+(o.ghost?' ghost':'')+'" data-act="'+act+'"'+(o.c?' data-id="'+esc(keyOf(o.c))+'"':'')+(o.x||'')+'>'+label+'</button>';}
 function safeUrl(u){return /^https?:\/\//.test(u)?u:'';}
 
@@ -26,7 +27,7 @@ function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0
  return '<div class="band'+(long?' long':'')+'" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'" title="'+L[0]+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?(long?ago(at,S.now).replace('yesterday','1 d').replace(' days ago',' d').replace(' min',' m'):ago(at,S.now)):'')+'</span></div>';}
 function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal: '+esc(g.text)+'">'+ic('target',12)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
- if(c.holder)o+='<span class="b" title="'+esc(c.holder.name+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
+ if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
  if(!ended(c)&&c.due)o+='<span class="b'+(c.due<=today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,today)+'</span>';
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b'+(c.pr.state==='merged'?' good':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
@@ -117,8 +118,14 @@ function goalsHtml(){
  return '<section class="gg" data-hz="'+h[0]+'" data-k="hz:'+h[0]+'" title="Drop a card on this box to make it due '+(h[0]==='day'?'today':h[1].toLowerCase())+'. Drop it on a goal to link it." style="--c:'+h[2]+'"><div class="gg-h"><i></i>'+h[1]+'<span class="lbl">'+L.length+'</span><span class="r"><button type="button" class="btn sm" data-gact="add" data-g="'+h[0]+'" aria-label="Add a goal for '+h[1]+'">'+ic('plus',13)+'Goal</button></span></div><div class="gl">'+L.map(goalChip).join('')+(S.addg===h[0]?'<form class="goal" id="gform" style="--c:'+h[2]+'"><input id="gin" aria-label="New goal" autocomplete="off" placeholder="What do you want to reach?" style="width:100%;box-sizing:border-box;border:0;background:none;outline:0;font:650 13.5px var(--round)"><div class="gm">Enter saves. Drag cards onto it afterwards.</div></form>':'')+(!L.length&&S.addg!==h[0]?'<span class="lbl">No goal yet.</span>':'')+'</div></section>';}).join('')+'</aside>';}
 function goalSel(c){var g=goalOf(M,c);
  if(c.parent)return g?'<span class="b p" style="--c:'+hz(g)[2]+'">'+ic('target',12)+esc(g.text)+'</span> <span class="lbl">from its parent</span>':'<span class="lbl">none, its parent has no goal</span>';
- var scope=M.scope[c.project];
- return '<select id="d-goal" data-goalsel="'+esc(keyOf(c))+'" data-v="'+(g?esc(g.id):'')+'" aria-label="Goal of this card"><option value="">No goal</option>'+HZ.map(function(h){var L=goalsIn(M,scope,h[0]).filter(function(x){return x.state==='open'||g===x;});return L.length?'<optgroup label="'+h[1]+'">'+L.map(function(x){return '<option value="'+esc(x.id)+'"'+(g===x?' selected':'')+'>'+esc(x.text)+'</option>';}).join('')+'</optgroup>':'';}).join('')+'</select>';}
+ return '<select id="d-goal" data-goalsel="'+esc(keyOf(c))+'" data-v="'+(g?esc(g.id):'')+'" aria-label="Goal of this card">'+goalOpts(M.scope[c.project],g)+'</select>';}
+/** "No goal", then the open goals by period; g is the picked one, listed even when it is reached. */
+function goalOpts(scope,g){return '<option value="">No goal</option>'+HZ.map(function(h){var L=goalsIn(M,scope,h[0]).filter(function(x){return x.state==='open'||g===x;});return L.length?'<optgroup label="'+h[1]+'">'+L.map(function(x){return '<option value="'+esc(x.id)+'"'+(g===x?' selected':'')+'>'+esc(x.text)+'</option>';}).join('')+'</optgroup>':'';}).join('');}
+/** The goal picked in the form, while it is open and in the group of the chosen project. m.g is its goal key: ids are numbered per group. */
+function formGoal(m){return M.board.goals.filter(function(g){return g.scope+'/'+g.id===m.g&&g.scope===M.scope[m.p]&&g.state==='open';})[0];}
+function goalField(m){var scope=M.scope[m.p],g=formGoal(m);
+ if(!M.board.goals.some(function(x){return x.scope===scope&&x.state==='open';}))return '';
+ return '<label class="f" data-k="goal"><span>Goal <small>optional</small></span><select id="ng" data-v="'+(g?esc(g.id):'')+'">'+goalOpts(scope,g)+'</select></label>';}
 
 function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative"><button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),docs=full?full.docs:[],tab=S.tab==='subs'&&!kids.length?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
@@ -174,7 +181,7 @@ function modalHtml(){var m=S.modal,g=grp(),no=!m.d;
  return '<div class="scrim" data-close="1" data-k="modal"><form class="modal" id="newf" role="dialog" aria-modal="true" aria-label="'+(m.goal?'Plan this goal':'New card')+'"><button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button><h2>'+(m.goal?'Plan this goal':'New card')+'</h2>'+(m.goal?'<p class="lbl" style="margin:-8px 0 14px">The card is linked to the goal. A captain writes the plan in phases, and you approve it before work starts.</p>':'')+
  '<label class="f"><span>What is the task?</span><textarea id="nt" required placeholder="Describe it the way you would tell a captain">'+esc(m.t)+'</textarea></label>'+
  '<div class="two"><label class="f"><span>Project</span><select id="np" data-v="'+esc(m.p)+'">'+g.projects.map(function(p){return opt(p,p,m.p);}).join('')+'</select></label>'+
- '<label class="f"><span>Due <small>optional</small></span><select id="nd" data-v="'+m.d+'">'+[['','No date, goes to the backlog'],['today','Today'],['tomorrow','Tomorrow'],['week','This week'],['month','This month']].map(function(o){return opt(o[0],o[1],m.d);}).join('')+'</select></label></div>'+
+ '<label class="f"><span>Due <small>optional</small></span><select id="nd" data-v="'+m.d+'">'+[['','No date, goes to the backlog'],['today','Today'],['tomorrow','Tomorrow'],['week','This week'],['month','This month']].map(function(o){return opt(o[0],o[1],m.d);}).join('')+'</select></label></div>'+goalField(m)+
  '<label class="f"><span>How hard is it? <small>optional</small></span><select id="nh" data-v="'+m.h+'">'+opt('','Let the butler read it and decide',m.h)+opt('easy','Easy: a crew does it, no plan',m.h)+opt('hard','Hard: a captain plans it first',m.h)+'</select></label>'+
  '<label class="chk'+(no?' off':'')+'"><input type="checkbox" id="ns" data-v="'+(m.s&&!no?1:'')+'"'+(m.s&&!no?' checked':'')+(no?' disabled':'')+'><span><b>Start now</b><small>'+(no?'Pick a due date first. Without one the card waits in the backlog.':m.h?'The daemon starts a '+(m.h==='hard'?'captain':'crew')+' for it.':butlerUp(m.p)?'The butler of '+esc(m.p)+' judges it, then a session starts.':'The butler of '+esc(m.p)+' is not running. Say how hard it is, or start the butler first.')+'</small></span></label>'+
  '<div class="foot"><button type="button" class="btn ghost" data-close="1" data-k="cancel">Cancel</button><button class="btn pri">Create card</button></div></form></div>';}

@@ -31,42 +31,19 @@ When the user gives a task for a project:
 ### 1. Identify project
 Match to `~/.config/squadrant/config.json`.
 
-### 2. Check for captain workspace
+### 2. Launch or reuse the workspace
 ```bash
-squadrant runtime list
+squadrant launch <project> --headless
 ```
-**CRITICAL:** Match the EXACT `captainName` from config. `Brove` ≠ `⚓ brove-captain`.
+It finds the project's workspace under its current or an older title, leaves a session of today running, and closes and reopens one from a previous day (`↻ new day — starting fresh session`). Never look for the workspace by a title of your own making, and never open one by hand: a second one next to it splits the project.
 
-### 3. Freshness gate (run BEFORE deciding to reuse)
-A name match is **not** sufficient — the workspace may be holding a session from a previous day. Check `sessions.json` against today before reusing:
-```bash
-TODAY=$(date +%Y-%m-%d)
-S="${SQUADRANT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/squadrant}/sessions.json"
-[ -f "$S" ] || S="$HOME/.config/squadrant/sessions.json"  # pre-#983 location
-LAST=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('workspaces',{}).get('{captainName}',{}).get('lastLaunched',''))" "$S" 2>/dev/null)
-[ "$LAST" = "$TODAY" ] && echo "fresh" || echo "stale"
-```
-- `fresh` → reuse the existing workspace, proceed to step 5.
-- `stale` (or no entry) → close the existing workspace, then go to step 4 to respawn so `spawn-workspace.sh` runs its `↻ new day — starting fresh session` path:
-  ```bash
-  squadrant runtime stop <project>
-  ```
-
-Never skip this gate when a workspace was found by name — that's how stale captains get reused.
-
-### 4. Spawn captain (missing or stale)
-```bash
-~/.config/squadrant/scripts/spawn-workspace.sh "{captainName}" "{projectPath}"
-```
-Wait a few seconds, then `squadrant runtime list` again to get its ref. Confirm the spawn logged `↻ new day — starting fresh session` (or a clean first-launch) before sending work.
-
-### 5. Send the task
+### 3. Send the task
 ```bash
 squadrant runtime send <project> "Task description with all context"
 ```
 
-### 6. Report back
-"Delegated to {captainName}."
+### 4. Report back
+"Delegated to the captain of <project>." (`squadrant commander status` says if a commander sits there instead.)
 
 ## Checking Status
 

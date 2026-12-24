@@ -63,7 +63,7 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   // A first try that never got a conversation left its record behind (one that has a conversation is reopened above).
   const stale = readSideRecord(stateRoot(), project, name);
   if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
-  const { config, deps } = sideDeps(project, agent, "captain", brief);
+  const { config, deps } = sideDeps(project, agent, "captain", brief, name);
   await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
     ...deps,
     beforeLaunch: async (rec) => {
@@ -79,7 +79,7 @@ export async function resumeTaskSession(project: string, id: string, message?: s
   if (!h) throw new Error(`${id} has no session`);
   if (h.crewTaskId) { await runCrewResume(project, h.crewTaskId, message ? { message } : {}); return; }
   const rec = sideRecordOf(t);
-  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic);
+  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic, rec.name);
   // From here on it runs in a tab squadrant opened.
   await setHolder(t, { role: h.role === "captain" ? "captain" : "crew", name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd });
   await coreRunSideResume({ project, name: rec.name, ...(message ? { message } : {}) }, config, deps);
@@ -89,7 +89,7 @@ export async function resumeTaskSession(project: string, id: string, message?: s
 export async function roleLaunchLine(project: string, id: string): Promise<string> {
   const { task: t, brief } = await plannerBrief(project, id);
   const rec = sideRecordOf(t);
-  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic);
+  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic, rec.name);
   const socket = pinSideSocket(rec);
   const { initPath } = writeSideInitPrompt({
     stateRoot: stateRoot(), project, name: rec.name,

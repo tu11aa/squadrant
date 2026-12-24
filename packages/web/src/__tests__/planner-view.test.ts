@@ -1,6 +1,7 @@
 // #1269: what the board shows and where. VIEW_SCRIPT is the page's own text, run here as it is.
 import { describe, expect, it } from "vitest";
 import { PLANNER_MOVES, PLANNER_STAYS } from "@squadrant/shared";
+import { CARD_SCRIPT } from "../planner/client-cards.js";
 import { VIEW_SCRIPT } from "../planner/view.js";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -186,4 +187,10 @@ it("words for dates and titles", () => {
   expect([10_000, 5 * 6e4, 26 * HOUR, 80 * HOUR].map((ms) => V.boardAge(NOW - ms, NOW))).toEqual(["a moment ago", "5 min ago", "yesterday", "3 days ago"].map((a) => `This is the board of ${a}.`));
   expect(V.titleOf("  Fix it\nand more ")).toBe("Fix it");
   expect(V.titleOf(`${"word ".repeat(30)}`)).toMatch(/^word .*word…$/);
+});
+
+it("a captain is called what its tab is called", () => {
+  const { holderName } = new Function("M", "S", `${VIEW_SCRIPT}${CARD_SCRIPT}; return {holderName};`)(model([]), {}) as Any;
+  const held = (role: string) => card("t1", { holder: { role, name: "t1-test-task", agent: "claude" } });
+  expect([holderName(held("captain")), holderName(held("crew")), holderName(card("t2"))]).toEqual(["⚓ alpha:t1-test-task", "crew t1-test-task", "nobody"]);
 });

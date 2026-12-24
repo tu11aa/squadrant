@@ -84,6 +84,10 @@ export async function fetchRouterCredentials(
   return creds;
 }
 
+/** #1298: a task's crew carries the task id in its name, so its tab and its session say which task it is. */
+export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string): string =>
+  !given ? sessionName(t.id, t.title) : given === t.id || given.startsWith(`${t.id}-`) ? given : `${t.id}-${given}`;
+
 /** `opts.originProject` (#1195): a cross-project dispatch records the crew's task
  *  under the origin so its outcome reports back there; the result carries that record. */
 export async function runCrewSpawn(
@@ -107,7 +111,7 @@ export async function runCrewSpawn(
   // The daemon passes the whole brief; a crew started by hand gets its goal line here.
   const { brief } = await plannerBrief(input.project, t.id);
   try {
-    const pane = await spawnCrew({ ...input, name: input.name ?? sessionName(t.id, t.title), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
+    const pane = await spawnCrew({ ...input, name: crewNameFor(t, input.name), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
     if (!internal) await squadrantdCall({ kind: "planner-start-ok", project: input.project, task: t.id });
     return pane;
   } catch (e) {

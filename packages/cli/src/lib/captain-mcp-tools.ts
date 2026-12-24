@@ -3,7 +3,7 @@
 // (SQUADRANT_ROLE=captain, no crew id): a commander and the sessions that hold a task see the task-record tools (#1298), crews see `crew_signal_*` alone; thread, side and plain sessions see no tools (#1103).
 // Deliberately absent (operator in the loop): crew approve/merge, crew answer, crew close --force, config/profile edits.
 import { stripVTControlCharacters } from "node:util";
-import { loadConfig, stateRoot } from "@squadrant/shared";
+import { loadConfig, slotRole, stateRoot } from "@squadrant/shared";
 import { resolveCurrentProject, readUndelivered, crewSendLine, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
@@ -236,7 +236,7 @@ export function createCaptainTools(): CaptainTool[] {
       description: "Fire-and-forget message into another project's captain. Same as `squadrant ping`.",
       fields: { project: TARGET, message: { type: "string", description: "Message to deliver." } },
       async run(a, p, d) {
-        return formatPingResult(p, await d.runPing(p, need(a, "message")));
+        return formatPingResult(p, await d.runPing(p, need(a, "message")), slotRole(loadConfig().projects[p]));
       },
     },
     {

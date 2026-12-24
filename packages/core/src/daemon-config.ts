@@ -1,4 +1,4 @@
-import { loadConfig, getDefaultConfig, type SquadrantConfig } from "@squadrant/shared";
+import { loadConfig, getDefaultConfig, slotRole, type SlotRole, type SquadrantConfig } from "@squadrant/shared";
 
 let lastGood: SquadrantConfig | undefined;
 let lastReported: string | undefined;
@@ -19,3 +19,6 @@ export function loadConfigOrLastGood(configPath?: string): SquadrantConfig {
     return lastGood ?? getDefaultConfig();
   }
 }
+
+/** What the session in a project's slot is called in a text for people. */
+export const slotRoleOf = (project: string): SlotRole => slotRole(loadConfigOrLastGood().projects?.[project]);

@@ -36,7 +36,7 @@ export async function selectCaptainsInteractive(
 
   if (yesterdayEntries.length === 0) {
     const result = await checkbox({
-      message: "Select captains to launch:",
+      message: "Select workspaces to launch:",
       choices: entries.map(e => ({
         name: `${e.captainName} (${e.projectName})`,
         value: e.projectName,
@@ -59,7 +59,7 @@ export async function selectCaptainsInteractive(
   ];
 
   const result = await checkbox({
-    message: "Select captains to launch:",
+    message: "Select workspaces to launch:",
     choices: initialChoices,
     pageSize: 20,
   });
@@ -67,7 +67,7 @@ export async function selectCaptainsInteractive(
   if (result.includes("__show_all__")) {
     const allChecked = yesterdayEntries.map(e => e.projectName);
     const result2 = await checkbox({
-      message: "Select captains to launch (all projects):",
+      message: "Select workspaces to launch (all projects):",
       choices: [
         new Separator("── Opened yesterday ──"),
         ...yesterdayEntries.map(e => ({
