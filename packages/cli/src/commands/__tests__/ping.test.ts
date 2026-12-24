@@ -245,6 +245,6 @@ describe("formatPingResult (#667 slice 4)", () => {
 
   it("says gone — evidence the captain is dead, replacing a screen read", () => {
     expect(formatPingResult("demo", { status: "gone" }))
-      .toBe("⚠ Captain for 'demo' is not reachable — fell back to its pane mailbox");
+      .toBe("⚠ The captain of 'demo' is not reachable — fell back to its pane mailbox");
   });
 });

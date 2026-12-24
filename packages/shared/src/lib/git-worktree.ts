@@ -23,6 +23,8 @@ export interface WorktreeSpec {
   name: string;
   /** Branch to base the new crew branch on (GitFlow: "develop"). */
   base: string;
+  /** #1298: a second try of the same task goes on in the worktree the first one made. */
+  reuse?: boolean;
 }
 
 /** Deterministic worktree path: <repoRoot>/<worktreeDir>/<project>-<name>. */
@@ -96,6 +98,10 @@ export function addWorktree(spec: WorktreeSpec): string {
   ensureSpotlightExcluded(spec.repoRoot, spec.worktreeDir);
 
   const originalBranch = crewBranch(spec.name);
+  if (spec.reuse) {
+    const own = worktreePath(spec.repoRoot, spec.worktreeDir, spec.project, spec.name);
+    if (fs.existsSync(own) && worktreeBranch(own) === originalBranch) return own;
+  }
 
   let targetName = spec.name;
   let targetBranch = originalBranch;
@@ -344,6 +350,30 @@ const isGeneratedUntracked = ([xy, file]: [string, string]) =>
 /** #649: files that would be destroyed by removing this worktree (minus untracked squadrant-generated ones, #889). */
 export function worktreeDirtyFiles(wtPath: string): string[] {
   return worktreeStatus(wtPath).filter((e) => !isGeneratedUntracked(e)).map(([, file]) => file);
+}
+
+/** Ignored files that any build or install makes again. */
+const REGENERATED = /(^|\/)(node_modules|\.squadrant\/evidence|dist|build|out|coverage|target|__pycache__|\.venv|\.next|\.turbo|\.cache|\.DS_Store|[^/]+\.(tsbuildinfo|log|pyc))\/?$/;
+
+/**
+ * Why removing this worktree could lose work, or undefined when nothing in it exists only there: files that are not
+ * committed (ignored ones too, unless a build makes them again) and commits that only its own branch has and no
+ * remote. When git cannot say, that is a reason too.
+ */
+export function worktreeUnsaved(wtPath: string): string | undefined {
+  const git = (...args: string[]) => execFileSync("git", ["-C", wtPath, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).toString();
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? " is" : "s are"}`;
+  try {
+    const files = git("status", "--porcelain", "--untracked-files=all", "--ignored=matching").split("\n").filter(Boolean)
+      .filter((l) => !(l.startsWith("??") || l.startsWith("!!")) || !(SQUADRANT_GENERATED_PATHS.includes(l.slice(3)) || (l.startsWith("!!") && REGENERATED.test(l.slice(3)))));
+    if (files.length) return `${count(files.length, "file")} not committed`;
+    const branch = git("rev-parse", "--abbrev-ref", "HEAD").trim();
+    const commits = Number(git("rev-list", "--count", "HEAD", "--not", "--remotes", `--exclude=${branch}`, "--branches"));
+    if (commits) return `${count(commits, "commit")} on no remote`;
+    return undefined;
+  } catch {
+    return "git could not read it";
+  }
 }
 
 /** #889: delete untracked squadrant-generated files so `git worktree remove` (no --force) can proceed. */

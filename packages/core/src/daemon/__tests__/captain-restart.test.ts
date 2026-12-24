@@ -18,7 +18,7 @@ function session(over: Partial<SessionActivity> = {}): SessionActivity {
   };
 }
 
-function harness(o: { plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
+function harness(o: { keepsSession?: boolean; box?: () => "empty" | "draft" | "dialog" | undefined; plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
   let t = 1_000;
   const logs: string[] = [];
   const notices: string[] = [];
@@ -39,6 +39,7 @@ function harness(o: { plugin?: unknown; agent?: string; screens?: string[]; send
     paneEnv: async () => ({ CMUX_WORKSPACE_ID: "WS-UUID", CMUX_SURFACE_ID: "SF-UUID" }),
     launchFresh: vi.fn(async () => {}),
     captainSocket: () => OLD_SOCK,
+    ...(o.keepsSession ? { inputState: async () => (o.box ? o.box() : "empty" as const) } : {}),
     socketLive: async (p) => live.has(p),
     processAlive: (pid) => alive.has(pid),
   };
@@ -51,6 +52,7 @@ function harness(o: { plugin?: unknown; agent?: string; screens?: string[]; send
     plugin: o.plugin as never,
     signal: (pid) => { signals.push(pid); },
     channelExpected: () => o.channel ?? true,
+    ...(o.keepsSession ? { keepsSession: true } : {}),
     host: () => host,
     notify: async (_p, text) => { notices.push(text); },
     now: () => t,
@@ -74,6 +76,49 @@ function newUp(h: ReturnType<typeof harness>) {
   h.set(session({ sessionId: "new", pid: 200, activity: "idle" }));
   h.live.add(OLD_SOCK);
 }
+
+describe("restart into a role, same conversation (#1298)", () => {
+  it("ends the process with SIGTERM, types nothing into the live session, and is up when a new process has the same id", async () => {
+    const h = harness({ keepsSession: true });
+    h.r.request("demo");
+    await h.ticks(2);
+    expect([h.signals, h.sent]).toEqual([[100], []]);
+    await h.ticks(2);
+    expect(h.typed).toEqual([]); // still ending
+    exitOld(h);
+    await h.ticks(2);
+    expect(h.typed).toHaveLength(1);
+    h.live.add(OLD_SOCK);
+    h.set(session({ pid: null, activity: "starting" })); // SessionStart(resume): same id, process not known yet
+    await h.ticks(1);
+    expect(h.r.state("demo")?.phase).toBe("relaunching");
+    h.set(session({ pid: 200, procStart: "Mon Dec  1 11:00:00 2026" }));
+    await h.ticks(1);
+    expect(h.r.state("demo")).toBeUndefined();
+  });
+  it("waits for text that was typed and not sent, and gives up when it cannot see the box", async () => {
+    let box: "draft" | "empty" | undefined = "draft";
+    const h = harness({ keepsSession: true, box: () => box });
+    h.r.request("demo");
+    await h.ticks(10);
+    expect(h.signals).toEqual([]);
+    box = "empty";
+    await h.ticks(2);
+    expect(h.signals).toEqual([100]);
+    const blind = harness({ keepsSession: true, box: () => undefined });
+    blind.r.request("demo");
+    await blind.ticks(30);
+    expect(blind.signals).toEqual([]);
+    expect(blind.r.state("demo")).toMatchObject({ phase: "failed", error: expect.stringContaining("could not be read") });
+  });
+  it("never stops a session with an open question or dialog", async () => {
+    const h = harness({ keepsSession: true });
+    h.set(session({ activity: "waiting" }));
+    h.r.request("demo");
+    await h.ticks(5);
+    expect(h.signals).toEqual([]);
+  });
+});
 
 describe("captain restart (#1179)", () => {
   it("quick: holds delivery at once, waits for idle, /exit, waits for the end + socket release, types the launch line, lifts once the new session is up", async () => {
@@ -312,5 +357,23 @@ describe("captain restart: module input state", () => {
     h.r.request("demo");
     await h.ticks(6);
     expect(h.sent).toEqual(["/exit"]);
+  });
+});
+
+describe("titles after a restart", () => {
+  it("the workspace and the slot's tab are renamed once the launch line is typed, and a refused rename does not fail the restart", async () => {
+    const h = harness();
+    const retitle = vi.fn(async () => { expect(h.typed).toHaveLength(1); throw new Error("cmux said no"); });
+    h.host.retitle = retitle;
+    h.r.request("demo");
+    await h.ticks(4);
+    expect(retitle).not.toHaveBeenCalled();
+    exitOld(h);
+    await h.ticks(2);
+    expect(retitle).toHaveBeenCalledExactlyOnceWith("demo", SURFACE);
+    newUp(h);
+    await h.ticks(1);
+    expect(h.r.state("demo")).toBeUndefined();
+    expect(h.logs.join("\n")).toContain("old titles kept: cmux said no");
   });
 });

@@ -40,7 +40,7 @@ export class DaemonCmux {
     catch { return null; }
   }
 
-  async findWorkspaceId(name: string): Promise<string | null> {
+  async findWorkspaceId(name: string | readonly string[]): Promise<string | null> {
     try {
       const ref = await this.driver.status(name);
       return ref?.id ?? null;

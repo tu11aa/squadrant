@@ -4,7 +4,7 @@
 // through the pane, behind the same send guard as every other pane delivery
 // (draft / modal / no-box all defer via DeferDelivery).
 import { loadConfigOrLastGood } from "../daemon-config.js";
-import type { PaneRef } from "@squadrant/shared";
+import { targetTitles, type PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { discoverCaptainSurface } from "./delivery-loop.js";
@@ -104,17 +104,12 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
    *  SessionStart hook (or the lapse) ends the window. #1179: one hold, shared with restart. */
   const holds = deps.hold ?? createCaptainHold({ now });
 
-  const titleFor = (project: string): string => {
-    if (deps.captainTitle) return deps.captainTitle(project);
-    const cfg = loadConfigOrLastGood();
-    return project === cfg.commandName ? cfg.commandName : (cfg.projects?.[project]?.captainName ?? `${project}-captain`);
-  };
-
   async function resolveSurface(project: string): Promise<PaneRef | null> {
-    const title = titleFor(project);
-    const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(title) : null;
+    const own = deps.captainTitle?.(project);
+    const titles = own ? { workspace: own, tab: own } : targetTitles(loadConfigOrLastGood(), project);
+    const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(titles.workspace) : null;
     if (!wsId) return deps.injectedSurfaces?.[project] ?? null;
-    return discoverCaptainSurface(await cmux.listSurfaces(wsId), title) ?? deps.injectedSurfaces?.[project] ?? null;
+    return discoverCaptainSurface(await cmux.listSurfaces(wsId), titles.tab) ?? deps.injectedSurfaces?.[project] ?? null;
   }
 
   /** Queue (or re-arm) a compact for the project's captain; returns immediately. */
@@ -137,13 +132,16 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     tell(project, `CAPTAIN COMPACT UNCONFIRMED — no finish signal within ${Math.round(holdMs / 60_000)}min; delivery resumes now.`);
   });
   /** #1245: one captain mailbox line (best effort; absent notify ⇒ log only). */
-  function tell(project: string, text: string): void {
-    void Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+  function tell(project: string, text: string): Promise<unknown> {
+    return Promise.resolve(deps.notify?.(project, text)).catch(() => {});
   }
+  /** SessionStart(compact) arrived: the captain is compacted, whatever a module result says later. */
+  const finished = new Set<string>();
   const dropCompact = (project: string) => { holds.release(project, "compact"); };
 
   /** #1015: SessionStart(source=compact) arrived for this captain — the window is over. */
   function compactDone(project: string): void {
+    finished.add(project);
     if (holds.release(project, "compact")) log(`captain-compact ${project}: compact finished — delivery resumed`);
   }
 
@@ -214,6 +212,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       catch (e) { log(`captain-compact ${project}: plugin offer failed (${(e as Error).message}) — typed path`); }
       if (offer?.picked) {
         pending.delete(project);
+        finished.delete(project);
         // The hold stays until the result; a restart that took it meanwhile keeps it.
         let lapsed = false;
         if (!holdCompact(project, () => { lapsed = true; })) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
@@ -237,9 +236,9 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
             }
             return;
           }
-          // A hold already released (SessionStart(compact), lapse) or taken by a restart is not ours to drop; the notice still goes.
+          // A hold already released (lapse) or taken by a restart is not ours to drop; the notice still goes.
           // SessionStart(compact) already ended the hold (a DONE-equivalent): a NOT RUN now would contradict it, so log only.
-          if (!holds.release(project, "compact") && !lapsed) { log(`captain-compact ${project}: plugin ${r.status} after the hold ended — no notice`); return; }
+          if (!holds.release(project, "compact") && !lapsed && finished.has(project)) { log(`captain-compact ${project}: plugin ${r.status} after the hold ended — no notice`); return; }
           const why = (r.reason ?? r.status).replace(/\.$/, "");
           log(`captain-compact ${project}: plugin ${r.status} (${why}) — not compacted`);
           tell(project, `CAPTAIN COMPACT NOT RUN — ${why}. Nothing was compacted.`);
@@ -307,5 +306,12 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     } finally { ticking = false; }
   }
 
-  return { request, tick, holdsDelivery, compactDone, resolveSurface, pendingCount: () => pending.size };
+  /** #1306: the queue is in memory; a daemon that stops says what it will never run. */
+  async function abandon(): Promise<void> {
+    const lost = [...pending.keys()];
+    pending.clear();
+    await Promise.all(lost.map((project) => tell(project, "CAPTAIN COMPACT NOT RUN — the daemon stopped before it ran. Nothing was compacted.")));
+  }
+
+  return { request, abandon, tick, holdsDelivery, compactDone, resolveSurface, pendingCount: () => pending.size };
 }

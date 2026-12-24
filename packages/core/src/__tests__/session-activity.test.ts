@@ -57,6 +57,15 @@ describe("ActivityTracker — identity and rebind", () => {
     expect(t.get(PANE)!.sessionId).toBe("S2");
   });
 
+  it("a session bound to its next task leaves the one before, and its file is read for the new one (#1269)", () => {
+    const t = new ActivityTracker();
+    const task = (id: string, at: number) => t.applyHook(hook({ event: "SessionStart", source: "resume", role: "task", paneKey: `task:p/${id}`, at }));
+    task("t1", 50); t.applyFile(file({ at: 60 }));
+    task("t2", 70); t.applyFile(file({ at: 80 }));
+    expect(t.get("task:p/t1")).toBeUndefined();
+    expect(t.get("task:p/t2")).toMatchObject({ activity: "idle", pid: 10 });
+  });
+
   it("two panes never share state even when their cmux workspace would be the same", () => {
     const t = new ActivityTracker();
     start(t);

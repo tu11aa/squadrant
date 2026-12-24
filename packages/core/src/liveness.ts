@@ -22,7 +22,7 @@ export type HealthState = "alive" | "stale" | "gone" | "stopped" | "unknown";
 export interface ComponentHealth {
   kind: ComponentKind;
   project: string;
-  /** crew name / captain name / "command". */
+  /** crew name / workspace title (captain) / "command". */
   ref: string;
   state: HealthState;
   /** epoch ms of last evidence of life, or null when there is no timestamp
@@ -32,6 +32,8 @@ export interface ComponentHealth {
   detail?: string;
   /** true when a delivery queue has crossed its maxDefers retry threshold (#715) */
   stuck?: boolean;
+  /** Who a "captain" row is about, when the slot runs the commander. */
+  role?: "commander";
 }
 
 // Crews legitimately idle for long (24h interactive budget), so the surface uses
@@ -96,6 +98,7 @@ export function projectHealth(input: {
   project: string;
   now: number;
   captainName: string;
+  commander?: boolean;
   /** Delivery-loop captain surface state. See docs above. Ignored when `captainState` is supplied. */
   captainStopped: boolean | null;
   /** Registry-derived captain state (Task 4+). Wins over `captainStopped` when present. */
@@ -112,6 +115,7 @@ export function projectHealth(input: {
   captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: DeliverDeferReason };
 }): ComponentHealth[] {
   const { project, now, captainName, captainStopped, commandPresent, crews } = input;
+  const who = input.commander ? "commander" : "captain";
   const out: ComponentHealth[] = [];
 
   // ── captain ────────────────────────────────────────────────────────────
@@ -125,11 +129,12 @@ export function projectHealth(input: {
     kind: "captain",
     project,
     ref: captainName,
+    ...(input.commander ? { role: "commander" as const } : {}),
     state: captainState,
     lastSeenMs: null,
     detail:
-      captainState === "stopped" ? "captain workspace closed — crews reaped; delivery paused" :
-      captainState === "gone" ? "captain process died (crash) — crews reaped" :
+      captainState === "stopped" ? "workspace closed — crews reaped; delivery paused" :
+      captainState === "gone" ? `${who} process died (crash) — crews reaped` :
       deferral?.stuck ? `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})` :
       undefined,
   });
@@ -141,7 +146,7 @@ export function projectHealth(input: {
     "alive";
 
   const deliveryDetail =
-    captainState === "stopped" ? "delivery paused (captain stopped)" :
+    captainState === "stopped" ? `delivery paused (${who} stopped)` :
     deferral?.stuck ? `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})` :
     deferral && deferral.maxDeferCount > 0 ? `delivery deferred (${deferral.maxDeferCount} retries, reason: ${deferral.reason ?? "unknown"})` :
     undefined;

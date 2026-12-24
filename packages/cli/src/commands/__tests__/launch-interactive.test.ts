@@ -77,7 +77,7 @@ describe("selectCaptainsInteractive", () => {
 
     // Verify the checkbox was called with yesterday's entries pre-checked + "Show all"
     const callArgs = mockCheckbox.mock.calls[0][0];
-    expect(callArgs.message).toContain("Select captains to launch");
+    expect(callArgs.message).toContain("Select workspaces to launch");
     const choices = callArgs.choices;
     // The "Show all" entry is present
     expect(choices.some((c: { value: string }) => c.value === "__show_all__")).toBe(true);

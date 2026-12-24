@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { InteractiveHookAdapter } from "./types.js";
 import type { ControlEvent } from "@squadrant/shared";
+import { PERMISSION_ECHO_REASON } from "@squadrant/core";
 
 // PostToolUse fires after EVERY tool call mid-turn — it is the only liveness
 // signal that refreshes the heartbeat while a crew is still working.
@@ -683,7 +684,7 @@ export function mapClaudeHookToEvent(
     case "Notification": {
       const cls = classifyNotification(payload);
       if (cls.kind === "blocked") {
-        return { type: "task.blocked", id: taskId, reason: "crew awaiting permission (notification hook)", question: cls.question!, permission: true };
+        return { type: "task.blocked", id: taskId, reason: PERMISSION_ECHO_REASON, question: cls.question!, permission: true };
       }
       if (cls.kind === "idle") {
         // Background tasks/crons still running (#762): the crew is waiting on them, not idle.

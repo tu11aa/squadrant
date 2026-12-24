@@ -6,7 +6,7 @@
 
 import { Command } from "commander";
 import chalk from "chalk";
-import { loadConfig, resolveCaptainChannelMode, stateRoot as defaultStateRoot, DAEMON_SOCK_PATH } from "@squadrant/shared";
+import { loadConfig, slotRole, type SlotRole, resolveCaptainChannelMode, stateRoot as defaultStateRoot, DAEMON_SOCK_PATH } from "@squadrant/shared";
 import { currentSenderLabel } from "../lib/sender-label.js";
 import { appendCaptainMessage, deliverToCaptain, frameMessage, isValidSender, sendRequest, type DeliveryOutcome, describeOutcome, type ControlChannel } from "@squadrant/core";
 import { buildRegistry, resolveTarget, needRef } from "./runtime.js";
@@ -20,7 +20,7 @@ export async function captainRestarting(project: string, call: (req: unknown) =>
 }
 
 /** Pure so it is testable without a socket. */
-export function formatPingResult(project: string, outcome?: DeliveryOutcome): string {
+export function formatPingResult(project: string, outcome?: DeliveryOutcome, role: SlotRole = "captain"): string {
   if (!outcome) return `✔ Queued for '${project}' (mailbox — not yet delivered)`;
   switch (outcome.status) {
     case "accepted":
@@ -32,7 +32,7 @@ export function formatPingResult(project: string, outcome?: DeliveryOutcome): st
     case "held":
       return `⏸ Held for '${project}' — awaiting approval in that session: ${outcome.reason}`;
     case "gone":
-      return `⚠ Captain for '${project}' is not reachable — fell back to its pane mailbox`;
+      return `⚠ The ${role} of '${project}' is not reachable — fell back to its pane mailbox`;
     case "unsupported":
       return `✔ Queued for '${project}' (mailbox — not yet delivered)`;
   }
@@ -91,7 +91,7 @@ export const pingCommand = new Command("ping")
   .action(async (project: string, message: string, opts: { from?: string }) => {
     try {
       const outcome = await runPing(project, message, opts.from);
-      console.log(formatPingResult(project, outcome));
+      console.log(formatPingResult(project, outcome, slotRole(loadConfig().projects[project])));
     } catch (err) {
       console.error(chalk.red((err as Error).message));
       process.exit(1);

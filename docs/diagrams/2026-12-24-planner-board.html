@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planner board — #1269 · squadrant</title>
+<style>
+  :root{--bg:#0b0e14;--panel:#121722;--line:#222c3d;--fg:#e6edf7;--dim:#8b9bb4;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--acc2:#bc8cff;--mono:ui-monospace,Menlo,monospace}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,Segoe UI,sans-serif;padding:40px 24px 80px}
+  .wrap{max-width:1100px;margin:0 auto}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;border-left:3px solid var(--acc);padding-left:10px}
+  a{color:var(--acc)}.sub,.dim{color:var(--dim)}code{font-family:var(--mono);background:#161d2b;padding:2px 6px;border-radius:4px;color:var(--acc2);font-size:.9em}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  button{background:#161d2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;margin:3px;cursor:pointer;font:13px var(--mono)}
+  button:hover,button.on{border-color:var(--acc)}button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .cols{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:12px}@media(max-width:760px){.cols{grid-template-columns:1fr}}
+  .col{margin:0;text-align:left;min-height:92px;border-radius:10px;padding:10px;font:14px -apple-system,Segoe UI,sans-serif;background:#0e131c}
+  .col.at{border-color:var(--acc);background:#132036}.col.yes{border-color:var(--ok)}.col.no{border-style:dashed;border-color:var(--bad);color:var(--dim)}
+  .col i{display:block;margin-top:8px;font-style:normal;background:#1c2a42;border-radius:6px;padding:4px 8px;font-size:13px}
+  #out{font:600 16px var(--mono);margin:14px 0 2px;min-height:26px}#told{color:var(--dim);min-height:26px;margin:0}
+  .way{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:12px}@media(max-width:860px){.way{grid-template-columns:1fr 1fr}}
+  .box{background:#0e131c;border:1px solid var(--line);border-radius:10px;padding:12px;opacity:.4;transition:opacity .2s,border-color .2s}.box.on{opacity:1;border-color:var(--acc)}.box b{display:block;color:var(--acc)}
+  #why{color:var(--dim);min-height:52px;margin:10px 0 0}
+</style>
+</head>
+<body><div class="wrap">
+<h1>The board</h1>
+<p class="sub">#1269 · the task records of the commander, on one page of the dashboard. A screen and nothing else. Text: <a href="../reference.md#the-board-1269">reference</a>, <a href="../specs/2026-12-24-planner-board-design.md">design</a>. What the records are: <a href="2026-12-24-commander.html">commander</a>.</p>
+
+<h2>Move a card</h2>
+<div class="card">
+  <div id="states"></div>
+  <div class="cols" id="cols"></div>
+  <p id="out" aria-live="polite"></p><p id="told"></p>
+</div>
+
+<h2>What one change goes through</h2>
+<div class="card">
+  <div id="trips"></div>
+  <div class="way" id="way"></div>
+  <p id="why" aria-live="polite"></p>
+</div>
+</div>
+<script>
+var $=function(x){return document.getElementById(x)},COLS=[['backlog','Backlog'],['planning','Planning'],['progress','In progress'],['waiting','Waiting for you'],['done','Done']];
+var ST={
+ 'in the backlog':['backlog',{planning:['a captain is started to plan it','The card is dashed and lists its steps until the session picks it up.'],progress:['a captain is started, no plan step','The same steps.'],done:['done','']}],
+ 'being planned':['planning',{progress:['the plan is accepted','The session is told to start building.'],backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
+ 'being built':['progress',{backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
+ 'a plan waits':['waiting',{progress:['the plan is accepted','The session is told to start building.'],backlog:['asked to stop at a safe point',''],done:['done','']}],
+ 'finished':['waiting',{progress:['sent back to redo','The button on the card also takes a comment.'],backlog:['back in the backlog',''],done:['done: your tick','No session can do this.']}],
+ 'asks a question':['waiting',{progress:null,backlog:['asked to stop at a safe point',''],done:['done','']}],
+ 'lost its session':['waiting',{progress:['the session is resumed','With its conversation, and what it missed.'],backlog:['back in the backlog',''],done:['done','']}],
+ 'done':['done',{backlog:['reopened in the backlog','']}]
+};
+var st='in the backlog';
+function board(to){
+  $('states').innerHTML=Object.keys(ST).map(function(k){return '<button data-s="'+k+'" class="'+(k===st?'on':'')+'">'+k+'</button>';}).join('');
+  var at=ST[st][0],m=ST[st][1];
+  $('cols').innerHTML=COLS.map(function(c){return '<button class="col '+(c[0]===at?'at':m[c[0]]?'yes':'no')+'" data-c="'+c[0]+'">'+c[1]+(c[0]===at?'<i>the card</i>':'')+'</button>';}).join('');
+  if(!to){$('out').textContent='Pick what the card is, then a column.';$('told').textContent='';return;}
+  if(to===at){$('out').textContent='It is there already.';$('told').textContent='';return;}
+  var r=m[to];
+  $('out').innerHTML=r?'→ '+r[0]:'refused';
+  $('told').textContent=r?r[1]:to==='waiting'?'A card gets to Waiting for you by itself: when its session asks, finishes or is lost.':st==='asks a question'?'Answer the question first, or the session stays stopped.':'The refusal names the moves that are allowed.';
+}
+var PARTS=[['page','the page','remembers filters and what was seen'],['server','dashboard server','own origin only, no foreign frame'],['door','the door','planner-do, as the operator on the board'],['rec','records + events','saved before any session is touched'],['ses','the session','gets one ordinary message']];
+var TRIP={
+ 'you answer a question':[['page','The text goes out with the card it belongs to. It stays in the box until the door has taken it.'],['server','It must come from the dashboard itself. The server sets who is asking; the page cannot.'],['door','Is there an open question? Then it is closed with the answer.'],['rec','The answer is an event. The captain of a crew is shown it too.'],['ses','The answer arrives as a message, not as typed keys. The card shows delivered or not delivered.']],
+ 'you pick a dialog option':[['page','The options were read from the crew’s screen.'],['server','The same check.'],['door','Only for a crew.'],['rec','The pick is an event.'],['ses','The pick is typed into the open dialog, by its text. A dialog that changed meanwhile is not answered.']],
+ 'you ask the commander':[['page','A chat message for the commander of one project.'],['server','The same check.'],['door','chat.ask: only the operator.'],['rec','The question is an event, and so is the answer. There is no other copy.'],['ses','The commander reads it and answers with chat.reply. It carries no decision: done and accept are buttons.']],
+ 'the page refreshes':[['page','Every 2 seconds it sends the mark of what it has.'],['server','Same mark: nothing is sent back.'],['door','Not touched: this is the read.'],['rec','Light and “waiting” are computed now, from what the sessions report.'],['page','Only what changed is patched. An open drawer, typed text and a drag stay as they are.']]
+};
+var tr=Object.keys(TRIP)[0],i=0;
+function trip(){
+  $('trips').innerHTML=Object.keys(TRIP).map(function(k){return '<button data-t="'+k+'" class="'+(k===tr?'on':'')+'">'+k+'</button>';}).join('')+'<button data-n="-1">◀ back</button><button data-n="1">next ▶</button>';
+  var s=TRIP[tr][i];$('way').innerHTML=PARTS.map(function(p){return '<div class="box'+(p[0]===s[0]?' on':'')+'"><b>'+p[1]+'</b>'+p[2]+'</div>';}).join('');$('why').textContent=(i+1)+'/'+TRIP[tr].length+'  '+s[1];
+}
+document.addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;
+  if(b.dataset.s){st=b.dataset.s;board();}else if(b.dataset.c)board(b.dataset.c);
+  else if(b.dataset.t){tr=b.dataset.t;i=0;trip();}else if(b.dataset.n){i=Math.max(0,Math.min(TRIP[tr].length-1,i+Number(b.dataset.n)));trip();}});
+board();trip();
+</script>
+</body></html>

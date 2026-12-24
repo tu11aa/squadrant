@@ -63,6 +63,8 @@ export interface PanelActResult {
   message: string;
   /** What the action made, when the page needs to name it again, for Undo. */
   id?: string;
+  /** The open work that held the action back; the page asks the operator and sends it again. */
+  open?: string[];
 }
 
 export interface DashboardPanel {

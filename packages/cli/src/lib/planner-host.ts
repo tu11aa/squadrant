@@ -1,0 +1,159 @@
+// #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
+// daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
+import { execFile, execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
+import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
+import { resolveCmuxBin, workspaceTitles } from "@squadrant/shared";
+import { createCmuxDriver } from "@squadrant/workspaces";
+import { PLANNER_INTERNAL_ENV } from "./planner-client.js";
+
+const START_TIMEOUT_MS = 6 * 60_000;
+
+function run(cliBin: string, argv: string[], timeoutMs: number, stdin?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [cliBin, ...argv], { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, [PLANNER_INTERNAL_ENV]: "1" } }, (err, stdout, stderr) => {
+      if (!err) { resolve(stdout); return; }
+      const last = `${stderr}\n${stdout}`.split("\n").map((l) => l.trim()).filter(Boolean);
+      reject(new Error((last.find((l) => l.startsWith("error:")) ?? last.at(-1) ?? err.message).replace(/^error: /, "")));
+    });
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(stdin ?? "");
+  });
+}
+
+const VERIFY_EVERY_MS = 10 * 60_000;
+
+/**
+ * Which of these processes are the ones their status files name. A board read must stay cheap: a pid is only asked
+ * for with signal 0, and its start time is compared once in ten minutes, all new pids in one `ps`.
+ */
+export function createAliveCheck(ps = (pids: number[]) => execFileSync("ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC" } })) {
+  const verified = new Map<string, number>();
+  return (list: { pid: number; procStart: string }[], now = Date.now()): Set<number> => {
+    const up = list.filter(({ pid }) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } });
+    const key = (s: { pid: number; procStart: string }) => `${s.pid}:${s.procStart}`;
+    const ask = up.filter((s) => now - (verified.get(key(s)) ?? -Infinity) > VERIFY_EVERY_MS);
+    if (ask.length) {
+      let out = "";
+      try { out = ps(ask.map((s) => s.pid)); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
+      const start = new Map(out.split("\n").flatMap((l) => { const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(l); return m ? [[Number(m[1]), m[2].replace(/\s+/g, " ")] as const] : []; }));
+      for (const s of ask) { const at = start.get(s.pid); if (at && sameProcessStart(at, s.procStart)) verified.set(key(s), now); else verified.delete(key(s)); }
+    }
+    for (const [k, at] of verified) if (now - at > 2 * VERIFY_EVERY_MS) verified.delete(k);
+    return new Set(up.filter((s) => verified.has(key(s))).map((s) => s.pid));
+  };
+}
+
+/** Interactive Claude sessions a person opened in a terminal, from Claude's own status files. */
+export function runningClaudeSessions(alive: ReturnType<typeof createAliveCheck>, dir = CLAUDE_SESSIONS_DIR, now = Date.now()): RunningSession[] {
+  let files: string[];
+  try { files = readdirSync(dir); } catch { return []; }
+  const out: (RunningSession & { pid: number })[] = [];
+  const procs: { pid: number; procStart: string }[] = [];
+  for (const f of files) {
+    try {
+      const raw = readFileSync(join(dir, f), "utf-8");
+      const p = parseClaudeSessionFile(f, raw, now);
+      const j = JSON.parse(raw) as { kind?: string; entrypoint?: string; name?: string; startedAt?: number; messagingSocketPath?: string };
+      if (!p.ok || !p.cwd || j.kind !== "interactive" || j.entrypoint !== "cli") continue;
+      procs.push(p.signal);
+      out.push({ pid: p.signal.pid, sessionId: p.signal.sessionId, agent: "claude", cwd: p.cwd, activity: p.signal.activity, ...(j.name ? { name: j.name } : {}), ...(j.startedAt ? { since: j.startedAt } : {}), ...(j.messagingSocketPath ? { socket: j.messagingSocketPath } : {}) });
+    } catch { /* torn or gone */ }
+  }
+  const up = alive(procs, now);
+  return out.filter((s) => up.has(s.pid)).map(({ pid: _pid, ...s }) => s);
+}
+
+/** #1306: does an agent run this conversation now, by its own status file with a verified pid? */
+export const claudeSessionRuns = (sessionId: string): boolean => runningClaudeSessions(createAliveCheck()).some((s) => s.sessionId === sessionId);
+
+/** The dashboard will read the board every few seconds; the list of sessions need not be newer than this. */
+const SESSIONS_FRESH_MS = 2000;
+
+const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+
+export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projects: () => Record<string, { path: string; captainName: string }> }): NonNullable<DaemonContext["plannerHost"]> {
+  const alive = createAliveCheck();
+  const runtime = createCmuxDriver();
+  let sessions: { at: number; list: RunningSession[] } | undefined;
+  const task = (verb: string, project: string, id: string, more: string[] = [], stdin?: string, ms = START_TIMEOUT_MS) =>
+    run(o.cliBin, ["task", verb, project, id, ...more], ms, stdin);
+  /** The tab of a task's session, and the project's workspace when the tab is not there. */
+  async function tabFor(project: string, id: string) {
+    const t = ctx.planner?.task(project, id);
+    const ws = await runtime.status(workspaceTitles(project, o.projects()[project]));
+    const tab = t && tabOf(t);
+    return { ws, pane: t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined) };
+  }
+  const cmux = (args: string[]) => new Promise<void>((resolve, reject) => {
+    execFile(resolveCmuxBin(), args, { timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
+  });
+  let running: { at: number; ids: Set<string> } | undefined;
+  return {
+    runs(sessionId) {
+      if (!running || Date.now() - running.at >= SESSIONS_FRESH_MS) running = { at: Date.now(), ids: new Set(runningClaudeSessions(alive).map((s) => s.sessionId)) };
+      return running.ids.has(sessionId);
+    },
+    start: async (project, id) => { await task("_start", project, id); },
+    resume: async (project, id, message) => { await task("_resume", project, id, [], message ?? ""); },
+    deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
+    close: async (project, id) => { await task("_close", project, id, [], undefined, 60_000); },
+    end: async (project, id) => (await task("_end", project, id, [], undefined, 60_000)).trim().split("\n").at(-1)!,
+    pick: async (project, id, option) => { await task("_pick", project, id, [option], undefined, 60_000); },
+    options: async (project, id) => JSON.parse(await task("_options", project, id, [], undefined, 20_000)) as string[],
+    async showTab(project, id) {
+      const { pane } = await tabFor(project, id);
+      if (!pane) throw new Error("its tab was not found; the session may be closed");
+      await cmux(["select-workspace", "--workspace", pane.workspaceId]);
+      await cmux(["focus-panel", "--panel", pane.surfaceId, "--workspace", pane.workspaceId]);
+      // The operator clicked in a browser: the terminal comes to the front too.
+      await new Promise<void>((resolve) => { execFile("open", ["-a", "cmux"], { timeout: 5_000 }, () => resolve()); });
+    },
+    async notice(project, id, text) {
+      const { ws, pane } = await tabFor(project, id);
+      const target = pane ? ["--workspace", pane.workspaceId, "--surface", pane.surfaceId] : ws ? ["--workspace", ws.id] : [];
+      await cmux(["notify", "--title", project, "--body", text, ...target]);
+    },
+    prState: (url) => new Promise((resolve) => {
+      execFile("gh", ["pr", "view", url, "--json", "state", "--jq", ".state"], { timeout: 20_000 }, (err, stdout) => {
+        const s = stdout.trim().toLowerCase();
+        resolve(!err && (s === "open" || s === "merged" || s === "closed") ? s : undefined);
+      });
+    }),
+    prOf: (cwd) => new Promise((resolve) => {
+      execFile("gh", ["pr", "view", "--json", "url,state"], { cwd, timeout: 20_000 }, (err, stdout) => {
+        try {
+          const r = JSON.parse(stdout) as { url: string; state: string };
+          const state = r.state.toLowerCase();
+          resolve(!err && (state === "open" || state === "merged" || state === "closed") ? { url: r.url, state } : undefined);
+        } catch { resolve(undefined); }
+      });
+    }),
+    sessions() {
+      if (sessions && Date.now() - sessions.at < SESSIONS_FRESH_MS) return sessions.list;
+      const projects = o.projects();
+      // Sessions squadrant opened for something else are not "without a task": they have their own records.
+      const known = new Set<string>(ctx.store.listAll().flatMap((r) => (r.sessionId ? [r.sessionId] : [])));
+      for (const p of Object.keys(projects)) {
+        for (const r of listSideRecords(ctx.stateRoot, p)) if (r.sessionId && !r.plannerTask) known.add(r.sessionId);
+        for (const r of listThreads(ctx.stateRoot, p)) if (r.sessionId) known.add(r.sessionId);
+      }
+      // Claude reports the real path; the config may name a link to it.
+      const spelled = Object.values(projects).map((p) => [real(p.path), p.path] as const);
+      const list = runningClaudeSessions(alive).filter((s) => !known.has(s.sessionId)).map((s) => {
+        const hit = spelled.find(([r]) => s.cwd === r || s.cwd.startsWith(`${r}/`));
+        return hit ? { ...s, cwd: hit[1] + s.cwd.slice(hit[0].length) } : s;
+      });
+      sessions = { at: Date.now(), list };
+      return list;
+    },
+    async roleLaunchLine(project, id) {
+      const line = parseLaunchLine(await task("_role-line", project, id, [], undefined, 60_000));
+      if (!line) throw new Error("no launch line was printed");
+      return line;
+    },
+    roleSocket: (project, id) => { const side = ctx.planner?.task(project, id)?.holder?.side; return side ? sideSocketPath(project, side) : undefined; },
+  };
+}

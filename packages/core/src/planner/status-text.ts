@@ -1,0 +1,119 @@
+// #1298: "where am I?" in plain text, built only from the board. The commander reads it out; it knows nothing else.
+import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView } from "@squadrant/shared";
+import { dayOf, sayDay, sayDaysLeft } from "./days.js";
+import { tabOf } from "./board.js";
+
+export function sayAge(ms: number): string {
+  const min = Math.max(0, Math.round(ms / 60_000));
+  if (min < 60) return `${min} min`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
+}
+
+const oneLine = (s: string, max = 160) => { const l = s.replace(/\s+/g, " ").trim(); return l.length > max ? `${l.slice(0, max - 1)}…` : l; };
+const SAYS = { question: "asks", dialog: "has an open dialog", plan: "plan ready", finished: "finished", "gave-up": "gave up", lost: "lost", silent: "is silent" } as const;
+const ORDER = ["question", "dialog", "plan", "gave-up", "lost", "silent", "finished"] as const;
+const FACT: Partial<Record<PlannerCard["facts"][number], string>> = {
+  stalled: "stalled", failed: "failed", "session-closed": "session closed, can be resumed", "pr-merged-unreported": "PR merged, nobody reported",
+  overdue: "overdue", stopping: "stopping at a safe point", "not-delivered": "last message not delivered", "session-open": "its session is still open",
+};
+const DOING = { reopen: "reopening", close: "closing", answer: "answering its dialog", message: "sending it a message" } as const;
+const saysFact = (t: PlannerCard, f: PlannerCard["facts"][number]) => (f === "action-failed" ? `${DOING[t.op!.what]} failed: ${oneLine(t.op!.failed!)}` : FACT[f]);
+const LIGHT = { none: "no session", starting: "starting", working: "working", idle: "idle", needs: "needs you", stalled: "stalled", failed: "failed", closed: "session closed" } as const;
+
+const ALL_DONE = "all its tasks are done, mark it reached?";
+
+export function goalLine(g: PlannerGoalView, today: string): string {
+  const all = g.state === "open" && g.allDone ? `; ${ALL_DONE}` : "";
+  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${g.carried ? `, carried over ${g.carried}×` : ""}${all}`;
+}
+
+function head(t: PlannerCard, b: PlannerBoard): string {
+  // A captain is called what its tab is called.
+  const who = !t.holder ? "" : `${t.holder.role === "captain" ? tabOf(t) : t.holder.role} `;
+  const due = t.due && t.stage !== "done" ? `, due ${sayDay(t.due, b.today)}` : "";
+  return `${t.step ? `step ${t.step} ` : ""}${who}"${oneLine(t.title, 80)}" [${t.id}]${due}`;
+}
+
+function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
+  const kids = b.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped" && k.stage !== "done")
+    .sort((x, y) => (x.step ?? "").localeCompare(y.step ?? "", "en", { numeric: true }));
+  const notes = [
+    t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finished ? "finished, its captain checks it" : LIGHT[t.light],
+    ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
+    ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
+  ];
+  return [`${"  ".repeat(depth + 1)}${head(t, b)}: ${[...new Set(notes)].join(", ")}`, ...kids.flatMap((k) => running(k, b, depth + 1))];
+}
+
+const section = (name: string, lines: string[], n = lines.length) => (lines.length ? [`${name} (${n})`, ...lines, ""] : []);
+
+export function statusText(b: PlannerBoard): string {
+  const out: string[] = [];
+  for (const p of b.projects) {
+    const mine = b.tasks.filter((t) => t.project === p.name);
+    const open = mine.filter((t) => t.stage !== "done" && t.stage !== "dropped");
+    out.push(`${p.name}: ${open.length} open task${open.length === 1 ? "" : "s"}`, "");
+
+    const wait = open.filter((t) => t.waiting).sort((x, y) => ORDER.indexOf(x.waiting!.kind) - ORDER.indexOf(y.waiting!.kind) || x.waiting!.since - y.waiting!.since);
+    const goals = b.goals.filter((g) => g.scope === p.scope && g.state === "open");
+    out.push(...section("Waiting for you", [...wait.map((t) => {
+      const w = t.waiting!;
+      const pr = t.pr ? `, PR ${t.pr.number ? `#${t.pr.number} ` : ""}${t.pr.state}` : "";
+      return `  ${head(t, b)} ${SAYS[w.kind]}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
+    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`)]));
+
+    const stuck = open.filter((t) => t.facts.includes("setup-failed"));
+    out.push(...section("Could not start", stuck.map((t) => {
+      const s = t.setup!.steps.find((x) => x.state === "failed")!;
+      return `  ${head(t, b)}: ${s.reason} Step: ${s.key}. Retry, or put it back in the backlog.`;
+    })));
+
+    const tops = open.filter((t) => !t.parent && t.stage !== "backlog" && !stuck.includes(t));
+    out.push(...section("In work", tops.flatMap((t) => running(t, b, 0)), tops.length));
+
+    const today = mine.filter((t) => t.stage === "done" && t.endedAt && dayOf(t.endedAt) === b.today);
+    out.push(...section("Done today", today.map((t) => `  ${head(t, b)}${t.facts.includes("session-open") ? `: ${FACT["session-open"]}` : ""}`)));
+    out.push(...section("Backlog", open.filter((t) => t.stage === "backlog" && !stuck.includes(t)).map((t) =>
+      `  ${head(t, b)}${t.setup ? ": the commander judges it" : ""}${t.facts.includes("stopping") ? ": stopping at a safe point" : ""}${["captain", "crew"].includes(t.createdBy.role) ? ` (idea of a ${t.createdBy.role})` : ""}`)));
+
+    for (const [name, h] of [["Goals today", "day"], ["Goals this week", "week"], ["Goals this month", "month"]] as const) {
+      out.push(...section(name, goals.filter((g) => g.horizon === h && !g.leftOver).map((g) => `  ${goalLine(g, b.today)}`)));
+    }
+    out.push(...section("Left over from an earlier period: carry over or let go?", goals.filter((g) => g.leftOver && !g.allDone).map((g) => `  ${goalLine(g, b.today)}`)));
+    out.push(...section("Sessions without a task: make it a task, or ignore it?", b.loose.filter((s) => s.project === p.name).map((s) => `  ${s.name} [${s.sessionId.slice(0, 8)}]: ${LIGHT[s.light]}`)));
+  }
+  return out.join("\n").trimEnd();
+}
+
+/** Events as lines, oldest first. */
+export function eventsText(events: PlannerEvent[]): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return events.map((e) => {
+    const d = new Date(e.at);
+    const who = e.by.role === "operator" && e.by.via === "commander" ? `operator, through the commander: "${oneLine(e.by.word ?? "", 80)}"` : e.by.role;
+    return `${dayOf(e.at)} ${two(d.getHours())}:${two(d.getMinutes())} ${e.task ?? e.goal ?? ""} ${oneLine(e.text, 200)} (${who})`;
+  }).join("\n");
+}
+
+/** One task in full, for the session that asks about it and for the operator. */
+export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]): string {
+  const goal = b.goals.find((g) => g.id === t.goalId && g.scope === b.projects.find((p) => p.name === t.project)?.scope);
+  const kids = b.tasks.filter((k) => k.project === t.project && k.parent === t.id);
+  return [
+    `${t.id} ${t.title}`,
+    `Stage: ${t.column}${t.waiting ? ` (${SAYS[t.waiting.kind]}: ${t.waiting.text})` : ""}. Session: ${LIGHT[t.light]}${tabOf(t) ? `, ${tabOf(t)}` : ""}${t.holder?.sessionId ? `, session id ${t.holder.sessionId}` : ""}`,
+    ...(t.difficulty ? [`Judged ${t.difficulty}${t.difficultyWhy ? `: ${t.difficultyWhy}` : ""}`] : []),
+    ...(goal ? [`Goal: ${goalLine(goal, b.today)}`] : []), ...(t.due ? [`Due: ${t.due}${t.rollovers ? ` (moved past its date ${t.rollovers}×)` : ""}`] : []),
+    ...(t.tells ? [`Its session is told: ${t.tells}`] : []),
+    ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
+    ...(t.setup ? ["Setup:", ...t.setup.steps.map((s) => `  ${s.key} (${s.who}): ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
+    ...(t.plan?.note ? [`Plan: ${t.plan.note}${t.plan.path ? ` (${t.plan.path})` : ""}${t.plan.acceptedAt ? ", accepted" : ""}`] : []),
+    ...(t.op ? [`${t.op.failed ? "Failed" : "Under way"}: ${DOING[t.op.what]}, asked by the ${t.op.by.via === "commander" ? "operator through the commander" : t.op.by.role}${t.op.failed ? `. ${t.op.failed}` : ""}`] : []),
+    ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
+    ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`] : []),
+    ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.waiting ? "waiting" : k.column}, ${LIGHT[k.light]}`)] : []),
+    ...(t.messages.at(-1) ? [`Last message to the session: ${t.messages.at(-1)!.kind}, ${t.messages.at(-1)!.state}${t.messages.at(-1)!.reason ? ` (${t.messages.at(-1)!.reason})` : ""}`] : []),
+    "", t.text, "", "History:", eventsText(events),
+  ].join("\n");
+}

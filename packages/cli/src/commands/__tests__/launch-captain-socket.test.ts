@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const buildAgentCmdMock = vi.hoisted(() => vi.fn(() => "claude"));
 const captainEnv = vi.hoisted(() => ({ value: undefined as Record<string, string> | undefined }));
 const captainAgent = vi.hoisted(() => ({ value: "claude" }));
+const commander = vi.hoisted(() => ({ on: false }));
 const launchedCmds = vi.hoisted(() => [] as unknown[]);
 const launchOneWorkspaceMock = vi.hoisted(() =>
   vi.fn(async (opts: { agentCmdFactory: (forceFresh: boolean) => unknown; initialPrompt?: string }) => {
@@ -96,7 +97,7 @@ vi.mock("@squadrant/shared", async () => {
       hubVault: "/tmp/squadrant-hub",
       projects: {
         alpha: { captainName: "alpha-captain", path: "/tmp/alpha", spokeVault: "/tmp/alpha/.spoke" },
-        beta: { captainName: "beta-captain", path: "/tmp/beta", spokeVault: "/tmp/beta/.spoke" },
+        beta: { captainName: "beta-captain", path: "/tmp/beta", spokeVault: "/tmp/beta/.spoke", ...(commander.on ? { commander: true } : {}) },
       },
       defaults: { captainChannel: "on", permissions: {}, roles: captainEnv.value ? { captain: { agent: captainAgent.value, env: captainEnv.value } } : { captain: { agent: captainAgent.value } }, models: {} },
     }),
@@ -178,5 +179,19 @@ describe("launchCommand --all (#706 per-project captain socket wiring)", () => {
     // Same failure class as #706: both collapsing onto one name, or "undefined".
     expect(new Set(sessionNames).size).toBe(2);
     expect(sessionNames.every((n) => !String(n).includes("undefined"))).toBe(true);
+  });
+
+  it("names the workspace after the project, and the tab and the session after who sits there", async () => {
+    commander.on = true;
+    try {
+      const { launchCommand } = await import("../launch.js");
+      await launchCommand.parseAsync(["node", "squadrant", "launch", "--all"]);
+    } finally { commander.on = false; }
+    const opts = launchOneWorkspaceMock.mock.calls.map(([o]) => o as unknown as { workspaceName: string; sessionKey: string; titles: { workspace: string[]; tab: string[] } });
+    expect(opts.map((o) => [o.workspaceName, o.titles.workspace[0], o.titles.tab[0], o.sessionKey])).toEqual([
+      ["⚓ alpha-workspace", "⚓ alpha-workspace", "⚓ alpha:captain", "alpha-captain"],
+      ["⚓ beta-workspace", "⚓ beta-workspace", "⚓ beta:commander", "beta-captain"],
+    ]);
+    expect(buildAgentCmdMock.mock.calls.map((call) => (call as unknown[])[8])).toEqual(["squadrant-captain-alpha", "squadrant-commander-beta"]);
   });
 });

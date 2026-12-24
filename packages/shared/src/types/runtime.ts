@@ -1,6 +1,6 @@
 export interface WorkspaceRef {
   id: string;       // runtime-native ref (cmux: "workspace:42")
-  name: string;     // human name ("brove-captain")
+  name: string;     // human name ("⚓ brove-workspace")
   status: "running" | "stopped" | "unknown";
 }
 
@@ -20,6 +20,7 @@ export interface RuntimeSpawnOptions {
   command: string;  // the full agent CLI invocation
   icon?: string;
   pinToTop?: boolean;
+  tabTitle?: string; // title of the first tab (default: name)
 }
 
 // "tab" creates a new top-level surface (cmux: new-surface) inside the
@@ -72,12 +73,16 @@ export interface RuntimeDriver {
 
   probe(): Promise<RuntimeProbeResult>;
   list(): Promise<WorkspaceRef[]>;
-  status(nameOrId: string): Promise<WorkspaceRef | null>;
+  // Several names = every title the workspace may be open under; the first that matches wins.
+  status(nameOrId: string | readonly string[]): Promise<WorkspaceRef | null>;
   spawn(opts: RuntimeSpawnOptions): Promise<WorkspaceRef>;
   send(ref: string, message: string): Promise<void>;   // delivers AND commits (Enter)
   sendKey(ref: string, key: string): Promise<void>;    // literal key press
   readScreen(ref: string): Promise<string>;
   stop(ref: string): Promise<void>;
+  // New titles for an open workspace / tab, in place. Optional: without them the old titles stay (lookups know both).
+  renameWorkspace?(ref: string, title: string): Promise<void>;
+  renamePane?(pane: PaneRef, title: string): Promise<void>;
 
   // Pane operations — used for crew split-pane spawn (#41)
   newPane(opts: RuntimePaneOptions): Promise<PaneRef>;
@@ -97,6 +102,11 @@ export interface RuntimeDriver {
   // List all surfaces (tabs/panes) inside a workspace, with their titles.
   // Used to find named crews by tab title (#56).
   listSurfaces(workspaceId: string): Promise<PaneRef[]>;
+  /**
+   * What runs in the foreground of a tab: the program's name, null when only its shell is there, undefined when
+   * the runtime cannot tell. Optional: without it a dead tab is never closed to reopen its session.
+   */
+  paneProgram?(pane: PaneRef): Promise<string | null | undefined>;
 
   // Spawn a long-running process INSIDE the captain workspace's process tree,
   // so any IPC/socket constraints of the runtime (e.g. cmux's parent-lineage

@@ -23,6 +23,7 @@ import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.
 import { runGatePermissionRequest } from "./gate.js";
 import { reportSessionActivity } from "../lib/session-activity-report.js";
 import { recordWrittenFile, sessionStartText, TURN_END_HOOK_SUB, turnEndReason, WORKSPACE_HOOK_SUB, WORKSPACE_START_HOOK_SUB } from "../lib/workspace-hook.js";
+import { plannerHook } from "../lib/planner-hook.js";
 import { CAPTAIN_RECEIPT_SUBS, recordCaptainReceipts, reportPermissionWaiting } from "../lib/captain-receipts.js";
 
 const SOCK = DAEMON_SOCK_PATH;
@@ -30,6 +31,7 @@ const SOCK = DAEMON_SOCK_PATH;
 async function sendToSock(req: unknown): Promise<void> {
   await sendRequest(SOCK, req);
 }
+const sendRequestToDaemon = (req: unknown): Promise<unknown> => sendRequest(SOCK, req);
 
 /**
  * Map a NativeHookSource sub-alias to a ControlEvent.
@@ -362,6 +364,8 @@ export function hooksCommand(): Command {
           }
         } catch { /* best-effort */ }
       }
+      // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
+      rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon));
       if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
 
       // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env

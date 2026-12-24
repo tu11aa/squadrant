@@ -1,13 +1,14 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, workspaceTitle, workspaceTitles } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { RuntimeDriver } from "@squadrant/workspaces";
 import { squadrantdCall } from "./crew-control.js";
+import { notePlannerClosing } from "../lib/planner-client.js";
 import type { TaskRecord } from "@squadrant/shared";
 import { TERMINAL_STATES } from "@squadrant/shared";
 
-// Captain workspaces gained the leading "⚓ " prefix partway through squadrant's
+// Project workspaces gained the leading "⚓ " prefix partway through squadrant's
 // life. Workspaces created before that convention persist with the un-prefixed
 // name and shutdown needs to match both shapes.
 function nameVariants(name: string): string[] {
@@ -45,9 +46,9 @@ async function closeMatching(
 
 export const shutdownCommand = new Command("shutdown")
   .description(
-    "Shutdown command + all captain workspaces (no args) or one captain workspace",
+    "Shut down the command workspace and every project workspace (no args), or one project's workspace",
   )
-  .argument("[project]", "Project name to shut down captain for")
+  .argument("[project]", "Project whose workspace to shut down")
   .action(async (project: string | undefined) => {
     const config = loadConfig();
     const runtimes = new RuntimeRegistry({ cmux: createCmuxDriver() });
@@ -55,8 +56,8 @@ export const shutdownCommand = new Command("shutdown")
     if (!project) {
       const globalRuntime = runtimes.global(config);
       const workspaces = await globalRuntime.list();
-      const captainVariants = Object.values(config.projects).flatMap((p) =>
-        nameVariants(p.captainName),
+      const captainVariants = Object.entries(config.projects).flatMap(([name, p]) =>
+        workspaceTitles(name, p).flatMap(nameVariants),
       );
       const commandName = config.commandName || "command";
       const commandVariants = nameVariants(commandName);
@@ -76,6 +77,7 @@ export const shutdownCommand = new Command("shutdown")
       // Terminalize all non-terminal crew tasks across every project before
       // closing workspaces — prevents ghost records from flooding on restart.
       for (const proj of Object.keys(config.projects)) {
+        await notePlannerClosing(proj);
         try {
           const tasks = (await squadrantdCall({ kind: "list", project: proj })) as TaskRecord[];
           for (const task of tasks) {
@@ -106,14 +108,15 @@ export const shutdownCommand = new Command("shutdown")
       process.exit(1);
     }
 
-    const captainName = config.projects[project].captainName;
+    const proj = config.projects[project];
     const runtime = runtimes.forProject(project, config);
     console.log(
-      chalk.bold(`\nShutting down captain workspace for '${project}'...\n`),
+      chalk.bold(`\nShutting down the workspace of '${project}'...\n`),
     );
 
     // Terminalize non-terminal crew tasks for this project before closing the
-    // captain workspace — prevents ghost records from flooding on restart (#225).
+    // workspace — prevents ghost records from flooding on restart (#225).
+    await notePlannerClosing(project);
     try {
       const tasks = (await squadrantdCall({ kind: "list", project })) as TaskRecord[];
       for (const task of tasks) {
@@ -125,8 +128,8 @@ export const shutdownCommand = new Command("shutdown")
 
     const { failed } = await closeMatching(
       runtime,
-      nameVariants(captainName),
-      captainName,
+      workspaceTitles(project, proj).flatMap(nameVariants),
+      workspaceTitle(project, proj),
     );
     console.log("");
     if (failed.length > 0) process.exit(1);

@@ -108,6 +108,10 @@ shared ◄ workspace-catalog ◄ cli
 | `@squadrant/web` | Observability dashboard (bundled HTML/JS) |
 | `@squadrant/cli` | Commands, bin entry, daemon host — root package |
 
+## Where data goes
+
+State goes in `~/.local/state/squadrant/`, settings in `~/.config/squadrant/`, the operator's documents in `~/squadrant/`. Before a new module writes its first file, read [Where a module stores data](docs/reference.md#where-a-module-stores-data-1295). Tests write to temp folders only.
+
 ## Platform
 
 Squadrant is **macOS-only** for now. Guard platform-specific tests accordingly

@@ -12,6 +12,8 @@
 // Both read one persisted store (`state.pending`) — and the "captain replied"
 // signal is literally `clearPending`. There is deliberately no second liveness
 // detector: typing OFF and the watchdog disarm ARE the reply signal.
+import type { SlotRole } from "@squadrant/shared";
+import { slotRoleOf } from "../daemon-config.js";
 import type { TelegramClient } from "./client.js";
 import { clearPending, loadPending, markPendingWarned, setPending } from "./state.js";
 
@@ -70,18 +72,18 @@ function defaultSchedule(fn: () => void, ms: number): () => void {
 }
 
 /** #839 classification text. Every branch says what the operator should DO. */
-export function formatWatchdogWarning(project: string, read: PaneReadResult, minutes: number): string {
+export function formatWatchdogWarning(project: string, read: PaneReadResult, minutes: number, role: SlotRole = "captain"): string {
   const head = `⏱️ [${project}] no reply for ${minutes} minutes`;
   switch (read.status) {
     case "locked":
-      return `${head} — the captain is LOCKED on a prompt, waiting for a human. Answer it in the pane (or with \`squadrant crew answer\`) and it will continue.`;
+      return `${head} — the ${role} is LOCKED on a prompt, waiting for a human. Answer it in the pane (or with \`squadrant crew answer\`) and it will continue.`;
     case "mid-turn":
       // A working captain is alive, just slow. Never cry "stuck".
-      return `${head} — the captain is still working (a turn is in flight), just slow. No action needed yet.`;
+      return `${head} — the ${role} is still working (a turn is in flight), just slow. No action needed yet.`;
     case "no-session":
-      return `${head} — the captain looks GONE (no live session in its pane). Run \`squadrant launch ${project}\`.`;
+      return `${head} — the ${role} looks GONE (no live session in its pane). Run \`squadrant launch ${project}\`.`;
     case "unreadable":
-      return `${head} — couldn't read the captain's pane to classify it. Check it manually.`;
+      return `${head} — couldn't read the ${role}'s pane to classify it. Check it manually.`;
   }
 }
 
@@ -144,7 +146,7 @@ export function createInboundLifecycle(opts: InboundLifecycleOptions): InboundLi
       log(`telegram watchdog pane read failed project=${project}: ${(e as Error).message}`);
     }
     try {
-      await sendReply(threadId, formatWatchdogWarning(project, read, Math.floor(watchdogMs / 60_000)));
+      await sendReply(threadId, formatWatchdogWarning(project, read, Math.floor(watchdogMs / 60_000), slotRoleOf(project)));
     } catch (e) {
       log(`telegram watchdog warning failed project=${project}: ${(e as Error).message}`);
     }

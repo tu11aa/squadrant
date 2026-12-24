@@ -8,6 +8,7 @@ import type { KnowledgeKbConfig } from "./knowledge.js";
 
 export interface ProjectConfig {
   path: string;
+  /** The workspace's title. Read it through `workspaceTitle` (lib/workspace-names.ts): the old default still stands in existing configs. */
   captainName: string;
   /** @deprecated #983: exchange moved to workspacePath(project); still read for dual-read, migrate and learnings/wiki until phase 4b. */
   spokeVault: string;
@@ -25,6 +26,8 @@ export interface ProjectConfig {
   knowledgeHome?: string;
   /** #896 Rules KB: KB rule ids switched off for this project. */
   rulesDisabled?: string[];
+  /** #1298: true ⇒ the project's captain slot runs the commander, with one captain per hard task. Absent ⇒ off. */
+  commander?: boolean;
 }
 
 export interface PermissionConfig {
@@ -223,7 +226,7 @@ export function resolveRoleEnv(env: Record<string, unknown> | undefined): Record
   return out;
 }
 
-export type RoleConfig = Partial<Record<"command" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
+export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
 
 export type ControlChannelConfig = Partial<Record<string, ControlChannelMode>>;
 
@@ -325,6 +328,8 @@ export interface SquadrantConfig {
     permissions: PermissionConfig;
     models?: ModelRoutingConfig;
     roles?: RoleConfig;
+    /** #1298: local times ("HH:MM") of the commander's morning message and daily log. Default 08:30 and 21:00. */
+    planner?: { morningAt?: string; eveningAt?: string };
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */

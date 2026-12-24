@@ -26,18 +26,21 @@ import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendD
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
+import { applyKeptReports } from "../crew-signal.js";
+import { PERMISSION_ANSWERED_NOTE } from "../state-machine.js";
 import { writeExitMarker, consumeExitMarker, writeRunningMarker, readRunningMarker, removeRunningMarker } from "./exit-marker.js";
 import { formatDownAlertText } from "./down-alert.js";
 import { projectHealth, deriveCaptainState, type ComponentHealth } from "../liveness.js";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
 import { SUSPENSION_TICK_MS } from "./suspensions.js";
 import { createStatusRuntime, feedEvent } from "./status-observer.js";
+import { createDaemonPlanner, createRoleRestart } from "./planner.js";
 
 const CURSOR_SUBSCRIBER = "captain";
 const SNAPSHOT_LOG_WINDOW_MS = 60 * 60 * 1000;
@@ -75,10 +78,15 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   // configured, notify is the base function unchanged (zero behavior change).
   // pushLifecycle is best-effort and never throws (the bridge swallows errors),
   // so it can't delay or break captain delivery.
-  const baseNotify = opts.notify ?? defaultNotify;
+  // #1298: in a project that runs the commander, the task records take crew notices (Telegram included).
+  const planner = createDaemonPlanner(ctx);
+  ctx.planner = planner;
+  const mailboxNotify = opts.notify ?? defaultNotify;
+  const baseNotify: typeof mailboxNotify = (args) => (planner.routeNotice(args) ? undefined : mailboxNotify(args));
   const notify: DaemonContext["notify"] = ctx.telegramBridge
     ? async (args) => {
-        await baseNotify(args);
+        if (planner.routeNotice(args)) return;
+        await mailboxNotify(args);
         ctx.telegramBridge!.pushLifecycle(args.project, args.event);
       }
     : baseNotify;
@@ -104,7 +112,10 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   const d = createDaemon({
     store, now: () => Date.now(), isPidAlive, notify, taskTimeoutMs, takeoverNudgeHours: ctx.takeoverNudgeHours,
     awakeElapsed: suspensions?.awakeElapsed, timersPaused: suspensions?.paused,
-    onEvent: observer ? (rec, ev) => feedEvent(observer, rec, ev) : undefined,
+    onEvent: (rec, ev, at) => {
+      if (observer) feedEvent(observer, rec, ev);
+      planner.onCrewEvent(rec, ev, at);
+    },
     isSurfaceAlive: surfaceProbe,
     resendFirstTurn: ctx.resendFirstTurn,
     recordDispatch: (rec) => appendDispatchEntry({ stateRoot: ctx.stateRoot, project: rec.project, taskRecord: rec }),
@@ -132,6 +143,15 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   });
 
   ctx.d = d;
+  // #1298: a crew that works on a task record is its holder from the moment it is dispatched.
+  const dispatchAndHandle = d.handle.bind(d);
+  d.handle = async (req) => {
+    if (req.kind === "dispatch" && req.record.plannerTask && planner.enabled(req.record.project)) {
+      const r = req.record;
+      planner.holder(r.project, r.plannerTask!, { role: "crew", name: r.name ?? r.id.slice(0, 8), agent: r.provider, crewTaskId: r.id, ...(r.sessionId ? { sessionId: r.sessionId } : {}), ...(r.cwd ? { cwd: r.cwd } : {}) });
+    }
+    return dispatchAndHandle(req);
+  };
 
   // #1015: boundary-based rollover suggestions. Suggest/warn only — appends one
   // line to the captain mailbox and never compacts anything. Built only when the
@@ -150,7 +170,10 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
           const cursor = await readCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER });
           return (await mailboxStats(stateRoot, project)).maxSeq > (cursor?.lastAckedSeq ?? 0);
         },
-        enqueue: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon" }),
+        // #1298: the commander keeps nothing in its context, so a full one is simply compacted.
+        enqueue: async (project, text) => (planner.enabled(project)
+          ? ctx.requestCaptainCompact?.(project, "Keep only what the operator asked in the last exchange. The task records hold everything else.")
+          : appendCaptainMessage({ stateRoot, project, text, source: "daemon" })),
         log,
       })
     : undefined;
@@ -199,13 +222,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     const out: ComponentHealth[] = [];
     for (const project of names) {
       const proj = config.projects[project];
-      const captainName = proj?.captainName ?? `${project}-captain`;
+      const captainName = workspaceTitle(project, proj);
       // Captain liveness from the ground-truth registry (Task 4) — runtime
       // snapshot + pid floor, survives daemon restart (§4.1/§4.5).
       const capEntry = ctx.livenessRegistry.get(project);
       out.push(
         ...projectHealth({
-          project, now, captainName,
+          project, now, captainName, commander: proj?.commander === true,
           captainStopped: null,
           captainState: deriveCaptainState(capEntry),
           commandPresent: null,
@@ -267,7 +290,20 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Boot recovery ─────────────────────────────────────────────────────────
 
+  const applyKept = () => applyKeptReports(stateRoot, (req) => d.handle(req), log)
+    ?.catch((e: unknown) => log(`applying kept reports failed: ${(e as Error).message}`));
+  // #1312: no hook fires when a permission prompt is answered; the session's status does.
+  ctx.activity.onAnswered = (s) => {
+    if (s.role !== "crew" || !s.paneKey.startsWith("crew:")) return;
+    void d.handle({ kind: "event", project: s.project, event: { type: "task.progress", id: s.paneKey.slice("crew:".length), note: PERMISSION_ANSWERED_NOTE } })
+      .catch((e: unknown) => log(`answered prompt of ${s.paneKey}: ${(e as Error).message}`));
+  };
+
   void (async () => {
+    try { planner.boot(); }
+    catch (e) { log(`planner boot failed: ${(e as Error).message}`); }
+    const kept = applyKept(); // before reconcile: what a crew said counts before what its tab looks like now
+    if (kept) await kept;
     try { await d.reconcile(); }
     catch (e) { log(`reconcile on boot failed: ${(e as Error).message}`); }
 
@@ -420,6 +456,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   }
 
   let compactTimer: NodeJS.Timeout | undefined;
+  let abandonCompacts: (() => Promise<unknown>) | undefined;
   let pluginControl: PluginControl | undefined;
   if (daemonCmux) {
     // #1245: the in-session module's control socket; mode is read per offer (no bounce).
@@ -517,8 +554,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     ctx.crewCompactHolds = crewCompact.holdsCrew;
     ctx.crewCompactBegin = crewCompact.compactBegin;
     ctx.crewCompactDone = crewCompact.compactDone;
+    const roleRestart = createRoleRestart(ctx, daemonCmux);
+    abandonCompacts = () => Promise.all([compact.abandon(), crewCompact.abandon()]);
     if (opts.sweepMs && opts.sweepMs > 0) {
-      compactTimer = setInterval(() => { void compact.tick(); void crewCompact.tick(); void restart.tick(); }, 1000);
+      compactTimer = setInterval(() => {
+        void compact.tick(); void crewCompact.tick(); void restart.tick(); void roleRestart.tick();
+        try { planner.tick(); } catch (e) { log(`planner tick failed: ${(e as Error).message}`); }
+      }, 1000);
       compactTimer.unref?.();
     }
   }
@@ -546,6 +588,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       sweeping = true;
       ctx.lastSweepAt.value = Date.now();
       tickClock(); // detect a wake BEFORE the sweep reads awake time
+      void applyKept(); // one kept just after boot
       observer?.syncSessions(store.listAll().filter((r) => !TERMINAL_STATES.has(r.state)).map((r) => ({ project: r.project, id: r.id })));
       void d.sweep()
         .catch((e: unknown) => log(`sweep failed: ${(e as Error).message}`))
@@ -560,7 +603,8 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     contextTimer = setInterval(() => {
       const projects = opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects);
       void advisor?.tick(projects);
-      void warmNudger.tick(projects);
+      // #1298: a commander does not look after crews, so it gets no nudge about them.
+      void warmNudger.tick(projects.filter((p) => !planner.enabled(p)));
     }, 15_000);
     contextTimer.unref?.();
   }
@@ -629,6 +673,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       try { ctx.telegramBridge?.stop(); } catch { /* best-effort */ }
       try { ctx.codexDriver.stop?.(); } catch { /* best-effort */ }
       for (const kill of ctx.activeHeadlessKills) kill();
+      try { await abandonCompacts?.(); } catch (e) { log(`compact notices on stop failed: ${(e as Error).message}`); }
       try { await pluginControl?.close(); } catch { /* best-effort */ }
       try { await ctx.routerService?.stop(); } catch { /* best-effort */ }
       return new Promise<void>((resolve) => server.close(() => { log(`exit-complete pid=${process.pid}`); resolve(); }));

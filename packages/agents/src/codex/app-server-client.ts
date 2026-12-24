@@ -182,5 +182,6 @@ export class AppServerClient extends EventEmitter {
 }
 
 function defaultSpawn(): Child {
-  return nodeSpawn("codex", ["app-server"], { stdio: ["pipe", "pipe", "pipe"] }) as Child;
+  // #1298: a command a codex crew runs must not read as the operator's own.
+  return nodeSpawn("codex", ["app-server"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, SQUADRANT_AGENT: "codex" } }) as Child;
 }

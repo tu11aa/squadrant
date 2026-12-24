@@ -3,7 +3,7 @@
 import { createInteractiveProbe, type ProbeErrorClass } from "./interactive-probe.js";
 import { createDirectCrewPaneReader, createDirectSurfaceLivenessProbe } from "../crew-pane-reader.js";
 import { loadConfigOrLastGood } from "../daemon-config.js";
-import type { TaskRecord } from "@squadrant/shared";
+import { workspaceTitles, type TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import type { DaemonContext } from "./context.js";
 
@@ -15,10 +15,9 @@ export interface ProbeHandlers {
   directSurfaceProbe: (rec: TaskRecord) => Promise<"alive" | "gone" | "unknown">;
 }
 
-/** Resolve the captain pane name for a project from the config. */
-function captainNameForProject(project: string): string {
-  const cfg = loadConfigOrLastGood();
-  return cfg.projects?.[project]?.captainName ?? `${project}-captain`;
+/** The titles a project's workspace may be open under, from the config. */
+function workspaceTitlesForProject(project: string): string[] {
+  return workspaceTitles(project, loadConfigOrLastGood().projects?.[project]);
 }
 
 export function createProbes(ctx: DaemonContext): ProbeHandlers {
@@ -34,12 +33,12 @@ export function createProbes(ctx: DaemonContext): ProbeHandlers {
   // the readPaneTail dep. The returned tick must be called from the delivery
   // loop's interval.
   function buildInteractiveProbe(deps: { cmux: DaemonSurfaceDriver; onError?: (rec: TaskRecord, cls: ProbeErrorClass, text: string) => void }): () => Promise<void> {
-    const directPaneReader = createDirectCrewPaneReader(deps.cmux, captainNameForProject);
+    const directPaneReader = createDirectCrewPaneReader(deps.cmux, workspaceTitlesForProject);
     // #704: ground truth for a pane-detected "error" verdict — same surface
     // liveness check buildSurfaceProbe already uses for reaping (reduce.ts's
     // task.session.ended guard), reused so a scraped error string never
     // terminalizes a crew whose pane is still there.
-    const checkAlive = createDirectSurfaceLivenessProbe(deps.cmux, captainNameForProject);
+    const checkAlive = createDirectSurfaceLivenessProbe(deps.cmux, workspaceTitlesForProject);
     const probe = createInteractiveProbe({
       project: "_all_",
       listTasks: async () => store.listAll(),
@@ -77,7 +76,7 @@ export function buildSurfaceProbe(
 ): (rec: TaskRecord) => Promise<"alive" | "gone" | "unknown"> {
   if (ctx.opts.isSurfaceAlive) return ctx.opts.isSurfaceAlive;
   if (daemonCmux) {
-    return createDirectSurfaceLivenessProbe(daemonCmux, captainNameForProject);
+    return createDirectSurfaceLivenessProbe(daemonCmux, workspaceTitlesForProject);
   }
   return probes.directSurfaceProbe;
 }

@@ -111,7 +111,7 @@ export interface DaemonDeps {
    */
   timersPaused?: (at: number) => boolean;
   /** #1112: observer hook, called after every applied event. Best-effort: errors are swallowed. */
-  onEvent?: (record: TaskRecord, event: ControlEvent) => void;
+  onEvent?: (rec: TaskRecord, event: ControlEvent, at?: number) => void;
 }
 
 // #466: dedicated, tight budget for detecting an undelivered first turn —
@@ -366,7 +366,7 @@ function firePush(
 
 type Req =
   | { kind: "dispatch"; record: TaskRecord }
-  | { kind: "event"; project: string; event: ControlEvent; idempotencyKey?: string }
+  | { kind: "event"; project: string; event: ControlEvent; idempotencyKey?: string; at?: number }
   | { kind: "status"; project: string; id: string }
   | { kind: "list"; project: string }
   | { kind: "reply"; project: string; id: string; message: string }
@@ -427,7 +427,7 @@ export function createDaemon(deps: DaemonDeps) {
   // the #466 self-heal path below can stamp task.first-turn.confirmed through
   // the same reduce → store.put → firePush pipeline as a normal socket event.
   const eventsInFlight = new Map<string, Promise<TaskRecord>>();
-  async function applyEvent(project: string, event: ControlEvent): Promise<TaskRecord> {
+  async function applyEvent(project: string, event: ControlEvent, at?: number): Promise<TaskRecord> {
     if (!KNOWN_EVENT_TYPES.has((event as any).type)) {
       throw new Error(`unknown event type '${(event as any).type}' — not a valid ControlEvent`);
     }
@@ -448,7 +448,7 @@ export function createDaemon(deps: DaemonDeps) {
       const liveness = deps.isSurfaceAlive ? await deps.isSurfaceAlive(cur) : "unknown";
       if (liveness !== "gone") return cur; // alive/unknown: no-op, keep current state
     }
-    const next = reduce(cur, event, now());
+    const next = reduce(cur, event, at ?? now()); // `at`: a report that waited on disk for the daemon
     if (next !== cur) {
       store.put(next); // skip redundant write on terminal no-ops
       if (next.state !== "working" && next.state !== "stalled") { stallEpisode.delete(next.id); stallEscalated.delete(next.id); }
@@ -599,8 +599,8 @@ export function createDaemon(deps: DaemonDeps) {
             if (inFlight) return inFlight;
           }
           const run = (async () => {
-            const applied = await applyEvent(req.project, req.event);
-            try { deps.onEvent?.(applied, req.event); } catch { /* observer must never break event handling */ }
+            const applied = await applyEvent(req.project, req.event, req.at);
+            try { deps.onEvent?.(applied, req.event, req.at); } catch { /* observer must never break event handling */ }
             // Only an event that moved the task consumes its key. A no-op (a `done` that lost a race, an ignored
             // session end) must stay retryable, or the retry is swallowed and CREW DONE is lost.
             if (!key || applied.state === before?.state) return applied;

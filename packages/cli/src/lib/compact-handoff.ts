@@ -26,7 +26,8 @@ export function compactHandoffContext(
   workspaceDir: (project: string) => string = workspacePath,
   budget: number = HANDOFF_BUDGET,
 ): string {
-  if (!isCaptainCompactStart(payload, env, project) || !project) return "";
+  // #1298: the commander writes no handoff; the task records are where it goes on from.
+  if (!isCaptainCompactStart(payload, env, project) || !project || env.SQUADRANT_COMMANDER === "1") return "";
   const dir = workspaceDir(project);
   let handoff: string | null = null;
   let file = path.join(dir, "handoff.json");
@@ -88,7 +89,7 @@ export function compactCoreContext(
   project: string | null | undefined,
   skillFile: string = path.join(CONFIG_DIR, "plugin", "skills", "captain-ops", "SKILL.md"),
 ): string {
-  if (!isCaptainCompactStart(payload, env, project)) return "";
+  if (!isCaptainCompactStart(payload, env, project) || env.SQUADRANT_COMMANDER === "1") return "";
   try {
     const body = fs.readFileSync(skillFile, "utf-8").replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
     return body ? `${CORE_NOTE}\n\n<captain-ops>\n${body}\n</captain-ops>` : "";

@@ -13,6 +13,7 @@ import {
   runCrewResume as coreRunCrewResume,
   runCrewSend as coreRunCrewSend,
   crewSendLine,
+  spawnedText,
   type SendDelivery,
   runCrewRead as coreRunCrewRead,
   runCrewClose as coreRunCrewClose,
@@ -24,12 +25,16 @@ import {
   FIRST_TURN_PLUGIN_WAIT_MS,
   readMailboxEntry,
   fullEntryText,
+  findCrewTask,
+  sessionName,
+  taskTitle,
+  keepHookEntry,
   type CrewSpawnInput,
   type ResolvedAgent,
   type CrewAnswerResult,
   type RouterCredentials,
 } from "@squadrant/core";
-import type { TaskRecord } from "@squadrant/shared";
+import type { PlannerTask, TaskRecord } from "@squadrant/shared";
 import { buildDispatchRequest, buildStatusRequest, squadrantdCall, sendCodexFirstTurn, resolveApproveTarget } from "./crew-control.js";
 import { sendClaudeFirstTurnViaPeer, watchClaudeCrewBoot } from "../lib/first-turn-peer.js";
 import { ensureStateRootTrust } from "../lib/claude-trust.js";
@@ -41,6 +46,8 @@ import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCr
 import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
+import { claudeSessionRuns } from "../lib/planner-host.js";
+import { commanderOn, plannerActor, plannerBrief, notePlannerClosing, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
 
 export type { CrewSpawnInput };
 
@@ -80,12 +87,49 @@ export async function fetchRouterCredentials(
   return creds;
 }
 
+/** #1298: a task's crew carries the task id in its name, so its tab and its session say which task it is. */
+export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string): string =>
+  !given ? sessionName(t.id, t.title) : given === t.id || given.startsWith(`${t.id}-`) ? given : `${t.id}-${given}`;
+
 /** `opts.originProject` (#1195): a cross-project dispatch records the crew's task
  *  under the origin so its outcome reports back there; the result carries that record. */
 export async function runCrewSpawn(
   input: CrewSpawnInput,
-  opts: { originProject?: string } = {},
-): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
+  opts: { originProject?: string; plannerTask?: string; step?: string; title?: string } = {},
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord; warning?: string }> {
+  if (!commanderOn(input.project)) {
+    if (opts.plannerTask || opts.step) throw new Error(`task records need the commander; it is off for ${input.project}`);
+    return spawnCrew(input, opts);
+  }
+  // #1298: the task is on record before anything is opened; a crew that a captain starts is a child of its task.
+  const by = plannerActor("cli");
+  const parent = by.role === "captain" ? by.task : undefined;
+  const internal = !!process.env[PLANNER_INTERNAL_ENV];
+  const t = (await squadrantdCall({
+    kind: "planner-crew-starting", project: input.project, by, text: input.task, internal,
+    // A brief seldom starts with a title; the name the captain gave says more.
+    title: opts.title ?? (input.name && !/^crew-\d+$/.test(input.name) ? input.name.replace(/[-_]+/g, " ") : taskTitle(input.task)),
+    ...(opts.plannerTask ? { task: opts.plannerTask } : {}), ...(parent && !opts.plannerTask ? { parent } : {}), ...(opts.step ? { step: opts.step } : {}),
+  })) as PlannerTask;
+  // The daemon passes the whole brief; a crew started by hand gets its goal line here.
+  const { brief } = await plannerBrief(input.project, t.id);
+  try {
+    const pane = await spawnCrew({ ...input, name: crewNameFor(t, input.name), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
+    // A crew without its task is a failed start: the card says so at once.
+    if (!internal) await squadrantdCall(pane.warning
+      ? { kind: "planner-start-failed", project: input.project, task: t.id, reason: pane.warning }
+      : { kind: "planner-start-ok", project: input.project, task: t.id });
+    return pane;
+  } catch (e) {
+    if (!internal) await squadrantdCall({ kind: "planner-start-failed", project: input.project, task: t.id, reason: (e as Error).message }).catch(() => {});
+    throw e;
+  }
+}
+
+async function spawnCrew(
+  input: CrewSpawnInput,
+  opts: { originProject?: string; plannerTask?: string },
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord; warning?: string }> {
   // #1138: claude would open on a folder-trust dialog for the per-task --add-dir brief folder.
   try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
   const config = loadConfig();
@@ -97,14 +141,14 @@ export async function runCrewSpawn(
     opencode: createOpencodeDriver(),
   });
   let dispatched: TaskRecord | undefined;
-  const pane = await coreRunCrewSpawn(input, config, {
+  const spawned = coreRunCrewSpawn(input, config, {
     runtime,
     // AgentDriver satisfies ResolvedAgent structurally; `role: any` in ResolvedAgent
     // bridges the Role vs string gap — only "crew" is ever passed at call sites.
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     dispatchCrew: async (o) => {
-      const req = buildDispatchRequest({ ...o, ...(opts.originProject ? { originProject: opts.originProject } : {}) });
+      const req = buildDispatchRequest({ ...o, ...(opts.originProject ? { originProject: opts.originProject } : {}), ...(opts.plannerTask ? { plannerTask: opts.plannerTask } : {}) });
       dispatched = (await squadrantdCall(req)) as TaskRecord;
       return dispatched;
     },
@@ -164,6 +208,11 @@ export async function runCrewSpawn(
       }
     },
   });
+  const pane = await spawned.catch(async (e: Error) => {
+    // #1298: a crew that never opened must not read as one that is starting, or its task could never be retried.
+    if (opts.plannerTask && dispatched) await squadrantdCall({ kind: "event", project: input.project, event: { type: "task.failed", id: dispatched.id, error: e.message } }).catch(() => {});
+    throw e;
+  });
   return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
 }
 
@@ -178,6 +227,7 @@ export async function runCrewResume(
   const config = loadConfig();
   const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
   const agents = new CapabilityRegistry({ claude: createClaudeDriver() });
+  const sentAt = Date.now();
   const { pane, task, state } = await coreRunCrewResume({ project, target, ...(opts.message ? { message: opts.message } : {}) }, config, {
     runtime,
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
@@ -187,7 +237,9 @@ export async function runCrewResume(
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
+    agentRuns: claudeSessionRuns,
   });
+  if (opts.message) await noteCaptainSent(project, task.id, opts.message, sentAt);
   return { title: pane.title, surfaceId: pane.surfaceId, task, state };
 }
 
@@ -233,7 +285,8 @@ export async function runCrewSend(project: string, name: string, message: string
   ];
 
   try {
-    return await coreRunCrewSend(project, name, message, runtime, workspaceId, {
+    const sentAt = Date.now();
+    const sent = await coreRunCrewSend(project, name, message, runtime, workspaceId, {
       listTasks: async (p) => {
         tasks = (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[];
         return tasks;
@@ -246,9 +299,31 @@ export async function runCrewSend(project: string, name: string, message: string
       onChannelLog: (m) => console.error(chalk.dim(m)),
       pluginSubmit: (target, text, label) => pluginSubmitOrType(squadrantdCall, target, text, label),
     }, opts);
+    await noteCaptainSent(project, name, message, sentAt);
+    return sent;
   } finally {
     receipts.stop();
   }
+}
+
+/** The crew's task record must not take the answer that is about to be typed into its dialog for the operator's. */
+async function noteCrewAnswer(project: string, name: string): Promise<void> {
+  if (!commanderOn(project)) return;
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
+  if (!task) return;
+  keepHookEntry(stateRoot(), { project, crewTaskId: task.id, kind: "carried", at: Date.now() });
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+}
+
+/** #1298: the crew's task record learns that its captain answered (or sent work back). The message itself has already gone out. */
+async function noteCaptainSent(project: string, nameOrId: string, text: string, sentAt = Date.now()): Promise<void> {
+  if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const task = tasks.find((t) => t.id === nameOrId) ?? findCrewTask(tasks, nameOrId);
+  if (!task) return;
+  await squadrantdCall({ kind: "planner-captain-sent", project, crewTaskId: task.id, text, sentAt, by: plannerActor("cli") })
+    .catch((e: Error) => console.error(chalk.yellow(`⚠ the task record was not updated: ${e.message}`)));
 }
 
 export async function runCrewRead(project: string, name: string): Promise<string> {
@@ -256,8 +331,13 @@ export async function runCrewRead(project: string, name: string): Promise<string
   return coreRunCrewRead(project, name, runtime, workspaceId);
 }
 
-export async function runCrewClose(project: string, name: string, opts?: { force?: boolean }): Promise<void> {
+export async function runCrewClose(project: string, name: string, opts?: { force?: boolean; keepWorktree?: boolean }): Promise<void> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  if (commanderOn(project)) {
+    const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+    const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
+    if (task) await notePlannerClosing(project, task.id);
+  }
   return coreRunCrewClose(project, name, runtime, workspaceId, {
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
     emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
@@ -277,7 +357,8 @@ export async function runCrewAnswer(
   opts?: { expect?: string; text?: string },
 ): Promise<CrewAnswerResult> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
-  return coreRunCrewAnswer(
+  await noteCrewAnswer(project, name);
+  const answered = await coreRunCrewAnswer(
     project,
     name,
     option,
@@ -296,6 +377,8 @@ export async function runCrewAnswer(
     },
     opts,
   );
+  await noteCaptainSent(project, name, opts?.text ?? option);
+  return answered;
 }
 
 /** CLI-flag shape of `crew spawn`, shared with the MCP `crew_spawn` tool. */
@@ -435,17 +518,20 @@ crewCommand
   .option("--model <alias>", "Override crew model for this spawn (e.g. sonnet, opus); takes precedence over config defaults.roles.crew.model")
   .option("--thinking <level>", `Override crew thinking level for this spawn (${THINKING_LEVELS.join("|")}) → claude --effort; takes precedence over config defaults.roles.crew.thinking`)
   .option("--backend <mode>", "Backend seam for this spawn: native|direct|proxy (claude only); takes precedence over rule/role")
+  .option("--step <n>", "with the commander on: the step of your plan this crew does, e.g. 2.1 (2.1 and 2.2 run side by side)")
+  .option("--title <text>", "with the commander on: a short title for the task record")
+  .option("--task-id <id>", "with the commander on: an existing child task for this crew (default: a new one)")
   .action(
     async (
       project: string,
       task: string | undefined,
-      opts: CrewSpawnOpts,
+      opts: CrewSpawnOpts & { step?: string; taskId?: string; title?: string },
       cmd: Command,
     ) => {
       try {
         const agentExplicit = cmd.getOptionValueSource("agent") === "cli";
-        const pane = await runCrewSpawn(await buildCrewSpawnInput(project, task, opts, agentExplicit));
-        console.log(chalk.green(`✔ Crew '${pane.title}' spawned (${pane.surfaceId})`));
+        const pane = await runCrewSpawn(await buildCrewSpawnInput(project, task, opts, agentExplicit), { step: opts.step, plannerTask: opts.taskId, title: opts.title });
+        console.log(chalk.green(spawnedText("Crew", pane)));
       } catch (err) {
         console.error(chalk.red((err as Error).message));
         process.exit(1);

@@ -1,0 +1,166 @@
+// #1298: the one read. Everything here is computed from records, crew states and session activity; nothing is stored.
+import {
+  captainTabTitle,
+  type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
+  type PlannerColumn, type PlannerHolder, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  PLANNER_STAYS,
+} from "@squadrant/shared";
+import { titleFor } from "../crew-protocol.js";
+import { sideTitleFor } from "../side-session.js";
+import type { SessionActivity } from "../session-activity.js";
+import { dayOf, daysBetween } from "./days.js";
+import { toldLine } from "./told.js";
+
+export interface SessionFacts { crew?: TaskRecord; activity?: SessionActivity }
+
+function activityLight(a: SessionActivity | undefined): SessionLight {
+  switch (a?.activity) {
+    case "starting": return "starting";
+    case "busy": return "working";
+    case "waiting": return "needs";
+    // `unknown` lasts seconds after a daemon restart, until the session file or the pid floor speaks.
+    case "idle": case "unknown": return "idle";
+    default: return "closed";
+  }
+}
+
+/** The one light of a task, from the two status sets that exist (crew states, session activity). */
+export function lightOf(t: PlannerTask, f: SessionFacts): SessionLight {
+  const step = t.setup?.steps.find((s) => s.state === "running" || s.state === "failed");
+  if (step?.state === "failed") return "failed";
+  if (step && step.key !== "judge") return "starting";
+  if (!t.holder) return "none";
+  if (!t.holder.crewTaskId) return activityLight(f.activity);
+  const c = f.crew;
+  if (!c) return "closed";
+  // #1306: its agent has exited, whatever the record still says.
+  const a = f.activity?.activity;
+  if ((a === "ended" || a === "gone") && c.state !== "submitted" && c.state !== "failed") return "closed";
+  switch (c.state) {
+    case "submitted": return "starting";
+    case "failed": return "failed";
+    case "stalled": return "stalled";
+    // An answered question leaves the record blocked until the crew's next turn; only a dialog still needs someone.
+    case "blocked": return t.question || c.blockedOnPermission || f.activity?.activity === "waiting" ? "needs" : "idle";
+    case "cancelled": return "closed";
+    // Finished on paper; its tab may still be open.
+    case "done": return activityLight(f.activity) === "closed" ? "closed" : "idle";
+    case "review": case "awaiting-input": return f.activity?.activity === "waiting" ? "needs" : "idle";
+    // The crew's record can lag behind its session.
+    case "working": return f.activity?.activity === "waiting" ? "needs" : f.activity?.activity === "idle" ? "idle" : "working";
+  }
+}
+
+export function tabOf(t: PlannerTask): string | undefined {
+  if (!t.holder) return undefined;
+  return t.holder.role === "captain" ? captainTabTitle(t.project, t.holder.name)
+    // A session that took a task itself runs in a side tab, not in a crew tab.
+    : t.holder.role === "crew" ? (t.holder.side ? sideTitleFor : titleFor)(t.project, t.holder.name) : t.holder.name;
+}
+
+export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === "done" || t.stage === "dropped";
+/** Does it run in a tab squadrant opened? A session the operator opened stays theirs when its task ends. */
+export const inOwnTab = (h: PlannerHolder): boolean => !!h.crewTaskId || (!!h.side && !h.pane);
+/** How long a session may take to end its turn after its task ended before the card says that it is still open. */
+const CLOSING_MS = 60_000;
+
+/** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
+export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {
+  if (t.stage !== "planning" && t.stage !== "progress") return undefined;
+  // A parent that is over has no captain any more.
+  const parent = itsParent && !hasEnded(itsParent) ? itsParent : undefined;
+  const where = tabOf(t);
+  const at = (kind: PlannerWaiting["kind"], text: string, since: number): PlannerWaiting => ({ kind, text, since, ...(where ? { where } : {}) });
+  if (t.question?.for === "operator") {
+    const w = at("question", t.question.text, t.question.passedUpAt ?? t.question.askedAt);
+    const captain = parent && tabOf(parent);
+    return captain ? { ...w, where: `${captain} or ${where}` } : w;
+  }
+  if (t.gaveUp?.for === "operator") return at("gave-up", t.gaveUp.reason, t.gaveUp.at);
+  if (t.finished?.for === "operator") return at("finished", t.finished.note, t.finished.at);
+  if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
+  // A dialog in the tab. A question a crew asked its captain is not one.
+  // The crew's record has the words of the dialog; the session's own status only says that there is one.
+  if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
+  if (t.nudge?.silentAt && light === "idle" && !t.question && !t.finished && !t.gaveUp) return at("silent", "ended its turn without a report", t.nudge.silentAt);
+  // A child's lost session is its captain's business.
+  if (!parent && t.holder && !t.stopping && (light === "closed" || light === "failed") && !t.setup) {
+    return at("lost", light === "closed" ? "its session is closed and can be resumed" : (f.crew?.error ?? "its session failed"), f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
+  }
+  return undefined;
+}
+
+/** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
+export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
+  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.stage;
+}
+
+export interface BoardInput {
+  now: number;
+  projects: { name: string; scope: string; commander?: SessionActivity }[];
+  tasks: PlannerTask[];
+  goals: PlannerGoal[];
+  factsOf(t: PlannerTask): SessionFacts;
+  loose: PlannerLooseSession[];
+}
+
+const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
+
+/** The work of a goal that has not ended: its tasks, and their children. */
+export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
+  const linked = linkedTo(g, tasks);
+  return tasks.filter((t) => !hasEnded(t) && linked.some((l) => l.project === t.project && (l.id === t.id || l.id === t.parent)));
+}
+
+export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
+  const linked = linkedTo(g, tasks);
+  const daysLeft = daysBetween(today, g.deadline);
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0 };
+}
+
+export function buildBoard(i: BoardInput): PlannerBoard {
+  const today = dayOf(i.now);
+  const scopeOf = new Map(i.projects.map((p) => [p.name, p.scope]));
+  const byKey = new Map(i.tasks.map((t) => [`${t.project}/${t.id}`, t]));
+  const inScope = (scope: string | undefined) => i.tasks.filter((t) => scopeOf.get(t.project) === scope);
+  const goals = i.goals.map((g) => goalView(g, inScope(g.scope), today));
+  const cards = i.tasks.map((t): PlannerCard => {
+    const parent = t.parent ? byKey.get(`${t.project}/${t.parent}`) : undefined;
+    const f = i.factsOf(t);
+    const light = lightOf(t, f);
+    const waiting = waitingOf(t, light, f, parent);
+    const open = t.stage === "planning" || t.stage === "progress";
+    const goalId = (parent ?? t).goal;
+    const goal = goals.find((g) => g.id === goalId && g.scope === scopeOf.get(t.project));
+    const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today) : undefined;
+    const facts: PlannerFact[] = [];
+    if (t.setup?.steps.some((s) => s.state === "failed")) facts.push("setup-failed");
+    else if (open && light === "stalled") facts.push("stalled");
+    else if (open && light === "failed") facts.push("failed");
+    else if (open && light === "closed") facts.push("session-closed");
+    if (open && t.pr?.state === "merged" && !t.finished) facts.push("pr-merged-unreported");
+    if (t.due && t.due < today && t.stage !== "done" && t.stage !== "dropped") facts.push("overdue");
+    // A lost message already has its own fact.
+    if (t.op?.failed && t.op.what !== "message") facts.push("action-failed");
+    if (t.stopping) facts.push("stopping");
+    if (!hasEnded(t) && t.messages.filter((m) => !m.takenBack).at(-1)?.state === "not-delivered") facts.push("not-delivered");
+    const due = t.sessionKept || (t.closing && (t.closing.failed || i.now - t.closing.at > CLOSING_MS));
+    if (hasEnded(t) && due && !["none", "closed", "failed"].includes(light)) facts.push("session-open");
+    const kids = i.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped");
+    const last = Math.max(f.activity?.at ?? 0, f.crew?.lastHeartbeat ?? 0);
+    return {
+      ...t, column: columnOf(t, waiting), light, facts,
+      ...(waiting ? { waiting } : {}), ...(goalId ? { goalId } : {}), ...(tells ? { tells } : {}),
+      ...(kids.length ? { children: {
+        total: kids.length, done: kids.filter((k) => k.stage === "done").length,
+        finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,
+      } } : {}),
+      ...(last ? { lastActivityAt: last } : {}),
+    };
+  });
+  return {
+    at: i.now, today,
+    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander) })),
+    tasks: cards, goals, loose: i.loose,
+  };
+}

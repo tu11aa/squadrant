@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeSessionName, captainSessionName, crewSessionName } from "../lib/session-name.js";
+import { sanitizeSessionName, captainSessionName, crewSessionName, taskCaptainSessionName } from "../lib/session-name.js";
 
 describe("sanitizeSessionName", () => {
   it("passes safe names through unchanged", () => {
@@ -32,5 +32,12 @@ describe("captainSessionName / crewSessionName (#708)", () => {
 
   it("sanitizes project/crew names that are not already filesystem-safe", () => {
     expect(crewSessionName("my project", "task/one")).toBe("squadrant-crew-my-project-task-one");
+  });
+});
+
+describe("session names in a project with a commander (#1298)", () => {
+  it("the commander and each task's captain have their own, and none is another's", () => {
+    const names = [captainSessionName("shop"), captainSessionName("shop", "commander"), taskCaptainSessionName("shop", "t1-test-task"), taskCaptainSessionName("shop", "t2-test-task"), crewSessionName("shop", "t3-test-task")];
+    expect(names).toEqual(["squadrant-captain-shop", "squadrant-commander-shop", "squadrant-captain-shop-t1-test-task", "squadrant-captain-shop-t2-test-task", "squadrant-crew-shop-t3-test-task"]);
   });
 });

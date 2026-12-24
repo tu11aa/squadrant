@@ -1,6 +1,8 @@
 // The Documents page's stylesheet and browser script. Plain text to the build: no framework, no network requests.
 // The script reads its data from <script type="application/json" id="data"> (see page.ts).
 
+import { DRAWER_RESIZE_SCRIPT } from "@squadrant/shared";
+
 export const PAGE_STYLE = String.raw`
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans)}
 button{font:inherit;color:inherit;cursor:pointer}
@@ -108,7 +110,7 @@ code.cmd{font:12px var(--mono);background:var(--s2);border:1px solid var(--line)
 .sizebar{height:6px;border-radius:3px;background:var(--serious);margin:5px 0 0 auto;opacity:.75}
 /* A row that says something long on the right (why it can go, the command that sorts it) says it underneath on a narrow screen, so the title and badges keep the width. */
 @media(max-width:900px){.row.said{grid-template-columns:36px minmax(0,1fr)}.row.said .r{grid-column:2;text-align:left;white-space:normal;min-width:0}.row.said .sizebar{margin-left:0}.row.said code.cmd{display:block}.row.said code.cmd,.note code.cmd{white-space:pre-wrap;overflow-wrap:anywhere}}
-.drawer{position:fixed;inset:0 0 0 auto;width:460px;max-width:94vw;background:var(--s1);border-left:1px solid var(--line);box-shadow:-12px 0 30px rgba(0,0,0,.12);padding:22px 24px;overflow:auto;transform:translateX(105%);visibility:hidden;transition:transform .18s ease-out,visibility .18s;z-index:20}
+.drawer{position:fixed;inset:0 0 0 auto;--drawer-normal:460px;background:var(--s1);border-left:1px solid var(--line);box-shadow:-12px 0 30px rgba(0,0,0,.12);padding:22px 24px;overflow:auto;transform:translateX(105%);visibility:hidden;transition:transform .18s ease-out,visibility .18s;z-index:20}
 .drawer.open{transform:none;visibility:visible}
 .drawer h2{font-size:19px;margin:10px 0 4px;overflow-wrap:anywhere}.drawer h3{font:650 14px var(--round);margin:22px 0 8px}
 .acts2{display:flex;gap:8px}
@@ -174,7 +176,7 @@ input[type=number]{width:80px}
 .in{display:block;font-size:12px;color:var(--ink2);overflow-wrap:anywhere}.tree .leaf .in{display:inline}
 .inside{list-style:none;margin:0;padding:0;font-size:13px}.inside li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.inside li:first-child{border-top:0}
 .inside a{color:var(--accent);text-decoration:none}.inside li.hit a{font-weight:650}
-.drawer{width:460px;padding:24px 28px 32px;font-size:14px}
+.drawer{padding:24px 28px 32px;font-size:14px}.drawer .hist,.drawer .sorting{max-width:80ch}
 .dtop{display:flex;gap:12px;align-items:flex-start}.drawer h2{margin:0;flex:1;min-width:0;font:700 22px/1.3 var(--round);overflow-wrap:anywhere}
 .drawer .iconbtn{border:0;background:none;border-radius:8px;width:28px;height:28px;padding:0;display:grid;place-items:center;flex:none;color:var(--ink2)}
 .drawer .iconbtn:hover,.drawer .iconbtn:focus-visible{background:var(--s2);color:var(--ink)}
@@ -510,7 +512,7 @@ function openItem(id){
   (i.innerTotal>names.length?'<p class="lbl">The first '+names.length+' of '+i.innerTotal+' are listed.</p>':"");
  const proj=edit&&[...D.projects,...i.also].some(p=>p!==i.project)?'<button class="kindbtn" id="pb" aria-expanded="false" aria-controls="km" aria-label="Projects: '+esc(projectsOf(i).join(", "))+'. Change them">'+projBadges(i)+'<span class="chev"></span></button>':projBadges(i);
  d.style.setProperty("--c",color(i.g));d.dataset.id=i.id;
- d.innerHTML='<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+
+ d.innerHTML=drawerEdge(460)+'<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+
  '<div class="dbadges">'+kind+proj+feats+fromBadge(i)+states(i)+'</div>'+
  (edit?'<div id="km" class="kmenu" hidden></div>':"")+
  '<div class="acts2">'+(i.href?'<a class="btn primary" id="op" target="_blank" rel="noopener noreferrer" href="'+esc(i.href)+'">Open</a>':"")+'</div>'+
@@ -564,5 +566,5 @@ if(ACT)ACT.after(kept);
 `;
 
 /** The page's script; `actions` is inserted where the page is complete but has not rendered yet. */
-export const pageScript = (actions = "") => BASE + actions + BOOT;
+export const pageScript = (actions = "") => DRAWER_RESIZE_SCRIPT + BASE + actions + BOOT;
 export const PAGE_SCRIPT = pageScript();

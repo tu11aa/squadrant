@@ -367,8 +367,8 @@ describe("runCrewSpawn", () => {
 
       await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
 
-      // #1064: resume.json (launch params for `crew resume`) is the only file written — no spill.
-      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => path.basename(String(c[0])))).toEqual(["resume.json"]);
+      // #1064: resume.json (launch params for `crew resume`) and the #1311 start claim are the only files written — no spill.
+      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => String(c[0])).filter((f) => !f.includes("/resuming/")).map((f) => path.basename(f))).toEqual(["resume.json"]);
       expect(deps.sendFirstTurn).toHaveBeenCalledWith(
         expect.anything(),
         expect.stringContaining("fix the bug"),
@@ -458,23 +458,16 @@ describe("runCrewSpawn", () => {
 
     // #466: when sendFirstTurn resolves { delivered: false }, runCrewSpawn must NOT
     // report clean success — the caller gets the pane ref (crew is usable via send)
-    // but the warning is surfaced via stderr so the captain knows to re-send.
-    it("writes stderr warning when sendFirstTurn returns { delivered: false } (#466)", async () => {
+    // but the warning is on the returned value so the captain knows to re-send.
+    it("returns a warning when sendFirstTurn returns { delivered: false } (#466)", async () => {
       const config = makeConfig();
       const runtime = makeRuntime();
       const agent = makeAgent("claude");
       const deps = makeSpawnDeps(runtime, agent);
       deps.sendFirstTurn = vi.fn().mockResolvedValue({ delivered: false });
 
-      const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-      try {
-        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).toMatch(/first turn.*not.*delivered|not.*delivered.*first turn/i);
-        expect(stderrOutput).toMatch(/crew send/i);
-      } finally {
-        stderrSpy.mockRestore();
-      }
+      const pane = await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
+      expect(pane.warning).toMatch(/First turn not delivered to crew.*does not have its task.*squadrant crew send/);
     });
 
     // #745 (rework per review): the hook's daemon-side confirmation is
@@ -498,15 +491,11 @@ describe("runCrewSpawn", () => {
           firstTurnConfirmedAt: Date.now(),
         } as TaskRecord);
 
-        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         const promise = runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
         // No timer advance needed — firstTrueOrBothFalse resolves on the hook's
         // first (immediately-confirmed) check, via microtasks only.
-        await promise;
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).not.toMatch(/not.*delivered/i);
+        expect((await promise).warning).toBeUndefined();
         expect(deps.getTaskRecord).toHaveBeenCalledWith(PROJECT, "task-001");
-        stderrSpy.mockRestore();
       } finally {
         vi.useRealTimers();
       }
@@ -528,10 +517,7 @@ describe("runCrewSpawn", () => {
 
         const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         const promise = runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
-        await promise;
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).not.toMatch(/not.*delivered/i);
-        stderrSpy.mockRestore();
+        expect((await promise).warning).toBeUndefined();
       } finally {
         vi.useRealTimers();
       }
@@ -550,14 +536,9 @@ describe("runCrewSpawn", () => {
         deps.sendFirstTurn = vi.fn().mockResolvedValue({ delivered: false });
         deps.getTaskRecord = vi.fn().mockResolvedValue({ id: "task-001" } as TaskRecord);
 
-        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         const promise = runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
         await vi.advanceTimersByTimeAsync(101_000);
-        await promise;
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).toMatch(/first turn.*not.*delivered|not.*delivered.*first turn/i);
-        expect(stderrOutput).toMatch(/crew send/i);
-        stderrSpy.mockRestore();
+        expect((await promise).warning).toMatch(/First turn not delivered.*crew send/);
       } finally {
         vi.useRealTimers();
       }
@@ -580,16 +561,12 @@ describe("runCrewSpawn", () => {
           ({ id: "task-001", firstTurnConfirmedAt: confirmedAt }) as TaskRecord,
         );
 
-        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         const promise = runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
         // Well past where a 3x1s post-failure poll would have given up, but
         // still inside the shared confirmation window.
         setTimeout(() => { confirmedAt = Date.now(); }, 10_000);
         await vi.advanceTimersByTimeAsync(12_000);
-        await promise;
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).not.toMatch(/not.*delivered/i);
-        stderrSpy.mockRestore();
+        expect((await promise).warning).toBeUndefined();
       } finally {
         vi.useRealTimers();
       }
@@ -621,13 +598,9 @@ describe("runCrewSpawn", () => {
         // The hook stamps a second after the scrape gave up — the paste DID land.
         setTimeout(() => { confirmedAt = Date.now(); }, 109_000);
 
-        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         const promise = runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
         await vi.advanceTimersByTimeAsync(130_000);
-        await promise;
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).not.toMatch(/not.*delivered/i);
-        stderrSpy.mockRestore();
+        expect((await promise).warning).toBeUndefined();
       } finally {
         vi.useRealTimers();
       }
@@ -643,14 +616,8 @@ describe("runCrewSpawn", () => {
       deps.sendFirstTurn = vi.fn().mockResolvedValue({ delivered: false });
       // getTaskRecord intentionally not set
 
-      const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-      try {
-        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).toMatch(/first turn.*not.*delivered|not.*delivered.*first turn/i);
-      } finally {
-        stderrSpy.mockRestore();
-      }
+      const pane = await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
+      expect(pane.warning).toMatch(/First turn not delivered/);
     });
 
     // #798: a scrape that NEVER settles (claude tab idle at the `❯` prompt, no
@@ -668,13 +635,9 @@ describe("runCrewSpawn", () => {
         // The hook never confirms either.
         deps.getTaskRecord = vi.fn().mockResolvedValue({ id: "task-001" } as TaskRecord);
 
-        const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
         const promise = runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
         await vi.advanceTimersByTimeAsync(181_000);
-        await promise; // must resolve (never hang)
-        const stderrOutput = stderrSpy.mock.calls.map((c) => c[0]).join("");
-        expect(stderrOutput).toMatch(/first turn.*not.*delivered|not.*delivered.*first turn/i);
-        stderrSpy.mockRestore();
+        expect((await promise).warning).toMatch(/First turn not delivered/); // must resolve (never hang)
       } finally {
         vi.useRealTimers();
       }
@@ -953,11 +916,8 @@ describe("runCrewSpawn", () => {
     it("warns when claude never registers (no hook confirmation either)", async () => {
       const deps = makeSpawnDeps(makeRuntime(), makeAgent("claude"));
       deps.watchClaudeBoot = vi.fn().mockResolvedValue({ booted: false });
-      const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-      try {
-        await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
-        expect(spy.mock.calls.some(([m]) => String(m).includes("First turn not delivered"))).toBe(true);
-      } finally { spy.mockRestore(); }
+      const pane = await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, makeConfig(), deps);
+      expect(pane.warning).toMatch(/First turn not delivered/);
       expect(deps.sendFirstTurn).not.toHaveBeenCalled();
     });
   });
@@ -1200,15 +1160,9 @@ describe("runCrewSpawn", () => {
       const deps = makeSpawnDeps(runtime, agent);
       deps.resolveAgent = vi.fn().mockReturnValue(agent);
       deps.sendCodexFirstTurn = vi.fn().mockImplementation(() => new Promise((_, rej) => setTimeout(() => rej(new Error("socket closed")), 20)));
-      const written: string[] = [];
-      const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
-      try {
-        await runCrewSpawn({ project: PROJECT, task: "do work", agent: "codex", agentExplicit: true }, config, deps);
-      } finally {
-        spy.mockRestore();
-      }
+      const pane = await runCrewSpawn({ project: PROJECT, task: "do work", agent: "codex", agentExplicit: true }, config, deps);
       // The warning exists by the time the spawn resolves (a fire-and-forget send lost it at CLI exit).
-      expect(written.join("")).toMatch(/First turn not delivered.*socket closed.*crew send/);
+      expect(pane.warning).toMatch(/First turn not delivered.*socket closed.*crew send/);
     });
 
     it("sends short Read first-turn to codex when taskFile is set for isolated worktree", async () => {
@@ -2296,15 +2250,29 @@ describe("runCrewClose", () => {
     (runtime.closePane as any).mockRejectedValue(new Error("confirmation_required"));
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
-      await runCrewClose(PROJECT, "crew-1", runtime, "ws:1", {
+      await expect(runCrewClose(PROJECT, "crew-1", runtime, "ws:1", {
         listTasks: vi.fn().mockResolvedValue([]),
         emitEvent: vi.fn(),
         closeCodexThread: vi.fn(),
-      });
+      })).rejects.toThrow(/tab could not be closed: confirmation_required/);
       expect(stderrSpy.mock.calls.map((c) => c[0]).join("")).toMatch(/pane close failed: confirmation_required/);
     } finally {
       stderrSpy.mockRestore();
     }
+  });
+
+  it("keepWorktree: a dirty worktree is no reason to refuse, and it is left alone (#1269)", async () => {
+    const emitEvent = vi.fn().mockResolvedValue(undefined);
+    worktreeDirtyFilesMock.mockReturnValueOnce(["work.txt"]);
+    removeWorktreeMock.mockClear();
+    const runtime = makeRuntime("ws:1", [{ ...makePaneRef("5"), title: "🔧 myproj:crew-1" }]);
+    await runCrewClose(PROJECT, "crew-1", runtime, "ws:1", {
+      listTasks: vi.fn().mockResolvedValue([{ id: "t1", name: "crew-1", state: "working", provider: "claude", cwd: "/tmp/foo" }]), emitEvent, closeCodexThread: vi.fn(),
+    }, { keepWorktree: true });
+    expect(runtime.closePane).toHaveBeenCalled();
+    expect(emitEvent).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ type: "task.cancelled" }));
+    expect(removeWorktreeMock).not.toHaveBeenCalled();
+    worktreeDirtyFilesMock.mockReset().mockReturnValue([]);
   });
 
   it("throws when neither pane nor daemon task found", async () => {

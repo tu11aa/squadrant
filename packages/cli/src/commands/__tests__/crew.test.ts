@@ -729,10 +729,10 @@ describe("squadrant crew spawn", () => {
     loadConfig.mockReturnValue(baseConfig);
     status.mockResolvedValue(null);
     await expect(runCrewSpawn({ project: "brove", task: "x" }))
-      .rejects.toThrow(/captain workspace 'brove-captain' is not running/i);
+      .rejects.toThrow(/^Workspace '⚓ brove-workspace' is not running/);
   });
 
-  it("delivered:false emits stderr warning and does NOT emit task.first-turn.confirmed (#466)", async () => {
+  it("delivered:false returns a warning and does NOT emit task.first-turn.confirmed (#466)", async () => {
     loadConfig.mockReturnValue(baseConfig);
     status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
     listSurfaces.mockResolvedValue([]);
@@ -742,22 +742,16 @@ describe("squadrant crew spawn", () => {
     squadrantdCall.mockResolvedValue({ id: "task-nd1", project: "brove", provider: "claude", mode: "interactive" });
     watchClaudeCrewBoot.mockResolvedValueOnce({ booted: false });
 
-    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-
     const promise = runCrewSpawn({ project: "brove", task: "undelivered task" });
     // #745: the daemon's firstTurnConfirmedAt is raced against the scrape for
     // its own full timeout window before the warning fires — advance past that
     // window (squadrantdCall's generic mock never reports firstTurnConfirmedAt).
     await vi.advanceTimersByTimeAsync(101_000);
-    await promise;
-
-    expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining("First turn not delivered"));
+    expect((await promise).warning).toContain("First turn not delivered");
     // emitEvent must NOT fire when delivery fails
     const kinds = (squadrantdCall.mock.calls as Array<[{ kind: string; event?: { type: string } }]>)
       .map(([r]) => r);
     expect(kinds).not.toContainEqual(expect.objectContaining({ event: { type: "task.first-turn.confirmed", id: "task-nd1" } }));
-
-    stderrSpy.mockRestore();
   });
 
   // #472: hooks installed (writeSettingsLocal mock succeeds) → scrape does NOT emit.

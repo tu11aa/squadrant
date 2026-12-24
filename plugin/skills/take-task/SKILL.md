@@ -1,0 +1,26 @@
+---
+name: take-task
+description: Give this running session a task of a squadrant project and make it that task's captain or crew. Use when the operator opened an ordinary session and says "take this task", "make this a task", "become the captain of …", "/take-task", or names a task id to work on here.
+---
+
+# Take a task in this session
+
+The project must run the commander (`squadrant commander status`). If it does not, say so and stop.
+
+1. **Which task?** Run `squadrant task status`.
+   - The operator named one, or one in the list is clearly what this conversation is about: use its id.
+   - Otherwise it is a new task: a short title, and in `--text` what the operator wants, with what was already settled in this conversation. The text must be enough for someone who has not read the chat.
+   - Another session holds it: say which one and stop.
+2. **Hard or easy?** The operator's word wins. Otherwise judge it yourself:
+   - **hard**: several parts, a design choice, more than one reasonable way, or unclear requirements. You become its **captain**.
+   - **easy**: one clear change with one obvious result. You become its **crew**.
+3. **Take it**, with one line on why:
+   ```bash
+   squadrant task take <id> --captain --why "<one line>"
+   squadrant task take --title "<title>" --text "<the whole task>" --crew --why "<one line>"
+   ```
+4. Tell the operator in one line what you took and as what, then **end your turn at once**. The session restarts by itself in this tab, with the same conversation, and comes back in its role. Do not start on the task before that.
+
+If the command is refused, tell the operator the reason as it is printed. Do not try another way to take the task.
+
+A task that was already in planning: after the restart, read its plan and check it against the code. If it holds, ask the operator to accept it; if not, say what must change.

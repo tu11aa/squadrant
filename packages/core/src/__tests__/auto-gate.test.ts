@@ -118,6 +118,7 @@ describe("createSquadrantAutoGate — B3 blocked-signal → #560 task.blocked", 
     expect(blocked[0]!.project).toBe("proj");
     expect(blocked[0]!.event).toEqual({
       type: "task.blocked",
+      permission: true,
       id: "task-1",
       reason: "ambiguous",
       question: "crew needs permission to run Bash",

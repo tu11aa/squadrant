@@ -88,8 +88,9 @@ const normStart = (s: string) => s.trim().replace(/\s+/g, " ");
 
 /** Role from the real argv of a live pid — the launch template is the ground truth. */
 export function roleFromArgv(argv: string): "captain" | "crew" | undefined {
-  const m = /--append-system-prompt-file\s+\S*\/(captain|crew)[^/\s]*/.exec(argv);
-  return m ? (m[1] as "captain" | "crew") : undefined;
+  // The commander holds the project's captain slot (#1298).
+  const m = /--append-system-prompt-file\s+\S*\/(captain|commander|crew)[^/\s]*/.exec(argv);
+  return m ? (m[1] === "crew" ? "crew" : "captain") : undefined;
 }
 
 function psField(field: "lstart" | "command", pid: number): string | undefined {
