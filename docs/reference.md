@@ -1019,6 +1019,8 @@ The daemon decides, not a prompt.
 
 **A captain that ends its turn without a report.** 60 seconds after its turn ended (the `Stop` hook), with the task in Planning or In progress and nothing to explain it, the daemon sends it one message that names the four reports, or says to go on. Not while: a question, plan, finished or gave-up report is open; a child works, is being started or has a question out to the operator; a message to it is pending; it is being started, stopped or closed; it has a background task or a wakeup. A turn that was interrupted reports no end and is not asked about. If it ends its turn again without a report, the card is **Waiting for you** ("is silent: ended its turn without a report"), with one notice. It is asked again only after the operator typed, a message reached it or someone else changed the record; its own changes do not count. Crews are not asked: they have their signals.
 
+**A session that ends by itself ([#1311](https://github.com/tu11aa/squadrant/issues/1311)).** A tab closed by hand, Ctrl+C or a crash of the session of an open task is one line in its history (`… ended, not closed by squadrant`), at the time the `SessionEnd` hook saw it (kept in the inbox while the daemon is down), or else when the daemon noticed it, which the line says. No line when squadrant closed or restarted it (`task close`, `crew close`, `side close`, `shutdown`, a reopen, a start), after `/clear` or `/resume`, or when the session is back within a few seconds.
+
 **Crew notices** of such a project go to the captain that started the crew. A crew the commander started shows in the records, with a desktop notice and Telegram where linked. Nothing is typed into the commander for them.
 
 #### Goals

@@ -7,6 +7,10 @@ import { writeFileAtomicSync } from "@squadrant/shared";
 export type PlannerHookEntry = { project: string; task?: string; crewTaskId?: string; at: number } & (
   /** A prompt typed or relayed, an answer picked in a dialog, a prompt the session scheduled for itself. */
   | { kind: "prompted" | "answered" | "scheduled"; text: string }
+  /** The session ended; `text` is the agent's reason. */
+  | { kind: "ended"; text: string }
+  /** Squadrant is about to close the session; with no task named, every one of the project. */
+  | { kind: "closing" }
   | { kind: "stopped"; waits: boolean }
   | { kind: "carried" }
 );

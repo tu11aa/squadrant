@@ -35,11 +35,11 @@ export async function plannerHook(
   sub: string, payload: unknown, env: NodeJS.ProcessEnv, call: (req: unknown) => Promise<unknown>, on: (project: string) => boolean = commanderOn,
   root: string = stateRoot(),
 ): Promise<string> {
-  const p = (payload ?? {}) as { prompt?: unknown; source?: unknown; agent_id?: unknown; tool_name?: unknown; tool_input?: { prompt?: unknown }; tool_response?: unknown; background_tasks?: unknown; session_crons?: unknown };
+  const p = (payload ?? {}) as { prompt?: unknown; source?: unknown; reason?: unknown; agent_id?: unknown; tool_name?: unknown; tool_input?: { prompt?: unknown }; tool_response?: unknown; background_tasks?: unknown; session_crons?: unknown };
   // A prompt the session schedules for itself comes back later looking like a typed one.
   const schedules = sub === "pre-tool-use" && SCHEDULERS.has(String(p.tool_name)) && typeof p.tool_input?.prompt === "string" && !!p.tool_input.prompt.trim();
   const answer = sub === "dialog-answered" && p.tool_name === "AskUserQuestion" ? dialogWords(p.tool_response) : undefined;
-  if (sub !== "prompt-submit" && sub !== "session-start" && sub !== "stop" && !schedules && !answer) return "";
+  if (sub !== "prompt-submit" && sub !== "session-start" && sub !== "stop" && sub !== "session-end" && !schedules && !answer) return "";
   if (p.agent_id !== undefined && !schedules) return "";
   try {
     const mine = held(env);
@@ -54,6 +54,7 @@ export async function plannerHook(
       };
       if (schedules) return await report({ kind: "scheduled", text: p.tool_input!.prompt as string });
       if (answer) return await report({ kind: "answered", text: answer });
+      if (sub === "session-end") return await report({ kind: "ended", text: typeof p.reason === "string" ? p.reason : "" });
       if (sub === "prompt-submit") return await report({ kind: "prompted", text: typeof p.prompt === "string" ? p.prompt : "" });
       if (sub === "stop") {
         const running = (x: unknown) => Array.isArray(x) && x.length > 0;

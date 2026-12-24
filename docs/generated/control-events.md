@@ -80,7 +80,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-signal.ts:63
   - packages/core/src/planner/engine.ts:703
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:223
+  - packages/shared/src/planner.ts:229
   - packages/web/src/planner/client.ts:180
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122
@@ -144,8 +144,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.overtime`
   - packages/core/src/daemon/reduce.ts:749
 - `task.cancelled`
-  - packages/cli/src/commands/shutdown.ts:83
-  - packages/cli/src/commands/shutdown.ts:121
+  - packages/cli/src/commands/shutdown.ts:85
+  - packages/cli/src/commands/shutdown.ts:124
   - packages/core/src/crew-spawn.ts:1469
 - `task.first-turn.confirmed`
   - packages/agents/src/interactive/claude.ts:729

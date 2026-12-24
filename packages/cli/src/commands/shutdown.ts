@@ -4,6 +4,7 @@ import { loadConfig, workspaceTitle, workspaceTitles } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { RuntimeDriver } from "@squadrant/workspaces";
 import { squadrantdCall } from "./crew-control.js";
+import { notePlannerClosing } from "../lib/planner-client.js";
 import type { TaskRecord } from "@squadrant/shared";
 import { TERMINAL_STATES } from "@squadrant/shared";
 
@@ -76,6 +77,7 @@ export const shutdownCommand = new Command("shutdown")
       // Terminalize all non-terminal crew tasks across every project before
       // closing workspaces — prevents ghost records from flooding on restart.
       for (const proj of Object.keys(config.projects)) {
+        await notePlannerClosing(proj);
         try {
           const tasks = (await squadrantdCall({ kind: "list", project: proj })) as TaskRecord[];
           for (const task of tasks) {
@@ -114,6 +116,7 @@ export const shutdownCommand = new Command("shutdown")
 
     // Terminalize non-terminal crew tasks for this project before closing the
     // workspace — prevents ghost records from flooding on restart (#225).
+    await notePlannerClosing(project);
     try {
       const tasks = (await squadrantdCall({ kind: "list", project })) as TaskRecord[];
       for (const task of tasks) {

@@ -50,6 +50,11 @@ describe("the planner hook", () => {
     expect((await run("stop", {}, crew)).kept).toEqual([]);
     expect((await run("stop", { agent_id: "a" }, captain)).kept).toEqual([]);
   });
+  it("reports the end of its session", async () => {
+    expect((await run("session-end", { reason: "prompt_input_exit" }, captain)).kept).toEqual([{ kind: "ended", project: "alpha", task: "t1", text: "prompt_input_exit" }]);
+    expect((await run("session-end", { reason: "other" }, crew)).kept).toMatchObject([{ kind: "ended", crewTaskId: "c1" }]);
+    expect((await run("session-end", {}, {})).kept).toEqual([]);
+  });
   const dialog = (tool_response: object, more: object = {}) => ({ tool_name: "AskUserQuestion", tool_response, ...more });
   it("reports what a person answered in the question dialog", async () => {
     expect((await run("dialog-answered", dialog({ answers: { "Which colour?": "Red" }, annotations: {} }), captain)).kept)
