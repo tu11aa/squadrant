@@ -59,6 +59,10 @@ const itself = (t: PlannerTask, by: PlannerActor) => by.role === "captain" && by
 const whoDid = (by: PlannerActor) => (by.role === "captain" ? "Your captain" : "The operator");
 const sender = (by: PlannerActor) => (by.role === "captain" ? "captain" : by.via === "tab" ? "daemon" : "operator");
 
+/** The history lines that say whether a card was at work, or had finished or ended. */
+const SETTLES: ReadonlySet<PlannerEventKind> = new Set(["report.finished", "report.gave-up", "task.done", "task.dropped"]);
+const STARTS_AGAIN: ReadonlySet<PlannerEventKind> = new Set(["task.redo", "task.reopened", "task.moved"]);
+
 export const sessionName = (id: string, title: string): string => {
   const words = title.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^a-z0-9]+/).filter(Boolean);
   let slug = words[0]?.slice(0, 24) ?? "";
@@ -228,6 +232,13 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
       }
       if (who.role === "captain" && (own || child) && CAPTAIN_MOVES.has(a.type)) return who;
+      // "Done" is the operator's: their captain passes it on for its own card, after its report and their answer to it.
+      if (a.type === "task.done" && who.role === "captain") {
+        if (!own) no("task.done needs the operator's word; you pass it on for your own card only");
+        if (!t.finished) no("task.done needs the operator's word, and you have not reported it finished");
+        if ((t.operatorPrompt?.at ?? 0) <= t.finished!.at) no("task.done needs the operator's word, and the operator has not typed in this tab since you reported finished");
+        return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
+      }
     }
     return no(`${a.type} needs the operator's word; tell the operator what you need (a button on the board, or the commander, does it)`);
   }
@@ -585,7 +596,9 @@ export function createPlannerEngine(deps: EngineDeps) {
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
     const closes = !!t.holder && inOwnTab(t.holder);
     if (closes) t.closing = { at: deps.now() };
-    if (t.holder && hears && !itself(t, by)) {
+    // "Done" passed on from its own tab: that captain made the call, and gets no message about it.
+    const passedOn = by.via === "tab" && t.holder?.role === "captain";
+    if (t.holder && hears && !itself(t, by) && !passedOn) {
       const list = (head: string, of: PlannerTask[] = []) => (of.length ? [`${head}: ${of.map((c) => `${c.id} "${c.title}"`).join(", ")}.`] : []);
       const did = `${whoDid(by)} ${stage === "done" ? "marked this task done" : "dropped this task"}.`;
       const after = closes ? " This session is closed after that; it can be reopened." : "";
@@ -839,7 +852,9 @@ export function createPlannerEngine(deps: EngineDeps) {
         deps.copy?.(t, "message", { from: "captain", text });
         // The crew can answer before the send has returned: that report is about this message, and stays.
         const answeredIt = (t.finished?.at ?? t.gaveUp?.at ?? 0) > sentAt;
-        const again = hasEnded(t) || !!t.finished || !!t.gaveUp;
+        // Then only the history knows whether the card had finished before, or was simply at work.
+        const last = answeredIt ? store.events(project, { task: id, until: sentAt }).filter((e) => SETTLES.has(e.kind) || STARTS_AGAIN.has(e.kind)).at(-1) : undefined;
+        const again = hasEnded(t) || (answeredIt ? !!last && SETTLES.has(last.kind) : !!t.finished || !!t.gaveUp);
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }

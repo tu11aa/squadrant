@@ -14,6 +14,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | The operator said yes to the plan here | `task.accept-plan`. Then build |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
+| After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes |
 | It cannot be done | `report.gave-up` with the reason |
 
 Whatever the operator types here counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
@@ -22,7 +23,7 @@ You need a plan accepted before you build, unless your first message says the pl
 
 ## 2. Your cards are yours, but only the operator says "done"
 
-You say "finished". The operator decides if it is done, through the board or the commander. Never say a task is done, never ask the daemon to mark it done. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too.
+You say "finished". The operator decides if it is done: on the board, through the commander, or by telling you here. Only a clear "done" they typed in this tab after your report counts; then pass it on with `task.done` for your own card. "Looks good, but…" or a question is not a done. When unsure, ask, and never ask for it more than once. Never decide it yourself, and never for a crew's card. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too.
 
 Everything else on **your own card and your child cards** you may do without asking the daemon's leave, also on a card the operator dropped. Another task's card is not yours.
 
