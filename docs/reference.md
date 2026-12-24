@@ -966,7 +966,11 @@ Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task 
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
-A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **child task**. Two levels only. The operator's "done" on a parent also closes its finished children, one event each, and names the open ones.
+A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **child task**. Two levels only. The operator's "done" on a parent also closes its finished children, one event each, and names the open ones. A child that stays open keeps its session and asks the operator from then on.
+
+**The session of a task that is over closes.** After "done" or "dropped" the daemon ends the session and closes its tab, for a captain and for a crew; the answer to the operator does not wait for it. A session at work gets one message to stop at a safe point and is closed when that turn is over. It is never cut off: after a minute the card says "session still open" and has "Close session" (`task.close-session`), which does not wait for the turn. A close that fails is a line in the history. A session the operator opened, also one that took a task as captain or crew, stays open and is only without a task again.
+
+The record, the conversation and the branch stay. The worktree squadrant made for the session is removed only when nothing would be lost with it (`worktreeUnsaved`): no changed, untracked or ignored file (what an install or a build makes again does not count) and no commit that only this branch has and that is on no remote. Otherwise it stays, and the history says why. Back in the backlog, "start" or "resume" reopens the same conversation and brings a removed worktree back on its branch.
 
 #### Who may do what
 

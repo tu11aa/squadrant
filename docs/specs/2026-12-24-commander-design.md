@@ -38,6 +38,7 @@ Free: how a captain plans, splits and which skills it uses.
 8. **Crew notices of a switched project never reach the commander's pane.** They go to the captain that started the crew, or stay in the records.
 9. **A role enters a running session by a restart in place** with `--resume <id> --system-prompt-snapshot off --append-system-prompt-file <role>`. Without the snapshot flag Claude Code reuses the conversation's first system prompt and ignores the role until the next compact. The process is ended with SIGTERM when it is idle, no dialog is open and nothing is typed and unsent; it is back when a new process has the same session id. The captain restart does the work, with these three differences as an option.
 10. **System data and documents are apart.** Task records and events are state. Goals, a task's own copies and the daily log are the operator's documents, in `~/squadrant/planner/`.
+11. **A task that is over gives its session back.** "Done" and "dropped" are saved and answered first; the daemon closes the session afterwards, when its turn is over (`closing` on the record, so a daemon restart goes on with it). A turn that never ends is left to the operator, because a killed session can lose work. For the same reason a worktree is removed only when nothing exists only there; when in doubt it stays. The operator's own sessions are never closed.
 
 ## Not built here
 

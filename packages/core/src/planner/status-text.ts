@@ -15,7 +15,7 @@ const SAYS = { question: "asks", dialog: "has an open dialog", plan: "plan ready
 const ORDER = ["question", "dialog", "plan", "gave-up", "lost", "finished"] as const;
 const FACT: Partial<Record<PlannerCard["facts"][number], string>> = {
   stalled: "stalled", failed: "failed", "session-closed": "session closed, can be resumed", "pr-merged-unreported": "PR merged, nobody reported",
-  overdue: "overdue", stopping: "stopping at a safe point", "not-delivered": "last message not delivered",
+  overdue: "overdue", stopping: "stopping at a safe point", "not-delivered": "last message not delivered", "session-open": "its session is still open",
 };
 const LIGHT = { none: "no session", starting: "starting", working: "working", idle: "idle", needs: "needs you", stalled: "stalled", failed: "failed", closed: "session closed" } as const;
 
@@ -67,7 +67,7 @@ export function statusText(b: PlannerBoard): string {
     out.push(...section("In work", tops.flatMap((t) => running(t, b, 0)), tops.length));
 
     const today = mine.filter((t) => t.stage === "done" && t.endedAt && dayOf(t.endedAt) === b.today);
-    out.push(...section("Done today", today.map((t) => `  ${head(t, b)}`)));
+    out.push(...section("Done today", today.map((t) => `  ${head(t, b)}${t.facts.includes("session-open") ? `: ${FACT["session-open"]}` : ""}`)));
     out.push(...section("Backlog", open.filter((t) => t.stage === "backlog" && !stuck.includes(t)).map((t) =>
       `  ${head(t, b)}${t.setup ? ": the commander judges it" : ""}${t.facts.includes("stopping") ? ": stopping at a safe point" : ""}${["captain", "crew"].includes(t.createdBy.role) ? ` (idea of a ${t.createdBy.role})` : ""}`)));
 

@@ -54,7 +54,7 @@ A goal is for the day, the week or the month. It is not a task: nothing is plann
 
 ## After the operator says a task is done
 
-Send `task.done` with their words. Then offer once to close its session (`task.close-session`); it can be resumed later. If the reply names open child tasks or an open PR, tell them.
+Send `task.done` with their words. Its session then closes by itself; reopening the task brings it back. If the reply names open child tasks or an open PR, tell them.
 
 A crew waiting in review whose result the operator accepts needs `squadrant crew approve`; run it only when they ask for the push or the PR.
 

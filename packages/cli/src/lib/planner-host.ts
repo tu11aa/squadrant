@@ -92,6 +92,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
     resume: async (project, id, message) => { await task("_resume", project, id, [], message ?? ""); },
     deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
     close: async (project, id) => { await task("_close", project, id, [], undefined, 60_000); },
+    end: async (project, id) => (await task("_end", project, id, [], undefined, 60_000)).trim().split("\n").at(-1)!,
     pick: async (project, id, option) => { await task("_pick", project, id, [option], undefined, 60_000); },
     options: async (project, id) => JSON.parse(await task("_options", project, id, [], undefined, 20_000)) as string[],
     async showTab(project, id) {

@@ -146,7 +146,7 @@ function sentence(e,c){
 }
 /** Every notification, newest first: the log, and what only the light knows (an open dialog, a lost session). */
 function notes(m){
-  var out=m.events.filter(function(e){return e.kind.indexOf('chat.')!==0&&e.kind!=='message.delivered'&&!(e.kind==='goal.edited'&&/^Task linked/.test(e.text));}).map(function(e){
+  var out=m.events.filter(function(e){return e.kind.indexOf('chat.')!==0&&e.kind!=='message.delivered'&&e.kind!=='session.closed'&&!(e.kind==='goal.edited'&&/^Task linked/.test(e.text));}).map(function(e){
     var c=e.task&&m.by[e.project+'/'+e.task],k=NOTE[e.kind]||'info';
     // A question for its captain is not one for the operator.
     if(e.kind==='question.asked'&&c&&c.parent)k='info';

@@ -34,8 +34,9 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.difficulty&&c.column==='backlog')o+='<span class="b"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+c.difficulty+'</span>';
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
+ if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
  if(c.last&&!c.setup){
-  if(c.last.state==='not-delivered')o+='<span class="b crit" title="'+esc(c.last.reason||'')+'">not delivered</span>';
+  if(c.last.state==='not-delivered'&&!ended(c))o+='<span class="b crit" title="'+esc(c.last.reason||'')+'">not delivered</span>';
   else if(c.last.from==='operator'&&!ended(c)){if(c.last.state==='pending')o+='<span class="b soft">on its way</span>';else if(S.now-c.last.at<6e5)o+='<span class="b good">delivered</span>';}
  }
  return '<div class="bd">'+o+'</div>';}
@@ -78,6 +79,7 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(w==='lost')b('resume','Resume session',1);
  else if(c.light==='stalled'||(c.light==='failed'&&!ended(c)))b('resume','Wake it up');
  else if(c.column==='dropped')b('reopen','Back to backlog');
+ if(c.facts.indexOf('session-open')>=0)b('close','Close session');
  if(where==='drawer'){
   if(!c.setup&&c.holder&&!ended(c)&&c.column!=='backlog'&&['working','needs','starting'].indexOf(c.light)>=0)b('back','Stop');
   var to=movesOf(c);

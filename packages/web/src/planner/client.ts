@@ -177,6 +177,7 @@ var ACTS={
   reopen:function(c){doCard(c,{type:'task.reopen'});},
   resume:function(c){doCard(c,{type:'task.resume'});},
   retry:function(c){doCard(c,{type:'task.retry'});},
+  close:function(c){doCard(c,{type:'task.close-session'});},
   mv:function(){S.menu=S.menu==='mv'?null:'mv';render();var b=document.querySelector('.mv .menu button');if(b)b.focus();},
   whole:function(){S.whole=true;render();},
   copy:function(c){copyText(c.holder.sessionId);},
