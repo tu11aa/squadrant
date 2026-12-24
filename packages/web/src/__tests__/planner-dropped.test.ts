@@ -69,3 +69,50 @@ describe("dropped cards on the board", () => {
     expect(toast.hidden).toBe(true);
   });
 });
+
+describe("how hard a card is", () => {
+  it("shows on a card in every column, and in its drawer", () => {
+    const at = (id: string, column: string, difficulty: string) => card(id, { stage: column, column, difficulty, difficultyWhy: "because", endedAt: Date.parse("2026-12-23T12:00:00Z") });
+    const { P, pl, layer } = page([at("t1", "planning", "hard"), at("t2", "progress", "easy"), at("t3", "done", "hard")]);
+    expect(pl().match(/class="b k hard" [^>]*title="because">/g)).toHaveLength(2);
+    expect(pl().match(/class="b k easy" [^>]*title="because">/g)).toHaveLength(1);
+    P.openCard("alpha/t2");
+    expect(layer()).toMatch(/class="b k easy" [^>]*title="because">/);
+  });
+});
+
+describe("the PR and the worktree of a card", () => {
+  const wt = "/repo/alpha/.worktrees/alpha-t1-x";
+  it("shows the worktree while there is no PR, and the PR link once there is one", () => {
+    const none = page([card("t1", { stage: "progress", column: "progress", worktree: wt })]);
+    expect(none.pl()).toContain('title="Worktree: ' + wt + '"');
+    none.P.openCard("alpha/t1");
+    expect(none.layer()).toContain("<dt>Worktree</dt>");
+    expect(none.layer()).toContain('data-act="copywt"');
+
+    const url = "https://github.com/o/r/pull/7";
+    const pr = page([card("t1", { stage: "progress", column: "progress", worktree: wt, pr: { url, number: 7, state: "open", at: 1 } })]);
+    expect(pr.pl()).toContain('href="' + url + '"');
+    expect(pr.pl()).not.toContain("Worktree");
+    pr.P.openCard("alpha/t1");
+    expect(pr.layer()).toContain("<dt>PR</dt>");
+    expect(pr.layer()).not.toContain("<dt>Worktree</dt>");
+  });
+});
+
+describe("the ticket of a card", () => {
+  it("is a link on the card and in its drawer", () => {
+    const url = "https://github.com/o/r/issues/12";
+    const { P, pl, layer } = page([card("t1", { ticket: { url, key: "#12" } })]);
+    expect(pl()).toContain('href="' + url + '"');
+    P.openCard("alpha/t1");
+    expect(layer()).toContain("<dt>Ticket</dt>");
+    expect(layer()).not.toContain("<dt>Links</dt>");
+  });
+  it("has the other links of the card below it in the drawer", () => {
+    const url = "https://github.com/o/r/issues/12", more = "https://github.com/o/r/pull/8";
+    const { P, layer } = page([card("t1", { ticket: { url, key: "#12" }, links: [{ url, at: 1 }, { url: more, title: "Second PR", at: 2 }] })]);
+    P.openCard("alpha/t1");
+    expect(layer()).toMatch(/<dt>Links<\/dt><dd><a [^>]*href="https:\/\/github.com\/o\/r\/pull\/8">Second PR<\/a><\/dd>/);
+  });
+});

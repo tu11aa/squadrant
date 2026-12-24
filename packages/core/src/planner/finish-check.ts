@@ -1,0 +1,145 @@
+// The check behind "finished": squadrant looks at the work itself instead of taking a session's word for it.
+// Everything that is missing is named at once, so that a session does not find out one thing per try.
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
+import { evidenceVerdict } from "../evidence-gate.js";
+
+/** The pull request of a branch as GitHub shows it now. */
+export interface PrFacts { url: string; state: "open" | "merged" | "closed"; head: string; ci: "green" | "red" | "running" | "none" }
+
+export interface FinishInput {
+  /** Where the session works by its record. */
+  cwd?: string;
+  /** The project's own checkout. */
+  root: string;
+  /** A captain's crew: the live check and the pull request are its captain's. */
+  child: boolean;
+  claim: PlannerClaim;
+  policy: VerifyGatePolicy;
+  /** Does Done run steps here? Only then is a pull request's text needed. `base`: what its file names. */
+  workflow: boolean;
+  base?: string;
+  /** Undefined: there is none. Throws when GitHub could not say. */
+  prOf(cwd: string): Promise<PrFacts | undefined>;
+  now: number;
+}
+
+const git = (cwd: string, ...args: string[]): Promise<string | undefined> => new Promise((done) => {
+  execFile("git", ["-C", cwd, ...args], { timeout: 20_000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => done(err ? undefined : out.trim()));
+});
+
+/** What is not committed, without what squadrant itself puts into a worktree. */
+const uncommitted = async (cwd: string): Promise<string[] | undefined> =>
+  (await git(cwd, "status", "--porcelain", "--untracked-files=all"))?.split("\n").filter((l) => l && !(l.startsWith("??") && SQUADRANT_GENERATED_PATHS.includes(l.slice(3))));
+
+const SHARED = ["develop", "main", "master"];
+const remoteDefault = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
+
+/**
+ * The branch the work goes into: the one that is named (`done.yaml`, then the repo's verify file), else the shared
+ * branch this one is nearest to. Two that are equally near leave it open, without a name: a wrong guess would merge
+ * into the wrong one. A name that does not exist is no base.
+ */
+async function baseOf(cwd: string, named?: string): Promise<{ name?: string; ahead: number } | undefined> {
+  const mine = await git(cwd, "rev-parse", "--abbrev-ref", "HEAD");
+  const ahead = async (name: string) => {
+    // A branch is never its own base.
+    for (const ref of [`refs/remotes/origin/${name}`, ...(name === mine ? [] : [`refs/heads/${name}`])]) { const n = await git(cwd, "rev-list", "--count", `${ref}..HEAD`); if (n) return { name, ahead: Number(n) }; }
+    return undefined;
+  };
+  if (named) return ahead(named);
+  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* none */ }
+  const all = await Promise.all([...new Set([await remoteDefault(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
+  const [near, next] = all.filter((x) => !!x).sort((a, b) => a.ahead - b.ahead);
+  return near && next?.ahead === near.ahead ? { ahead: near.ahead } : near;
+}
+
+/** Is this a branch that others work from? Nothing is ever pushed from it by a task. */
+const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await remoteDefault(cwd);
+
+/**
+ * Why the branch is not what was checked any more, or undefined when it still is. `commits`: a step for the session
+ * came before, which may commit; everything else must still hold.
+ */
+export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {}): Promise<string | undefined> {
+  if (!existsSync(c.cwd)) return `its worktree ${c.cwd} is gone`;
+  const branch = await git(c.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+  if (!branch || branch === "HEAD") return "it is on no branch";
+  if (await shared(c.cwd, branch, c.base)) return `it works on ${branch} itself, not on a branch of its own`;
+  if (branch !== c.branch) return `it is on the branch ${branch}, and ${c.branch} was checked`;
+  if (!o.commits && (await git(c.cwd, "rev-parse", "HEAD")) !== c.sha) return `there are other commits than the checked one (${c.sha?.slice(0, 8)})`;
+  const files = await uncommitted(c.cwd);
+  return !files ? "git could not read it" : files.length ? "it has files that are not committed" : undefined;
+}
+
+/** When the newest thing of a live check was written: a file, or the newest file in its folder. */
+function writtenAt(path: string): number {
+  const st = statSync(path);
+  if (!st.isDirectory()) return st.mtimeMs;
+  return Math.max(st.mtimeMs, ...readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => statSync(join(path, e.name)).mtimeMs));
+}
+
+export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
+  const { claim } = i;
+  const cwd = claim.worktree ? resolve(claim.worktree) : i.cwd ?? i.root;
+  if (claim.worktree) {
+    const [mine, its] = await Promise.all([i.root, cwd].map((d) => git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")));
+    if (!its || its !== mine) throw new Error(`refused: ${cwd} is no worktree of this project`);
+  }
+  const top = existsSync(cwd) ? await git(cwd, "rev-parse", "--show-toplevel") : undefined;
+  const sha = top && await git(top, "rev-parse", "HEAD");
+  // Not a git repo, or a worktree that is gone: there is no code to check.
+  if (!top || !sha) return { at: i.now, code: false, cwd };
+  const [branch, files, base, rootTop] = await Promise.all([git(top, "rev-parse", "--abbrev-ref", "HEAD"), uncommitted(top), baseOf(top, i.base), git(i.root, "rev-parse", "--show-toplevel")]);
+  const own = top !== (rootTop ?? resolve(i.root)), detached = !branch || branch === "HEAD";
+  const onShared = !detached && await shared(top, branch, base?.name);
+  // What lies in the project's own checkout may be anyone's: files, and commits on a branch that others use too.
+  const ahead = base ? base.ahead : 1;
+  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top };
+
+  const missing: string[] = [];
+  if (!files) missing.push("git could not read the worktree.");
+  else if (files.length) { const n = files.length; missing.push(`${n} file${n === 1 ? " is" : "s are"} not committed. Commit the work, or remove what does not belong to it.`); }
+
+  if (detached) missing.push("The work is on no branch. Put it on a branch of its own.");
+  else if (onShared) missing.push(`The work is on ${branch} itself. Put it on a branch of its own.`);
+  else if (!base?.name && i.workflow) missing.push(`It is not clear which branch the work goes into${i.base ? `: ${i.base}, named in done.yaml, is not there` : ""}. The operator can name it in the project's done.yaml ('base:').`);
+
+  const check: PlannerCheck = { at: i.now, code: true, cwd: top, sha, ...(branch ? { branch } : {}), ...(base?.name ? { base: base.name } : {}) };
+  const v = i.policy === "off" ? { kind: "skipped" as const } : evidenceVerdict(top);
+  if (v.kind === "skipped" || v.kind === "green") check.evidence = v.kind === "green" ? "green" : "none";
+  else missing.push(`Verify evidence is ${v.kind}: ${v.detail}. Commit, then run 'squadrant verify' there; it must exit 0.`);
+
+  if (!i.child) {
+    if (claim.liveCheck) {
+      const path = resolve(top, claim.liveCheck);
+      if (!existsSync(path)) missing.push(`The live check ${path} does not exist.`);
+      else {
+        check.liveCheck = path;
+        const committed = Number(await git(top, "log", "-1", "--format=%ct")) * 1000;
+        if (committed > writtenAt(path) + 1000) check.liveCheckOlder = true;
+      }
+    } else if (claim.noLiveCheck) check.noLiveCheck = claim.noLiveCheck;
+    else missing.push("No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.");
+
+    let pr: PrFacts | undefined;
+    try { pr = await i.prOf(top); } catch (e) { missing.push(`${(e as Error).message}. Try again in a moment.`); }
+    const open = pr?.state === "open" ? pr : undefined;
+    if (open && open.head !== sha) missing.push(`The pull request ${open.url} does not have the newest commit. Push it, and let its checks pass.`);
+    else if (open?.ci === "red") missing.push(`The checks of ${open.url} failed. Fix them.`);
+    else if (open?.ci === "running") missing.push(`The checks of ${open.url} are still running. Report again when they passed.`);
+    check.ci = open?.ci === "green" ? "green" : "none";
+
+    if (claim.prText) {
+      const path = resolve(top, claim.prText);
+      let title = "";
+      try { title = readFileSync(path, "utf-8").split("\n")[0].trim(); } catch { missing.push(`The pull request text ${path} cannot be read.`); }
+      if (title) check.prText = path;
+      else if (existsSync(path)) missing.push(`The pull request text ${path} has no title in its first line.`);
+    } else if (i.workflow && !open && !(pr?.state === "merged" && pr.head === sha)) missing.push("No text for the pull request. Write a file with the title in the first line and the body below it, outside the worktree, and pass it as prText. Other people may read it.");
+  }
+  if (missing.length) throw new Error(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`);
+  return check;
+}

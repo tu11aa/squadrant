@@ -53,6 +53,9 @@ const TYPES: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm",
 };
 
+/** A live check is a report, or the folder of a run: then the page made for reading it. */
+const runPage = (path: string) => ["review.html", "index.html", "log.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
+
 /** The files of a task's record: its own copies, and the paths its session named. The page asks by name, never by path. */
 function filesOf(t: PlannerCard, docsRoot: string): Record<string, { title: string; path: string }> {
   const own = (f: string) => join(taskDocsDir(docsRoot, t), f);
@@ -61,6 +64,8 @@ function filesOf(t: PlannerCard, docsRoot: string): Record<string, { title: stri
     brief: { title: "Brief as sent", path: own("brief.md") },
     ...(t.plan?.path ? { plan: { title: "Plan", path: named(t.plan.path) } } : {}),
     ...(t.finished?.report ? { report: { title: "Report", path: named(t.finished.report) } } : {}),
+    ...(t.finished?.check?.liveCheck ? { "live-check": { title: "Live check", path: runPage(t.finished.check.liveCheck) } } : {}),
+    pr: { title: "Pull request text", path: own("pr.md") },
     result: { title: "Result", path: own("result.md") },
     messages: { title: "Every message", path: own("messages.md") },
   };

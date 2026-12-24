@@ -1,6 +1,6 @@
 // #1298: how the CLI, the MCP server and the hooks talk to the planner: who is asking, and the requests.
 import { loadConfig, stateRoot, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerReply, type PlannerTask } from "@squadrant/shared";
-import { keepHookEntry, resolveCurrentProject } from "@squadrant/core";
+import { CHECK_TIMEOUT_MS, keepHookEntry, resolveCurrentProject } from "@squadrant/core";
 import { squadrantdCall } from "../commands/crew-control.js";
 
 /** Set on the CLI runs the daemon starts itself, so they do not report back what the daemon already records. */
@@ -30,7 +30,7 @@ export function plannerProject(given?: string): string {
 
 export const commanderOn = (project: string): boolean => loadConfig().projects[project]?.commander === true;
 
-type Call = (req: unknown) => Promise<unknown>;
+type Call = (req: unknown, opts?: { timeoutMs?: number }) => Promise<unknown>;
 
 /** Tell the task records that squadrant is about to close a session, so its end is not written down as someone else's doing. */
 export async function notePlannerClosing(project: string, crewTaskId?: string): Promise<void> {
@@ -40,7 +40,7 @@ export async function notePlannerClosing(project: string, crewTaskId?: string): 
 }
 
 export const plannerDo = async (project: string, action: PlannerAction | unknown, by: PlannerActor, call: Call = squadrantdCall): Promise<PlannerReply> =>
-  (await call({ kind: "planner-do", project, action, by })) as PlannerReply;
+  (await call({ kind: "planner-do", project, action, by }, (action as { type?: unknown } | undefined)?.type === "report.finished" ? { timeoutMs: CHECK_TIMEOUT_MS } : undefined)) as PlannerReply;
 
 export const plannerBoard = async (projects?: string[], call: Call = squadrantdCall): Promise<PlannerBoard> =>
   (await call({ kind: "planner-board", ...(projects ? { projects } : {}) })) as PlannerBoard;

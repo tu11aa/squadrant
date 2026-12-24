@@ -5,6 +5,9 @@ var ICONS={
  flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
  funnel:'<path d="M4 6h16M7 12h10M10 18h4"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
  inbox:'<path d="M4 13l2-8h12l2 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',play:'<path d="M7 5l12 7-12 7z"/>',hand:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/>',check:'<path d="M5 12l5 5 9-10"/>',
+ ticket:'<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/>',
+ folder:'<path d="M3 7h6l2 2h10v10H3z"/>',
+ hard:'<path d="M5 20v-5M12 20V10M19 20V4"/>',easy:'<path d="M5 20v-5"/><path d="M12 20V10M19 20V4" opacity=".3"/>',
  cap:'<circle cx="12" cy="8" r="3.2"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/>',crew:'<circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3 19c1-3.5 3.5-5 6-5s5 1.5 6 5M15 15c2.5 0 4.5 1.2 5.5 4"/>',
  pr:'<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M7 8v8M17 16V9a3 3 0 0 0-3-3h-2"/>',clock:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',roll:'<path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/>',
  q:'<path d="M5 5h14v10H10l-5 4z"/>',target:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20h4"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',send:'<path d="M4 12l16-7-6 15-3-6z"/>',
@@ -30,9 +33,11 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
  if(!ended(c)&&c.due)o+='<span class="b'+(c.due<=today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,today)+'</span>';
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
- if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b'+(c.pr.state==='merged'?' good':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
+ if(c.ticket)o+='<a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'" class="b k ticket" title="Ticket: '+esc(c.ticket.url)+'">'+ic('ticket',12)+esc(c.ticket.key)+'</a>';
+ if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
+ else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
- if(c.difficulty&&c.column==='backlog')o+='<span class="b"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+c.difficulty+'</span>';
+ if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
@@ -64,13 +69,27 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
   o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
- if(c.finished&&!ended(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p></div>';
+ if(c.finished&&!ended(c)&&!going(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
  if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
  if(formHere('redo',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should change?</div>'+formHtml(c,'Optional. It goes to '+holderName(c),'Send back')+'</div>';
  if(formHere('revise',c,where))o+='<div class="q soft"><div class="who">'+ic('pen',13)+'What should the plan change?</div>'+formHtml(c,'Your comment goes to '+holderName(c),'Send back')+'</div>';
  return o;}
+/** What squadrant found when the work was reported finished. */
+function checkHtml(c){var k=c.finished.check,o='';function b(cls,t,tip){o+='<span class="b '+cls+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(t)+'</span>';}
+ if(!k)return doneRuns(c)?'<div class="bd">'+(b('warn','Its work was not checked'),o)+'</div>':'';
+ if(!k.code)b('soft','No code');
+ else{if(k.evidence==='green')b('good','Evidence green',k.sha);if(k.ci==='green')b('good','CI green');
+  if(k.liveCheck)b(k.liveCheckOlder?'warn':'good',k.liveCheckOlder?'Older live check':'Live check',(k.liveCheckOlder?'Commits came after it. ':'')+k.liveCheck);if(k.noLiveCheck)b('warn','No live check');}
+ return o?'<div class="bd">'+o+'</div>'+(k.noLiveCheck?'<p class="why">Why no live check: '+esc(k.noLiveCheck)+'</p>':''):'';}
+/** What Done would run for this card: its steps, or why they cannot run. Null: Done only marks it done. */
+function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c.project;})[0]||{},k=c.finished&&c.finished.check;
+ if(c.parent||!c.holder||(k&&!k.code))return null;
+ if(p.workflowError)return {why:p.workflowError};if(!p.workflow)return null;
+ return k?{steps:p.workflow}:{why:c.finished?'Its work was reported finished without a check. Send it back, so that its session reports again.':'Its session has not reported the work finished.'};}
+/** The steps of Done, as far as they are. */
+function runHtml(c){return c.finishing?'<ul class="steps">'+c.finishing.steps.map(function(s){return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+esc(s.name)+'</b>'+(s.state==='failed'?' '+esc(s.reason||'failed'):s.state==='running'&&s.session&&!s.reported?' '+esc(holderName(c))+' does it':'')+'</span></li>';}).join('')+'</ul>':'';}
 function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="'+where+'"';
  function form(kind,label,pri){a.push(btn('form',label,{pri:pri,c:c,x:' data-kind="'+kind+'" data-i="'+kind+'"'+x}));}
  function b(act,label,pri){a.push(btn(act,label,{pri:pri,c:c}));}
@@ -80,8 +99,10 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(c.column==='backlog'){if(!c.parent)b('plan','Plan');b('doit','Do it now');}
  else if(w==='plan'){b('approve','Approve plan',1);form('revise','Revise');}
  else if(w==='finished'){b('done','Done',1);form('redo','Redo');b('drop','Drop');}
+ else if(w==='workflow'){b('retry','Try again',1);form('redo','Redo');b('plain','Just mark done');}
  else if(w==='gave-up'){form('redo','Redo',1);b('drop','Drop');}
  else if(w==='lost'){if(!again)b('resume','Resume session',1);}
+ else if(going(c)){if(where==='drawer')form('redo','Stop and send back');}
  else if(c.light==='stalled'||(c.light==='failed'&&!ended(c)))b('resume','Wake it up');
  else if(c.column==='dropped')b('reopen','Back to backlog');
  if(c.facts.indexOf('session-open')>=0)b('close','Close session');
@@ -99,9 +120,9 @@ function stepText(c,s){var as=c.setup.as;
  return 'picks up the card';}
 function stepsHtml(c){return c.setup?'<ul class="steps">'+c.setup.steps.map(function(s){return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+(s.key==='pickup'&&!c.setup.as?'Captain or crew':WHO[s.who])+'</b> '+esc(s.state==='failed'?s.reason||'failed':stepText(c,s))+'</span></li>';}).join('')+'</ul>':'';}
 function parentLine(c){var p=parentOf(M,c);return p?'<div class="par" data-openc="'+esc(keyOf(p))+'" title="Open the parent card">'+(c.step?'<span class="stp">step '+esc(c.step)+'</span>':'')+'<span>'+esc(p.title)+'</span></div>':'';}
-function cardHtml(c){var k=keyOf(c),fail=c.setup&&c.setup.steps.some(function(s){return s.state==='failed';}),typing=S.form&&S.form.where==='board'&&S.form.key===k;
+function cardHtml(c){var k=keyOf(c),w=c.waiting&&c.waiting.kind,fail=c.setup&&c.setup.steps.some(function(s){return s.state==='failed';}),typing=S.form&&S.form.where==='board'&&S.form.key===k;
  var kids=!V.kids&&!S.goal?waitingKids(M,c).map(function(s){return '<div data-k="kid:'+esc(keyOf(s))+'"><div class="par" data-openc="'+esc(keyOf(s))+'" style="margin-top:9px" title="Open this child card">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span>':'')+'<span>'+esc(s.title)+'</span></div>'+askHtml(s,'board')+actsHtml(s,'board')+'</div>';}).join(''):'';
- return '<article class="card'+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+kids+kidsHtml(c)+stepsHtml(c)+actsHtml(c,'board')+'</div></article>';}
+ return '<article class="card'+(going(c)?' going'+(w==='workflow'?' fail':''):'')+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+runHtml(c)+kids+kidsHtml(c)+stepsHtml(c)+actsHtml(c,'board')+'</div></article>';}
 
 function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh},list=cardsIn(M,id,V,o),f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
  var m=S.menu===id?'<div class="menu" role="menu"><small>'+(id==='done'?'Finished':'Due')+'</small>'+WHEN.map(function(w){return '<button type="button" role="menuitem" class="'+((f||'follow')===w[0]?'on':'')+'" data-colf="'+id+'" data-w="'+w[0]+'">'+w[1]+'</button>';}).join('')+(id==='done'?'<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="'+!!V.dropped+'" class="'+(V.dropped?'on':'')+'" data-dropped="1">Dropped cards too</button>'+(typeof remember.done==='boolean'||typeof remember.drop==='boolean'?'<button type="button" role="menuitem" data-act="askagain">Ask about sessions again</button>':''):'')+'</div>':'';
@@ -135,17 +156,21 @@ function goalField(m){var scope=M.scope[m.p],g=formGoal(m);
  return '<label class="f" data-k="goal"><span>Goal <small>optional</small></span><select id="ng" data-v="'+(g?esc(g.id):'')+'">'+goalOpts(scope,g)+'</select></label>';}
 
 function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative">'+drawerEdge(480)+'<button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
+function linksRow(c){var L=(c.links||[]).filter(function(l){return safeUrl(l.url)&&!(c.ticket&&l.url.indexOf(c.ticket.url)===0)&&!(c.pr&&c.pr.url===l.url);});
+ return L.length?'<dt>Links</dt><dd>'+L.map(function(l){return '<a target="_blank" rel="noreferrer" href="'+esc(l.url)+'">'+esc(l.title||l.url)+'</a>';}).join('<br>')+'</dd>':'';}
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),gone=goneOf(M,c),subs=kids.length+gone.length,docs=full?full.docs:[],tab=S.tab==='subs'&&!subs?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
  var text=full?full.task.text.trim():'';if(text.indexOf(c.title)===0&&/^(\n|$)/.test(text.slice(c.title.length)))text=text.slice(c.title.length).trim();var long=text.length>700&&!S.whole;
  var tabs=(subs?[['subs','Sub-cards '+subs]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
  var body=tab==='subs'?kidsBody(kids,gone):!full?'':tab==='docs'?docsBody(docs):tab==='msgs'?msgsBody(full):histBody(full);
  return side(c.title,(up?'<a class="crumb" href="#" data-close="1">‹ Back to '+esc(up.title)+'</a>':'')+'<h2>'+esc(c.title)+'</h2>'+badges(c),
-  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+stepsHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
+  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+stepsHtml(c)+runHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
   '<dl class="rows"><dt>Session</dt><dd><span class="b p" style="--c:'+L[1]+'">'+L[0]+'</span> '+(c.holder?esc(holderName(c)+', '+(c.holder.model||c.holder.agent)):'nobody holds this card')+'</dd>'+
   (c.holder&&c.holder.sessionId?'<dt>Session id</dt><dd><span class="mono">'+esc(c.holder.sessionId)+'</span> '+btn('copy','Copy',{c:c})+'</dd>':'')+
   (c.holder?'<dt>Open it</dt><dd>'+btn('tab','Go to its tab',{c:c})+(c.light==='closed'&&!c.setup&&!ended(c)&&!(c.waiting&&c.waiting.kind==='lost')?' '+btn('resume','Resume session',{pri:1,c:c}):'')+'</dd>':'')+
   (parentOf(M,c)?'<dt>Part of</dt><dd><a href="#" data-openc="'+esc(keyOf(parentOf(M,c)))+'">'+esc(parentOf(M,c).title)+'</a>'+(c.step?', step '+esc(c.step):'')+'</dd>':'')+
-  '<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
+  (c.ticket?'<dt>Ticket</dt><dd><a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'">'+esc(c.ticket.url)+'</a></dd>':'')+
+  (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
+  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
 function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}
@@ -171,7 +196,7 @@ function logHtml(){var list=notes(M).filter(function(x){return S.logf==='all'||x
  return side('Notifications','<h2>Notifications</h2><div class="dh">'+seg([['all','All'],['ask','Need you'],['done','Finished'],['error','Problems']],S.logf,'logf')+'</div>',
  list.slice(0,300).map(function(x){var k=NICON[x.kind],c=x.card&&M.by[x.card];return '<div class="item'+(isNews(x,S.logSeen)?' un':'')+'"'+(c?' tabindex="0" data-openc="'+esc(x.card)+'"':'')+'><span class="ic" style="--c:'+k[1]+'">'+ic(k[0],17)+'</span><div><b>'+esc(x.text.length>180?x.text.slice(0,179)+'…':x.text)+'</b><span><span class="b p" style="--c:'+colour(x.project)+'">'+esc(x.project)+'</span> '+(c?esc(c.title):'')+(x.mine?(c?', ':'')+'by you':'')+'</span></div><time>'+ago(x.at,S.now)+'</time></div>';}).join('')||'<p class="lbl">Nothing of this kind.</p>','log');}
 function histHtml(){var lim=S.hf==='all'?0:S.now-Number(S.hf)*864e5,G=M.board.goals.filter(function(g){return g.scope===V.group&&lastOf(g)>=lim;}).sort(function(a,b){return lastOf(b)-lastOf(a);});
- var D=M.board.tasks.filter(function(c){return !c.parent&&c.column==='done'&&M.scope[c.project]===V.group&&(c.endedAt||c.updatedAt)>=lim;}).sort(function(a,b){return (b.endedAt||0)-(a.endedAt||0);});
+ var D=M.board.tasks.filter(function(c){return !c.parent&&c.column==='done'&&!going(c)&&M.scope[c.project]===V.group&&(c.endedAt||c.updatedAt)>=lim;}).sort(function(a,b){return (b.endedAt||0)-(a.endedAt||0);});
  function lastOf(g){return g.history.length?g.history[g.history.length-1].at:g.createdAt;}
  function row(g){return '<div class="item"><span class="ic" style="--c:'+hz(g)[2]+'">'+ic(g.state==='reached'?'check':'target',17)+'</span><div><b>'+esc(g.text)+'</b><span>'+hz(g)[1]+(g.linked?', '+g.done+'/'+g.linked+' cards':'')+(g.carried?', carried over '+g.carried+' time'+(g.carried>1?'s':''):'')+'</span></div><time>'+g.state.replace('-',' ')+'</time>'+(g.state==='open'?'':'<button type="button" class="btn sm" data-gact="reopen" data-g="'+esc(goalKey(g))+'">Reopen</button>')+'</div><div class="gev">'+g.history.slice().reverse().map(function(e){return '<div><span>'+ago(e.at,S.now)+'</span>'+esc(e.text)+(e.by.role==='operator'?', by you':e.by.role==='commander'?', by the commander':'')+'</div>';}).join('')+'</div>';}
  function sec(name,L){return L.length?'<div class="gsec">'+name+' · '+L.length+'</div>'+L.map(row).join(''):'';}
@@ -190,15 +215,17 @@ function butlerUp(p){var x=M.board.projects.filter(function(q){return q.name===p
 function closeBox(E){if(E.box!==null)return E.box;return E.kind==='done'&&endsWith(M.by[E.key],E.kind).every(function(s){return !working(s)&&E.why[keyOf(s)]==='';});}
 function endHtml(){var E=S.ending,c=M.by[E.key],L=endsWith(c,E.kind),n=L.length,crews=L.filter(function(s){return s.holder.role==='crew';}).length,who=L.filter(function(s){return s.holder.role!=='crew';}).map(function(s){return 'the '+s.holder.role;}),done=E.kind==='done';
   if(crews)who.push(who.length||crews>1?crews+(crews>1?' crews':' crew'):'the crew');
-  var notes=[],checking=false;
+  var notes=[],checking=false,runs=done&&!E.plain?doneRuns(c):null,steps=runs&&runs.steps;
   L.forEach(function(s){var w=E.why[keyOf(s)];if(working(s))notes.push(holderName(s)+' is still working.');if(w)notes.push(holderName(s)+': '+w);else if(w===undefined)checking=true;});
   if(checking)notes.push('Checking for unsaved work…');
   var on=closeBox(E),title=(done?'Mark "'+c.title+'" done?':'Drop "'+c.title+'"?');
-  return '<div class="scrim" data-close="1" data-k="ending"><form class="modal" id="endf" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><h2>'+esc(title)+'</h2><p>'+n+(n>1?' sessions are':' session is')+' open: '+esc(who.join(' and '))+'.</p>'+
+  return '<div class="scrim" data-close="1" data-k="ending"><form class="modal" id="endf" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><h2>'+esc(title)+'</h2>'+
+  (steps?'<p>First '+(steps.length>1?'these steps run':'this step runs')+'. The card is done when '+(steps.length>1?'they are':'it is')+' through.</p><ol class="runs">'+steps.map(function(s){return '<li>'+esc(s)+'</li>';}).join('')+'</ol>':runs?'<p>The Done workflow cannot run. '+esc(runs.why)+'</p>':'')+
+  (n?'<p>'+n+(n>1?' sessions are':' session is')+' open: '+esc(who.join(' and '))+'.</p>':'')+
   notes.map(function(x){return '<p class="lbl">'+esc(x)+'</p>';}).join('')+
-  '<label class="chk"><input type="checkbox" id="endclose" data-v="'+(on?1:'')+'"'+(on?' checked':'')+'><span><b>Close '+(n>1?'them':'it')+'</b><small>'+(n>1?'Each':'It')+' can be resumed later.</small></span></label>'+
-  '<label class="chk"><input type="checkbox" id="endevery" data-v="'+(E.every?1:'')+'"'+(E.every?' checked':'')+'><span><b>Do this every time</b></span></label>'+
-  '<div class="foot"><button type="button" class="btn ghost" data-close="1" data-k="cancel">Cancel</button><button class="btn pri" id="endgo">'+(done?'Mark done':'Drop')+'</button></div></form></div>';}
+  (n?'<label class="chk"><input type="checkbox" id="endclose" data-v="'+(on?1:'')+'"'+(on?' checked':'')+'><span><b>Close '+(n>1?'them':'it')+'</b><small>'+(n>1?'Each':'It')+' can be resumed later.</small></span></label>'+
+  '<label class="chk"><input type="checkbox" id="endevery" data-v="'+(E.every?1:'')+'"'+(E.every?' checked':'')+'><span><b>Do this every time</b></span></label>':'')+
+  '<div class="foot"><button type="button" class="btn ghost" data-close="1" data-k="cancel">Cancel</button>'+(steps?btn('endplain','Just mark done',{ghost:1}):'')+'<button class="btn pri" id="endgo">'+(steps?'Run and finish':runs?'Just mark done':done?'Mark done':'Drop')+'</button></div></form></div>';}
 /** The daemon held "Mark reached" back: what is still open, and the operator's second word. */
 function reachHtml(){var R=S.reaching,title='Mark "'+goalAt(R.g).text+'" reached?';
  return '<div class="scrim" data-close="1" data-k="reaching"><form class="modal" id="reachf" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><h2>'+esc(title)+'</h2><p>Still open:</p>'+
