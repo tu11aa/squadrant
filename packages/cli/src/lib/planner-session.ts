@@ -2,12 +2,13 @@
 // started by the daemon (planner-host.ts): the drivers live at the CLI edge.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
+import { basename } from "node:path";
 import {
   addWorktree, crewBranch, isLinkedWorktree, loadConfig, removeGeneratedWorktreeFiles, removeWorktree, resolveWorktreeBase, restoreWorktree, stateRoot,
   worktreeBranch, worktreePath, worktreeUnsaved, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
-  deliverToSession, findCrewPane, frameMessage, isOpenCaptain, LAUNCH_LINE_MARKER, listSideRecords, markSideFinished, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
+  createStore, deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, leaveOpenCaptain, listSideRecords, pinSideSocket, readCrewResumeInfo, readSideRecord, runSideResume as coreRunSideResume,
   runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeCrewResumeInfo, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
@@ -90,21 +91,35 @@ export async function resumeTaskSession(project: string, id: string, message?: s
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-C", cwd, ...args], { stdio: ["ignore", "pipe", "ignore"] }).toString().trimEnd();
 
-/** The worktree a task already has: the one squadrant made for an earlier session of it, brought back when it was tidied away. */
+/** What git said, not the command line it was given. */
+const reason = (e: unknown): string => {
+  const said = String((e as { stderr?: unknown }).stderr ?? "").trim().split("\n").at(-1);
+  return (said || (e as Error).message.trim().split("\n")[0]).replace(/^fatal: /, "");
+};
+
+/**
+ * The worktree a task already has: of an earlier captain or crew of it, whatever that was called, brought back when it
+ * was tidied away. A branch with work that cannot be checked out is an error: starting anew would hide that work.
+ */
 function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string | undefined {
-  const made = listSideRecords(stateRoot(), t.project).filter((r) => r.plannerTask === t.id && r.branch && r.cwd !== root).reverse();
-  const here = made.find((r) => existsSync(r.cwd));
+  const named = sessionName(t.id, t.title);
+  const made: { at: string; cwd: string; branch: string }[] = [
+    ...listSideRecords(stateRoot(), t.project).flatMap((r) => (r.plannerTask === t.id && r.branch ? [{ at: r.createdAt, cwd: r.cwd, branch: r.branch }] : [])),
+    ...createStore(stateRoot()).list(t.project).flatMap((r) => (r.plannerTask === t.id && r.cwd
+      ? [{ at: new Date(r.createdAt).toISOString(), cwd: r.cwd, branch: readCrewResumeInfo(t.project, r.id)?.branch ?? crewBranch(basename(r.cwd).slice(t.project.length + 1)) }] : [])),
+  ].filter((w) => w.cwd !== root).sort((a, b) => b.at.localeCompare(a.at));
+  made.push({ at: "", cwd: worktreePath(root, worktreeDir, t.project, named), branch: crewBranch(named) }); // when no record is left
+
+  const here = made.find((w) => isLinkedWorktree(w.cwd));
   if (here) return here.cwd;
-  for (const r of made) {
-    try { return restoreWorktree(root, r.cwd, r.branch!); } catch { /* its branch is gone; nothing of it is left */ }
+  const base = resolveWorktreeBase(root);
+  for (const w of made) {
+    let work = "";
+    try { work = git(root, "log", "--oneline", "-1", `${base}..${w.branch}`); } catch { /* no such branch */ }
+    if (!work) continue;
+    if (existsSync(w.cwd)) throw new Error(`the work of this task is on the branch ${w.branch}, but ${w.cwd} is in the way and is no worktree`);
+    try { return restoreWorktree(root, w.cwd, w.branch); } catch (e) { throw new Error(`the work of this task is on the branch ${w.branch}, which could not be checked out: ${reason(e)}`); }
   }
-  // A crew's has no side record; its folder and branch are named after the task.
-  const own = worktreePath(root, worktreeDir, t.project, sessionName(t.id, t.title));
-  if (existsSync(own)) return isLinkedWorktree(own) ? own : undefined;
-  const branch = crewBranch(sessionName(t.id, t.title));
-  try {
-    if (git(root, "log", "--oneline", "-1", `${resolveWorktreeBase(root)}..${branch}`)) return restoreWorktree(root, own, branch);
-  } catch { /* no such branch */ }
   return undefined;
 }
 
@@ -123,19 +138,19 @@ export async function placeTaskSession(project: string, id: string): Promise<voi
     const top = git(rec.cwd, "rev-parse", "--show-toplevel");
     const known = worktreeOf(t, root, worktreeDir);
     if (known && realpathSync(known) === realpathSync(top)) return;
-    if (!known && isLinkedWorktree(top)) return;
+    if (!known && isLinkedWorktree(top) && realpathSync(top) !== realpathSync(root)) return;
     const cwd = known ?? addWorktree({ repoRoot: root, worktreeDir, project, name: sessionName(t.id, t.title), base: resolveWorktreeBase(root) });
     const branch = worktreeBranch(cwd);
     writeSideRecord(stateRoot(), { ...rec, cwd, ...(branch ? { branch } : {}), left: { from: rec.cwd } });
   } catch (e) {
-    writeSideRecord(stateRoot(), { ...rec, left: { from: rec.cwd, problem: (e as Error).message.trim().split("\n")[0] } });
+    writeSideRecord(stateRoot(), { ...rec, left: { from: rec.cwd, problem: reason(e) } });
   }
 }
 
 /** What a session is told about the folder it is in now. */
 export function folderNote(rec: Pick<SideRecord, "cwd" | "left">): string {
   if (!rec.left) return "";
-  if (rec.left.problem) return `\n\nNo worktree could be made for this task (${rec.left.problem}), so you are still in ${rec.cwd}. Tell the operator, and make one yourself before you change code.`;
+  if (rec.left.problem) return `\n\nYou could not be moved to a worktree of this task (${rec.left.problem}), so you are still in ${rec.cwd}. Tell the operator. Before you change code, go to the branch named here, or make a worktree yourself when none is named.`;
   const lines = [`\n\nYou now work in the task's own worktree, ${rec.cwd}. Before, you were in ${rec.left.from}: file paths from the conversation so far point there.`];
   let files: string[] = [];
   // A project may not ignore the folder squadrant keeps its worktrees in; that is no work of anybody.
@@ -158,9 +173,9 @@ export async function roleLaunchLine(project: string, id: string): Promise<strin
     stateRoot: stateRoot(), project, name: rec.name,
     text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.${folderNote(rec)}\n\n${brief}`),
   });
-  // A captain without a task (#1317) has one now: the task's record goes on with the conversation.
-  for (const r of listSideRecords(stateRoot(), project)) if (r.sessionId === rec.sessionId && isOpenCaptain(r)) markSideFinished(stateRoot(), project, r.name, "task");
   await setHolder(t, { role: t.holder!.role, name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd }, true);
+  // A captain without a task (#1317) has one now: the task's record goes on with the conversation.
+  if (rec.sessionId) leaveOpenCaptain(stateRoot(), project, rec.sessionId, "task");
   if (t.holder?.pane) {
     // Its tab was named by the operator's shell; from now on it is found by its task.
     try { await cmuxLocal(["rename-tab", "--workspace", t.holder.pane.workspaceId, "--surface", t.holder.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* the name is only for people */ }

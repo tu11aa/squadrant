@@ -235,6 +235,13 @@ export function openCaptainName(stateRoot: string, project: string, wanted?: str
   return wanted;
 }
 
+/** Finish the open captain's record this session has, if any; returns the name it had. */
+export function leaveOpenCaptain(stateRoot: string, project: string, sessionId: string, by: SideFinishedBy = "done"): string | undefined {
+  const mine = listSideRecords(stateRoot, project).filter((r) => r.state === "open" && r.sessionId === sessionId && isOpenCaptain(r));
+  for (const r of mine) markSideFinished(stateRoot, project, r.name, by);
+  return mine.at(-1)?.name;
+}
+
 /** The tab of a side record: a task's captain looks like a captain. */
 export const sideRecordTitle = (rec: Pick<SideRecord, "project" | "name" | "role">): string =>
   rec.role === "captain" ? captainTabTitle(rec.project, rec.name) : sideTitleFor(rec.project, rec.name);
@@ -539,7 +546,8 @@ async function resumeSide(
   const what = `${rec.role === "captain" ? "Captain" : rec.role === "crew" ? "Crew" : "Side session"} '${rec.name}'`;
   claims.push(claimResume(rec.sessionId, what));
   await clearForReopen(deps, { what, sessionId: rec.sessionId, tab });
-  if (ownWorktree(rec) && !fs.existsSync(rec.cwd)) {
+  // A session that took a task as a crew has the worktree it was moved to (#1317).
+  if ((ownWorktree(rec) || rec.branch) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }
   const initPath = input.message
@@ -641,7 +649,8 @@ export async function runSideClose(
   // Prune the scratch worktree if this was a debug session. Detection is
   // filesystem-based: debug spawns create a worktree at the deterministic path;
   // research spawns do not. If the path exists, remove it (best-effort).
-  if (projPath) {
+  // A captain without a task never has one: what is there under its name is a crew's.
+  if (projPath && !isOpenCaptain(readSideRecord(stateRoot(), project, name))) {
     const wtPath = worktreePath(projPath, worktreeDir, project, name);
     if (fs.existsSync(wtPath)) {
       try {

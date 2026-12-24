@@ -314,7 +314,7 @@ describe("the entry skills", () => {
   });
 
   it("never replace a folder, a file or a link that is not ours", () => {
-    const { skillsRoot, link, run } = synced();
+    const { runtimeRoot, skillsRoot, link, run } = synced();
     write(path.join(link, "SKILL.md"), "mine");
     expect(run()).toBe("foreign");
     expect(fs.readFileSync(path.join(link, "SKILL.md"), "utf-8")).toBe("mine");
@@ -323,6 +323,10 @@ describe("the entry skills", () => {
     expect(run()).toBe("foreign");
     expect(fs.readlinkSync(link)).toBe(path.join(tmp, "gone"));
     expect(fs.readdirSync(skillsRoot)).toEqual(["squadrant"]);
+    // Without ours, the link made by hand is the only way in: it stays.
+    fs.symlinkSync(path.join(runtimeRoot, "plugin", "skills", "take-task"), path.join(skillsRoot, "take-task"));
+    run();
+    expect(fs.readdirSync(skillsRoot)).toEqual(["squadrant", "take-task"]);
   });
 
   it("take away the link to take-task that was made by hand, and only that", () => {

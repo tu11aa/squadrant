@@ -3,7 +3,7 @@
 import { rmSync } from "node:fs";
 import { loadConfig, stateRoot, workspacePath } from "@squadrant/shared";
 import {
-  frameMessage, LAUNCH_LINE_MARKER, openCaptainName, pinSideSocket, projectForPath, sideLaunchLine, sideRecordTitle, sideStateDir, writeSideInitPrompt, writeSideRecord,
+  frameMessage, LAUNCH_LINE_MARKER, leaveOpenCaptain, openCaptainName, pinSideSocket, projectForPath, sideLaunchLine, sideRecordTitle, sideStateDir, writeSideInitPrompt, writeSideRecord,
   type SessionJoin, type SideRecord,
 } from "@squadrant/core";
 import { cmuxLocal } from "@squadrant/workspaces";
@@ -48,6 +48,7 @@ export async function runCaptainJoin(project: string, name?: string, env: NodeJS
   }
   // No tab the daemon could restart: the operator does it.
   if (projectForPath(cwd, loadConfig().projects) !== project) throw new Error(`this session runs in ${cwd}, outside ${project}`);
-  const line = await joinLaunchLine({ project, name: openCaptainName(stateRoot(), project, name), sessionId, cwd });
+  const before = leaveOpenCaptain(stateRoot(), project, sessionId); // the line of an earlier try was never run
+  const line = await joinLaunchLine({ project, name: openCaptainName(stateRoot(), project, name ?? before), sessionId, cwd });
   return `This terminal is not a cmux tab, so squadrant cannot restart the session here. The operator ends it (/exit) and runs this in the same terminal; the conversation is kept:\n\n${line.slice(LAUNCH_LINE_MARKER.length)}`;
 }

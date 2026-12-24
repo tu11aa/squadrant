@@ -218,18 +218,19 @@ export function linkEntrySkills(opts: { runtimeRoot: string; skillsRoot: string 
   if (!fs.existsSync(path.join(source, ".claude-plugin", "plugin.json"))) return "no-source";
   fs.mkdirSync(opts.skillsRoot, { recursive: true });
 
-  const byHand = path.join(opts.skillsRoot, "take-task");
-  if (lstat(byHand)?.isSymbolicLink() && linkTarget(byHand) === path.join(opts.runtimeRoot, "plugin", "skills", "take-task")) fs.unlinkSync(byHand);
-
   const link = path.join(opts.skillsRoot, "squadrant");
   const there = lstat(link);
-  if (there) return there.isSymbolicLink() && linkTarget(link) === source ? "unchanged" : "foreign";
-  try {
-    fs.symlinkSync(source, link, "dir");
-  } catch (e) {
-    // Two squadrant commands at once: the other one made it.
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    return "unchanged";
+  if (there && !(there.isSymbolicLink() && linkTarget(link) === source)) return "foreign";
+  if (!there) {
+    try {
+      fs.symlinkSync(source, link, "dir");
+    } catch (e) {
+      // Two squadrant commands at once: the other one made it.
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
   }
-  return "linked";
+  // Only now that the skill is there under its own name.
+  const byHand = path.join(opts.skillsRoot, "take-task");
+  if (lstat(byHand)?.isSymbolicLink() && linkTarget(byHand) === path.join(opts.runtimeRoot, "plugin", "skills", "take-task")) fs.rmSync(byHand, { force: true });
+  return there ? "unchanged" : "linked";
 }

@@ -6,7 +6,7 @@ import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage } from "../mailbox.js";
 import { createPlanner, taskPaneKey, type Planner } from "../planner/runtime.js";
 import { sideSocketPath } from "../session-delivery.js";
-import { openCaptainName, openCaptainPaneKey } from "../side-session.js";
+import { leaveOpenCaptain, openCaptainName, openCaptainPaneKey } from "../side-session.js";
 import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import type { DaemonContext } from "./context.js";
@@ -74,7 +74,13 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver,
   const joins = new Map<string, SessionJoin>();
   const restart = createCaptainRestart({
     cmux, log: ctx.log, hold: createCaptainHold(), keepsSession: true,
-    resolveSurface: async (key) => (joins.get(key)?.pane as PaneRef | undefined) ?? (ctx.planner!.task(...split(key))?.holder?.pane as PaneRef | undefined) ?? null,
+    resolveSurface: async (key) => {
+      const j = joins.get(key);
+      if (j) return j.pane as PaneRef;
+      // Dropped or finished while the restart waited: its session is left alone.
+      const t = ctx.planner!.task(...split(key));
+      return (t?.setup && (t.holder?.pane as PaneRef | undefined)) || null;
+    },
     activity: (key) => ctx.activity.get(joins.has(key) ? key : taskPaneKey(...split(key))),
     agentFor: () => "claude",
     signal: (pid) => { process.kill(pid, "SIGTERM"); },
@@ -113,7 +119,6 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver,
     if (!root) throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
     const s = ctx.plannerHost?.sessions().find((x) => x.sessionId === o.sessionId);
     if (!s) throw new Error(`no running session ${o.sessionId} was found`);
-    if (s.openCaptain) throw new Error("this session is a captain already");
     if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${project}`);
     // What is over is forgotten here; what still runs keeps its name and its session.
     for (const [key, j] of joins) {
@@ -121,7 +126,9 @@ export function createRoleRestart(ctx: DaemonContext, cmux: DaemonSurfaceDriver,
       if (!phase || phase === "failed") joins.delete(key);
       else if (j.sessionId === o.sessionId) return { name: j.name };
     }
-    const name = openCaptainName(ctx.stateRoot, project, o.name);
+    // It asks because it has no role. A record that says otherwise is of a join that came to nothing.
+    const before = leaveOpenCaptain(ctx.stateRoot, project, s.sessionId);
+    const name = openCaptainName(ctx.stateRoot, project, o.name ?? before);
     const key = openCaptainPaneKey(project, name);
     if (joins.has(key)) throw new Error(`another session is just becoming '${name}'; pick another name`);
     joins.set(key, { project, name, sessionId: s.sessionId, cwd: s.cwd, pane: o.pane, ...(s.socket ? { socket: s.socket } : {}) });

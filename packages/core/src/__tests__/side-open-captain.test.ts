@@ -55,6 +55,24 @@ describe("opening one", () => {
   });
 });
 
+it("closing one never removes a crew's worktree of the same name", async () => {
+  const x = setup([{ workspaceId: "ws:1", surfaceId: "a", title: "⚓ p:ideas" }]);
+  const crews = path.join(repo, ".worktrees", "p-ideas");
+  execFileSync("git", ["-C", repo, "worktree", "add", "-q", crews, "-b", "crew/ideas"], { stdio: "pipe" });
+  writeSideRecord(stateDir, record());
+  await runSideClose(x.runtime, "ws:1", "p", "ideas", repo, ".worktrees");
+  expect(fs.existsSync(path.join(crews, ".git"))).toBe(true);
+});
+
+it("a session that took a task as a crew gets its tidied worktree back when it is reopened", async () => {
+  const x = setup();
+  const cwd = path.join(repo, ".worktrees", "p-t1-x");
+  execFileSync("git", ["-C", repo, "branch", "crew/t1-x"], { stdio: "pipe" });
+  writeSideRecord(stateDir, record({ name: "t1-x", role: "crew", plannerTask: "t1", cwd, branch: "crew/t1-x" }));
+  await runSideResume({ project: "p", name: "t1-x" }, config(), x.deps);
+  expect(fs.existsSync(path.join(cwd, ".git"))).toBe(true);
+});
+
 it("its environment says what it is; a task's captain and a research session keep theirs", () => {
   const line = (r: SideRecord) => sideLaunchLine(r, config(), "claude");
   expect(line(record())).toContain("SQUADRANT_SIDE_SESSION=1 SQUADRANT_SIDE_PROJECT='p' SQUADRANT_SIDE_NAME='ideas' SQUADRANT_SIDE_ROLE=captain SQUADRANT_PANE_KEY='side:p/ideas' claude");

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addWorktree, getDefaultConfig, removeWorktree, saveConfig, stateRoot, type PlannerTask } from "@squadrant/shared";
-import { listSideRecords, readSideRecord, writeSideRecord, type SideRecord } from "@squadrant/core";
+import { createStore, listSideRecords, readSideRecord, writeCrewResumeInfo, writeSideRecord, type SideRecord } from "@squadrant/core";
 import { findTranscript } from "@squadrant/agents";
 
 const h = vi.hoisted(() => ({ task: undefined as unknown, calls: [] as unknown[] }));
@@ -77,6 +77,49 @@ describe("a session that takes a task", () => {
     }
   });
 
+  /** A crew of the task that is over: its worktree was made under its own name, worked in on its own branch, and tidied away. */
+  const crewWork = (name: string, branch: string) => {
+    const made = addWorktree({ repoRoot: repo, worktreeDir: ".worktrees", project: "shop", name, base: "main" });
+    git(made, "checkout", "-q", "-B", branch);
+    writeFileSync(join(made, "work"), "crew"); git(made, "add", "."); git(made, "commit", "-q", "-m", "work");
+    createStore(stateRoot()).put({ id: "crew-1", project: "shop", name, plannerTask: "t1", provider: "claude", mode: "interactive", state: "done", task: "x", cwd: made, createdAt: 5, lastHeartbeat: 5, lastEvent: "x", heartbeatBudgetMs: 1, attempts: [] });
+    writeCrewResumeInfo("shop", "crew-1", { branch });
+    return made;
+  };
+  it("goes on with a crew's work, whatever the crew and its branch were called", async () => {
+    const made = crewWork("t1-api", "feature/api");
+    removeWorktree(repo, made);
+    holds(repo);
+    await placeTaskSession("shop", "t1");
+    expect(mine()).toMatchObject({ cwd: made, branch: "feature/api" });
+    expect(readFileSync(join(made, "work"), "utf-8")).toBe("crew");
+  });
+
+  it("never starts anew beside work it cannot check out: it stays and names the branch", async () => {
+    const made = crewWork("t1-api", "feature/api");
+    removeWorktree(repo, made);
+    git(repo, "worktree", "add", "-q", join(repo, "review"), "feature/api");
+    holds(repo);
+    await placeTaskSession("shop", "t1");
+    expect(mine()).toMatchObject({ cwd: repo, left: { problem: expect.stringMatching(/on the branch feature\/api, which could not be checked out: .*(already|review)/) } });
+    // The same when a plain folder is in the way of it.
+    git(repo, "worktree", "remove", join(repo, "review"));
+    mkdirSync(join(made, "dist"), { recursive: true });
+    await placeTaskSession("shop", "t1");
+    expect(mine().left!.problem).toMatch(/is in the way and is no worktree/);
+    expect(existsSync(wt("t1-price-list"))).toBe(false);
+  });
+
+  it("of a project whose own checkout is a linked worktree gets one too", async () => {
+    git(repo, "worktree", "add", "-q", join(repo, "home"), "-b", "home");
+    const cfg = getDefaultConfig();
+    cfg.projects.shop = { path: join(repo, "home"), captainName: "c", spokeVault: "", host: "local", commander: true };
+    saveConfig(cfg);
+    holds(join(repo, "home"));
+    await placeTaskSession("shop", "t1");
+    expect(mine().cwd).toBe(join(repo, "home", ".worktrees", "shop-t1-price-list"));
+  });
+
   it("in a worktree of its own stays there", async () => {
     git(repo, "worktree", "add", "-q", join(repo, "own"), "-b", "own");
     holds(join(repo, "own"));
@@ -90,7 +133,7 @@ describe("a session that takes a task", () => {
     holds(repo);
     await placeTaskSession("shop", "t1");
     expect(mine()).toMatchObject({ cwd: repo, left: { from: repo, problem: expect.any(String) } });
-    expect(folderNote(mine())).toMatch(/No worktree could be made[\s\S]*make one yourself/);
+    expect(folderNote(mine())).toMatch(/could not be moved to a worktree[\s\S]*make a worktree yourself/);
   });
 
   it("was a captain without a task: the task's record goes on with the conversation, in the new folder", async () => {
