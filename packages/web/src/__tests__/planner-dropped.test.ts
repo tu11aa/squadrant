@@ -60,12 +60,12 @@ describe("dropped cards on the board", () => {
     expect(layer()).toMatch(/Dropped · 1[^]*card t2[^]*data-act="reopen" data-id="alpha\/t2"/);
   });
 
-  it("offers Undo right after a drop, which reopens the card", async () => {
+  it("offers Undo right after a drop, which undoes the drop", async () => {
     const { P, toast, sent } = page([card("t1")]);
     await P.doCard(P.M().by["alpha/t1"], { type: "task.drop" });
     expect(toast.button.textContent).toBe("Undo");
     toast.button.onclick();
-    expect(sent.at(-1)).toEqual({ type: "task.reopen", id: "t1" });
+    expect(sent.at(-1)).toEqual({ type: "task.undo-drop", id: "t1" });
     expect(toast.hidden).toBe(true);
   });
 });

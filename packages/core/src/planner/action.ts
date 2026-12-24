@@ -26,6 +26,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.redo": { id: "string", "comment?": "text" },
   "task.drop": { id: "string", "keepSessions?": "bool" },
   "task.reopen": { id: "string" },
+  "task.undo-drop": { id: "string" },
   "task.resume": { id: "string", "message?": "text" },
   "task.close-session": { id: "string" },
   "task.link": { id: "string", goal: "nullable" },

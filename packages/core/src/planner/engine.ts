@@ -43,13 +43,12 @@ const PERIOD_NAME = { day: "today", week: "this week", month: "this month" } as 
 /** Settled messages kept on a record; the task's message copy keeps all of them. */
 const KEEP_MESSAGES = 30;
 /** How much of what the operator typed is kept as their word. */
-const MAX_WORD = 500;
-/** How long an announced `crew answer` covers the dialog answer that follows it. */
+const MAX_WORD = 500;/** How long an announced `crew answer` covers the dialog answer that follows it. */
 const CARRIED_FOR_MS = 5 * 60_000;
 
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
-  "task.done", "task.redo", "task.drop", "task.accept-plan", "task.revise-plan",
+  "task.done", "task.redo", "task.drop", "task.undo-drop", "task.accept-plan", "task.revise-plan",
   "goal.carry", "goal.let-go", "goal.reach", "goal.delete",
 ]);
 
@@ -192,6 +191,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     }
     delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept;
   }
+
+  const goOn = (t: PlannerTask, from: string) => message(t, "note", from, "The drop was undone: the task goes on. Go on from where you stopped.");
 
   // ── who may do what ────────────────────────────────────────────────────────
 
@@ -530,7 +531,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         const back = (x: PlannerTask, text: string) => {
           x.stage = "backlog";
           withdraw(x, "the task was reopened");
-          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith; delete x.sessionKept;
+          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith; delete x.sessionKept; delete x.beforeDrop;
           save(x, "task.reopened", text, by);
         };
         const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id);
@@ -538,6 +539,16 @@ export function createPlannerEngine(deps: EngineDeps) {
         for (const c of along) back(c, `Reopened in the backlog with ${t.id}`);
         redone(t, "reopened", by);
         return { message: along.length ? `${t.id} is back in the backlog, and with it ${along.map((c) => c.id).join(", ")}.` : `${t.id} is back in the backlog.`, task: t };
+      }
+      case "task.undo-drop": {
+        if (t.stage !== "dropped" || !t.beforeDrop) throw new Error(`${t.id} has no drop to undo`);
+        if (t.droppedWith) throw new Error(`${t.id} was dropped with ${t.droppedWith}; undo that drop`);
+        const parent = parentOf(t);
+        if (parent?.stage === "dropped") throw new Error(`${parent.id}, the parent of ${t.id}, is dropped; bring that back first`);
+        const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id && c.beforeDrop);
+        for (const c of [t, ...along]) undrop(c, by, effects);
+        const closed = t.holder && !live(t) ? " Its session is closed; you can resume it." : "";
+        return { message: `${t.id} is back in ${COLUMN_NAME[t.stage]}${along.length ? `, and with it ${along.map((c) => c.id).join(", ")}` : ""}.${closed}`, task: t };
       }
       case "task.resume": {
         if (!t.holder) throw new Error(`${t.id} has no session to resume`);
@@ -636,6 +647,11 @@ export function createPlannerEngine(deps: EngineDeps) {
   function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, keep?: boolean, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
     // A captain hears it also when idle: its crews and its plan hang on it (#1305). A crew only while at work.
     const hears = t.holder?.role === "captain" ? live(t) : ["working", "needs", "starting"].includes(deps.view(t).light);
+    if (stage === "dropped") {
+      const { stage: was, finished, gaveUp, question, setup, stopping, op, messages } = t;
+      // Work on the session that is still running ends by itself; only a failure stays to be shown.
+      t.beforeDrop = structuredClone({ stage: was, finished, gaveUp, question, setup, stopping, op: op?.failed ? op : undefined, withdrawn: messages.filter((m) => m.state === "pending").map((m) => m.id) });
+    } else delete t.beforeDrop;
     t.stage = stage;
     t.endedAt = deps.now();
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
@@ -657,6 +673,23 @@ export function createPlannerEngine(deps: EngineDeps) {
       ].join("\n") : `${did} Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${after}`);
     }
     save(t, stage === "done" ? "task.done" : "task.dropped", (stage === "done" ? "Done" : "Dropped") + (kept ? ". Its session is kept open" : ""), by);
+  }
+  /** The card as the drop found it. A stop not delivered and a close not run are taken back. */
+  function undrop(t: PlannerTask, by: PlannerActor, effects: PlannerEffect[]): void {
+    const { withdrawn, ...was } = t.beforeDrop!;
+    const stops = t.messages.filter((m) => m.kind === "stop" && m.at >= t.endedAt!);
+    for (const m of stops) if (m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the drop was undone", takenBack: true, settledAt: deps.now() });
+    for (const m of t.messages) if (withdrawn.includes(m.id)) { Object.assign(m, { state: "pending", at: deps.now() }); delete m.reason; delete m.settledAt; }
+    Object.assign(t, was);
+    delete t.beforeDrop; delete t.endedAt; delete t.droppedWith; delete t.closing; delete t.sessionKept;
+    if (stops.some((m) => m.state === "delivered")) goOn(t, sender(by));
+    // A start the drop cut short is nobody's any more: the daemon takes it up again.
+    const cut = t.setup?.steps.find((s) => s.state === "running");
+    if (cut) {
+      cut.at = deps.now();
+      if (cut.key === "judge" || cut.key === "start") effects.push({ kind: cut.key, project: t.project, task: t.id });
+    }
+    save(t, "task.reopened", "Drop undone", by);
   }
   /** Its parent is over and its captain's session closes: what it still wants comes to the operator. */
   function orphan(t: PlannerTask): void {
@@ -986,7 +1019,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }
-          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept;
+          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept; delete t.beforeDrop;
           t.stage = "progress";
           const line = text.replace(/\s+/g, " ").trim();
           save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who, sentAt);
@@ -1053,9 +1086,13 @@ export function createPlannerEngine(deps: EngineDeps) {
       change(project, id, (t) => {
         const m = t.messages.find((x) => x.id === messageId);
         if (!m || m.state === state || m.state === "delivered") return;
+        // A stop that "Undo" took back can have been on its way already.
+        const late = state === "delivered" && m.takenBack;
+        if (late) { delete m.reason; delete m.takenBack; }
         Object.assign(m, { state, settledAt: deps.now(), ...(reason ? { reason } : {}) });
         if (state === "delivered" && t.turn && t.turn.at <= m.at) delete t.turn; // it has something to take up
         if (state === "delivered" && t.op?.what === "message") delete t.op;
+        if (state === "delivered" && m.kind === "stop" && late) goOn(t, "daemon");
         save(t, `message.${state}`, `Message (${m.kind}) ${state === "delivered" ? "delivered" : `not delivered: ${reason ?? "unknown"}`}`, DAEMON);
       });
     },

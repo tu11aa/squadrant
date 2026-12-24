@@ -135,7 +135,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     // A lost message already has its own fact.
     if (t.op?.failed && t.op.what !== "message") facts.push("action-failed");
     if (t.stopping) facts.push("stopping");
-    if (!hasEnded(t) && t.messages.at(-1)?.state === "not-delivered") facts.push("not-delivered");
+    if (!hasEnded(t) && t.messages.filter((m) => !m.takenBack).at(-1)?.state === "not-delivered") facts.push("not-delivered");
     const due = t.sessionKept || (t.closing && (t.closing.failed || i.now - t.closing.at > CLOSING_MS));
     if (hasEnded(t) && due && !["none", "closed", "failed"].includes(light)) facts.push("session-open");
     const kids = i.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped");

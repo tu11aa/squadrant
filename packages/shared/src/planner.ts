@@ -90,6 +90,8 @@ export interface PlannerMessage {
   settledAt?: number;
   /** Who asked, told when it does not arrive. */
   by?: PlannerActor;
+  /** A stop taken back by "Undo": it is not what the card says about the session. */
+  takenBack?: true;
 }
 
 export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number }
@@ -160,6 +162,8 @@ export interface PlannerTask {
   endedAt?: number;
   /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
   droppedWith?: string;
+  /** What a drop ended, kept so that "Undo" can put the card back (#1303). `withdrawn`: ids of the messages it stopped. */
+  beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op"> & { withdrawn: string[] };
   /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
   sessionKept?: boolean;
 }
@@ -226,6 +230,8 @@ export type PlannerAction =
   | { type: "task.redo"; id: string; comment?: string }
   | { type: "task.drop"; id: string; keepSessions?: boolean }
   | { type: "task.reopen"; id: string }
+  /** Take the drop back: the card goes where it was, not to the backlog. */
+  | { type: "task.undo-drop"; id: string }
   | { type: "task.resume"; id: string; message?: string }
   | { type: "task.close-session"; id: string }
   | { type: "task.link"; id: string; goal: string | null }

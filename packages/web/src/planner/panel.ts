@@ -42,7 +42,7 @@ export interface PlannerPageData {
 }
 
 function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, ...t }: PlannerCard): BoardCard {
-  const m = messages.at(-1);
+  const m = messages.filter((x) => !x.takenBack).at(-1);
   return { ...t, ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
 }
 

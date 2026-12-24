@@ -115,7 +115,7 @@ function act(project,action){
   return post('do',{project:project,action:action}).then(function(r){
     if(r.ok&&r.id&&r.id.indexOf('/')>0)S.fresh[r.id]=1;
     // Said at once: the read that follows may take as long as the daemon does.
-    toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok,r.ok&&action.type==='task.drop'?function(){act(project,{type:'task.reopen',id:action.id});}:undefined);
+    toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok,r.ok&&action.type==='task.drop'?function(){act(project,{type:'task.undo-drop',id:action.id});}:undefined);
     return refresh().then(function(){delete running[id];return r;});});
 }
 function doCard(c,action){action.id=c.id;see(keyOf(c));return act(c.project,action);}
