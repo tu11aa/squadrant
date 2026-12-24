@@ -996,6 +996,19 @@ A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **chil
 
 The record, the conversation and the branch stay. The worktree squadrant made for the session is removed only when nothing would be lost with it (`worktreeUnsaved`): no changed, untracked or ignored file (what an install or a build makes again does not count) and no commit that only this branch has and that is on no remote. Otherwise it stays, and the history says why. Back in the backlog, "start" or "resume" reopens the same conversation and brings a removed worktree back on its branch.
 
+#### When a command fails
+
+No command is reported as done before it is. A start, reopen, close, dialog pick or judging goes on after the reply, which says `Requested, not done yet: …`. What can be known at once (no host, a session that is open, a reopen already under way) is refused at once.
+
+| | Where the failure shows |
+|---|---|
+| Record | a failed start step keeps its reason; a reopen, close, pick or message keeps it in `op` (`what`, who asked, since when, reason) until the next success; a failed end in `closing` |
+| Card, `task status`, `task show` | the reason in plain words, with "Try again" (a pick is made again in the dialog) |
+| History | one entry with the reason. "Started", "Reopened" and "Closed" are written only after they happened |
+| Who asked | the commander or the captain gets one message; the operator a notice on the task's tab (and Telegram where linked). cmux keeps only the latest notice per tab, so the card and the record are what to rely on |
+
+A failed reopen leaves the session holder as it was. An operation that was running when the daemon stopped is marked failed at the next boot. A second resume while one runs is refused; a message that would reopen the session waits for the one under way.
+
 #### Who may do what
 
 The daemon decides, not a prompt.
@@ -1817,7 +1830,8 @@ The server is registered once at user scope, so every Claude session on the mach
 - **Same launch as spawn.** Spawn and resume share one function (`launchClaudeCrewPane`): same env (`SQUADRANT_CREW_TASK_ID`, project, role env, isolated config), flags, `-n` name, permission mode, `--add-dir` brief folder, per-crew hooks, router `--settings`, model/effort/backend (recorded at spawn in `<stateRoot>/<project>/<taskId>/resume.json`), and the task's own `--messaging-socket-path`. The only differences: `--resume <sessionId>` instead of `--session-id <sessionId>`, and no init prompt unless `--message` is given (then the framed message is the launch-time prompt, `resume.md`). A test pins the argv/env equality.
 - **State:** without `--message` the task reopens to `awaiting-input` (`task.reopened` with `awaitingInput`; no CREW IDLE push, the captain asked for it); with `--message` it reopens to `working`. The resumed session's `SessionStart(source=resume)` is not activity. From there `crew send`, receipts, `crew_signal_done` (terminalizes the same task), compact and close work as for any crew: the socket path and task id did not change.
 - **Worktree:** `crew close` records the branch the crew had checked out (crews often leave `crew/<name>`); resume recreates a pruned worktree on it (fallback `crew/<name>`) and refuses when the branch is gone.
-- **Refuses:** a crew whose tab is still open (use `crew send`), a non-claude crew (no recorded session to reopen; spawn a new crew), a crew without a recorded session id or socket (spawned before v0.32), and a resume past `defaults.maxCrew` live crew tabs (operator-held crews not counted).
+- **Is it open?** Only a running agent counts, not the tab title ([#1306](https://github.com/tu11aa/squadrant/issues/1306)): the recorded session id against claude's own status file, then what runs in the tab's terminal. A tab with only a shell is closed and the crew resumed; a tab running another program is left alone and the resume refuses; if squadrant cannot tell, it refuses. One resume of a conversation runs at a time. A claude that does not come up, or a launch that fails, is an error.
+- **Refuses:** a crew that is open (use `crew send`), a non-claude crew (no recorded session to reopen; spawn a new crew), a crew without a recorded session id or socket (spawned before v0.32), and a resume past `defaults.maxCrew` live crew tabs (operator-held crews not counted).
 - `crew close` now prints `resume: squadrant crew resume <project> <name>` next to the transcript path.
 
 ### Side send and thread park request: delivery path (#1096)
@@ -1845,9 +1859,10 @@ A side session (`squadrant side spawn`, research or debug) often runs for more t
 - **Record:** `<stateRoot>/<project>/side/<name>/record.json`, next to `init.md`: `{ name, project, role, topic, agent, cwd, branch?, sessionId?, state: open|finished, createdAt, lastActiveAt, finishedAt?, finishedBy?: handoff|close|done }`. Claude sessions get their session id at spawn (`--session-id`), so a resume reopens exactly that session. Agent-neutral: other agents are recorded without a session id and `side resume` refuses them with a clear message (mark them done instead).
 - **Closing report (#1292).** Before the short handoff message, the side session writes the whole result: `record-side-handoff.sh <workspace> <topic> <role> "<summary>" - <<'SIDE_REPORT'`. With `-`, stdin is written under the summary byte for byte; without it (or with empty stdin) the report ends at the summary. A second report with the same name gets a `-2`, `-3`, … suffix, never an overwrite. The message to the captain carries a `Report: <path>` line.
 - **Finished = ended on purpose.** Sending the handoff (`runtime send --from side:<name> <project> "🗒 Side handoff …"`, as the side templates do; a queued handoff counts too), `side close`, or `side done`. A tab closed by hand, a closed workspace or a reboot leaves the session **open**.
-- **Never resumed:** a finished session, a session already in a live tab (`side send` it instead), a session with no recorded session id. A debug session whose scratch worktree was pruned gets it recreated on its recorded branch (`git worktree add <path> <branch>`, then the usual dependency install); if the branch is gone too, resume refuses.
+- **Open means running.** The same rule as [crew resume](#crew-resume-1064): a dead tab with only a shell is closed and the session resumed. A resume whose claude draws no input box is an error. `side close` and `crew close` fail when the tab could not be closed.
+- **Never resumed:** a finished session, a session whose agent runs (`side send` it instead), a session with no recorded session id. A debug session whose scratch worktree was pruned gets it recreated on its recorded branch (`git worktree add <path> <branch>`, then the usual dependency install); if the branch is gone too, resume refuses.
 - **Names:** `side spawn --name` refuses a name held by an unfinished session (resume it or mark it done); auto names skip them. A finished session's name can be reused; the new spawn starts from a clean dir.
-- **Auto-resume on launch.** When `squadrant launch <project>` creates (or recreates) the captain workspace, every unfinished side session not in a live tab is resumed, after the claude captain has registered its own session. Switching to an already-running workspace resumes nothing. One failure is reported and never stops the others. Opt out with `defaults.sideAutoResume: false`.
+- **Auto-resume on launch.** When `squadrant launch <project>` creates (or recreates) the captain workspace, every unfinished side session whose agent is not running is resumed, after the claude captain has registered its own session. Switching to an already-running workspace resumes nothing. One failure is reported and never stops the others. Opt out with `defaults.sideAutoResume: false`.
 - **The captain never resumes a side session (#867).** A non-fresh claude captain launch (also `captain restart`) resumes its own newest session from the captain session registry (`captain-sessions.jsonl`, written by its `SessionStart` hook) whose transcript exists, with `claude --resume <id>`, skipping any id a side record owns. `claude -c` (newest session in the cwd, which research side sessions share) is used only when nothing is recorded. Reproduced live before this guard: a relaunch with `-c` reopened a finished research side session as the captain.
 - **Not crews.** A resumed side session is still outside the crew lifecycle: no task record, no CREW events.
 
