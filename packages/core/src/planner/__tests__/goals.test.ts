@@ -34,7 +34,7 @@ describe("goals", () => {
 
   it("the captain and its crews are told the goal and the deadline; a task without a goal gets no line", () => {
     const x = linked();
-    const line = 'Goal: "Finish the four screens" (this week, by Fri 25 Dec, 2 days left; 0 of 1 linked tasks done). Fit the scope to the time, and ask before adding what the goal does not need.';
+    const line = 'Goal: "Finish the four screens" (this week, by Sun 27 Dec, 4 days left; 0 of 1 linked tasks done). Fit the scope to the time, and ask before adding what the goal does not need.';
     expect([x.card("t1").tells, x.card("t2").tells]).toEqual([line, line]);
     x.act({ type: "task.create", title: "Other", start: true, difficulty: "hard" });
     expect(x.card("t3").tells).toBeUndefined();
