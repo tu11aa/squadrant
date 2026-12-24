@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import { createPlanner, isRelayedPrompt, taskPaneKey, type PlannerHost } from "../runtime.js";
+import { statusText } from "../status-text.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
@@ -13,9 +14,9 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
-    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
-  const step = async (what: "start" | "deliver" | "resume" | "close" | "pick", line: string) => {
+  const step = async (what: "start" | "deliver" | "resume" | "close" | "pick" | "end", line: string) => {
     s.calls.push(line);
     if (s.hang) await new Promise(() => {});
     if (s.gate) await s.gate;
@@ -27,11 +28,14 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     resume: (p, t, m) => step("resume", `resume ${t}: ${m ?? ""}`),
     deliver: (p, t, from, text) => step("deliver", `deliver ${t}: ${text}`),
     close: (p, t) => step("close", `close ${t}`),
+    end: async (p, t) => { await step("end", `end ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; return `Closed the session of ${t}`; },
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
     notice: async () => {},
+    options: async (_p, t) => { s.calls.push(`options ${t}`); return ["Yes", "No"]; },
+    showTab: async (_p, t) => { s.calls.push(`show ${t}`); },
   };
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true }, off: { path: "/w/off", captainName: "o" } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
@@ -65,6 +69,18 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   };
   return { s, config, planner, tick, act, task, captainUp, crewUp, crewSays };
 }
+
+describe("a crew of an ended card (#1304)", () => {
+  it("tells its captain what it reports", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: { role: "captain", via: "mcp", task: "t1" } });
+    x.crewUp("t2");
+    await x.act({ type: "task.drop", id: "t2" });
+    expect(x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built")).toBe(true);
+    expect(x.planner.task("alpha", "t1")!.messages.at(-1)).toMatchObject({ kind: "crew-report", text: expect.stringContaining("CREW DONE: built") });
+  });
+});
 
 describe("starting", () => {
   it("is on disk before the session is opened, survives a daemon stop midway, and is retried", async () => {
@@ -302,6 +318,149 @@ describe("a captain's crew", () => {
   });
 });
 
+it("a question while planning is told to the operator once, like any other", async () => {
+  const a = setup();
+  await a.act({ type: "task.create", title: "Returns", start: true, difficulty: "hard" }); await a.captainUp("t1");
+  await a.tick();
+  await a.act({ type: "report.ask", id: "t1", question: "A or B?" }, { role: "captain", via: "mcp", task: "t1" });
+  await a.tick(); await a.tick();
+  expect(a.task("t1")).toMatchObject({ column: "planning", waiting: { kind: "question" } });
+  expect(a.s.operator).toEqual(['"Returns" [t1] asks: A or B? (⚓ alpha:t1)']);
+});
+
+describe("a task that is over closes its session", () => {
+  const pane = (id: string) => taskPaneKey("alpha", id);
+  const ends = (a: ReturnType<typeof setup>) => a.s.calls.filter((c) => c.startsWith("end"));
+  const last = (a: ReturnType<typeof setup>, id = "t1") => a.planner.events("alpha", { task: id }).at(-1)!;
+  async function up(as: "captain" | "crew", activity: "busy" | "idle") {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: as === "captain" ? "hard" : "easy" });
+    if (as === "captain") await a.captainUp("t1"); else a.crewUp("t1");
+    await a.tick();
+    const key = as === "captain" ? pane("t1") : "crew:crew-t1";
+    a.s.activity[key] = activity;
+    return { ...a, key };
+  }
+
+  it.each([["captain", "task.done"], ["crew", "task.done"], ["captain", "task.drop"], ["crew", "task.drop"]] as const)("an idle %s after %s: at once, but after the answer", async (as, type) => {
+    const a = await up(as, "idle");
+    await a.act({ type, id: "t1" });
+    expect(ends(a)).toEqual([]); // the operator's click waited for nothing
+    a.s.activity[a.key] = "idle";
+    if (as === "captain") { // an idle captain is told first (#1305) and closed when it has read it
+      a.s.activityAt[a.key] = a.s.now;
+      await a.tick(); await a.tick();
+      expect([a.s.calls.filter((c) => c.startsWith("deliver")).length, ends(a)]).toEqual([1, []]);
+      a.s.activityAt[a.key] = a.s.now + 500;
+    }
+    await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+    await a.tick();
+    expect(last(a)).toMatchObject({ kind: "session.closed", text: "Closed the session of t1" });
+    expect(a.planner.task("alpha", "t1")).not.toHaveProperty("closing");
+    await a.tick(120_000);
+    expect(ends(a)).toHaveLength(1);
+    expect(a.task("t1")).toMatchObject({ column: type === "task.done" ? "done" : "dropped", facts: [] });
+    expect(a.task("t1").waiting).toBeUndefined();
+    expect([a.s.operator, a.s.commander]).toEqual([[], []]);
+  });
+
+  it("one at work is told first and closed when that turn is over; one that never ends stays, and can be closed by hand", async () => {
+    const a = await up("captain", "busy");
+    await a.act({ type: "task.done", id: "t1" });
+    await a.tick(); await a.tick();
+    expect(a.s.calls.at(-1)).toMatch(/^deliver t1: The operator marked this task done\.\nThere is nothing left to do/);
+    await a.tick(30_000);
+    expect([ends(a), a.task("t1").facts]).toEqual([[], []]);
+    await a.tick(40_000);
+    expect([ends(a), a.task("t1").facts]).toEqual([[], ["session-open"]]);
+    expect(statusText(a.planner.board())).toContain('"A" [t1]: its session is still open');
+    const b = await up("captain", "busy");
+    await b.act({ type: "task.done", id: "t1" });
+    await b.tick(); await b.tick(); b.s.activity[b.key] = "idle"; b.s.activityAt[b.key] = b.s.now + 500;
+    await b.tick();
+    expect(ends(b)).toEqual(["end t1"]);
+    await a.act({ type: "task.close-session", id: "t1" });
+    await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+  });
+
+  it("an idle captain whose message cannot be delivered is closed all the same", async () => {
+    const a = await up("captain", "idle");
+    a.s.fail.deliver = "no socket";
+    await a.act({ type: "task.done", id: "t1" });
+    for (let i = 0; i < 12; i++) await a.tick(60_000);
+    expect(ends(a)).toEqual(["end t1"]);
+  });
+
+  it("is not closed while the daemon does not know yet what it does", async () => {
+    const a = await up("captain", "idle");
+    await a.act({ type: "task.done", id: "t1" });
+    a.s.activity[a.key] = "unknown";
+    await a.tick();
+    expect(ends(a)).toEqual([]);
+  });
+
+  it("a close that fails is one line in the history, and done stays done", async () => {
+    const a = await up("crew", "idle");
+    a.s.fail.end = "Crew 't1' is under operator takeover";
+    await a.act({ type: "task.done", id: "t1" });
+    await a.tick(); await a.tick(); await a.tick(120_000);
+    expect(ends(a)).toHaveLength(1);
+    expect(last(a)).toMatchObject({ kind: "session.close-failed", text: "Its session could not be closed: Crew 't1' is under operator takeover" });
+    expect(a.task("t1")).toMatchObject({ column: "done", facts: ["session-open"] });
+    // #1306: a command that failed is never silent.
+    expect(a.s.operator).toEqual([expect.stringContaining("operator takeover")]);
+  });
+
+  it("the operator's own session stays open and is without a task again", async () => {
+    const a = setup();
+    a.s.sessions = [{ sessionId: "mine", agent: "claude", cwd: "/w/alpha", activity: "idle", socket: "/s" }];
+    await a.act({ type: "session.adopt", sessionId: "mine" });
+    expect(a.planner.board().loose).toEqual([]);
+    await a.act({ type: "task.done", id: "t1" });
+    await a.tick(); await a.tick(120_000);
+    expect(ends(a)).toEqual([]);
+    expect(a.planner.board().loose).toMatchObject([{ sessionId: "mine" }]);
+    expect(a.task("t1").facts).toEqual([]);
+    await expect(a.act({ type: "task.close-session", id: "t1" })).rejects.toThrow(/your own/);
+  });
+
+  it("reopened and started, it gets its conversation back and is not told to stop", async () => {
+    const a = await up("captain", "busy");
+    await a.act({ type: "task.done", id: "t1" });
+    a.s.activity[a.key] = "ended"; // it went before the message reached it
+    await a.tick(); await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+    await a.act({ type: "task.reopen", id: "t1" });
+    await a.act({ type: "task.resume", id: "t1" });
+    expect(a.s.calls.at(-1)).toMatch(/^resume t1: /);
+    expect(a.s.calls.at(-1)).not.toMatch(/marked this task done/);
+  });
+
+  it("nothing about it reaches the commander, its parent or the operator; a child still open keeps its session and asks the operator from now on", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); await a.captainUp("t1");
+    const by = { role: "captain", via: "cli", task: "t1" };
+    for (const title of ["Finished", "Open"]) a.planner.crewStarting({ project: "alpha", parent: "t1", title, text: "x", by });
+    a.crewUp("t2"); a.crewUp("t3");
+    a.crewSays("t2", "done", { type: "task.done", id: "crew-t2", resultRef: "", message: "ok" }, "CREW DONE");
+    a.crewSays("t3", "blocked", { type: "task.blocked", id: "crew-t3", reason: "explicit", question: "Which?" }, "CREW BLOCKED");
+    await a.tick();
+    for (const k of [pane("t1"), "crew:crew-t2", "crew:crew-t3"]) a.s.activity[k] = "idle";
+    await a.act({ type: "task.done", id: "t1" });
+    const delivered = a.s.calls.length;
+    await a.tick(); await a.tick();
+    expect(ends(a).sort()).toEqual(["end t1", "end t2"]);
+    expect(a.crewSays("t2", "cancelled", { type: "task.cancelled", id: "crew-t2", reason: "closed by captain" }, "CREW gone")).toBe(true);
+    await a.tick();
+    expect(a.s.calls.slice(delivered).filter((c) => c.startsWith("deliver")).map((c) => c.slice(0, 10))).toEqual(["deliver t1"]);
+    expect(a.task("t3")).toMatchObject({ column: "waiting", waiting: { kind: "question", where: "🔧 alpha:t3" } });
+    expect(a.s.operator).toEqual(['"Open" [t3] asks: Which? (🔧 alpha:t3)']);
+    expect(a.s.commander).toEqual([]);
+  });
+});
+
 describe("the operator's day", () => {
   it("writes the daily log each evening and closes the day after midnight", async () => {
     const a = setup();
@@ -386,6 +545,36 @@ describe("a project with the switch off", () => {
   });
 });
 
+describe("what only the board asks for (#1269)", () => {
+  it("a chat message reaches the commander with how to answer, and touches no session", async () => {
+    const a = setup();
+    await a.act({ type: "chat.ask", text: "Where am I?" }, { role: "operator", via: "board" });
+    expect(a.s.commander).toEqual([expect.stringMatching(/^Where am I\?[^]*chat\.reply/)]);
+    expect(a.s.calls).toEqual([]);
+  });
+  it("one pick at a time: a second one could land in the next dialog", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");
+    a.s.hang = true;
+    await a.act({ type: "task.pick", id: "t1", option: "Yes" });
+    await expect(a.act({ type: "task.pick", id: "t1", option: "Yes" })).rejects.toThrow(/on its way/);
+    expect(a.s.calls.filter((c) => c.startsWith("pick"))).toHaveLength(1);
+  });
+  it("the options of a dialog are read for a crew only; a tab is shown for any session", async () => {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); a.crewUp("t1");
+    await a.act({ type: "task.create", title: "B", start: true, difficulty: "hard" }); await a.captainUp("t2");
+    await a.act({ type: "task.create", title: "C" });
+    a.s.calls.length = 0;
+    expect(await a.planner.tab("alpha", "t1", "options")).toEqual({ options: ["Yes", "No"] });
+    expect(await a.planner.tab("alpha", "t2", "options")).toEqual({ options: [] });
+    await a.planner.tab("alpha", "t2", "show");
+    expect(a.s.calls).toEqual(["options t1", "show t2"]);
+    await expect(a.planner.tab("alpha", "t3", "show")).rejects.toThrow(/no session/);
+    await expect(a.planner.tab("off", "t1", "options")).rejects.toThrow(/commander is off/);
+  });
+});
+
 it("knows relayed text from what the operator typed", () => {
   for (const s of ["📨 captain:x → side.send", "<cross-session-message from-name=\"x\">", "<task-notification>", "<<autonomous-loop>>", "/compact", "/squadrant:take-task t3", "<command-name>/loop</command-name>"]) expect([s, isRelayedPrompt(s)]).toEqual([s, true]);
   for (const s of ["go on", "see 📨 above", "/Users/me/x.md is the file", "< 3 s is fine", "yes"]) expect([s, isRelayedPrompt(s)]).toEqual([s, false]);
@@ -403,4 +592,35 @@ it("a prompt the session set for itself does not accept its plan or answer its q
   a.planner.prompted("alpha", { task: "t1", text: "yes, build it" });
   await a.act({ type: "task.accept-plan", id: "t1" }, captain);
   expect(a.planner.events("alpha", { task: "t1" }).at(-1)!.by).toEqual({ role: "operator", via: "tab", word: "yes, build it" });
+});
+
+describe("a crew's next permission prompt (#1312)", () => {
+  it("is announced once with its own text", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1");
+    const crew = x.s.crews["crew-t1"]!;
+    const dialog = async (question: string) => {
+      x.s.crews["crew-t1"] = { ...crew, state: "blocked", question, blockedOnPermission: true };
+      x.s.activity["crew:crew-t1"] = "waiting"; x.s.activityAt["crew:crew-t1"] = x.s.now;
+      await x.tick(16_000); await x.tick();
+    };
+    await x.tick();
+    await dialog("run Bash(a)");
+    await dialog("run signal_done");
+    expect(x.s.operator.filter((m) => m.includes("has an open dialog")).map((m) => m.replace(/.*has an open dialog: (.*?)( \(.*)?$/, "$1"))).toEqual(["run Bash(a)", "run signal_done"]);
+  });
+});
+
+describe("a report that waited for the daemon", () => {
+  it("is announced to the operator once, like any other", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1");
+    await x.tick();
+    const y = setup(x.s.root);
+    y.s.now = x.s.now; y.s.crews = x.s.crews; y.s.activity = { ...x.s.activity };
+    y.planner.boot();
+    y.crewSays("t1", "done", { type: "task.done", id: "crew-t1", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    await y.tick(); await y.tick();
+    expect(y.s.operator.filter((m) => m.includes("finished: built"))).toHaveLength(1);
+  });
 });

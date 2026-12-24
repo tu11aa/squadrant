@@ -44,6 +44,7 @@ export * from "./group-dispatch.js";
 export * from "./launch-workspace.js";
 export * from "./session-delivery.js";
 export * from "./side-session.js";
+export * from "./session-alive.js";
 export * from "./threads.js";
 export * from "./crew-spawn.js";
 export { boundedLaunchLine, MAX_INLINE_LAUNCH_BYTES } from "./launch-line.js";

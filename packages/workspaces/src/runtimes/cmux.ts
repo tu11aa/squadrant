@@ -80,6 +80,32 @@ export function currentWorkspaceRef(): string {
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.
 // Async to avoid blocking the Node.js event loop during daemon timer ticks.
+/** The tty of one surface in `cmux tree --json`. */
+export function surfaceTty(tree: string, surface: string): string | undefined {
+  const t = JSON.parse(tree) as { windows?: { workspaces?: { panes?: { surfaces?: { ref?: string; tty?: string }[] }[] }[] }[] };
+  return t.windows?.flatMap((w) => w.workspaces ?? []).flatMap((w) => w.panes ?? []).flatMap((p) => p.surfaces ?? []).find((s) => s.ref === surface)?.tty;
+}
+
+/** A shell at its prompt, or the login that started it. A script a shell runs has arguments and is a program. */
+const IDLE_SHELL = /^(login( .*)?|-?(\S*\/)?(zsh|bash|sh|fish|dash|ksh|tcsh|nu)( -[\w-]+)*)$/;
+
+/**
+ * What `ps -o stat=,command=` shows in the foreground of a terminal (`+`): the first program that is not an idle
+ * shell, null when there is none. Background helpers of a prompt do not count.
+ */
+export function foregroundProgram(out: string): string | null | undefined {
+  const lines = out.split("\n").map((l) => /^\s*(\S+)\s+(.+?)\s*$/.exec(l)).filter((m) => m !== null);
+  if (!lines.length) return undefined;
+  const busy = lines.find((m) => m![1].includes("+") && !IDLE_SHELL.test(m![2]));
+  return busy ? busy![2].split(" ")[0].split("/").pop()! : null;
+}
+
+function ps(tty: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("ps", ["-t", tty, "-o", "stat=,command="], { encoding: "utf-8", timeout: 5_000 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+  });
+}
+
 function cmux(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -1344,6 +1370,16 @@ export function createCmuxDriver(): RuntimeDriver {
       if (opts.focus) args.push("--focus", "true");
       else args.push("--no-focus");
       await cmuxStdin(args, opts.patch);
+    },
+
+    async paneProgram(pane: PaneRef): Promise<string | null | undefined> {
+      try {
+        // The tty, not `cmux top`: that lists no process at all for a tab whose agent has exited.
+        const tty = surfaceTty(await cmux(["tree", "--workspace", pane.workspaceId, "--json", "--id-format", "refs"]), pane.surfaceId);
+        return tty ? foregroundProgram(await ps(tty)) : undefined;
+      } catch {
+        return undefined;
+      }
     },
 
     async listSurfaces(workspaceId: string): Promise<PaneRef[]> {

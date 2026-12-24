@@ -5,6 +5,102 @@ import { captain, CMD, crewRecord, OP, world } from "./helpers.js";
 
 const kinds = (x: ReturnType<typeof world>, task: string) => x.store.events("alpha", { task }).map((e) => e.kind);
 
+describe("the chat box of the board (#1269)", () => {
+  const BOARD = { role: "operator", via: "board" } as const;
+  it("keeps both sides as events and hands the question on; no task changes", () => {
+    const x = world();
+    expect(x.act({ type: "chat.ask", text: "Where am I?" }, BOARD).effects).toEqual([{ kind: "chat", project: "alpha", text: "Where am I?" }]);
+    expect(x.act({ type: "chat.reply", text: "Two wait." }, CMD).effects).toEqual([]);
+    expect(x.store.events("alpha").map((e) => [e.kind, e.text, e.by.role])).toEqual([["chat.asked", "Where am I?", "operator"], ["chat.answered", "Two wait.", "commander"]]);
+    expect(x.store.list("alpha")).toEqual([]);
+  });
+  it("only the operator asks and only the commander answers", () => {
+    const x = world();
+    expect(() => x.act({ type: "chat.ask", text: "x" }, CMD)).toThrow(/refused/);
+    expect(() => x.act({ type: "chat.reply", text: "x" }, BOARD)).toThrow(/refused/);
+    for (const type of ["chat.ask", "chat.reply"] as const) expect(() => x.act({ type, text: "x" }, captain("t1"))).toThrow(/refused/);
+    expect(x.store.events("alpha")).toEqual([]);
+  });
+});
+
+describe("what the board shows can be old (#1269)", () => {
+  it("an answer written for one question is refused for the next", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    x.act({ type: "report.ask", id: "t1", question: "A or B?" }, captain("t1"));
+    const askedAt = x.get("t1").question!.askedAt;
+    x.act({ type: "report.ask", id: "t1", question: "Delete the table?" }, captain("t1"));
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "yes", askedAt })).toThrow(/asks something else by now/);
+    x.act({ type: "task.answer", id: "t1", text: "no", askedAt: x.get("t1").question!.askedAt });
+    expect(x.get("t1").question).toBeUndefined();
+  });
+  it("a pick is refused when its dialog is not the open one", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); x.run("t1", "crew"); x.w.lights.t1 = "needs"; x.w.crews["crew-t1"].state = "blocked"; x.w.crews["crew-t1"].blockedOnPermission = true;
+    const since = x.card("t1").waiting!.since;
+    expect(x.act({ type: "task.pick", id: "t1", option: "Yes" }).effects).toHaveLength(1);
+    expect(() => x.act({ type: "task.pick", id: "t1", option: "Yes", since: since - 1 })).toThrow(/no longer the open one/);
+    x.w.lights.t1 = "working"; x.w.crews["crew-t1"] = crewRecord("crew-t1", "working");
+    expect(() => x.act({ type: "task.pick", id: "t1", option: "Yes", since })).toThrow(/no longer the open one/);
+  });
+  it("a task whose judging failed can be put back in the backlog", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true });
+    expect(() => x.act({ type: "task.move", id: "t1", to: "backlog" })).toThrow();
+    x.engine.internal.stepFailed("alpha", "t1", "judge", "no answer");
+    x.act({ type: "task.move", id: "t1", to: "backlog" });
+    expect(x.card("t1")).toMatchObject({ column: "backlog", light: "none", facts: [] });
+  });
+});
+
+describe("where a card that needs the operator stands (#1269)", () => {
+  /** A captain's task in this stage that needs the operator for this reason. */
+  function needing(stage: "planning" | "progress", kind: string) {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1");
+    if (stage === "progress") x.act({ type: "task.accept-plan", id: "t1" });
+    if (kind === "question") x.act({ type: "report.ask", id: "t1", question: "A or B?" }, captain("t1"));
+    if (kind === "dialog") x.w.lights.t1 = "needs";
+    if (kind === "plan") x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+    if (kind === "finished") x.act({ type: "report.finished", id: "t1", note: "ok" }, captain("t1"));
+    if (kind === "gave-up") x.act({ type: "report.gave-up", id: "t1", reason: "no access" }, captain("t1"));
+    if (kind === "lost") x.w.lights.t1 = "closed";
+    return x;
+  }
+  it.each([
+    ["planning", "question", "planning"], ["planning", "dialog", "planning"],
+    ["planning", "plan", "waiting"], ["planning", "finished", "waiting"], ["planning", "gave-up", "waiting"], ["planning", "lost", "waiting"],
+    ["progress", "question", "waiting"], ["progress", "dialog", "waiting"], ["progress", "finished", "waiting"], ["progress", "gave-up", "waiting"], ["progress", "lost", "waiting"],
+  ] as const)("in %s, %s: %s", (stage, kind, column) => {
+    const x = needing(stage, kind);
+    expect(x.card("t1")).toMatchObject({ column, waiting: { kind } });
+    // The read and the door agree on where it stands.
+    if (column === "planning") expect(() => x.act({ type: "task.move", id: "t1", to: "planning" })).toThrow(/From Planning/);
+  });
+
+  it("a planning question: answered it stays, a second or a late answer is refused, and its plan moves it once", () => {
+    const x = needing("planning", "question");
+    const askedAt = x.get("t1").question!.askedAt;
+    x.act({ type: "task.answer", id: "t1", text: "A", askedAt });
+    expect(x.card("t1").column).toBe("planning");
+    expect(x.card("t1").waiting).toBeUndefined();
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "B", askedAt })).toThrow(/no open question/);
+    x.act({ type: "report.ask", id: "t1", question: "C or D?" }, captain("t1"));
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "B", askedAt })).toThrow(/asks something else by now/);
+    // A plan that is ready replaces a question nobody answered.
+    x.act({ type: "report.plan-ready", id: "t1", note: "three steps" }, captain("t1"));
+    expect(x.card("t1")).toMatchObject({ column: "waiting", waiting: { kind: "plan" } });
+    expect(() => x.act({ type: "task.answer", id: "t1", text: "C" })).toThrow(/no open question/);
+  });
+
+  it.each(["progress", "backlog", "done"] as const)("a planning card with an open question can be moved to %s", (to) => {
+    const x = needing("planning", "question");
+    x.act({ type: "task.move", id: "t1", to });
+    expect(x.get("t1").stage).toBe(to);
+    expect(x.card("t1").waiting).toBeUndefined();
+  });
+});
+
 describe("starting a task", () => {
   it("saves the task before anything is started, and only then asks for the session", () => {
     const x = world();
@@ -66,10 +162,11 @@ describe("starting a task", () => {
 describe("only the operator's word", () => {
   const finished = () => { const x = world(); x.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); x.run("t1"); x.act({ type: "report.finished", id: "t1", note: "all done" }, captain("t1")); return x; };
 
-  it.each(["task.done", "task.drop", "task.redo", "task.reopen", "task.move"] as const)("a captain, a crew and an unknown session are refused %s", (type) => {
+  it.each(["task.done", "task.drop", "task.redo", "task.reopen", "task.move"] as const)("a crew and an unknown session are refused %s, a captain only \"done\" on its own card", (type) => {
     const x = finished();
     const a = { type, id: "t1", ...(type === "task.move" ? { to: "done" } : {}) } as never;
-    for (const role of ["captain", "crew", "session"] as const) expect(() => x.act(a, { role, via: "cli", task: "t1" })).toThrow(/refused/);
+    const roles = type === "task.done" || type === "task.move" ? (["captain", "crew", "session"] as const) : (["crew", "session"] as const);
+    for (const role of roles) expect(() => x.act(a, { role, via: "cli", task: "t1" })).toThrow(/refused/);
     expect(x.card("t1").column).toBe("waiting");
   });
 

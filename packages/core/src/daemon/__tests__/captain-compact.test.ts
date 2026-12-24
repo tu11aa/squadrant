@@ -485,6 +485,29 @@ describe("captain compact via the plugin module", () => {
     expect(notices).toEqual([]);
   });
 
+  it("#1306: a failed module compact still says NOT RUN when a restart took the hold", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const hold = createCaptainHold({ now: () => 1000 }); // the harness clock
+    const h = harness({ screens: [IDLE], hold, plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    hold.set("demo", "restart");
+    p.resolve({ status: "failed", reason: "session ended" });
+    await flush();
+    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — session ended. Nothing was compacted."]);
+    expect(hold.reason("demo")).toBe("restart");
+  });
+
+  it("#1306: a daemon that stops says which queued compact will never run, once", async () => {
+    const notices: string[] = [];
+    const h = harness({ screens: [IDLE], notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.abandon(); await h.c.abandon();
+    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — the daemon stopped before it ran. Nothing was compacted."]);
+    expect(h.c.pendingCount()).toBe(0);
+  });
+
   it("a done result after the hold lapsed sends one DONE (late) correction and resumes", async () => {
     const p = picked();
     const notices: string[] = [];

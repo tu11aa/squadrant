@@ -1,6 +1,6 @@
 // #1298: how the CLI, the MCP server and the hooks talk to the planner: who is asking, and the requests.
-import { loadConfig, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerReply, type PlannerTask } from "@squadrant/shared";
-import { resolveCurrentProject } from "@squadrant/core";
+import { loadConfig, stateRoot, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerReply, type PlannerTask } from "@squadrant/shared";
+import { keepHookEntry, resolveCurrentProject } from "@squadrant/core";
 import { squadrantdCall } from "../commands/crew-control.js";
 
 /** Set on the CLI runs the daemon starts itself, so they do not report back what the daemon already records. */
@@ -31,6 +31,13 @@ export function plannerProject(given?: string): string {
 export const commanderOn = (project: string): boolean => loadConfig().projects[project]?.commander === true;
 
 type Call = (req: unknown) => Promise<unknown>;
+
+/** Tell the task records that squadrant is about to close a session, so its end is not written down as someone else's doing. */
+export async function notePlannerClosing(project: string, crewTaskId?: string): Promise<void> {
+  if (!commanderOn(project)) return;
+  keepHookEntry(stateRoot(), { project, ...(crewTaskId ? { crewTaskId } : {}), kind: "closing", at: Date.now() });
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+}
 
 export const plannerDo = async (project: string, action: PlannerAction | unknown, by: PlannerActor, call: Call = squadrantdCall): Promise<PlannerReply> =>
   (await call({ kind: "planner-do", project, action, by })) as PlannerReply;

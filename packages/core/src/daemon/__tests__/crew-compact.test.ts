@@ -624,3 +624,12 @@ describe("crew compact typed path with the module's input state", () => {
     expect(h.send).toHaveBeenCalledTimes(1);
   });
 });
+
+it("#1306: a daemon that stops says which queued crew compact will never run", async () => {
+  const notices: string[] = [];
+  const h = harness({ notify: (_p, t) => { notices.push(t); } });
+  await h.c.request("demo", "crew-1");
+  await h.c.abandon();
+  expect(notices).toEqual([expect.stringContaining("CREW COMPACT DROPPED [demo:crew-1] — the daemon stopped before it ran")]);
+  expect(h.c.pendingCount()).toBe(0);
+});

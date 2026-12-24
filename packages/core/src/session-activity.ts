@@ -144,6 +144,8 @@ export class ActivityTracker implements ActivitySink {
   private readonly busyStaleMs: number;
   /** Set by the host after construction; see TrackerOpts.onGone. */
   onGone?: (s: SessionActivity) => void;
+  /** #1312: the session's status file went from waiting to busy: a dialog was answered and its turn goes on. */
+  onAnswered?: (s: SessionActivity) => void;
 
   constructor(opts: TrackerOpts = {}) {
     this.path = opts.path;
@@ -242,6 +244,10 @@ export class ActivityTracker implements ActivitySink {
     if (prev?.sessionId && prev.sessionId !== sig.sessionId) this.noteEnded(prev);
     const sameSession = prev?.sessionId === sig.sessionId;
     this.fileDriven.delete(sig.paneKey);
+    // A session holds one task at a time (#1269): bound to the next one, it leaves the one before.
+    for (const p of this.panes.values()) {
+      if (p.role === "task" && p.paneKey !== sig.paneKey && p.agent === sig.agent && p.sessionId === sig.sessionId) this.panes.delete(p.paneKey);
+    }
     // Only /clear is guaranteed to be the same process. startup/resume may be a relaunch with a new pid, and
     // carrying the old one would let the floor mark the new session gone before its file names the new pid.
     const sameProcess = sig.source === "clear";
@@ -304,6 +310,9 @@ export class ActivityTracker implements ActivitySink {
     // The adapter re-reads every file each poll: an unchanged reading must not rewrite activity.json.
     const same = (["pid", "procStart", "activity", "waitingFor", "backgroundWork", "source", "at"] as const).every((k) => next[k] === pane[k]);
     if (!same) { this.panes.set(pane.paneKey, next); this.persist(); }
+    if (pane.activity === "waiting" && next.activity === "busy") {
+      try { this.onAnswered?.(next); } catch { /* observer must never break a file signal */ }
+    }
     return "applied";
   }
 

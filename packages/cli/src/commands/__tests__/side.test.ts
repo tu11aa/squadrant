@@ -694,7 +694,7 @@ describe("runSideList / runSideClose / runSideSend", () => {
     existsSyncMock.mockReturnValue(true);
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
-      await runSideClose("brove", "side-1");
+      await expect(runSideClose("brove", "side-1")).rejects.toThrow(/tab could not be closed: confirmation_required/);
       expect(stderrSpy.mock.calls.map((c) => c[0]).join("")).toMatch(/pane close failed: confirmation_required/);
       expect(removeWorktreeMock).toHaveBeenCalled();
     } finally {

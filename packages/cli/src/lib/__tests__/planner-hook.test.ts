@@ -1,3 +1,7 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readHookEntries } from "@squadrant/core";
 import { describe, expect, it, vi } from "vitest";
 import { plannerHook } from "../planner-hook.js";
 import { plannerActor } from "../planner-client.js";
@@ -10,32 +14,62 @@ describe("the planner hook", () => {
   const run = async (sub: string, payload: object, env: object, on = true) => {
     const call = vi.fn(async () => "You hold task t1");
     const config = vi.fn(() => on);
-    const out = await plannerHook(sub, payload, env as NodeJS.ProcessEnv, call, config);
-    return { out, calls: call.mock.calls.map((c) => (c as unknown[])[0]), config: config.mock.calls.length };
+    const root = mkdtempSync(join(tmpdir(), "hook-"));
+    const out = await plannerHook(sub, payload, env as NodeJS.ProcessEnv, call, config, root);
+    const kept = readHookEntries(root).map(({ entry: { at: _at, ...e } }) => e);
+    return { out, kept, calls: call.mock.calls.map((c) => (c as unknown[])[0]), config: config.mock.calls.length };
   };
 
   it("costs a session squadrant does not know nothing: no daemon call, no config read", async () => {
     for (const env of [{}, { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:alpha" }, { SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "alpha" }]) {
       for (const sub of ["prompt-submit", "session-start", "stop", "pre-tool-use"]) {
-        expect(await run(sub, { prompt: "x", source: "compact" }, env)).toEqual({ out: "", calls: [], config: 0 });
+        expect(await run(sub, { prompt: "x", source: "compact" }, env)).toEqual({ out: "", kept: [], calls: [], config: 0 });
       }
     }
   });
   it("with the switch off, a crew's hook stops at the config", async () => {
-    expect(await run("prompt-submit", { prompt: "x" }, crew, false)).toEqual({ out: "", calls: [], config: 1 });
-    expect(await run("pre-tool-use", {}, crew)).toEqual({ out: "", calls: [], config: 0 });
+    expect(await run("prompt-submit", { prompt: "x" }, crew, false)).toEqual({ out: "", kept: [], calls: [], config: 1 });
+    expect(await run("pre-tool-use", {}, crew)).toEqual({ out: "", kept: [], calls: [], config: 0 });
   });
   it("reports a prompt, and reminds after a resume or a compact but not at the first start", async () => {
-    expect((await run("prompt-submit", { prompt: "go" }, crew)).calls).toEqual([{ kind: "planner-prompted", project: "alpha", crewTaskId: "c1", text: "go" }]);
-    expect((await run("prompt-submit", { prompt: "go" }, captain)).calls).toEqual([{ kind: "planner-prompted", project: "alpha", task: "t1", text: "go" }]);
+    expect(await run("prompt-submit", { prompt: "go" }, crew)).toMatchObject({ kept: [{ kind: "prompted", project: "alpha", crewTaskId: "c1", text: "go" }], calls: [{ kind: "planner-inbox" }] });
+    expect((await run("prompt-submit", { prompt: "go" }, captain)).kept).toEqual([{ kind: "prompted", project: "alpha", task: "t1", text: "go" }]);
     expect(await run("session-start", { source: "compact" }, captain)).toMatchObject({ out: "You hold task t1" });
     expect(await run("session-start", { source: "startup" }, captain)).toMatchObject({ out: "", calls: [] });
-    expect((await run("prompt-submit", { prompt: "x", agent_id: "a" }, captain)).calls).toEqual([]);
+    expect((await run("prompt-submit", { prompt: "x", agent_id: "a" }, captain)).kept).toEqual([]);
   });
   it("reports a prompt the session schedules for itself, and no other tool call", async () => {
-    expect((await run("pre-tool-use", { tool_name: "ScheduleWakeup", tool_input: { prompt: "check again" } }, captain)).calls).toEqual([{ kind: "planner-scheduled", project: "alpha", task: "t1", text: "check again" }]);
-    expect(await run("pre-tool-use", { tool_name: "Bash", tool_input: { command: "ls" } }, captain)).toEqual({ out: "", calls: [], config: 0 });
-    expect(await run("pre-tool-use", { tool_name: "CronCreate", tool_input: { prompt: "x" } }, {})).toEqual({ out: "", calls: [], config: 0 });
+    expect((await run("pre-tool-use", { tool_name: "ScheduleWakeup", tool_input: { prompt: "check again" } }, captain)).kept).toEqual([{ kind: "scheduled", project: "alpha", task: "t1", text: "check again" }]);
+    expect(await run("pre-tool-use", { tool_name: "Bash", tool_input: { command: "ls" } }, captain)).toEqual({ out: "", kept: [], calls: [], config: 0 });
+    expect(await run("pre-tool-use", { tool_name: "CronCreate", tool_input: { prompt: "x" } }, {})).toEqual({ out: "", kept: [], calls: [], config: 0 });
+  });
+  it("reports a captain's turn end, and whether it waits for something it started", async () => {
+    expect((await run("stop", { background_tasks: [], session_crons: [] }, captain)).kept).toEqual([{ kind: "stopped", project: "alpha", task: "t1", waits: false }]);
+    expect((await run("stop", { background_tasks: [{ id: "b" }] }, captain)).kept).toMatchObject([{ waits: true }]);
+    expect((await run("stop", { session_crons: [{ id: "c" }] }, captain)).kept).toMatchObject([{ waits: true }]);
+    expect((await run("stop", {}, crew)).kept).toEqual([]);
+    expect((await run("stop", { agent_id: "a" }, captain)).kept).toEqual([]);
+  });
+  it("reports the end of its session", async () => {
+    expect((await run("session-end", { reason: "prompt_input_exit" }, captain)).kept).toEqual([{ kind: "ended", project: "alpha", task: "t1", text: "prompt_input_exit" }]);
+    expect((await run("session-end", { reason: "other" }, crew)).kept).toMatchObject([{ kind: "ended", crewTaskId: "c1" }]);
+    expect((await run("session-end", {}, {})).kept).toEqual([]);
+  });
+  const dialog = (tool_response: object, more: object = {}) => ({ tool_name: "AskUserQuestion", tool_response, ...more });
+  it("reports what a person answered in the question dialog", async () => {
+    expect((await run("dialog-answered", dialog({ answers: { "Which colour?": "Red" }, annotations: {} }), captain)).kept)
+      .toEqual([{ kind: "answered", project: "alpha", task: "t1", text: "Which colour? Red" }]);
+    expect((await run("dialog-answered", dialog({ answers: { "Which?": "my own words" } }), crew)).kept).toMatchObject([{ kind: "answered", crewTaskId: "c1" }]);
+  });
+  it("takes nothing from a dialog that no person closed, or a sub-agent's, or a session without a task", async () => {
+    for (const r of [
+      { answers: { "Which?": "Red" }, afkTimeoutMs: 60_000 },
+      { answers: {} },
+      { answers: { "Which?": "No response after 60s — continued without an answer" } },
+      {},
+    ]) expect((await run("dialog-answered", dialog(r), captain)).kept).toEqual([]);
+    expect((await run("dialog-answered", dialog({ answers: { q: "a" } }, { agent_id: "x" }), captain)).kept).toEqual([]);
+    expect(await run("dialog-answered", dialog({ answers: { q: "a" } }), {})).toEqual({ out: "", kept: [], calls: [], config: 0 });
   });
   it("a daemon that is down or slow never holds the session up", async () => {
     expect(await plannerHook("prompt-submit", { prompt: "x" }, crew, async () => { throw new Error("down"); }, () => true)).toBe("");
@@ -76,7 +110,8 @@ describe("tools per role", () => {
   it("shows each role the actions it may use", () => {
     const text = (env: object) => mcpToolList(env as NodeJS.ProcessEnv).find((t) => t.name === "planner_do")!.description;
     expect(text({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" })).toMatch(/task\.done[\s\S]*own words/);
-    expect(text(captain)).not.toContain("task.done");
+    expect(text(captain)).toContain("task.done"); // for its own card, after the operator said so; the daemon checks
+    expect(text(captain)).not.toContain("task.revise-plan");
     expect(mcpRole({ SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "crew" } as never)).toBe("task-crew");
   });
 });

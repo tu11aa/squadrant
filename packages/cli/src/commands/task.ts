@@ -8,7 +8,7 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, plannerActionHelp, statusText, taskText } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
-import { closeTaskSession, deliverToTask, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
+import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -23,7 +23,8 @@ export function dayArg(v: string, now = Date.now()): string {
 async function send(o: Opts, action: PlannerAction): Promise<PlannerReply> {
   const by: PlannerActor = plannerActor("cli", s(o, "word"));
   const r = await plannerDo(plannerProject(s(o, "project")), action, by);
-  console.log(o.json ? JSON.stringify(r, null, 2) : `✔ ${r.message}`);
+  console.log(o.json ? JSON.stringify(r, null, 2) : `${r.open ? "✖" : "✔"} ${r.message}`);
+  if (r.open) process.exitCode = 1;
   return r;
 }
 
@@ -66,9 +67,10 @@ verb(taskCommand, "accept-plan <id>", "Accept the captain's plan", (a) => ({ typ
 verb(taskCommand, "revise-plan <id> <comment>", "Send the plan back with a comment", (a) => ({ type: "task.revise-plan", id: a[0], comment: a[1] }));
 verb(taskCommand, "answer <id> <text>", "Answer the open question of a task", (a) => ({ type: "task.answer", id: a[0], text: a[1] }));
 verb(taskCommand, "pick <id> <option>", "Pick an option of the dialog open in a crew's tab", (a) => ({ type: "task.pick", id: a[0], option: a[1] }));
-verb(taskCommand, "done <id>", "The task is done (the operator's word only)", (a) => ({ type: "task.done", id: a[0] }));
+const KEEP = [["--keep-sessions", "leave its session and its children's open; `task close` closes one later"]] as const;
+verb(taskCommand, "done <id>", "The task is done (the operator's word only)", (a, o) => given({ type: "task.done" as const, id: a[0], keepSessions: o.keepSessions ? true : undefined }), [...KEEP]);
 verb(taskCommand, "redo <id> [comment]", "Send finished work back", (a) => given({ type: "task.redo" as const, id: a[0], comment: a[1] }));
-verb(taskCommand, "drop <id>", "Give a task up; its record stays", (a) => ({ type: "task.drop", id: a[0] }));
+verb(taskCommand, "drop <id>", "Give a task up; its record stays", (a, o) => given({ type: "task.drop" as const, id: a[0], keepSessions: o.keepSessions ? true : undefined }), [...KEEP]);
 verb(taskCommand, "reopen <id>", "Bring a done or dropped task back to the backlog", (a) => ({ type: "task.reopen", id: a[0] }));
 verb(taskCommand, "resume <id> [message]", "Reopen the task's closed session with its conversation", (a) => given({ type: "task.resume" as const, id: a[0], message: a[1] }));
 verb(taskCommand, "close <id>", "Close the task's session; it can be resumed", (a) => ({ type: "task.close-session", id: a[0] }));
@@ -142,7 +144,9 @@ hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));
 hidden("_close <project> <id>", closeTaskSession);
+hidden("_end <project> <id>", endTaskSession);
 hidden("_pick <project> <id> <option>", pickForTask);
+hidden("_options <project> <id>", async (p, id) => JSON.stringify(await dialogOptions(p, id)));
 hidden("_role-line <project> <id>", roleLaunchLine);
 
 export const goalCommand = new Command("goal").description("Goals of the day, the week and the month of a project's group (#1298)");
@@ -154,7 +158,8 @@ verb(goalCommand, "add <text>", "A new goal: --day, --week or --month", (a, o) =
 verb(goalCommand, "edit <id> [text]", "Change a goal's text or deadline, or move it to another period", (a, o) => given({ type: "goal.edit" as const, id: a[0], text: a[1], horizon: horizon(o), deadline: deadline(o) }) as PlannerAction, [...HORIZON, DEADLINE]);
 verb(goalCommand, "carry <id>", "Carry an unfinished goal over to the current period", (a) => ({ type: "goal.carry", id: a[0] }));
 verb(goalCommand, "let-go <id>", "Let a goal go; its tasks stay", (a) => ({ type: "goal.let-go", id: a[0] }));
-verb(goalCommand, "reach <id>", "The goal is reached", (a) => ({ type: "goal.reach", id: a[0] }));
+verb(goalCommand, "reach <id>", "The goal is reached", (a, o) => given({ type: "goal.reach" as const, id: a[0], withOpen: o.withOpen ? true : undefined }), [["--with-open", "also when it still has open tasks"]]);
+verb(goalCommand, "reopen <id>", "Open a reached, let-go or deleted goal again", (a) => ({ type: "goal.reopen", id: a[0] }));
 verb(goalCommand, "delete <id>", "Delete a goal; it stays in the history", (a) => ({ type: "goal.delete", id: a[0] }));
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
@@ -167,7 +172,7 @@ goalCommand.command("list").description("Goals with their progress; --all adds t
     const goals = b.goals.filter((g) => o.all || g.state === "open");
     if (o.json) { console.log(JSON.stringify(goals, null, 2)); return; }
     for (const g of goals) {
-      console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? ": left over, carry over or let go?" : g.state === "open" ? "" : `: ${g.state}`}`);
+      console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? (g.allDone ? ": left over, or carry it over, or let it go" : ": left over, carry over or let go?") : g.state === "open" ? "" : `: ${g.state}`}`);
       if (o.all) for (const h of g.history) console.log(chalk.dim(`    ${dayOf(h.at)} ${h.text} (${h.by.role})`));
     }
     if (!goals.length) console.log("No open goals.");

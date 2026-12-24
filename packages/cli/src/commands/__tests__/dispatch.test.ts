@@ -137,6 +137,13 @@ describe("runDispatch interactive spawner (#1195)", () => {
     expect(rec).toEqual({ id: "t1" });
   });
 
+  it("a task that did not reach the crew is in the confirmation", async () => {
+    runCrewSpawn.mockResolvedValue({ surfaceId: "s", workspaceId: "w", task: { id: "t1" }, warning: "no task" });
+    const spawn = await spawner();
+    const rec = await spawn({ project: "projB", task: "do it", originProject: "projA" });
+    expect(formatDispatchResult("projB", rec).join("\n")).toContain("no task");
+  });
+
   it("an explicit provider pins the agent", async () => {
     runCrewSpawn.mockResolvedValue({ surfaceId: "s", workspaceId: "w", task: { id: "t1" } });
     const spawn = await spawner();

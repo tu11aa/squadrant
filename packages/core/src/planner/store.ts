@@ -108,7 +108,9 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
     /** Oldest first; `limit` keeps the newest ones. */
     events(project: string, q: EventQuery = {}): PlannerEvent[] {
       const all = readEvents(project).filter((e) => (q.since === undefined || e.at >= q.since) && (q.until === undefined || e.at < q.until)
-        && (q.task === undefined || e.task === q.task) && (q.goal === undefined || e.goal === q.goal));
+        && (q.task === undefined || e.task === q.task) && (q.goal === undefined || e.goal === q.goal))
+        // An entry can be written after a later one (a send that the crew answered at once).
+        .sort((a, b) => a.at - b.at);
       return q.limit ? all.slice(-q.limit) : all;
     },
     goals: (scope: string): PlannerGoal[] => readJson<{ goals: PlannerGoal[] }>(goalsFile(scope))?.goals ?? [],

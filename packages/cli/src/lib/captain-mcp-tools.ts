@@ -4,7 +4,7 @@
 // Deliberately absent (operator in the loop): crew approve/merge, crew answer, crew close --force, config/profile edits.
 import { stripVTControlCharacters } from "node:util";
 import { loadConfig, slotRole, stateRoot } from "@squadrant/shared";
-import { resolveCurrentProject, readUndelivered, crewSendLine, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
+import { resolveCurrentProject, readUndelivered, crewSendLine, spawnedText, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
   runCrewResume, crewResumedLine,
@@ -88,8 +88,7 @@ export function createCaptainTools(): CaptainTool[] {
           name: str(a, "name"), agent, model: str(a, "model"), thinking: str(a, "thinking"), backend: str(a, "backend"),
           shared: bool(a, "shared"), approval: bool(a, "approval"),
         }, agent !== undefined);
-        const pane = await d.runCrewSpawn(input);
-        return `✔ Crew '${pane.title}' spawned (${pane.surfaceId})`;
+        return spawnedText("Crew", await d.runCrewSpawn(input));
       },
     },
     {
@@ -210,7 +209,7 @@ export function createCaptainTools(): CaptainTool[] {
       },
       async run(a, p, d) {
         const pane = await d.runSideSpawn({ project: p, topic: need(a, "topic"), role: need(a, "role"), name: str(a, "name"), direction: "tab", agent: str(a, "agent") ?? "claude" });
-        return `✔ Side session '${pane.title}' spawned (${pane.surfaceId})`;
+        return spawnedText("Side session", pane);
       },
     },
     {
@@ -309,7 +308,7 @@ const childSpawn = (t: CaptainTool): CaptainTool => ({
     const agent = str(a, "agent");
     const input = await d.buildCrewSpawnInput(p, need(a, "task"), { name: str(a, "name"), agent, model: str(a, "model"), thinking: str(a, "thinking"), backend: str(a, "backend"), shared: bool(a, "shared"), approval: bool(a, "approval") }, agent !== undefined);
     const pane = await d.runCrewSpawn(input, { step: str(a, "step"), plannerTask: str(a, "task_id"), title: need(a, "title") });
-    return `✔ Crew '${pane.title}' spawned (${pane.surfaceId})`;
+    return spawnedText("Crew", pane);
   },
 });
 

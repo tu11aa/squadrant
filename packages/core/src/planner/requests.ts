@@ -42,6 +42,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     }
     case "planner-do": return p.act(text(m, "project"), m.action, m.by);
     case "planner-events": return p.events(text(m, "project"), { since: number(m, "since"), until: number(m, "until"), task: optional(m, "task"), goal: optional(m, "goal"), limit: number(m, "limit") });
+    case "planner-tab": return p.tab(text(m, "project"), text(m, "task"), m.show === true ? "show" : "options");
     case "planner-log": return { path: p.writeLog(text(m, "project"), parseDay(text(m, "day"))) };
     // ── sessions squadrant opens ──
     case "planner-brief": return p.brief(text(m, "project"), text(m, "task"));
@@ -49,10 +50,10 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-start-ok": p.startOk(text(m, "project"), text(m, "task")); return ok;
     case "planner-start-failed": p.startFailed(text(m, "project"), text(m, "task"), text(m, "reason")); return ok;
     case "planner-holder": return p.holder(text(m, "project"), text(m, "task"), holder(m), m.inPlace === true);
-    case "planner-captain-sent": p.captainSent(text(m, "project"), text(m, "crewTaskId"), text(m, "text"), m.by); return ok;
+    case "planner-captain-sent": p.captainSent(text(m, "project"), text(m, "crewTaskId"), text(m, "text"), m.by, typeof m.sentAt === "number" ? m.sentAt : undefined); return ok;
     // ── hooks ──
     case "planner-prompted": p.prompted(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: typeof m.text === "string" ? m.text : "" }); return ok;
-    case "planner-scheduled": p.scheduled(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: text(m, "text") }); return ok;
+    case "planner-inbox": p.drain(); return ok;
     case "planner-remind": return p.remind(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId") }) ?? null;
     default: throw new Error(`unknown request '${String(m.kind)}'`);
   }

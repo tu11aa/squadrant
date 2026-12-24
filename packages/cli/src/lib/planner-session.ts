@@ -2,15 +2,15 @@
 // started by the daemon (planner-host.ts): the drivers live at the CLI edge.
 import { existsSync } from "node:fs";
 import {
-  loadConfig, stateRoot, type PlannerHolder, type PlannerTask,
+  loadConfig, removeGeneratedWorktreeFiles, removeWorktree, stateRoot, worktreeBranch, worktreeUnsaved, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
-  deliverToSession, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
-  runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeSideInitPrompt, writeSideRecord,
+  deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
+  runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeCrewResumeInfo, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
 import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
-import { cmuxLocal, createCmuxDriver, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
+import { cmuxLocal, createCmuxDriver, readModalOptions, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
 import { sideDeps } from "../commands/side.js";
@@ -55,7 +55,8 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   const name = sessionName(t.id, t.title);
   if ((t.setup?.as ?? t.holder?.role) !== "captain") {
     const input = await buildCrewSpawnInput(project, brief, { name }, false);
-    await runCrewSpawn(input, { plannerTask: t.id });
+    const crew = await runCrewSpawn(input, { plannerTask: t.id });
+    if (crew.warning) throw new Error(crew.warning);
     return;
   }
   const agent = loadConfig().defaults.roles?.captain?.agent ?? "claude";
@@ -64,13 +65,14 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   const stale = readSideRecord(stateRoot(), project, name);
   if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
   const { config, deps } = sideDeps(project, agent, "captain", brief, name);
-  await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
+  const pane = await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
     ...deps,
     beforeLaunch: async (rec) => {
       const model = config.defaults.roles?.captain?.model ?? config.defaults.models?.captain;
       await setHolder(t, { role: "captain", name, side: name, agent, sessionId: rec.sessionId, cwd: rec.cwd, ...(model ? { model } : {}) });
     },
   });
+  if (pane.warning) throw new Error(pane.warning);
 }
 
 export async function resumeTaskSession(project: string, id: string, message?: string): Promise<void> {
@@ -145,8 +147,77 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   process.kill(running.pid, "SIGTERM");
 }
 
+/** Remove the worktree squadrant made for this session when nothing in it would be lost. Says what became of it. */
+export function tidyWorktree(t: PlannerTask, sessions: () => { cwd?: string }[]): string {
+  const h = t.holder!;
+  const root = loadConfig().projects[t.project].path;
+  const rec = h.side ? readSideRecord(stateRoot(), t.project, h.side) : undefined;
+  // A side record names a branch only for a worktree that was made for it.
+  if (!h.cwd || h.cwd === root || !existsSync(h.cwd) || !(h.crewTaskId || rec?.branch)) return "";
+  const other = sessions().some((s) => s.cwd === h.cwd || s.cwd?.startsWith(`${h.cwd}/`));
+  const why = other ? "another session runs in it" : worktreeUnsaved(h.cwd);
+  const kept = (reason: string) => `; its worktree ${h.cwd} is kept: ${reason}`;
+  if (why) return kept(why);
+  // Resume brings the worktree back on the branch it had last.
+  const branch = worktreeBranch(h.cwd);
+  if (!branch) return kept("no branch is checked out");
+  if (rec) writeSideRecord(stateRoot(), { ...rec, branch });
+  else writeCrewResumeInfo(t.project, h.crewTaskId!, { branch });
+  try {
+    removeGeneratedWorktreeFiles(h.cwd);
+    removeWorktree(root, h.cwd);
+  } catch (e) { return kept((e as Error).message.trim().split("\n").at(-1)!); }
+  return `; its worktree had nothing unsaved and is removed, the branch ${branch} stays`;
+}
+
+/** The task is over: end its session, close its tab, tidy its worktree. The record and the conversation stay. Returns the line for the history. */
+export async function endTaskSession(project: string, id: string): Promise<string> {
+  const { task: t } = await plannerBrief(project, id);
+  const h = t.holder;
+  if (!h) throw new Error(`${id} has no session`);
+  const sessions = () => listClaudeSessions().filter((s) => s.status !== "stale");
+  const running = () => sessions().some((s) => s.id === h.sessionId);
+  try {
+    if (h.crewTaskId) await runCrewClose(project, h.name, { keepWorktree: true });
+    else {
+      const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+      const title = sideRecordTitle({ project, name: h.side!, role: h.role });
+      const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title);
+      if (pane) await runtime.closePane(pane);
+      else if (running()) throw new Error("its tab was not found");
+    }
+  } catch (e) {
+    // Its workspace or its tab is gone and so is the session: nothing is left to close.
+    if (running()) throw e;
+  }
+  for (let i = 0; i < 40 && running(); i++) await new Promise((r) => setTimeout(r, 250));
+  if (running()) throw new Error("its session did not end");
+  return `Closed ${h.role} "${h.name}"${tidyWorktree(t, sessions)}`;
+}
+
+async function openDialog(project: string, crew: string): Promise<{ index: number; label: string }[]> {
+  const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  const pane = await findCrewPane(runtime, workspaceId, project, crew);
+  return (pane && (await readModalOptions(runtime, pane)))?.options ?? [];
+}
+
+/** What the dialog open in a crew's tab offers. A row that wants typed text is left to the tab. */
+export async function dialogOptions(project: string, id: string): Promise<string[]> {
+  const { task: t } = await plannerBrief(project, id);
+  if (!t.holder?.crewTaskId) return [];
+  return (await openDialog(project, t.holder.name)).map((o) => o.label).filter((l) => !/^(type something|chat about this)/i.test(l));
+}
+
+/** The row of an option: its whole label first, for a label can be a number too; then a row number. Never a guess. */
+export function rowOf(options: { index: number; label: string }[], option: string): { index: number; label: string } {
+  const row = options.find((o) => o.label === option) ?? (/^\d+$/.test(option) ? options.find((o) => o.index === Number(option)) : undefined);
+  if (!row) throw new Error(options.length ? `the open dialog has no option "${option}"` : "no dialog is open");
+  return row;
+}
+
 export async function pickForTask(project: string, id: string, option: string): Promise<void> {
   const { task: t } = await plannerBrief(project, id);
   if (!t.holder?.crewTaskId) throw new Error(`${id} is not held by a crew`);
-  await runCrewAnswer(project, t.holder.name, option);
+  const row = rowOf(await openDialog(project, t.holder.name), option);
+  await runCrewAnswer(project, t.holder.name, String(row.index), { expect: row.label });
 }

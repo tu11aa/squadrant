@@ -10,7 +10,7 @@ import { workspaceRoot } from "./workspace.js";
 /** Local calendar day, `YYYY-MM-DD`. */
 export type Day = string;
 
-/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.column`. */
+/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.waiting`. */
 export type PlannerStage = "backlog" | "planning" | "progress" | "done" | "dropped";
 export type PlannerColumn = PlannerStage | "waiting";
 export type PlannerDifficulty = "hard" | "easy";
@@ -73,22 +73,46 @@ export interface PlannerSetupStep {
 /** The recorded steps between "the task is saved" and "a session works on it". */
 export interface PlannerSetup {
   as?: "captain" | "crew";
+  /** Who asked, told when a step fails. */
+  by?: PlannerActor;
   steps: PlannerSetupStep[];
 }
 
 /** A message for the task's session. The record is the truth; the session gets one ordinary message. */
 export interface PlannerMessage {
   id: string;
-  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note";
+  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note" | "nudge";
   from: string;
   text: string;
   at: number;
   state: "pending" | "delivered" | "not-delivered";
   reason?: string;
   settledAt?: number;
+  /** Who asked, told when it does not arrive. */
+  by?: PlannerActor;
+  /** A stop taken back by "Undo": it is not what the card says about the session. */
+  takenBack?: true;
 }
 
 export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number }
+
+/**
+ * What squadrant does to the task's session outside its setup (start) and its closing (end): who asked, since
+ * when, and why it failed. Gone once it worked.
+ */
+export interface PlannerOp {
+  what: "reopen" | "close" | "answer" | "message";
+  by: PlannerActor;
+  at: number;
+  failed?: string;
+  /** reopen: the holder as it was, put back when it fails. */
+  before?: PlannerHolder;
+  /** answer: the picked row of the dialog. */
+  option?: string;
+}
+
+/** The session of an open task that ended: `told` once the history has it, or squadrant's own closing explains it. */
+export interface PlannerSessionEnd { at: number; told?: boolean }
 
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
@@ -121,15 +145,33 @@ export interface PlannerTask {
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
+  /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
+  closing?: { at: number; now?: boolean; failed?: string; by?: PlannerActor };
+  op?: PlannerOp;
   pr?: PlannerPr;
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
   /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
   ownPrompts?: string[];
+  /** The captain's last turn end, until something reaches its session again. `waits`: a background task or a wakeup of its own is running. */
+  turn?: { at: number; waits?: boolean };
+  /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. Cleared by any news from outside. */
+  nudge?: { at: number; silentAt?: number };
+  /** When squadrant itself last set out to close this task's session, and the last time that session was seen to end. */
+  closedAt?: number;
+  end?: PlannerSessionEnd;
+  /** `squadrant crew answer` is answering its dialog: that answer is not the operator's word. */
+  carried?: { at: number };
   /** The goal facts the session was last told. */
   told?: string;
   endedAt?: number;
+  /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
+  droppedWith?: string;
+  /** What a drop ended, kept so that "Undo" can put the card back (#1303). `withdrawn`: ids of the messages it stopped. */
+  beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op"> & { withdrawn: string[] };
+  /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
+  sessionKept?: boolean;
 }
 
 export interface PlannerGoal {
@@ -143,6 +185,8 @@ export interface PlannerGoal {
   state: PlannerGoalState;
   createdAt: number;
   carried: number;
+  /** Since when all its tasks are done; kept so that the operator is told once. */
+  allDoneAt?: number;
   history: { at: number; by: PlannerActor; text: string }[];
 }
 
@@ -163,13 +207,15 @@ export type PlannerEventKind =
   | "task.created" | "task.edited" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
-  | "session.started" | "session.closed" | "session.resumed" | "session.taken" | "session.dismissed"
+  | "report.asked-for" | "report.missing"
+  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
   | "report.finished" | "report.gave-up"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
-  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted";
+  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done"
+  | "chat.asked" | "chat.answered" | "chat.failed";
 
 // ── the one door ─────────────────────────────────────────────────────────────
 
@@ -184,13 +230,16 @@ export type PlannerAction =
   | { type: "task.move"; id: string; to: PlannerColumn }
   | { type: "task.accept-plan"; id: string }
   | { type: "task.revise-plan"; id: string; comment: string }
-  | { type: "task.answer"; id: string; text: string }
-  /** Pick an option of the dialog that is open in the crew's tab. */
-  | { type: "task.pick"; id: string; option: string }
-  | { type: "task.done"; id: string }
+  /** `askedAt`: the question the answer was written for; refused when another one is open by now. */
+  | { type: "task.answer"; id: string; text: string; askedAt?: number }
+  /** Pick an option of the dialog that is open in the crew's tab. `since`: the dialog it was shown for (`waiting.since`). */
+  | { type: "task.pick"; id: string; option: string; since?: number }
+  | { type: "task.done"; id: string; keepSessions?: boolean }
   | { type: "task.redo"; id: string; comment?: string }
-  | { type: "task.drop"; id: string }
+  | { type: "task.drop"; id: string; keepSessions?: boolean }
   | { type: "task.reopen"; id: string }
+  /** Take the drop back: the card goes where it was, not to the backlog. */
+  | { type: "task.undo-drop"; id: string }
   | { type: "task.resume"; id: string; message?: string }
   | { type: "task.close-session"; id: string }
   | { type: "task.link"; id: string; goal: string | null }
@@ -210,8 +259,13 @@ export type PlannerAction =
   | { type: "goal.edit"; id: string; text?: string; horizon?: PlannerHorizon; deadline?: Day }
   | { type: "goal.carry"; id: string }
   | { type: "goal.let-go"; id: string }
-  | { type: "goal.reach"; id: string }
-  | { type: "goal.delete"; id: string };
+  /** With open work it changes nothing and names it, unless `withOpen` says the operator has seen that. */
+  | { type: "goal.reach"; id: string; withOpen?: boolean }
+  | { type: "goal.delete"; id: string }
+  | { type: "goal.reopen"; id: string }
+  // the chat box of the board (#1269): both sides are only events, there is no other copy
+  | { type: "chat.ask"; text: string }
+  | { type: "chat.reply"; text: string };
 
 /** What a running session tells about itself when it takes a task. */
 export interface PlannerSessionRef {
@@ -228,6 +282,8 @@ export interface PlannerReply {
   message: string;
   task?: PlannerTask;
   goal?: PlannerGoal;
+  /** goal.reach: the open work that held it back; nothing was changed. */
+  open?: string[];
 }
 
 // ── the one read ─────────────────────────────────────────────────────────────
@@ -236,20 +292,20 @@ export interface PlannerReply {
 export type SessionLight = "none" | "starting" | "working" | "idle" | "needs" | "stalled" | "failed" | "closed";
 
 export interface PlannerWaiting {
-  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost";
+  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost" | "silent";
   text: string;
   since: number;
   /** The tab where the operator answers. */
   where?: string;
 }
 
-export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered";
+export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered" | "session-open" | "action-failed";
 
 /** A task with everything a card shows. */
 export interface PlannerCard extends PlannerTask {
   column: PlannerColumn;
   light: SessionLight;
-  /** Set exactly when `column` is `waiting`. */
+  /** Set exactly when the task needs the operator. `column` only says where the card stands (`PLANNER_STAYS`). */
   waiting?: PlannerWaiting;
   facts: PlannerFact[];
   /** Own goal, or the parent's. */
@@ -261,6 +317,8 @@ export interface PlannerCard extends PlannerTask {
 }
 
 export interface PlannerGoalView extends PlannerGoal {
+  /** It has tasks and none of them, nor a child of one, is open. */
+  allDone: boolean;
   linked: number;
   done: number;
   daysLeft: number;
@@ -296,6 +354,12 @@ export const PLANNER_MOVES: Record<PlannerColumn, readonly PlannerColumn[]> = {
   done: ["backlog"],
   dropped: ["backlog"],
 };
+
+/**
+ * The reasons to need the operator that leave a card in its stage; any other moves it to `waiting`.
+ * Asking is what planning is; in progress a question stops the work.
+ */
+export const PLANNER_STAYS: Partial<Record<PlannerStage, readonly PlannerWaiting["kind"][]>> = { planning: ["question", "dialog"] };
 
 /**
  * Goals, record copies and daily logs: the operator's documents. Beside the workspace root, so a dev daemon

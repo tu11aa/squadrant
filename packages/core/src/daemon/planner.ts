@@ -22,7 +22,7 @@ function configByMtime(): () => SquadrantConfig {
 
 export function createDaemonPlanner(ctx: DaemonContext): Planner {
   const { stateRoot, log } = ctx;
-  const toCommander = (project: string, text: string) => appendCaptainMessage({ stateRoot, project, text, source: "daemon" });
+  const toCommander = (project: string, text: string, from?: string) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", ...(from ? { from } : {}) });
   return createPlanner({
     stateRoot, log, toCommander,
     docsRoot: plannerRoot(),

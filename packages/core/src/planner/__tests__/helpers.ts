@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PlannerAction, PlannerActor, PlannerLooseSession, PlannerTask, SessionLight, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
-import { buildBoard, lightOf, waitingOf, type SessionFacts } from "../board.js";
+import { buildBoard, columnOf, lightOf, waitingOf, type SessionFacts } from "../board.js";
 import { createPlannerEngine } from "../engine.js";
 import { createPlannerStore } from "../store.js";
 
@@ -29,7 +29,7 @@ export function world() {
   const engine = createPlannerEngine({
     store, now: () => w.now,
     scopeOf: (p) => GROUP[p], projectsOf: (s) => Object.keys(GROUP).filter((p) => GROUP[p] === s),
-    view: (t) => { const f = factsOf(t); const light = lightOf(t, f); const waiting = waitingOf(t, light, f, t.parent ? store.get(t.project, t.parent) : undefined); return { light, column: waiting ? "waiting" : t.stage, waiting }; },
+    view: (t) => { const f = factsOf(t); const light = lightOf(t, f); const waiting = waitingOf(t, light, f, t.parent ? store.get(t.project, t.parent) : undefined); return { light, column: columnOf(t, waiting), waiting }; },
     loose: () => w.loose,
     copy: (t, what, e) => { w.copies.push(`${t.id} ${what}${e ? ` ${e.from}: ${e.text}` : ""}`); },
   });

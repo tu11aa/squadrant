@@ -13,6 +13,7 @@ import {
   runCrewResume as coreRunCrewResume,
   runCrewSend as coreRunCrewSend,
   crewSendLine,
+  spawnedText,
   type SendDelivery,
   runCrewRead as coreRunCrewRead,
   runCrewClose as coreRunCrewClose,
@@ -27,6 +28,7 @@ import {
   findCrewTask,
   sessionName,
   taskTitle,
+  keepHookEntry,
   type CrewSpawnInput,
   type ResolvedAgent,
   type CrewAnswerResult,
@@ -44,7 +46,8 @@ import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCr
 import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
-import { commanderOn, plannerActor, plannerBrief, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
+import { claudeSessionRuns } from "../lib/planner-host.js";
+import { commanderOn, plannerActor, plannerBrief, notePlannerClosing, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
 
 export type { CrewSpawnInput };
 
@@ -93,7 +96,7 @@ export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string
 export async function runCrewSpawn(
   input: CrewSpawnInput,
   opts: { originProject?: string; plannerTask?: string; step?: string; title?: string } = {},
-): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord; warning?: string }> {
   if (!commanderOn(input.project)) {
     if (opts.plannerTask || opts.step) throw new Error(`task records need the commander; it is off for ${input.project}`);
     return spawnCrew(input, opts);
@@ -112,7 +115,10 @@ export async function runCrewSpawn(
   const { brief } = await plannerBrief(input.project, t.id);
   try {
     const pane = await spawnCrew({ ...input, name: crewNameFor(t, input.name), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
-    if (!internal) await squadrantdCall({ kind: "planner-start-ok", project: input.project, task: t.id });
+    // A crew without its task is a failed start: the card says so at once.
+    if (!internal) await squadrantdCall(pane.warning
+      ? { kind: "planner-start-failed", project: input.project, task: t.id, reason: pane.warning }
+      : { kind: "planner-start-ok", project: input.project, task: t.id });
     return pane;
   } catch (e) {
     if (!internal) await squadrantdCall({ kind: "planner-start-failed", project: input.project, task: t.id, reason: (e as Error).message }).catch(() => {});
@@ -123,7 +129,7 @@ export async function runCrewSpawn(
 async function spawnCrew(
   input: CrewSpawnInput,
   opts: { originProject?: string; plannerTask?: string },
-): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord; warning?: string }> {
   // #1138: claude would open on a folder-trust dialog for the per-task --add-dir brief folder.
   try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
   const config = loadConfig();
@@ -221,6 +227,7 @@ export async function runCrewResume(
   const config = loadConfig();
   const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
   const agents = new CapabilityRegistry({ claude: createClaudeDriver() });
+  const sentAt = Date.now();
   const { pane, task, state } = await coreRunCrewResume({ project, target, ...(opts.message ? { message: opts.message } : {}) }, config, {
     runtime,
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
@@ -230,7 +237,9 @@ export async function runCrewResume(
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
+    agentRuns: claudeSessionRuns,
   });
+  if (opts.message) await noteCaptainSent(project, task.id, opts.message, sentAt);
   return { title: pane.title, surfaceId: pane.surfaceId, task, state };
 }
 
@@ -276,6 +285,7 @@ export async function runCrewSend(project: string, name: string, message: string
   ];
 
   try {
+    const sentAt = Date.now();
     const sent = await coreRunCrewSend(project, name, message, runtime, workspaceId, {
       listTasks: async (p) => {
         tasks = (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[];
@@ -289,19 +299,30 @@ export async function runCrewSend(project: string, name: string, message: string
       onChannelLog: (m) => console.error(chalk.dim(m)),
       pluginSubmit: (target, text, label) => pluginSubmitOrType(squadrantdCall, target, text, label),
     }, opts);
-    await noteCaptainSent(project, name, message);
+    await noteCaptainSent(project, name, message, sentAt);
     return sent;
   } finally {
     receipts.stop();
   }
 }
 
-/** #1298: the crew's task record learns that its captain answered (or sent work back). The message itself has already gone out. */
-async function noteCaptainSent(project: string, name: string, text: string): Promise<void> {
-  if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
-  const task = findCrewTask((await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[], name);
+/** The crew's task record must not take the answer that is about to be typed into its dialog for the operator's. */
+async function noteCrewAnswer(project: string, name: string): Promise<void> {
+  if (!commanderOn(project)) return;
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
   if (!task) return;
-  await squadrantdCall({ kind: "planner-captain-sent", project, crewTaskId: task.id, text, by: plannerActor("cli") })
+  keepHookEntry(stateRoot(), { project, crewTaskId: task.id, kind: "carried", at: Date.now() });
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+}
+
+/** #1298: the crew's task record learns that its captain answered (or sent work back). The message itself has already gone out. */
+async function noteCaptainSent(project: string, nameOrId: string, text: string, sentAt = Date.now()): Promise<void> {
+  if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const task = tasks.find((t) => t.id === nameOrId) ?? findCrewTask(tasks, nameOrId);
+  if (!task) return;
+  await squadrantdCall({ kind: "planner-captain-sent", project, crewTaskId: task.id, text, sentAt, by: plannerActor("cli") })
     .catch((e: Error) => console.error(chalk.yellow(`⚠ the task record was not updated: ${e.message}`)));
 }
 
@@ -310,8 +331,13 @@ export async function runCrewRead(project: string, name: string): Promise<string
   return coreRunCrewRead(project, name, runtime, workspaceId);
 }
 
-export async function runCrewClose(project: string, name: string, opts?: { force?: boolean }): Promise<void> {
+export async function runCrewClose(project: string, name: string, opts?: { force?: boolean; keepWorktree?: boolean }): Promise<void> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  if (commanderOn(project)) {
+    const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+    const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
+    if (task) await notePlannerClosing(project, task.id);
+  }
   return coreRunCrewClose(project, name, runtime, workspaceId, {
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
     emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
@@ -331,6 +357,7 @@ export async function runCrewAnswer(
   opts?: { expect?: string; text?: string },
 ): Promise<CrewAnswerResult> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  await noteCrewAnswer(project, name);
   const answered = await coreRunCrewAnswer(
     project,
     name,
@@ -504,7 +531,7 @@ crewCommand
       try {
         const agentExplicit = cmd.getOptionValueSource("agent") === "cli";
         const pane = await runCrewSpawn(await buildCrewSpawnInput(project, task, opts, agentExplicit), { step: opts.step, plannerTask: opts.taskId, title: opts.title });
-        console.log(chalk.green(`✔ Crew '${pane.title}' spawned (${pane.surfaceId})`));
+        console.log(chalk.green(spawnedText("Crew", pane)));
       } catch (err) {
         console.error(chalk.red((err as Error).message));
         process.exit(1);

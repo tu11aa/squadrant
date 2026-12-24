@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { PANEL_CSS, workspaceRoot } from "@squadrant/shared";
+import { DRAWER_RESIZE_CSS, PANEL_CSS, workspaceRoot } from "@squadrant/shared";
 import { alsoOf, featuresOf, fromOf, innerDocuments, projectGroups, type Ctx } from "./catalog.js";
 import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
 import { folderRule, MAX_FILE_BYTES } from "./actions.js";
@@ -80,7 +80,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   };
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Documents</title>
-<style>${PANEL_CSS}${PAGE_STYLE}</style></head><body>
+<style>${PANEL_CSS}${PAGE_STYLE}${DRAWER_RESIZE_CSS}</style></head><body>
 <div class="wrap">
 <div class="head"><div><h1>Documents</h1><p class="sub" id="totals"></p></div>
 <div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div>${actions && ctx ? '<span class="adds"><button class="btn" id="al">+ Add link</button><button class="btn" id="ak">+ New kind</button></span>' : ""}</div>

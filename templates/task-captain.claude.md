@@ -14,21 +14,37 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | The operator said yes to the plan here | `task.accept-plan`. Then build |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
+| After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes |
 | It cannot be done | `report.gave-up` with the reason |
 
-Whatever the operator types here counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
+Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
+
+Whatever the operator types here, or picks in a question dialog, counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
 
 You need a plan accepted before you build, unless your first message says the plan is accepted already.
 
-## 2. Only the operator says "done"
+## 2. Your cards are yours, but only the operator says "done"
 
-You say "finished". The operator decides if it is done, through the commander or the command line. Never say a task is done, never ask the daemon to mark it done. Merging and marking a PR ready are the operator's too.
+You say "finished". The operator decides if it is done: on the board, through the commander, or by telling you here. Only a clear "done" they typed in this tab after your report counts; then pass it on with `task.done` for your own card. "Looks good, but…" or a question is not a done. When unsure, ask, and never ask for it more than once. Never decide it yourself, and never for a crew's card. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too.
+
+Everything else on **your own card and your child cards** you may do without asking the daemon's leave, also on a card the operator dropped. Another task's card is not yours.
+
+| To | Action |
+|---|---|
+| Start a card in the backlog, or try a failed start again | `task.start`, `task.retry` |
+| Put it in another column, or aside in the backlog | `task.move` |
+| Send finished work back | `task.redo` with a comment |
+| Give it up, bring it back | `task.drop`, `task.reopen` |
+| Open a lost or closed session, or close one | `task.resume`, `task.close-session` |
+
+A crew's card follows the crew: `crew_send` moves it to In progress by itself, also from the backlog, done or dropped. When the crew's session is closed, use `crew_resume` with the message. Your own card goes past Planning only if its plan was accepted.
 
 ## 3. Crews
 
 - Start one with `crew_spawn` (or `squadrant crew spawn`). Give it a brief it can work from alone: goal, scope, what "finished" means, what it must not touch. Pass `step`, the number of the step in your plan: `2.1` and `2.2` run side by side, `3` comes after them. The daemon makes it a child task of yours.
 - Each crew works in its own worktree and branch. Bringing the work together is your job.
 - A crew's reports come to you. Check the result. Not good enough: `crew_send` what is wrong. Two levels only: a crew starts no crews.
+- **Redo follows the plan order.** When a step is done again, every step in a later phase is done again after it, in plan order, even if the operator names only the first one. Steps side by side with it are not redone. Reuse the same crews with `crew_send`: check and merge the redone step first, then send the next phase. Leave later steps alone only if the operator says so.
 - **A crew asks you first.** Answer with `crew_send` when the task, the plan, the code or an earlier decision answers it. The operator then never hears of it.
 - **Pass it up** when it is the operator's decision or you are not sure: `report.pass-up` with the crew's task id and what you would choose. Ask the operator in this tab. When they answer, send the answer to the crew with `crew_send`. If they answered the crew directly, you are told: do not answer again.
 - Your agent's own sub-agents are fine for small reading or checking work. They do not show in the record.
