@@ -6,7 +6,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { addDays, isDeliveryUnknownError, isSocketUnreachableError, parseAction, periodEnd, taskDocsDir } from "@squadrant/core";
 import {
-  plannerRoot,
+  plannerRoot, worktreeUnsaved,
   type DashboardPanel, type Day, type PanelActResult, type PanelResponse, type PanelSummary,
   type PlannerActor, type PlannerBoard, type PlannerCard, type PlannerEvent, type PlannerReply,
 } from "@squadrant/shared";
@@ -121,6 +121,13 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     return Promise.race([r.options, new Promise<null>((done) => { setTimeout(done, OPTIONS_WAIT_MS, null).unref(); })]);
   }
 
+  /** Why the session's worktree holds work that is only there. The project's own checkout is not its worktree. */
+  function unsaved(cwd: string | undefined): string | undefined {
+    if (!cwd) return "where it works is not recorded";
+    try { if (statSync(join(cwd, ".git")).isDirectory()) return undefined; } catch { /* not the top of a checkout: ask git */ }
+    return worktreeUnsaved(cwd);
+  }
+
   function documents(t: PlannerCard): CardDocument[] {
     const files = filesOf(t, docsRoot());
     const out: CardDocument[] = [];
@@ -177,9 +184,10 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       if (path === "data") return json(await read(query.get("have")));
       const [what, project, id, name, ...rest] = path.split("/");
       if (!project || !id || rest.length) return null;
-      if (what !== "task" && what !== "doc" && what !== "dialog") return null;
+      if (what !== "task" && what !== "doc" && what !== "dialog" && what !== "unsaved") return null;
       const t = await card(project, id);
       if (!t) return null;
+      if (what === "unsaved") return name === undefined ? json({ why: unsaved(t.holder?.cwd) }) : null;
       if (what === "dialog") return name === undefined ? json({ options: await optionsOf(t) }) : null;
       if (what === "doc") { const f = Object.entries(filesOf(t, docsRoot())).find(([k]) => k === name); return f ? serve(f[1].path) : null; }
       if (name !== undefined) return null;

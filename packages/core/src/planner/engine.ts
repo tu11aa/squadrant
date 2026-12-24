@@ -190,7 +190,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (t.stopping) withdraw(t, "the task was started again");
       if (!itself(t, by)) message(t, "note", sender(by), `${whoDid(by)} started this task again. Go on from where you stopped.`);
     }
-    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith;
+    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept;
   }
 
   // ── who may do what ────────────────────────────────────────────────────────
@@ -503,16 +503,16 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
         const kids = childrenOf(t).filter((c) => c.stage !== "done" && c.stage !== "dropped");
         const open = kids.filter((k) => !k.finished);
-        finish(t, "done", by, { ended: kids.filter((k) => k.finished), open });
-        for (const c of kids.filter((k) => k.finished)) finish(c, "done", by);
+        finish(t, "done", by, a.keepSessions, { ended: kids.filter((k) => k.finished), open });
+        for (const c of kids.filter((k) => k.finished)) finish(c, "done", by, a.keepSessions);
         for (const c of open) orphan(c);
         return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
       }
       case "task.drop": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
         const kids = childrenOf(t).filter((k) => !hasEnded(k));
-        finish(t, "dropped", by, { ended: kids, open: [] });
-        for (const c of kids) { c.droppedWith = t.id; finish(c, "dropped", by); }
+        finish(t, "dropped", by, a.keepSessions, { ended: kids, open: [] });
+        for (const c of kids) { c.droppedWith = t.id; finish(c, "dropped", by, a.keepSessions); }
         return { message: `${t.id} is dropped. Its branch, its PR and its record stay.`, task: t };
       }
       case "task.redo": {
@@ -530,7 +530,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         const back = (x: PlannerTask, text: string) => {
           x.stage = "backlog";
           withdraw(x, "the task was reopened");
-          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith;
+          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith; delete x.sessionKept;
           save(x, "task.reopened", text, by);
         };
         const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id);
@@ -633,28 +633,30 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
 
   /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
-  function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
+  function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, keep?: boolean, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
     // A captain hears it also when idle: its crews and its plan hang on it (#1305). A crew only while at work.
     const hears = t.holder?.role === "captain" ? live(t) : ["working", "needs", "starting"].includes(deps.view(t).light);
     t.stage = stage;
     t.endedAt = deps.now();
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
-    const closes = !!t.holder && inOwnTab(t.holder);
+    const own = !!t.holder && inOwnTab(t.holder);
+    const closes = own && !keep, kept = own && !!keep;
     delete t.op;
     if (closes) t.closing = { at: deps.now(), by };
+    if (kept) t.sessionKept = true;
     // "Done" passed on from its own tab: that captain made the call, and gets no message about it.
     const passedOn = by.via === "tab" && t.holder?.role === "captain";
     if (t.holder && hears && !itself(t, by) && !passedOn) {
       const list = (head: string, of: PlannerTask[] = []) => (of.length ? [`${head}: ${of.map((c) => `${c.id} "${c.title}"`).join(", ")}.`] : []);
       const did = `${whoDid(by)} ${stage === "done" ? "marked this task done" : "dropped this task"}.`;
-      const after = closes ? " This session is closed after that; it can be reopened." : "";
+      const after = closes ? " This session is closed after that; it can be reopened." : kept ? " This session stays open." : "";
       message(t, "stop", sender(by), t.holder.role === "captain" ? [
         did, ...list("Ended with it", kids?.ended), ...list("Still open", kids?.open),
         `There is nothing left to do here: leave your work committed or saved, delete nothing, start nothing new, and end your turn.${after}`,
       ].join("\n") : `${did} Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${after}`);
     }
-    save(t, stage === "done" ? "task.done" : "task.dropped", stage === "done" ? "Done" : "Dropped", by);
+    save(t, stage === "done" ? "task.done" : "task.dropped", (stage === "done" ? "Done" : "Dropped") + (kept ? ". Its session is kept open" : ""), by);
   }
   /** Its parent is over and its captain's session closes: what it still wants comes to the operator. */
   function orphan(t: PlannerTask): void {
@@ -977,7 +979,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
     /** The session of a task that ended is closed (`text` says what became of its worktree), or could not be. */
     sessionEnded(project: string, id: string, text: string): void {
-      change(project, id, (t) => { delete t.closing; t.closedAt = deps.now(); save(t, "session.closed", text, DAEMON); });
+      change(project, id, (t) => { delete t.closing; delete t.sessionKept; t.closedAt = deps.now(); save(t, "session.closed", text, DAEMON); });
     },
     closeFailed(project: string, id: string, reason: string): void {
       change(project, id, (t) => {
@@ -1004,7 +1006,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }
-          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith;
+          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith; delete t.sessionKept;
           t.stage = "progress";
           const line = text.replace(/\s+/g, " ").trim();
           save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who, sentAt);

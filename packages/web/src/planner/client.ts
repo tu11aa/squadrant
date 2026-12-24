@@ -11,7 +11,7 @@ var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
-  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,addg:null,editg:null,anim:0,drag:null};
+  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,addg:null,editg:null,anim:0,drag:null};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
 function goalAt(k){return M.board.goals.filter(function(g){return goalKey(g)===k;})[0];}
@@ -57,6 +57,7 @@ function render(){
   if(S.goal){S.goal=goalAt(goalKey(S.goal))||null;if(S.goal&&(S.goal.scope!==V.group||S.goal.state==='let-go'||S.goal.state==='deleted'))S.goal=null;}
   if(!S.bp||grp().projects.indexOf(S.bp)<0)S.bp=grp().projects[0];
   if(S.open){if(!M.by[S.open]){S.open=null;S.stack=[];}else see(S.open);}
+  if(S.ending&&(!M.by[S.ending.key]||ended(M.by[S.ending.key])))S.ending=null;
   S.changed=changedCards(M,seen);
   var active=document.activeElement,fid=active&&active!==document.body?active.id:'',sel=null;
   try{if(fid&&active.selectionStart!==undefined&&active.selectionStart!==null)sel=[active.selectionStart,active.selectionEnd];}catch(e){}
@@ -71,7 +72,7 @@ function render(){
     '<span class="sp" style="margin-left:auto"></span><span class="lbl">Board shows</span><div class="seg" role="group" aria-label="Board filter">'+[['today','Today'],['week','This week'],['month','This month'],['any','Everything']].map(function(w){return '<button type="button" class="'+(V.when===w[0]?'on':'')+'" aria-pressed="'+(V.when===w[0])+'" data-when="'+w[0]+'">'+w[1]+'</button>';}).join('')+'</div></div>'+
     '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>');
   var log=document.getElementById('bulog'),was=log&&log.getAttribute('data-n');
-  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():'')+(S.modal?modalHtml():'')+butlerHtml());
+  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+butlerHtml());
   log=document.getElementById('bulog');if(log&&log.getAttribute('data-n')!==was)log.scrollTop=log.scrollHeight;
   if(fid&&document.activeElement!==active){var f=document.getElementById(fid);if(f){f.focus({preventScroll:true});if(sel)try{f.setSelectionRange(sel[0],sel[1]);}catch(e){}}}
   dialogs();
@@ -118,7 +119,26 @@ function act(project,action){
     return refresh().then(function(){delete running[id];return r;});});
 }
 function doCard(c,action){action.id=c.id;see(keyOf(c));return act(c.project,action);}
-function move(c,to){return doCard(c,{type:'task.move',to:to});}
+function move(c,to){return to==='done'&&movesOf(c).indexOf('done')>=0?ending(c,'done'):doCard(c,{type:'task.move',to:to});}
+
+// ── done and drop: what becomes of the sessions (#1305) ──
+var remember=load('sq-planner-close',{});
+/** The open sessions squadrant opened that end with the card: its own, and those of the children that end with it. */
+function endsWith(c,kind){return [c].concat(kidsOf(M,c).filter(function(s){return !ended(s)&&(kind==='drop'||s.finished);})).filter(function(s){var h=s.holder;return h&&(h.crewTaskId||(h.side&&!h.pane))&&['none','closed','failed'].indexOf(s.light)<0;});}
+function working(c){return ['working','needs','starting'].indexOf(c.light)>=0;}
+function finishCard(c,kind,close){return doCard(c,close?{type:'task.'+kind}:{type:'task.'+kind,keepSessions:true});}
+/** Asked once per dialog: unsaved work per session. A check that fails is a reason too. */
+function checkUnsaved(E,list){return Promise.all(list.map(function(s){var k=keyOf(s);return get('unsaved/'+path(k)).then(function(r){E.why[k]=r.why||'';},function(){E.why[k]='could not be checked';}).then(function(){if(S.ending===E)render();});}));}
+function ending(c,kind){
+  var list=endsWith(c,kind);if(!list.length)return doCard(c,{type:'task.'+kind});
+  var E={key:keyOf(c),kind:kind,why:{},box:null,every:false},known=remember[kind];
+  function ask(){opener=document.activeElement;S.ending=E;render();focus('endgo');}
+  var checked=checkUnsaved(E,list);
+  if(typeof known!=='boolean'||list.some(working))return ask();
+  // Remembered: acted on only when every check says nothing is at stake; a slow one brings the dialog.
+  var slow=false,late=setTimeout(function(){slow=true;ask();},2000);
+  checked.then(function(){if(slow)return;clearTimeout(late);if(list.some(function(s){return working(s)||E.why[keyOf(s)];}))ask();else finishCard(c,kind,known);});
+}
 function dueOf(w){return w==='today'?M.board.today:w==='tomorrow'?addDay(M.board.today,1):M.ends[w];}
 function anyProject(){return grp().projects[0];}
 function doGoal(action){return act(anyProject(),action);}
@@ -140,7 +160,8 @@ function openCard(k,stacked){
 }
 /** Close the top one: a child goes back to its parent, a form keeps what was typed. */
 function closeOne(){
-  if(S.modal){readModal();if(S.modal.goal)S.plans[S.modal.goal]=S.modal;else S.draft=S.modal;S.modal=null;}
+  if(S.ending){S.ending=null;}
+  else if(S.modal){readModal();if(S.modal.goal)S.plans[S.modal.goal]=S.modal;else S.draft=S.modal;S.modal=null;}
   else if(S.open&&S.stack.length){var b=S.stack.pop();S.open=b.key;S.tab=b.tab;S.whole=false;S.menu=null;render();details(b.key);var d=document.querySelector('.drawer');if(d){d.scrollTop=b.at;d.focus({preventScroll:true});}return;}
   else{
     if(S.logOpen){seen.log=Date.now();store('sq-planner-seen',seen);}
@@ -177,8 +198,9 @@ var ACTS={
   pick:function(c,el){var d=S.dialogs[keyOf(c)],o=d&&d.options[+el.getAttribute('data-i')];if(!o||d.picked)return;d.picked=o;d.at=Date.now();render();doCard(c,{type:'task.pick',option:o,since:d.since}).then(function(r){if(!r.ok){d.picked=null;render();}});},
   plan:function(c){move(c,'planning');},doit:function(c){move(c,'progress');},back:function(c){move(c,'backlog');},
   approve:function(c){doCard(c,{type:'task.accept-plan'});},
-  done:function(c){doCard(c,{type:'task.done'});},
-  drop:function(c){S.menu=null;doCard(c,{type:'task.drop'});},
+  done:function(c){ending(c,'done');},
+  drop:function(c){S.menu=null;ending(c,'drop');},
+  askagain:function(){store('sq-planner-close',{done:null,drop:null});remember={};S.menu=null;render();},
   reopen:function(c){doCard(c,{type:'task.reopen'});},
   resume:function(c){doCard(c,{type:'task.resume'});},
   retry:function(c){doCard(c,{type:'task.retry'});},
@@ -240,6 +262,8 @@ document.addEventListener('change',function(e){var t=e.target,k;
   if(k=t.getAttribute('data-goalsel')){doCard(M.by[k],{type:'task.link',goal:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
   // A date typed by hand passes through other valid dates, and through none, on the way: no date counts when the field is left.
   if(k=t.getAttribute('data-due')){clearTimeout(dueT[k]);if(t.value)dueT[k]=setTimeout(function(){setDue(k,t);},700);return;}
+  if(t.id==='endclose'&&S.ending){S.ending.box=t.checked;render();return;}
+  if(t.id==='endevery'&&S.ending){S.ending.every=t.checked;render();return;}
   if(t.id==='bp'){S.bp=t.value;render();return;}
   if(S.modal&&t.closest('#newf')){readModal();render();}
 });
@@ -249,6 +273,9 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
     if(!v)return;var a={type:'goal.edit',id:g.id};if(v!==g.text)a.text=v;if(h!==g.horizon)a.horizon=h;
     if(!a.text&&!a.horizon){S.editg=null;render();return;}
     doGoal(a).then(function(r){if(r.ok){S.editg=null;render();}});return;}
+  if(e.target.id==='endf'){var E=S.ending,ec=E&&M.by[E.key];if(!ec)return;var close=closeBox(E);
+    if(E.every){remember[E.kind]=close;store('sq-planner-close',remember);}
+    closeOne();finishCard(ec,E.kind,close);return;}
   if(e.target.id==='gform'){v=document.getElementById('gin').value.trim();if(!v){S.addg=null;render();return;}
     doGoal({type:'goal.create',text:v,horizon:S.addg}).then(function(r){if(r.ok){S.addg=null;render();}});return;}
   if(e.target.id==='buf'){var i=document.getElementById('bui');v=i.value.trim();if(!v)return;
@@ -261,7 +288,7 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
 document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest)return;
   if(e.key==='Escape'){
     if(S.menu){var back=S.menu==='mv'?'[data-act=mv]':'[data-menu="'+S.menu+'"]';S.menu=null;render();var b=document.querySelector(back);if(b)b.focus();}
-    else if(S.modal)closeOne();
+    else if(S.modal||S.ending)closeOne();
     else if(t.id==='f-text'){S.form=null;render();}
     else if(S.open||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();
     else if(S.addg||S.editg){S.addg=S.editg=null;render();}
