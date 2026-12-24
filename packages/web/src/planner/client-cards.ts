@@ -140,6 +140,8 @@ function goalField(m){var scope=M.scope[m.p],g=formGoal(m);
  return '<label class="f" data-k="goal"><span>Goal <small>optional</small></span><select id="ng" data-v="'+(g?esc(g.id):'')+'">'+goalOpts(scope,g)+'</select></label>';}
 
 function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative">'+drawerEdge(480)+'<button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
+function linksRow(c){var L=(c.links||[]).filter(function(l){return safeUrl(l.url)&&!(c.ticket&&l.url.indexOf(c.ticket.url)===0)&&!(c.pr&&c.pr.url===l.url);});
+ return L.length?'<dt>Links</dt><dd>'+L.map(function(l){return '<a target="_blank" rel="noreferrer" href="'+esc(l.url)+'">'+esc(l.title||l.url)+'</a>';}).join('<br>')+'</dd>':'';}
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),gone=goneOf(M,c),subs=kids.length+gone.length,docs=full?full.docs:[],tab=S.tab==='subs'&&!subs?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
  var text=full?full.task.text.trim():'';if(text.indexOf(c.title)===0&&/^(\n|$)/.test(text.slice(c.title.length)))text=text.slice(c.title.length).trim();var long=text.length>700&&!S.whole;
  var tabs=(subs?[['subs','Sub-cards '+subs]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
@@ -152,7 +154,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
   (parentOf(M,c)?'<dt>Part of</dt><dd><a href="#" data-openc="'+esc(keyOf(parentOf(M,c)))+'">'+esc(parentOf(M,c).title)+'</a>'+(c.step?', step '+esc(c.step):'')+'</dd>':'')+
   (c.ticket?'<dt>Ticket</dt><dd><a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'">'+esc(c.ticket.url)+'</a></dd>':'')+
   (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
-  '<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
+  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
 function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}

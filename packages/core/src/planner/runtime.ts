@@ -540,6 +540,10 @@ export function createPlanner(deps: PlannerDeps) {
     const t = enabled(project) ? heldBy(project, o) : undefined;
     if (t) internal.turnReported(project, t.id, o.at, o.waits);
   }
+  function made(project: string, o: { task?: string; crewTaskId?: string; links: { url: string; at: number }[] }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    if (t) internal.made(project, t.id, o.links);
+  }
   function carried(project: string, o: { task?: string; crewTaskId?: string; at: number }): void {
     const t = enabled(project) ? heldBy(project, o) : undefined;
     if (t) internal.answerCarried(project, t.id, o.at);
@@ -563,6 +567,7 @@ export function createPlanner(deps: PlannerDeps) {
       answered: (e: PlannerHookEntry & { kind: "answered" }) => answered(e.project, e),
       scheduled: (e: PlannerHookEntry & { kind: "scheduled" }) => scheduled(e.project, e),
       stopped: (e: PlannerHookEntry & { kind: "stopped" }) => stopped(e.project, e),
+      made: (e: PlannerHookEntry & { kind: "made" }) => made(e.project, e),
       carried: (e: PlannerHookEntry & { kind: "carried" }) => carried(e.project, e),
       ended: (e: PlannerHookEntry & { kind: "ended" }) => ended(e.project, e),
       closing: (e: PlannerHookEntry & { kind: "closing" }) => closing(e.project, e),

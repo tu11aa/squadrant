@@ -114,3 +114,49 @@ describe("a card's ticket", () => {
     expect(of("#12, and https://github.com/o/r/pull/3")).toBeUndefined();
   });
 });
+
+describe("what a session made for its card", () => {
+  const gh = "https://github.com/o/r/issues/12";
+  const started = () => {
+    const x = world();
+    x.act({ type: "task.create", title: "Mine", start: true, difficulty: "easy" });
+    x.run("t1", "crew");
+    x.act({ type: "task.create", title: "Other" });
+    return { ...x, me: { role: "crew", via: "mcp", task: "t1" } as const };
+  };
+  it("is attached by the session itself, once per link, and is in the history", () => {
+    const x = started();
+    x.act({ type: "task.attach", id: "t1", url: gh, title: "Follow-up" }, x.me);
+    x.act({ type: "task.attach", id: "t1", url: gh }, x.me);
+    expect(x.get("t1").links).toEqual([{ url: gh, title: "Follow-up", at: expect.any(Number) }]);
+    expect(x.card("t1").ticket).toEqual({ url: gh, key: "#12" });
+    expect(x.store.events("alpha", { task: "t1" }).filter((e) => e.kind === "task.attached").map((e) => [e.text, e.by.role])).toEqual([[`Attached Follow-up: ${gh}`, "crew"]]);
+  });
+  it("goes only on the session's own card, and is a web address", () => {
+    const x = started();
+    expect(() => x.act({ type: "task.attach", id: "t2", url: gh }, x.me)).toThrow(/refused/);
+    expect(() => x.act({ type: "task.attach", id: "t1", url: "javascript:alert(1)" }, x.me)).toThrow(/https/);
+  });
+  it("a ticket named in the task's own text stays the ticket of the card", () => {
+    const x = started();
+    x.act({ type: "task.edit", id: "t1", text: "https://github.com/o/r/issues/1" }, x.me);
+    x.act({ type: "task.attach", id: "t1", url: gh }, x.me);
+    expect(x.card("t1").ticket?.key).toBe("#1");
+  });
+  it("a pull request becomes the card's PR; a second one is a link", () => {
+    const x = started();
+    x.act({ type: "task.attach", id: "t1", url: "https://github.com/o/r/pull/7" }, x.me);
+    expect(x.get("t1").pr).toMatchObject({ number: 7, state: "open" });
+    x.act({ type: "task.attach", id: "t1", url: "https://github.com/o/r/pull/7" }, x.me);
+    expect(x.get("t1").links).toBeUndefined();
+    x.act({ type: "task.attach", id: "t1", url: "https://github.com/o/r/pull/8" }, x.me);
+    expect(x.get("t1")).toMatchObject({ pr: { number: 7 }, links: [{ url: "https://github.com/o/r/pull/8" }] });
+  });
+  it("found by the hook, counts only from when the session took the task", () => {
+    const x = started();
+    const from = x.get("t1").holder!.startedAt;
+    x.engine.internal.made("alpha", "t1", [{ url: "https://github.com/o/r/issues/3", at: from - 1 }, { url: gh, at: from + 1 }]);
+    x.engine.internal.made("alpha", "t1", [{ url: gh, at: from + 1 }]);
+    expect(x.get("t1").links?.map((l) => l.url)).toEqual([gh]);
+  });
+});

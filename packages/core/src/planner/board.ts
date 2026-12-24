@@ -108,7 +108,7 @@ export interface BoardInput {
 // The key of each is its last captured group.
 const TICKET = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+)|app\.clickup\.com\/t\/(?:\d+\/)?([\w-]+)|linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)|[\w-]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9]+-\d+))/;
 function ticketOf(t: PlannerTask): PlannerCard["ticket"] {
-  const m = TICKET.exec(`${t.title}\n${t.text}`);
+  const m = TICKET.exec([t.title, t.text, ...(t.links ?? []).map((l) => l.url)].join("\n"));
   if (!m) return undefined;
   const key = m.slice(1).find(Boolean)!;
   return { url: m[0], key: m[1] ? `#${key}` : key };

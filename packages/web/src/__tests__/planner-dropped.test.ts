@@ -107,5 +107,12 @@ describe("the ticket of a card", () => {
     expect(pl()).toContain('href="' + url + '"');
     P.openCard("alpha/t1");
     expect(layer()).toContain("<dt>Ticket</dt>");
+    expect(layer()).not.toContain("<dt>Links</dt>");
+  });
+  it("has the other links of the card below it in the drawer", () => {
+    const url = "https://github.com/o/r/issues/12", more = "https://github.com/o/r/pull/8";
+    const { P, layer } = page([card("t1", { ticket: { url, key: "#12" }, links: [{ url, at: 1 }, { url: more, title: "Second PR", at: 2 }] })]);
+    P.openCard("alpha/t1");
+    expect(layer()).toMatch(/<dt>Links<\/dt><dd><a [^>]*href="https:\/\/github.com\/o\/r\/pull\/8">Second PR<\/a><\/dd>/);
   });
 });

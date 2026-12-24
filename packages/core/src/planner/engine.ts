@@ -248,7 +248,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       const child = who.role === "captain" && t.parent === who.task;
       if (a.type === "report.pass-up") { if (!child) no("only the captain of a crew passes its question up"); return who; }
       if (a.type.startsWith("report.")) { if (!own) no(`${a.type} is only for the session that holds ${t.id}`); return who; }
-      if (a.type === "task.edit" && (own || child)) return who;
+      if ((a.type === "task.edit" || a.type === "task.attach") && (own || child)) return who;
       if (a.type === "task.due" && child) return who;
       if (a.type === "task.accept-plan" && own && who.role === "captain") {
         if (!t.plan) no("no plan was reported ready");
@@ -433,6 +433,10 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "task.edited", "Edited", by);
         if (a.text) deps.copy?.(t, "brief");
         return { message: `${t.id} changed.`, task: t };
+      }
+      case "task.attach": {
+        if (!/^https?:\/\/\S+$/.test(a.url)) throw new Error("task.attach: 'url' must be a web address (https://…)");
+        return { message: attach(t, a.url, by, a.title) ? `Attached to ${t.id}: ${a.url}` : `${t.id} already has ${a.url}.`, task: t };
       }
       case "task.judge": {
         t.difficulty = a.difficulty;
@@ -661,6 +665,19 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (t.pr?.url === url) return;
     const n = /\/pull\/(\d+)/.exec(url)?.[1];
     t.pr = { url, ...(n ? { number: Number(n) } : {}), state: "open", at: deps.now() };
+  }
+
+  /** Put a link on the card; false when it is there already. The first pull request is the card's PR. */
+  function attach(t: PlannerTask, url: string, by: PlannerActor, title?: string): boolean {
+    if (t.pr?.url === url || t.links?.some((l) => l.url === url)) return false;
+    if (!t.pr && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(url)) {
+      setPr(t, url);
+      save(t, "pr.open", `PR open: ${url}`, by);
+      return true;
+    }
+    (t.links ??= []).push({ url, ...(title ? { title } : {}), at: deps.now() });
+    save(t, "task.attached", `Attached ${title ? `${title}: ` : ""}${url}`, by);
+    return true;
   }
 
   /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
@@ -1137,6 +1154,10 @@ export function createPlannerEngine(deps: EngineDeps) {
           save({ ...need(t.project, t.id), gaveUp: t.gaveUp, question: undefined }, "report.gave-up", `Gave up: ${ev.error}`, by);
           return;
       }
+    },
+    /** What the session created, read from its transcript. What it made before it took this task is not this task's. */
+    made(project: string, id: string, links: { url: string; at: number }[]): void {
+      change(project, id, (t) => { for (const l of links) if (l.at >= (t.holder?.startedAt ?? Infinity)) attach(t, l.url, DAEMON); });
     },
     prFound(project: string, id: string, url: string, state: "open" | "merged" | "closed"): void {
       change(project, id, (t) => {

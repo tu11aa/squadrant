@@ -14,6 +14,7 @@ const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"]
 const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string" },
   "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "string" },
+  "task.attach": { id: "string", url: "string", "title?": "string" },
   "task.judge": { id: "string", difficulty: HARDNESS, why: "string" },
   "task.start": { id: "string", "as?": SESSION },
   "task.retry": { id: "string" },

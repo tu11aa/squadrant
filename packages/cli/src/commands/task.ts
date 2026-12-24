@@ -59,6 +59,7 @@ verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a se
 ]);
 verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") }),
   [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "step number"]]);
+verb(taskCommand, "attach <id> <url>", "Put something made for the task on its card: a ticket, a pull request, a page", (a, o) => given({ type: "task.attach" as const, id: a[0], url: a[1], title: s(o, "title") }), [["--title <text>", "what it is"]]);
 verb(taskCommand, "judge <id>", "Say if a task is hard or easy, and why", (a, o) => { const h = HARD(o); if (!h.difficulty || !h.why) throw new Error("pass --hard or --easy, and --why"); return { type: "task.judge", id: a[0], difficulty: h.difficulty, why: h.why }; }, [...HARD_OPTIONS]);
 verb(taskCommand, "start <id>", "Start a backlog task: a captain when it is hard, a crew when it is easy", (a, o) => given({ type: "task.start" as const, id: a[0], as: o.captain ? "captain" as const : o.crew ? "crew" as const : undefined }), [["--captain", "with a captain"], ["--crew", "with a crew"]]);
 verb(taskCommand, "retry <id>", "Try the step that failed again", (a) => ({ type: "task.retry", id: a[0] }));
