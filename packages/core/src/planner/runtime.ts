@@ -1,5 +1,6 @@
 // #1298: what the daemon does with the records: carries out the engine's effects, delivers messages, watches
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
+import { rmSync } from "node:fs";
 import {
   plannerScope,
   type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
@@ -12,6 +13,7 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, waitingOf, type Sess
 import { taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { copyBrief, copyMessage, copyResult, writeDailyLog } from "./records.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
@@ -80,6 +82,8 @@ const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
 /** A session that got a message and is still idle after this long has nothing more to say. */
 const SETTLED_MS = 10_000;
+/** How long after a captain's turn end it is asked for a missing report: the operator may be about to type. */
+const SILENT_AFTER_MS = 60_000;
 /** A dialog a gate answers by itself, or a session that is only restarting, is no news. */
 const SETTLE_MS: Partial<Record<PlannerWaiting["kind"], number>> = { dialog: 15_000, lost: 30_000 };
 const DEFAULT_TIMES = { morning: "08:30", evening: "21:00" };
@@ -181,7 +185,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** What a reopened session is told: everything it has not seen since the last message that arrived. */
   function undelivered(t: PlannerTask) {
     const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
-    return t.messages.slice(last + 1).filter((m) => m.kind !== "stop");
+    return t.messages.slice(last + 1).filter((m) => m.kind !== "stop" && m.kind !== "nudge");
   }
 
   async function reopen(project: string, id: string): Promise<void> {
@@ -303,6 +307,25 @@ export function createPlanner(deps: PlannerDeps) {
     if (!isUp(t) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
   }
 
+  /** A child that still works, is being started, or has a question out to the operator: its captain waits for it. */
+  const childAtWork = (t: PlannerTask) => store.list(t.project).some((c) => c.parent === t.id && !hasEnded(c)
+    && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || ["starting", "working", "needs"].includes(sessionLight(c))));
+
+  /** A captain whose turn is over while its record says it is at work, with nothing that explains it (planner phase 1). */
+  function watchSilent(t: PlannerTask, now: number): void {
+    const { project, id, turn, nudge } = t;
+    if (t.holder?.role !== "captain" || (t.stage !== "planning" && t.stage !== "progress")) return;
+    if (turn?.waits || childAtWork(t)) { if (nudge?.silentAt) internal.silent(project, id, false); return; }
+    if (t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
+    if (t.setup || t.stopping || t.closing || t.messages.some((m) => m.state === "pending")) return;
+    const a = factsOf(t).activity;
+    if (a?.activity !== "idle" || a.backgroundWork) return;
+    if (!nudge) { if (turn && now - turn.at >= SILENT_AFTER_MS) internal.askForReport(project, id); return; }
+    if (nudge.silentAt) return;
+    const asked = t.messages.filter((m) => m.kind === "nudge").at(-1);
+    if (asked?.state === "not-delivered" || (turn && turn.at > nudge.at && now - turn.at >= SETTLED_MS)) internal.silent(project, id, true);
+  }
+
   /** Is the turn over that ran when the task ended? */
   function turnOver(t: PlannerTask, now: number): boolean {
     const a = factsOf(t).activity;
@@ -338,13 +361,14 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) for (const t of store.list(p)) {
       const w = view(t).waiting;
       const k = key(p, t.id);
-      if (!w) { announced.delete(k); continue; }
+      // A silent captain is one notice, however often it runs and stops again until someone says something.
+      if (!w) { if (!t.nudge?.silentAt) announced.delete(k); continue; }
       if (now - w.since < (SETTLE_MS[w.kind] ?? 0)) continue;
       const mark = w.kind === "dialog" || w.kind === "lost" ? w.kind : `${w.kind}:${w.since}`;
       if (announced.get(k) === mark) continue;
       announced.set(k, mark);
       if (first) continue; // after a daemon restart nothing here is new
-      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped" }[w.kind];
+      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent" }[w.kind];
       deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }
   }
@@ -412,11 +436,59 @@ export function createPlanner(deps: PlannerDeps) {
     }
   }
 
+  const heldBy = (project: string, o: { task?: string; crewTaskId?: string }) =>
+    (o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId));
+
+  /** A prompt reached a session that holds a task. */
+  function prompted(project: unknown, o: { task?: string; crewTaskId?: string; text: string; at?: number }): void {
+    if (typeof project !== "string" || !enabled(project)) return;
+    const t = heldBy(project, o);
+    if (!t) return;
+    if (t.setup) internal.stepOk(project, t.id, "pickup");
+    internal.turnStarted(project, t.id);
+    if (o.text.trim() && !isRelayedPrompt(o.text) && !t.ownPrompts?.includes(o.text.trim())) internal.operatorTyped(project, t.id, o.text, o.at);
+  }
+  /** A person picked or typed an answer in the session's question dialog. */
+  function answered(project: string, o: { task?: string; crewTaskId?: string; text: string; at: number }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    if (t && !internal.takeCarried(project, t.id, o.at)) internal.operatorTyped(project, t.id, o.text, o.at);
+  }
+  /** A session set a wakeup or a loop with this prompt. */
+  function scheduled(project: string, o: { task?: string; crewTaskId?: string; text: string }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    if (t) internal.scheduled(project, t.id, o.text);
+  }
+  function stopped(project: string, o: { task?: string; crewTaskId?: string; waits: boolean; at: number }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    if (t) internal.turnReported(project, t.id, o.at, o.waits);
+  }
+  function carried(project: string, o: { task?: string; crewTaskId?: string; at: number }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    if (t) internal.answerCarried(project, t.id, o.at);
+  }
+
+  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied. */
+  function drain(): void {
+    const apply: Record<PlannerHookEntry["kind"], (e: never) => void> = {
+      prompted: (e: PlannerHookEntry & { kind: "prompted" }) => prompted(e.project, e),
+      answered: (e: PlannerHookEntry & { kind: "answered" }) => answered(e.project, e),
+      scheduled: (e: PlannerHookEntry & { kind: "scheduled" }) => scheduled(e.project, e),
+      stopped: (e: PlannerHookEntry & { kind: "stopped" }) => stopped(e.project, e),
+      carried: (e: PlannerHookEntry & { kind: "carried" }) => carried(e.project, e),
+    };
+    for (const { file, entry } of readHookEntries(deps.stateRoot)) {
+      // One that cannot be applied is dropped with a line in the log; it must not hold the ones behind it.
+      try { apply[entry.kind](entry as never); } catch (e) { deps.log(`planner: a ${entry.kind} report of ${entry.project} was not applied: ${(e as Error).message}`); }
+      rmSync(file, { force: true });
+    }
+  }
+
   let dailyAt = 0;
   function tick(): void {
     const now = deps.now();
+    drain();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
     announce(now);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
@@ -427,6 +499,7 @@ export function createPlanner(deps: PlannerDeps) {
   function act(project: unknown, action: unknown, by: unknown): PlannerReply {
     const p = need(project);
     internal.syncScope(p);
+    drain(); // what was typed before this request must count in it
     let a = parseAction(action);
     if (a.type === "session.take") {
       // A session says who it is; what it says is checked against what runs, and the folder and socket come from there.
@@ -479,20 +552,7 @@ export function createPlanner(deps: PlannerDeps) {
       const actor: PlannerActor = parseActor(by);
       if (t?.parent) internal.captainSent(project, t.id, text, actor, sentAt);
     },
-    /** A prompt reached a session that holds a task. */
-    prompted(project: unknown, o: { task?: string; crewTaskId?: string; text: string }): void {
-      if (typeof project !== "string" || !enabled(project)) return;
-      const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
-      if (!t) return;
-      if (t.setup) internal.stepOk(project, t.id, "pickup");
-      if (o.text.trim() && !isRelayedPrompt(o.text) && !t.ownPrompts?.includes(o.text.trim())) internal.operatorTyped(project, t.id, o.text);
-    },
-    /** A session set a wakeup or a loop with this prompt. */
-    scheduled(project: string, o: { task?: string; crewTaskId?: string; text: string }): void {
-      if (!enabled(project)) return;
-      const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
-      if (t) internal.scheduled(project, t.id, o.text);
-    },
+    prompted, answered, scheduled, stopped, carried, drain,
     /** What a session is told when it starts, resumes or was compacted. */
     remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {
       if (typeof project !== "string" || !enabled(project)) return undefined;
@@ -532,6 +592,7 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
+      drain();
     },
   };
 }

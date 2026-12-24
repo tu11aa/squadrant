@@ -1,0 +1,30 @@
+// What the hooks of a session saw, kept on disk until the daemon has applied it: a daemon that is down or slow
+// loses nothing. One file per entry, named so that reading them in name order is the order they happened.
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { writeFileAtomicSync } from "@squadrant/shared";
+
+export type PlannerHookEntry = { project: string; task?: string; crewTaskId?: string; at: number } & (
+  /** A prompt typed or relayed, an answer picked in a dialog, a prompt the session scheduled for itself. */
+  | { kind: "prompted" | "answered" | "scheduled"; text: string }
+  | { kind: "stopped"; waits: boolean }
+  | { kind: "carried" }
+);
+
+const inbox = (stateRoot: string) => join(stateRoot, "_planner", "_inbox");
+let n = 0;
+
+export function keepHookEntry(stateRoot: string, entry: PlannerHookEntry): void {
+  mkdirSync(inbox(stateRoot), { recursive: true });
+  writeFileAtomicSync(join(inbox(stateRoot), `${entry.at}-${process.pid}-${String(n++).padStart(4, "0")}.json`), JSON.stringify(entry));
+}
+
+export function readHookEntries(stateRoot: string): { file: string; entry: PlannerHookEntry }[] {
+  let names: string[];
+  try { names = readdirSync(inbox(stateRoot)).filter((f) => f.endsWith(".json")).sort(); } catch { return []; }
+  return names.flatMap((name) => {
+    const file = join(inbox(stateRoot), name);
+    try { return [{ file, entry: JSON.parse(readFileSync(file, "utf-8")) as PlannerHookEntry }]; }
+    catch { rmSync(file, { force: true }); return []; } // written atomically, so this is damage, not a write in progress
+  });
+}
