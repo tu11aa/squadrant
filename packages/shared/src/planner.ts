@@ -73,6 +73,8 @@ export interface PlannerSetupStep {
 /** The recorded steps between "the task is saved" and "a session works on it". */
 export interface PlannerSetup {
   as?: "captain" | "crew";
+  /** Who asked, told when a step fails. */
+  by?: PlannerActor;
   steps: PlannerSetupStep[];
 }
 
@@ -86,9 +88,26 @@ export interface PlannerMessage {
   state: "pending" | "delivered" | "not-delivered";
   reason?: string;
   settledAt?: number;
+  /** Who asked, told when it does not arrive. */
+  by?: PlannerActor;
 }
 
 export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number }
+
+/**
+ * What squadrant does to the task's session outside its setup (start) and its closing (end): who asked, since
+ * when, and why it failed. Gone once it worked.
+ */
+export interface PlannerOp {
+  what: "reopen" | "close" | "answer" | "message";
+  by: PlannerActor;
+  at: number;
+  failed?: string;
+  /** reopen: the holder as it was, put back when it fails. */
+  before?: PlannerHolder;
+  /** answer: the picked row of the dialog. */
+  option?: string;
+}
 
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
@@ -122,7 +141,8 @@ export interface PlannerTask {
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
   /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
-  closing?: { at: number; now?: boolean; failed?: string };
+  closing?: { at: number; now?: boolean; failed?: string; by?: PlannerActor };
+  op?: PlannerOp;
   pr?: PlannerPr;
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
@@ -138,6 +158,8 @@ export interface PlannerTask {
   /** The goal facts the session was last told. */
   told?: string;
   endedAt?: number;
+  /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
+  droppedWith?: string;
 }
 
 export interface PlannerGoal {
@@ -172,14 +194,14 @@ export type PlannerEventKind =
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
-  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.taken" | "session.dismissed"
+  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.failed" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
   | "report.finished" | "report.gave-up"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted"
-  | "chat.asked" | "chat.answered";
+  | "chat.asked" | "chat.answered" | "chat.failed";
 
 // ── the one door ─────────────────────────────────────────────────────────────
 
@@ -257,7 +279,7 @@ export interface PlannerWaiting {
   where?: string;
 }
 
-export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered" | "session-open";
+export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered" | "session-open" | "action-failed";
 
 /** A task with everything a card shows. */
 export interface PlannerCard extends PlannerTask {

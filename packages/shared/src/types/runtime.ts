@@ -102,6 +102,11 @@ export interface RuntimeDriver {
   // List all surfaces (tabs/panes) inside a workspace, with their titles.
   // Used to find named crews by tab title (#56).
   listSurfaces(workspaceId: string): Promise<PaneRef[]>;
+  /**
+   * What runs in the foreground of a tab: the program's name, null when only its shell is there, undefined when
+   * the runtime cannot tell. Optional: without it a dead tab is never closed to reopen its session.
+   */
+  paneProgram?(pane: PaneRef): Promise<string | null | undefined>;
 
   // Spawn a long-running process INSIDE the captain workspace's process tree,
   // so any IPC/socket constraints of the runtime (e.g. cmux's parent-lineage

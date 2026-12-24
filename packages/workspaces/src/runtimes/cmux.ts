@@ -80,6 +80,40 @@ export function currentWorkspaceRef(): string {
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.
 // Async to avoid blocking the Node.js event loop during daemon timer ticks.
+/** The processes of one surface in `cmux top --processes --format tsv` (cpu, memory, count, kind, ref, parent, title). */
+export function surfacePids(tsv: string, surface: string): number[] {
+  const rows = tsv.split("\n").map((l) => l.split("\t")).filter((c) => c[3] === "process");
+  const under = new Set([surface]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const c of rows) if (under.has(c[5]) && !under.has(c[4])) { under.add(c[4]); grew = true; }
+  }
+  under.delete(surface);
+  return [...under].map(Number).filter((n) => n > 0);
+}
+
+/** A shell at its prompt, or the login that started it. A script a shell runs has arguments and is a program. */
+const IDLE_SHELL = /^(login( .*)?|-?(\S*\/)?(zsh|bash|sh|fish|dash|ksh|tcsh|nu)( -[\w-]+)*)$/;
+
+/**
+ * What `ps -o stat=,command=` shows in the foreground of a terminal (`+`): the first program that is not an idle
+ * shell, null when there is none. Background helpers of a prompt do not count.
+ */
+export function foregroundProgram(out: string): string | null | undefined {
+  const lines = out.split("\n").map((l) => /^\s*(\S+)\s+(.+?)\s*$/.exec(l)).filter((m) => m !== null);
+  if (!lines.length) return undefined;
+  const busy = lines.find((m) => m![1].includes("+") && !IDLE_SHELL.test(m![2]));
+  return busy ? busy![2].split(" ")[0].split("/").pop()! : null;
+}
+
+function ps(pids: number[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("ps", ["-o", "stat=,command=", "-p", pids.join(",")], { encoding: "utf-8", timeout: 5_000 },
+      // It exits 1 when one of the pids is gone meanwhile; what it printed still counts.
+      (err, stdout) => (err && !stdout ? reject(err) : resolve(String(stdout))));
+  });
+}
+
 function cmux(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -1344,6 +1378,17 @@ export function createCmuxDriver(): RuntimeDriver {
       if (opts.focus) args.push("--focus", "true");
       else args.push("--no-focus");
       await cmuxStdin(args, opts.patch);
+    },
+
+    async paneProgram(pane: PaneRef): Promise<string | null | undefined> {
+      try {
+        const top = await cmux(["top", "--workspace", pane.workspaceId, "--processes", "--format", "tsv"]);
+        const pids = surfacePids(top, pane.surfaceId);
+        if (!pids.length) return undefined;
+        return foregroundProgram(await ps(pids));
+      } catch {
+        return undefined;
+      }
     },
 
     async listSurfaces(workspaceId: string): Promise<PaneRef[]> {

@@ -45,6 +45,7 @@ import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCr
 import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
+import { claudeSessionRuns } from "../lib/planner-host.js";
 import { commanderOn, plannerActor, plannerBrief, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
 
 export type { CrewSpawnInput };
@@ -232,6 +233,7 @@ export async function runCrewResume(
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
+    agentRuns: claudeSessionRuns,
   });
   if (opts.message) await noteCaptainSent(project, task.id, opts.message, sentAt);
   return { title: pane.title, surfaceId: pane.surfaceId, task, state };

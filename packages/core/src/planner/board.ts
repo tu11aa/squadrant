@@ -129,6 +129,8 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     else if (open && light === "closed") facts.push("session-closed");
     if (open && t.pr?.state === "merged" && !t.finished) facts.push("pr-merged-unreported");
     if (t.due && t.due < today && t.stage !== "done" && t.stage !== "dropped") facts.push("overdue");
+    // A lost message already has its own fact.
+    if (t.op?.failed && t.op.what !== "message") facts.push("action-failed");
     if (t.stopping) facts.push("stopping");
     if (!hasEnded(t) && t.messages.at(-1)?.state === "not-delivered") facts.push("not-delivered");
     if (hasEnded(t) && t.closing && (t.closing.failed || i.now - t.closing.at > CLOSING_MS) && !["none", "closed", "failed"].includes(light)) facts.push("session-open");

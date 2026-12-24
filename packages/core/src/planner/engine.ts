@@ -6,7 +6,7 @@ import {
   captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
-  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent,
+  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp,
 } from "@squadrant/shared";
 import { dayOf, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
@@ -32,6 +32,8 @@ export interface EngineDeps {
   loose(project: string): PlannerLooseSession[];
   /** Keep the task's own copy of what concerns it. Best effort. */
   copy?(t: PlannerTask, what: "brief" | "result" | "message", entry?: { from: string; text: string }): void;
+  /** Something squadrant was doing failed and is on the record: tell whoever asked. Once per failure. */
+  failed?(t: PlannerTask, what: string, reason: string, by?: PlannerActor): void;
 }
 
 export type PlannerApplied = PlannerReply & { effects: PlannerEffect[] };
@@ -78,6 +80,11 @@ const tabFor = (t: PlannerTask, as: "captain" | "crew") => {
 };
 const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.holder?.name ?? t.id}"`;
 const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
+
+export const OP_NAME: Record<PlannerOp["what"], string> = { reopen: "reopening", close: "closing", answer: "answering the dialog of", message: "sending a message to" };
+const opLine = (t: PlannerTask, what: PlannerOp["what"]) => `${OP_NAME[what]} ${holderSays(t)}`;
+/** These go on in the background after the reply. */
+const BACKGROUND: ReadonlySet<PlannerEffect["kind"]> = new Set(["judge", "start", "resume", "close", "pick", "into-role"]);
 
 export function createPlannerEngine(deps: EngineDeps) {
   const { store } = deps;
@@ -143,9 +150,9 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   // ── messages and setup steps (callers save) ────────────────────────────────
 
-  function message(t: PlannerTask, kind: PlannerMessage["kind"], from: string, text: string): void {
+  function message(t: PlannerTask, kind: PlannerMessage["kind"], from: string, text: string, by?: PlannerActor): void {
     const n = Math.max(0, ...t.messages.map((m) => Number(m.id.slice(1)))) + 1;
-    t.messages.push({ id: `m${n}`, kind, from, text, at: deps.now(), state: "pending" });
+    t.messages.push({ id: `m${n}`, kind, from, text, at: deps.now(), state: "pending", ...(by ? { by } : {}) });
     if (kind !== "nudge") delete t.nudge;
     const settled = t.messages.filter((m) => m.state !== "pending");
     if (settled.length > KEEP_MESSAGES) t.messages = t.messages.filter((m) => m.state === "pending" || settled.indexOf(m) >= settled.length - KEEP_MESSAGES);
@@ -162,6 +169,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function beginSetup(t: PlannerTask, as: "captain" | "crew" | undefined, by: PlannerActor): PlannerEffect {
     const at = deps.now();
     t.setup = {
+      by,
       ...(as ? { as } : {}),
       steps: [
         { key: "saved", who: by.role === "operator" ? "operator" : by.role, state: "ok", at },
@@ -182,7 +190,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (t.stopping) withdraw(t, "the task was started again");
       if (!itself(t, by)) message(t, "note", sender(by), `${whoDid(by)} started this task again. Go on from where you stopped.`);
     }
-    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt;
+    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith;
   }
 
   // ── who may do what ────────────────────────────────────────────────────────
@@ -256,7 +264,11 @@ export function createPlannerEngine(deps: EngineDeps) {
     const task = reply.task && store.get(project, reply.task.id);
     // Someone else changed the record; a captain's own changes must not have the daemon ask it again.
     if (task?.nudge && !(by.role === "captain" && by.task === task.id)) { delete task.nudge; store.put(task); }
-    return { ...reply, ...(task ? { task } : {}), effects };
+    const waits = effects.find((e) => e.kind !== "chat" && BACKGROUND.has(e.kind));
+    const message = waits && "task" in waits
+      ? `Requested, not done yet: ${reply.message} A failure shows on the card and in 'squadrant task show ${waits.task} --project ${project}', and you are told.`
+      : reply.message;
+    return { ...reply, message, ...(task ? { task } : {}), effects };
   }
 
   function run(project: string, a: PlannerAction, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
@@ -380,11 +392,16 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     const ended = t.stage === "done" || t.stage === "dropped";
-    const effect = (kind: "judge" | "start" | "close" | "resume") => effects.push({ kind, project: t.project, task: t.id });
+    /** Queue the background work; for one outside setup and closing, the record says it is on. */
+    const effect = (kind: "judge" | "start" | "close" | "resume") => {
+      if (kind === "resume") t.op = { what: "reopen", by, at: deps.now(), ...(t.holder ? { before: { ...t.holder } } : {}) };
+      if (kind === "close") t.op = { what: "close", by, at: deps.now() };
+      effects.push({ kind, project: t.project, task: t.id });
+    };
     /** Hand the session a message; a closed one is reopened with it. */
     const tell = (kind: PlannerMessage["kind"], text: string) => {
       if (!t.holder || itself(t, by)) return;
-      message(t, kind, sender(by), text);
+      message(t, kind, sender(by), text, by);
       if (["closed", "failed"].includes(deps.view(t).light)) effect("resume");
     };
     const mustRun = () => { if (t.stage !== "planning" && t.stage !== "progress") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}`); };
@@ -423,10 +440,22 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.retry": {
         const failed = t.setup?.steps.find((s) => s.state === "failed");
+        if (!failed && t.op?.failed) {
+          const { what } = t.op;
+          if (what === "answer") throw new Error(`pick again in the dialog on the card of ${t.id}`);
+          if (what === "message") {
+            const m = t.messages.filter((x) => x.state === "not-delivered").at(-1);
+            if (m) { Object.assign(m, { state: "pending", at: deps.now(), by }); delete m.reason; delete m.settledAt; }
+          } else effect(what === "close" ? "close" : "resume");
+          save(t, "session.asked", `Trying again: ${opLine(t, what)}`, by);
+          if (what === "message") { delete t.op; store.put(t); return { message: `Requested, not done yet: the message to ${holderSays(t)} is queued again.`, task: t }; }
+          return { message: `${t.id}: trying again, ${opLine(t, what)}.`, task: t };
+        }
         if (!failed) throw new Error(`no step of ${t.id} failed`);
         // A session that never picked the task up is started again; the host reuses one that is there.
         const key: SetupStepKey = failed.key === "pickup" ? "start" : failed.key;
         for (const s of t.setup!.steps) if (s.state === "failed" || s.key === key) { s.state = s.key === key ? "running" : "waiting"; s.at = deps.now(); delete s.reason; }
+        t.setup!.by = by;
         // A session that is there may never have seen its brief, or may be well into it.
         if (t.holder && (failed.key === "pickup" || live({ ...t, setup: undefined }))) message(t, "brief", "daemon", `Your task (${t.id}): ${t.title}\n\n${t.text}\n\nIf you have this task already, go on where you are.`);
         save(t, "setup.retried", `Trying again: ${STEP_NAME[key]}`, by);
@@ -463,7 +492,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         const open = a.since === undefined ? undefined : deps.view(t).waiting;
         if (a.since !== undefined && (open?.kind !== "dialog" || open.since !== a.since)) throw new Error(`that dialog of ${t.id} is no longer the open one; look at the card again`);
         effects.push({ kind: "pick", project: t.project, task: t.id, option: a.option });
-        log(t, "question.answered", `Picked "${a.option}" in the dialog of ${holderSays(t)}`, by);
+        t.op = { what: "answer", by, at: deps.now(), option: a.option };
+        save(t, "session.asked", `Asked to pick "${a.option}" in the dialog of ${holderSays(t)}`, by);
         return { message: `Picking "${a.option}" in the tab of ${holderSays(t)}.`, task: t };
       }
       case "task.done": {
@@ -479,7 +509,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
         const kids = childrenOf(t).filter((k) => !hasEnded(k));
         finish(t, "dropped", by, { ended: kids, open: [] });
-        for (const c of kids) finish(c, "dropped", by);
+        for (const c of kids) { c.droppedWith = t.id; finish(c, "dropped", by); }
         return { message: `${t.id} is dropped. Its branch, its PR and its record stay.`, task: t };
       }
       case "task.redo": {
@@ -494,12 +524,17 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.reopen": {
         if (!ended) throw new Error(`${t.id} is not done or dropped`);
-        t.stage = "backlog";
-        withdraw(t, "the task was reopened");
-        delete t.endedAt; delete t.finished; delete t.gaveUp; delete t.closing;
-        save(t, "task.reopened", "Reopened in the backlog", by);
+        const back = (x: PlannerTask, text: string) => {
+          x.stage = "backlog";
+          withdraw(x, "the task was reopened");
+          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith;
+          save(x, "task.reopened", text, by);
+        };
+        const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id);
+        back(t, "Reopened in the backlog");
+        for (const c of along) back(c, `Reopened in the backlog with ${t.id}`);
         redone(t, "reopened", by);
-        return { message: `${t.id} is back in the backlog.`, task: t };
+        return { message: along.length ? `${t.id} is back in the backlog, and with it ${along.map((c) => c.id).join(", ")}.` : `${t.id} is back in the backlog.`, task: t };
       }
       case "task.resume": {
         if (!t.holder) throw new Error(`${t.id} has no session to resume`);
@@ -510,20 +545,20 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.stage === "backlog") { const as = t.holder.role === "session" ? "crew" : t.holder.role; const role = t.holder.role; if (role === "session") t.stage = "progress"; else place(t, as, by); }
         else if (ended) throw new Error(`${t.id} is ${t.stage}; reopen it first`);
         delete t.gaveUp; delete t.setup;
-        save(t, "session.resumed", `Reopening ${holderSays(t)}`, by);
         effect("resume");
+        save(t, "session.asked", `Asked to reopen ${holderSays(t)}`, by);
         return { message: `Reopening ${holderSays(t)} with its conversation.`, task: t };
       }
       case "task.close-session": {
         if (!t.holder) throw new Error(`${t.id} has no session`);
         if (ended) {
           if (!inOwnTab(t.holder)) throw new Error("that session is your own; close it in its tab");
-          t.closing = { at: deps.now(), now: true };
+          t.closing = { at: deps.now(), now: true, by };
           store.put(t);
           return { message: `Closing ${holderSays(t)}. It can be reopened.`, task: t };
         }
-        save(t, "session.closed", `Closing ${holderSays(t)}`, by);
         effect("close");
+        save(t, "session.asked", `Asked to close ${holderSays(t)}`, by);
         return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
       }
       case "task.link": {
@@ -600,7 +635,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
     const closes = !!t.holder && inOwnTab(t.holder);
-    if (closes) t.closing = { at: deps.now() };
+    delete t.op;
+    if (closes) t.closing = { at: deps.now(), by };
     // "Done" passed on from its own tab: that captain made the call, and gets no message about it.
     const passedOn = by.via === "tab" && t.holder?.role === "captain";
     if (t.holder && hears && !itself(t, by) && !passedOn) {
@@ -792,7 +828,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       t.holder = { ...h, ...(pane ? { pane } : {}) };
       t.told = toldFacts(t, goalOf(t));
       t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
-      save(t, "session.started", `Started ${holderSays(t)}`, DAEMON);
+      // Not started yet: this is written before the launch.
+      save(t, "setup.step", `Starting ${holderSays(t)}`, DAEMON);
       return t;
     },
     stepOk(project: string, id: string, key: "start" | "pickup"): void {
@@ -805,16 +842,50 @@ export function createPlannerEngine(deps: EngineDeps) {
           else { s.state = "running"; s.at = at; delete s.reason; }
         }
         if (key === "pickup") delete t.setup;
-        save(t, "setup.step", key === "pickup" ? `${holderSays(t)} picked it up` : `Started; waiting for ${holderSays(t)} to pick it up`, DAEMON);
+        delete t.op;
+        if (key === "start") save(t, "session.started", `Started ${holderSays(t)}; waiting for it to pick the task up`, DAEMON);
+        else save(t, "setup.step", `${holderSays(t)} picked it up`, DAEMON);
       });
     },
-    stepFailed(project: string, id: string, key: SetupStepKey, reason: string): void {
+    /** `before`: the holder as it was, put back. `quiet`: whoever asked has the reason already. */
+    stepFailed(project: string, id: string, key: SetupStepKey, reason: string, o: { before?: PlannerHolder; quiet?: boolean } = {}): void {
       change(project, id, (t) => {
         const s = step(t, key);
-        if (!s || s.state === "ok") return;
+        if (!s || s.state === "ok" || (s.state === "failed" && s.reason === reason)) return;
         Object.assign(s, { state: "failed", reason, at: deps.now() });
+        if (o.before) t.holder = o.before;
         save(t, "setup.failed", `${STEP_NAME[key]} failed: ${reason}`, DAEMON);
+        if (!o.quiet) deps.failed?.(t, STEP_NAME[key], reason, t.setup!.by);
       });
+    },
+    /** A reopen, close, pick or message did not work. */
+    opFailed(project: string, id: string, what: PlannerOp["what"], reason: string, by?: PlannerActor): void {
+      change(project, id, (t) => {
+        const was = t.op?.what === what ? t.op : undefined;
+        if (was?.failed === reason) return;
+        const who = was?.by ?? by ?? DAEMON;
+        if (was?.before) t.holder = was.before;
+        t.op = { ...(was ?? { what, by: who, at: deps.now() }), failed: reason };
+        const line = opLine(t, what);
+        save(t, "session.failed", `${line[0].toUpperCase()}${line.slice(1)} failed: ${reason}`, DAEMON);
+        deps.failed?.(t, line, reason, who);
+      });
+    },
+    /** It worked: the record drops it, and only now the history says so. */
+    opDone(project: string, id: string, what: PlannerOp["what"]): void {
+      change(project, id, (t) => {
+        if (t.op?.what !== what) return;
+        const { option } = t.op;
+        delete t.op;
+        if (what === "reopen") save(t, "session.resumed", `Reopened ${holderSays(t)}`, DAEMON);
+        else if (what === "close") save(t, "session.closed", `Closed ${holderSays(t)}`, DAEMON);
+        else if (what === "answer") save(t, "question.answered", `Picked "${option}" in the dialog of ${holderSays(t)}`, DAEMON);
+        else store.put(t);
+      });
+    },
+    /** A chat message that never reached the commander shows where it was written. */
+    chatFailed(project: string, reason: string): void {
+      store.append({ at: deps.now(), project, kind: "chat.failed", text: `Not delivered to the commander: ${reason}`, by: DAEMON });
     },
     /** The operator typed in the task's tab, at `at`: it can be recorded later than it was typed. */
     operatorTyped(project: string, id: string, text: string, at = deps.now()): void {
@@ -884,8 +955,11 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
     closeFailed(project: string, id: string, reason: string): void {
       change(project, id, (t) => {
+        const again = t.closing?.failed === reason;
         if (t.closing) t.closing.failed = reason;
+        if (again) return;
         save(t, "session.close-failed", `Its session could not be closed: ${reason}`, DAEMON);
+        deps.failed?.(t, `closing ${holderSays(t)}`, reason, t.closing?.by);
       });
     },
     /** A captain sent its crew a message: an answer, or work sent back. It has arrived; the card follows the crew. */
@@ -904,7 +978,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }
-          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt;
+          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith;
           t.stage = "progress";
           const line = text.replace(/\s+/g, " ").trim();
           save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who, sentAt);
@@ -946,7 +1020,8 @@ export function createPlannerEngine(deps: EngineDeps) {
           if (hasEnded(t)) { log(t, "report.gave-up", `Gave up after the task was ${t.stage === "done" ? "marked done" : "dropped"}: ${ev.error}`, by); return; }
           t.gaveUp = { reason: ev.error, at: deps.now(), for: reportsTo(t) };
           delete t.question;
-          if (t.setup) internal.stepFailed(t.project, t.id, "start", ev.error);
+          // The card says that it gave up; one notice for that is enough.
+          if (t.setup) internal.stepFailed(t.project, t.id, "start", ev.error, { quiet: true });
           save({ ...need(t.project, t.id), gaveUp: t.gaveUp, question: undefined }, "report.gave-up", `Gave up: ${ev.error}`, by);
           return;
       }
@@ -972,6 +1047,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (!m || m.state === state || m.state === "delivered") return;
         Object.assign(m, { state, settledAt: deps.now(), ...(reason ? { reason } : {}) });
         if (state === "delivered" && t.turn && t.turn.at <= m.at) delete t.turn; // it has something to take up
+        if (state === "delivered" && t.op?.what === "message") delete t.op;
         save(t, `message.${state}`, `Message (${m.kind}) ${state === "delivered" ? "delivered" : `not delivered: ${reason ?? "unknown"}`}`, DAEMON);
       });
     },
@@ -992,6 +1068,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       for (const t of store.list(project)) {
         if (t.setup && t.finished) { delete t.setup; store.put(t); }
         else if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
+        if (t.op && !t.op.failed) internal.opFailed(project, t.id, t.op.what, "the daemon stopped while this was running");
       }
     },
     /**

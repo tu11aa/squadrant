@@ -959,6 +959,8 @@ The project filter shows the documents at home in a project and those also for i
 
 Features filter together with project and kind; the side bar lists the 8 with the most documents (ticked ones too) with "Show all", and only the chosen projects' features. A document from a place in `roots:` carries that place's name as a badge, and once there is one, cards of the others say "Workspace". With more than one source a "From" filter heads the side bar, all ticked; untick a source to hide its documents. Search also matches the names of documents inside a folder item and says which; the drawer lists them and opens one. A name is opened only when the catalog lists it and, links followed, it is still inside that folder. The list says how many of the matches are shown, and the drawer shows a document's PR and task when it has them.
 
+The left edge of the drawer changes its width, as on [the board](#the-board-1269).
+
 Menus, the drawer and the dialogs close on a click outside them. A title or note being edited is saved first; a dialog stays while something in it was typed or chosen.
 
 ### Commander: task records and goals (#1298)
@@ -1067,7 +1069,7 @@ The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `
 
 The **Planner** tab of `squadrant dashboard --web` draws the task records and goals of every project that runs the commander: one board per group, and one for a project without a group. It is a screen and nothing else. It keeps no stage and no holder of its own, reads with `planner-board` and `planner-events`, and sends every change through `planner-do` as `{role: "operator", via: "board"}`; what it can do, the tab, the commander and the CLI can do too. Design: [spec](specs/2026-12-24-planner-board-design.md). Picture: [diagram](diagrams/2026-12-24-planner-board.html).
 
-**Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. A card in Planning that asks something stays there, comes first (the oldest question on top) and is answered there; the filter at the top does not hide it either. With "Parents only" a parent in Planning stays there while a child asks, and moves when a child needs you for another reason. Dropped cards show from the filter of Done. A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, its column says how many, and "Show" brings them back. The browser remembers the filters.
+**Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. A card in Planning that asks something stays there, comes first (the oldest question on top) and is answered there; the filter at the top does not hide it either. With "Parents only" a parent in Planning stays there while a child asks, and moves when a child needs you for another reason. Dropped cards show from the filter of Done, and all of a board's dropped cards are listed behind "Dropped" in the top bar, each with "Back to backlog". A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, its column says how many, and "Show" brings them back. The browser remembers the filters.
 
 **Moves.** Drag a card, or open it and use "Move to".
 
@@ -1084,13 +1086,17 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 
 Your move is saved at once. The session gets an ordinary message; the card shows "on its way", "delivered" or "not delivered", and the drawer has each message with the reason.
 
+**Bringing a dropped card back ([#1303](https://github.com/tu11aa/squadrant/issues/1303)).** The notice after a drop has "Undo". Later, use the "Dropped" list, or for a child the "Dropped" part of its parent's sub-cards. Reopening a parent, from anywhere, also brings back the children that were dropped together with it, each with its own history line; a child dropped earlier on its own stays dropped. The card returns to the backlog; a session is not started.
+
 **On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
 **Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards.
 
-**The butler box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
+**The commander box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
 **A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment. The page reads the newest 200 events of each project, for the notifications and the chat together; `squadrant task events` has all of them. The blue dots and the unread count are kept by the browser.
+
+**The drawer's width.** Drag the left edge of a drawer (or focus it and use the left and right arrows); double click sets the normal width again. It goes from 360 px to the window less 80 px, is remembered by the browser and is one width for every drawer, here and on the Documents page. In a window of 480 px or less the drawer takes the whole width.
 
 Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
 

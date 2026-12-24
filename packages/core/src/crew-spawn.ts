@@ -79,6 +79,7 @@ export { FIRST_TURN_INLINE_MAX_BYTES } from "./first-turn-spill.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
 import { writeInitPrompt, taskStateDir, briefDir } from "./first-turn-init.js";
 import { readTaskBrief } from "./task-brief.js";
+import { clearForReopen } from "./session-alive.js";
 import type { PeerFirstTurnResult } from "./peer-first-turn.js";
 
 import {
@@ -646,7 +647,7 @@ export async function runCrewSpawn(
     const wantTitle = titleFor(input.project, input.name);
     if (existingTitles.includes(wantTitle)) {
       throw new Error(
-        `Crew '${input.name}' already exists for ${input.project}. Use 'squadrant crew send ${input.project} ${input.name}' to send a follow-up, or pick a different --name.`,
+        `Crew '${input.name}' already exists for ${input.project}. Use 'squadrant crew send ${input.project} ${input.name}' to send a follow-up ('squadrant crew resume ${input.project} ${input.name}' if its agent has ended), or pick a different --name.`,
       );
     }
   }
@@ -988,6 +989,8 @@ export interface CrewResumeInput {
 }
 
 export interface CrewResumeDeps extends Pick<CrewSpawnDeps, "runtime" | "resolveAgent" | "writeSettingsLocal" | "writeRouterSettings" | "routerCredentials" | "watchClaudeBoot"> {
+  /** #1306: does an agent process run this session id right now? */
+  agentRuns?(sessionId: string): boolean;
   listTasks(project: string): Promise<TaskRecord[]>;
   emitEvent(project: string, event: ControlEvent): Promise<void>;
 }
@@ -1025,15 +1028,14 @@ export async function runCrewResume(
   if (!task) throw new Error(`No crew task '${input.target}' in ${input.project}. Run 'squadrant crew tasks ${input.project}'.`);
   const name = task.name;
   if (!name) throw new Error(`Task ${task.id.slice(0, 8)} has no crew name (recorded before names existed), so it cannot be reopened as a crew tab.`);
-  if (await findCrewPane(deps.runtime, captain.id, input.project, name)) {
-    throw new Error(`Crew '${name}' is already open. Use 'squadrant crew send ${input.project} ${name}'.`);
-  }
   if (task.provider !== "claude") {
     throw new Error(`Crew '${name}' runs ${task.provider}; squadrant can resume only claude crews (a recorded session to reopen) today. Spawn a new crew instead.`);
   }
   if (!task.sessionId || !task.messagingSocketPath) {
     throw new Error(`Crew '${name}' has no recorded ${task.sessionId ? "messaging socket" : "session id"} (spawned before v0.32), so it cannot be resumed. Spawn a new crew instead.`);
   }
+  const tab = await findCrewPane(deps.runtime, captain.id, input.project, name);
+  await clearForReopen(deps, { what: `Crew '${name}'`, sessionId: task.sessionId, tab: tab ?? undefined });
   // maxCrew counts live crew tabs; operator-held crews are not counted (same rule as `crew list`).
   const held = new Set(tasks.filter((t) => t.operatorHold && t.name).map((t) => t.name!));
   const live = (await listCrewPanes(deps.runtime, captain.id, input.project)).filter((p) => !held.has(nameFromTitle(input.project, p.title!)));
@@ -1073,6 +1075,11 @@ export async function runCrewResume(
 
   ensureSocksDir();
   fs.rmSync(task.messagingSocketPath, { force: true });
+  // The record is open again by now: a launch that fails must not leave it looking so.
+  const failed = async (e: unknown): Promise<never> => {
+    await deps.emitEvent(input.project, { type: "task.failed", id: task.id, error: `resume failed: ${(e as Error).message}` }).catch(() => {});
+    throw e;
+  };
   const { pane, title } = await launchClaudeCrewPane({
     config, deps, agent, project: input.project, name, taskId: task.id, cwd, workspaceId: captain.id,
     direction: input.direction ?? "tab", promptFile: path.join(TEMPLATES_DIR, `crew.${agent.templateSuffix}.md`),
@@ -1081,7 +1088,7 @@ export async function runCrewResume(
     backend, routerEnv, crewModel, crewThinking,
     ...(initPromptFile ? { initPromptFile } : {}),
     ...(fs.existsSync(bDir) ? { addDirs: [bDir] } : {}),
-  });
+  }).catch(failed);
   const boot = deps.watchClaudeBoot
     ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => ({ booted: false, agentNotStarted: false }))
     : { booted: true };
@@ -1478,10 +1485,12 @@ export async function runCrewClose(
   // children / clean the worktree. Only a genuine miss (no pane AND no daemon
   // task) is a typo → surface the not-found error.
   const crew = await findCrewPane(runtime, workspaceId, project, name);
+  let tabLeft: Error | undefined;
   if (crew) {
     try {
       await runtime.closePane(crew);
     } catch (e) {
+      tabLeft = e as Error;
       process.stderr.write(`(pane close failed: ${(e as Error).message})\n`);
     }
   } else if (taskId === undefined) {
@@ -1513,6 +1522,8 @@ export async function runCrewClose(
   if (hint) {
     process.stdout.write(hint);
   }
+  // The cleanup above is done either way; a tab that is still there is not a close that worked.
+  if (tabLeft) throw new Error(`Crew '${name}' was closed on the record, but its tab could not be closed: ${tabLeft.message}`);
 }
 
 export async function runCrewList(

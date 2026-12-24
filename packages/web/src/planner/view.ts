@@ -16,7 +16,7 @@ function ended(c){return c.column==='done'||c.column==='dropped';}
 
 /** The data of one read, with what the page looks up all the time. */
 function model(data){
-  var m={data:data,board:data.board,events:data.events,ends:data.ends,starts:data.starts,by:{},kids:{},scope:{},groups:[]};
+  var m={data:data,board:data.board,events:data.events,ends:data.ends,starts:data.starts,by:{},kids:{},gone:{},scope:{},groups:[]};
   data.board.projects.forEach(function(p){
     m.scope[p.name]=p.scope;
     var g=m.groups.filter(function(x){return x.id===p.scope;})[0];
@@ -24,7 +24,7 @@ function model(data){
     g.projects.push(p.name);
   });
   data.board.tasks.forEach(function(c){m.by[keyOf(c)]=c;if(c.parent)(m.kids[c.project+'/'+c.parent]=m.kids[c.project+'/'+c.parent]||[]).push(c);});
-  Object.keys(m.kids).forEach(function(k){m.kids[k]=m.kids[k].filter(function(s){return s.column!=='dropped';}).sort(byStep);});
+  Object.keys(m.kids).forEach(function(k){var all=m.kids[k].sort(byStep);m.gone[k]=all.filter(function(s){return s.column==='dropped';});m.kids[k]=all.filter(function(s){return s.column!=='dropped';});});
   return m;
 }
 /** 2.1 before 2.2 before 10; a child without a step comes last. */
@@ -35,6 +35,7 @@ function byStep(a,b){
   return 0;
 }
 function kidsOf(m,c){return m.kids[keyOf(c)]||[];}
+function goneOf(m,c){return m.gone[keyOf(c)]||[];}
 function parentOf(m,c){return c.parent?m.by[c.project+'/'+c.parent]:undefined;}
 function goalById(m,scope,id){return m.board.goals.filter(function(g){return g.id===id&&g.scope===scope;})[0];}
 /** The goal a card shows: a goal that was let go or deleted is not one. */
@@ -136,7 +137,7 @@ function movesOf(c){
 }
 
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done',
-  'setup.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
+  'setup.failed':'error','session.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){
   var t=e.text,m=/^(Asks|Finished|Gave up|Plan ready): ([^]*)$/.exec(t),h=c&&c.holder?c.holder.role+' '+c.holder.name:'';
