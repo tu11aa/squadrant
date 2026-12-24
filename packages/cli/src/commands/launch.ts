@@ -458,7 +458,7 @@ export const launchCommand = new Command("launch")
           onFreshReason: (reason) => console.log(chalk.cyan(`  ↻ ${reason}`)),
           onStoppingStale: (name) => console.log(chalk.yellow(`  Closing stale workspace '${name}' for fresh start`)),
           onAlreadyExists: (name) => {
-            console.log(chalk.yellow(`  Workspace '${name}' already exists — leaving it as is`));
+            console.log(chalk.yellow(`  Workspace '${name}' is already open — the session in it was not restarted`));
             if (!projectName || !isOpencodeCaptain) return;
             // #797: an existing workspace is NOT respawned, so the port we
             // allocated above was never bound. Refresh the record from the LIVE
