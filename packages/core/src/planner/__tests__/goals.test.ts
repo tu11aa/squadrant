@@ -6,10 +6,10 @@ import { statusText } from "../status-text.js";
 import { captain, CMD, OP, world } from "./helpers.js";
 
 describe("periods", () => {
-  it("a week ends on Friday, and on Sunday from Saturday on; a month on its last day", () => {
+  it("a week ends on Sunday; a month on its last day", () => {
     expect(periodEnd("day", "2026-12-23")).toBe("2026-12-23");
-    expect(periodEnd("week", "2026-12-21")).toBe("2026-12-25");
-    expect(periodEnd("week", "2026-12-25")).toBe("2026-12-25");
+    expect(periodEnd("week", "2026-12-21")).toBe("2026-12-27");
+    expect(periodEnd("week", "2026-12-25")).toBe("2026-12-27");
     expect(periodEnd("week", "2026-12-26")).toBe("2026-12-27");
     expect(periodEnd("week", "2026-12-27")).toBe("2026-12-27");
     expect(periodEnd("month", "2027-02-03")).toBe("2027-02-28");

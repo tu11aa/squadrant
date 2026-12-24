@@ -1042,7 +1042,7 @@ The daemon decides, not a prompt.
 
 #### Goals
 
-A goal has a text, a period (day, week, month), a last day and a state. A week ends on Friday, or on Sunday for a goal made at the weekend; `--deadline` sets another day. Goals belong to the project's `group`, or to the project without one. Their ids are unique over all of them. A project that joins a group takes its goals along; one that leaves a group others still use takes its own copy of each goal its tasks are linked to; the last one to leave takes them all. Each such change is an event. A parent task belongs to one goal or none; children take it. Any task can have its own due date; each date that passes while the task is open adds one to its rollover count.
+A goal has a text, a period (day, week, month), a last day and a state. A week ends on Sunday; `--deadline` sets another day. Goals belong to the project's `group`, or to the project without one. Their ids are unique over all of them. A project that joins a group takes its goals along; one that leaves a group others still use takes its own copy of each goal its tasks are linked to; the last one to leave takes them all. Each such change is an event. A parent task belongs to one goal or none; children take it. Any task can have its own due date; each date that passes while the task is open adds one to its rollover count.
 
 The session of a linked task is told one line: the goal, its last day and days left, tasks done of tasks linked, the task's due date, and to fit the scope to the time. It is in the brief, comes back after a resume or a compact, and is sent again when the goal or a date changes. An unfinished goal of an earlier period is listed with "carry over or let go?"; nothing rolls by itself.
 
