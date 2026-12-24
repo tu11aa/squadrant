@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getDefaultConfig, isolatedConfigDir } from "@squadrant/shared";
+import { getDefaultConfig, isolatedConfigDir, workspaceTitles } from "@squadrant/shared";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { ensureClaudeTrust, pruneClaudeProjects, trustSpellings } from "../lib/claude-trust.js";
@@ -30,14 +30,14 @@ function defaultRoot(): string {
 }
 
 /**
- * Captain workspace title for a dev project. cmux workspaces are found and closed by
+ * Workspace title for a dev project. cmux workspaces are found and closed by
  * title, so two dev roots with the same project name must not share one (a dev run
- * would drive, or `dev down` would close, the other's captain or a production one).
+ * would drive, or `dev down` would close, the other's workspace or a production one).
  * A short hash of the root makes the title root-unique.
  */
 export function devCaptainName(project: string, root: string): string {
   const tag = createHash("sha1").update(resolve(root)).digest("hex").slice(0, 6);
-  return `⚓ ${project}-captain·${tag}`;
+  return `⚓ ${project}-workspace·${tag}`;
 }
 
 /** The package root of the running CLI (`<root>/dist/index.js`). */
@@ -139,13 +139,13 @@ async function down(opts: { root?: string }): Promise<number> {
     err(`dev down: ${root} is not a dev root (no ${MARKER}) — nothing removed`);
     return 1;
   }
-  // Close the dev projects' captain workspaces (and their crew tabs) first.
+  // Close the dev projects' workspaces (and their crew tabs) first.
   try {
     const cfg = JSON.parse(readFileSync(join(root, "config.json"), "utf8")) as { projects?: Record<string, { captainName: string }> };
     const runtime = createCmuxDriver();
-    for (const p of Object.values(cfg.projects ?? {})) {
-      const ws = await runtime.status(p.captainName).catch(() => null);
-      if (ws) await runtime.stop(ws.id).catch((e) => err(`dev down: could not close '${p.captainName}': ${(e as Error).message}`));
+    for (const [name, p] of Object.entries(cfg.projects ?? {})) {
+      const ws = await runtime.status(workspaceTitles(name, p)).catch(() => null);
+      if (ws) await runtime.stop(ws.id).catch((e) => err(`dev down: could not close '${ws.name}': ${(e as Error).message}`));
     }
   } catch { /* no config — nothing to close */ }
   const pid = readPid(root);

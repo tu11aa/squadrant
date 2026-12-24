@@ -11,6 +11,7 @@ guided first run — come back here when you need the details.
 - [Monorepo structure](#monorepo-structure)
 - [Architecture](#architecture)
   - [Roles](#roles)
+  - [Workspace, tab and session names](#workspace-tab-and-session-names)
   - [Model Routing](#model-routing)
   - [Thinking Level (per-role)](#thinking-level-per-role)
   - [Provider Presets (`squadrant init`)](#provider-presets-squadrant-init)
@@ -30,6 +31,7 @@ guided first run — come back here when you need the details.
   - [Projection (Cross-Agent Config Sync)](#projection-cross-agent-config-sync)
   - [Storage layout: workspace (#983)](#storage-layout-workspace-983)
   - [Workspace catalog (#1268)](#workspace-catalog-1268)
+  - [Commander: task records and goals (#1298)](#commander-task-records-and-goals-1298)
   - [Knowledge System (opt-in writes)](#knowledge-system-opt-in-writes)
   - [Session Continuity](#session-continuity)
   - [Where a module stores data (#1295)](#where-a-module-stores-data-1295)
@@ -51,11 +53,14 @@ guided first run — come back here when you need the details.
 | Command | Description |
 |---------|-------------|
 | `squadrant init [--preset <a\|b\|c>] [--hub <path>]` | First-time setup — provider preset, config, hub vault, scripts |
-| `squadrant launch <project>` | Start a specific project captain |
-| `squadrant launch --all` | Launch all captain workspaces |
+| `squadrant launch <project>` | Open the project's workspace with its captain or commander, or give an open one its current titles ([names](#workspace-tab-and-session-names)) |
+| `squadrant launch --all` | Open every project's workspace |
 | `squadrant command [--task <briefing\|learnings-review\|wiki-aggregate>] [--agent <a>]` | Spawn a one-shot Command session in a split pane (no persistent Command). |
 | `squadrant captain compact <project> [--focus <text>]` | Queue a `/compact` for the project's Claude captain and return immediately. See [Captain rollover](#captain-rollover-1010). |
 | `squadrant captain restart <project> [--fresh]` | Restart the project's captain into a new session once its turn ends. Quick (default) relaunches only the agent inside its own tab, so crews and side tabs keep running; `--fresh` relaunches the whole workspace. Daemon-run, safe from the captain's own pane; returns immediately. See [Captain restart](#captain-restart-1137-1179). |
+| `squadrant commander on\|off <project>` / `commander status` | Run the commander in the project's captain slot, or go back to one captain. Off by default. This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
+| `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
+| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `list` / … | Goals of the day, the week and the month. |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
@@ -71,8 +76,8 @@ guided first run — come back here when you need the details.
 | `squadrant dashboard --web [--port <n>] [--interval <s>]` | Serve the [web dashboard](#web-dashboard) on 127.0.0.1 (default port 7878). |
 | `squadrant dashboard --pane [--direction <dir>] [--interval <s>]` | Open a refreshing sidebar pane in the current cmux workspace. |
 | `squadrant dashboard sync-hub [--json]` | Mirror spoke `status.md` files into `{hubVault}/projects/` for Obsidian Dataview. |
-| `squadrant runtime status <project>` | Check if a project's captain workspace is running |
-| `squadrant runtime send <project> <msg>` | Send a message to a captain workspace (auto-Enter) |
+| `squadrant runtime status <project>` | Check if a project's workspace is open |
+| `squadrant runtime send <project> <msg>` | Send a message to the project's captain or commander (auto-Enter) |
 | `squadrant runtime list` | List all workspaces from the active runtime |
 | `squadrant workspace new --kind <k> --project <p> --title <t> [--feature <f>] [--no-date] [--ext <e>]` | Print the path a new document should be written to. This and the rows below: [Workspace catalog](#workspace-catalog-1268). |
 | `squadrant workspace add <path\|url> [--kind] [--project] [--title] [--meta k=v] [--feature <f>] [--also <project\|group>] [--supersedes <id>] [--propose-kind <name>]` | Register a file, folder or link, or update what the catalog says about it. Prints the id. |
@@ -92,7 +97,7 @@ guided first run — come back here when you need the details.
 | `squadrant projection emit [--scope user\|project] [--project <name>] [--target <name>] [--all]` | Emit squadrant rules + skills to Cursor/Codex/Gemini config files |
 | `squadrant projection diff [same flags]` | Preview projection changes without writing |
 | `squadrant projection list` | Show registered projection targets and their destinations |
-| `squadrant crew spawn <project> <task> [--name <n>] [--direction tab\|right\|left\|up\|down] [--agent <a>]` | Spawn an interactive crew sub-session (tab in the captain workspace by default; `--direction` for a pane) |
+| `squadrant crew spawn <project> <task> [--name <n>] [--direction tab\|right\|left\|up\|down] [--agent <a>]` | Spawn an interactive crew sub-session (tab in the project's workspace by default; `--direction` for a pane) |
 | `squadrant crew send <project> <name> <message>` | Send a follow-up turn to an existing crew |
 | `squadrant crew answer <project> <name> <option> [--expect <text>] [--text <answer>]` | Deliberately answer a crew's open AskUserQuestion/permission prompt by index or text — never an implicit default (#592) |
 | `squadrant crew read <project> <name>` | Read a crew session's current screen |
@@ -102,7 +107,7 @@ guided first run — come back here when you need the details.
 | `squadrant crew list <project>` | List live crews for a project |
 | `squadrant sessions [--json] [--agent <name>] [--project <name>] [--live-only]` | List live agent sessions squadrant can introspect (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
 | `squadrant whoami [--json]` | Show the agent session calling the command (read-only; [#669](https://github.com/tu11aa/squadrant/issues/669)) |
-| `squadrant shutdown [project]` | Graceful shutdown. Closes the captain workspace whether or not it is pinned (unpins first, like `launch --fresh`); a refused close prints cmux's reason |
+| `squadrant shutdown [project]` | Graceful shutdown. Closes the project's workspace whether or not it is pinned (unpins first, like `launch --fresh`); a refused close prints cmux's reason |
 | `squadrant effort [max\|balance\|low]` | Get or set the global crew tokenomics dial (no arg prints current) |
 | `squadrant gate mode [on\|off\|auto]` | Get or set the permission gate mode `defaults.gate.mode` (no arg prints current + source: env/config/default); no daemon bounce needed ([#854](https://github.com/tu11aa/squadrant/issues/854)) |
 | `squadrant gate status` | Show the effective gate mode/source, resolved engine, classifier model, and whether the engine's credential is present (never the value) |
@@ -181,6 +186,23 @@ See the [architecture diagram](diagrams/2026-08-22-squadrant-architecture.html) 
 - **Command** (Opus) — *on-demand* cross-project session. Spawned by `squadrant command --task <briefing|learnings-review|wiki-aggregate>` in a split pane; exits when the task completes. No persistent Command process.
 - **Captain** (Opus) — project leader, uses Agent Teams + git worktrees
 - **Crew** (Sonnet by default) — interactive sub-session running as a new tab in the captain's workspace (or a split pane via `--direction`). Each crew is named (`crew-1`, `crew-2`, …) and stays idle between turns waiting for the captain's next message — same model as a Claude Agent Team subagent. Spawn with `squadrant crew spawn`, send follow-ups with `squadrant crew send`, close when done. Crews run on claude, opencode or codex (all fully interactive); any other agent, gemini included, has no crew launcher and `crew spawn` fails before creating a worktree or tab. Uses GSD for complex tasks.
+
+### Workspace, tab and session names
+
+A project's workspace holds its captain or commander, more captains, crews and side sessions. So it is named after the project, and its first tab says who sits there.
+
+| What | Commander on | Commander off |
+|---|---|---|
+| Workspace title | `⚓ <project>-workspace` | the same |
+| First tab | `⚓ <project>:commander` | `⚓ <project>:captain` |
+| Its Claude session | `squadrant-commander-<project>` | `squadrant-captain-<project>` |
+| Captain of a task: tab, session | `⚓ <project>:t1-fix-login`, `squadrant-captain-<project>-t1-fix-login` | |
+| Crew: tab, session | `🔧 <project>:<name>`, `squadrant-crew-<project>-<name>` | the same |
+
+- **Your own title.** `projects add --captain <title>` (`projects.<p>.captainName`) sets another workspace title. It is kept as it is; the first tab still names the role.
+- **Projects from v0.45 or earlier.** Their workspace and first tab were both `⚓ <project>-captain`. A `captainName` with that old default reads as the new one; the config is not rewritten. A workspace that is open under an old title (also without the `⚓ `) is still found for messages, crews, side sessions, compact, restart and shutdown, and `launch` never opens a second one next to it.
+- **When an open workspace is renamed.** On the next `squadrant launch <project>` or `squadrant captain restart <project>`, in place, with no tab closed. A restart also puts the current role on the first tab after `commander on` or `off`. A plain launch does not restart the session, so a tab that already names a role keeps it.
+- **In code.** `packages/shared/src/lib/workspace-names.ts` computes the titles and what to look for, `session-name.ts` the session names. Never build one elsewhere. `captainName`, `squadrant-captain-<project>.sock`, the `captain:<project>` key, the mailbox and the sessions.json key are internal and stay the same.
 
 ### Model Routing
 
@@ -585,7 +607,7 @@ A claude crew's first turn is **not sent** after boot: it is claude's positional
 - **Side sessions (claude)** use the same launch-time init prompt: the whole framed first turn (`📨 captain:<project> → side.open`, no spill) is written to `<stateRoot>/<project>/side/<name>/init.md` and passed as the launch positional; `watchClaudeSideBoot` answers the folder-trust panel until claude's input box is drawn. A side session has no task record and no CREW lifecycle, so the boot watcher is the only first-turn delivery signal. It is launched with a pinned `--messaging-socket-path` (`/tmp/cc-socks/squadrant-side-<hash of project+name>.sock`, #1096) so `side send` can reach it; see **Follow-up messages** below. If `init.md` cannot be written, or the watcher times out, the previous pane first turn (with the #864 spill) is sent instead; other agents are unchanged. `side close` removes `init.md` and the socket pin and keeps the session's record, marked finished ([Side sessions: record and resume](#side-sessions-record-and-resume-1065)).
 - `--task-file` is no longer copied into a claude crew's worktree (it used to land as an untracked file and block `crew close`). Other agents keep today's first-turn path, including the #458 copy.
 
-Pass `--direction right|left|up|down` to use a split pane instead of a tab. State lives in the surface buffer + git; tabs die with the captain workspace on `squadrant shutdown`. codex now launches interactively (parity with claude/opencode); gemini has no crew launcher: `crew spawn --agent gemini` (or a routing rule naming it) fails with an error before any worktree or tab is created. See [`docs/specs/archive/2026-05-05-squadrant-thin-redirect-design.md`](specs/archive/2026-05-05-squadrant-thin-redirect-design.md).
+Pass `--direction right|left|up|down` to use a split pane instead of a tab. State lives in the surface buffer + git; tabs die with the project's workspace on `squadrant shutdown`. codex now launches interactively (parity with claude/opencode); gemini has no crew launcher: `crew spawn --agent gemini` (or a routing rule naming it) fails with an error before any worktree or tab is created. See [`docs/specs/archive/2026-05-05-squadrant-thin-redirect-design.md`](specs/archive/2026-05-05-squadrant-thin-redirect-design.md).
 
 ### Answering a Crew's Open Prompt (#592)
 
@@ -937,6 +959,92 @@ Features filter together with project and kind; the side bar lists the 8 with th
 
 Menus, the drawer and the dialogs close on a click outside them. A title or note being edited is saved first; a dialog stays while something in it was typed or chosen.
 
+### Commander: task records and goals (#1298)
+
+A project can run a **commander** in place of its captain: a small, cheap session that takes tasks, starts a **captain** for each hard task and a **crew** for each easy one, and answers "where am I?" from records the daemon keeps. The operator talks to a captain or a crew in that session's own tab, never through the commander. Design: [spec](specs/2026-12-24-commander-design.md). Picture: [diagram](diagrams/2026-12-24-commander.html).
+
+**Off by default.** `squadrant commander on <project>` sets `projects.<project>.commander: true`; run `squadrant captain restart <project>` after it. With the switch off a project has the same launch line, role text, mailbox, Telegram pushes, handoff and MCP tools as before, and no task records. `commander off` refuses while a task is running; records and goals stay on disk. Claude only for now.
+
+**Switching a project.** The old captain's open work does not move by itself: let it finish, or file what is left with `squadrant task add`. A project with the commander on writes no handoff.
+
+#### Roles
+
+| Role | Session | Role text |
+|---|---|---|
+| Commander, one per project | the project's captain slot (same workspace, mailbox, Telegram topic, restart), tab `⚓ <project>:commander` | `templates/commander.claude.md`; `defaults.roles.commander`, model `sonnet` when unset |
+| Captain, one per hard task | a side session with role `captain`, in its own worktree, tab `⚓ <project>:<name>`; `<name>` starts with the task id (`t1-fix-login`) | `templates/task-captain.claude.md`; `defaults.roles.captain` |
+| Crew | a normal crew, tab `🔧 <project>:<name>`; a name without the task id gets it in front (`api` → `t3-api`) | `templates/crew.claude.md`; `defaults.roles.crew` |
+| A session the operator opened that took an easy task | the same tab, restarted, now `🗒 <project>:<name>` | `templates/task-crew.claude.md` |
+
+Session and tab names: [names](#workspace-tab-and-session-names).
+
+#### A task
+
+Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. **Waiting for you** is never stored and nobody can put a task there: it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up or a session that is lost. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
+
+A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
+
+A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **child task**. Two levels only. The operator's "done" on a parent also closes its finished children, one event each, and names the open ones.
+
+#### Who may do what
+
+The daemon decides, not a prompt.
+
+| | Operator | Commander | Captain, crew | Any other agent session |
+|---|---|---|---|---|
+| Done, redo, drop, plan accepted or sent back; goal carried over, let go, reached, deleted | yes | with the operator's words (`word`), kept in the event | no; a captain may pass on a plan's acceptance after the operator typed in its tab | no |
+| Create, start, retry, move, link, due date, goals | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
+| Answer a question | yes | no | a captain answers its crews | no |
+| Report (plan ready, question, finished, gave up) | no | no | for its own task | no |
+
+**Limit.** Who is asking comes from the environment of the process and its session id. This stops mistakes and a session that oversteps its role. It does not stop a hostile process that removes those variables: a local socket gives the daemon no proof of who is calling.
+
+**Questions.** A crew asks its captain first. The captain answers (`crew_send`) or passes the question up (`report.pass-up`); then it waits for the operator, with both tabs named. Whatever the operator types in the tab of a session with an open question closes it; typed in the crew's tab, the answer is shown to the captain. A question that was passed up is not closed by the captain's message unless the operator typed in the captain's tab after it. Messages squadrant relays, notices of Claude Code, slash commands and prompts a session scheduled for itself do not count as typed.
+
+**Crew notices** of such a project go to the captain that started the crew. A crew the commander started shows in the records, with a desktop notice and Telegram where linked. Nothing is typed into the commander for them.
+
+#### Goals
+
+A goal has a text, a period (day, week, month), a last day and a state. A week ends on Friday, or on Sunday for a goal made at the weekend; `--deadline` sets another day. Goals belong to the project's `group`, or to the project without one. Their ids are unique over all of them. A project that joins a group takes its goals along; one that leaves a group others still use takes its own copy of each goal its tasks are linked to; the last one to leave takes them all. Each such change is an event. A parent task belongs to one goal or none; children take it. Any task can have its own due date; each date that passes while the task is open adds one to its rollover count.
+
+The session of a linked task is told one line: the goal, its last day and days left, tasks done of tasks linked, the task's due date, and to fit the scope to the time. It is in the brief, comes back after a resume or a compact, and is sent again when the goal or a date changes. An unfinished goal of an earlier period is listed with "carry over or let go?"; nothing rolls by itself.
+
+#### Your own session takes a task
+
+In an ordinary Claude session in the project, run `/squadrant:take-task` (or `squadrant task take`). The session judges the task, registers itself, and at the end of its turn the daemon restarts it in the same tab, with the same conversation, in its role. The daemon checks that the session really runs and is in the project; it does not restart it while a dialog is open or text is typed and not sent. The skill is in squadrant's plugin: start the session with `claude --plugin-dir ~/.config/squadrant/plugin`, or link `~/.config/squadrant/plugin/skills/take-task` into `~/.claude/skills/` once.
+
+Running sessions that hold no task are listed in the status; `squadrant task adopt <session>` makes one a task, `ignore` drops it from the list.
+
+#### Every day
+
+| When | What |
+|---|---|
+| `defaults.planner.morningAt` (`"08:30"`) | the status to Telegram where linked, and to a running commander |
+| `defaults.planner.eveningAt` (`"21:00"`) | the daily log, made from the events; written once more after midnight. `squadrant task log [day]` writes one now |
+| every 5 minutes | `gh` is asked about each open PR of a task, and about the branch of a task without one; "PR merged, nobody reported" shows in the status |
+
+#### Where it is stored
+
+| Path | What |
+|---|---|
+| state root, `_planner/<project>/tasks/<id>.json`, `meta.json` | task records |
+| state root, `_planner/<project>/events.jsonl` | every change, with its time, who made it and through what. Never rotated |
+| `~/squadrant/planner/goals/` | goals |
+| `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md` |
+| `~/squadrant/planner/<project>/daily/<day>.md` | daily logs |
+
+The planner folder sits beside the workspace root, so a dev daemon keeps its own.
+
+#### For the board: one read, one door
+
+| Request | What |
+|---|---|
+| `planner-board {projects?}` | everything the board draws (`PlannerBoard`, `packages/shared/src/planner.ts`) |
+| `planner-do {project, action, by}` | every change (`PlannerAction`); `squadrant task actions` lists them. The dashboard sends `by: {role: "operator", via: "board"}` |
+| `planner-events {project, since?, until?, task?, goal?, limit?}` | the log |
+
+The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `planner_do`) use only these. `scripts/planner-gate-check.mjs` performs every action of the board on an isolated daemon and prints the board as data (`--json`). Two of its checks need ordinary Claude sessions in the project's folder; without them it says "not proven". A read with 200 tasks and 30 running sessions takes about 2 ms; the list of sessions is at most 2 seconds old.
+
 ### Knowledge System (opt-in writes)
 
 - **Status** — `write-status.sh` does not exist and nothing else writes `status.md` today; existing files are left in place as history but are no longer read by `squadrant status`/`standup`/`retro` ([#630](https://github.com/tu11aa/squadrant/issues/630) tracks a real persisted work-tracking store).
@@ -1190,6 +1298,7 @@ Where each module's data is today. State paths are relative to the [state root](
 | Knowledge base | `kb/<name>/`, `kb/_user/` (profile) | usage log (`audit/`), `verdicts/`, `knowledge-schedule.json`; search index in `~/.cache/squadrant/index/` |
 | Threads and side sessions | the decision or the report, as a workspace document | the session record and sockets (`<project>/threads/`, `<project>/side/`) |
 | Crews | briefs and reports, as workspace documents | task records and briefs as sent (`<project>/`), result messages (`_results/`), mailbox (`inbox/`) |
+| Commander (task records, goals) | `planner/`: goals, each task's own copies, daily logs | task records and the event log (`_planner/<project>/`); the log is never rotated |
 | GitHub reactor | none | pools, sources, cursors (`reactor/`) |
 | Telegram | none | topics, offsets (`telegram-state.json`) |
 
@@ -1255,7 +1364,7 @@ squadrant crew spawn devtest "…"                      # dev crews
 squadrant dev down                                    # kill it, delete everything
 ```
 
-`dev up` makes one root (`$TMPDIR/squadrant-dev`, or `--root`) holding a fresh default `config.json` with one throwaway project (an empty git repo, `devtest` by default), the state dir, the socket, `daemon.log`, `claude-settings.json` and `bin/squadrant` (a shim for that build). It starts `<from>/dist/squadrantd.js` as a plain detached process, not under launchd, and prints three `export` lines (`SQUADRANT_CONFIG`, `SQUADRANT_WORKSPACE_DIR`, `PATH`). Each dev project's captain workspace is titled `⚓ <project>-captain·<root hash>` (a short hash of the root path), so two dev roots with the same project name never share a cmux workspace title; `dev down` closes only that root's own captain workspaces (matched by this root-unique title) and so cannot close another root's or a production one. `dev down` closes the dev projects' captain workspaces, stops the daemon, and deletes the root; it refuses a dir without its `.squadrant-dev` marker. Nothing is copied from your real config (no Telegram, no router, no projects). A thin command rather than a script, because it reuses the same path and socket helpers the daemon uses.
+`dev up` makes one root (`$TMPDIR/squadrant-dev`, or `--root`) holding a fresh default `config.json` with one throwaway project (an empty git repo, `devtest` by default), the state dir, the socket, `daemon.log`, `claude-settings.json` and `bin/squadrant` (a shim for that build). It starts `<from>/dist/squadrantd.js` as a plain detached process, not under launchd, and prints three `export` lines (`SQUADRANT_CONFIG`, `SQUADRANT_WORKSPACE_DIR`, `PATH`). Each dev project's workspace is titled `⚓ <project>-workspace·<root hash>` (a short hash of the root path), so two dev roots with the same project name never share a cmux workspace title; `dev down` closes only that root's own workspaces (matched by this root-unique title) and so cannot close another root's or a production one. `dev down` closes the dev projects' workspaces, stops the daemon, and deletes the root; it refuses a dir without its `.squadrant-dev` marker. Nothing is copied from your real config (no Telegram, no router, no projects). A thin command rather than a script, because it reuses the same path and socket helpers the daemon uses.
 
 **Isolation rule.** Any `SQUADRANT_CONFIG` that is not `~/.config/squadrant/config.json` is an isolated config (`isolatedConfigDir()` in `@squadrant/shared`). Under it:
 
@@ -1268,7 +1377,7 @@ squadrant dev down                                    # kill it, delete everythi
 
 **Why `--settings`, not `CLAUDE_CONFIG_DIR` or a temp `HOME`.** Both of those give claude a fresh config dir, and claude reports `Not logged in · Please run /login` (checked with claude 2.1.310). `--setting-sources` + `--settings` keeps the login and `~/.claude.json`.
 
-**Limits.** Dev sessions still read the production templates and plugin dir (`~/.config/squadrant/templates`, `plugin`, `plugin-crew`), so a branch change to a role template or skill is not exercised. Claude itself still updates `~/.claude.json` (session counters, folder trust) as it does for any session.
+**Limits.** The role templates and the plugin of the dev build are copied into the dev root by its first command after `dev up`, and dev sessions load them from there (`runtimeDir()`), so a branch change to a role text or a skill is exercised. Claude itself still updates `~/.claude.json` (session counters, folder trust) as it does for any session.
 
 ## Update notices and `squadrant update` (#1150)
 
@@ -1619,6 +1728,9 @@ The server is registered once at user scope, so every Claude session on the mach
 |---|---|---|
 | Crew | `SQUADRANT_CREW_TASK_ID` set (wins over the role) | `crew_signal_*` only, each `alwaysLoad` |
 | Captain | `SQUADRANT_ROLE=captain`, no crew id | the captain batch below only, each `alwaysLoad`; no `crew_signal_*` |
+| Commander ([#1298](#commander-task-records-and-goals-1298)) | also `SQUADRANT_COMMANDER=1` | `planner_status`, `planner_task`, `planner_events`, `planner_do`, `captain_compact`, `status`, `rules_search`, `check_inbox`. It starts sessions only through task records |
+| Captain of a task | `SQUADRANT_PLANNER_TASK`, `SQUADRANT_PLANNER_ROLE=captain` | the four `planner_*` tools, the crew tools (`crew_spawn` also takes `title`, `step`, `task_id`), `rules_search` |
+| A session that took a task as crew | the same with `crew` | the four `planner_*` tools, `rules_search` |
 | Anything else (thread, side, operator shell, unknown role) | neither | `crew_signal_*` deferred, as before; **no captain tools** |
 
 `tools/call` enforces the same scope, so a hidden tool cannot be called by guessing its name.
@@ -1772,7 +1884,7 @@ Claude crews load the smaller `plugin-crew` dir, which does not include this ski
   "projects": {
     "brove": {
       "path": "~/projects/brove",
-      "captainName": "brove-captain",
+      "captainName": "⚓ brove-workspace",
       "spokeVault": "~/squadrant-hub/spokes/brove",
       "host": "local",
       "runtime": "cmux",
@@ -1804,6 +1916,10 @@ Claude crews load the smaller `plugin-crew` dir, which does not include this ski
 ```
 
 The `telegram` block is **optional** — omit it and the Telegram bridge is never constructed. `botToken` may be left out of the file and supplied via the `TELEGRAM_BOT_TOKEN` env var instead. `chats` is the inbound `chat_id` allowlist; `users` is the per-user-id allowlist for **control** actions and `remoteControl` (default `false`) is the master opt-in for auto-launch + the General command channel — both must be set for any remote control to act (fail-closed, [#321](https://github.com/tu11aa/squadrant/issues/321)). `pollMs` (default `1000`) is the inbound long-poll cadence. See [Telegram (Two-Way, opt-in)](#telegram-two-way-opt-in).
+
+`projects.<name>.captainName` is the title of the project's workspace, see [names](#workspace-tab-and-session-names).
+
+`projects.<name>.commander` (`true`) and `defaults.planner` (`{ "morningAt": "08:30", "eveningAt": "21:00" }`, local times) belong to the [commander](#commander-task-records-and-goals-1298); `defaults.roles.commander` sets its model.
 
 The `defaults.router` block is also **optional** — omit it and every role/rule stays on the `native` backend, so behavior is unchanged. When present, roles and routing rules select `backend: "direct"` or `"proxy"` to route the `claude` harness through an Anthropic-Messages upstream. Full schema, the OpenRouter walkthrough, CCR/LiteLLM alternatives, and the backward-compat guarantee are in [Router Backend (Harness/Provider Decoupling)](#router-backend-harnessprovider-decoupling).
 

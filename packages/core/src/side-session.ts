@@ -22,6 +22,9 @@ import {
   workspacePath,
   stateRoot,
   isolatedSessionEnvPrefix,
+  captainTabTitle,
+  workspaceTitle,
+  workspaceTitles,
 } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
 import { boundedLaunchLine } from "./launch-line.js";
@@ -110,6 +113,8 @@ export interface SideRecord {
   branch?: string;
   /** claude: the session id given at spawn (`--session-id`); resume reopens it (`--resume`). */
   sessionId?: string;
+  /** #1298: the task record this session holds (role `captain`, or `crew` for a session that took a task itself). */
+  plannerTask?: string;
   state: SideState;
   createdAt: string;
   lastActiveAt: string;
@@ -201,7 +206,14 @@ export function sideListRows(records: SideRecord[], live: Array<{ name: string; 
 
 // ─── spawn / resume orchestration ─────────────────────────────────────────────
 
-const SIDE_ROLES = ["research", "debug"] as const;
+/** The tab of a side record: a task's captain looks like a captain. */
+export const sideRecordTitle = (rec: Pick<SideRecord, "project" | "name" | "role">): string =>
+  rec.role === "captain" ? captainTabTitle(rec.project, rec.name) : sideTitleFor(rec.project, rec.name);
+
+/** Roles that work in their own worktree. */
+const ownWorktree = (role: string) => role === "debug" || role === "captain";
+
+const SIDE_ROLES = ["research", "debug", "captain"] as const;
 type SideRole = (typeof SIDE_ROLES)[number];
 
 export interface SideSpawnInput {
@@ -212,6 +224,8 @@ export interface SideSpawnInput {
   direction?: PanePlacement;
   /** The resolved agent CLI, recorded on the side record. */
   agent?: string;
+  /** #1298: role `captain` only: the task record it holds. */
+  plannerTask?: string;
 }
 
 /** How the agent session starts: a new one with this id, or the recorded one reopened. */
@@ -237,16 +251,43 @@ export interface SideSpawnDeps {
    * can resume (a pinned socket and a recorded session id).
    */
   watchBoot?: (pane: PaneRef) => Promise<{ booted: boolean }>;
+  /** #1298: called with the finished record before the tab is opened; a throw stops the spawn. */
+  beforeLaunch?: (rec: SideRecord) => Promise<void>;
 }
 
 async function requireCaptain(config: SquadrantConfig, project: string, runtime: RuntimeDriver) {
   const proj = config.projects[project];
   if (!proj) throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
-  const captain = await runtime.status(proj.captainName);
+  const captain = await runtime.status(workspaceTitles(project, proj));
   if (!captain) {
-    throw new Error(`Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${project}' first.`);
+    throw new Error(`Workspace '${workspaceTitle(project, proj)}' is not running. Run 'squadrant launch ${project}' first.`);
   }
   return { proj, captain };
+}
+
+/** The line that starts a side record's agent in a shell (typed into a new tab, or into the tab an old session left). */
+export function sideLaunchLine(rec: SideRecord, config: SquadrantConfig, agentCmd: string): string {
+  const role = rec.role === "captain" || rec.role === "crew" ? rec.role : "side";
+  // #1298: the hooks and the MCP server know the task a session holds from here.
+  const task = rec.plannerTask
+    ? `SQUADRANT_PLANNER_TASK=${shellQuote(rec.plannerTask)} SQUADRANT_PLANNER_ROLE=${role} SQUADRANT_PANE_KEY=${shellQuote(`task:${rec.project}/${rec.plannerTask}`)} `
+    : "";
+  // #782: mark the tab so the permission gate (commands/gate.ts) can identify a
+  // squadrant side session without a crew task id. Harmless for non-claude agents.
+  return boundedLaunchLine(`cd ${shellQuote(rec.cwd)} && ${roleEnvPrefix(config.defaults.roles?.[role]?.env)}${isolatedSessionEnvPrefix()}${SIDE_SESSION_ENV}=1 SQUADRANT_SIDE_PROJECT=${shellQuote(rec.project)} SQUADRANT_SIDE_NAME=${shellQuote(rec.name)} ${task}${agentCmd}`);
+}
+
+/** Pin the claude peer socket of a side record and note the pin; undefined when it cannot be pinned. */
+export function pinSideSocket(rec: SideRecord): string | undefined {
+  try {
+    const socketPath = sideSocketPath(rec.project, rec.name);
+    prepareSessionSocket(socketPath);
+    markSidePinned(sideStateDir(stateRoot(), rec.project, rec.name), socketPath);
+    return socketPath;
+  } catch (e) {
+    process.stderr.write(`(side socket not pinned, sends will use the pane: ${(e as Error).message})\n`);
+    return undefined;
+  }
 }
 
 /**
@@ -265,25 +306,13 @@ async function launchSideTab(
   // Only claude (the agent with a boot watcher) honours a pinned socket. The pin is recorded next to
   // init.md so a later send never falls back to the pane once claude has exited (#1096); if it cannot
   // be recorded, launch unpinned rather than pinned-but-unrecorded.
-  let socketPath: string | undefined;
-  if (deps.watchBoot) {
-    try {
-      socketPath = sideSocketPath(rec.project, rec.name);
-      prepareSessionSocket(socketPath);
-      markSidePinned(sideStateDir(stateRoot(), rec.project, rec.name), socketPath);
-    } catch (e) {
-      socketPath = undefined;
-      process.stderr.write(`(side socket not pinned, sends will use the pane: ${(e as Error).message})\n`);
-    }
-  }
+  const socketPath = deps.watchBoot ? pinSideSocket(rec) : undefined;
   const agentCmd = deps.agentCmdFactory(rec.cwd, o.initPath ? { initPromptFile: o.initPath } : undefined, socketPath, o.session);
 
-  const title = sideTitleFor(rec.project, rec.name);
+  const title = sideRecordTitle(rec);
   const pane = await runtime.newPane({ workspaceId, direction: o.direction, title });
 
-  // #782: mark the tab so the permission gate (commands/gate.ts) can identify a
-  // squadrant side session without a crew task id. Harmless for non-claude agents.
-  await runtime.sendToPane(pane, boundedLaunchLine(`cd ${shellQuote(rec.cwd)} && ${roleEnvPrefix(config.defaults.roles?.side?.env)}${isolatedSessionEnvPrefix()}${SIDE_SESSION_ENV}=1 SQUADRANT_SIDE_PROJECT=${shellQuote(rec.project)} SQUADRANT_SIDE_NAME=${shellQuote(rec.name)} ${agentCmd}`));
+  await runtime.sendToPane(pane, sideLaunchLine(rec, config, agentCmd));
   const preLaunchScreen = (await runtime.readPaneScreen(pane)) ?? "";
 
   // No task record and no crew lifecycle here, so nothing confirms delivery; the
@@ -309,9 +338,10 @@ export async function runSideSpawn(
   config: SquadrantConfig,
   deps: SideSpawnDeps,
 ): Promise<PaneRef> {
-  if (!SIDE_ROLES.includes(input.role as SideRole)) {
+  // A task's captain is opened from its task record, never by hand.
+  if (!SIDE_ROLES.includes(input.role as SideRole) || (input.role === "captain") !== !!input.plannerTask) {
     throw new Error(
-      `Unknown side role '${input.role}'. Valid roles: ${SIDE_ROLES.join(", ")}.`,
+      `Unknown side role '${input.role}'. Valid roles: ${SIDE_ROLES.filter((r) => r !== "captain").join(", ")}.`,
     );
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
@@ -325,8 +355,8 @@ export async function runSideSpawn(
   const unfinished = listSideRecords(root, input.project).filter((r) => r.state === "open");
 
   if (input.name) {
-    const wantTitle = sideTitleFor(input.project, input.name);
-    if (existingTitles.includes(wantTitle)) {
+    const wantTitle = sideRecordTitle({ project: input.project, name: input.name, role: input.role });
+    if (existing.some((s) => s.title === wantTitle)) {
       throw new Error(
         `Side session '${input.name}' already exists for ${input.project}.`,
       );
@@ -346,17 +376,20 @@ export async function runSideSpawn(
   // Debug sessions run in an isolated scratch git worktree so instrumentation
   // edits never touch the captain's checkout. Research sessions share the root
   // checkout. The #279 fix (cd into spawnCwd before launching CLI) applies to both.
-  const spawnCwd = input.role === "debug"
+  // A task's captain may write code itself, beside other captains: its own worktree too (#1298).
+  const spawnCwd = ownWorktree(input.role)
     ? addWorktree({
         repoRoot: proj.path,
         worktreeDir: config.defaults.worktreeDir ?? ".worktrees",
         project: input.project,
         name,
         base: resolveWorktreeBase(proj.path),
+        ...(input.plannerTask ? { reuse: true } : {}),
       })
     : proj.path;
 
-  const firstTurn = buildSideFirstTurn(
+  // A captain's topic is its whole brief; the handoff context of a side session is not for it.
+  const firstTurn = input.role === "captain" ? input.topic : buildSideFirstTurn(
     input.topic,
     input.project,
     input.role,
@@ -386,8 +419,9 @@ export async function runSideSpawn(
     topic: input.topic,
     agent: input.agent ?? "claude",
     cwd: spawnCwd,
-    ...(input.role === "debug" ? { branch: worktreeBranch(spawnCwd) ?? crewBranch(path.basename(spawnCwd).slice(input.project.length + 1)) } : {}),
+    ...(ownWorktree(input.role) ? { branch: worktreeBranch(spawnCwd) ?? crewBranch(path.basename(spawnCwd).slice(input.project.length + 1)) } : {}),
     ...(deps.watchBoot ? { sessionId: randomUUID() } : {}),
+    ...(input.plannerTask ? { plannerTask: input.plannerTask } : {}),
     state: "open",
     createdAt: now,
     lastActiveAt: now,
@@ -397,6 +431,7 @@ export async function runSideSpawn(
   } catch (e) {
     process.stderr.write(`(side record not written, this session cannot be resumed: ${(e as Error).message})\n`);
   }
+  await deps.beforeLaunch?.(rec);
 
   return launchSideTab(rec, config, deps, captain.id, {
     direction: input.direction ?? "tab",
@@ -413,7 +448,8 @@ export async function runSideSpawn(
  * pruned scratch worktree is recreated from its branch; a gone branch refuses.
  */
 export async function runSideResume(
-  input: { project: string; name: string; direction?: PanePlacement },
+  /** `message` (#1298): the resumed session's next turn. Absent ⇒ it opens idle. */
+  input: { project: string; name: string; direction?: PanePlacement; message?: string },
   config: SquadrantConfig,
   deps: SideSpawnDeps,
 ): Promise<PaneRef> {
@@ -430,15 +466,19 @@ export async function runSideResume(
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
   const surfaces = await deps.runtime.listSurfaces(captain.id);
-  if (surfaces.some((s) => s.title === sideTitleFor(rec.project, rec.name))) {
+  if (surfaces.some((s) => s.title === sideRecordTitle(rec))) {
     throw new Error(`Side session '${rec.name}' is already open in a tab. Use 'squadrant side send ${rec.project} ${rec.name}'.`);
   }
-  if (rec.role === "debug" && !fs.existsSync(rec.cwd)) {
+  if (ownWorktree(rec.role) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }
+  const initPath = input.message
+    ? writeSideInitPrompt({ stateRoot: root, project: rec.project, name: rec.name, text: frameMessage({ from: "daemon", project: rec.project, kind: "side.resume" }, input.message) }).initPath
+    : undefined;
   const pane = await launchSideTab(rec, config, deps, captain.id, {
     direction: input.direction ?? "tab",
     session: { kind: "resume", id: rec.sessionId },
+    ...(initPath ? { initPath } : {}),
   });
   writeSideRecord(root, { ...rec, lastActiveAt: new Date().toISOString() });
   return pane;

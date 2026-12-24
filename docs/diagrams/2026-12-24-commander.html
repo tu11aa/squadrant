@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commander — #1298 · squadrant</title>
+<style>
+  :root{--bg:#0b0e14;--panel:#121722;--line:#222c3d;--fg:#e6edf7;--dim:#8b9bb4;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff;--acc2:#bc8cff;--mono:ui-monospace,Menlo,monospace}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,Segoe UI,sans-serif;padding:40px 24px 80px}
+  .wrap{max-width:1100px;margin:0 auto}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 8px;border-left:3px solid var(--acc);padding-left:10px}
+  a{color:var(--acc)}.sub,.dim{color:var(--dim)}code{font-family:var(--mono);background:#161d2b;padding:2px 6px;border-radius:4px;color:var(--acc2);font-size:.9em}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  button{background:#161d2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;margin:3px;cursor:pointer;font:13px var(--mono)}
+  button:hover,button.on{border-color:var(--acc)}button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}@media(max-width:860px){.flow{grid-template-columns:1fr 1fr}}
+  .box{background:#0e131c;border:1px solid var(--line);border-radius:10px;padding:12px;opacity:.4;transition:opacity .2s,border-color .2s}.box.on{opacity:1;border-color:var(--acc)}
+  .box b{display:block;color:var(--acc)}.box small{color:var(--dim)}
+  #step{font:600 16px var(--mono);margin:10px 0 2px}#why{color:var(--dim);min-height:52px}
+  label{display:inline-block;margin:4px 14px 4px 0}select{background:#161d2b;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:13px var(--mono)}
+  #verdict{font:600 16px var(--mono);margin:14px 0 2px}
+  table{border-collapse:collapse;width:100%;margin-top:8px}td,th{border:1px solid var(--line);padding:7px 10px;text-align:left;font-size:14px;vertical-align:top}th{color:var(--dim)}
+  .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.scroll{overflow-x:auto}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Commander</h1>
+<p class="sub">#1298 · one commander per project, one captain per hard task, and records that answer "where am I?". Off by default. Text: <a href="../reference.md#commander-task-records-and-goals-1298">reference</a>, <a href="../specs/2026-12-24-commander-design.md">design</a>.</p>
+
+<h2>Follow it</h2>
+<div class="card">
+  <div id="scenes"></div>
+  <div style="margin-top:8px"><button id="prev">◀ back</button><button id="next">next ▶</button></div>
+  <div id="step" aria-live="polite"></div><div id="why"></div>
+  <div class="flow">
+    <div class="box" id="op"><b>operator</b>gives tasks, answers, says done<br><small>in the tab of the session that asks</small></div>
+    <div class="box" id="cmd"><b>commander</b>judges, files, answers status<br><small>the project's captain slot</small></div>
+    <div class="box" id="cap"><b>captain ⚓</b>plans one task, may split it<br><small>own tab, own worktree</small></div>
+    <div class="box" id="crew"><b>crew 🔧</b>builds one piece<br><small>asks its captain first</small></div>
+    <div class="box" id="door"><b>the door</b>one request for every change<br><small><code>planner-do</code>: who, through what, which words</small></div>
+    <div class="box" id="rec"><b>records + events</b>saved before anything starts<br><small>the only truth</small></div>
+    <div class="box" id="run"><b>daemon</b>opens sessions, delivers messages<br><small>each step recorded, with a retry</small></div>
+    <div class="box" id="read"><b>the read</b>everything a board draws<br><small><code>planner-board</code>: light and "waiting" computed</small></div>
+  </div>
+</div>
+
+<h2>Which column, and why?</h2>
+<div class="card">
+  <div>
+    <label>Stored stage <select id="stage"><option>backlog</option><option>planning</option><option selected>progress</option><option>done</option></select></label>
+    <label>Session says <select id="sess"><option>busy</option><option>idle</option><option>waiting</option><option>ended</option></select></label>
+    <label>Report <select id="rep"><option value="">none</option><option value="q-cap">a question for its captain</option><option value="q-op">a question for the operator</option><option value="plan">plan ready</option><option value="fin">finished</option></select></label>
+    <label><input type="checkbox" id="child"> it is a child task</label>
+  </div>
+  <p id="verdict"></p><p class="dim" id="because" style="margin:0"></p>
+</div>
+
+<h2>Who may do what</h2>
+<div class="scroll"><table>
+<tr><th>Action</th><th>Operator</th><th>Commander</th><th>Captain</th><th>Crew</th></tr>
+<tr><td>Mark a task done, send back, drop</td><td class="ok">yes</td><td class="warn">only with the operator's words</td><td class="bad">no</td><td class="bad">no</td></tr>
+<tr><td>Accept a plan</td><td class="ok">yes</td><td class="warn">only with the operator's words</td><td class="warn">after the operator typed in its tab</td><td class="bad">no</td></tr>
+<tr><td>Start a session for a task</td><td class="ok">yes</td><td class="ok">yes</td><td class="warn">crews for its own task</td><td class="bad">no</td></tr>
+<tr><td>Answer a crew's question</td><td class="ok">yes</td><td class="bad">no</td><td class="ok">its own crews</td><td class="bad">no</td></tr>
+<tr><td>File a task in the backlog</td><td class="ok">yes</td><td class="ok">yes</td><td class="ok">yes</td><td class="ok">yes</td></tr>
+</table></div>
+<p class="dim">Checked in the daemon. Who asks comes from the session's environment and id: it stops mistakes, not a hostile process.</p>
+</div>
+<script>
+var S={
+ 'a hard task':[['op','“Build a returns flow, start now.”','The operator tells the commander in plain words.'],['cmd','reads the text and says: hard, several parts','It gives one line of reason. It does not plan and does not study the code.'],['door','task.create, start','The request says who asked and through what.'],['rec','the task and its first step are saved','From here a crash or a restart cannot lose it.'],['run','opens a captain','The step is on the record: starting, then waiting for the session to pick it up. A failure keeps the task, with the reason and a retry.'],['cap','picks it up, plans with the operator in its own tab','The commander is out of the way.'],['read','“plan ready” waits for the operator','Nobody moved it there: the report of the captain did.']],
+ 'an easy task':[['op','“Fix the rounding, due today.”',''],['cmd','easy: one clear change',''],['rec','saved, In progress','No planning step.'],['run','opens a crew',''],['crew','builds it and reports finished',''],['read','“finished” waits for the operator','A crew never marks a task done.'],['op','“The rounding is done.”','The commander passes these words on; the event keeps them.']],
+ 'a crew asks':[['crew','“Which rounding rule?”','A crew asks its captain, never the operator first.'],['rec','a question, for its captain','It does not count as waiting for the operator.'],['cap','knows it from the plan and answers','The operator never hears of it.'],['crew','“Drop the old column?”',''],['cap','not sure: passes it up','With what it would choose.'],['read','now it waits for the operator','Both tabs are named.'],['op','answers in either tab',''],['run','shows the answer to the other one','Nobody answers twice.']],
+ 'the goal moves':[['op','“Move that goal to this month.”',''],['door','goal.edit','The change is an event of the goal.'],['rec','new last day',''],['run','tells each session of a linked task once','One line: the goal, days left, progress, fit the scope to the time.'],['cap','plans for the new date',''],['crew','told the same','Finished work is left alone.']],
+ 'your own session':[['op','works in an ordinary session, then /squadrant:take-task',''],['door','session.take','With its session id. The daemon checks that this session runs, and in this project.'],['rec','the task is held at once',''],['run','at the end of the turn: restarts it in the same tab','Same conversation, now with the role in its system prompt. Never while a dialog is open or text is unsent.'],['cap','goes on as the captain','Or as a crew, when the task is easy.']],
+ 'the machine restarts':[['run','stops in the middle of starting a session',''],['rec','the task is there, the step says “running”',''],['run','comes back and marks that step failed','A start that was cut off cannot be trusted.'],['read','“could not start”, with the reason',''],['op','“Try again.”','Or: put it back in the backlog.'],['run','goes on from that step','If the session turns out to be at work already, the failure clears by itself.']]
+};
+var scene=Object.keys(S)[0],i=0,$=function(x){return document.getElementById(x)};
+Object.keys(S).forEach(function(k){var b=document.createElement('button');b.textContent=k;b.onclick=function(){scene=k;i=0;draw()};$('scenes').appendChild(b)});
+function draw(){var s=S[scene][i];[].forEach.call(document.querySelectorAll('.box'),function(b){b.classList.toggle('on',b.id===s[0])});[].forEach.call($('scenes').children,function(b){b.classList.toggle('on',b.textContent===scene)});
+ $('step').textContent=(i+1)+'/'+S[scene].length+'  '+$(s[0]).querySelector('b').textContent+': '+s[1];$('why').textContent=s[2]}
+$('next').onclick=function(){i=(i+1)%S[scene].length;draw()};$('prev').onclick=function(){i=(i+S[scene].length-1)%S[scene].length;draw()};
+function verdict(){var st=$('stage').value,se=$('sess').value,r=$('rep').value,c=$('child').checked,col=st,why='The stored stage. Nothing asks for the operator.';
+ var open=st==='planning'||st==='progress';
+ if(!open)why=st==='done'?'Only the word of the operator brought it here.':'Nobody works on it.';
+ else if(r==='q-op'){col='waiting for you';why='A question only the operator can answer.'}
+ else if(r==='fin'&&!c){col='waiting for you';why='Finished work waits for the word of the operator.'}
+ else if(r==='fin'){why='Finished, and its captain checks it first.'}
+ else if(r==='plan'&&st==='planning'){col='waiting for you';why='A plan waits for a yes.'}
+ else if(r==='q-cap'){why='Asked its captain. The operator is not needed yet.'}
+ else if(se==='waiting'){col='waiting for you';why='A dialog is open in its tab.'}
+ else if(se==='ended'&&!c){col='waiting for you';why='Its session is gone and can be resumed.'}
+ else if(se==='ended'){why='Its session is gone; its captain takes care of that.'}
+ $('verdict').textContent='→ '+col;$('verdict').className=col==='waiting for you'?'warn':col==='done'?'ok':'';$('because').textContent=why}
+['stage','sess','rep','child'].forEach(function(x){$(x).onchange=verdict});draw();verdict();
+</script>
+</body></html>

@@ -51,7 +51,6 @@ Skip if the repo already has content or the user wants to scaffold separately.
 
 ```bash
 squadrant projects add <repo-name> <parent-dir>/<repo-name> \
-  --captain "⚓ <repo-name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```

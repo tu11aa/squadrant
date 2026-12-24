@@ -10,6 +10,7 @@ import {
   saveProjectOverride,
   DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot,
+  workspaceTitles,
 } from "@squadrant/shared";
 import type { SquadrantConfig, Effort } from "@squadrant/shared";
 import { appendCaptainMessage } from "@squadrant/core";
@@ -79,7 +80,7 @@ export function effortScopeLabel(projectName?: string): string {
 
 /** Minimal slice of RuntimeDriver used to resolve captain status. */
 interface EffortNotifyDriver {
-  status(nameOrId: string): Promise<{ id: string } | null>;
+  status(nameOrId: string | readonly string[]): Promise<{ id: string } | null>;
 }
 
 /** Resolve a path through symlinks; fall back to a plain resolve if it
@@ -128,7 +129,7 @@ export async function notifyCaptainsOfEffort(
     }
 
     try {
-      const ref = await driver.status(proj.captainName);
+      const ref = await driver.status(workspaceTitles(projName, proj));
       if (ref) {
         await append(projName, notice);
       }

@@ -1,4 +1,4 @@
-import type { SquadrantConfig } from "@squadrant/shared";
+import { workspaceTitle, type SquadrantConfig } from "@squadrant/shared";
 import type { TaskRecord } from "@squadrant/shared";
 import type { ComponentHealth, HealthState } from "@squadrant/core";
 
@@ -83,7 +83,7 @@ export async function readAllStatuses(deps: ReadStatusDeps): Promise<ProjectStat
         project: name,
         state: deriveRowState(tasks, captainState),
         lastChecked: new Date().toISOString(),
-        captainWorkspace: project.captainName,
+        captainWorkspace: workspaceTitle(name, project),
         excerpt: buildExcerpt(tasks),
       });
     } catch {
@@ -91,7 +91,7 @@ export async function readAllStatuses(deps: ReadStatusDeps): Promise<ProjectStat
         project: name,
         state: "offline",
         lastChecked: new Date().toISOString(),
-        captainWorkspace: project.captainName,
+        captainWorkspace: workspaceTitle(name, project),
         excerpt: "",
       });
     }

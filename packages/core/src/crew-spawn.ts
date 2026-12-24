@@ -29,6 +29,8 @@ import {
   removeGeneratedWorktreeFiles,
   TERMINAL_STATES,
   crewSessionName,
+  workspaceTitle,
+  workspaceTitles,
   resolveRouterModel,
   type ThinkingLevel,
   type BackendMode,
@@ -165,6 +167,8 @@ export interface CrewSpawnInput {
    *  enabling the crew to `Read ./<basename>` without hunting the main checkout (#458).
    *  Ignored for --shared spawns and when absent. */
   taskFile?: string;
+  /** #1298: go on in this crew name's worktree when a first try left one. */
+  reuseWorktree?: boolean;
 }
 
 // ─── CrewSpawnDeps ───────────────────────────────────────────────────────────
@@ -629,10 +633,10 @@ export async function runCrewSpawn(
     throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
   }
 
-  const captain = await deps.runtime.status(proj.captainName);
+  const captain = await deps.runtime.status(workspaceTitles(input.project, proj));
   if (!captain) {
     throw new Error(
-      `Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${input.project}' first.`,
+      `Workspace '${workspaceTitle(input.project, proj)}' is not running. Run 'squadrant launch ${input.project}' first.`,
     );
   }
 
@@ -693,6 +697,7 @@ export async function runCrewSpawn(
         project: input.project,
         name,
         base,
+        ...(input.reuseWorktree ? { reuse: true } : {}),
       })
     : proj.path;
 
@@ -1011,9 +1016,9 @@ export async function runCrewResume(
 ): Promise<{ pane: PaneRef & { title: string }; task: TaskRecord; state: "awaiting-input" | "working" }> {
   const proj = config.projects[input.project];
   if (!proj) throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
-  const captain = await deps.runtime.status(proj.captainName);
+  const captain = await deps.runtime.status(workspaceTitles(input.project, proj));
   if (!captain) {
-    throw new Error(`Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${input.project}' first.`);
+    throw new Error(`Workspace '${workspaceTitle(input.project, proj)}' is not running. Run 'squadrant launch ${input.project}' first.`);
   }
   const tasks = await deps.listTasks(input.project);
   const task = findCrewTask(tasks, input.target);

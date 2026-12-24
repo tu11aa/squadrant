@@ -25,7 +25,7 @@ describe("captain restart (#1179)", () => {
 
   it("says what each mode does, and when one is already in progress", () => {
     expect(restartResultLine("demo", { status: "queued", mode: "quick" })).toMatch(/only the captain .* crews and other tabs keep running/);
-    expect(restartResultLine("demo", { status: "queued", mode: "fresh", note: "no stop adapter for opencode — falling back to a fresh (whole-workspace) restart" })).toMatch(/closes the captain workspace.*no stop adapter/);
+    expect(restartResultLine("demo", { status: "queued", mode: "fresh", note: "no stop adapter for opencode — falling back to a fresh (whole-workspace) restart" })).toMatch(/closes the workspace.*no stop adapter/);
     expect(restartResultLine("demo", { status: "pending", mode: "quick", phase: "stopping" })).toMatch(/already in progress \(stopping\)/);
   });
 });

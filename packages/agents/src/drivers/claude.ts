@@ -42,7 +42,7 @@ export function createClaudeDriver(): AgentDriver {
       // and cmux's wrapper skips injecting its own when one is explicit.
       // #1064/#1065: a resume reopens that recorded session instead.
       if (opts.resumeSessionId) {
-        cmd += ` --resume ${opts.resumeSessionId}`;
+        cmd += ` --resume ${opts.resumeSessionId}${opts.freshSystemPrompt ? " --system-prompt-snapshot off" : ""}`;
       } else if (opts.sessionId) {
         cmd += ` --session-id ${opts.sessionId}`;
       }

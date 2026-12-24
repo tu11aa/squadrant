@@ -8,7 +8,7 @@ import { execSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
-import { loadConfig, isolatedConfigDir, runtimeDir, stateRoot as defaultStateRoot, sessionsPath, legacySessionsPath, resolveHome, ensureWorkspace, resolveCaptainChannelMode, captainSessionName, parseThinkingLevel, isBackendMode, THINKING_LEVELS } from "@squadrant/shared";
+import { loadConfig, isolatedConfigDir, runtimeDir, stateRoot as defaultStateRoot, sessionsPath, legacySessionsPath, resolveHome, ensureWorkspace, resolveCaptainChannelMode, captainSessionName, slotRole, slotTabTitles, workspaceTitle, workspaceTitles, type SlotRole, parseThinkingLevel, isBackendMode, THINKING_LEVELS } from "@squadrant/shared";
 import type { BackendMode, ModelRoutingConfig, ThinkingLevel } from "@squadrant/shared";
 import { ensureClaudeTrust, trustSpellings } from "../lib/claude-trust.js";
 import {
@@ -81,9 +81,9 @@ export function resolveCaptainSocketPath(
 // launchOne is claude-only for captains today (agents without this
 // capability just never see the flag). Purely cosmetic (unlike the socket
 // path), so a missing project name yields no name rather than throwing.
-export function resolveCaptainSessionName(agentName: string, projectName: string | undefined): string | undefined {
+export function resolveCaptainSessionName(agentName: string, projectName: string | undefined, role: SlotRole = "captain"): string | undefined {
   if (agentName !== "claude" || !projectName) return undefined;
-  return captainSessionName(projectName);
+  return captainSessionName(projectName, role);
 }
 
 /** #786: resume is explicit and agent-matched — never `-c` (spec §2 test 9).
@@ -160,6 +160,9 @@ export function ensureCmuxReady(headless: boolean): void {
   process.exit(0);
 }
 
+/** The commander only reads records and routes; `defaults.roles.commander` overrides this. */
+const COMMANDER_MODEL = "sonnet";
+
 const SIDE_RESUME_CAPTAIN_WAIT_MS = 60_000;
 
 /** Poll until a claude session has registered on `socketPath` (its session is chosen), or the timeout passes. */
@@ -174,12 +177,12 @@ export async function waitForClaudeRegistration(socketPath: string, timeoutMs: n
 
 export const launchCommand = new Command("launch")
   .description(
-    "Launch a project captain (with project arg) or all captains (--all). Use `squadrant command` for one-shot Command tasks.",
+    "Launch a project's workspace with its captain or commander (with project arg), or every project's (--all). Use `squadrant command` for one-shot Command tasks.",
   )
-  .argument("[project]", "Project name to launch captain for")
+  .argument("[project]", "Project to launch")
   .option("--fresh", "Start a new session instead of resuming the last one")
   .option("--keep", "Resume the latest session even on a new day / after a template change")
-  .option("--all", "Launch all captain workspaces")
+  .option("--all", "Launch every project's workspace")
   .option("--headless", "Skip the interactive cmux-app requirement (used by the daemon to boot captains without a terminal)")
   .option("--agent <name>", "Override captain agent for this launch (claude|codex|gemini|opencode); takes precedence over defaults.roles.captain.agent")
   .option("--model <name>", "Override captain model for this launch; takes precedence over defaults.roles.captain.model")
@@ -237,12 +240,21 @@ export const launchCommand = new Command("launch")
       pinToTop = false,
       projectName?: string,
     ): Promise<void> {
-      const roleConfig = config.defaults.roles?.[role as keyof NonNullable<typeof config.defaults.roles>];
+      // #1298: the commander sits in the project's captain slot: same workspace, mailbox and restart, its own role file.
+      const commander = role === "captain" && !!projectName && config.projects[projectName]?.commander === true;
+      const roleFile = commander ? "commander" : role;
+      const proj = projectName ? config.projects[projectName] : undefined;
+      const roleConfig = config.defaults.roles?.[roleFile as keyof NonNullable<typeof config.defaults.roles>];
       const { agentName, model, thinking } = resolveLaunchAgent(
         { agent: opts.agent, model: opts.model, thinking: thinkingOverride },
         roleConfig,
-        config.defaults.models?.[role as keyof ModelRoutingConfig],
+        commander ? COMMANDER_MODEL : config.defaults.models?.[role as keyof ModelRoutingConfig],
       );
+      if (commander && agentName !== "claude") {
+        console.error(chalk.red(`\n  ✘ the commander runs on claude only for now ('${projectName}' asks for ${agentName}). Set defaults.roles.commander.agent to claude, or 'squadrant commander off ${projectName}'.\n`));
+        hadFailure = true;
+        return;
+      }
       // #772 follow-up: resolve the launch backend the same way crew spawn does
       // (explicit --backend > roles.<role>.backend > native; role backend only
       // when the resolved agent is claude, since direct/proxy are claude-only).
@@ -272,7 +284,9 @@ export const launchCommand = new Command("launch")
       }
 
       let initialPrompt: string | undefined;
-      if (role === "captain") {
+      if (commander) {
+        initialPrompt = "Call planner_status and tell the operator in short where the project stands: what waits for them first, then what is in work and the open goals. Then wait.";
+      } else if (role === "captain") {
         initialPrompt = "Run your startup checklist: use the squadrant:captain-startup skill, complete all startup steps, then report ready.";
       } else if (role === "command") {
         initialPrompt = "Run your startup checklist: use the squadrant:command-ops skill, complete your daily briefing, then report ready.";
@@ -373,7 +387,12 @@ export const launchCommand = new Command("launch")
         const captainSock = resolveCaptainSocketPath(captainChannelEnabled, projectName, workspaceName);
         const launchOpts: LaunchOneOpts = {
           workspaceName,
+          ...(projectName ? {
+            titles: { workspace: workspaceTitles(projectName, proj), tab: slotTabTitles(projectName, proj) },
+            sessionKey: proj?.captainName,
+          } : {}),
           role,
+          ...(commander ? { roleFile } : {}),
           cwd,
           forceFreshOverride: opts.fresh,
           keepOverride: opts.keep,
@@ -401,16 +420,17 @@ export const launchCommand = new Command("launch")
             const captainResumeId = !agentFresh && agentName === "claude" && role === "captain" && projectName
               ? captainResumeSessionId(projectName, new Set(listSideRecords(stateRoot, projectName).flatMap((r) => (r.sessionId ? [r.sessionId] : []))))
               : undefined;
-            const agentCmd = buildAgentCmd(agentName, registry, role, agentFresh || !!captainResumeId,
+            const agentCmd = buildAgentCmd(agentName, registry, roleFile, agentFresh || !!captainResumeId,
               route?.permissionMode ?? permissionMode,
               route?.model ?? model,
               TEMPLATES_DIR,
               captainSock,
-              resolveCaptainSessionName(agentName, projectName),
+              resolveCaptainSessionName(agentName, projectName, commander ? "commander" : "captain"),
               thinking,
               captainBoot,
               route?.settingsPath);
-            const baseCmd = (captainResumeId ? withClaudeResume(agentCmd, captainResumeId) : agentCmd) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
+            // #1298: a resumed claude keeps its first system prompt unless told not to.
+            const baseCmd = (captainResumeId ? withClaudeResume(agentCmd, captainResumeId) + (commander ? " --system-prompt-snapshot off" : "") : agentCmd) + (launchArgPrompt ? ` ${shellQuote(launchArgPrompt)}` : "");
             // #828 P6-C phase 2: gate on + engine=auto-gate + credential present
             // ⇒ launch the opencode captain through the package's opencode
             // adapter instead of the bare command above (decision computed
@@ -438,7 +458,7 @@ export const launchCommand = new Command("launch")
           onFreshReason: (reason) => console.log(chalk.cyan(`  ↻ ${reason}`)),
           onStoppingStale: (name) => console.log(chalk.yellow(`  Closing stale workspace '${name}' for fresh start`)),
           onAlreadyExists: (name) => {
-            console.log(chalk.yellow(`  Workspace '${name}' already exists — leaving it as is`));
+            console.log(chalk.yellow(`  Workspace '${name}' is already open — the session in it was not restarted`));
             if (!projectName || !isOpencodeCaptain) return;
             // #797: an existing workspace is NOT respawned, so the port we
             // allocated above was never bound. Refresh the record from the LIVE
@@ -526,13 +546,13 @@ export const launchCommand = new Command("launch")
 
     if (opts.all) {
       // Launch all captains. Command is no longer auto-launched (#42).
-      console.log(chalk.bold("\nLaunching all captain workspaces\n"));
+      console.log(chalk.bold("\nLaunching all project workspaces\n"));
 
       for (const [name, proj] of Object.entries(config.projects)) {
         const projPath = resolveHome(proj.path);
         ensureWorkspace(name); // #983: exchange dir; no Obsidian spoke scaffold
-        console.log(chalk.bold(`\n  Captain: ${proj.captainName} (${name})`));
-        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
+        console.log(chalk.bold(`\n  Workspace: ${workspaceTitle(name, proj)} (${name}, ${slotRole(proj)})`));
+        await launchOne(workspaceTitle(name, proj), "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
       }
       console.log("");
     } else if (!project) {
@@ -553,7 +573,7 @@ export const launchCommand = new Command("launch")
       const sessions = loadSessions(sessionsPath(), legacySessionsPath());
       const entries: CaptainEntry[] = Object.entries(config.projects).map(([name, proj]) => ({
         projectName: name,
-        captainName: proj.captainName,
+        captainName: workspaceTitle(name, proj),
         lastLaunched: sessions.workspaces[proj.captainName]?.lastLaunched ?? null,
       }));
 
@@ -564,7 +584,7 @@ export const launchCommand = new Command("launch")
         return;
       }
 
-      console.log(chalk.bold(`\nLaunching ${selected.length} captain workspace(s) in parallel\n`));
+      console.log(chalk.bold(`\nLaunching ${selected.length} workspace(s) in parallel\n`));
 
       // Create workspace dirs + launch in parallel (different directories, safe).
       await Promise.all(selected.map(async (name) => {
@@ -573,13 +593,13 @@ export const launchCommand = new Command("launch")
 
         ensureWorkspace(name); // #983: exchange dir; no Obsidian spoke scaffold
 
-        console.log(chalk.bold(`\n  Captain: ${proj.captainName} (${name})`));
-        await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
+        console.log(chalk.bold(`\n  Workspace: ${workspaceTitle(name, proj)} (${name}, ${slotRole(proj)})`));
+        await launchOne(workspaceTitle(name, proj), "captain", projPath, config.defaults.permissions?.captain || "auto", true, name);
       }));
 
       console.log("");
     } else {
-      // Launch captain workspace for a project
+      // Launch the workspace of a project
       if (!config.projects[project]) {
         console.error(
           chalk.red(
@@ -596,10 +616,10 @@ export const launchCommand = new Command("launch")
 
       console.log(
         chalk.bold(
-          `\nLaunching captain workspace for '${project}' (${proj.captainName})\n`,
+          `\nLaunching the workspace of '${project}' (${workspaceTitle(project, proj)}) with its ${slotRole(proj)}\n`,
         ),
       );
-      await launchOne(proj.captainName, "captain", projPath, config.defaults.permissions?.captain || "auto", true, project);
+      await launchOne(workspaceTitle(project, proj), "captain", projPath, config.defaults.permissions?.captain || "auto", true, project);
     }
 
     // #520: surface a real launch failure (e.g. cmux spawn error) as a non-zero

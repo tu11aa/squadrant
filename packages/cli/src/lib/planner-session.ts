@@ -1,0 +1,152 @@
+// #1298: opening, reopening, messaging and closing the session that holds a task. Runs as `squadrant task _…`,
+// started by the daemon (planner-host.ts): the drivers live at the CLI edge.
+import { existsSync } from "node:fs";
+import {
+  loadConfig, stateRoot, type PlannerHolder, type PlannerTask,
+} from "@squadrant/shared";
+import {
+  deliverToSession, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
+  runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeSideInitPrompt, writeSideRecord,
+  type SideRecord,
+} from "@squadrant/core";
+import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
+import { cmuxLocal, createCmuxDriver, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
+import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
+import { squadrantdCall } from "../commands/crew-control.js";
+import { sideDeps } from "../commands/side.js";
+import { plannerBrief } from "./planner-client.js";
+import { withSessionDelivery } from "./session-delivery-factory.js";
+
+const setHolder = (t: PlannerTask, holder: Partial<PlannerHolder>, inPlace = false) =>
+  squadrantdCall({ kind: "planner-holder", project: t.project, task: t.id, holder, inPlace });
+
+/** A session that never wrote a line has nothing to reopen. */
+const hasConversation = (h: PlannerHolder | undefined): boolean => {
+  const file = h?.sessionId && h.cwd ? deriveTranscriptPath(h.sessionId, h.cwd) : null;
+  return !!file && existsSync(file);
+};
+
+/** The side record of a task's session; made now for a session the operator opened. */
+export function sideRecordOf(t: PlannerTask): SideRecord {
+  const h = t.holder!;
+  const base = h.side ?? sessionName(t.id, t.title);
+  // A record of that name may belong to another session that held the task before; its conversation stays its own.
+  let name = base;
+  for (let n = 2; ; n++) {
+    const known = readSideRecord(stateRoot(), t.project, name);
+    if (!known) break;
+    if (known.sessionId === h.sessionId) return known;
+    name = `${base}-${n}`;
+  }
+  const now = new Date().toISOString();
+  const rec: SideRecord = {
+    name, project: t.project, role: h.role === "captain" ? "captain" : "crew", topic: t.title, agent: h.agent,
+    cwd: h.cwd ?? loadConfig().projects[t.project].path, ...(h.sessionId ? { sessionId: h.sessionId } : {}), plannerTask: t.id,
+    state: "open", createdAt: now, lastActiveAt: now,
+  };
+  writeSideRecord(stateRoot(), rec);
+  return rec;
+}
+
+/** Open the task's session: reopen the recorded conversation, else a new captain or crew with the brief. */
+export async function startTaskSession(project: string, id: string): Promise<void> {
+  const { task: t, brief } = await plannerBrief(project, id);
+  if (hasConversation(t.holder)) return resumeTaskSession(project, id);
+  const name = sessionName(t.id, t.title);
+  if ((t.setup?.as ?? t.holder?.role) !== "captain") {
+    const input = await buildCrewSpawnInput(project, brief, { name }, false);
+    await runCrewSpawn(input, { plannerTask: t.id });
+    return;
+  }
+  const agent = loadConfig().defaults.roles?.captain?.agent ?? "claude";
+  if (agent !== "claude") throw new Error(`a task's captain needs an agent whose session can be reopened; '${agent}' cannot (set defaults.roles.captain.agent to claude)`);
+  // A first try that never got a conversation left its record behind (one that has a conversation is reopened above).
+  const stale = readSideRecord(stateRoot(), project, name);
+  if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
+  const { config, deps } = sideDeps(project, agent, "captain", brief, name);
+  await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
+    ...deps,
+    beforeLaunch: async (rec) => {
+      const model = config.defaults.roles?.captain?.model ?? config.defaults.models?.captain;
+      await setHolder(t, { role: "captain", name, side: name, agent, sessionId: rec.sessionId, cwd: rec.cwd, ...(model ? { model } : {}) });
+    },
+  });
+}
+
+export async function resumeTaskSession(project: string, id: string, message?: string): Promise<void> {
+  const { task: t } = await plannerBrief(project, id);
+  const h = t.holder;
+  if (!h) throw new Error(`${id} has no session`);
+  if (h.crewTaskId) { await runCrewResume(project, h.crewTaskId, message ? { message } : {}); return; }
+  const rec = sideRecordOf(t);
+  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic, rec.name);
+  // From here on it runs in a tab squadrant opened.
+  await setHolder(t, { role: h.role === "captain" ? "captain" : "crew", name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd });
+  await coreRunSideResume({ project, name: rec.name, ...(message ? { message } : {}) }, config, deps);
+}
+
+/** The line that restarts the operator's own session, in the tab it runs in, into the role of its task. */
+export async function roleLaunchLine(project: string, id: string): Promise<string> {
+  const { task: t, brief } = await plannerBrief(project, id);
+  const rec = sideRecordOf(t);
+  const { config, deps } = sideDeps(project, rec.agent, rec.role, rec.topic, rec.name);
+  const socket = pinSideSocket(rec);
+  const { initPath } = writeSideInitPrompt({
+    stateRoot: stateRoot(), project, name: rec.name,
+    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.\n\n${brief}`),
+  });
+  await setHolder(t, { role: t.holder!.role, name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd }, true);
+  if (t.holder?.pane) {
+    // Its tab was named by the operator's shell; from now on it is found by its task.
+    try { await cmuxLocal(["rename-tab", "--workspace", t.holder.pane.workspaceId, "--surface", t.holder.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* the name is only for people */ }
+  }
+  return `${LAUNCH_LINE_MARKER}${sideLaunchLine(rec, config, deps.agentCmdFactory(rec.cwd, { initPromptFile: initPath }, socket, { kind: "resume", id: rec.sessionId! }))}`;
+}
+
+export async function deliverToTask(project: string, id: string, from: string, text: string): Promise<void> {
+  const { task: t } = await plannerBrief(project, id);
+  const h = t.holder;
+  if (!h) throw new Error(`${id} has no session`);
+  if (h.crewTaskId) {
+    try {
+      // A state warning says the crew's record lags behind; the message itself has arrived.
+      const r = await runCrewSend(project, h.name, text);
+      if (r.stateWarning) console.error(r.stateWarning);
+    } catch (e) {
+      // Held at a prompt in the crew's session: a person decides there. Sending it again would only stack prompts.
+      if (!/^Message to crew '.*' is held: /.test((e as Error).message)) throw e;
+      console.error((e as Error).message);
+    }
+    return;
+  }
+  const socket = h.side ? sideSocketPath(project, h.side) : h.socket;
+  if (!socket) throw new Error("the session has no address");
+  const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, loadConfig());
+  await withSessionDelivery(
+    runtime,
+    (d) => deliverToSession({ workspaceId: "", surfaceId: id }, socket, true, frameMessage({ from, project, kind: "task.message", task: id }, text), d),
+    h.side ? { target: { role: "side", project, name: h.side }, label: `task ${project}/${id}` } : undefined,
+  );
+}
+
+/** Close the tab (or only end the session, in a tab the operator opened). The record, the conversation and the worktree stay, so the task can be resumed. */
+export async function closeTaskSession(project: string, id: string): Promise<void> {
+  const { task: t } = await plannerBrief(project, id);
+  const h = t.holder;
+  if (!h) throw new Error(`${id} has no session`);
+  if (h.crewTaskId) { await runCrewClose(project, h.name); return; }
+  const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  const title = h.side ? sideRecordTitle({ project, name: h.side, role: h.role }) : undefined;
+  const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title);
+  if (pane) { await runtime.closePane(pane); return; }
+  // The tab is the operator's own: end the session and leave the tab with its shell.
+  const running = listClaudeSessions().find((s) => s.id === h.sessionId && s.status !== "stale");
+  if (!running?.pid) throw new Error("its session was not found");
+  process.kill(running.pid, "SIGTERM");
+}
+
+export async function pickForTask(project: string, id: string, option: string): Promise<void> {
+  const { task: t } = await plannerBrief(project, id);
+  if (!t.holder?.crewTaskId) throw new Error(`${id} is not held by a crew`);
+  await runCrewAnswer(project, t.holder.name, option);
+}

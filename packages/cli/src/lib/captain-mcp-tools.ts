@@ -1,9 +1,9 @@
 // Captain-side tools of `squadrant mcp` (#1029). Each tool calls the same function its CLI command runs; this file is
 // only the tool table, the argument plumbing and the role filter. Tools are listed only to a captain session
-// (SQUADRANT_ROLE=captain, no crew id): crews see `crew_signal_*` alone; thread, side and plain sessions see no tools (#1103).
+// (SQUADRANT_ROLE=captain, no crew id): a commander and the sessions that hold a task see the task-record tools (#1298), crews see `crew_signal_*` alone; thread, side and plain sessions see no tools (#1103).
 // Deliberately absent (operator in the loop): crew approve/merge, crew answer, crew close --force, config/profile edits.
 import { stripVTControlCharacters } from "node:util";
-import { loadConfig, stateRoot } from "@squadrant/shared";
+import { loadConfig, slotRole, stateRoot } from "@squadrant/shared";
 import { resolveCurrentProject, readUndelivered, crewSendLine, crewSignalToolList, callCrewSignalTool, type CrewSignalToolResult } from "@squadrant/core";
 import {
   buildCrewSpawnInput, runCrewSpawn, crewSendGuard, runCrewSend, crewListLines, runCrewRead, readCrewMsg, runCrewClose, crewCompactQueuedLine,
@@ -20,13 +20,16 @@ import { projectStatusRows } from "../commands/status.js";
 import { queryHealth } from "../commands/health-view.js";
 import { runRulesSearch, renderSearch } from "../commands/rules.js";
 import { tailLines } from "../commands/crew-output.js";
+import { createPlannerTools, type PlannerMcpRole } from "./planner-mcp-tools.js";
 
-export type McpRole = "crew" | "captain" | "other";
+export type McpRole = "crew" | "captain" | PlannerMcpRole | "other";
 
 /** Crew wins over captain; anything unrecognised (thread, side, plain) is "other" and gets no tools. */
 export function mcpRole(env: NodeJS.ProcessEnv = process.env): McpRole {
   if (env.SQUADRANT_CREW_TASK_ID) return "crew";
-  return env.SQUADRANT_ROLE === "captain" ? "captain" : "other";
+  if (env.SQUADRANT_PLANNER_TASK) return env.SQUADRANT_PLANNER_ROLE === "captain" ? "task-captain" : "task-crew";
+  if (env.SQUADRANT_ROLE !== "captain") return "other";
+  return env.SQUADRANT_COMMANDER === "1" ? "commander" : "captain";
 }
 
 /** The real functions behind the tools; tests pass fakes. */
@@ -36,13 +39,13 @@ export const realDeps = {
   runSideSpawn, runSideSend, runSideResume, runPing, runDispatch, runCaptainCompact,
   runRulesSearch, readUndelivered,
   /** The session's own project (from cwd), or null. */
-  currentProject: (): string | null => resolveCurrentProject(loadConfig()),
+  currentProject: (): string | null => process.env.SQUADRANT_SIDE_PROJECT ?? resolveCurrentProject(loadConfig()),
   /** One row per registered project. */
   statusRows: async (): Promise<string[]> => projectStatusRows(loadConfig(), await queryHealth()),
 };
 export type CaptainDeps = typeof realDeps;
 
-type Field = { type: "string" | "number" | "boolean" | "array"; description: string };
+type Field = { type: "string" | "number" | "boolean" | "array" | "object"; description: string };
 type Args = Record<string, unknown>;
 
 interface CaptainTool {
@@ -233,7 +236,7 @@ export function createCaptainTools(): CaptainTool[] {
       description: "Fire-and-forget message into another project's captain. Same as `squadrant ping`.",
       fields: { project: TARGET, message: { type: "string", description: "Message to deliver." } },
       async run(a, p, d) {
-        return formatPingResult(p, await d.runPing(p, need(a, "message")));
+        return formatPingResult(p, await d.runPing(p, need(a, "message")), slotRole(loadConfig().projects[p]));
       },
     },
     {
@@ -292,12 +295,38 @@ export function createCaptainTools(): CaptainTool[] {
 
 const CAPTAIN_TOOLS = createCaptainTools();
 
+/** #1298: what a commander and a task's captain keep of the captain tools. The commander starts sessions only through the records. */
+const COMMANDER_KEEPS = new Set(["captain_compact", "status", "rules_search", "check_inbox"]);
+const TASK_CAPTAIN_KEEPS = new Set(["crew_spawn", "crew_send", "crew_list", "crew_tasks", "crew_read", "crew_compact", "crew_close", "crew_resume", "rules_search"]);
+
+/** `crew_spawn` of a task's captain: the crew becomes a child task. */
+const childSpawn = (t: CaptainTool): CaptainTool => ({
+  ...t,
+  required: ["task", "title"],
+  description: "Spawn a crew for one step of your task. The daemon records it as a child task and its reports come to you. Same as `squadrant crew spawn`.",
+  fields: { ...t.fields, title: { type: "string", description: "A short title for the task record, as the operator would name it." }, step: { type: "string", description: "The step of your plan it does, e.g. 2.1 (2.1 and 2.2 run side by side)." }, task_id: { type: "string", description: "An existing child task for this crew (default: a new one)." } },
+  async run(a, p, d) {
+    const agent = str(a, "agent");
+    const input = await d.buildCrewSpawnInput(p, need(a, "task"), { name: str(a, "name"), agent, model: str(a, "model"), thinking: str(a, "thinking"), backend: str(a, "backend"), shared: bool(a, "shared"), approval: bool(a, "approval") }, agent !== undefined);
+    const pane = await d.runCrewSpawn(input, { step: str(a, "step"), plannerTask: str(a, "task_id"), title: need(a, "title") });
+    return `✔ Crew '${pane.title}' spawned (${pane.surfaceId})`;
+  },
+});
+
+function toolsFor(role: Exclude<McpRole, "crew" | "other">): CaptainTool[] {
+  if (role === "captain") return CAPTAIN_TOOLS;
+  const own = createPlannerTools(role) as unknown as CaptainTool[];
+  if (role === "commander") return [...own, ...CAPTAIN_TOOLS.filter((t) => COMMANDER_KEEPS.has(t.name))];
+  if (role === "task-crew") return [...own, ...CAPTAIN_TOOLS.filter((t) => t.name === "rules_search")];
+  return [...own, ...CAPTAIN_TOOLS.filter((t) => TASK_CAPTAIN_KEEPS.has(t.name)).map((t) => (t.name === "crew_spawn" ? childSpawn(t) : t))];
+}
+
 /** The `tools/list` payload for this session's role. Captain tools all carry alwaysLoad; the crew list is the crew-signal list; "other" gets none. */
 export function mcpToolList(env: NodeJS.ProcessEnv = process.env) {
   const role = mcpRole(env);
   if (role === "other") return [];
   if (role === "crew") return crewSignalToolList(env);
-  return CAPTAIN_TOOLS.map((t) => ({
+  return toolsFor(role).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: {
@@ -320,7 +349,7 @@ export async function callMcpTool(
   const role = mcpRole(env);
   if (role === "crew") return callCrewSignalTool(name, args, signalDeps);
   if (role === "other") return { text: `tool '${name}' is not available in this session`, isError: true };
-  const tool = CAPTAIN_TOOLS.find((t) => t.name === name);
+  const tool = toolsFor(role).find((t) => t.name === name);
   if (!tool) return { text: `unknown tool '${name}'`, isError: true };
   try {
     let project = "";

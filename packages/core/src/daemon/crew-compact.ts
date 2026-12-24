@@ -5,7 +5,7 @@
 // Crew-bound delivery (`crew send`, a CLI-side path) asks `holdsCrew` and waits while a compact is
 // queued or running, so a message sent meanwhile lands after the compact, never inside its summary.
 import { loadConfigOrLastGood } from "../daemon-config.js";
-import { TERMINAL_STATES } from "@squadrant/shared";
+import { TERMINAL_STATES, targetTitles } from "@squadrant/shared";
 import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
@@ -71,11 +71,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
    *  compact timeout, pruned in tick: a compact that errors ("not enough messages") sends no SessionStart, and must not mark a later auto-compact. */
   const compacting = new Map<string, { project: string; until: number }>();
 
-  const titleOf = (project: string): string => {
-    if (deps.captainTitle) return deps.captainTitle(project);
-    const cfg = loadConfigOrLastGood();
-    return project === cfg.commandName ? cfg.commandName : (cfg.projects?.[project]?.captainName ?? `${project}-captain`);
-  };
+  const titleOf = (project: string): string | string[] =>
+    deps.captainTitle ? deps.captainTitle(project) : targetTitles(loadConfigOrLastGood(), project).workspace;
 
   /** The crew's live record: the most recently created task with this name. */
   function taskFor(project: string, name: string): TaskRecord | undefined {

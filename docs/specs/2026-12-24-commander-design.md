@@ -1,0 +1,47 @@
+# Commander phase 1: a commander per project, a captain per task, task records and goals
+
+Date: 2026-12-24. Status: built (#1298), off by default. The board on the dashboard is #1269 and draws what this keeps.
+How to use it: [reference](../reference.md#commander-task-records-and-goals-1298). Picture: [diagram](../diagrams/2026-12-24-commander.html).
+
+## Problem
+
+One captain per project takes every task, every question and every report in one pane. A question scrolls away while the operator types about something else, notices from several tasks arrive mixed, and each morning starts with asking "where was I?". Lists that a person or an agent must remember to update go stale.
+
+## What is fixed and what is free
+
+Fixed: only what is needed to answer "where am I?" from records. Every captain and crew is known (task, role, session id, who started it, parent), reports four moments (started, needs the operator, finished, gave up), has its role in its system prompt, and never marks a task done.
+
+Free: how a captain plans, splits and which skills it uses.
+
+## Parts
+
+| Part | Where |
+|---|---|
+| Types: the read, the door, the records | `packages/shared/src/planner.ts` |
+| Records and events on disk | `packages/core/src/planner/store.ts` |
+| The door: an action and who asks go in; saved records, events and effects come out. No I/O on sessions | `engine.ts`, `action.ts` |
+| The read: light, "waiting for you", facts, goal progress, all computed | `board.ts`, `status-text.ts`, `told.ts` |
+| What the daemon does: effects, messages, step timeouts, morning, evening, PR check | `runtime.ts` |
+| Wiring | `packages/core/src/daemon/planner.ts`, `planner/requests.ts` |
+| Sessions: open, resume, message, close, restart into a role | `packages/cli/src/lib/planner-session.ts`, `planner-host.ts` |
+| Who is asking; hooks; MCP tools; CLI | `planner-client.ts`, `planner-hook.ts`, `planner-mcp-tools.ts`, `commands/task.ts` |
+
+## Decisions
+
+1. **The commander takes the project's captain slot.** Mailbox, Telegram topic, restart, compact and liveness key on `captain:<project>` and keep working. A new slot beside it would need a second copy of each. The keys keep the word `captain`; what people read does not: the workspace is `⚓ <project>-workspace`, its first tab `⚓ <project>:commander` or `⚓ <project>:captain`, and a task's captain carries the task id in its tab and its session name ([names](../reference.md#workspace-tab-and-session-names)).
+2. **A task's captain is a side session with role `captain`.** Side sessions are recorded, named, resumable and may be many. It gets its own worktree, because several captains may write code at once.
+3. **Saved first.** The engine writes the task and its event, then returns an effect. The daemon opens a session by running its own CLI (`task _start`), so a daemon that dies midway leaves a record that says which step was running. On the next start that step is marked failed with a retry. A session that is visibly at work clears a wrong failure.
+4. **"Waiting for you" is computed.** A task gets there from reports and facts, and goes back to where it was when the reason is gone. No session and no person can set or clear it by hand.
+5. **No new status set.** The session's light is computed from crew states and session activity. Whether there is a live session to talk to is asked of the session's own report first.
+6. **The operator's word is checked in the daemon.** The commander must quote it. A captain may pass on a plan's acceptance only if the operator typed in its tab after the plan was reported; the text is kept in the event. This guards against mistakes, not against a hostile process: the role comes from the environment and the session id.
+7. **The record is the truth.** When the operator changes a task while its session works, the session gets one ordinary message and the record says if it was delivered. A closed session gets what it missed when it is reopened.
+8. **Crew notices of a switched project never reach the commander's pane.** They go to the captain that started the crew, or stay in the records.
+9. **A role enters a running session by a restart in place** with `--resume <id> --system-prompt-snapshot off --append-system-prompt-file <role>`. Without the snapshot flag Claude Code reuses the conversation's first system prompt and ignores the role until the next compact. The process is ended with SIGTERM when it is idle, no dialog is open and nothing is typed and unsent; it is back when a new process has the same session id. The captain restart does the work, with these three differences as an option.
+10. **System data and documents are apart.** Task records and events are state. Goals, a task's own copies and the daily log are the operator's documents, in `~/squadrant/planner/`.
+
+## Not built here
+
+- Any screen (#1269).
+- Questions between the commanders of two projects.
+- Agents other than Claude. Registering and reporting go through the CLI and MCP, so the door is open: opening and resuming a session is the Claude-only part.
+- What a session and the record do while they disagree for longer than one message. The record wins, the session is told once.

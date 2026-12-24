@@ -31,7 +31,7 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
@@ -45,6 +45,7 @@ import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } f
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry, resolveCaptainSocket } from "./lib/captain-channel-factory.js";
 import { buildCaptainRestartHost } from "./lib/captain-restart-host.js";
+import { buildPlannerHost } from "./lib/planner-host.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 // Bundled CLI bin sits next to this daemon entry (dist/index.js · dist/squadrantd.js).
@@ -96,11 +97,9 @@ function buildTelegramBridge(
     sendReply: async (threadId, text) => { await client.sendMessage(cfg.supergroupId, threadId, text); },
     readPane: createCaptainPaneReader(
       new DaemonCmux(createCmuxDriver()),
-      (project) => {
-        try { return loadConfigOrLastGood().projects[project]?.captainName ?? `${project}-captain`; }
-        catch { return `${project}-captain`; }
-      },
+      (project) => workspaceTitles(project, loadConfigOrLastGood().projects[project]),
       {
+        tabTitles: (project) => slotTabTitles(project, loadConfigOrLastGood().projects[project]),
         log,
         // #839 staleness, measured for real: cmux has no pane activity
         // timestamp, so the reader hashes the screen and asks the persisted
@@ -405,6 +404,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // activity tracker holds for this captain (a captain not started by `squadrant launch`).
   const captainSocketFor = (project: string) => resolveCaptainSocket(project, { tracked: (p) => ctx.activity.get(`captain:${p}`) });
   if (!process.env.VITEST) {
+    ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
     // Build ONLY when the operator has opted in. This used to run unconditionally,
@@ -453,13 +453,12 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   ctx.resendFirstTurn = opts.resendFirstTurn ?? (async (rec) => {
     if (rec.provider !== "claude" || !rec.name) return { delivered: false };
     const proj = loadConfigOrLastGood().projects[rec.project];
-    const captainName = proj?.captainName ?? `${rec.project}-captain`;
     // A crew launched with an init prompt gets the same init.md again; older
     // crews (or a spawn that fell back to a first-turn send) get the brief.
     // rec.task is a title: without init.md the brief comes from brief.md / the dispatch entry (old records hold it whole).
     const message = await firstTurnResendMessage(ctx.stateRoot, rec);
     return resendFirstTurnViaModule(rec, message, ctx.pluginSubmit, () =>
-      resendCrewFirstTurn(resendRuntime, captainName, rec.project, rec.name!, message));
+      resendCrewFirstTurn(resendRuntime, workspaceTitles(rec.project, proj), rec.project, rec.name!, message));
   });
 
   // ── launchHeadless default ────────────────────────────────────────────────
@@ -693,7 +692,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
           await runReactorTick({
             stateRoot, config: cfg, log, sources, ownTopicCache, loggedLookupFailures,
             loadOverride: (p) => loadReactorOverride(p, isolatedConfigDir() ?? undefined),
-            isOpen: async (p) => !!(await registry.global(cfg).status(cfg.projects[p].captainName)),
+            isOpen: async (p) => !!(await registry.global(cfg).status(workspaceTitles(p, cfg.projects[p]))),
             appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", from: "reactor" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
           });

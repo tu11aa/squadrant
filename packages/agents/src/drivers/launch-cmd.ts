@@ -124,7 +124,8 @@ export function buildAgentCmd(
         : fs.existsSync(legacyRoleFile) ? legacyRoleFile : null;
       if (actualRoleFile) {
         // #1129: the operator style section, when set, is appended via a generated copy; else the same path.
-        cmd += ` --append-system-prompt-file ${styledPromptFile(actualRoleFile, role)}`;
+        // The operator's style for a captain is the commander's too (#1298).
+        cmd += ` --append-system-prompt-file ${styledPromptFile(actualRoleFile, role === "commander" ? "captain" : role)}`;
       }
 
       const pluginDir = path.join(templatesDir, "..", "plugin");

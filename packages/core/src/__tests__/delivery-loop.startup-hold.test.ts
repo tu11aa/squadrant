@@ -35,7 +35,7 @@ async function setup(extra: Record<string, unknown> = {}) {
   const logs: string[] = [];
   const cmux = {
     listSurfaces: async (ws: string) => [{ id: "s1", title: ws, command: "bash" }],
-    findWorkspaceId: async (t: string) => t,
+    findWorkspaceId: async (t: string | string[]) => [t].flat().at(-1)!,
     readScreen: async () => "",
     send: async (_s: any, text: string) => { sent.push(unframe(text)); },
   };

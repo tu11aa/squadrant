@@ -61,6 +61,10 @@ Squadrant is replacing screen-scraped liveness/delivery inference with native ag
 - **opencode captains (#786)** are addressable too: squadrant launches them with `--port` and resumes by explicit `--session <id>` (never `-c`), persisting the address in `<stateRoot>/<project>/captain.json`. A captain without a control channel produces one actionable `no-channel` alert instead of an unbounded `no-box` deferral.
 - Scope is deliberately fixed to `claude` and `opencode` only — both expose a native control API that's been exercised live; `pi`/`gemini`/ACP agents don't fit this model and are out of scope (see the design doc's Appendix A).
 
+## Commander (#1298)
+
+Off by default, per project (`projects.<p>.commander`, `squadrant commander on|off <p>`). On: the captain slot runs a small **commander** that saves tasks, starts one **captain** per hard task (a side session with role `captain`, own worktree) or a **crew** per easy one, and answers status from records. The daemon is the only writer; everything goes through one read (`planner-board`) and one door (`planner-do`), typed in `packages/shared/src/planner.ts`; the logic is `packages/core/src/planner/` (`engine.ts` decides, `runtime.ts` acts). Rules to keep when you change it: a task is saved before a session is touched; "waiting for you" and the session's light are computed, never stored; only the operator's word ends a task, checked in the daemon (the role comes from the session's environment, so this guards against mistakes, not against a hostile process); every change is an event; with the switch off nothing differs, pinned by `packages/cli/src/__tests__/commander-switch.test.ts`; a planner hook leaves at once for a session that holds no task. The board (#1269) must need no change here: run `scripts/planner-gate-check.mjs` on a dev daemon after changing the read or the door. How it works: [docs/reference.md](docs/reference.md#commander-task-records-and-goals-1298); design: [`docs/specs/2026-12-24-commander-design.md`](docs/specs/2026-12-24-commander-design.md).
+
 ## Workspace catalog (#1268)
 
 `squadrant workspace` catalogues the documents under the workspace root (`@squadrant/workspace-catalog`; files stay where they are): `find` before you write, `new` for the path, `supersede` instead of deleting, `move` to relocate. Never run `sweep --apply`: only the operator deletes. `kinds.yaml` holds the kinds, rules, `features` and outside `roots`; it changes only in a tidy the operator asked for ([`workspace-tidy`](plugin/skills/workspace-tidy/SKILL.md)). The dashboard's Documents tab shows and sorts the documents, and checks the disk itself when opened or on Refresh.
@@ -851,42 +855,19 @@ When the user gives a task for a project:
 ### 1. Identify project
 Match to `~/.config/squadrant/config.json`.
 
-### 2. Check for captain workspace
+### 2. Launch or reuse the workspace
 ```bash
-squadrant runtime list
+squadrant launch <project> --headless
 ```
-**CRITICAL:** Match the EXACT `captainName` from config. `Brove` ≠ `⚓ brove-captain`.
+It finds the project's workspace under its current or an older title, leaves a session of today running, and closes and reopens one from a previous day (`↻ new day — starting fresh session`). Never look for the workspace by a title of your own making, and never open one by hand: a second one next to it splits the project.
 
-### 3. Freshness gate (run BEFORE deciding to reuse)
-A name match is **not** sufficient — the workspace may be holding a session from a previous day. Check `sessions.json` against today before reusing:
-```bash
-TODAY=$(date +%Y-%m-%d)
-S="${SQUADRANT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/squadrant}/sessions.json"
-[ -f "$S" ] || S="$HOME/.config/squadrant/sessions.json"  # pre-#983 location
-LAST=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('workspaces',{}).get('{captainName}',{}).get('lastLaunched',''))" "$S" 2>/dev/null)
-[ "$LAST" = "$TODAY" ] && echo "fresh" || echo "stale"
-```
-- `fresh` → reuse the existing workspace, proceed to step 5.
-- `stale` (or no entry) → close the existing workspace, then go to step 4 to respawn so `spawn-workspace.sh` runs its `↻ new day — starting fresh session` path:
-  ```bash
-  squadrant runtime stop <project>
-  ```
-
-Never skip this gate when a workspace was found by name — that's how stale captains get reused.
-
-### 4. Spawn captain (missing or stale)
-```bash
-~/.config/squadrant/scripts/spawn-workspace.sh "{captainName}" "{projectPath}"
-```
-Wait a few seconds, then `squadrant runtime list` again to get its ref. Confirm the spawn logged `↻ new day — starting fresh session` (or a clean first-launch) before sending work.
-
-### 5. Send the task
+### 3. Send the task
 ```bash
 squadrant runtime send <project> "Task description with all context"
 ```
 
-### 6. Report back
-"Delegated to {captainName}."
+### 4. Report back
+"Delegated to the captain of <project>." (`squadrant commander status` says if a commander sits there instead.)
 
 ## Checking Status
 
@@ -2029,7 +2010,6 @@ Skip if the repo already has content or the user wants to scaffold separately.
 
 ```bash
 squadrant projects add <repo-name> <parent-dir>/<repo-name> \
-  --captain "⚓ <repo-name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```
@@ -2089,7 +2069,6 @@ Then decide:
 
 ```bash
 squadrant projects add <name> <path> \
-  --captain "⚓ <name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```

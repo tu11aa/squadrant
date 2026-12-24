@@ -3,6 +3,7 @@ import type { RuntimeDriver, RuntimeProbeResult, RuntimeSpawnOptions, WorkspaceR
 import { resolveCmuxBin } from "@squadrant/shared";
 import { checkToolCompat } from "@squadrant/shared";
 import { compatManifest } from "@squadrant/shared";
+import { findTitled, isSlotTabTitle } from "@squadrant/shared";
 import type { ModalOption, DialogMatch, PendingDialog } from "@squadrant/shared";
 
 // 15s — cmux operations are local IPC (sub-50ms normally). 15s covers unusual
@@ -204,8 +205,8 @@ interface CmuxTreeJson {
 // Parse `cmux workspace list --json` into WorkspaceRefs. Replaces the old
 // regex over the human-readable `list-workspaces` text (audit B2). The display
 // name is the workspace's custom title when set (byte-identical to what the
-// text form showed, e.g. "⚓ squadrant-captain" — this is what squadrant matches
-// captains by), falling back to the cwd for untitled workspaces.
+// text form showed, e.g. "⚓ squadrant-workspace" — this is what squadrant matches
+// a project's workspace by), falling back to the cwd for untitled workspaces.
 function parseList(output: string): WorkspaceRef[] {
   let parsed: CmuxWorkspaceListJson;
   try {
@@ -856,10 +857,9 @@ export function createCmuxDriver(): RuntimeDriver {
       }
     },
 
-    async status(nameOrId: string): Promise<WorkspaceRef | null> {
+    async status(nameOrId: string | readonly string[]): Promise<WorkspaceRef | null> {
       const refs = await this.list();
-      const hit = refs.find((r) => r.name === nameOrId || r.id === nameOrId);
-      return hit ?? null;
+      return findTitled(refs, nameOrId, (r) => r.name) ?? findTitled(refs, nameOrId, (r) => r.id) ?? null;
     },
 
     async spawn(opts: RuntimeSpawnOptions): Promise<WorkspaceRef> {
@@ -872,14 +872,14 @@ export function createCmuxDriver(): RuntimeDriver {
         throw new Error(`cmux spawn did not return a workspace id: ${output}`);
       }
       await cmux(["workspace", "rename", id, "--title", opts.name]);
-      // Rename the initial tab to the workspace name so send() can route to it
+      // Name the initial tab (its own title, else the workspace's) so send() can route to it
       let initialSurface: string | undefined;
       try {
         const tree = await cmux(["tree", "--workspace", id, "--id-format", "refs"]);
         const m = tree.match(/surface\s+(surface:\d+)\s+\[\w+\]\s+"([^"]*)"/);
         if (m) {
           initialSurface = m[1];
-          await cmux(["rename-tab", "--workspace", id, "--surface", m[1], opts.name]);
+          await cmux(["rename-tab", "--workspace", id, "--surface", m[1], opts.tabTitle ?? opts.name]);
         }
       } catch { /* rename is best-effort */ }
       if (opts.pinToTop) {
@@ -896,21 +896,20 @@ export function createCmuxDriver(): RuntimeDriver {
     },
 
     async send(ref: string, message: string): Promise<void> {
-      // Route to the tab named after the workspace (e.g. ":captain" tab) so
-      // messages don't land on a focused crew tab by mistake.  Fall back to
-      // workspace-level send when no matching tab is found.
+      // Route to the slot's tab ("⚓ <project>:captain|commander", or a tab named after the
+      // workspace) so messages don't land on a focused crew tab by mistake. Only a workspace
+      // with no other tab to hit falls back to a workspace-level send.
       const allRefs = await this.list();
       const ws = allRefs.find((r) => r.id === ref);
       if (ws) {
-        try {
-          const surfaces = await this.listSurfaces(ws.id);
-          const target = surfaces.find((s) => s.title === ws.name);
-          if (target) {
-            await cmux(["send", "--workspace", ws.id, "--surface", target.surfaceId, sanitizeForCmuxSend(message)]);
-            await cmux(["send-key", "--workspace", ws.id, "--surface", target.surfaceId, "Enter"]);
-            return;
-          }
-        } catch { /* fall through to default */ }
+        const surfaces = await this.listSurfaces(ws.id);
+        const target = surfaces.find((s) => isSlotTabTitle(s.title ?? "")) ?? surfaces.find((s) => s.title === ws.name);
+        if (target) {
+          await cmux(["send", "--workspace", ws.id, "--surface", target.surfaceId, sanitizeForCmuxSend(message)]);
+          await cmux(["send-key", "--workspace", ws.id, "--surface", target.surfaceId, "Enter"]);
+          return;
+        }
+        if (surfaces.length > 1) throw new Error(`no captain or commander tab in workspace '${ws.name}' — nothing sent`);
       }
       await cmux(["send", "--workspace", ref, sanitizeForCmuxSend(message)]);
       await cmux(["send-key", "--workspace", ref, "Enter"]);
@@ -943,6 +942,14 @@ export function createCmuxDriver(): RuntimeDriver {
         if (/not found|no such|does not exist/i.test((e as Error).message)) return;
         throw e;
       }
+    },
+
+    async renameWorkspace(ref: string, title: string): Promise<void> {
+      await cmux(["workspace", "rename", ref, "--title", title]);
+    },
+
+    async renamePane(pane: PaneRef, title: string): Promise<void> {
+      await cmux(["rename-tab", "--workspace", pane.workspaceId, "--surface", pane.surfaceId, "--title", title]);
     },
 
     async newPane(opts: RuntimePaneOptions): Promise<PaneRef> {
@@ -1066,7 +1073,7 @@ export function createCmuxDriver(): RuntimeDriver {
           ?.flatMap((w) => w.workspaces ?? [])
           .flatMap((w) => w.panes ?? [])
           .flatMap((p) => p.surfaces ?? [])
-          .find((s) => s.ref === pane.surfaceId)?.id;
+          .find((s) => s.ref === pane.surfaceId || s.id === pane.surfaceId)?.id;
         if (!id) return undefined;
         const r = JSON.parse(await cmux(["rpc", "surface.input_state", JSON.stringify({ surface_id: id })])) as {
           state?: string; agent?: boolean;

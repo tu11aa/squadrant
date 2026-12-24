@@ -729,7 +729,7 @@ describe("squadrant crew spawn", () => {
     loadConfig.mockReturnValue(baseConfig);
     status.mockResolvedValue(null);
     await expect(runCrewSpawn({ project: "brove", task: "x" }))
-      .rejects.toThrow(/captain workspace 'brove-captain' is not running/i);
+      .rejects.toThrow(/^Workspace '⚓ brove-workspace' is not running/);
   });
 
   it("delivered:false emits stderr warning and does NOT emit task.first-turn.confirmed (#466)", async () => {

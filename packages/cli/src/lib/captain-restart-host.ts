@@ -6,8 +6,9 @@
 // and the CMUX ids from the cmux runtime, the peer socket from the tracked-session resolver.
 import { execFile } from "node:child_process";
 import { parseLaunchLine, isDaemonSocketLive, type CaptainRestartHost } from "@squadrant/core";
+import { loadConfig, slotTabTitle, workspaceTitle } from "@squadrant/shared";
 import { makeFloorProbe } from "@squadrant/agents";
-import { createCmuxDriver, cmuxLocal } from "@squadrant/workspaces";
+import { createCmuxDriver, parseDraftFromScreen } from "@squadrant/workspaces";
 
 /** Run the CLI; resolve stdout, reject with the captured output on a non-zero exit. */
 export function runCli(cliBin: string, argv: string[], timeoutMs: number): Promise<string> {
@@ -39,9 +40,20 @@ export function buildCaptainRestartHost(o: {
       return line;
     },
     typeLine: (surface, line) => runtime.sendToPane(surface, line),
+    async retitle(project, surface) {
+      const proj = loadConfig().projects[project];
+      await runtime.renamePane?.(surface, slotTabTitle(project, proj));
+      await runtime.renameWorkspace?.(surface.workspaceId, workspaceTitle(project, proj));
+    },
     paneEnv: async (surface) => runtime.paneEnv?.(surface),
     launchFresh: async (project) => { await run(["launch", project, "--fresh", "--headless"], 120_000); },
     captainSocket: o.captainSocket,
+    async inputState(surface) {
+      const s = await runtime.inputState?.(surface);
+      if (s === "empty" || s === "draft" || s === "dialog") return s;
+      const text = parseDraftFromScreen(await runtime.readPaneScreen(surface).catch(() => ""));
+      return text === null ? undefined : text ? "draft" : "empty";
+    },
     socketLive: (path) => isDaemonSocketLive(path),
     processAlive: (pid, procStart) => floor(pid, procStart) === "alive",
   };

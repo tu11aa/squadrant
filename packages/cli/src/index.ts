@@ -54,6 +54,7 @@ import { rulesCommand } from "./commands/rules.js";
 import { profileCommand } from "./commands/profile.js";
 import { mcpCommand } from "./commands/mcp.js";
 import { devCommand } from "./commands/dev.js";
+import { commanderCommand, goalCommand, taskCommand } from "./commands/task.js";
 import { detectDrift } from "@squadrant/shared";
 import { needsCheck, withStamp } from "@squadrant/shared";
 import { getDefaultConfig } from "@squadrant/shared";
@@ -226,6 +227,9 @@ program.addCommand(profileCommand);
 program.addCommand(mcpCommand);
 program.addCommand(whoamiCommand);
 program.addCommand(devCommand);
+program.addCommand(commanderCommand);
+program.addCommand(taskCommand);
+program.addCommand(goalCommand);
 
 program.parseAsync().catch((e) => {
   process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
