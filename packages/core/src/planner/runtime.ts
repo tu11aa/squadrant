@@ -8,7 +8,7 @@ import {
 import { captainPaneAllows } from "../daemon/captain-noise.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, lightOf, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, lightOf, waitingOf, type SessionFacts } from "./board.js";
 import { taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
@@ -110,7 +110,7 @@ export function createPlanner(deps: PlannerDeps) {
     const f = factsOf(t);
     const light = lightOf(t, f);
     const waiting = waitingOf(t, light, f, parentOf(t));
-    return { light, column: waiting ? "waiting" as const : t.stage, ...(waiting ? { waiting } : {}) };
+    return { light, column: columnOf(t, waiting), ...(waiting ? { waiting } : {}) };
   };
   /** The session's own light, whatever step the task is in. */
   const sessionLight = (t: PlannerTask): SessionLight => lightOf({ ...t, setup: undefined }, factsOf(t));

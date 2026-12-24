@@ -1,15 +1,17 @@
 // #1269: what the board shows and where. VIEW_SCRIPT is the page's own text, run here as it is.
 import { describe, expect, it } from "vitest";
-import { PLANNER_MOVES } from "@squadrant/shared";
+import { PLANNER_MOVES, PLANNER_STAYS } from "@squadrant/shared";
 import { VIEW_SCRIPT } from "../planner/view.js";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const V = new Function("MOVES", `${VIEW_SCRIPT}; return {model,cardsIn,hiddenWaiting,columnOf,lamp,movesOf,notes,isNews,changedCards,titleOf,dueText,goalsIn,goalOf,kidsOf,childState,ago,boardAge,chatOf};`)(PLANNER_MOVES) as Any;
+const V = new Function("MOVES", "STAYS", `${VIEW_SCRIPT}; return {model,cardsIn,hiddenWaiting,waitingIn,columnOf,lamp,movesOf,notes,isNews,changedCards,titleOf,dueText,goalsIn,goalOf,kidsOf,childState,ago,boardAge,chatOf};`)(PLANNER_MOVES, PLANNER_STAYS) as Any;
 
 const NOW = new Date(2026, 11, 23, 12).getTime(); // a Wednesday
 const HOUR = 36e5;
 const card = (id: string, o: object = {}) => ({ id, project: "alpha", title: id, stage: "progress", column: "progress", light: "working", facts: [], rollovers: 0, createdAt: NOW, updatedAt: NOW, createdBy: { role: "operator", via: "board" }, ...o });
 const waits = (kind: string, since = NOW) => ({ column: "waiting", waiting: { kind, text: kind, since } });
+/** A planning card that asks: it stays where it is. */
+const asks = (since = NOW, kind = "question") => ({ stage: "planning", column: "planning", waiting: { kind, text: kind, since } });
 const model = (tasks: object[], more: Any = {}) => V.model({
   board: { at: NOW, today: "2026-12-23", projects: [{ name: "alpha", scope: "group:shop" }, { name: "beta", scope: "group:shop" }, { name: "solo", scope: "project:solo" }], tasks, goals: more.goals ?? [], loose: [] },
   events: more.events ?? [], ends: { week: "2026-12-25", month: "2026-12-31" }, starts: { week: "2026-12-21", month: "2026-12-01" },
@@ -64,12 +66,29 @@ describe("what waits is never hidden without a sign", () => {
   const m = model([card("t1", waits("question")), card("t2", { ...waits("plan"), project: "beta" }), card("t9", { ...waits("plan"), project: "solo" })]);
   it("the board's filter does not reach Waiting for you", () => {
     expect(V.cardsIn(m, "waiting", view({ when: "today" }), none)).toHaveLength(2);
-    expect(V.hiddenWaiting(m, view({ when: "today" }), none)).toBe(0);
+    expect(V.hiddenWaiting(m, view({ when: "today" }), none, "waiting")).toBe(0);
   });
   it("its own filter, a project that is off and a goal filter are counted", () => {
-    expect(V.hiddenWaiting(m, view({ colf: { waiting: "today" } }), none)).toBe(2);
-    expect(V.hiddenWaiting(m, view({ off: { beta: 1 } }), none)).toBe(1);
-    expect(V.hiddenWaiting(m, view(), { goal: { id: "g1", scope: "group:shop" }, fresh: {} })).toBe(2);
+    expect(V.hiddenWaiting(m, view({ colf: { waiting: "today" } }), none, "waiting")).toBe(2);
+    expect(V.hiddenWaiting(m, view({ off: { beta: 1 } }), none, "waiting")).toBe(1);
+    expect(V.hiddenWaiting(m, view(), { goal: { id: "g1", scope: "group:shop" }, fresh: {} }, "waiting")).toBe(2);
+  });
+  it("a planning card that asks passes the board's filter; its column's own filter, a project that is off and a goal are counted there", () => {
+    const p = model([card("t1", asks()), card("t2", { stage: "planning", column: "planning" }), card("t3", { ...asks(), project: "beta" })]);
+    expect(ids(V.cardsIn(p, "planning", view({ when: "today" }), none))).toEqual(["t1", "t3"]);
+    expect(V.hiddenWaiting(p, view({ when: "today" }), none, "planning")).toBe(0);
+    const own = view({ colf: { planning: "today" } });
+    expect(V.cardsIn(p, "planning", own, none)).toEqual([]);
+    expect(V.hiddenWaiting(p, own, none, "planning")).toBe(2);
+    expect(V.hiddenWaiting(p, view({ off: { beta: 1 } }), none, "planning")).toBe(1);
+    expect(V.hiddenWaiting(p, view(), { goal: { id: "g1", scope: "group:shop" }, fresh: {} }, "planning")).toBe(2);
+    expect(V.hiddenWaiting(p, own, none, "waiting")).toBe(0);
+    expect(V.waitingIn(p, "group:shop")).toHaveLength(2);
+  });
+  it("in Planning the open questions come first, the oldest first, then the rest by due date", () => {
+    const plain = (id: string, due: string) => card(id, { stage: "planning", column: "planning", due });
+    const p = model([plain("t1", "2026-12-30"), card("t2", asks(9)), plain("t3", "2026-12-23"), card("t4", asks(3, "dialog")), card("t5", asks(6))]);
+    expect(ids(V.cardsIn(p, "planning", view(), none))).toEqual(["t4", "t5", "t2", "t3", "t1"]);
   });
   it("sorted: questions, plans, lost, finished; the oldest first", () => {
     const s = model([card("t1", waits("finished", 1)), card("t2", waits("lost", 1)), card("t3", waits("plan", 1)), card("t4", waits("question", 5)), card("t5", waits("dialog", 2))]);
@@ -84,7 +103,19 @@ describe("parents only", () => {
     const v = view({ kids: false });
     expect(ids(V.cardsIn(m, "waiting", v, none))).toEqual(["t1"]);
     expect(V.cardsIn(m, "progress", v, none)).toEqual([]);
-    expect(V.hiddenWaiting(m, v, none)).toBe(0);
+    expect(V.hiddenWaiting(m, v, none, "waiting")).toBe(0);
+  });
+  it("a parent in Planning follows the rule of its own question: a child that asks leaves it there, any other reason moves it", () => {
+    const plan = { stage: "planning", column: "planning" };
+    const v = view({ kids: false, when: "today" });
+    const m = model([card("t1", { ...plan }), card("t8", { ...plan, due: "2026-12-23" }), kid("t2", waits("question", 7)), kid("t3", waits("dialog", 4))]);
+    expect(ids(V.cardsIn(m, "planning", v, none))).toEqual(["t1", "t8"]);
+    expect(V.cardsIn(m, "waiting", v, none)).toEqual([]);
+    expect(V.hiddenWaiting(m, v, none, "planning")).toBe(0);
+    expect(V.hiddenWaiting(m, view({ kids: false, colf: { planning: "today" } }), none, "planning")).toBe(2);
+    const g = model([card("t1", { ...plan }), kid("t2", waits("question")), kid("t3", waits("gave-up"))]);
+    expect(ids(V.cardsIn(g, "waiting", v, none))).toEqual(["t1"]);
+    expect(V.cardsIn(g, "planning", v, none)).toEqual([]);
   });
   it("a child that waits under a parent that is over is shown itself", () => {
     const m = model([card("t1", { column: "done", stage: "done", endedAt: NOW }), kid("t2", waits("question"))]);
@@ -122,6 +153,7 @@ describe("moves", () => {
     expect(V.movesOf(card("t1", { column: "backlog" }))).toEqual(["planning", "progress", "done"]);
     expect(V.movesOf(card("t1", { column: "backlog", parent: "t0" }))).toEqual(["progress", "done"]);
     expect(V.movesOf(card("t1", waits("question")))).toEqual(["backlog", "done"]);
+    expect(V.movesOf(card("t1", asks()))).toEqual(["progress", "backlog", "done"]);
     expect(V.movesOf(card("t1", waits("plan")))).toContain("progress");
     expect(V.movesOf(card("t1", { setup: { steps: [{ state: "running" }] } }))).toEqual([]);
   });

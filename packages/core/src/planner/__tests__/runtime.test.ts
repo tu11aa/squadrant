@@ -304,6 +304,16 @@ describe("a captain's crew", () => {
   });
 });
 
+it("a question while planning is told to the operator once, like any other", async () => {
+  const a = setup();
+  await a.act({ type: "task.create", title: "Returns", start: true, difficulty: "hard" }); await a.captainUp("t1");
+  await a.tick();
+  await a.act({ type: "report.ask", id: "t1", question: "A or B?" }, { role: "captain", via: "mcp", task: "t1" });
+  await a.tick(); await a.tick();
+  expect(a.task("t1")).toMatchObject({ column: "planning", waiting: { kind: "question" } });
+  expect(a.s.operator).toEqual(['"Returns" [t1] asks: A or B? (⚓ alpha:t1)']);
+});
+
 describe("the operator's day", () => {
   it("writes the daily log each evening and closes the day after midnight", async () => {
     const a = setup();

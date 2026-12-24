@@ -2,7 +2,8 @@
 import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
-  type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  type PlannerColumn, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  PLANNER_STAYS,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
@@ -77,6 +78,11 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   return undefined;
 }
 
+/** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
+export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
+  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.stage;
+}
+
 export interface BoardInput {
   now: number;
   projects: { name: string; scope: string; commander?: SessionActivity }[];
@@ -119,7 +125,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const kids = i.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped");
     const last = Math.max(f.activity?.at ?? 0, f.crew?.lastHeartbeat ?? 0);
     return {
-      ...t, column: waiting ? "waiting" : t.stage, light, facts,
+      ...t, column: columnOf(t, waiting), light, facts,
       ...(waiting ? { waiting } : {}), ...(goalId ? { goalId } : {}), ...(tells ? { tells } : {}),
       ...(kids.length ? { children: {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,

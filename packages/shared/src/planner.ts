@@ -10,7 +10,7 @@ import { workspaceRoot } from "./workspace.js";
 /** Local calendar day, `YYYY-MM-DD`. */
 export type Day = string;
 
-/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.column`. */
+/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.waiting`. */
 export type PlannerStage = "backlog" | "planning" | "progress" | "done" | "dropped";
 export type PlannerColumn = PlannerStage | "waiting";
 export type PlannerDifficulty = "hard" | "easy";
@@ -254,7 +254,7 @@ export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-close
 export interface PlannerCard extends PlannerTask {
   column: PlannerColumn;
   light: SessionLight;
-  /** Set exactly when `column` is `waiting`. */
+  /** Set exactly when the task needs the operator. `column` only says where the card stands (`PLANNER_STAYS`). */
   waiting?: PlannerWaiting;
   facts: PlannerFact[];
   /** Own goal, or the parent's. */
@@ -301,6 +301,12 @@ export const PLANNER_MOVES: Record<PlannerColumn, readonly PlannerColumn[]> = {
   done: ["backlog"],
   dropped: ["backlog"],
 };
+
+/**
+ * The reasons to need the operator that leave a card in its stage; any other moves it to `waiting`.
+ * Asking is what planning is; in progress a question stops the work.
+ */
+export const PLANNER_STAYS: Partial<Record<PlannerStage, readonly PlannerWaiting["kind"][]>> = { planning: ["question", "dialog"] };
 
 /**
  * Goals, record copies and daily logs: the operator's documents. Beside the workspace root, so a dev daemon

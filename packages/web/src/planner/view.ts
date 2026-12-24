@@ -42,14 +42,18 @@ function goalOf(m,c){var g=c.goalId&&goalById(m,m.scope[c.project],c.goalId);ret
 function goalsIn(m,scope,horizon){return m.board.goals.filter(function(g){return g.scope===scope&&g.horizon===horizon&&(g.state==='open'||(g.state==='reached'&&g.daysLeft>=0));});}
 function linkedTo(m,g){return m.board.tasks.filter(function(c){return !c.parent&&c.goalId===g.id&&m.scope[c.project]===g.scope;});}
 
-function waitingKids(m,c){return ended(c)?[]:kidsOf(m,c).filter(function(s){return s.column==='waiting';});}
-/** With "Parents only" a parent stands for its children: one that waits brings it to Waiting for you. */
-function columnOf(m,c,v){return !v.kids&&!c.parent&&c.column!=='waiting'&&waitingKids(m,c).length?'waiting':c.column;}
+function waitingKids(m,c){return ended(c)?[]:kidsOf(m,c).filter(function(s){return s.waiting;});}
+/** With "Parents only" a parent stands for its children: what one of them waits for moves it as its own reason would. */
+function columnOf(m,c,v){return !v.kids&&!c.parent&&waitingKids(m,c).some(function(s){return (STAYS[c.stage]||[]).indexOf(s.waiting.kind)<0;})?'waiting':c.column;}
+/** Why a card on the screen needs the operator: its own reason, or the first one of the children it stands for. */
+function reasonOf(m,c,v,o){return c.waiting||(v.kids||o.goal?undefined:waitingKids(m,c).map(function(s){return s.waiting;}).sort(byWait)[0]);}
+function byWait(a,b){return WAIT[a.kind]-WAIT[b.kind]||a.since-b.since;}
 /** A child whose parent is over has nobody to stand for it. */
-function standsAlone(m,c){var p=parentOf(m,c);return c.column==='waiting'&&(!p||ended(p));}
+function standsAlone(m,c){var p=parentOf(m,c);return c.waiting&&(!p||ended(p));}
 
 function starting(c){return !!c.setup;}
-function filterOf(col,v){var f=v.colf[col];return f&&f!=='follow'?f:col==='waiting'?'any':v.when;}
+function ownFilter(col,v){var f=v.colf[col];return f&&f!=='follow'?f:'';}
+function filterOf(col,v){return ownFilter(col,v)||(col==='waiting'?'any':v.when);}
 function inWhen(m,c,w){
   if(w==='any')return true;
   if(ended(c)){var d=dayOf(c.endedAt||c.updatedAt);return d>=(w==='today'?m.board.today:m.starts[w]);}
@@ -63,21 +67,26 @@ function cardsIn(m,col,v,o){
     if(m.scope[c.project]!==v.group||(v.off[c.project]&&!o.fresh[keyOf(c)]))return false;
     if(!v.kids&&c.parent&&!standsAlone(m,c))return false;
     if(drop?!(col==='done'&&v.dropped):columnOf(m,c,v)!==col)return false;
-    return starting(c)||o.fresh[keyOf(c)]||inWhen(m,c,filterOf(col,v));
+    // The board's filter hides nothing that needs the operator; only the column's own one does.
+    return starting(c)||o.fresh[keyOf(c)]||(!ownFilter(col,v)&&reasonOf(m,c,v,o))||inWhen(m,c,filterOf(col,v));
   });
-  function kind(c){var w=c.waiting||(waitingKids(m,c).map(function(s){return s.waiting;}).sort(function(a,b){return WAIT[a.kind]-WAIT[b.kind];})[0]);return w||{kind:'finished',since:0};}
   return list.sort(function(a,b){
-    if(col==='waiting'){var x=kind(a),y=kind(b);return WAIT[x.kind]-WAIT[y.kind]||x.since-y.since;}
+    var x=reasonOf(m,a,v,o),y=reasonOf(m,b,v,o);
+    if(x||y)return !x?1:!y?-1:byWait(x,y);
     if(col==='done')return (b.endedAt||b.updatedAt)-(a.endedAt||a.updatedAt);
     return (a.due||'9')<(b.due||'9')?-1:(a.due||'9')>(b.due||'9')?1:a.createdAt-b.createdAt;
   });
 }
-function waitingIn(m,group){return m.board.tasks.filter(function(c){return c.column==='waiting'&&m.scope[c.project]===group;});}
-/** Cards of this board that wait and that no card on the screen shows. */
-function hiddenWaiting(m,v,o){
+function waitingIn(m,group){return m.board.tasks.filter(function(c){return c.waiting&&m.scope[c.project]===group;});}
+/** Cards that wait and belong in this column, and that no card on the screen shows. */
+function hiddenWaiting(m,v,o,col){
   var on={};
-  cardsIn(m,'waiting',v,o).forEach(function(c){on[keyOf(c)]=1;if(!v.kids&&!o.goal)waitingKids(m,c).forEach(function(s){on[keyOf(s)]=1;});});
-  return waitingIn(m,v.group).filter(function(c){return !on[keyOf(c)];}).length;
+  cardsIn(m,col,v,o).forEach(function(c){on[keyOf(c)]=1;});
+  return waitingIn(m,v.group).filter(function(c){
+    // The card that shows it: itself, or the parent that stands for it.
+    var s=v.kids||o.goal||!c.parent||standsAlone(m,c)?c:parentOf(m,c);
+    return (o.goal?s.column:columnOf(m,s,v))===col&&!on[keyOf(s)];
+  }).length;
 }
 
 /** The one light: its words, its colour, and if it is alive. */
@@ -99,7 +108,7 @@ function lamp(c){
     needs:['Needs you','var(--warn)'],stalled:['Stalled','var(--serious)'],failed:['Failed','var(--crit)'],closed:['Closed, can resume','var(--f-tools)']}[c.light];
 }
 /** How a child counts in the bar of its parent. */
-function childState(s){return s.column==='backlog'?'todo':s.column==='done'?'done':s.finished?'review':s.column==='waiting'||s.question?'blocked':'working';}
+function childState(s){return s.column==='backlog'?'todo':s.column==='done'?'done':s.finished?'review':s.waiting||s.question?'blocked':'working';}
 
 function dueText(day,today){
   var n=days(today,day);

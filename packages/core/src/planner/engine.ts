@@ -498,6 +498,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         mustRun();
         t.stage = "planning";
         t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), at: deps.now() };
+        delete t.question; // the plan is what it wants from the operator now
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
       }

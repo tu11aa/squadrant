@@ -65,6 +65,8 @@ describe("reading", () => {
   });
   it("Home gets the count of the cards that wait, and nothing else", async () => {
     expect(await setup().panel.summary()).toEqual({ level: "attention", badge: 1, lines: ["1 card waits for you."], needs: [{ level: "attention", text: "Cards wait for you", count: 1 }] });
+    const asks = { ...TASK, stage: "planning", column: "planning", waiting: { kind: "question", text: "A or B?", since: 5 } };
+    expect(await setup({ tasks: [asks, { ...TASK, column: "planning", stage: "planning", waiting: undefined }] }).panel.summary()).toMatchObject({ level: "attention", badge: 1 });
     expect(await setup({ tasks: [] }).panel.summary()).toEqual({ level: "ok", lines: ["Nothing waits for you."] });
     expect(await setup({ projects: [] }).panel.summary()).toMatchObject({ level: "ok" });
     expect(await setup({ fail: "connect ECONNREFUSED" }).panel.summary()).toMatchObject({ level: "ok" });
