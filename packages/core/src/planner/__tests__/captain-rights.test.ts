@@ -84,7 +84,7 @@ describe("a captain and its own cards (#1304)", () => {
     x.act({ type: "task.move", id: "t1", to: "planning" }, by);
     expect(x.get("t1")).toMatchObject({ stage: "planning", messages: expect.not.arrayContaining([expect.objectContaining({ state: "pending" })]) });
     expect(x.get("t1").setup).toBeUndefined();
-    for (const k of x.kids) { x.act({ type: "task.reopen", id: k }, by); x.act({ type: "task.start", id: k }, by); expect(x.get(k).stage).toBe("progress"); }
+    for (const k of x.kids) { expect(x.get(k).stage).toBe("backlog"); x.act({ type: "task.start", id: k }, by); expect(x.get(k).stage).toBe("progress"); }
     for (const k of x.kids) { x.report(k); expect(x.get(k).finished).toBeDefined(); }
   });
 

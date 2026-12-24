@@ -959,6 +959,8 @@ The project filter shows the documents at home in a project and those also for i
 
 Features filter together with project and kind; the side bar lists the 8 with the most documents (ticked ones too) with "Show all", and only the chosen projects' features. A document from a place in `roots:` carries that place's name as a badge, and once there is one, cards of the others say "Workspace". With more than one source a "From" filter heads the side bar, all ticked; untick a source to hide its documents. Search also matches the names of documents inside a folder item and says which; the drawer lists them and opens one. A name is opened only when the catalog lists it and, links followed, it is still inside that folder. The list says how many of the matches are shown, and the drawer shows a document's PR and task when it has them.
 
+The left edge of the drawer changes its width, as on [the board](#the-board-1269).
+
 Menus, the drawer and the dialogs close on a click outside them. A title or note being edited is saved first; a dialog stays while something in it was typed or chosen.
 
 ### Commander: task records and goals (#1298)
@@ -982,7 +984,7 @@ Session and tab names: [names](#workspace-tab-and-session-names).
 
 #### A task
 
-Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task needs the operator is never stored and nobody can set it (`waiting` on the card): it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up or a session that is lost. Counts, notices and the status answer go by it. Such a card stands under **Waiting for you**, with one exception: a question or a dialog while planning leaves it in Planning (`PLANNER_STAYS`). A plan that is ready closes a question nobody answered. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
+Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task needs the operator is never stored and nobody can set it (`waiting` on the card): it is computed from an open question for the operator, an open dialog, a plan ready, finished work, a session that gave up, a session that is lost or a captain that stays silent. Counts, notices and the status answer go by it. Such a card stands under **Waiting for you**, with one exception: a question or a dialog while planning leaves it in Planning (`PLANNER_STAYS`). A plan that is ready closes a question nobody answered. What the session is doing (`none`, `starting`, `working`, `idle`, `needs`, `stalled`, `failed`, `closed`) is computed from crew states and [session activity](#session-activity-1178) on every read.
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
@@ -1010,6 +1012,12 @@ The daemon decides, not a prompt.
 **Limit.** Who is asking comes from the environment of the process and its session id. This stops mistakes and a session that oversteps its role. It does not stop a hostile process that removes those variables: a local socket gives the daemon no proof of who is calling.
 
 **Questions.** A crew asks its captain first. The captain answers (`crew_send`) or passes the question up (`report.pass-up`); then it waits for the operator, with both tabs named. Whatever the operator types in the tab of a session with an open question closes it; typed in the crew's tab, the answer is shown to the captain. A question that was passed up is not closed by the captain's message unless the operator typed in the captain's tab after it. Messages squadrant relays, notices of Claude Code, slash commands and prompts a session scheduled for itself do not count as typed. When the operator sends back or reopens a child task and its parent is open and has a session, the captain is told: the child, its step, the comment and the children of later steps with their stage, so it can redo them in plan order. The daemon redoes nothing by itself.
+
+**What counts as typed.** A typed prompt, and an answer picked or typed in Claude's question dialog (`PostToolUse` on `AskUserQuestion`), for a captain and for a crew that holds a task. Not: a dialog that was cancelled (no hook runs) or closed by itself (`afkTimeoutMs` or a "continued without an answer" text in its result), an answer given by `squadrant crew answer` (the daemon is told before the keys are sent; the next dialog answer of that crew within 5 minutes is not counted), a sub-agent's dialog.
+
+**Nothing is lost while the daemon is down.** The hooks of a session that holds a task write what they saw (a prompt, a dialog answer, a self-scheduled prompt, a captain's turn end) to `_planner/_inbox/` under the state root and then tell the daemon. The daemon applies the files in order when it can, each once, with the time at which it happened, and before any `planner-do`. So text typed before a plan or a finished report never counts for it, however late it is recorded.
+
+**A captain that ends its turn without a report.** 60 seconds after its turn ended (the `Stop` hook), with the task in Planning or In progress and nothing to explain it, the daemon sends it one message that names the four reports, or says to go on. Not while: a question, plan, finished or gave-up report is open; a child works, is being started or has a question out to the operator; a message to it is pending; it is being started, stopped or closed; it has a background task or a wakeup. A turn that was interrupted reports no end and is not asked about. If it ends its turn again without a report, the card is **Waiting for you** ("is silent: ended its turn without a report"), with one notice. It is asked again only after the operator typed, a message reached it or someone else changed the record; its own changes do not count. Crews are not asked: they have their signals.
 
 **Crew notices** of such a project go to the captain that started the crew. A crew the commander started shows in the records, with a desktop notice and Telegram where linked. Nothing is typed into the commander for them.
 
@@ -1039,6 +1047,7 @@ Running sessions that hold no task are listed in the status; `squadrant task ado
 |---|---|
 | state root, `_planner/<project>/tasks/<id>.json`, `meta.json` | task records |
 | state root, `_planner/<project>/events.jsonl` | every change, with its time, who made it and through what. Never rotated |
+| state root, `_planner/_inbox/` | what session hooks saw and the daemon has not applied yet |
 | `~/squadrant/planner/goals/` | goals |
 | `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md` |
 | `~/squadrant/planner/<project>/daily/<day>.md` | daily logs |
@@ -1060,7 +1069,7 @@ The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `
 
 The **Planner** tab of `squadrant dashboard --web` draws the task records and goals of every project that runs the commander: one board per group, and one for a project without a group. It is a screen and nothing else. It keeps no stage and no holder of its own, reads with `planner-board` and `planner-events`, and sends every change through `planner-do` as `{role: "operator", via: "board"}`; what it can do, the tab, the commander and the CLI can do too. Design: [spec](specs/2026-12-24-planner-board-design.md). Picture: [diagram](diagrams/2026-12-24-planner-board.html).
 
-**Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. A card in Planning that asks something stays there, comes first (the oldest question on top) and is answered there; the filter at the top does not hide it either. With "Parents only" a parent in Planning stays there while a child asks, and moves when a child needs you for another reason. Dropped cards show from the filter of Done. A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, its column says how many, and "Show" brings them back. The browser remembers the filters.
+**Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. A card in Planning that asks something stays there, comes first (the oldest question on top) and is answered there; the filter at the top does not hide it either. With "Parents only" a parent in Planning stays there while a child asks, and moves when a child needs you for another reason. Dropped cards show from the filter of Done, and all of a board's dropped cards are listed behind "Dropped" in the top bar, each with "Back to backlog". A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, its column says how many, and "Show" brings them back. The browser remembers the filters.
 
 **Moves.** Drag a card, or open it and use "Move to".
 
@@ -1077,13 +1086,17 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 
 Your move is saved at once. The session gets an ordinary message; the card shows "on its way", "delivered" or "not delivered", and the drawer has each message with the reason.
 
+**Bringing a dropped card back ([#1303](https://github.com/tu11aa/squadrant/issues/1303)).** The notice after a drop has "Undo". Later, use the "Dropped" list, or for a child the "Dropped" part of its parent's sub-cards. Reopening a parent, from anywhere, also brings back the children that were dropped together with it, each with its own history line; a child dropped earlier on its own stays dropped. The card returns to the backlog; a session is not started.
+
 **On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
 **Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards.
 
-**The butler box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
+**The commander box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
 **A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment. The page reads the newest 200 events of each project, for the notifications and the chat together; `squadrant task events` has all of them. The blue dots and the unread count are kept by the browser.
+
+**The drawer's width.** Drag the left edge of a drawer (or focus it and use the left and right arrows); double click sets the normal width again. It goes from 360 px to the window less 80 px, is remembered by the browser and is one width for every drawer, here and on the Documents page. In a window of 480 px or less the drawer takes the whole width.
 
 Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
 

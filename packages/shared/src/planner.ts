@@ -81,7 +81,7 @@ export interface PlannerSetup {
 /** A message for the task's session. The record is the truth; the session gets one ordinary message. */
 export interface PlannerMessage {
   id: string;
-  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note";
+  kind: "brief" | "goal" | "redo" | "stop" | "plan-accepted" | "plan-revise" | "answer" | "crew-report" | "crew-question" | "note" | "nudge";
   from: string;
   text: string;
   at: number;
@@ -149,9 +149,17 @@ export interface PlannerTask {
   operatorPrompt?: { at: number; text: string };
   /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
   ownPrompts?: string[];
+  /** The captain's last turn end, until something reaches its session again. `waits`: a background task or a wakeup of its own is running. */
+  turn?: { at: number; waits?: boolean };
+  /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. Cleared by any news from outside. */
+  nudge?: { at: number; silentAt?: number };
+  /** `squadrant crew answer` is answering its dialog: that answer is not the operator's word. */
+  carried?: { at: number };
   /** The goal facts the session was last told. */
   told?: string;
   endedAt?: number;
+  /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
+  droppedWith?: string;
 }
 
 export interface PlannerGoal {
@@ -185,6 +193,7 @@ export type PlannerEventKind =
   | "task.created" | "task.edited" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
+  | "report.asked-for" | "report.missing"
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.failed" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
@@ -263,7 +272,7 @@ export interface PlannerReply {
 export type SessionLight = "none" | "starting" | "working" | "idle" | "needs" | "stalled" | "failed" | "closed";
 
 export interface PlannerWaiting {
-  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost";
+  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost" | "silent";
   text: string;
   since: number;
   /** The tab where the operator answers. */

@@ -27,6 +27,7 @@ import {
   findCrewTask,
   sessionName,
   taskTitle,
+  keepHookEntry,
   type CrewSpawnInput,
   type ResolvedAgent,
   type CrewAnswerResult,
@@ -301,6 +302,16 @@ export async function runCrewSend(project: string, name: string, message: string
   }
 }
 
+/** The crew's task record must not take the answer that is about to be typed into its dialog for the operator's. */
+async function noteCrewAnswer(project: string, name: string): Promise<void> {
+  if (!commanderOn(project)) return;
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
+  if (!task) return;
+  keepHookEntry(stateRoot(), { project, crewTaskId: task.id, kind: "carried", at: Date.now() });
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+}
+
 /** #1298: the crew's task record learns that its captain answered (or sent work back). The message itself has already gone out. */
 async function noteCaptainSent(project: string, nameOrId: string, text: string, sentAt = Date.now()): Promise<void> {
   if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
@@ -337,6 +348,7 @@ export async function runCrewAnswer(
   opts?: { expect?: string; text?: string },
 ): Promise<CrewAnswerResult> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  await noteCrewAnswer(project, name);
   const answered = await coreRunCrewAnswer(
     project,
     name,

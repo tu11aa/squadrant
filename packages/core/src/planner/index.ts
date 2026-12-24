@@ -7,5 +7,6 @@ export * from "./action.js";
 export * from "./told.js";
 export * from "./brief.js";
 export * from "./records.js";
+export * from "./inbox.js";
 export * from "./status-text.js";
 export * from "./runtime.js";
