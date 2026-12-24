@@ -81,8 +81,8 @@ function checkHtml(c){var k=c.finished.check,o='';function b(cls,t,tip){o+='<spa
  if(!k)return doneRuns(c)?'<div class="bd">'+(b('warn','Its work was not checked'),o)+'</div>':'';
  if(!k.code)b('soft','No code');
  else{if(k.evidence==='green')b('good','Evidence green',k.sha);if(k.ci==='green')b('good','CI green');
-  if(k.liveCheck)b(k.liveCheckOlder?'warn':'good',k.liveCheckOlder?'Live check is older than the last commit':'Live check',k.liveCheck);if(k.noLiveCheck)b('warn','No live check: '+k.noLiveCheck);}
- return o?'<div class="bd">'+o+'</div>':'';}
+  if(k.liveCheck)b(k.liveCheckOlder?'warn':'good',k.liveCheckOlder?'Older live check':'Live check',(k.liveCheckOlder?'Commits came after it. ':'')+k.liveCheck);if(k.noLiveCheck)b('warn','No live check');}
+ return o?'<div class="bd">'+o+'</div>'+(k.noLiveCheck?'<p class="why">Why no live check: '+esc(k.noLiveCheck)+'</p>':''):'';}
 /** What Done would run for this card: its steps, or why they cannot run. Null: Done only marks it done. */
 function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c.project;})[0]||{},k=c.finished&&c.finished.check;
  if(c.parent||!c.holder||(c.pr&&c.pr.state==='merged')||(k&&!k.code))return null;
@@ -99,7 +99,7 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(c.column==='backlog'){if(!c.parent)b('plan','Plan');b('doit','Do it now');}
  else if(w==='plan'){b('approve','Approve plan',1);form('revise','Revise');}
  else if(w==='finished'){b('done','Done',1);form('redo','Redo');b('drop','Drop');}
- else if(w==='workflow'){b('retry','Try again',1);form('redo','Redo');b('plain','Done without the workflow');}
+ else if(w==='workflow'){b('retry','Try again',1);form('redo','Redo');b('plain','Just mark done');}
  else if(going(c)){if(where==='drawer'&&!w)form('redo','Stop and send back');}
  else if(w==='gave-up'){form('redo','Redo',1);b('drop','Drop');}
  else if(w==='lost'){if(!again)b('resume','Resume session',1);}
@@ -225,7 +225,7 @@ function endHtml(){var E=S.ending,c=M.by[E.key],L=endsWith(c,E.kind),n=L.length,
   notes.map(function(x){return '<p class="lbl">'+esc(x)+'</p>';}).join('')+
   (n?'<label class="chk"><input type="checkbox" id="endclose" data-v="'+(on?1:'')+'"'+(on?' checked':'')+'><span><b>Close '+(n>1?'them':'it')+'</b><small>'+(n>1?'Each':'It')+' can be resumed later.</small></span></label>'+
   '<label class="chk"><input type="checkbox" id="endevery" data-v="'+(E.every?1:'')+'"'+(E.every?' checked':'')+'><span><b>Do this every time</b></span></label>':'')+
-  '<div class="foot"><button type="button" class="btn ghost" data-close="1" data-k="cancel">Cancel</button>'+(steps?btn('endplain','Without these steps',{ghost:1}):'')+'<button class="btn pri" id="endgo">'+(steps?'Run and finish':runs?'Done without the workflow':done?'Mark done':'Drop')+'</button></div></form></div>';}
+  '<div class="foot"><button type="button" class="btn ghost" data-close="1" data-k="cancel">Cancel</button>'+(steps?btn('endplain','Just mark done',{ghost:1}):'')+'<button class="btn pri" id="endgo">'+(steps?'Run and finish':runs?'Just mark done':done?'Mark done':'Drop')+'</button></div></form></div>';}
 /** The daemon held "Mark reached" back: what is still open, and the operator's second word. */
 function reachHtml(){var R=S.reaching,title='Mark "'+goalAt(R.g).text+'" reached?';
  return '<div class="scrim" data-close="1" data-k="reaching"><form class="modal" id="reachf" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><h2>'+esc(title)+'</h2><p>Still open:</p>'+

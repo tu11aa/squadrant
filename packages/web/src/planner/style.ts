@@ -64,6 +64,7 @@ svg{flex:none}
 .steps span,.runs li{overflow-wrap:anywhere;min-width:0}
 .runs{margin:0 0 12px;padding-left:22px;color:var(--ink2)}
 .q .bd{margin-top:7px}
+.q p.why{margin:6px 0 0;font-size:12.5px;overflow-wrap:anywhere}
 .steps{margin:9px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--ink2)}
 .steps li{display:flex;gap:8px;align-items:flex-start}
 .steps b{color:var(--ink);font-weight:650}

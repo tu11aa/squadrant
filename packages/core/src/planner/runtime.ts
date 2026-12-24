@@ -555,7 +555,6 @@ export function createPlanner(deps: PlannerDeps) {
     try {
       if (loadWorkflow(deps.docsRoot, project) !== undefined || !markAsked(deps.docsRoot, project)) return;
     } catch { return; }
-    writeReadme(deps.docsRoot);
     forget(deps.toCommander(project, ASK_ABOUT_DONE), `asking about Done in ${project}`);
   }
 
@@ -691,10 +690,19 @@ export function createPlanner(deps: PlannerDeps) {
     }
   }
 
+  /** The guide is there as soon as a project has task records; once per run of the daemon is enough to keep it current. */
+  let guided = false;
+  function guide(): void {
+    if (guided || !projects().length) return;
+    guided = true;
+    try { writeReadme(deps.docsRoot); } catch (e) { deps.log(`planner: the README was not written: ${(e as Error).message}`); }
+  }
+
   let dailyAt = 0;
   function tick(): void {
     const now = deps.now();
     drain();
+    guide();
     for (const p of projects()) internal.syncScope(p);
     for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
@@ -824,7 +832,6 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
-      if (projects().length) { try { writeReadme(deps.docsRoot); } catch (e) { deps.log(`planner: the README was not written: ${(e as Error).message}`); } }
       drain();
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.
       announce(deps.now());

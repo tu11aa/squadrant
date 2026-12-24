@@ -269,6 +269,12 @@ describe("asking about Done", () => {
     expect(readFileSync(x.file, "utf-8")).toContain("workflow: ignore");
     expect(readFileSync(join(x.dir, "docs/README.md"), "utf-8")).toContain("## What Done does");
   });
+  it("leaves the guide beside the files, also when nobody is asked, and keeps it current", async () => {
+    const x = setup(HANG), guide = join(x.dir, "docs/README.md");
+    mkdirSync(join(x.dir, "docs"), { recursive: true }); writeFileSync(guide, "an older one");
+    await x.tick();
+    expect(readFileSync(guide, "utf-8")).toContain("### Test your file");
+  });
   it("does not happen where a file is there already", async () => {
     const x = setup(HANG); x.s.activity["captain:alpha"] = "idle";
     await x.tick(61_000);

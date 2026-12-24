@@ -37,7 +37,7 @@ steps:
     # GitHub needs a moment after a push before it lists the checks.
     run: |
       for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-        gh pr checks --required >/dev/null 2>&1; test $? -ne 1 && break; sleep 5
+        gh pr checks --required 2>&1 | grep -q "checks reported" || break; sleep 5
       done
       gh pr checks --required --watch --fail-fast
     timeout: 30m
@@ -86,7 +86,7 @@ A command can use these variables. Always put them in double quotes.
 
 ### When a step fails
 
-The card goes to "Waiting for you" with the end of the output. "Try again" goes on from that step, so write each command so that it can run twice. "Redo" sends the work back to its session. "Done without the workflow" only marks the task done.
+The card goes to "Waiting for you" with the end of the output. "Try again" goes on from that step, so write each command so that it can run twice. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
 
 The steps do not start when the branch changed after the work was checked. Send it back then, and it is checked again.
 

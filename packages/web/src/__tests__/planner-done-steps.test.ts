@@ -33,7 +33,7 @@ describe("a finished card", () => {
   it("shows what was found, and why there was no live check", () => {
     const h = page(card()).column("waiting");
     expect(h).toContain("Evidence green");
-    expect(h).toContain("No live check: docs &lt;only&gt;");
+    expect(h).toContain("Why no live check: docs &lt;only&gt;");
     expect(page(card({ finished: { note: "ok", at: 1, for: "operator" } })).column("waiting")).toContain("Its work was not checked");
     expect(page(card({ finished: { note: "ok", at: 1, for: "operator" } }), {}).column("waiting")).not.toContain("not checked");
   });
