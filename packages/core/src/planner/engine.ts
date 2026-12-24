@@ -1401,11 +1401,11 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, `message.${state}`, `Message (${m.kind}) ${state === "delivered" ? "delivered" : `not delivered: ${reason ?? "unknown"}`}`, DAEMON);
       });
     },
-    /** The session is there after all: what it missed goes out like any other message. */
-    requeue(project: string, id: string): void {
+    /** The session is there after all: what it missed (`why`: only for this reason) goes out like any other message. */
+    requeue(project: string, id: string, why?: string): void {
       change(project, id, (t) => {
         const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
-        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered" && m.kind !== "stop" && m.kind !== "nudge" && !oldStep(t, m)) { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
+        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered" && (!why || m.reason === why) && m.kind !== "stop" && m.kind !== "nudge" && !oldStep(t, m)) { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
         store.put(t);
       });
     },

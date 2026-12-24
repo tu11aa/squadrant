@@ -94,6 +94,8 @@ export interface PlannerDeps {
   meter?(session: MeterableTask): ContextMeter;
   /** How long a reopened session may take until its module answers. */
   moduleWaitMs?: number;
+  /** The wait before a reopening that failed is tried again; it doubles each time. */
+  reopenAgainMs?: number;
   /** How strict the evidence gate is; only `off` differs here. */
   verifyGate?(project: string): VerifyGatePolicy;
 }
@@ -106,6 +108,11 @@ const PR_EVERY_MS = 5 * 60_000;
 /** #1320: a smaller context is not worth a compact. */
 const ROLL_FROM_TOKENS = 100_000;
 const MODULE_WAIT_MS = 60_000;
+/** #1325: a reopening that fails is tried again after 5, 10 and 20 s. */
+const REOPEN_AGAIN_MS = 5_000;
+const REOPEN_AGAIN = 3;
+/** A message with this reason was dropped only because nobody was there: a start sends it after all. */
+const SESSION_CLOSED = "its session is closed; it gets this when it is resumed";
 const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
 /** A session that got a message and is still idle after this long has nothing more to say. */
 const SETTLED_MS = 10_000;
@@ -328,6 +335,25 @@ export function createPlanner(deps: PlannerDeps) {
     deps.intoRole(project, id);
   }
 
+  /**
+   * #1325: open the session of a task. Only one that ran before is tried again: a reopening refuses while an agent runs
+   * the conversation, a first start could open a second tab.
+   */
+  async function open(host: PlannerHost, t: PlannerTask): Promise<void> {
+    const { project, id } = t;
+    const a = factsOf(t).activity?.activity;
+    const tries = t.holder && (t.closedAt !== undefined || a === "ended" || a === "gone") ? REOPEN_AGAIN : 0;
+    for (let n = 0; ; n++) {
+      try { await host.start(project, id); return; } catch (e) {
+        if (n === tries) throw e;
+        const wait = (deps.reopenAgainMs ?? REOPEN_AGAIN_MS) * 2 ** n;
+        deps.log(`planner: reopening ${project}/${id} failed (${(e as Error).message}); trying again in ${wait / 1000} s`);
+        await new Promise((r) => { setTimeout(r, wait).unref?.(); });
+        if (leaving || !store.get(project, id)?.setup) throw e; // dropped or finished meanwhile
+      }
+    }
+  }
+
   async function start(project: string, id: string): Promise<void> {
     const t = store.get(project, id);
     if (!t?.setup) return;
@@ -340,8 +366,10 @@ export function createPlanner(deps: PlannerDeps) {
         if (host.place) await placeThenRole(project, id); else intoRole(project, id);
         return;
       }
-      if (!(t.holder && isUp(t))) await host.start(project, id);
+      if (!(t.holder && isUp(t))) await open(host, t);
       internal.stepOk(project, id, "start");
+      const now = store.get(project, id)?.holder;
+      if (before && now?.sessionId === before.sessionId && now?.crewTaskId === before.crewTaskId) internal.requeue(project, id, SESSION_CLOSED);
     } catch (e) {
       internal.stepFailed(project, id, "start", (e as Error).message, { before });
     }
@@ -399,7 +427,11 @@ export function createPlanner(deps: PlannerDeps) {
     const step = t.setup?.steps.find((s) => s.state === "running" || s.state === "failed");
     if (!m || !t.holder || busy.has(key(t.project, t.id)) || (step && step.key !== "pickup")) return;
     if (sessionLight(t) === "starting") return;
-    if (!isUp(t)) { internal.settle(t.project, t.id, m.id, "not-delivered", "its session is closed; it gets this when it is resumed"); return; }
+    if (!isUp(t)) {
+      // #1325: just started, it reads as closed until its hook reports. The pickup step has the time limit.
+      if (step?.state !== "running") internal.settle(t.project, t.id, m.id, "not-delivered", SESSION_CLOSED);
+      return;
+    }
     const k = `${key(t.project, t.id)}/${m.id}`;
     if (now - (lastTry.get(k) ?? 0) < DELIVER_EVERY_MS) return;
     lastTry.set(k, now);
