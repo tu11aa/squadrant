@@ -393,7 +393,10 @@ export function createPlannerEngine(deps: EngineDeps) {
   function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     const ended = t.stage === "done" || t.stage === "dropped";
     /** Queue the background work; for one outside setup and closing, the record says it is on. */
+    const reopening = () => t.op?.what === "reopen" && !t.op.failed;
     const effect = (kind: "judge" | "start" | "close" | "resume") => {
+      // One is under way: a message queued now goes to the session it brings up, and `before` stays the first one's.
+      if (kind === "resume" && reopening()) return;
       if (kind === "resume") t.op = { what: "reopen", by, at: deps.now(), ...(t.holder ? { before: { ...t.holder } } : {}) };
       if (kind === "close") t.op = { what: "close", by, at: deps.now() };
       effects.push({ kind, project: t.project, task: t.id });
@@ -538,6 +541,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.resume": {
         if (!t.holder) throw new Error(`${t.id} has no session to resume`);
+        // #1311: the light says closed until the session is up, so the running work has to be asked.
+        if (reopening()) throw new Error(`${t.id} is already being resumed, asked ${Math.round((deps.now() - t.op!.at) / 1000)} s ago; wait for it. The card shows when it failed.`);
+        if (step(t, "start")?.state === "running") throw new Error(`${t.id} is being started; wait for it`);
         const v = deps.view(t).light;
         if (!["closed", "failed", "stalled"].includes(v)) throw new Error(`the session of ${t.id} is ${v === "none" ? "not started" : "open"}${v === "none" ? "" : ` (${v})`}`);
         if (a.message && !itself(t, by)) message(t, "note", by.role, a.message);

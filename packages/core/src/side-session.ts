@@ -27,7 +27,7 @@ import {
   workspaceTitles,
 } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
-import { clearForReopen } from "./session-alive.js";
+import { claimResume, clearForReopen } from "./session-alive.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { roleEnvPrefix } from "./router/env.js";
 import { SIDE_SESSION_ENV } from "./permission-gate.js";
@@ -457,6 +457,20 @@ export async function runSideResume(
   config: SquadrantConfig,
   deps: SideSpawnDeps,
 ): Promise<PaneRef> {
+  const claims: (() => void)[] = [];
+  try {
+    return await resumeSide(input, config, deps, claims);
+  } finally {
+    claims.forEach((release) => release());
+  }
+}
+
+async function resumeSide(
+  input: { project: string; name: string; direction?: PanePlacement; message?: string },
+  config: SquadrantConfig,
+  deps: SideSpawnDeps,
+  claims: (() => void)[],
+): Promise<PaneRef> {
   const root = stateRoot();
   const rec = readSideRecord(root, input.project, input.name);
   if (!rec) {
@@ -470,7 +484,9 @@ export async function runSideResume(
   }
   const { proj, captain } = await requireCaptain(config, input.project, deps.runtime);
   const tab = (await deps.runtime.listSurfaces(captain.id)).find((s) => s.title === sideRecordTitle(rec));
-  await clearForReopen(deps, { what: `${rec.role === "captain" ? "Captain" : rec.role === "crew" ? "Crew" : "Side session"} '${rec.name}'`, sessionId: rec.sessionId, tab });
+  const what = `${rec.role === "captain" ? "Captain" : rec.role === "crew" ? "Crew" : "Side session"} '${rec.name}'`;
+  claims.push(claimResume(rec.sessionId, what));
+  await clearForReopen(deps, { what, sessionId: rec.sessionId, tab });
   if (ownWorktree(rec.role) && !fs.existsSync(rec.cwd)) {
     restoreWorktree(proj.path, rec.cwd, rec.branch ?? crewBranch(rec.name));
   }
