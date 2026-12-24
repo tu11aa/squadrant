@@ -10,7 +10,7 @@ import { workspaceRoot } from "./workspace.js";
 /** Local calendar day, `YYYY-MM-DD`. */
 export type Day = string;
 
-/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.column`. */
+/** Where a task is. "Waiting for the operator" is never stored: see `PlannerCard.waiting`. */
 export type PlannerStage = "backlog" | "planning" | "progress" | "done" | "dropped";
 export type PlannerColumn = PlannerStage | "waiting";
 export type PlannerDifficulty = "hard" | "easy";
@@ -121,6 +121,8 @@ export interface PlannerTask {
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
+  /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
+  closing?: { at: number; now?: boolean; failed?: string };
   pr?: PlannerPr;
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
@@ -163,7 +165,7 @@ export type PlannerEventKind =
   | "task.created" | "task.edited" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
-  | "session.started" | "session.closed" | "session.resumed" | "session.taken" | "session.dismissed"
+  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
   | "report.finished" | "report.gave-up"
@@ -248,13 +250,13 @@ export interface PlannerWaiting {
   where?: string;
 }
 
-export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered";
+export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered" | "session-open";
 
 /** A task with everything a card shows. */
 export interface PlannerCard extends PlannerTask {
   column: PlannerColumn;
   light: SessionLight;
-  /** Set exactly when `column` is `waiting`. */
+  /** Set exactly when the task needs the operator. `column` only says where the card stands (`PLANNER_STAYS`). */
   waiting?: PlannerWaiting;
   facts: PlannerFact[];
   /** Own goal, or the parent's. */
@@ -301,6 +303,12 @@ export const PLANNER_MOVES: Record<PlannerColumn, readonly PlannerColumn[]> = {
   done: ["backlog"],
   dropped: ["backlog"],
 };
+
+/**
+ * The reasons to need the operator that leave a card in its stage; any other moves it to `waiting`.
+ * Asking is what planning is; in progress a question stops the work.
+ */
+export const PLANNER_STAYS: Partial<Record<PlannerStage, readonly PlannerWaiting["kind"][]>> = { planning: ["question", "dialog"] };
 
 /**
  * Goals, record copies and daily logs: the operator's documents. Beside the workspace root, so a dev daemon

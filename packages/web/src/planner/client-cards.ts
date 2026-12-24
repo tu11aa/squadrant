@@ -34,8 +34,9 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.difficulty&&c.column==='backlog')o+='<span class="b"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+c.difficulty+'</span>';
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
+ if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
  if(c.last&&!c.setup){
-  if(c.last.state==='not-delivered')o+='<span class="b crit" title="'+esc(c.last.reason||'')+'">not delivered</span>';
+  if(c.last.state==='not-delivered'&&!ended(c))o+='<span class="b crit" title="'+esc(c.last.reason||'')+'">not delivered</span>';
   else if(c.last.from==='operator'&&!ended(c)){if(c.last.state==='pending')o+='<span class="b soft">on its way</span>';else if(S.now-c.last.at<6e5)o+='<span class="b good">delivered</span>';}
  }
  return '<div class="bd">'+o+'</div>';}
@@ -78,6 +79,7 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(w==='lost')b('resume','Resume session',1);
  else if(c.light==='stalled'||(c.light==='failed'&&!ended(c)))b('resume','Wake it up');
  else if(c.column==='dropped')b('reopen','Back to backlog');
+ if(c.facts.indexOf('session-open')>=0)b('close','Close session');
  if(where==='drawer'){
   if(!c.setup&&c.holder&&!ended(c)&&c.column!=='backlog'&&['working','needs','starting'].indexOf(c.light)>=0)b('back','Stop');
   var to=movesOf(c);
@@ -96,7 +98,7 @@ function cardHtml(c){var k=keyOf(c),fail=c.setup&&c.setup.steps.some(function(s)
  var kids=!V.kids&&!S.goal?waitingKids(M,c).map(function(s){return '<div data-k="kid:'+esc(keyOf(s))+'"><div class="par" data-openc="'+esc(keyOf(s))+'" style="margin-top:9px" title="Open this child card">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span>':'')+'<span>'+esc(s.title)+'</span></div>'+askHtml(s,'board')+actsHtml(s,'board')+'</div>';}).join(''):'';
  return '<article class="card'+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+kids+kidsHtml(c)+stepsHtml(c)+actsHtml(c,'board')+'</div></article>';}
 
-function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh},list=cardsIn(M,id,V,o),f=V.colf[id],set=f&&f!=='follow',hid=id==='waiting'?hiddenWaiting(M,V,o):0;
+function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh},list=cardsIn(M,id,V,o),f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
  var m=S.menu===id?'<div class="menu" role="menu"><small>'+(id==='done'?'Finished':'Due')+'</small>'+WHEN.map(function(w){return '<button type="button" role="menuitem" class="'+((f||'follow')===w[0]?'on':'')+'" data-colf="'+id+'" data-w="'+w[0]+'">'+w[1]+'</button>';}).join('')+(id==='done'?'<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="'+!!V.dropped+'" class="'+(V.dropped?'on':'')+'" data-dropped="1">Dropped cards too</button>':'')+'</div>':'';
  return '<section class="col'+(id==='waiting'?' w':'')+'" data-col="'+id+'" data-k="col:'+id+'"><div class="col-h">'+ic(k[2],17)+k[1]+'<span class="n">'+list.length+'</span><button type="button" class="fb'+(set||(id==='done'&&V.dropped)?' set':'')+'" data-menu="'+id+'" title="Filter this column" aria-label="Filter '+k[1]+'" aria-haspopup="menu" aria-expanded="'+(S.menu===id)+'">'+ic('funnel',15)+'</button>'+m+'</div>'+
  (set?'<div class="col-f"'+(S.goal?' style="opacity:.55">'+whenName(f)+', paused':'>'+whenName(f)+', kept<button type="button" title="This column keeps its own filter until you clear it" data-colf="'+id+'" data-w="follow" aria-label="Clear the filter of '+k[1]+'">×</button>')+'</div>':'')+

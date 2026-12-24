@@ -306,7 +306,7 @@ export async function runCrewRead(project: string, name: string): Promise<string
   return coreRunCrewRead(project, name, runtime, workspaceId);
 }
 
-export async function runCrewClose(project: string, name: string, opts?: { force?: boolean }): Promise<void> {
+export async function runCrewClose(project: string, name: string, opts?: { force?: boolean; keepWorktree?: boolean }): Promise<void> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
   return coreRunCrewClose(project, name, runtime, workspaceId, {
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],

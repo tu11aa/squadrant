@@ -12,7 +12,7 @@ import { dayOf, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PlannerStore } from "./store.js";
 import { toldFacts, toldLine } from "./told.js";
-import { goalView } from "./board.js";
+import { goalView, hasEnded, inOwnTab } from "./board.js";
 
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind"; project: string; task: string }
@@ -73,7 +73,9 @@ export function createPlannerEngine(deps: EngineDeps) {
   };
   const parentOf = (t: PlannerTask) => (t.parent ? store.get(t.project, t.parent) : undefined);
   const childrenOf = (t: PlannerTask) => store.list(t.project).filter((c) => c.parent === t.id);
-  const reportsTo = (t: PlannerTask): "captain" | "operator" => (t.parent ? "captain" : "operator");
+  /** The parent, while its captain is there to answer. */
+  const captainOf = (t: PlannerTask) => { const p = parentOf(t); return p && !hasEnded(p) ? p : undefined; };
+  const reportsTo = (t: PlannerTask): "captain" | "operator" => (captainOf(t) ? "captain" : "operator");
 
   const log = (t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor) =>
     store.append({ at: deps.now(), project: t.project, task: t.id, kind, text, by });
@@ -163,7 +165,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (t.stopping) withdraw(t, "the task was started again");
       message(t, "note", "operator", "The operator started this task again. Go on from where you stopped.");
     }
-    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.endedAt;
+    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt;
   }
 
   // ── who may do what ────────────────────────────────────────────────────────
@@ -436,6 +438,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         finish(t, "done", by);
         for (const c of kids.filter((k) => k.finished)) finish(c, "done", by);
         const open = kids.filter((k) => !k.finished);
+        for (const c of open) orphan(c);
         return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
       }
       case "task.drop": {
@@ -457,7 +460,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.reopen": {
         if (!ended) throw new Error(`${t.id} is not done or dropped`);
         t.stage = "backlog";
-        delete t.endedAt; delete t.finished; delete t.gaveUp;
+        withdraw(t, "the task was reopened");
+        delete t.endedAt; delete t.finished; delete t.gaveUp; delete t.closing;
         save(t, "task.reopened", "Reopened in the backlog", by);
         redone(t, "reopened", by);
         return { message: `${t.id} is back in the backlog.`, task: t };
@@ -477,6 +481,12 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.close-session": {
         if (!t.holder) throw new Error(`${t.id} has no session`);
+        if (ended) {
+          if (!inOwnTab(t.holder)) throw new Error("that session is your own; close it in its tab");
+          t.closing = { at: deps.now(), now: true };
+          store.put(t);
+          return { message: `Closing ${holderSays(t)}. It can be reopened.`, task: t };
+        }
         save(t, "session.closed", `Closing ${holderSays(t)}`, by);
         effect("close");
         return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
@@ -500,6 +510,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         mustRun();
         t.stage = "planning";
         t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), at: deps.now() };
+        delete t.question; // the plan is what it wants from the operator now
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
       }
@@ -545,15 +556,24 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.pr = { url, ...(n ? { number: Number(n) } : {}), state: "open", at: deps.now() };
   }
 
-  /** The operator ended the task. A session that is still at work is told once. */
+  /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
   function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor): void {
     const working = ["working", "needs", "starting"].includes(deps.view(t).light);
     t.stage = stage;
     t.endedAt = deps.now();
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
-    if (t.holder && working) message(t, "stop", "operator", stage === "done" ? "The operator marked this task done. Stop here." : "The operator dropped this task. Stop at the next safe point; delete nothing.");
+    const closes = !!t.holder && inOwnTab(t.holder);
+    if (closes) t.closing = { at: deps.now() };
+    if (t.holder && working) message(t, "stop", "operator", `The operator ${stage === "done" ? "marked this task done" : "dropped this task"}. Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${closes ? " This session is closed after that; it can be reopened." : ""}`);
     save(t, stage === "done" ? "task.done" : "task.dropped", stage === "done" ? "Done" : "Dropped", by);
+  }
+  /** Its parent is over and its captain's session closes: what it still wants comes to the operator. */
+  function orphan(t: PlannerTask): void {
+    if (t.question?.for !== "captain" && t.gaveUp?.for !== "captain") return;
+    if (t.question) Object.assign(t.question, { for: "operator", passedUpAt: deps.now() });
+    if (t.gaveUp) t.gaveUp.for = "operator";
+    store.put(t);
   }
 
   function answered(t: PlannerTask, text: string, by: PlannerActor): void {
@@ -562,7 +582,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     deps.copy?.(t, "message", { from: by.role, text: `Answer: ${text}` });
     save(t, "question.answered", `Answered by the ${by.role}: ${text}`, by);
     // The other one is shown the answer, so nobody answers twice.
-    const parent = parentOf(t);
+    const parent = captainOf(t);
     if (parent && by.role === "operator") {
       message(parent, "note", "operator", `The operator answered ${holderSays(t)} directly. Do not answer it again.\n\nQuestion: ${q.text}\n\nAnswer: ${text}`);
       store.put(parent);
@@ -766,6 +786,16 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "task.stopped", `${holderSays(t)} stopped at a safe point`, DAEMON);
       });
     },
+    /** The session of a task that ended is closed (`text` says what became of its worktree), or could not be. */
+    sessionEnded(project: string, id: string, text: string): void {
+      change(project, id, (t) => { delete t.closing; save(t, "session.closed", text, DAEMON); });
+    },
+    closeFailed(project: string, id: string, reason: string): void {
+      change(project, id, (t) => {
+        if (t.closing) t.closing.failed = reason;
+        save(t, "session.close-failed", `Its session could not be closed: ${reason}`, DAEMON);
+      });
+    },
     /** A captain sent its crew a message: an answer, or work sent back. */
     captainSent(project: string, id: string, text: string, by: PlannerActor): void {
       change(project, id, (t) => {
@@ -841,7 +871,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     requeue(project: string, id: string): void {
       change(project, id, (t) => {
         const last = t.messages.map((m) => m.state).lastIndexOf("delivered");
-        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered") { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
+        for (const m of t.messages.slice(last + 1)) if (m.state === "not-delivered" && m.kind !== "stop") { m.state = "pending"; m.at = deps.now(); delete m.reason; delete m.settledAt; }
         store.put(t);
       });
     },

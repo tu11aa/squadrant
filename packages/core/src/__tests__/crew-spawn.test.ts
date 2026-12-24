@@ -2307,6 +2307,20 @@ describe("runCrewClose", () => {
     }
   });
 
+  it("keepWorktree: a dirty worktree is no reason to refuse, and it is left alone (#1269)", async () => {
+    const emitEvent = vi.fn().mockResolvedValue(undefined);
+    worktreeDirtyFilesMock.mockReturnValueOnce(["work.txt"]);
+    removeWorktreeMock.mockClear();
+    const runtime = makeRuntime("ws:1", [{ ...makePaneRef("5"), title: "🔧 myproj:crew-1" }]);
+    await runCrewClose(PROJECT, "crew-1", runtime, "ws:1", {
+      listTasks: vi.fn().mockResolvedValue([{ id: "t1", name: "crew-1", state: "working", provider: "claude", cwd: "/tmp/foo" }]), emitEvent, closeCodexThread: vi.fn(),
+    }, { keepWorktree: true });
+    expect(runtime.closePane).toHaveBeenCalled();
+    expect(emitEvent).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ type: "task.cancelled" }));
+    expect(removeWorktreeMock).not.toHaveBeenCalled();
+    worktreeDirtyFilesMock.mockReset().mockReturnValue([]);
+  });
+
   it("throws when neither pane nor daemon task found", async () => {
     const runtime = makeRuntime("ws:1", []);
     await expect(
