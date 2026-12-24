@@ -17,7 +17,7 @@ function facts(gh: { view: string; required?: string; all?: string } | undefined
     writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$*" in\n"pr view"*) ${gh.view};;\n*--required*) ${gh.required ?? "exit 9"};;\n*) ${gh.all ?? "exit 9"};;\nesac\n`);
     chmodSync(join(bin, "gh"), 0o755);
   }
-  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  process.env.PATH = bin; // nothing else: a build machine may have a real gh in /usr/bin
   return buildPlannerHost({} as DaemonContext, { cliBin: "", projects: () => ({}) }).prFacts!(dir);
 }
 const OPEN = `echo '{"url":"u","state":"OPEN","headRefOid":"abc"}'`;
