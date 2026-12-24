@@ -17,7 +17,9 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes |
 | It cannot be done | `report.gave-up` with the reason |
 
-Whatever the operator types here counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
+Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
+
+Whatever the operator types here, or picks in a question dialog, counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
 
 You need a plan accepted before you build, unless your first message says the plan is accepted already.
 

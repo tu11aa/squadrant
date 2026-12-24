@@ -326,6 +326,14 @@ export function createPlanner(deps: PlannerDeps) {
     if (asked?.state === "not-delivered" || (turn && turn.at > nudge.at && now - turn.at >= SETTLED_MS)) internal.silent(project, id, true);
   }
 
+  /** A session that started while the daemon was down never reported it: without this it reads as closed for good. */
+  function watchUnheard(t: PlannerTask): void {
+    const h = t.holder;
+    if (!h?.sessionId || h.crewTaskId || hasEnded(t)) return;
+    const pane = taskPaneKey(t.project, t.id);
+    if (!deps.activity(pane) && deps.host()?.sessions().some((s) => s.sessionId === h.sessionId)) deps.bind(pane, t.project, h);
+  }
+
   /** Is the turn over that ran when the task ended? */
   function turnOver(t: PlannerTask, now: number): boolean {
     const a = factsOf(t).activity;
@@ -488,7 +496,7 @@ export function createPlanner(deps: PlannerDeps) {
     const now = deps.now();
     drain();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchSetup(t, now); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchSetup(t, now); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
     announce(now);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }

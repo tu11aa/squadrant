@@ -216,3 +216,41 @@ describe("what the hooks report while the daemon is down", () => {
     await expect(x.act({ type: "task.accept-plan", id: "t1" }, CAPTAIN)).rejects.toThrow("has not answered");
   });
 });
+
+describe('the operator\'s typed "done", passed on by the captain', () => {
+  const done = { type: "task.done", id: "t1" };
+
+  it("does not count when it was typed before the finished report, also when it is applied after it", async () => {
+    const x = setup();
+    await hard(x);
+    const typed = x.s.now;
+    x.s.now += 60_000;
+    await x.act({ type: "report.finished", id: "t1", note: "built" }, CAPTAIN);
+    keepHookEntry(join(x.s.root, "state"), { project: "alpha", task: "t1", kind: "prompted", at: typed, text: "done" });
+    await expect(x.act(done, CAPTAIN)).rejects.toThrow("has not typed in this tab since you reported finished");
+    expect(x.task("t1").stage).not.toBe("done");
+  });
+
+  it.each(["prompted", "answered"] as const)("counts when it came after the report (%s), also kept while the daemon was down", async (kind) => {
+    const x = setup();
+    await hard(x);
+    await x.act({ type: "report.finished", id: "t1", note: "built" }, CAPTAIN);
+    keepHookEntry(join(x.s.root, "state"), { project: "alpha", task: "t1", kind, at: x.s.now + 500, text: "done" });
+    await x.act(done, CAPTAIN);
+    expect(x.task("t1").stage).toBe("done");
+  });
+});
+
+describe("a session whose start the daemon never heard", () => {
+  it("is followed when it runs, and left as lost when it does not", async () => {
+    const x = setup();
+    await hard(x);
+    delete x.s.activity[taskPaneKey("alpha", "t1")]; // the daemon was down: nothing is known of the pane
+    await x.tick();
+    expect(x.task("t1").light).toBe("closed");
+    x.s.sessions.push({ sessionId: "s-t1", agent: "claude", cwd: "/w/alpha", activity: "idle" });
+    await x.tick();
+    expect(x.s.calls).toContain(`bind ${taskPaneKey("alpha", "t1")}`);
+    expect(x.task("t1").light).toBe("idle");
+  });
+});
