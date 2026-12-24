@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-24
+
+A planner. A project can now run a **commander** instead of its single captain: you give it tasks, it starts a captain for each hard one and a crew for each easy one, and every state is on a record the daemon keeps. The dashboard has a **Planner** tab that shows those records as a board with goals. Off by default. PRs #1296, #1299, #1300.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and adds one hook to `~/.claude/settings.json`. Workspaces and tabs get new names (see Changed); a workspace that is open under its old name keeps working. Captains that are already open keep their old instructions until you restart them.
+
+**Try the commander on one project:** finish the open work of its captain or file it as tasks, then `squadrant commander on <project>` and `squadrant captain restart <project>`. `squadrant commander off <project>` goes back; the records stay. Claude only for now.
+
+### Added
+
+- **Commander and task records.** Tell the commander a task: it is saved first, then a captain or a crew starts in its own tab, where you talk to it. Every question, plan, report, answer and "done" is on the task record with its time, also what happens while the daemon is down. `squadrant task status` says what waits for you, `squadrant task --help` lists the rest. Only you accept a plan or call a captain's task done; you can say it in the captain's own tab (#1298, #1299, #1304).
+- **Goals** for the day, the week and the month, shared by a project's group. A session is told the goal of its task and the time left. A goal can be carried over with the due dates of its open tasks, let go, marked reached and reopened; reopening a task of a reached goal reopens the goal (#1298, #1307, #1308, #1309, #1310).
+- **Planner tab on the dashboard.** One board per project group: Backlog, Planning, In progress, Waiting for you, Done. Answer questions and permission prompts of crews on the card, accept plans, drag cards and goals, undo a drop, and chat with the commander. Everything works without the dashboard too (#1269, #1300, #1303).
+- **Sessions of a finished task close by themselves.** A session is only closed when its turn is over, a worktree is removed only when nothing exists only there, and a closed session can be resumed with its conversation. The board asks first; `--keep-sessions` keeps them (#1305).
+- **A redone step reruns the later steps.** When a step of a captain's plan is done again, every later phase is done again after it, in order; steps side by side are not (#1304).
+- **`/squadrant:take-task`** turns the Claude session you are in into the captain or crew of a task (#1298).
+
+### Changed
+
+- **New names, for every project.** The workspace is `⚓ <project>-workspace` (was `⚓ <project>-captain`) and its first tab is `⚓ <project>:captain` or `⚓ <project>:commander`. An open workspace is renamed in place at the next `squadrant launch` or `captain restart`; the config is not rewritten, and a name you chose stays. After going back to 0.45, rename the workspace and its first tab back, or launch again (#1298).
+- **A command that did not work says so.** `crew spawn`, `side spawn` and `dispatch` warn when the first message was not delivered; `crew resume` fails when Claude does not come up; `crew close` and `side close` fail when the tab could not be closed; a queued compact that will never run is reported (#1306, #1311).
+- **A tab left behind by Ctrl+C is no open session any more.** Resuming closes the leftover shell and opens the session again (#1306).
+- **The Documents drawer can be made wider** by dragging its edge (#1300).
+- **Docs: where squadrant keeps its data.** Settings, system state and your documents each have one place, with a table per module (#1295, #1296).
+
+### Fixed
+
+- **A crew reads as working once its permission prompt is answered.** Before, it showed as blocked while the approved command ran, and the next prompt showed the text of the first (#1312).
+- **A crew's done, blocked or failed signal is kept while the daemon is down** and applied once when it is back, with its own time (#1312).
+- **A `dispatch` with a broken record is refused.** Before, it was stored and could stop the daemon later (#1299).
+
+### Known gaps
+
+Small ones are listed in #1313 and #1314. Not tried live: Telegram messages of the commander, a reboot of the machine, Safari and Firefox.
+
 ## [0.45.0] - 2026-12-23
 
 Documents follow the work better. One document can belong to several projects, the turn-end question goes only to the session that made or changed the document, and what you decide in a thread or a side session is saved as a document you can find later. PRs #1291, #1293.
