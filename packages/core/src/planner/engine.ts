@@ -453,16 +453,17 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.done": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
         const kids = childrenOf(t).filter((c) => c.stage !== "done" && c.stage !== "dropped");
-        finish(t, "done", by);
-        for (const c of kids.filter((k) => k.finished)) finish(c, "done", by);
         const open = kids.filter((k) => !k.finished);
+        finish(t, "done", by, { ended: kids.filter((k) => k.finished), open });
+        for (const c of kids.filter((k) => k.finished)) finish(c, "done", by);
         for (const c of open) orphan(c);
         return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
       }
       case "task.drop": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
-        finish(t, "dropped", by);
-        for (const c of childrenOf(t).filter((k) => k.stage !== "done" && k.stage !== "dropped")) finish(c, "dropped", by);
+        const kids = childrenOf(t).filter((k) => !hasEnded(k));
+        finish(t, "dropped", by, { ended: kids, open: [] });
+        for (const c of kids) finish(c, "dropped", by);
         return { message: `${t.id} is dropped. Its branch, its PR and its record stay.`, task: t };
       }
       case "task.redo": {
@@ -575,15 +576,24 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
 
   /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
-  function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor): void {
-    const working = ["working", "needs", "starting"].includes(deps.view(t).light);
+  function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
+    // A captain hears it also when idle: its crews and its plan hang on it (#1305). A crew only while at work.
+    const hears = t.holder?.role === "captain" ? live(t) : ["working", "needs", "starting"].includes(deps.view(t).light);
     t.stage = stage;
     t.endedAt = deps.now();
     delete t.question; delete t.gaveUp; delete t.setup; delete t.stopping;
     withdraw(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
     const closes = !!t.holder && inOwnTab(t.holder);
     if (closes) t.closing = { at: deps.now() };
-    if (t.holder && working && !itself(t, by)) message(t, "stop", sender(by), `${whoDid(by)} ${stage === "done" ? "marked this task done" : "dropped this task"}. Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${closes ? " This session is closed after that; it can be reopened." : ""}`);
+    if (t.holder && hears && !itself(t, by)) {
+      const list = (head: string, of: PlannerTask[] = []) => (of.length ? [`${head}: ${of.map((c) => `${c.id} "${c.title}"`).join(", ")}.`] : []);
+      const did = `${whoDid(by)} ${stage === "done" ? "marked this task done" : "dropped this task"}.`;
+      const after = closes ? " This session is closed after that; it can be reopened." : "";
+      message(t, "stop", sender(by), t.holder.role === "captain" ? [
+        did, ...list("Ended with it", kids?.ended), ...list("Still open", kids?.open),
+        `There is nothing left to do here: leave your work committed or saved, delete nothing, start nothing new, and end your turn.${after}`,
+      ].join("\n") : `${did} Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${after}`);
+    }
     save(t, stage === "done" ? "task.done" : "task.dropped", stage === "done" ? "Done" : "Dropped", by);
   }
   /** Its parent is over and its captain's session closes: what it still wants comes to the operator. */

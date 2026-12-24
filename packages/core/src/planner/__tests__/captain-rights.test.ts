@@ -183,3 +183,48 @@ describe("a plan of two phases, redone by the captain alone", () => {
     expect(x.history(b).filter((t) => /^(Finished|Reopened)/.test(t))).toEqual(["Finished: built"]);
   });
 });
+
+describe("the captain is told when its task is over (#1305)", () => {
+  const told = (x: ReturnType<typeof plan>, id = "t1") => x.get(id).messages.filter((m) => m.kind === "stop").map((m) => m.text);
+
+  it.each([["idle", "task.done", "marked this task done"], ["working", "task.done", "marked this task done"], ["idle", "task.drop", "dropped this task"], ["working", "task.drop", "dropped this task"]] as const)("once, when %s, after %s; idle crews get nothing", (light, type, says) => {
+    const x = plan("1", "2", "3");
+    const [a, b, c] = x.kids;
+    x.report(a); x.act({ type: "task.drop", id: c });
+    for (const id of ["t1", a, b]) x.w.lights[id] = "idle";
+    x.w.lights.t1 = light; x.w.crews[`crew-${a}`].state = x.w.crews[`crew-${b}`].state = "awaiting-input";
+    x.act({ type, id: "t1" });
+    expect(told(x)).toHaveLength(1);
+    const [m] = told(x);
+    expect(m).toContain(`The operator ${says}.`);
+    expect(m).toContain(type === "task.done" ? `Ended with it: ${a} "Child 0".\nStill open: ${b} "Child 1".` : `Ended with it: ${a} "Child 0", ${b} "Child 1".`);
+    expect(m).not.toContain("Child 2");
+    expect(m).toContain("committed or saved");
+    expect(told(x, a)).toEqual([]);
+    expect(told(x, b)).toEqual([]);
+  });
+
+  it("also in a session the operator opened, which stays open", () => {
+    const x = plan("1");
+    const t = x.get("t1"); delete t.holder!.side; x.store.put(t);
+    x.w.lights.t1 = "idle";
+    x.act({ type: "task.done", id: "t1" });
+    expect(told(x)).toHaveLength(1);
+    expect(told(x)[0]).not.toContain("This session is closed");
+    expect(x.get("t1").closing).toBeUndefined();
+  });
+
+  it.each(["closed", "none"] as const)("not when its session is %s; the record still shows it", (light) => {
+    const x = plan("1");
+    x.w.lights.t1 = light;
+    x.act({ type: "task.done", id: "t1" });
+    expect(told(x)).toEqual([]);
+    expect(x.history("t1")).toContain("Done");
+  });
+
+  it("not when the captain drops its own card", () => {
+    const x = plan("1");
+    x.act({ type: "task.drop", id: "t1" }, by);
+    expect(told(x)).toEqual([]);
+  });
+});
