@@ -163,6 +163,38 @@ it("#1306: after a daemon restart, a crew whose agent is not running is closed, 
   expect(x.task("t1").light).toBe("closed");
 });
 
+describe("a second resume while one runs (#1311)", () => {
+  it("is refused whoever asks, one Reopened line, and the holder of the first try is what a failure puts back", async () => {
+    const x = await closedCaptain();
+    let release!: () => void;
+    x.s.gate = new Promise<void>((r) => { release = r; });
+    const holder = rec(x, "t1").holder;
+    await x.act({ type: "task.resume", id: "t1" });
+    x.planner.holder("alpha", "t1", { ...holder!, name: "t1-2" }); // what the launch does before it launches
+    for (const by of [OP, COMMANDER]) await expect(x.act({ type: "task.resume", id: "t1" }, by)).rejects.toThrow(/already being resumed/);
+    expect(rec(x, "t1").op!.before).toEqual(holder);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+    release(); await x.tick();
+    expect(history(x, "t1").filter((l) => l.startsWith("Reopened"))).toHaveLength(1);
+  });
+
+  it("a message that would reopen it waits for the one under way", async () => {
+    const x = await closedCaptain();
+    await x.act({ type: "report.finished", id: "t1", note: "built" }, { role: "captain", via: "mcp", task: "t1", sessionId: "s-t1" });
+    let release!: () => void;
+    x.s.gate = new Promise<void>((r) => { release = r; });
+    const holder = rec(x, "t1").holder;
+    await x.act({ type: "task.resume", id: "t1" });
+    await x.act({ type: "task.redo", id: "t1" });
+    expect(rec(x, "t1").op!.before).toEqual(holder);
+    expect(rec(x, "t1").messages.at(-1)).toMatchObject({ kind: "redo", state: "pending" });
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    release(); await x.tick(); await x.tick(60_000);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+    expect(rec(x, "t1").messages.at(-1)).toMatchObject({ kind: "redo", state: "delivered" });
+  });
+});
+
 describe("close, pick, end", () => {
   it("a failed close is on the record and the history never says Closed", async () => {
     const x = setup();

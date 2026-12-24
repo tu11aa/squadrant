@@ -192,6 +192,21 @@ describe("side resume (#1065)", () => {
     expect(readSideRecord(stateDir, "p", "r1")!.lastActiveAt).toBe(rec().lastActiveAt);
   });
 
+  it("#1311: a second resume while the first boots is refused and leaves its tab alone", async () => {
+    writeSideRecord(stateDir, rec());
+    const tabs: Array<{ title: string; surfaceId: string }> = [];
+    const { runtime, raw } = fakeRuntime(tabs);
+    let booted!: (v: { booted: boolean }) => void;
+    const deps = { ...claudeDeps(runtime).deps, watchBoot: () => { tabs.push({ title: "🗒 p:r1", surfaceId: "s:new" }); return new Promise<{ booted: boolean }>((r) => { booted = r; }); } };
+    const first = runSideResume({ project: "p", name: "r1" }, config(), deps);
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), deps)).rejects.toThrow(/being resumed right now/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
   it("#1306: a running agent refuses even with no tab", async () => {
     writeSideRecord(stateDir, rec());
     const { runtime, raw } = fakeRuntime();
