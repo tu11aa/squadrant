@@ -1,18 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { foregroundProgram, surfacePids } from "../cmux.js";
+import { foregroundProgram, surfaceTty } from "../cmux.js";
 
-// #1306: what runs in a tab, from cmux's process tree and ps.
+// #1306: what runs in a tab, from the tab's tty and ps.
 
-const row = (kind: string, ref: string, parent: string) => ["0.0", "1", "1", kind, ref, parent, "x"].join("\t");
-
-describe("surfacePids", () => {
-  it("takes the whole process tree of one surface and no other", () => {
-    const tsv = [
-      row("surface", "surface:1", "pane:1"), row("process", "10", "surface:1"), row("process", "11", "10"), row("process", "12", "11"),
-      row("surface", "surface:2", "pane:1"), row("process", "20", "surface:2"), row("process", "30", "tag:claude"),
-    ].join("\n");
-    expect(surfacePids(tsv, "surface:1").sort()).toEqual([10, 11, 12]);
-    expect(surfacePids(tsv, "surface:3")).toEqual([]);
+describe("surfaceTty", () => {
+  it("finds the tty of one surface", () => {
+    const tree = JSON.stringify({ windows: [{ workspaces: [{ panes: [{ surfaces: [{ ref: "surface:1", tty: "ttys001" }, { ref: "surface:2", tty: "ttys002" }] }] }] }] });
+    expect(surfaceTty(tree, "surface:2")).toBe("ttys002");
+    expect(surfaceTty(tree, "surface:3")).toBeUndefined();
   });
 });
 

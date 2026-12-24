@@ -79,7 +79,7 @@ export { FIRST_TURN_INLINE_MAX_BYTES } from "./first-turn-spill.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
 import { writeInitPrompt, taskStateDir, briefDir } from "./first-turn-init.js";
 import { readTaskBrief } from "./task-brief.js";
-import { clearForReopen } from "./session-alive.js";
+import { claimResume, clearForReopen } from "./session-alive.js";
 import type { PeerFirstTurnResult } from "./peer-first-turn.js";
 
 import {
@@ -1017,6 +1017,20 @@ export async function runCrewResume(
   config: SquadrantConfig,
   deps: CrewResumeDeps,
 ): Promise<{ pane: PaneRef & { title: string }; task: TaskRecord; state: "awaiting-input" | "working" }> {
+  const claims: (() => void)[] = [];
+  try {
+    return await resumeCrew(input, config, deps, claims);
+  } finally {
+    claims.forEach((release) => release());
+  }
+}
+
+async function resumeCrew(
+  input: CrewResumeInput,
+  config: SquadrantConfig,
+  deps: CrewResumeDeps,
+  claims: (() => void)[],
+): Promise<{ pane: PaneRef & { title: string }; task: TaskRecord; state: "awaiting-input" | "working" }> {
   const proj = config.projects[input.project];
   if (!proj) throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
   const captain = await deps.runtime.status(workspaceTitles(input.project, proj));
@@ -1034,6 +1048,7 @@ export async function runCrewResume(
   if (!task.sessionId || !task.messagingSocketPath) {
     throw new Error(`Crew '${name}' has no recorded ${task.sessionId ? "messaging socket" : "session id"} (spawned before v0.32), so it cannot be resumed. Spawn a new crew instead.`);
   }
+  claims.push(claimResume(task.sessionId, `Crew '${name}'`));
   const tab = await findCrewPane(deps.runtime, captain.id, input.project, name);
   await clearForReopen(deps, { what: `Crew '${name}'`, sessionId: task.sessionId, tab: tab ?? undefined });
   // maxCrew counts live crew tabs; operator-held crews are not counted (same rule as `crew list`).

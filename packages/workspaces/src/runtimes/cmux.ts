@@ -80,16 +80,10 @@ export function currentWorkspaceRef(): string {
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.
 // Async to avoid blocking the Node.js event loop during daemon timer ticks.
-/** The processes of one surface in `cmux top --processes --format tsv` (cpu, memory, count, kind, ref, parent, title). */
-export function surfacePids(tsv: string, surface: string): number[] {
-  const rows = tsv.split("\n").map((l) => l.split("\t")).filter((c) => c[3] === "process");
-  const under = new Set([surface]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const c of rows) if (under.has(c[5]) && !under.has(c[4])) { under.add(c[4]); grew = true; }
-  }
-  under.delete(surface);
-  return [...under].map(Number).filter((n) => n > 0);
+/** The tty of one surface in `cmux tree --json`. */
+export function surfaceTty(tree: string, surface: string): string | undefined {
+  const t = JSON.parse(tree) as { windows?: { workspaces?: { panes?: { surfaces?: { ref?: string; tty?: string }[] }[] }[] }[] };
+  return t.windows?.flatMap((w) => w.workspaces ?? []).flatMap((w) => w.panes ?? []).flatMap((p) => p.surfaces ?? []).find((s) => s.ref === surface)?.tty;
 }
 
 /** A shell at its prompt, or the login that started it. A script a shell runs has arguments and is a program. */
@@ -106,11 +100,9 @@ export function foregroundProgram(out: string): string | null | undefined {
   return busy ? busy![2].split(" ")[0].split("/").pop()! : null;
 }
 
-function ps(pids: number[]): Promise<string> {
+function ps(tty: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile("ps", ["-o", "stat=,command=", "-p", pids.join(",")], { encoding: "utf-8", timeout: 5_000 },
-      // It exits 1 when one of the pids is gone meanwhile; what it printed still counts.
-      (err, stdout) => (err && !stdout ? reject(err) : resolve(String(stdout))));
+    execFile("ps", ["-t", tty, "-o", "stat=,command="], { encoding: "utf-8", timeout: 5_000 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
   });
 }
 
@@ -1382,10 +1374,9 @@ export function createCmuxDriver(): RuntimeDriver {
 
     async paneProgram(pane: PaneRef): Promise<string | null | undefined> {
       try {
-        const top = await cmux(["top", "--workspace", pane.workspaceId, "--processes", "--format", "tsv"]);
-        const pids = surfacePids(top, pane.surfaceId);
-        if (!pids.length) return undefined;
-        return foregroundProgram(await ps(pids));
+        // The tty, not `cmux top`: that lists no process at all for a tab whose agent has exited.
+        const tty = surfaceTty(await cmux(["tree", "--workspace", pane.workspaceId, "--json", "--id-format", "refs"]), pane.surfaceId);
+        return tty ? foregroundProgram(await ps(tty)) : undefined;
       } catch {
         return undefined;
       }

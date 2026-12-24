@@ -236,6 +236,21 @@ describe("crew resume refusals (#1064)", () => {
     expect(events.at(-1)).toMatchObject({ type: "task.failed", error: "resume failed: cmux is gone" });
   });
 
+  it("#1311: a second resume while the first boots is refused and leaves its tab alone", async () => {
+    const { runtime, raw } = fakeRuntime();
+    const { agent } = fakeAgent();
+    const { deps } = resumeDeps(runtime, agent, [base]);
+    let booted!: (v: { booted: boolean }) => void;
+    const slow = { ...deps, watchClaudeBoot: () => new Promise<{ booted: boolean }>((r) => { booted = r; }) };
+    const first = runCrewResume({ project: PROJECT, target: "c9" }, config(), slow);
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), slow)).rejects.toThrow(/being resumed right now/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
   it("#1306: another program in the tab is left alone", async () => {
     await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9", config(), "vim")).rejects.toThrow(/runs 'vim'/);
   });

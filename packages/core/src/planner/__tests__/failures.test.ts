@@ -14,7 +14,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
-    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "close" | "pick" | "end", string>>, noHost: false, chatFails: false, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "close" | "pick" | "end", string>>, noHost: false, running: true, chatFails: false, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
   const step = async (what: "start" | "deliver" | "resume" | "close" | "pick" | "end", line: string) => {
     s.calls.push(line);
@@ -33,6 +33,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     prState: async () => s.pr,
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
+    runs: () => s.running,
     notice: async () => {},
     options: async (_p, t) => { s.calls.push(`options ${t}`); return ["Yes", "No"]; },
     showTab: async (_p, t) => { s.calls.push(`show ${t}`); },
@@ -136,6 +137,61 @@ describe("resume", () => {
     expect(r.message).toMatch(NOT_DONE);
     expect(rec(x, "t1").op).toMatchObject({ what: "reopen", failed: "boom" });
     expect(rec(x, "t1").messages.at(-1)).toMatchObject({ state: "not-delivered", reason: "boom" });
+  });
+});
+
+describe("a crew whose agent was ended (#1306)", () => {
+  it.each(["ended", "gone"] as const)("shows closed and can be resumed (%s), although its record says it waits", async (a) => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1");
+    x.s.crews["crew-t1"] = crewRecord("crew-t1", "awaiting-input", { name: "t1" });
+    x.s.activity["crew:crew-t1"] = a;
+    expect(x.task("t1").light).toBe("closed");
+    await x.act({ type: "task.resume", id: "t1" });
+    expect(x.s.calls.at(-1)).toContain("resume t1");
+  });
+});
+
+it("#1306: after a daemon restart, a crew whose agent is not running is closed, one that runs is not", async () => {
+  const x = setup();
+  await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1");
+  x.s.crews["crew-t1"] = crewRecord("crew-t1", "awaiting-input", { name: "t1", sessionId: "s-t1" });
+  delete x.s.activity["crew:crew-t1"];
+  x.s.running = true;
+  expect(x.task("t1").light).toBe("idle");
+  x.s.running = false;
+  expect(x.task("t1").light).toBe("closed");
+});
+
+describe("a second resume while one runs (#1311)", () => {
+  it("is refused whoever asks, one Reopened line, and the holder of the first try is what a failure puts back", async () => {
+    const x = await closedCaptain();
+    let release!: () => void;
+    x.s.gate = new Promise<void>((r) => { release = r; });
+    const holder = rec(x, "t1").holder;
+    await x.act({ type: "task.resume", id: "t1" });
+    x.planner.holder("alpha", "t1", { ...holder!, name: "t1-2" }); // what the launch does before it launches
+    for (const by of [OP, COMMANDER]) await expect(x.act({ type: "task.resume", id: "t1" }, by)).rejects.toThrow(/already being resumed/);
+    expect(rec(x, "t1").op!.before).toEqual(holder);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+    release(); await x.tick();
+    expect(history(x, "t1").filter((l) => l.startsWith("Reopened"))).toHaveLength(1);
+  });
+
+  it("a message that would reopen it waits for the one under way", async () => {
+    const x = await closedCaptain();
+    await x.act({ type: "report.finished", id: "t1", note: "built" }, { role: "captain", via: "mcp", task: "t1", sessionId: "s-t1" });
+    let release!: () => void;
+    x.s.gate = new Promise<void>((r) => { release = r; });
+    const holder = rec(x, "t1").holder;
+    await x.act({ type: "task.resume", id: "t1" });
+    await x.act({ type: "task.redo", id: "t1" });
+    expect(rec(x, "t1").op!.before).toEqual(holder);
+    expect(rec(x, "t1").messages.at(-1)).toMatchObject({ kind: "redo", state: "pending" });
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    release(); await x.tick(); await x.tick(60_000);
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+    expect(rec(x, "t1").messages.at(-1)).toMatchObject({ kind: "redo", state: "delivered" });
   });
 });
 
