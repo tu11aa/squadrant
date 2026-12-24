@@ -8,6 +8,8 @@ import {
   resolveHome,
   ensureWorkspace,
   reservedStateNameError,
+  workspaceTitle,
+  workspaceTitles,
   ProjectConfig,
 } from "@squadrant/shared";
 import { reloadOrRestartDaemon, type RestartOutcome } from "@squadrant/core";
@@ -40,7 +42,7 @@ const listCmd = new Command("list")
     console.log(chalk.bold("\nRegistered Projects\n"));
     console.log(
       chalk.dim(
-        `  ${"NAME".padEnd(18)} ${"CAPTAIN".padEnd(22)} ${"GROUP".padEnd(15)} ${"ROLE".padEnd(18)} PATH`,
+        `  ${"NAME".padEnd(18)} ${"WORKSPACE".padEnd(22)} ${"GROUP".padEnd(15)} ${"ROLE".padEnd(18)} PATH`,
       ),
     );
     console.log(chalk.dim("  " + "─".repeat(100)));
@@ -49,7 +51,7 @@ const listCmd = new Command("list")
       const group = project.group || chalk.dim("—");
       const role = project.groupRole || chalk.dim("—");
       console.log(
-        `  ${name.padEnd(18)} ${project.captainName.padEnd(22)} ${String(group).padEnd(15)} ${String(role).padEnd(18)} ${project.path}`,
+        `  ${name.padEnd(18)} ${workspaceTitle(name, project).padEnd(22)} ${String(group).padEnd(15)} ${String(role).padEnd(18)} ${project.path}`,
       );
     }
     console.log("");
@@ -59,7 +61,7 @@ const addCmd = new Command("add")
   .description("Register a project")
   .argument("<name>", "Project name")
   .argument("<path>", "Path to project directory")
-  .option("--captain <name>", "Captain workspace name (default: <project>-captain)")
+  .option("--captain <name>", "Workspace title (default: ⚓ <project>-workspace)")
   .option("--spoke <path>", "Legacy spoke vault path, deprecated (#983): still used for learnings/wiki until KB phase 4b (default: ~/squadrant-hub/spokes/<name>)")
   .option("--group <name>", "Project group name (siblings share context)")
   .option("--group-role <role>", "Role within the group (auto-set to 'primary' if first in group)")
@@ -85,21 +87,20 @@ const addCmd = new Command("add")
       console.log(chalk.yellow(`\n  ⚠ No .git found at ${resolvedPath}. Make sure this is the project root, not a parent directory.\n`));
     }
 
-    const captainName = opts.captain || `\u2693 ${name}-captain`;
+    const captainName = opts.captain || workspaceTitle(name);
 
-    // Validate captain name is unique across all projects
-    const existingCaptains = Object.entries(config.projects)
-      .map(([pName, p]) => ({ project: pName, captain: p.captainName }));
-    const conflict = existingCaptains.find((c) => c.captain === captainName);
+    // The title is how the workspace is found, so no other project may be found by it
+    const mine = workspaceTitles(name, { captainName });
+    const conflict = Object.entries(config.projects).find(([pName, p]) => workspaceTitles(pName, p).some((t) => mine.includes(t)));
     if (conflict) {
-      console.log(chalk.red(`\n  ✘ Captain name '${captainName}' already used by project '${conflict.project}'.`));
-      console.log(chalk.dim(`  Use --captain <unique-name> to specify a different name.\n`));
+      console.log(chalk.red(`\n  ✘ Workspace title '${captainName}' already used by project '${conflict[0]}'.`));
+      console.log(chalk.dim(`  Use --captain <unique-title> to set a different one.\n`));
       process.exit(1);
     }
 
-    // Captain name must not collide with command workspace name
+    // The title must not collide with command workspace name
     if (captainName === (config.commandName || "command")) {
-      console.log(chalk.red(`\n  ✘ Captain name '${captainName}' conflicts with the command workspace name.\n`));
+      console.log(chalk.red(`\n  ✘ Workspace title '${captainName}' conflicts with the command workspace name.\n`));
       process.exit(1);
     }
     // Handle project groups

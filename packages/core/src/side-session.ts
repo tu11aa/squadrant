@@ -23,6 +23,8 @@ import {
   stateRoot,
   isolatedSessionEnvPrefix,
   captainTabTitle,
+  workspaceTitle,
+  workspaceTitles,
 } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
 import { boundedLaunchLine } from "./launch-line.js";
@@ -256,9 +258,9 @@ export interface SideSpawnDeps {
 async function requireCaptain(config: SquadrantConfig, project: string, runtime: RuntimeDriver) {
   const proj = config.projects[project];
   if (!proj) throw new Error(`Project '${project}' not found. Run 'squadrant projects list'.`);
-  const captain = await runtime.status(proj.captainName);
+  const captain = await runtime.status(workspaceTitles(project, proj));
   if (!captain) {
-    throw new Error(`Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${project}' first.`);
+    throw new Error(`Workspace '${workspaceTitle(project, proj)}' is not running. Run 'squadrant launch ${project}' first.`);
   }
   return { proj, captain };
 }

@@ -167,7 +167,7 @@ describe("readAllStatuses", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].state).toBe("offline");
     expect(rows[0].lastChecked).toBeTruthy();
-    expect(rows[0].captainWorkspace).toBe("brove-captain");
+    expect(rows[0].captainWorkspace).toBe("⚓ brove-workspace");
   });
 
   it("preserves project name from config", async () => {

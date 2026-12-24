@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSideRecord, runSideSpawn } from "@squadrant/core";
 import { addWorktree, getDefaultConfig, stateRoot, type PlannerTask } from "@squadrant/shared";
+import { crewNameFor } from "../../commands/crew.js";
 import { sideRecordOf } from "../planner-session.js";
 
 const task = (sessionId: string, side?: string) => ({ id: "t1", project: "shop", title: "Returns flow", holder: { role: "captain", name: "t1-returns-flow", agent: "claude", sessionId, cwd: `/w/${sessionId}`, ...(side ? { side } : {}) } }) as unknown as PlannerTask;
@@ -19,6 +20,11 @@ describe("the side record of a task's session", () => {
     expect(sideRecordOf(task("B", "t1-returns-flow-2")).name).toBe("t1-returns-flow-2");
     expect(sideRecordOf(task("A")).name).toBe("t1-returns-flow");
   });
+});
+
+it("a task's crew always has the task id in its name, also when a captain named it", () => {
+  const t = { id: "t2", title: "Returns list" };
+  expect([crewNameFor(t), crewNameFor(t, "api"), crewNameFor(t, "t2-api"), crewNameFor(t, "t20-api")]).toEqual(["t2-returns-list", "t2-api", "t2-api", "t2-t20-api"]);
 });
 
 it("a task's captain is never opened by hand", async () => {

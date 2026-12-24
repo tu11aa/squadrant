@@ -32,7 +32,7 @@ import { projectHealth, deriveCaptainState, type ComponentHealth } from "../live
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
@@ -220,13 +220,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     const out: ComponentHealth[] = [];
     for (const project of names) {
       const proj = config.projects[project];
-      const captainName = proj?.captainName ?? `${project}-captain`;
+      const captainName = workspaceTitle(project, proj);
       // Captain liveness from the ground-truth registry (Task 4) — runtime
       // snapshot + pid floor, survives daemon restart (§4.1/§4.5).
       const capEntry = ctx.livenessRegistry.get(project);
       out.push(
         ...projectHealth({
-          project, now, captainName,
+          project, now, captainName, commander: proj?.commander === true,
           captainStopped: null,
           captainState: deriveCaptainState(capEntry),
           commandPresent: null,

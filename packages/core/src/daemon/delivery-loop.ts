@@ -5,7 +5,7 @@ import { statSync } from "node:fs";
 import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, captainBusy as isCaptainBusy, REOFFER_AFTER_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
-import { TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
+import { TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, findTitled, slotRole, targetTitles, workspaceTitle, type CrewTier, type SlotRole } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { captainPaneAllows, isAddressedTurnEnd, isInformational, InformationalDigest } from "./captain-noise.js";
 import { crewTag } from "./reduce.js";
@@ -50,17 +50,17 @@ const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "t
 // the real cause was a destroyed surface). One distinct sentence per reason;
 // "stable"/"unknown" have no operator action of their own, so they keep the
 // generic retry-assurance wording.
-export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number) => string> = {
-  "no-box": (n) =>
-    `⚠️ DELIVERY STUCK: your captain pane's input box could not be confirmed visible (an overlay, menu, or scrolled view may be covering it) and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once the input box is visible again.`,
-  modal: (n) =>
-    `⚠️ DELIVERY STUCK: a modal question is open in your captain pane and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once you answer or dismiss it.`,
+export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number, role?: SlotRole) => string> = {
+  "no-box": (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: your ${role} pane's input box could not be confirmed visible (an overlay, menu, or scrolled view may be covering it) and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once the input box is visible again.`,
+  modal: (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: a modal question is open in your ${role} pane and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once you answer or dismiss it.`,
   draft: (n) =>
     `⚠️ DELIVERY STUCK: an in-progress draft (or ghost text) in your input box has blocked pending notification(s) for ${n}+ retries. Your input is never touched — this keeps retrying safely and will deliver automatically once you submit or clear it.`,
-  "probe-failed": (n) =>
-    `⚠️ DELIVERY STUCK: reading your captain pane failed (stale/dead surface reference or cmux unavailable) and has blocked pending notification(s) for ${n}+ retries. Delivery re-resolves the pane automatically; if this persists after a captain restart, bounce the daemon to refresh its surface references.`,
-  "no-channel": (n) =>
-    `⚠️ CAPTAIN NOT DELIVERABLE: this project's captain has no control channel (missing launch record, or a manually opened session). Crew notifications are queued and not lost, but cannot be delivered until the captain is launched by squadrant. Run \`squadrant launch <project>\` — a manually opened \`opencode -c\` cannot receive lifecycle notifications. (blocked for ${n}+ retries)`,
+  "probe-failed": (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: reading your ${role} pane failed (stale/dead surface reference or cmux unavailable) and has blocked pending notification(s) for ${n}+ retries. Delivery re-resolves the pane automatically; if this persists after a restart, bounce the daemon to refresh its surface references.`,
+  "no-channel": (n, role = "captain") =>
+    `⚠️ ${role.toUpperCase()} NOT DELIVERABLE: this project's ${role} has no control channel (missing launch record, or a manually opened session). Crew notifications are queued and not lost, but cannot be delivered until the ${role} is launched by squadrant. Run \`squadrant launch <project>\` — a manually opened \`opencode -c\` cannot receive lifecycle notifications. (blocked for ${n}+ retries)`,
   stable: (n) =>
     `⚠️ DELIVERY STUCK: pending notification(s) have been blocked for ${n}+ retries. This keeps retrying safely and will deliver automatically once the blocker clears.`,
   unknown: (n) =>
@@ -80,9 +80,9 @@ export function ackedOnHandoff(agent: string | undefined, outcome?: DeliveryOutc
   return (outcome?.status === "accepted" && outcome.confirmed === true) || outcome?.status === "held";
 }
 
-/** Pure: find the captain surface by title in a surface list (#332). */
-export function discoverCaptainSurface(surfaces: PaneRef[], captainTitle: string): PaneRef | null {
-  return surfaces.find((s) => s.title === captainTitle) ?? null;
+/** Pure: find the captain surface by title in a surface list (#332). Several titles: the first that matches wins. */
+export function discoverCaptainSurface(surfaces: PaneRef[], captainTitle: string | readonly string[]): PaneRef | null {
+  return findTitled(surfaces, captainTitle, (s) => s.title) ?? null;
 }
 
 /**
@@ -510,8 +510,7 @@ export function createDelivery(
       reap: async (project) => {
         const reaped = await reapOrphanedCrews(store, project, surfaceProbe);
         if (reaped > 0) {
-          const title = cfg.projects?.[project]?.captainName ?? `${project}-captain`;
-          log(`captain ${title}: reaped ${reaped} orphaned crew(s)`);
+          log(`${workspaceTitle(project, cfg.projects?.[project])}: reaped ${reaped} orphaned crew(s)`);
         }
         return reaped;
       },
@@ -541,20 +540,17 @@ export function createDelivery(
         // #1209: the launch prompt is the captain's first turn — hold the backlog behind it.
         if (await captainStartingUp(project)) continue;
 
-        const projCfg = cfg.projects?.[project];
-        const captainTitle = project === cfg.commandName
-          ? cfg.commandName
-          : (projCfg?.captainName ?? `${project}-captain`);
+        const titles = targetTitles(cfg, project);
 
         // Surface discovery is ONLY for the delivery target (where to cmux.send);
         // captain presence/liveness authority now lives in livenessRegistry.
         let surface: PaneRef | null = null;
         const resolveCaptainSurface = async (): Promise<PaneRef | null> => {
-          const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(captainTitle) : null;
+          const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(titles.workspace) : null;
           if (!wsId) return injectedSurfaces[project] ?? null;
           const surfaces = await cmux.listSurfaces(wsId);
           // Fall back to injected surface (tests / config-less projects).
-          return discoverCaptainSurface(surfaces, captainTitle) ?? injectedSurfaces[project] ?? null;
+          return discoverCaptainSurface(surfaces, titles.tab) ?? injectedSurfaces[project] ?? null;
         };
         surface = await resolveCaptainSurface();
 
@@ -847,7 +843,7 @@ export function createDelivery(
           // input box — a modal (#484) isn't a draft, and a failed screen probe
           // (#714) is neither: it's a dead surface/cmux invocation failure that
           // re-resolution should heal (#713). One distinct sentence per reason.
-          const text = STUCK_ALERT_TEXT[reason ?? "unknown"](maxDeferCount);
+          const text = STUCK_ALERT_TEXT[reason ?? "unknown"](maxDeferCount, slotRole(cfg.projects?.[project]));
           // #590: awaited (not fire-and-forget) — once a project can be backed
           // off to a whole tick's worth of no-op skips, this write needs to be
           // durably landed before the tick "completes" rather than racing

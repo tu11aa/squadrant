@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
 import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
-import { resolveCmuxBin } from "@squadrant/shared";
+import { resolveCmuxBin, workspaceTitles } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { PLANNER_INTERNAL_ENV } from "./planner-client.js";
 
@@ -85,7 +85,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
     pick: async (project, id, option) => { await task("_pick", project, id, [option], undefined, 60_000); },
     async notice(project, id, text) {
       const t = ctx.planner?.task(project, id);
-      const ws = await runtime.status(o.projects()[project].captainName);
+      const ws = await runtime.status(workspaceTitles(project, o.projects()[project]));
       const tab = t && tabOf(t);
       const pane = t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined);
       const target = pane ? ["--workspace", pane.workspaceId, "--surface", pane.surfaceId] : ws ? ["--workspace", ws.id] : [];

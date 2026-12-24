@@ -4,7 +4,7 @@
 // through the pane, behind the same send guard as every other pane delivery
 // (draft / modal / no-box all defer via DeferDelivery).
 import { loadConfigOrLastGood } from "../daemon-config.js";
-import type { PaneRef } from "@squadrant/shared";
+import { targetTitles, type PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { discoverCaptainSurface } from "./delivery-loop.js";
@@ -104,17 +104,12 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
    *  SessionStart hook (or the lapse) ends the window. #1179: one hold, shared with restart. */
   const holds = deps.hold ?? createCaptainHold({ now });
 
-  const titleFor = (project: string): string => {
-    if (deps.captainTitle) return deps.captainTitle(project);
-    const cfg = loadConfigOrLastGood();
-    return project === cfg.commandName ? cfg.commandName : (cfg.projects?.[project]?.captainName ?? `${project}-captain`);
-  };
-
   async function resolveSurface(project: string): Promise<PaneRef | null> {
-    const title = titleFor(project);
-    const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(title) : null;
+    const own = deps.captainTitle?.(project);
+    const titles = own ? { workspace: own, tab: own } : targetTitles(loadConfigOrLastGood(), project);
+    const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(titles.workspace) : null;
     if (!wsId) return deps.injectedSurfaces?.[project] ?? null;
-    return discoverCaptainSurface(await cmux.listSurfaces(wsId), title) ?? deps.injectedSurfaces?.[project] ?? null;
+    return discoverCaptainSurface(await cmux.listSurfaces(wsId), titles.tab) ?? deps.injectedSurfaces?.[project] ?? null;
   }
 
   /** Queue (or re-arm) a compact for the project's captain; returns immediately. */

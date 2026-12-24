@@ -42,10 +42,10 @@ describe("where am I", () => {
     expect(statusText(x.board())).toBe([
       "alpha: 5 open tasks", "",
       "Waiting for you (2)",
-      '  captain "Returns flow" [t1] asks: Keep the old endpoint? (12 min). Answer in ⚓ alpha:t1-x',
+      '  ⚓ alpha:t1-x "Returns flow" [t1] asks: Keep the old endpoint? (12 min). Answer in ⚓ alpha:t1-x',
       '  crew "Fix rounding" [t4] finished: rounds to cents (12 min). Answer in 🔧 alpha:t4-x', "",
       "In work (2)",
-      '  captain "Returns flow" [t1]: waits for you: asks, 0 of 2 child tasks finished',
+      '  ⚓ alpha:t1-x "Returns flow" [t1]: waits for you: asks, 0 of 2 child tasks finished',
       '    step 2.1 crew "List" [t2]: working',
       '    step 2.2 crew "Form" [t3]: working',
       '  crew "Fix rounding" [t4]: waits for you: finished', "",

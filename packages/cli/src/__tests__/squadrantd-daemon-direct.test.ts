@@ -180,7 +180,7 @@ describe("squadrantd daemon-direct (#332)", () => {
       listSurfaces: async () => surfResults[surfCall++],
       readScreen: async () => null,
       isAvailable: async () => true,
-      findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
+      findWorkspaceId: async (name: string | string[]) => [name].flat().includes(captainTitle) ? "ws:1" : null,
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
     const handle = startSquadrantd({
@@ -241,7 +241,7 @@ describe("squadrantd daemon-direct (#332)", () => {
       listSurfaces: async () => surfResults[surfCall++],
       readScreen: async () => null,
       isAvailable: async () => true,
-      findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
+      findWorkspaceId: async (name: string | string[]) => [name].flat().includes(captainTitle) ? "ws:1" : null,
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
     const handle = startSquadrantd({
@@ -332,7 +332,7 @@ describe("squadrantd daemon-direct (#332)", () => {
           ],
       readScreen: async () => null,
       isAvailable: async () => true,
-      findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
+      findWorkspaceId: async (name: string | string[]) => [name].flat().includes(captainTitle) ? "ws:1" : null,
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
     seedCaptain(stateRoot);
@@ -452,7 +452,7 @@ describe("squadrantd daemon-direct (#332)", () => {
       ],
       readScreen: async () => null,
       isAvailable: async () => true,
-      findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
+      findWorkspaceId: async (name: string | string[]) => [name].flat().includes(captainTitle) ? "ws:1" : null,
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
     seedCaptain(stateRoot);
@@ -498,7 +498,7 @@ describe("squadrantd daemon-direct (#332)", () => {
       listSurfaces: async () => results[callIdx++],
       readScreen: async () => null,
       isAvailable: async () => true,
-      findWorkspaceId: async (name: string) => name === captainTitle ? "ws:1" : null,
+      findWorkspaceId: async (name: string | string[]) => [name].flat().includes(captainTitle) ? "ws:1" : null,
     } as unknown as DaemonCmux & { sent: Array<{ text: string }> };
 
     const handle = startSquadrantd({
