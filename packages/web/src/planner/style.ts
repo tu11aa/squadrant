@@ -145,11 +145,12 @@ svg{flex:none}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 
 .scrim{position:fixed;inset:0;background:rgba(10,14,20,.38);z-index:40;display:flex}
-.drawer{margin-left:auto;width:min(480px,100%);background:var(--s1);border-left:1px solid var(--line);height:100%;overflow-y:auto;padding:26px 28px;box-sizing:border-box}
+.drawer{margin-left:auto;--drawer-normal:480px;background:var(--s1);border-left:1px solid var(--line);height:100%;overflow-y:auto;padding:26px 28px;box-sizing:border-box}
 .drawer h2{font:700 22px/1.2 var(--round);margin:0 30px 10px 0}
 .x{position:absolute;right:22px;top:22px;border:0;background:none;color:var(--ink2);padding:4px;border-radius:7px}
 .x:hover{background:var(--s2)}
 .drawer .desc{color:var(--ink2);margin:14px 0}
+.drawer .desc,.drawer .msg p,.drawer .q p{max-width:80ch}
 .rows{display:grid;grid-template-columns:104px minmax(0,1fr);gap:9px 12px;margin:16px 0;font-size:13.5px}
 .rows dt{color:var(--ink3)}.rows dd{margin:0}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:22px 0 12px}

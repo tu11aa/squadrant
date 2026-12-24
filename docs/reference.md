@@ -959,6 +959,8 @@ The project filter shows the documents at home in a project and those also for i
 
 Features filter together with project and kind; the side bar lists the 8 with the most documents (ticked ones too) with "Show all", and only the chosen projects' features. A document from a place in `roots:` carries that place's name as a badge, and once there is one, cards of the others say "Workspace". With more than one source a "From" filter heads the side bar, all ticked; untick a source to hide its documents. Search also matches the names of documents inside a folder item and says which; the drawer lists them and opens one. A name is opened only when the catalog lists it and, links followed, it is still inside that folder. The list says how many of the matches are shown, and the drawer shows a document's PR and task when it has them.
 
+The left edge of the drawer changes its width, as on [the board](#the-board-1269).
+
 Menus, the drawer and the dialogs close on a click outside them. A title or note being edited is saved first; a dialog stays while something in it was typed or chosen.
 
 ### Commander: task records and goals (#1298)
@@ -1084,6 +1086,8 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 **The butler box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
 **A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment. The page reads the newest 200 events of each project, for the notifications and the chat together; `squadrant task events` has all of them. The blue dots and the unread count are kept by the browser.
+
+**The drawer's width.** Drag the left edge of a drawer (or focus it and use the left and right arrows); double click sets the normal width again. It goes from 360 px to the window less 80 px, is remembered by the browser and is one width for every drawer, here and on the Documents page. In a window of 480 px or less the drawer takes the whole width.
 
 Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
 

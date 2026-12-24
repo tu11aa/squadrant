@@ -127,7 +127,7 @@ function goalField(m){var scope=M.scope[m.p],g=formGoal(m);
  if(!M.board.goals.some(function(x){return x.scope===scope&&x.state==='open';}))return '';
  return '<label class="f" data-k="goal"><span>Goal <small>optional</small></span><select id="ng" data-v="'+(g?esc(g.id):'')+'">'+goalOpts(scope,g)+'</select></label>';}
 
-function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative"><button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
+function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative">'+drawerEdge(480)+'<button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),docs=full?full.docs:[],tab=S.tab==='subs'&&!kids.length?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
  var text=full?full.task.text.trim():'';if(text.indexOf(c.title)===0&&/^(\n|$)/.test(text.slice(c.title.length)))text=text.slice(c.title.length).trim();var long=text.length>700&&!S.whole;
  var tabs=(kids.length?[['subs','Sub-cards '+kids.length]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);

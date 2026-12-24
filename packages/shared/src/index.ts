@@ -35,3 +35,4 @@ export * from "./lib/workspace-names.js";
 export * from "./lib/state-paths.js";
 export * from "./daemon-keys.js";
 export * from "./lib/bound-message.js";
+export * from "./drawer-resize.js";
