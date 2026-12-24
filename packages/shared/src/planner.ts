@@ -154,6 +154,8 @@ export interface PlannerTask {
   endedAt?: number;
   /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
   droppedWith?: string;
+  /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
+  sessionKept?: boolean;
 }
 
 export interface PlannerGoal {
@@ -213,9 +215,9 @@ export type PlannerAction =
   | { type: "task.answer"; id: string; text: string; askedAt?: number }
   /** Pick an option of the dialog that is open in the crew's tab. `since`: the dialog it was shown for (`waiting.since`). */
   | { type: "task.pick"; id: string; option: string; since?: number }
-  | { type: "task.done"; id: string }
+  | { type: "task.done"; id: string; keepSessions?: boolean }
   | { type: "task.redo"; id: string; comment?: string }
-  | { type: "task.drop"; id: string }
+  | { type: "task.drop"; id: string; keepSessions?: boolean }
   | { type: "task.reopen"; id: string }
   | { type: "task.resume"; id: string; message?: string }
   | { type: "task.close-session"; id: string }

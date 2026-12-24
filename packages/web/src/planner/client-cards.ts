@@ -104,7 +104,7 @@ function cardHtml(c){var k=keyOf(c),fail=c.setup&&c.setup.steps.some(function(s)
  return '<article class="card'+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+kids+kidsHtml(c)+stepsHtml(c)+actsHtml(c,'board')+'</div></article>';}
 
 function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh},list=cardsIn(M,id,V,o),f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
- var m=S.menu===id?'<div class="menu" role="menu"><small>'+(id==='done'?'Finished':'Due')+'</small>'+WHEN.map(function(w){return '<button type="button" role="menuitem" class="'+((f||'follow')===w[0]?'on':'')+'" data-colf="'+id+'" data-w="'+w[0]+'">'+w[1]+'</button>';}).join('')+(id==='done'?'<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="'+!!V.dropped+'" class="'+(V.dropped?'on':'')+'" data-dropped="1">Dropped cards too</button>':'')+'</div>':'';
+ var m=S.menu===id?'<div class="menu" role="menu"><small>'+(id==='done'?'Finished':'Due')+'</small>'+WHEN.map(function(w){return '<button type="button" role="menuitem" class="'+((f||'follow')===w[0]?'on':'')+'" data-colf="'+id+'" data-w="'+w[0]+'">'+w[1]+'</button>';}).join('')+(id==='done'?'<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="'+!!V.dropped+'" class="'+(V.dropped?'on':'')+'" data-dropped="1">Dropped cards too</button>'+(typeof remember.done==='boolean'||typeof remember.drop==='boolean'?'<button type="button" role="menuitem" data-act="askagain">Ask about sessions again</button>':''):'')+'</div>':'';
  return '<section class="col'+(id==='waiting'?' w':'')+'" data-col="'+id+'" data-k="col:'+id+'"><div class="col-h">'+ic(k[2],17)+k[1]+'<span class="n">'+list.length+'</span><button type="button" class="fb'+(set||(id==='done'&&V.dropped)?' set':'')+'" data-menu="'+id+'" title="Filter this column" aria-label="Filter '+k[1]+'" aria-haspopup="menu" aria-expanded="'+(S.menu===id)+'">'+ic('funnel',15)+'</button>'+m+'</div>'+
  (set?'<div class="col-f"'+(S.goal?' style="opacity:.55">'+whenName(f)+', paused':'>'+whenName(f)+', kept<button type="button" title="This column keeps its own filter until you clear it" data-colf="'+id+'" data-w="follow" aria-label="Clear the filter of '+k[1]+'">×</button>')+'</div>':'')+
  (hid?'<button type="button" class="hid" data-act="unhide">'+hid+' more '+(hid===1?'waits':'wait')+', hidden by a filter. Show</button>':'')+
@@ -183,6 +183,19 @@ function looseHtml(){return side('Sessions without a card','<h2>Sessions without
 
 function opt(v,label,on){return '<option value="'+esc(v)+'"'+(v===on?' selected':'')+'>'+esc(label)+'</option>';}
 function butlerUp(p){var x=M.board.projects.filter(function(q){return q.name===p;})[0];return !!x&&['none','closed','failed'].indexOf(x.commander)<0;}
+/** Ticked for done when every session is at rest and its work is saved; the operator's own tick stands. */
+function closeBox(E){if(E.box!==null)return E.box;return E.kind==='done'&&endsWith(M.by[E.key],E.kind).every(function(s){return !working(s)&&E.why[keyOf(s)]==='';});}
+function endHtml(){var E=S.ending,c=M.by[E.key],L=endsWith(c,E.kind),n=L.length,crews=L.filter(function(s){return s.holder.role==='crew';}).length,who=L.filter(function(s){return s.holder.role!=='crew';}).map(function(s){return 'the '+s.holder.role;}),done=E.kind==='done';
+  if(crews)who.push(who.length||crews>1?crews+(crews>1?' crews':' crew'):'the crew');
+  var notes=[],checking=false;
+  L.forEach(function(s){var w=E.why[keyOf(s)];if(working(s))notes.push(holderName(s)+' is still working.');if(w)notes.push(holderName(s)+': '+w);else if(w===undefined)checking=true;});
+  if(checking)notes.push('Checking for unsaved work…');
+  var on=closeBox(E),title=(done?'Mark "'+c.title+'" done?':'Drop "'+c.title+'"?');
+  return '<div class="scrim" data-close="1" data-k="ending"><form class="modal" id="endf" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><h2>'+esc(title)+'</h2><p>'+n+(n>1?' sessions are':' session is')+' open: '+esc(who.join(' and '))+'.</p>'+
+  notes.map(function(x){return '<p class="lbl">'+esc(x)+'</p>';}).join('')+
+  '<label class="chk"><input type="checkbox" id="endclose" data-v="'+(on?1:'')+'"'+(on?' checked':'')+'><span><b>Close '+(n>1?'them':'it')+'</b><small>'+(n>1?'Each':'It')+' can be resumed later.</small></span></label>'+
+  '<label class="chk"><input type="checkbox" id="endevery" data-v="'+(E.every?1:'')+'"'+(E.every?' checked':'')+'><span><b>Do this every time</b></span></label>'+
+  '<div class="foot"><button type="button" class="btn ghost" data-close="1" data-k="cancel">Cancel</button><button class="btn pri" id="endgo">'+(done?'Mark done':'Drop')+'</button></div></form></div>';}
 function modalHtml(){var m=S.modal,g=grp(),no=!m.d;
  return '<div class="scrim" data-close="1" data-k="modal"><form class="modal" id="newf" role="dialog" aria-modal="true" aria-label="'+(m.goal?'Plan this goal':'New card')+'"><button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button><h2>'+(m.goal?'Plan this goal':'New card')+'</h2>'+(m.goal?'<p class="lbl" style="margin:-8px 0 14px">The card is linked to the goal. A captain writes the plan in phases, and you approve it before work starts.</p>':'')+
  '<label class="f"><span>What is the task?</span><textarea id="nt" required placeholder="Describe it the way you would tell a captain">'+esc(m.t)+'</textarea></label>'+
