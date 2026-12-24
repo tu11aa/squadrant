@@ -477,7 +477,7 @@ export function createPlanner(deps: PlannerDeps) {
     captainSent: (project: string, crewTaskId: string, text: string, by: unknown) => {
       const t = store.list(need(project)).find((x) => x.holder?.crewTaskId === crewTaskId);
       const actor: PlannerActor = parseActor(by);
-      if (t?.parent && actor.task === t.parent) internal.captainSent(project, t.id, text, actor);
+      if (t?.parent) internal.captainSent(project, t.id, text, actor);
     },
     /** A prompt reached a session that holds a task. */
     prompted(project: unknown, o: { task?: string; crewTaskId?: string; text: string }): void {
@@ -510,8 +510,8 @@ export function createPlanner(deps: PlannerDeps) {
       if (!enabled(a.project)) return false;
       const t = store.list(a.project).find((x) => x.holder?.crewTaskId === a.record.id);
       if (!t) return false;
-      // Its task is over and its session is being closed: no news for anyone.
-      if (hasEnded(t)) return true;
+      // Its task is over and its session is being closed: only a report is news, and only for its captain.
+      if (hasEnded(t) && !["task.done", "task.review", "task.failed"].includes(a.event.type)) return true;
       const its = parentOf(t);
       const parent = its && !hasEnded(its) ? its : undefined;
       if (!captainPaneAllows(deps.crewTier(a.project), a.event)) return true;
