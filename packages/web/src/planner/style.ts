@@ -188,6 +188,7 @@ svg{flex:none}
 .bu-in input{flex:1;border:1px solid var(--line);border-radius:9px;background:var(--s1);padding:8px 10px;min-width:0}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1a2230;color:#fff;border-radius:10px;padding:9px 15px;z-index:60;font-size:13.5px;max-width:min(560px,calc(100% - 40px));box-shadow:0 8px 24px rgba(0,0,0,.25)}
 :root.dark .toast{background:#eceef2;color:#121418}
+.toast .btn{color:var(--ink)}
 @media (prefers-reduced-motion:no-preference){.drawer.anim{animation:in .16s ease-out}@keyframes in{from{transform:translateX(24px);opacity:0}}}
 @media (max-width:760px){.pl{padding:16px 14px 0}.board{grid-template-columns:repeat(5,82vw)}.sh-status{display:none}}
 /* what the prototype did not have to show */

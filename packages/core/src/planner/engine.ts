@@ -187,7 +187,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (t.stopping) withdraw(t, "the task was started again");
       if (!itself(t, by)) message(t, "note", sender(by), `${whoDid(by)} started this task again. Go on from where you stopped.`);
     }
-    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt;
+    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith;
   }
 
   // ── who may do what ────────────────────────────────────────────────────────
@@ -504,7 +504,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
         const kids = childrenOf(t).filter((k) => !hasEnded(k));
         finish(t, "dropped", by, { ended: kids, open: [] });
-        for (const c of kids) finish(c, "dropped", by);
+        for (const c of kids) { c.droppedWith = t.id; finish(c, "dropped", by); }
         return { message: `${t.id} is dropped. Its branch, its PR and its record stay.`, task: t };
       }
       case "task.redo": {
@@ -519,12 +519,17 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.reopen": {
         if (!ended) throw new Error(`${t.id} is not done or dropped`);
-        t.stage = "backlog";
-        withdraw(t, "the task was reopened");
-        delete t.endedAt; delete t.finished; delete t.gaveUp; delete t.closing;
-        save(t, "task.reopened", "Reopened in the backlog", by);
+        const back = (x: PlannerTask, text: string) => {
+          x.stage = "backlog";
+          withdraw(x, "the task was reopened");
+          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith;
+          save(x, "task.reopened", text, by);
+        };
+        const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id);
+        back(t, "Reopened in the backlog");
+        for (const c of along) back(c, `Reopened in the backlog with ${t.id}`);
         redone(t, "reopened", by);
-        return { message: `${t.id} is back in the backlog.`, task: t };
+        return { message: along.length ? `${t.id} is back in the backlog, and with it ${along.map((c) => c.id).join(", ")}.` : `${t.id} is back in the backlog.`, task: t };
       }
       case "task.resume": {
         if (!t.holder) throw new Error(`${t.id} has no session to resume`);
@@ -927,7 +932,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (again || t.stage === "backlog") {
           for (const m of t.messages) if (m.kind === "stop" && m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the captain sent it more work", settledAt: deps.now() });
           if (!answeredIt) { delete t.finished; delete t.gaveUp; }
-          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt;
+          delete t.setup; delete t.stopping; delete t.closing; delete t.endedAt; delete t.droppedWith;
           t.stage = "progress";
           const line = text.replace(/\s+/g, " ").trim();
           save(t, again ? "task.reopened" : "task.moved", `${again ? "Reopened" : "Started"} by the captain: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`, who, sentAt);

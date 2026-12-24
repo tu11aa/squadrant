@@ -152,6 +152,8 @@ export interface PlannerTask {
   /** The goal facts the session was last told. */
   told?: string;
   endedAt?: number;
+  /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
+  droppedWith?: string;
 }
 
 export interface PlannerGoal {
