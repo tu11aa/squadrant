@@ -1485,10 +1485,12 @@ export async function runCrewClose(
   // children / clean the worktree. Only a genuine miss (no pane AND no daemon
   // task) is a typo → surface the not-found error.
   const crew = await findCrewPane(runtime, workspaceId, project, name);
+  let tabLeft: Error | undefined;
   if (crew) {
     try {
       await runtime.closePane(crew);
     } catch (e) {
+      tabLeft = e as Error;
       process.stderr.write(`(pane close failed: ${(e as Error).message})\n`);
     }
   } else if (taskId === undefined) {
@@ -1520,6 +1522,8 @@ export async function runCrewClose(
   if (hint) {
     process.stdout.write(hint);
   }
+  // The cleanup above is done either way; a tab that is still there is not a close that worked.
+  if (tabLeft) throw new Error(`Crew '${name}' was closed on the record, but its tab could not be closed: ${tabLeft.message}`);
 }
 
 export async function runCrewList(

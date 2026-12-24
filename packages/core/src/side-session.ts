@@ -549,9 +549,11 @@ export async function runSideClose(
     );
   }
   // closePane force-closes the surface, which tears down the agent's pty (#895).
+  let tabLeft: Error | undefined;
   try {
     await runtime.closePane(pane);
   } catch (e) {
+    tabLeft = e as Error;
     process.stderr.write(`(pane close failed: ${(e as Error).message})\n`);
   }
   // #1065: closing is a deliberate end — keep the record (finished, never auto-resumed);
@@ -572,4 +574,6 @@ export async function runSideClose(
       }
     }
   }
+  // The cleanup above is done either way; a tab that is still there is not a close that worked.
+  if (tabLeft) throw new Error(`Side session '${name}' was marked finished, but its tab could not be closed: ${tabLeft.message}`);
 }
