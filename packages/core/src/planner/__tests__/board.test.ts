@@ -58,7 +58,7 @@ describe("where am I", () => {
       '  crew "Fix rounding" [t4]: waits for you: finished', "",
       "Done today (1)", '  "Rename status" [t5]', "",
       "Backlog (1)", '  "Later" [t6] (idea of a captain)', "",
-      "Goals this week (1)", '  g1 "Four screens" by Fri 25 Dec (2 days left), 0 of 1 tasks done',
+      "Goals this week (1)", '  g1 "Four screens" by Sun 27 Dec (4 days left), 0 of 1 tasks done',
     ].join("\n"));
     expect(eventsText(x.store.events("alpha", { task: "t5" }))).toMatch(/Done \(operator, through the commander: "rename is done"\)$/);
   });
