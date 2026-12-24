@@ -392,7 +392,7 @@ async function runCodexInteractiveSpawn(o: {
   roleInstructions?: string;
   dispatchCrew: CrewSpawnDeps["dispatchCrew"];
   sendCodexFirstTurn: CrewSpawnDeps["sendCodexFirstTurn"];
-}): Promise<PaneRef> {
+}): Promise<SpawnedPane> {
   const rec = await o.dispatchCrew({
     provider: "codex",
     mode: "interactive",
@@ -417,12 +417,13 @@ async function runCodexInteractiveSpawn(o: {
   // #1100: awaited — the CLI exits right after the spawn, which used to drop both
   // the send and its failure notice; a miss is now reported like the other agents' (#466).
   const firstTurnText = o.firstTurn ?? o.task;
+  let warning: string | undefined;
   if (firstTurnText && firstTurnText !== "(interactive)") {
     await o.sendCodexFirstTurn(rec.id, frameFirstTurn(firstTurnText, { project: o.project, taskId: rec.id })).catch((e: unknown) => {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${o.name}' (${(e as Error).message}) — use 'squadrant crew send ${o.project} ${o.name}' to re-send the task.\n`);
+      warning = crewNotDelivered(o.project, o.name, (e as Error).message);
     });
   }
-  return { ...pane, title };
+  return { ...pane, title, ...(warning ? { warning } : {}) };
 }
 
 /** #892: the agent pane never reached a TUI (e.g. the launch command failed and
@@ -628,7 +629,21 @@ export async function runCrewSpawn(
   input: CrewSpawnInput,
   config: SquadrantConfig,
   deps: CrewSpawnDeps,
-): Promise<PaneRef> {
+): Promise<SpawnedPane> {
+  const claims: (() => void)[] = [];
+  try {
+    return await spawnCrew(input, config, deps, claims);
+  } finally {
+    claims.forEach((release) => release());
+  }
+}
+
+async function spawnCrew(
+  input: CrewSpawnInput,
+  config: SquadrantConfig,
+  deps: CrewSpawnDeps,
+  claims: (() => void)[],
+): Promise<SpawnedPane> {
   const proj = config.projects[input.project];
   if (!proj) {
     throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
@@ -786,6 +801,8 @@ export async function runCrewSpawn(
     // Pre-generated so the TaskRecord knows the session (and its transcript)
     // from dispatch; passed as --session-id at launch.
     const sessionId = randomUUID();
+    // #1311: until claude is up its tab holds only a shell, which a resume would close as a dead one.
+    claims.push(claimResume(sessionId, `Crew '${name}'`, "started"));
 
     const rec = await deps.dispatchCrew({
       provider: "claude",
@@ -875,14 +892,12 @@ export async function runCrewSpawn(
       : await scrapeDelivered;
     cancelHookPoll.stopped = true;
     if (agentNotStarted) await failAgentNotStarted(deps, input.project, rec.id, name, agent.name);
-    if (!delivered) {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${name}' — use 'squadrant crew send ${input.project} ${name}' to re-send the task.\n`);
-    } else if (!hooksInstalled) {
+    if (delivered && !hooksInstalled) {
       // #472: hooks unavailable — scrape is the only confirmation source for this crew.
       await deps.emitEvent?.(input.project, { type: "task.first-turn.confirmed", id: rec.id });
     }
     // When hooksInstalled=true: UserPromptSubmit hook stamps firstTurnConfirmedAt.
-    return { ...pane, title };
+    return { ...pane, title, ...(delivered ? {} : { warning: crewNotDelivered(input.project, name) }) };
   }
 
   // Opencode crews route through the control-plane daemon so the captain learns
@@ -965,12 +980,8 @@ export async function runCrewSpawn(
     } satisfies TurnAcceptanceConfig);
     if (opencodeResult.agentNotStarted) await failAgentNotStarted(deps, input.project, rec.id, name, agent.name);
     // #466: surface non-delivery; emit confirmed event on success.
-    if (!opencodeResult.delivered) {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${name}' — use 'squadrant crew send ${input.project} ${name}' to re-send the task.\n`);
-    } else {
-      await deps.emitEvent?.(input.project, { type: "task.first-turn.confirmed", id: rec.id });
-    }
-    return { ...pane, title };
+    if (opencodeResult.delivered) await deps.emitEvent?.(input.project, { type: "task.first-turn.confirmed", id: rec.id });
+    return { ...pane, title, ...(opencodeResult.delivered ? {} : { warning: crewNotDelivered(input.project, name) }) };
   }
 
   // Unreachable: every agent in CREW_LAUNCHER_AGENTS returned above.
@@ -1108,7 +1119,13 @@ async function resumeCrew(
     ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => ({ booted: false, agentNotStarted: false }))
     : { booted: true };
   if (boot.agentNotStarted) await failAgentNotStarted(deps, input.project, task.id, name, "claude");
-  if (!boot.booted) process.stderr.write(`⚠️  Crew '${name}' resumed but claude has not registered yet — check 'squadrant crew read ${input.project} ${name}'.\n`);
+  if (!boot.booted) {
+    // Same rule as a side resume. The task is not failed: a claude that comes up late goes on in it.
+    if (!deps.agentRuns?.(task.sessionId)) {
+      throw new Error(`claude did not come up in the tab '${title}'; look at that tab for its own message. The crew task stays ${state}, so a claude that comes up late goes on there.`);
+    }
+    process.stderr.write(`⚠️  Crew '${name}' resumed but claude has not registered yet — check 'squadrant crew read ${input.project} ${name}'.\n`);
+  }
   return { pane: { ...pane, title }, task, state };
 }
 
@@ -1124,6 +1141,16 @@ async function resumeCrew(
 function pickMostRecentTask(tasks: TaskRecord[]): TaskRecord {
   return tasks.reduce((a, b) => ((b.createdAt ?? 0) > (a.createdAt ?? 0) ? b : a));
 }
+
+/** A session that was opened; `warning` says it is open without what it was started for. */
+export type SpawnedPane = PaneRef & { warning?: string };
+
+/** The success reply of `crew spawn` / `side spawn` and their MCP tools. */
+export const spawnedText = (what: "Crew" | "Side session", p: { title?: string; surfaceId: string; warning?: string }): string =>
+  [`✔ ${what} '${p.title}' spawned (${p.surfaceId})`, ...(p.warning ? [`⚠️  ${p.warning}`] : [])].join("\n");
+
+const crewNotDelivered = (project: string, name: string, why?: string): string =>
+  `First turn not delivered to crew '${name}'${why ? ` (${why})` : ""}: it is open but does not have its task. Send it with: squadrant crew send ${project} ${name} "<the task>"`;
 
 /** #1073: how far a `crew send` got. Absent = delivered and confirmed. */
 export type SendDelivery = "queued" | "unconfirmed";

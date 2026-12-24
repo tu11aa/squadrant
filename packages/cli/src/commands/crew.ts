@@ -13,6 +13,7 @@ import {
   runCrewResume as coreRunCrewResume,
   runCrewSend as coreRunCrewSend,
   crewSendLine,
+  spawnedText,
   type SendDelivery,
   runCrewRead as coreRunCrewRead,
   runCrewClose as coreRunCrewClose,
@@ -95,7 +96,7 @@ export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string
 export async function runCrewSpawn(
   input: CrewSpawnInput,
   opts: { originProject?: string; plannerTask?: string; step?: string; title?: string } = {},
-): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord; warning?: string }> {
   if (!commanderOn(input.project)) {
     if (opts.plannerTask || opts.step) throw new Error(`task records need the commander; it is off for ${input.project}`);
     return spawnCrew(input, opts);
@@ -114,7 +115,10 @@ export async function runCrewSpawn(
   const { brief } = await plannerBrief(input.project, t.id);
   try {
     const pane = await spawnCrew({ ...input, name: crewNameFor(t, input.name), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
-    if (!internal) await squadrantdCall({ kind: "planner-start-ok", project: input.project, task: t.id });
+    // A crew without its task is a failed start: the card says so at once.
+    if (!internal) await squadrantdCall(pane.warning
+      ? { kind: "planner-start-failed", project: input.project, task: t.id, reason: pane.warning }
+      : { kind: "planner-start-ok", project: input.project, task: t.id });
     return pane;
   } catch (e) {
     if (!internal) await squadrantdCall({ kind: "planner-start-failed", project: input.project, task: t.id, reason: (e as Error).message }).catch(() => {});
@@ -125,7 +129,7 @@ export async function runCrewSpawn(
 async function spawnCrew(
   input: CrewSpawnInput,
   opts: { originProject?: string; plannerTask?: string },
-): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord }> {
+): Promise<{ title?: string; surfaceId: string; workspaceId: string; task?: TaskRecord; warning?: string }> {
   // #1138: claude would open on a folder-trust dialog for the per-task --add-dir brief folder.
   try { ensureStateRootTrust(); } catch (e) { console.error(chalk.yellow(`claude: could not pre-trust the squadrant state dir — ${(e as Error).message}`)); }
   const config = loadConfig();
@@ -527,7 +531,7 @@ crewCommand
       try {
         const agentExplicit = cmd.getOptionValueSource("agent") === "cli";
         const pane = await runCrewSpawn(await buildCrewSpawnInput(project, task, opts, agentExplicit), { step: opts.step, plannerTask: opts.taskId, title: opts.title });
-        console.log(chalk.green(`✔ Crew '${pane.title}' spawned (${pane.surfaceId})`));
+        console.log(chalk.green(spawnedText("Crew", pane)));
       } catch (err) {
         console.error(chalk.red((err as Error).message));
         process.exit(1);

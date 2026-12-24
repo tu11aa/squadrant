@@ -203,3 +203,13 @@ it("#1306: a card says what failed and why, with Try again, and no retry where i
   expect(actsHtml(failed("answer"), "board")).not.toContain('data-act="retry"');
   expect(askHtml(card("t1", { closing: { failed: "held" } }), "board")).toContain("Closing failed");
 });
+
+it("#1306: an open dialog with no options to pick says why, and keeps Go to its tab", () => {
+  const d = (why?: string) => ({ since: 3, options: [], ...(why ? { why } : {}) });
+  const render = (c: Any, dialogs: Any) => (new Function("M", "S", "MOVES", "COLS", `${VIEW_SCRIPT}${CARD_SCRIPT}; return askHtml;`)(model([]), { drafts: {}, dialogs }, PLANNER_MOVES, []) as Any)(c, "board") as string;
+  const crew = card("t1", { ...waits("dialog", 3), holder: { role: "crew", name: "one", agent: "claude", crewTaskId: "c" } });
+  const html = render(crew, { "alpha/t1": d("could not be read") });
+  expect(html).toContain("could not be read");
+  expect(html).toContain("Go to its tab");
+  expect(render(card("t1", { ...waits("dialog", 3), holder: { role: "captain", name: "one", agent: "claude" } }), {})).toContain("can be picked only in its tab");
+});

@@ -443,6 +443,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   }
 
   let compactTimer: NodeJS.Timeout | undefined;
+  let abandonCompacts: (() => Promise<unknown>) | undefined;
   let pluginControl: PluginControl | undefined;
   if (daemonCmux) {
     // #1245: the in-session module's control socket; mode is read per offer (no bounce).
@@ -541,6 +542,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     ctx.crewCompactBegin = crewCompact.compactBegin;
     ctx.crewCompactDone = crewCompact.compactDone;
     const roleRestart = createRoleRestart(ctx, daemonCmux);
+    abandonCompacts = () => Promise.all([compact.abandon(), crewCompact.abandon()]);
     if (opts.sweepMs && opts.sweepMs > 0) {
       compactTimer = setInterval(() => {
         void compact.tick(); void crewCompact.tick(); void restart.tick(); void roleRestart.tick();
@@ -651,6 +653,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       if (contextTimer) clearInterval(contextTimer);
       if (timer) clearInterval(timer);
       if (suspensionTimer) clearInterval(suspensionTimer);
+      try { await abandonCompacts?.(); } catch (e) { log(`compact notices on stop failed: ${(e as Error).message}`); }
       observer?.flush(true);
       if (rotationTimer) clearInterval(rotationTimer);
       try { ctx.cmuxEventsBridge.stop(); } catch { /* best-effort */ }

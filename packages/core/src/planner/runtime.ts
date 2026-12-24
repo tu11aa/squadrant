@@ -340,6 +340,13 @@ export function createPlanner(deps: PlannerDeps) {
     if (s.key === "pickup" && now - s.at > PICKUP_TIMEOUT_MS) internal.stepFailed(t.project, t.id, "pickup", `no sign of the ${s.who} after ${PICKUP_TIMEOUT_MS / 1000} s`);
   }
 
+  /** #1306: a resume that was given up on, whose session then came up: it is reopened after all. */
+  function watchResume(t: PlannerTask): void {
+    if (t.op?.what !== "reopen" || !t.op.failed) return;
+    const a = factsOf(t).activity;
+    if (a && ["idle", "busy", "waiting"].includes(a.activity) && a.at > t.op.at) internal.opDone(t.project, t.id, "reopen");
+  }
+
   function watchStop(t: PlannerTask): void {
     if (!t.stopping) return;
     const stop = t.messages.filter((m) => m.kind === "stop").at(-1);
@@ -571,7 +578,7 @@ export function createPlanner(deps: PlannerDeps) {
     const now = deps.now();
     drain();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
     announce(now);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }

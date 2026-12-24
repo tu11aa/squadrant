@@ -60,8 +60,8 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
   else if(mine||where==='drawer')o+=btn('form','Answer',{pri:mine,c:c,x:' data-kind="answer" data-where="'+where+'"'});
   o+='</div>';}
  if(lateForm(c,where))o+='<div class="q soft"><div class="who">'+ic('q',13)+'This question is closed. Your text is still here.</div><textarea id="f-text" data-draft="'+esc(draftKey(S.form))+'" aria-label="Your text">'+esc(S.drafts[draftKey(S.form)]||'')+'</textarea><div class="acts" style="margin-top:0">'+btn('noform','Close',{ghost:1})+'</div></div>';
- if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[];
-  o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+
+ if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[],why=c.holder&&c.holder.crewTaskId?on&&d.why:'Its options can be picked only in its tab.';
+  o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
  if(c.finished&&!ended(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p></div>';

@@ -19,6 +19,7 @@ import { watchClaudeSideBoot } from "../lib/first-turn-peer.js";
 import { withSessionDelivery } from "../lib/session-delivery-factory.js";
 import {
   buildSideFirstTurn,
+  spawnedText,
   runSideSpawn as coreRunSideSpawn,
   runSideSend as coreRunSideSend,
   runSideList as coreRunSideList,
@@ -94,7 +95,7 @@ export function sideDeps(project: string, agentName: string, role: string, topic
   return { config, deps: { runtime, agentCmdFactory, sendFirstTurn, agentRuns: claudeSessionRuns, ...(watchBoot ? { watchBoot } : {}) } };
 }
 
-export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef> {
+export async function runSideSpawn(input: SideSpawnInput): Promise<PaneRef & { warning?: string }> {
   const cfg = loadConfig();
   const agentName = input.agent ?? cfg.defaults.roles?.side?.agent ?? "claude";
   const { config, deps } = sideDeps(input.project, agentName, input.role, input.topic);
@@ -226,7 +227,7 @@ sideCommand
           direction: opts.direction,
           agent: opts.agent,
         });
-        console.log(chalk.green(`✔ Side session '${pane.title}' spawned (${pane.surfaceId})`));
+        console.log(chalk.green(spawnedText("Side session", pane)));
       } catch (err) {
         console.error(chalk.red((err as Error).message));
         process.exit(1);

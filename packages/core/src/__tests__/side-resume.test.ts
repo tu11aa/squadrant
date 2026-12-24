@@ -82,20 +82,26 @@ describe("side record lifecycle (#1065)", () => {
     expect(sent[0]).toContain(`--session-id ${r.sessionId}`);
   });
 
+  it("#1311: a resume right after a spawn is refused: the session is being started", async () => {
+    const { runtime, raw } = fakeRuntime();
+    const { deps } = claudeDeps(runtime);
+    let booted!: (v: { booted: boolean }) => void;
+    const first = runSideSpawn({ project: "p", topic: "t", role: "research", name: "r8", agent: "claude" }, config(), { ...deps, watchBoot: () => new Promise((r) => { booted = r; }) });
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    await expect(runSideResume({ project: "p", name: "r8" }, config(), deps)).rejects.toThrow(/'r8' is being started/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+  });
+
   it("#1100: a first turn that was not delivered is reported, not silently dropped", async () => {
     const { runtime } = fakeRuntime();
     const { deps, sendFirstTurn } = claudeDeps(runtime);
     sendFirstTurn.mockResolvedValue({ delivered: false });
     deps.watchBoot = vi.fn(async () => ({ booted: false }));
-    const written: string[] = [];
-    const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
-    try {
-      await runSideSpawn({ project: "p", topic: "t", role: "research", name: "r9", agent: "claude" }, config(), deps);
-    } finally {
-      spy.mockRestore();
-    }
+    const pane = await runSideSpawn({ project: "p", topic: "t", role: "research", name: "r9", agent: "claude" }, config(), deps);
     expect(sendFirstTurn).toHaveBeenCalledOnce();
-    expect(written.join("")).toMatch(/First turn not delivered to side session 'r9'.*side send p r9/);
+    expect(pane.warning).toMatch(/First turn not delivered to side session 'r9'.*does not have its topic.*squadrant side send p r9/);
   });
 
   it("an agent without a boot watcher (no resume) is recorded without a session id", async () => {
