@@ -79,7 +79,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/crew-control.ts:340
   - packages/cli/src/commands/task.ts:72
   - packages/core/src/crew-signal.ts:64
-  - packages/core/src/planner/engine.ts:781
+  - packages/core/src/planner/engine.ts:804
   - packages/core/src/telegram/bridge.test.ts:201
   - packages/shared/src/planner.ts:241
 - `task.failed`

@@ -1,6 +1,6 @@
 # A task's captain rolls over when its plan is accepted (#1320)
 
-Date: 2026-12-24. Status: design, waits for the operator's yes. Builds on the [commander](2026-12-24-commander-design.md) (#1298) and [Claude plugin control](2026-12-08-claude-plugin-control-design.md) (#1243, #1245).
+Date: 2026-12-24. Status: built (#1320); the live check is still to do. Builds on the [commander](2026-12-24-commander-design.md) (#1298) and [Claude plugin control](2026-12-08-claude-plugin-control-design.md) (#1243, #1245).
 
 ## Why
 

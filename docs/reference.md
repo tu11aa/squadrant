@@ -996,6 +996,17 @@ A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **chil
 
 The record, the conversation and the branch stay. The worktree squadrant made for the session is removed only when nothing would be lost with it (`worktreeUnsaved`): no changed, untracked or ignored file (what an install or a build makes again does not count) and no commit that only this branch has and that is on no remote. Otherwise it stays, and the history says why. Back in the backlog, "start" or "resume" reopens the same conversation and brings a removed worktree back on its branch.
 
+#### The captain rolls over when its plan is accepted ([#1320](https://github.com/tu11aa/squadrant/issues/1320))
+
+A captain plans and builds in one session, so all it read while planning would be sent again on every call of the build. When the plan of a task's captain is accepted (in its tab, on the board or through the commander) and its context is **100k tokens or more**, the daemon compacts that same session before it builds. Design: [spec](specs/2026-12-24-captain-rollover-after-plan-design.md).
+
+1. The captain reports `plan-ready` with a `handoff` (`--handoff`): decisions, dead ends, the first step to build. It is kept with the plan, and a new `plan-ready` replaces both. The handoff is in the brief, in `task show`, in what a session is told after a resume or compact, and in the card's drawer.
+2. On accept the card goes to In progress and the record holds a compact under way (`op.what: compact`) and the message that starts the build. Accepted in the tab, the reply tells the captain to end its turn.
+3. The daemon asks the [module in the session](#claude-plugin-control-1243) to compact. Nothing is ever typed into the pane. The card shows **Compacting**. A closed session is reopened first, without a turn.
+4. Then the message goes out, with the plan file and the handoff. It says the context was compacted only if it was.
+
+A compact that fails (no answering module, plugin control off, refused, failed, the daemon stopped) stops nothing: the captain builds with its full context, and the card gives the reason, without "Try again", until the captain's next report. A session opened by an older version has no module that compacts: close and resume it once. Nothing changes under 100k or when the size cannot be read, for a plan accepted by moving a backlog card (that starts a new captain), for crews, for the commander and for `/squadrant:rollover`.
+
 #### When a command fails
 
 No command is reported as done before it is. A start, reopen, close, dialog pick or judging goes on after the reply, which says `Requested, not done yet: …`. What can be known at once (no host, a session that is open, a reopen already under way) is refused at once.
@@ -1103,7 +1114,7 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 | Move | What happens |
 |---|---|
 | Backlog to Planning or In progress | the daemon starts a captain (a crew for a child card) |
-| Planning, or a waiting plan, to In progress | the plan is accepted |
+| Planning, or a waiting plan, to In progress | the plan is accepted; a large captain is [compacted first](#the-captain-rolls-over-when-its-plan-is-accepted-1320) |
 | Waiting (lost) to In progress | the session is resumed |
 | Waiting (finished, gave up) to In progress | sent back to redo |
 | A running card to Backlog | its session is asked to stop at a safe point; nothing is deleted |
@@ -1688,7 +1699,7 @@ Squadrant never moves the operator's cmux focus. A spawn that runs while the ope
 
 ## Context meter & rollover suggestions (#1015)
 
-Squadrant measures live context for captains and crews and **suggests** a rollover at the right moment. It never compacts a session on its own and never types `/compact`: suggestions and warnings only, the operator or captain decides (profile `prof.never-auto-compact`).
+Squadrant measures live context for captains and crews and **suggests** a rollover at the right moment. It never types `/compact` on its own, and it never compacts a session because its context grew: suggestions and warnings only, the operator or captain decides (profile `prof.never-auto-compact`). One narrow exception: a task's captain is compacted when the operator [accepts its plan](#the-captain-rolls-over-when-its-plan-is-accepted-1320).
 
 **Meter.** `{ tokens, windowTokens?, pct?, measuredAt }` or `unknown`, from `@squadrant/core` (`context-meter.ts`).
 
@@ -1752,7 +1763,7 @@ A captain that wants to reuse a crew whose context has grown can compact it firs
 
 ### Claude plugin control (#1243)
 
-The squadrant plugin (`plugin/`, loaded by every Claude session squadrant launches) carries a small in-session module. For a session it can reach, the daemon hands the compact to the module instead of typing `/compact` into the pane, so a half-typed draft in the input box is never touched. Design: [`specs/2026-12-08-claude-plugin-control-design.md`](specs/2026-12-08-claude-plugin-control-design.md); stage 1 (#1245) moves `compact`, for crews and captains; stage 2 (#1246) moves the other typed actions (below). Never automatic: it still runs only when a captain or the operator asks. The module acts only on requests it pulled from the control socket, never on a received message.
+The squadrant plugin (`plugin/`, loaded by every Claude session squadrant launches) carries a small in-session module. For a session it can reach, the daemon hands the compact to the module instead of typing `/compact` into the pane, so a half-typed draft in the input box is never touched. Design: [`specs/2026-12-08-claude-plugin-control-design.md`](specs/2026-12-08-claude-plugin-control-design.md); stage 1 (#1245) moves `compact`, for crews and captains; stage 2 (#1246) moves the other typed actions (below). It runs when a captain or the operator asks, and at one other moment: a task's captain whose [plan is accepted](#the-captain-rolls-over-when-its-plan-is-accepted-1320) (side sessions declare `compact` for it). The module acts only on requests it pulled from the control socket, never on a received message.
 
 - **Switch.** `defaults.pluginControl: "off" | "on"` in `~/.config/squadrant/config.json`; unset or invalid means `on`. Read on every request, so a change applies without a daemon bounce. `off` makes the daemon offer nothing (every compact and send is typed) and ignore the input and session state the module reports; the module still loads and stays idle. It is not in `getDefaultConfig()`, so it never raises a config-drift banner.
 - **Socket.** `<stateRoot>/plugin-control/control.sock` (dir `0700`, socket `0600`, a stale socket is removed at boot), served by the daemon next to `squadrant.sock` when the cmux runtime is present. A dev daemon has its own state root, so its own socket. The boot line is `plugin-control: listening on <path>`; if the listen fails the daemon logs `plugin-control: cannot listen on <path> … compacts run typed only` and carries on. Wire: HTTP/JSON under `/v1` (`hello`, `next` long poll held up to 25 s, `ack`, `result`), protocol number 1.
