@@ -254,3 +254,78 @@ describe("a session whose start the daemon never heard", () => {
     expect(x.task("t1").light).toBe("idle");
   });
 });
+
+describe("a session that ends without squadrant closing it (#1311)", () => {
+  const lines = (x: Setup, id = "t1") => x.planner.events("alpha").filter((e) => e.task === id && e.kind === "session.ended");
+  const gone = (x: Setup, key: string) => { x.s.activity[key] = "ended"; x.s.activityAt[key] = x.s.now; };
+  const captainKey = taskPaneKey("alpha", "t1");
+
+  it.each(["captain", "crew"] as const)("gets one history line with its time, also across a restart (%s)", async (role) => {
+    const x = setup();
+    if (role === "captain") await hard(x);
+    else { await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" }); x.crewUp("t1"); }
+    const at = x.s.now;
+    gone(x, role === "captain" ? captainKey : "crew:crew-t1");
+    await wait(x, 2);
+    expect(lines(x)).toMatchObject([{ at, text: expect.stringContaining("not closed by squadrant") }]);
+    const b = setup(x.s.root);
+    b.s.now = x.s.now;
+    b.s.activity[role === "captain" ? captainKey : "crew:crew-t1"] = "ended";
+    b.planner.boot();
+    await wait(b, 2);
+    expect(lines(b)).toHaveLength(1);
+  });
+
+  it("keeps the time the hook saw it, while the daemon was down", async () => {
+    const a = setup();
+    await hard(a);
+    const at = a.s.now + 2000;
+    keepHookEntry(join(a.s.root, "state"), { project: "alpha", task: "t1", kind: "ended", at, text: "other" });
+    const b = setup(a.s.root);
+    b.s.now = at + 600_000;
+    b.planner.boot();
+    await wait(b, 1);
+    expect(lines(b)).toMatchObject([{ at }]);
+  });
+
+  it.each(["clear", "resume"])("is not an end after /%s", async (reason) => {
+    const x = setup();
+    await hard(x);
+    keepHookEntry(join(x.s.root, "state"), { project: "alpha", task: "t1", kind: "ended", at: x.s.now, text: reason });
+    await wait(x, 2);
+    expect(lines(x)).toEqual([]);
+  });
+
+  it("writes none when squadrant closed it: task close, crew close, shutdown", async () => {
+    const x = setup();
+    await hard(x);
+    await x.act({ type: "task.close-session", id: "t1" });
+    gone(x, captainKey);
+    await wait(x, 2);
+    expect(lines(x)).toEqual([]);
+
+    for (const [i, entry] of [{ crewTaskId: "crew-t2" }, {}].entries()) {
+      const id = `t${i + 2}`;
+      await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" });
+      x.crewUp(id);
+      keepHookEntry(join(x.s.root, "state"), { project: "alpha", ...(i ? {} : { crewTaskId: "crew-t2" }), kind: "closing", at: x.s.now });
+      await x.tick();
+      gone(x, `crew:crew-${id}`);
+      await wait(x, 2);
+      expect(lines(x, id)).toEqual([]);
+    }
+  });
+
+  it("writes none for a session that is back at once, or for a task that is over", async () => {
+    const x = setup();
+    await hard(x);
+    gone(x, captainKey);
+    await x.tick();
+    x.s.activity[captainKey] = "idle"; x.s.activityAt[captainKey] = x.s.now + 1;
+    await wait(x, 2);
+    await x.act({ type: "task.done", id: "t1" });
+    gone(x, captainKey);
+    await wait(x, 2);
+    expect(lines(x)).toEqual([]);
+  });
+});

@@ -17,6 +17,7 @@ import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { copyBrief, copyMessage, copyResult, writeDailyLog } from "./records.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
+import { readSideRecord } from "../side-session.js";
 
 /** One running agent session as its own status file shows it. */
 export interface RunningSession {
@@ -86,6 +87,8 @@ const PR_EVERY_MS = 5 * 60_000;
 const SETTLED_MS = 10_000;
 /** How long after a captain's turn end it is asked for a missing report: the operator may be about to type. */
 const SILENT_AFTER_MS = 60_000;
+/** How close to an end of a session squadrant's own closing of it explains that end. */
+const OURS_FOR_MS = 5 * 60_000;
 /** A dialog a gate answers by itself, or a session that is only restarting, is no news. */
 const SETTLE_MS: Partial<Record<PlannerWaiting["kind"], number>> = { dialog: 15_000, lost: 30_000 };
 const DEFAULT_TIMES = { morning: "08:30", evening: "21:00" };
@@ -372,6 +375,25 @@ export function createPlanner(deps: PlannerDeps) {
     if (!deps.activity(pane) && deps.host()?.sessions().some((s) => s.sessionId === h.sessionId)) deps.bind(pane, t.project, h);
   }
 
+  /**
+   * One history line for a session of an open task that ended without squadrant closing or restarting it: a tab
+   * closed by hand, Ctrl+C, a crash (#1311). A line waits a few seconds, for a closing of ours to say so.
+   */
+  function watchEnded(t: PlannerTask, now: number): void {
+    const { project, id, end } = t;
+    if (!t.holder) return;
+    const a = factsOf(t).activity;
+    if (a && ["starting", "busy", "idle", "waiting"].includes(a.activity)) { if (end && a.at > end.at) internal.sessionBack(project, id); return; }
+    if (hasEnded(t)) return;
+    if (!end) { if (a?.activity === "ended" || a?.activity === "gone") internal.sessionGone(project, id, a.at); return; }
+    if (end.told || now - end.at < SETTLED_MS) return;
+    const ours = (t.closedAt !== undefined && Math.abs(end.at - t.closedAt) < OURS_FOR_MS)
+      || !!t.closing || !!t.setup || t.op?.what === "close" || t.op?.what === "reopen"
+      || (!!t.holder.side && (readSideRecord(deps.stateRoot, project, t.holder.side)?.state ?? "open") !== "open");
+    internal.endSeen(project, id, ours ? undefined
+      : `The session of ${t.holder.role} "${t.holder.name}" ended, not closed by squadrant${a?.source === "pid-floor" ? " (noticed then; when exactly is not known)" : ""}`);
+  }
+
   /** Is the turn over that ran when the task ended? */
   function turnOver(t: PlannerTask, now: number): boolean {
     const a = factsOf(t).activity;
@@ -515,6 +537,17 @@ export function createPlanner(deps: PlannerDeps) {
     if (t) internal.answerCarried(project, t.id, o.at);
   }
 
+  function ended(project: string, o: { task?: string; crewTaskId?: string; text: string; at: number }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    // After /clear and /resume the session goes on.
+    if (t && !["clear", "resume"].includes(o.text)) internal.sessionGone(project, t.id, o.at);
+  }
+  function closing(project: string, o: { task?: string; crewTaskId?: string; at: number }): void {
+    if (!enabled(project)) return;
+    const all = o.task || o.crewTaskId ? [heldBy(project, o)] : store.list(project).filter((t) => t.holder);
+    for (const t of all) if (t) internal.closingByUs(project, t.id, o.at);
+  }
+
   /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied. */
   function drain(): void {
     const apply: Record<PlannerHookEntry["kind"], (e: never) => void> = {
@@ -523,6 +556,8 @@ export function createPlanner(deps: PlannerDeps) {
       scheduled: (e: PlannerHookEntry & { kind: "scheduled" }) => scheduled(e.project, e),
       stopped: (e: PlannerHookEntry & { kind: "stopped" }) => stopped(e.project, e),
       carried: (e: PlannerHookEntry & { kind: "carried" }) => carried(e.project, e),
+      ended: (e: PlannerHookEntry & { kind: "ended" }) => ended(e.project, e),
+      closing: (e: PlannerHookEntry & { kind: "closing" }) => closing(e.project, e),
     };
     for (const { file, entry } of readHookEntries(deps.stateRoot)) {
       // One that cannot be applied is dropped with a line in the log; it must not hold the ones behind it.
@@ -536,7 +571,7 @@ export function createPlanner(deps: PlannerDeps) {
     const now = deps.now();
     drain();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchSetup(t, now); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); }
     announce(now);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }

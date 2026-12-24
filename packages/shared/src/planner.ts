@@ -111,6 +111,9 @@ export interface PlannerOp {
   option?: string;
 }
 
+/** The session of an open task that ended: `told` once the history has it, or squadrant's own closing explains it. */
+export interface PlannerSessionEnd { at: number; told?: boolean }
+
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
   id: string;
@@ -155,6 +158,9 @@ export interface PlannerTask {
   turn?: { at: number; waits?: boolean };
   /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. Cleared by any news from outside. */
   nudge?: { at: number; silentAt?: number };
+  /** When squadrant itself last set out to close this task's session, and the last time that session was seen to end. */
+  closedAt?: number;
+  end?: PlannerSessionEnd;
   /** `squadrant crew answer` is answering its dialog: that answer is not the operator's word. */
   carried?: { at: number };
   /** The goal facts the session was last told. */
@@ -200,7 +206,7 @@ export type PlannerEventKind =
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
-  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.failed" | "session.taken" | "session.dismissed"
+  | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
   | "report.finished" | "report.gave-up"

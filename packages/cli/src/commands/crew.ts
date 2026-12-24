@@ -46,7 +46,7 @@ import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSetti
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
 import { claudeSessionRuns } from "../lib/planner-host.js";
-import { commanderOn, plannerActor, plannerBrief, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
+import { commanderOn, plannerActor, plannerBrief, notePlannerClosing, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
 
 export type { CrewSpawnInput };
 
@@ -329,6 +329,11 @@ export async function runCrewRead(project: string, name: string): Promise<string
 
 export async function runCrewClose(project: string, name: string, opts?: { force?: boolean; keepWorktree?: boolean }): Promise<void> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  if (commanderOn(project)) {
+    const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+    const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
+    if (task) await notePlannerClosing(project, task.id);
+  }
   return coreRunCrewClose(project, name, runtime, workspaceId, {
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
     emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },

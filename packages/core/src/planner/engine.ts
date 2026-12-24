@@ -867,6 +867,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       // unless it is restarted right there.
       const pane = inPlace ? t.holder?.pane : undefined;
       t.holder = { ...h, ...(pane ? { pane } : {}) };
+      delete t.end; delete t.closedAt;
       t.told = toldFacts(t, goalOf(t));
       t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
       // Not started yet: this is written before the launch.
@@ -918,6 +919,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.op?.what !== what) return;
         const { option } = t.op;
         delete t.op;
+        if (what === "close") t.closedAt = deps.now();
         if (what === "reopen") save(t, "session.resumed", `Reopened ${holderSays(t)}`, DAEMON);
         else if (what === "close") save(t, "session.closed", `Closed ${holderSays(t)}`, DAEMON);
         else if (what === "answer") save(t, "question.answered", `Picked "${option}" in the dialog of ${holderSays(t)}`, DAEMON);
@@ -965,6 +967,24 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "report.missing", "Ended its turn without a report again", DAEMON);
       });
     },
+    closingByUs(project: string, id: string, at: number): void {
+      change(project, id, (t) => { t.closedAt = at; store.put(t); });
+    },
+    /** The session ended at `at`; whether that is worth a line is decided once squadrant's own closing had its say. */
+    sessionGone(project: string, id: string, at: number): void {
+      change(project, id, (t) => { if (!t.end) { t.end = { at }; store.put(t); } });
+    },
+    sessionBack(project: string, id: string): void {
+      change(project, id, (t) => { delete t.end; store.put(t); });
+    },
+    /** `text`: the line for the history; without one, squadrant ended it itself. */
+    endSeen(project: string, id: string, text?: string): void {
+      change(project, id, (t) => {
+        if (!t.end) return;
+        t.end.told = true;
+        if (text) save(t, "session.ended", text, DAEMON, t.end.at); else store.put(t);
+      });
+    },
     /** `squadrant crew answer` is about to answer its dialog. */
     answerCarried(project: string, id: string, at: number): void {
       change(project, id, (t) => { t.carried = { at }; store.put(t); });
@@ -992,7 +1012,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
     /** The session of a task that ended is closed (`text` says what became of its worktree), or could not be. */
     sessionEnded(project: string, id: string, text: string): void {
-      change(project, id, (t) => { delete t.closing; delete t.sessionKept; save(t, "session.closed", text, DAEMON); });
+      change(project, id, (t) => { delete t.closing; delete t.sessionKept; t.closedAt = deps.now(); save(t, "session.closed", text, DAEMON); });
     },
     closeFailed(project: string, id: string, reason: string): void {
       change(project, id, (t) => {
