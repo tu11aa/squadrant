@@ -32,7 +32,7 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b'+(c.pr.state==='merged'?' good':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
- if(c.difficulty&&c.column==='backlog')o+='<span class="b"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+c.difficulty+'</span>';
+ if(c.difficulty)o+='<span class="b"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+c.difficulty+'</span>';
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';

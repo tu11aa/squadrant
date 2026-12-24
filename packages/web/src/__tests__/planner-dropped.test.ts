@@ -69,3 +69,13 @@ describe("dropped cards on the board", () => {
     expect(toast.hidden).toBe(true);
   });
 });
+
+describe("how hard a card is", () => {
+  it("shows on a card in every column, and in its drawer", () => {
+    const at = (id: string, column: string, difficulty: string) => card(id, { stage: column, column, difficulty, difficultyWhy: "because", endedAt: Date.parse("2026-12-23T12:00:00Z") });
+    const { P, pl, layer } = page([at("t1", "planning", "hard"), at("t2", "progress", "easy"), at("t3", "done", "hard")]);
+    expect(pl().match(/title="because">(hard|easy)</g)).toHaveLength(3);
+    P.openCard("alpha/t2");
+    expect(layer()).toContain('title="because">easy<');
+  });
+});
