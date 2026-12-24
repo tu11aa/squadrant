@@ -27,6 +27,19 @@ function page(tasks: object[]) {
   return { P, pl: () => els.pl.__html as string, layer: () => els.layer.__html as string, toast, sent };
 }
 
+describe("the commander's name on the board", () => {
+  it("is what every text says", () => {
+    const { P, pl, layer } = page([card("t1")]);
+    const texts: string[] = [pl(), layer()];
+    for (const open of [() => { P.S.butler = true; }, () => { P.S.modal = { t: "", p: "alpha", d: "today", h: "", g: "", s: true }; }]) { open(); P.render(); texts.push(layer()); }
+    // Code names (the class, the action, the key) may stay: only what a person reads.
+    const read = texts.join(" ").replace(/(class|data-act|data-k)="[^"]*"/g, "");
+    expect(read).toContain("Ask the commander");
+    expect(read).toContain("Commander of");
+    expect(read).not.toMatch(/butler/i);
+  });
+});
+
 describe("dropped cards on the board", () => {
   it("are behind a button in the bar, which lists them whatever the Done column shows", () => {
     const { P, pl, layer } = page([card("t1"), dropped("t2"), dropped("t3", { parent: "t1" })]);
