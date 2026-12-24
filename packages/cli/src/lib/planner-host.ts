@@ -3,7 +3,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
+import { isOpenCaptain, listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
 import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
 import { resolveCmuxBin, workspaceTitles } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
@@ -97,6 +97,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
       return running.ids.has(sessionId);
     },
     start: async (project, id) => { await task("_start", project, id); },
+    place: async (project, id) => { await task("_place", project, id); },
     resume: async (project, id, message) => { await task("_resume", project, id, [], message ?? ""); },
     deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
     close: async (project, id) => { await task("_close", project, id, [], undefined, 60_000); },
@@ -163,22 +164,31 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
       if (sessions && Date.now() - sessions.at < SESSIONS_FRESH_MS) return sessions.list;
       const projects = o.projects();
       // Sessions squadrant opened for something else are not "without a task": they have their own records.
+      const openCaptains = new Set<string>();
       const known = new Set<string>(ctx.store.listAll().flatMap((r) => (r.sessionId ? [r.sessionId] : [])));
       for (const p of Object.keys(projects)) {
-        for (const r of listSideRecords(ctx.stateRoot, p)) if (r.sessionId && !r.plannerTask) known.add(r.sessionId);
+        for (const r of listSideRecords(ctx.stateRoot, p)) {
+          if (!r.sessionId || r.plannerTask) continue;
+          if (isOpenCaptain(r)) { if (r.state === "open") openCaptains.add(r.sessionId); } else known.add(r.sessionId);
+        }
         for (const r of listThreads(ctx.stateRoot, p)) if (r.sessionId) known.add(r.sessionId);
       }
       // Claude reports the real path; the config may name a link to it.
       const spelled = Object.values(projects).map((p) => [real(p.path), p.path] as const);
       const list = runningClaudeSessions(alive).filter((s) => !known.has(s.sessionId)).map((s) => {
         const hit = spelled.find(([r]) => s.cwd === r || s.cwd.startsWith(`${r}/`));
-        return hit ? { ...s, cwd: hit[1] + s.cwd.slice(hit[0].length) } : s;
+        return { ...s, ...(hit ? { cwd: hit[1] + s.cwd.slice(hit[0].length) } : {}), ...(openCaptains.has(s.sessionId) ? { openCaptain: true } : {}) };
       });
       sessions = { at: Date.now(), list };
       return list;
     },
     async roleLaunchLine(project, id) {
       const line = parseLaunchLine(await task("_role-line", project, id, [], undefined, 60_000));
+      if (!line) throw new Error("no launch line was printed");
+      return line;
+    },
+    async joinLaunchLine(join) {
+      const line = parseLaunchLine(await run(o.cliBin, ["captain", "_join-line"], 60_000, JSON.stringify(join)));
       if (!line) throw new Error("no launch line was printed");
       return line;
     },

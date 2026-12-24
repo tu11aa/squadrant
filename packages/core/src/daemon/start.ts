@@ -554,7 +554,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     ctx.crewCompactHolds = crewCompact.holdsCrew;
     ctx.crewCompactBegin = crewCompact.compactBegin;
     ctx.crewCompactDone = crewCompact.compactDone;
-    const roleRestart = createRoleRestart(ctx, daemonCmux);
+    const roleRestart = createRoleRestart(ctx, daemonCmux, captainNotify);
     abandonCompacts = () => Promise.all([compact.abandon(), crewCompact.abandon()]);
     if (opts.sweepMs && opts.sweepMs > 0) {
       compactTimer = setInterval(() => {

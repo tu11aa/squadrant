@@ -10,11 +10,16 @@
 // surface; --fresh closes the whole captain workspace and runs `launch --fresh`.
 // Returns immediately; the daemon owns the hold, the wait and the relaunch (see
 // core/daemon/captain-restart.ts).
+//
+// `squadrant captain join` / `open` (#1317): a captain without a task, from the session it runs in or in a new tab.
 import { Command, Option } from "commander";
 import chalk from "chalk";
-import { loadConfig, slotRole } from "@squadrant/shared";
-import type { RestartRequestResult } from "@squadrant/core";
+import { loadConfig, resolveTextInput, slotRole } from "@squadrant/shared";
+import { spawnedText, type RestartRequestResult, type SessionJoin } from "@squadrant/core";
 import { squadrantdCall } from "./crew-control.js";
+import { runCaptainOpen } from "./side.js";
+import { joinLaunchLine, runCaptainJoin } from "../lib/captain-join.js";
+import { PLANNER_INTERNAL_ENV, plannerProject } from "../lib/planner-client.js";
 
 export async function runCaptainCompact(
   project: string,
@@ -91,4 +96,47 @@ captainCommand
       console.error(chalk.red(`✖ ${(e as Error).message}`));
       process.exit(1);
     }
+  });
+
+captainCommand
+  .command("join")
+  .description("Run inside an ordinary Claude session: it becomes a captain without a task, in the same tab and with the same conversation, once its turn ends (#1317)")
+  .option("--project <name>", "project (default: the one this directory belongs to)")
+  .option("--name <name>", "a short name for its tab, e.g. pricing-ideas (default: captain-1, captain-2, …)")
+  .action(async (opts: { project?: string; name?: string }) => {
+    try {
+      console.log(await runCaptainJoin(plannerProject(opts.project), opts.name));
+    } catch (e) {
+      console.error(chalk.red(`✖ ${(e as Error).message}`));
+      process.exit(1);
+    }
+  });
+
+captainCommand
+  .command("open [project]")
+  .description("Open a new tab with a captain without a task: to research, discuss and write documents (#1317)")
+  .option("--name <name>", "a short name for its tab (default: captain-1, captain-2, …)")
+  .option("--brief <text>", "what it starts from")
+  .option("--brief-file <path>", "read that from a file, e.g. a handoff ('-' for stdin)")
+  .action(async (project: string | undefined, opts: { name?: string; brief?: string; briefFile?: string }) => {
+    try {
+      const brief = opts.brief !== undefined || opts.briefFile
+        ? await resolveTextInput({ positional: opts.brief, filePath: opts.briefFile, label: "brief" })
+        : undefined;
+      console.log(chalk.green(spawnedText("Captain", await runCaptainOpen(plannerProject(project), brief, opts.name))));
+    } catch (e) {
+      console.error(chalk.red(`✖ ${(e as Error).message}`));
+      process.exit(1);
+    }
+  });
+
+captainCommand
+  .command("_join-line", { hidden: true })
+  .action(async () => {
+    if (!process.env[PLANNER_INTERNAL_ENV]) throw new Error("only the daemon runs this; use 'squadrant captain join'");
+    let stdin = "";
+    for await (const c of process.stdin) stdin += c as string;
+    const line = await joinLaunchLine(JSON.parse(stdin) as SessionJoin);
+    await new Promise<void>((r) => process.stdout.write(`${line}\n`, () => r()));
+    process.exit(0);
   });

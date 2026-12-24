@@ -87,13 +87,13 @@ export function mirrorFlat(
  * is a strict subset of the full squadrant plugin, so the harness's
  * `--plugin-dir` only ever lists skills that role actually needs.
  */
-function mirrorPluginSubset(src: string, dest: string, skills: string[]): void {
+function mirrorPluginSubset(src: string, dest: string, skills: string[], withHooks = true): void {
   fs.mkdirSync(dest, { recursive: true });
   mirrorDir(path.join(src, ".claude-plugin"), path.join(dest, ".claude-plugin"));
 
   const hooksSrc = path.join(src, "hooks");
   const hooksDest = path.join(dest, "hooks");
-  if (fs.existsSync(hooksSrc)) mirrorDir(hooksSrc, hooksDest);
+  if (withHooks && fs.existsSync(hooksSrc)) mirrorDir(hooksSrc, hooksDest);
   else fs.rmSync(hooksDest, { recursive: true, force: true });
 
   const skillsDest = path.join(dest, "skills");
@@ -123,7 +123,7 @@ export type ManagedTarget =
       match: RegExp;
       chmod?: number;
     }
-  | { name: string; srcRel: string; mode: "subset"; skills: string[] };
+  | { name: string; srcRel: string; mode: "subset"; skills: string[]; hooks?: boolean };
 
 // Every skill a crew is told to use: by the crew templates (templates/crew.*.md),
 // by a daemon message that has the captain spawn a crew with a skill
@@ -145,9 +145,14 @@ export const CREW_SKILLS = [
   "workspace",
 ];
 
+/** #1317: the skills that bring an ordinary Claude session into squadrant; the rest comes with the role. */
+export const ENTRY_SKILLS = ["join", "take-task"];
+
 export const MANAGED_TARGETS: ManagedTarget[] = [
   { name: "plugin", srcRel: "plugin", mode: "tree" },
   { name: "plugin-crew", srcRel: "plugin", mode: "subset", skills: CREW_SKILLS },
+  // No hooks: squadrant's module must not run in a session that has nothing to do with squadrant.
+  { name: "plugin-entry", srcRel: "plugin", mode: "subset", skills: ENTRY_SKILLS, hooks: false },
   { name: "scripts", srcRel: "scripts", mode: "flat", match: /\.sh$/, chmod: 0o755 },
   {
     name: "templates",
@@ -188,7 +193,7 @@ export function ensureRuntimeSynced(opts: EnsureRuntimeSyncedOptions): void {
       } else if (t.mode === "flat") {
         mirrorFlat(srcDir, destDir, t.match, t.chmod);
       } else {
-        mirrorPluginSubset(srcDir, destDir, t.skills);
+        mirrorPluginSubset(srcDir, destDir, t.skills, t.hooks);
       }
     } catch (err) {
       process.stderr.write(
@@ -196,4 +201,36 @@ export function ensureRuntimeSynced(opts: EnsureRuntimeSyncedOptions): void {
       );
     }
   }
+}
+
+const lstat = (p: string): fs.Stats | undefined => fs.lstatSync(p, { throwIfNoEntry: false });
+/** Where a link points, whether or not anything is there. */
+const linkTarget = (p: string): string => path.resolve(path.dirname(p), fs.readlinkSync(p));
+
+/**
+ * #1317: every Claude session loads a plugin folder it finds in `~/.claude/skills/` by itself, under the plugin's own
+ * name. One link there gives ordinary sessions the entry skills as `/squadrant:<skill>`; where squadrant passes
+ * `--plugin-dir`, that plugin has the same name and wins, so nothing shows twice. Also takes away the link to
+ * `take-task` that the docs once told people to make by hand. Anything that is not squadrant's own link is left alone.
+ */
+export function linkEntrySkills(opts: { runtimeRoot: string; skillsRoot: string }): "linked" | "unchanged" | "foreign" | "no-source" {
+  const source = path.join(opts.runtimeRoot, "plugin-entry");
+  if (!fs.existsSync(path.join(source, ".claude-plugin", "plugin.json"))) return "no-source";
+  fs.mkdirSync(opts.skillsRoot, { recursive: true });
+
+  const link = path.join(opts.skillsRoot, "squadrant");
+  const there = lstat(link);
+  if (there && !(there.isSymbolicLink() && linkTarget(link) === source)) return "foreign";
+  if (!there) {
+    try {
+      fs.symlinkSync(source, link, "dir");
+    } catch (e) {
+      // Two squadrant commands at once: the other one made it.
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+  }
+  // Only now that the skill is there under its own name.
+  const byHand = path.join(opts.skillsRoot, "take-task");
+  if (lstat(byHand)?.isSymbolicLink() && linkTarget(byHand) === path.join(opts.runtimeRoot, "plugin", "skills", "take-task")) fs.rmSync(byHand, { force: true });
+  return there ? "unchanged" : "linked";
 }

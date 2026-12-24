@@ -34,12 +34,16 @@ export interface RunningSession {
   since?: number;
   /** Its peer socket. */
   socket?: string;
+  /** #1317: a captain without a task. It may take one, and is not asked about as "a session without a task". */
+  openCaptain?: boolean;
 }
 
 /** Everything that touches a session or the network. The daemon host builds it; tests pass a fake. */
 export interface PlannerHost {
   /** Open the task's session, or reopen the recorded one. Resolves once it is launched. */
   start(project: string, task: string): Promise<void>;
+  /** #1317: find or make the folder the operator's own session works in once it has this task. It still runs meanwhile. */
+  place?(project: string, task: string): Promise<void>;
   /** Reopen a closed session, with `message` as its next turn. */
   resume(project: string, task: string, message?: string): Promise<void>;
   deliver(project: string, task: string, from: string, text: string): Promise<void>;
@@ -158,7 +162,7 @@ export function createPlanner(deps: PlannerDeps) {
     const ignored = new Set(store.meta(project).dismissed);
     const commander = deps.activity(`captain:${project}`)?.sessionId;
     return (deps.host()?.sessions() ?? [])
-      .filter((s) => (s.cwd === cfg.path || s.cwd.startsWith(`${cfg.path}/`)) && s.sessionId !== commander && !held.has(s.sessionId) && !ignored.has(s.sessionId))
+      .filter((s) => (s.cwd === cfg.path || s.cwd.startsWith(`${cfg.path}/`)) && s.sessionId !== commander && !s.openCaptain && !held.has(s.sessionId) && !ignored.has(s.sessionId))
       .map((s) => ({
         project, sessionId: s.sessionId, agent: s.agent, name: s.name ?? `session ${s.sessionId.slice(0, 8)}`, cwd: s.cwd,
         light: ({ busy: "working", idle: "idle", waiting: "needs" } as const)[s.activity], ...(s.since ? { since: s.since } : {}),
@@ -253,6 +257,12 @@ export function createPlanner(deps: PlannerDeps) {
     }
   }
 
+  /** The task's worktree first (it may install dependencies for minutes), then the restart: the tab never sits empty for it. */
+  async function placeThenRole(project: string, id: string): Promise<void> {
+    await deps.host()!.place!(project, id);
+    if (store.get(project, id)?.setup) intoRole(project, id); // not dropped or finished meanwhile
+  }
+
   /** The daemon must follow the operator's session before it can tell when it is idle and when it has ended. */
   function intoRole(project: string, id: string): void {
     const h = store.get(project, id)?.holder;
@@ -270,7 +280,10 @@ export function createPlanner(deps: PlannerDeps) {
       const host = deps.host();
       if (!host) throw new Error("the daemon has no way to open sessions");
       // The operator's own session is still running: it only needs its role.
-      if (t.holder?.pane && !t.holder.side && host.sessions().some((s) => s.sessionId === t.holder!.sessionId)) { intoRole(project, id); return; }
+      if (t.holder?.pane && !t.holder.side && host.sessions().some((s) => s.sessionId === t.holder!.sessionId)) {
+        if (host.place) await placeThenRole(project, id); else intoRole(project, id);
+        return;
+      }
       if (!(t.holder && isUp(t))) await host.start(project, id);
       internal.stepOk(project, id, "start");
     } catch (e) {
@@ -297,7 +310,10 @@ export function createPlanner(deps: PlannerDeps) {
         return;
       }
       case "start": forget(exclusive(project, id, () => start(project, id)), `starting ${project}/${id}`); return;
-      case "into-role": intoRole(project, id); return;
+      case "into-role":
+        if (!host?.place) { intoRole(project, id); return; }
+        forget(exclusive(project, id, () => placeThenRole(project, id).catch((e: Error) => internal.stepFailed(project, id, "start", e.message))), `the folder of ${project}/${id}`);
+        return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
       case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", () => reopen(project, id))), `reopening ${project}/${id}`); return;
       case "close":

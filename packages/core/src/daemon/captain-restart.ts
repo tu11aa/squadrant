@@ -150,7 +150,8 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     const job: Job = {
       mode, phase: "waiting-idle", phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0, unreadable: 0,
       // A re-run keeps what it learned about the old session, so a captain that is already over is not stopped again.
-      old: cur?.old,
+      // Not with keepsSession: that is asked for only while the session runs, and by now it may be a new process.
+      old: deps.keepsSession ? undefined : cur?.old,
     };
     jobs.set(project, job);
     deps.hold.set(project, "restart");
