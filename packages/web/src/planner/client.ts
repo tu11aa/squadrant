@@ -188,7 +188,7 @@ function send(c){
     // Typed on while it was sent: the rest stays.
     if(!r.ok||(S.drafts[k]||'').trim()!==v)return;delete S.drafts[k];if(S.form===f)S.form=null;render();});
 }
-function copyText(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast('Session id copied.');},function(){toast('The browser did not allow it. Select the id and copy it.',1);});}
+function copyText(t,what){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast(what+' copied.');},function(){toast('The browser did not allow it. Select the text and copy it.',1);});}
 
 var ACTS={
   'new':function(){newCard();},
@@ -212,7 +212,8 @@ var ACTS={
   close:function(c){doCard(c,{type:'task.close-session'});},
   mv:function(){S.menu=S.menu==='mv'?null:'mv';render();var b=document.querySelector('.mv .menu button');if(b)b.focus();},
   whole:function(){S.whole=true;render();},
-  copy:function(c){copyText(c.holder.sessionId);},
+  copy:function(c){copyText(c.holder.sessionId,'Session id');},
+  copywt:function(c){copyText(c.worktree,'Worktree path');},
   tab:function(c){post('tab',{project:c.project,id:c.id}).then(function(r){toast(r.message,!r.ok);});},
   mkcard:function(c,el){act(el.getAttribute('data-p'),{type:'session.adopt',sessionId:el.getAttribute('data-s')});},
   dismiss:function(c,el){act(el.getAttribute('data-p'),{type:'session.dismiss',sessionId:el.getAttribute('data-s')});}

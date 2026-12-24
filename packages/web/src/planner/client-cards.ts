@@ -5,6 +5,9 @@ var ICONS={
  flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
  funnel:'<path d="M4 6h16M7 12h10M10 18h4"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
  inbox:'<path d="M4 13l2-8h12l2 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',play:'<path d="M7 5l12 7-12 7z"/>',hand:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/>',check:'<path d="M5 12l5 5 9-10"/>',
+ ticket:'<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/>',
+ folder:'<path d="M3 7h6l2 2h10v10H3z"/>',
+ hard:'<path d="M5 20v-5M12 20V10M19 20V4"/>',easy:'<path d="M5 20v-5"/><path d="M12 20V10M19 20V4" opacity=".3"/>',
  cap:'<circle cx="12" cy="8" r="3.2"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/>',crew:'<circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3 19c1-3.5 3.5-5 6-5s5 1.5 6 5M15 15c2.5 0 4.5 1.2 5.5 4"/>',
  pr:'<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M7 8v8M17 16V9a3 3 0 0 0-3-3h-2"/>',clock:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',roll:'<path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/>',
  q:'<path d="M5 5h14v10H10l-5 4z"/>',target:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20h4"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>',send:'<path d="M4 12l16-7-6 15-3-6z"/>',
@@ -30,9 +33,11 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
  if(!ended(c)&&c.due)o+='<span class="b'+(c.due<=today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,today)+'</span>';
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
- if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b'+(c.pr.state==='merged'?' good':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
+ if(c.ticket)o+='<a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'" class="b k ticket" title="Ticket: '+esc(c.ticket.url)+'">'+ic('ticket',12)+esc(c.ticket.key)+'</a>';
+ if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
+ else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
- if(c.difficulty&&c.column==='backlog')o+='<span class="b"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+c.difficulty+'</span>';
+ if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
@@ -135,6 +140,8 @@ function goalField(m){var scope=M.scope[m.p],g=formGoal(m);
  return '<label class="f" data-k="goal"><span>Goal <small>optional</small></span><select id="ng" data-v="'+(g?esc(g.id):'')+'">'+goalOpts(scope,g)+'</select></label>';}
 
 function side(label,title,body,k){return '<div class="scrim" data-close="1" data-k="scrim"><aside class="drawer'+(S.anim>S.now?' anim':'')+'" role="dialog" aria-modal="true" tabindex="-1" aria-label="'+esc(label)+'" data-k="'+esc(k)+'" style="position:relative">'+drawerEdge(480)+'<button type="button" class="x" data-close="1" data-k="x" aria-label="Close">'+ic('x',18)+'</button>'+title+body+'</aside></div>';}
+function linksRow(c){var L=(c.links||[]).filter(function(l){return safeUrl(l.url)&&!(c.ticket&&l.url.indexOf(c.ticket.url)===0)&&!(c.pr&&c.pr.url===l.url);});
+ return L.length?'<dt>Links</dt><dd>'+L.map(function(l){return '<a target="_blank" rel="noreferrer" href="'+esc(l.url)+'">'+esc(l.title||l.url)+'</a>';}).join('<br>')+'</dd>':'';}
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),gone=goneOf(M,c),subs=kids.length+gone.length,docs=full?full.docs:[],tab=S.tab==='subs'&&!subs?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
  var text=full?full.task.text.trim():'';if(text.indexOf(c.title)===0&&/^(\n|$)/.test(text.slice(c.title.length)))text=text.slice(c.title.length).trim();var long=text.length>700&&!S.whole;
  var tabs=(subs?[['subs','Sub-cards '+subs]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
@@ -145,7 +152,9 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
   (c.holder&&c.holder.sessionId?'<dt>Session id</dt><dd><span class="mono">'+esc(c.holder.sessionId)+'</span> '+btn('copy','Copy',{c:c})+'</dd>':'')+
   (c.holder?'<dt>Open it</dt><dd>'+btn('tab','Go to its tab',{c:c})+(c.light==='closed'&&!c.setup&&!ended(c)&&!(c.waiting&&c.waiting.kind==='lost')?' '+btn('resume','Resume session',{pri:1,c:c}):'')+'</dd>':'')+
   (parentOf(M,c)?'<dt>Part of</dt><dd><a href="#" data-openc="'+esc(keyOf(parentOf(M,c)))+'">'+esc(parentOf(M,c).title)+'</a>'+(c.step?', step '+esc(c.step):'')+'</dd>':'')+
-  '<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
+  (c.ticket?'<dt>Ticket</dt><dd><a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'">'+esc(c.ticket.url)+'</a></dd>':'')+
+  (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
+  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
 function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}

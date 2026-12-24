@@ -2,7 +2,7 @@
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
 import { rmSync } from "node:fs";
 import {
-  plannerScope,
+  isLinkedWorktree, plannerScope,
   type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
 } from "@squadrant/shared";
@@ -480,7 +480,7 @@ export function createPlanner(deps: PlannerDeps) {
     const all = [...new Set([...names, ...projects().filter((p) => scopes.includes(scopeOf(p)))])];
     const b = buildBoard({
       now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
-      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose),
+      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
     return { ...b, projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
@@ -540,6 +540,10 @@ export function createPlanner(deps: PlannerDeps) {
     const t = enabled(project) ? heldBy(project, o) : undefined;
     if (t) internal.turnReported(project, t.id, o.at, o.waits);
   }
+  function made(project: string, o: { task?: string; crewTaskId?: string; links: { url: string; at: number }[] }): void {
+    const t = enabled(project) ? heldBy(project, o) : undefined;
+    if (t) internal.made(project, t.id, o.links);
+  }
   function carried(project: string, o: { task?: string; crewTaskId?: string; at: number }): void {
     const t = enabled(project) ? heldBy(project, o) : undefined;
     if (t) internal.answerCarried(project, t.id, o.at);
@@ -563,6 +567,7 @@ export function createPlanner(deps: PlannerDeps) {
       answered: (e: PlannerHookEntry & { kind: "answered" }) => answered(e.project, e),
       scheduled: (e: PlannerHookEntry & { kind: "scheduled" }) => scheduled(e.project, e),
       stopped: (e: PlannerHookEntry & { kind: "stopped" }) => stopped(e.project, e),
+      made: (e: PlannerHookEntry & { kind: "made" }) => made(e.project, e),
       carried: (e: PlannerHookEntry & { kind: "carried" }) => carried(e.project, e),
       ended: (e: PlannerHookEntry & { kind: "ended" }) => ended(e.project, e),
       closing: (e: PlannerHookEntry & { kind: "closing" }) => closing(e.project, e),

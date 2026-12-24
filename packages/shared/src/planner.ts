@@ -149,6 +149,8 @@ export interface PlannerTask {
   closing?: { at: number; now?: boolean; failed?: string; by?: PlannerActor };
   op?: PlannerOp;
   pr?: PlannerPr;
+  /** What its session made for it and where it is: tickets, further pull requests, pages. */
+  links?: { url: string; title?: string; at: number }[];
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
@@ -204,7 +206,7 @@ export interface PlannerEvent {
 }
 
 export type PlannerEventKind =
-  | "task.created" | "task.edited" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
+  | "task.created" | "task.edited" | "task.attached" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
@@ -223,6 +225,8 @@ export type PlannerAction =
   // anyone may file a task; `start` runs the setup steps
   | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
   | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string }
+  /** Put something made for the task on its card. The first pull request becomes the card's PR. */
+  | { type: "task.attach"; id: string; url: string; title?: string }
   | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
   | { type: "task.start"; id: string; as?: "captain" | "crew" }
   | { type: "task.retry"; id: string }
@@ -314,6 +318,10 @@ export interface PlannerCard extends PlannerTask {
   tells?: string;
   children?: { total: number; done: number; finished: number; blocked: number };
   lastActivityAt?: number;
+  /** The git worktree its session works or worked in, while there is no PR and the folder is still on disk. */
+  worktree?: string;
+  /** The first issue link in the title or the text, else among the attached links: GitHub, ClickUp, Linear or Jira. */
+  ticket?: { url: string; key: string };
 }
 
 export interface PlannerGoalView extends PlannerGoal {

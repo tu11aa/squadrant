@@ -13,6 +13,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | Your plan is ready and you want a yes | `report.plan-ready` with a short note, and `path` if it is written down. Then ask in this tab and end your turn |
 | The operator said yes to the plan here | `task.accept-plan`. Then build |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
+| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
 | After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes |
 | It cannot be done | `report.gave-up` with the reason |

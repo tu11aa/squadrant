@@ -9,6 +9,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | When | Action |
 |---|---|
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
+| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report, if there is one) and `pr` (the URL, if there is one) |
 | It cannot be done | `report.gave-up` with the reason |
 

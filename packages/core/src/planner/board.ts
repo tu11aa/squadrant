@@ -102,6 +102,16 @@ export interface BoardInput {
   goals: PlannerGoal[];
   factsOf(t: PlannerTask): SessionFacts;
   loose: PlannerLooseSession[];
+  isWorktree(dir: string): boolean;
+}
+
+// The key of each is its last captured group.
+const TICKET = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+)|app\.clickup\.com\/t\/(?:\d+\/)?([\w-]+)|linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)|[\w-]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9]+-\d+))/;
+function ticketOf(t: PlannerTask): PlannerCard["ticket"] {
+  const m = TICKET.exec([t.title, t.text, ...(t.links ?? []).map((l) => l.url)].join("\n"));
+  if (!m) return undefined;
+  const key = m.slice(1).find(Boolean)!;
+  return { url: m[0], key: m[1] ? `#${key}` : key };
 }
 
 const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
@@ -133,6 +143,9 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const goalId = (parent ?? t).goal;
     const goal = goals.find((g) => g.id === goalId && g.scope === scopeOf.get(t.project));
     const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today) : undefined;
+    const cwd = t.holder?.cwd;
+    const worktree = !t.pr && cwd && i.isWorktree(cwd) ? cwd : undefined;
+    const ticket = ticketOf(t);
     const facts: PlannerFact[] = [];
     if (t.setup?.steps.some((s) => s.state === "failed")) facts.push("setup-failed");
     else if (open && light === "stalled") facts.push("stalled");
@@ -155,7 +168,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,
         finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,
       } } : {}),
-      ...(last ? { lastActivityAt: last } : {}),
+      ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}), ...(ticket ? { ticket } : {}),
     };
   });
   return {

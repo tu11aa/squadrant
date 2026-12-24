@@ -136,10 +136,10 @@ function transcriptTail(file: string): string {
 }
 
 /** One tool call of the session: what it was given, and when it ran. */
-type Call = { name: string; input: Record<string, unknown>; start: number; end: number; failed?: boolean; text?: string };
+type Call = { name: string; input: Record<string, unknown>; start: number; end: number; failed?: boolean; text?: string; out?: unknown };
 
-/** The tool calls in the end of the transcript. What tools answered and what was said is left out: it shows nothing. */
-function toolCalls(transcript: string): Call[] {
+/** The tool calls in the end of the transcript, each with what the tool answered (`out`). What was said is left out. */
+export function toolCalls(transcript: string): Call[] {
   const calls = new Map<string, Call>();
   let outer = 0;
   for (const line of transcriptTail(transcript).split("\n")) {
@@ -155,7 +155,7 @@ function toolCalls(transcript: string): Call[] {
           if (b.name === "REPL") outer = at; // not the Poll that waits for the script
         } else if (b.type === "tool_result" && d.type === "user") {
           const c = calls.get(b.tool_use_id);
-          if (c) { c.end = at; c.failed = b.is_error === true; }
+          if (c) { c.end = at; c.failed = b.is_error === true; c.out = b.content; }
         }
       }
     } catch { /* the cut first line of the tail, or a line of another shape */ }

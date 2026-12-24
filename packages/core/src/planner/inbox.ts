@@ -12,6 +12,8 @@ export type PlannerHookEntry = { project: string; task?: string; crewTaskId?: st
   /** Squadrant is about to close the session; with no task named, every one of the project. */
   | { kind: "closing" }
   | { kind: "stopped"; waits: boolean }
+  /** Tickets and pull requests the session created, each with the time it did. */
+  | { kind: "made"; links: { url: string; at: number }[] }
   | { kind: "carried" }
 );
 
