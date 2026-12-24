@@ -136,7 +136,7 @@ function movesOf(c){
   return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
-var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done',
+var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask',
   'setup.failed':'error','session.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){

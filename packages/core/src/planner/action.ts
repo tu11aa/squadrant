@@ -43,7 +43,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "goal.edit": { id: "string", "text?": "string", "horizon?": HORIZON, "deadline?": "day" },
   "goal.carry": { id: "string" },
   "goal.let-go": { id: "string" },
-  "goal.reach": { id: "string" },
+  "goal.reach": { id: "string", "withOpen?": "bool" },
   "goal.delete": { id: "string" },
   "goal.reopen": { id: "string" },
   "chat.ask": { text: "text" },

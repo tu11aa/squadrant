@@ -11,7 +11,7 @@ var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
-  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,addg:null,editg:null,anim:0,drag:null};
+  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,reaching:null,addg:null,editg:null,anim:0,drag:null};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
 function goalAt(k){return M.board.goals.filter(function(g){return goalKey(g)===k;})[0];}
@@ -58,11 +58,13 @@ function render(){
   if(!S.bp||grp().projects.indexOf(S.bp)<0)S.bp=grp().projects[0];
   if(S.open){if(!M.by[S.open]){S.open=null;S.stack=[];}else see(S.open);}
   if(S.ending&&(!M.by[S.ending.key]||ended(M.by[S.ending.key])))S.ending=null;
+  if(S.reaching&&(goalAt(S.reaching.g)||{}).state!=='open')S.reaching=null;
   S.changed=changedCards(M,seen);
   var active=document.activeElement,fid=active&&active!==document.body?active.id:'',sel=null;
   try{if(fid&&active.selectionStart!==undefined&&active.selectionStart!==null)sel=[active.selectionStart,active.selectionEnd];}catch(e){}
-  var g=grp(),n=waitingIn(M,V.group).length,news=notes(M).filter(function(x){return isNews(x,seen);}).length,loose=looseIn().length,gone=droppedIn().length,G=S.goal;
-  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):n?n+' card'+(n>1?'s wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
+  var g=grp(),n=waitingIn(M,V.group).length,news=notes(M).filter(function(x){return isNews(x,seen);}).length,loose=looseIn().length,gone=droppedIn().length,G=S.goal,gw=M.board.goals.filter(function(x){return x.scope===V.group&&x.state==='open'&&x.allDone;}).length;
+  var waits=[n?n+' card'+(n>1?'s':''):'',gw?gw+' goal'+(gw>1?'s':''):''].filter(Boolean).join(' and ');
+  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
     (loose?'<button type="button" class="btn" data-act="loose" title="Sessions that hold no card">'+ic('crew',15)+'Without a card<span class="h-count">'+loose+'</span></button>':'')+
     (gone?'<button type="button" class="btn" data-act="dropped" title="Dropped cards">'+ic('x',15)+'Dropped<span class="h-count">'+gone+'</span></button>':'')+
     '<button type="button" class="btn" data-act="log">'+ic('bell',15)+'Notifications'+(news?'<span class="sh-cnt">'+(news>99?'99+':news)+'</span>':'')+'</button><button type="button" class="btn pri" data-act="new">'+ic('plus',15)+'New card</button></div>'+
@@ -72,7 +74,7 @@ function render(){
     '<span class="sp" style="margin-left:auto"></span><span class="lbl">Board shows</span><div class="seg" role="group" aria-label="Board filter">'+[['today','Today'],['week','This week'],['month','This month'],['any','Everything']].map(function(w){return '<button type="button" class="'+(V.when===w[0]?'on':'')+'" aria-pressed="'+(V.when===w[0])+'" data-when="'+w[0]+'">'+w[1]+'</button>';}).join('')+'</div></div>'+
     '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>');
   var log=document.getElementById('bulog'),was=log&&log.getAttribute('data-n');
-  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+butlerHtml());
+  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+(S.reaching?reachHtml():'')+butlerHtml());
   log=document.getElementById('bulog');if(log&&log.getAttribute('data-n')!==was)log.scrollTop=log.scrollHeight;
   if(fid&&document.activeElement!==active){var f=document.getElementById(fid);if(f){f.focus({preventScroll:true});if(sel)try{f.setSelectionRange(sel[0],sel[1]);}catch(e){}}}
   dialogs();
@@ -115,7 +117,7 @@ function act(project,action){
   return post('do',{project:project,action:action}).then(function(r){
     if(r.ok&&r.id&&r.id.indexOf('/')>0)S.fresh[r.id]=1;
     // Said at once: the read that follows may take as long as the daemon does.
-    toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok,r.ok&&UNDO[action.type]?function(){act(project,{type:UNDO[action.type],id:action.id});}:undefined);
+    if(!r.open)toast(named(r.message,project,{id:r.id,title:action.title}),!r.ok,r.ok&&UNDO[action.type]?function(){act(project,{type:UNDO[action.type],id:action.id});}:undefined);
     return refresh().then(function(){delete running[id];return r;});});
 }
 function doCard(c,action){action.id=c.id;see(keyOf(c));return act(c.project,action);}
@@ -161,6 +163,7 @@ function openCard(k,stacked){
 /** Close the top one: a child goes back to its parent, a form keeps what was typed. */
 function closeOne(){
   if(S.ending){S.ending=null;}
+  else if(S.reaching){S.reaching=null;}
   else if(S.modal){readModal();if(S.modal.goal)S.plans[S.modal.goal]=S.modal;else S.draft=S.modal;S.modal=null;}
   else if(S.open&&S.stack.length){var b=S.stack.pop();S.open=b.key;S.tab=b.tab;S.whole=false;S.menu=null;render();details(b.key);var d=document.querySelector('.drawer');if(d){d.scrollTop=b.at;d.focus({preventScroll:true});}return;}
   else{
@@ -222,7 +225,7 @@ var GACTS={
   del:function(g){S.editg=null;doGoal({type:'goal.delete',id:g.id});},
   carry:function(g){doGoal({type:'goal.carry',id:g.id});},
   letgo:function(g){doGoal({type:'goal.let-go',id:g.id});},
-  reach:function(g){doGoal({type:'goal.reach',id:g.id});},
+  reach:function(g){S.editg=null;doGoal({type:'goal.reach',id:g.id}).then(function(r){if(r.open){opener=document.activeElement;S.reaching={g:goalKey(g),open:r.open};render();focus('reachgo');}});},
   reopen:function(g){doGoal({type:'goal.reopen',id:g.id});}
 };
 
@@ -277,6 +280,7 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
   if(e.target.id==='endf'){var E=S.ending,ec=E&&M.by[E.key];if(!ec)return;var close=closeBox(E);
     if(E.every){remember[E.kind]=close;store('sq-planner-close',remember);}
     closeOne();finishCard(ec,E.kind,close);return;}
+  if(e.target.id==='reachf'){var R=S.reaching,rg=R&&goalAt(R.g);if(!rg)return;closeOne();doGoal({type:'goal.reach',id:rg.id,withOpen:true});return;}
   if(e.target.id==='gform'){v=document.getElementById('gin').value.trim();if(!v){S.addg=null;render();return;}
     doGoal({type:'goal.create',text:v,horizon:S.addg}).then(function(r){if(r.ok){S.addg=null;render();}});return;}
   if(e.target.id==='buf'){var i=document.getElementById('bui');v=i.value.trim();if(!v)return;
@@ -289,7 +293,7 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
 document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest)return;
   if(e.key==='Escape'){
     if(S.menu){var back=S.menu==='mv'?'[data-act=mv]':'[data-menu="'+S.menu+'"]';S.menu=null;render();var b=document.querySelector(back);if(b)b.focus();}
-    else if(S.modal||S.ending)closeOne();
+    else if(S.modal||S.ending||S.reaching)closeOne();
     else if(t.id==='f-text'){S.form=null;render();}
     else if(S.open||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();
     else if(S.addg||S.editg){S.addg=S.editg=null;render();}

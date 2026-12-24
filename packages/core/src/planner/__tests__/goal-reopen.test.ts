@@ -6,6 +6,8 @@ type World = ReturnType<typeof world>;
 const goal = (x: World) => x.board().goals[0];
 const told = (x: World, id: string) => x.get(id).messages.filter((m) => m.kind === "goal" && m.state === "pending").map((m) => m.text);
 const delivered = (x: World, id: string) => { for (const m of x.get(id).messages) x.engine.internal.settle("alpha", id, m.id, "delivered"); };
+/** Marked reached whatever is still open, and checked: a test of reopening must start from a reached goal. */
+const reach = (x: World) => { x.act({ type: "goal.reach", id: "g1", withOpen: true }); expect(goal(x).state).toBe("reached"); };
 const reopened = (x: World) => goal(x).history.filter((h) => h.text.startsWith("Goal reopened"));
 
 /** g1 with one task, done, and reached. */
@@ -14,7 +16,7 @@ function reached() {
   x.act({ type: "goal.create", text: "Ship", horizon: "day" });
   x.act({ type: "task.create", title: "T", goal: "g1" });
   x.act({ type: "task.done", id: "t1" });
-  x.act({ type: "goal.reach", id: "g1" });
+  reach(x);
   return x;
 }
 
@@ -71,7 +73,7 @@ describe("a reopened task of a reached goal", () => {
     x.run("t1");
     x.act({ type: "task.create", title: "kid", parent: "t1" }, captain("t1"));
     x.act({ type: "task.drop", id: "t1" });
-    x.act({ type: "goal.reach", id: "g1" });
+    reach(x);
     x.act({ type: "task.reopen", id: "t1" }, captain("t1"));
     expect(goal(x).state).toBe("open");
     expect(reopened(x)).toHaveLength(1);
@@ -84,11 +86,11 @@ describe("a reopened task of a reached goal", () => {
     x.run("t1");
     x.act({ type: "task.create", title: "kid", parent: "t1" }, captain("t1"));
     x.act({ type: "task.done", id: "t2" });
-    x.act({ type: "goal.reach", id: "g1" });
+    reach(x);
     x.act({ type: "task.reopen", id: "t2" }, captain("t1"));
     expect(goal(x).state).toBe("open");
     x.act({ type: "task.drop", id: "t2" });
-    x.act({ type: "goal.reach", id: "g1" });
+    reach(x);
     x.act({ type: "task.undo-drop", id: "t2" });
     expect(goal(x).state).toBe("open");
   });
@@ -101,7 +103,7 @@ describe("a reopened task of a reached goal", () => {
     x.act({ type: "task.create", title: "kid", parent: "t1" }, captain("t1"));
     x.run("t2", "crew");
     x.act({ type: "task.done", id: "t2" });
-    x.act({ type: "goal.reach", id: "g1" });
+    reach(x);
     x.engine.internal.captainSent("alpha", "t2", "one more thing", captain("t1"), x.w.now);
     expect(goal(x).state).toBe("open");
   });
@@ -133,7 +135,8 @@ describe("what a session at work is told", () => {
     ["goal.delete", 'The goal "Ship" was deleted. Go on with your task unless you are told otherwise.'],
   ] as const)("after %s, once; and that it is open again", (close, text) => {
     const x = atWork();
-    x.act({ type: close, id: "g1" });
+    if (close === "goal.reach") reach(x);
+    else x.act({ type: close, id: "g1" });
     expect(told(x, "t1")).toEqual([text]);
     delivered(x, "t1");
     x.act({ type: "goal.reopen", id: "g1" });
@@ -142,7 +145,7 @@ describe("what a session at work is told", () => {
 
   it("says it has no goal only when the task was taken off it", () => {
     const x = atWork();
-    x.act({ type: "goal.reach", id: "g1" });
+    reach(x);
     delivered(x, "t1");
     x.act({ type: "task.link", id: "t1", goal: null });
     expect(told(x, "t1")).toEqual(["This task no longer has a goal."]);
@@ -152,7 +155,7 @@ describe("what a session at work is told", () => {
     const x = reached();
     x.act({ type: "goal.reopen", id: "g1" });
     x.act({ type: "task.create", title: "P", difficulty: "hard", start: true, goal: "g1" });
-    x.act({ type: "goal.reach", id: "g1" });
+    reach(x);
     x.run("t2");
     expect(x.engine.tells(x.get("t2"))).toBe('Goal: "Ship" was marked reached. Go on with this task unless you are told otherwise.');
     expect(x.card("t2").tells).toBe(x.engine.tells(x.get("t2")));

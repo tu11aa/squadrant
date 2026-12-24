@@ -12,7 +12,7 @@ import { dayOf, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import type { PlannerStore } from "./store.js";
 import { goalNews, toldFacts, toldLine } from "./told.js";
-import { goalView, hasEnded, inOwnTab } from "./board.js";
+import { goalView, hasEnded, inOwnTab, openWork } from "./board.js";
 
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind"; project: string; task: string }
@@ -130,6 +130,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const g = goalOf(t);
     if (g?.state !== "reached") return;
     g.state = "open";
+    delete g.allDoneAt; // the task done again is news
     saveGoal(t.project, g, "goal.reopened", `Goal reopened, as ${t.id} "${t.title}" was reopened`, by);
   }
   function tells(t: PlannerTask): string | undefined {
@@ -831,7 +832,11 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { message: `Carried over to ${PERIOD_NAME[g.horizon]}, by ${sayDay(g.deadline, today)}.`, goal: g };
       }
       case "goal.let-go": return close("let-go", "goal.let-go", "Goal let go");
-      case "goal.reach": return close("reached", "goal.reached", "Goal reached");
+      case "goal.reach": {
+        const open = openWork(g, deps.projectsOf(g.scope).flatMap((p) => store.list(p))).map((t) => `${t.project === project ? "" : `${t.project} `}${t.id} "${t.title}"`);
+        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}. To mark it reached anyway, send goal.reach with withOpen: true (in the terminal: --with-open).`, goal: g, open };
+        return close("reached", "goal.reached", open.length ? `Goal reached with work still open: ${open.join(", ")}` : "Goal reached");
+      }
       case "goal.delete": return close("deleted", "goal.deleted", "Goal deleted");
     }
   }
@@ -1187,6 +1192,24 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       store.patchMeta(project, { scope: now });
       refreshTold(project);
+    },
+    /** The open goals whose tasks have all become done since the last look, each with the task done last. */
+    goalsAllDone(project: string): { goal: PlannerGoal; task: PlannerTask }[] {
+      const scope = deps.scopeOf(project);
+      const tasks = deps.projectsOf(scope).flatMap((p) => store.list(p));
+      const news: { goal: PlannerGoal; task: PlannerTask }[] = [];
+      for (const g of store.goals(scope)) {
+        if (g.state !== "open") continue;
+        const { allDone } = goalView(g, tasks, dayOf(deps.now()));
+        if (allDone === !!g.allDoneAt) continue;
+        if (!allDone) { delete g.allDoneAt; store.putGoal(g); continue; }
+        g.allDoneAt = deps.now();
+        store.putGoal(g);
+        const task = tasks.filter((t) => t.goal === g.id && t.stage === "done").sort((a, b) => b.endedAt! - a.endedAt!)[0];
+        store.append({ at: deps.now(), project: task.project, goal: g.id, kind: "goal.all-done", text: `All tasks are done: ${g.text}`, by: DAEMON });
+        news.push({ goal: g, task });
+      }
+      return news;
     },
     /** A due date passed while the task was open. */
     roll(project: string, today: Day): void {

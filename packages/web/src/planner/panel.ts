@@ -205,7 +205,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
         }
         if (action !== "do") return { ok: false, message: "There is no such action." };
         const r = (await deps.call({ kind: "planner-do", project: i.project, action: parseAction(i.action), by: OPERATOR })) as PlannerReply;
-        return { ok: true, message: r.message, ...(r.task ? { id: `${r.task.project}/${r.task.id}` } : r.goal ? { id: r.goal.id } : {}) };
+        return { ok: true, message: r.message, ...(r.open ? { open: r.open } : {}), ...(r.task ? { id: `${r.task.project}/${r.task.id}` } : r.goal ? { id: r.goal.id } : {}) };
       } catch (e) {
         return { ok: false, message: failure(e) };
       }
