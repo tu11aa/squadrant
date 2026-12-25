@@ -2,10 +2,12 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIONS_SCRIPT } from "../page-actions.js";
-import { workspacePanel as panel } from "../panel.js";
+import { createWorkspacePanel } from "../panel.js";
 import { SCAN_STATE_KEY, scan } from "../scan.js";
 import { catalogDir, catalogExists, openStore } from "../store.js";
 import { world, type World } from "./helpers.js";
+
+const panel = createWorkspacePanel();
 
 // The panel takes its projects from the config; never the one of whoever runs the tests.
 vi.mock("@squadrant/shared", async (original) => ({ ...(await original<object>()), loadConfig: () => ({ projects: { alpha: {} } }) }));

@@ -17,7 +17,7 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export function folderRule(ctx: Pick<Ctx, "roots">, item: Item): { match: string; rel: string } | null {
   if (item.unit !== "file") return null;
   const at = locate(ctx, item.location);
-  if (!at || at.root.kind) return null; // where the place names the kind, a rule would change nothing
+  if (!at || at.root.kind || at.root.files) return null; // where the place names the kind, a rule would change nothing
   const dir = path.posix.dirname(at.rel);
   return dir === "." || /[*?{}[\],]/.test(dir) ? null : { match: `${dir}/*`, rel: at.rel };
 }

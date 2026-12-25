@@ -10,6 +10,7 @@ import { detectTrailingQuestion } from "@squadrant/agents";
 import {
   actor, addItem, allRoots, catalogExists, folderOf, isSkipped, loadKinds, locate, newDocuments, openStore, requireSqlite, type Ctx, type Item, type Kinds, type Place,
 } from "@squadrant/workspace-catalog";
+import { documentRoots } from "./document-roots.js";
 import { thisHookIsChildClaude } from "./captain-own-session.js";
 
 export const WORKSPACE_HOOK_SUB = "workspace-record";
@@ -29,11 +30,12 @@ export function recordWrittenFile(payload: unknown, env: NodeJS.ProcessEnv): str
     const config = loadConfig();
     const quiet = config.defaults?.documentSuggestions === "off";
     const kinds = loadKinds(undefined, { create: false });
-    const roots = allRoots(kinds, Object.keys(config.projects));
+    const projects = Object.keys(config.projects);
+    const roots = allRoots(kinds, projects, documentRoots(projects));
     const session = typeof p?.session_id === "string" && p.session_id ? p.session_id : undefined;
     const at = locate({ roots }, file);
     if (!at) return quiet || !session ? undefined : tempHint(file, session);
-    if (isSkipped(at.rel, at.mode)) return;
+    if (isSkipped(at.rel, at.mode, at.root)) return;
     const store = openStore(undefined, { busyMs: BUSY_MS });
     try {
       let created = false;

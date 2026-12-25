@@ -14,7 +14,8 @@ import {
   defaultProbeRunners,
 } from "@squadrant/web";
 import type { SyncHubResult } from "@squadrant/web";
-import { documentsBy, workspacePanel } from "@squadrant/workspace-catalog";
+import { createWorkspacePanel, documentsBy } from "@squadrant/workspace-catalog";
+import { documentRoots } from "../lib/document-roots.js";
 import { sendRequest } from "@squadrant/core";
 import { squadrantdCall } from "./crew-control.js";
 import { DAEMON_SOCK_PATH } from "@squadrant/shared";
@@ -85,7 +86,7 @@ export interface DashboardWebInput {
 }
 
 /** Module panels shown by `dashboard --web`, one tab each. */
-const PANELS: DashboardPanel[] = [workspacePanel, createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
+const PANELS: DashboardPanel[] = [createWorkspacePanel(documentRoots), createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from

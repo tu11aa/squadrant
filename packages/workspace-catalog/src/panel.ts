@@ -1,7 +1,7 @@
 // The dashboard's Documents tab. Reading never creates the catalog; only act() writes, to one that exists.
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig, type DashboardPanel, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
+import { loadConfig, type DashboardPanel, type DocumentRootsExport, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
 import { MAX_FILE_BYTES, runAction, type ActResult } from "./actions.js";
 import { innerDocuments, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
@@ -12,7 +12,11 @@ import { formatSize, reconcile, status } from "./retention.js";
 import { catalogExists, openStore, requireSqlite } from "./store.js";
 import type { Item } from "./types.js";
 
-const roots = (kinds: Kinds): Root[] => allRoots(kinds, Object.keys(loadConfig().projects));
+const rootsOf = (declared: DocumentRootsExport) => (kinds: Kinds): Root[] => {
+  const projects = Object.keys(loadConfig().projects);
+  return allRoots(kinds, projects, declared(projects));
+};
+type Roots = ReturnType<typeof rootsOf>;
 
 /** Opened per call and closed again, so a scan in another process is seen at once. ctx is null when there is no catalog. */
 function read<T>(fn: (ctx: Ctx | null, kinds: Kinds) => T): T {
@@ -58,7 +62,7 @@ function summary(ctx: Ctx | null, kinds: Kinds): PanelSummary {
 }
 
 /** `workspace reconcile`, as the page asks for it. A short wait for the lock: this process also serves the dashboard. */
-function check(): ActResult {
+function check(roots: Roots): ActResult {
   let store;
   try {
     const kinds = loadKinds(undefined, { create: false });
@@ -142,33 +146,37 @@ export function documentsBy(by: string[]): { id: string; title: string; kind: st
   });
 }
 
-export const workspacePanel: DashboardPanel = {
-  id: "workspace",
-  title: "Documents",
-  order: 10,
-  summary: () => read(summary),
-  page: () => read((ctx, kinds) => renderPage(ctx && { ...ctx, roots: roots(kinds) }, kinds, "panel")),
-  get: (p, query) => {
-    const [, what, id] = /^(item|preview)\/(w[a-z0-9]+)$/.exec(p) ?? [];
-    if (!id) return null;
-    return read((ctx) => {
-      const i = ctx?.store.get(id);
-      if (!i) return null;
-      if (what === "preview") return { contentType: "application/json", body: JSON.stringify(preview(i)) };
-      const inner = query.get("file");
-      return inner === null ? serve(i) : serveInner(ctx!, i, inner);
-    });
-  },
-  maxActBytes: Math.ceil(MAX_FILE_BYTES / 3) * 4 + 64 * 1024, // a dropped file, as base64
-  act: async (action, input) => {
-    if (!catalogExists()) return { ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" };
-    if (action === "check") return check();
-    const kinds = loadKinds(undefined, { create: false });
-    const store = openStore();
-    try {
-      return runAction({ store, kinds, roots: roots(kinds), by: "dashboard", now: () => new Date() }, action, input);
-    } finally {
-      store.close();
-    }
-  },
+/** declared: the folders the modules own (#1336), which the CLI host lists. */
+export const createWorkspacePanel = (declared: DocumentRootsExport = () => []): DashboardPanel => {
+  const roots = rootsOf(declared);
+  return {
+    id: "workspace",
+    title: "Documents",
+    order: 10,
+    summary: () => read(summary),
+    page: () => read((ctx, kinds) => renderPage(ctx && { ...ctx, roots: roots(kinds) }, kinds, "panel")),
+    get: (p, query) => {
+      const [, what, id] = /^(item|preview)\/(w[a-z0-9]+)$/.exec(p) ?? [];
+      if (!id) return null;
+      return read((ctx) => {
+        const i = ctx?.store.get(id);
+        if (!i) return null;
+        if (what === "preview") return { contentType: "application/json", body: JSON.stringify(preview(i)) };
+        const inner = query.get("file");
+        return inner === null ? serve(i) : serveInner(ctx!, i, inner);
+      });
+    },
+    maxActBytes: Math.ceil(MAX_FILE_BYTES / 3) * 4 + 64 * 1024, // a dropped file, as base64
+    act: async (action, input) => {
+      if (!catalogExists()) return { ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" };
+      if (action === "check") return check(roots);
+      const kinds = loadKinds(undefined, { create: false });
+      const store = openStore();
+      try {
+        return runAction({ store, kinds, roots: roots(kinds), by: "dashboard", now: () => new Date() }, action, input);
+      } finally {
+        store.close();
+      }
+    },
+  };
 };

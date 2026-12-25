@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, freshItem, isSkipped, isWhole, rememberInner, rootMode, type Ctx } from "./catalog.js";
+import { changedAt, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, type Ctx } from "./catalog.js";
 import { fingerprint, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES, type Root } from "./kinds.js";
 import { openStore } from "./store.js";
@@ -20,7 +20,7 @@ export interface ScanReport {
 /** State key: JSON of the last scan's time and change counts. */
 export const SCAN_STATE_KEY = "last_scan";
 
-interface Seen { location: string; project: string; mode: "managed" | "linked"; kind: string; inbox: boolean; fp: Fingerprint; }
+interface Seen { location: string; project: string; mode: "managed" | "linked"; root: Root; kind: string; inbox: boolean; fp: Fingerprint; }
 
 export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): ScanReport {
   if (o.dryRun) {
@@ -74,6 +74,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     }
     for (const s of seen.values()) if (s.fp.inner) rememberInner(ctx.store, ctx.store.byLocation(s.location)!.id, s.fp.inner);
 
+    dropLeftOut(ctx, live.filter((i) => mine(i) && !gone.includes(i)));
     n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
     // An unsorted item the current rules cover another way (its folder was opened, or a folder now holds it).
     for (const i of live) {
@@ -107,7 +108,7 @@ export function eachPlace(ctx: Ctx, roots: Root[], visit: (p: Place) => void): {
       for (const e of attempt(unreadable, dir, () => fs.readdirSync(dir, { withFileTypes: true })) ?? []) {
         const isDir = e.isDirectory();
         const location = path.join(dir, e.name), r = `${rel}/${e.name}`;
-        if ((!isDir && !e.isFile()) || isSkipped(r, mode) || rootSet.has(location) || seen.has(location)) continue;
+        if ((!isDir && !e.isFile()) || isSkipped(r, mode, root, isDir) || rootSet.has(location) || seen.has(location)) continue;
         const cls = (isDir && whole.get(location)) || classify(r, isDir, ctx.kinds, root);
         if (!cls) { walk(location, r); continue; }
         seen.add(location);
@@ -133,9 +134,19 @@ function look(ctx: Ctx, roots: Root[]): { seen: Map<string, Seen>; opened: Set<s
   const seen = new Map<string, Seen>(), unread: string[] = [];
   const { opened, unreadable } = eachPlace(ctx, roots, ({ location, root, mode, kind, inbox }) => {
     const fp = attempt(unread, location, () => fingerprint(location));
-    if (fp) seen.set(location, { location, project: root.project, mode, kind, inbox, fp });
+    if (fp) seen.set(location, { location, project: root.project, mode, root, kind, inbox, fp });
   });
   return { seen, opened, unreadable: [...unreadable, ...unread] };
+}
+
+/** Entries for files an outside root now leaves out (a `skip` line added later) go; the files stay. */
+function dropLeftOut(ctx: Ctx, unseen: Item[]): void {
+  const narrow = ctx.roots.filter((r) => r.skip || r.files);
+  for (const i of unseen.filter((i) => narrow.some((r) => i.location.startsWith(r.path + path.sep)))) {
+    const at = locate(ctx, i.location);
+    if (!at || !isSkipped(at.rel, at.mode, at.root, i.unit === "folder")) continue;
+    ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "its place leaves it out; nothing was removed from disk" });
+  }
 }
 
 /** Pairs a vanished item with a new path of the same content, only when there is exactly one of each. */

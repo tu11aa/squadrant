@@ -6,9 +6,11 @@ import { addItem, supersede } from "../catalog.js";
 import { ACTIONS_SCRIPT } from "../page-actions.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { renderPage } from "../page.js";
-import { workspacePanel as panel } from "../panel.js";
+import { createWorkspacePanel } from "../panel.js";
 import { expiresAt, reconcile } from "../retention.js";
 import { world, type World } from "./helpers.js";
+
+const panel = createWorkspacePanel();
 
 let w: World;
 beforeEach(() => { w = world(); });
