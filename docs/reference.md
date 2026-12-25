@@ -93,7 +93,7 @@ guided first run — come back here when you need the details.
 | `squadrant workspace reconcile` | Scan, then expire what is past its time. The daemon runs it daily. |
 | `squadrant workspace sweep [--apply]` | List what may be deleted. `--apply` asks, then deletes; only in a terminal. |
 | `squadrant workspace kinds [--check <draft> \| --apply <draft> --checked <code>] [--replace <old=new>] [--allow-delete <n>] [--json]` | Documents per kind and per rule; check or apply a changed `kinds.yaml`. |
-| `squadrant workspace status [--json]` | Counts per kind, inbox, proposed kinds, size of the delete list. |
+| `squadrant workspace status [--json]` | Counts per kind, inbox, proposed kinds, size of the delete list, and what `kinds.yaml` lacks from the default kinds. |
 | `squadrant workspace open [--no-open]` | Write the Documents page to a file and open it. |
 | `squadrant notify <message>` | Send a message to the user via the configured notifier |
 | `squadrant projection emit [--scope user\|project] [--project <name>] [--target <name>] [--all]` | Emit squadrant rules + skills to Cursor/Codex/Gemini config files |
@@ -944,6 +944,8 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 **Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart. Between passes the dashboard's Documents tab checks too ([below](#documents-tab-actions)).
 
 **Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
+
+**Behind the defaults.** squadrant never rewrites an existing `kinds.yaml`, so a new default does not reach it by itself. When the file lacks or differs from the default kinds (a kind, a kind's retention or group, a group or its label), the Documents page shows a folded note listing each difference and `status` prints one line. Both only tell: a change is made by a tidy you ask for. Kinds you added, colours and icons are not counted, nor are rules, features and roots. A difference you chose on purpose stays listed.
 
 #### Documents tab actions
 
