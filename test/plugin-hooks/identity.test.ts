@@ -13,7 +13,7 @@ describe("buildHello", () => {
     expect(buildHello(env({ SQUADRANT_CREW_TASK_ID: "t" }), {})?.verbs).toEqual(["compact", "submit"]);
   });
   it("side hello needs SQUADRANT_SIDE_PROJECT and SQUADRANT_SIDE_NAME", () => {
-    expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p", SQUADRANT_SIDE_NAME: "s1" }), {})).toMatchObject({ role: "side", project: "p", side: "s1", verbs: ["submit"] });
+    expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p", SQUADRANT_SIDE_NAME: "s1" }), {})).toMatchObject({ role: "side", project: "p", side: "s1", verbs: ["compact", "submit"] });
     expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p" }), {})).toBeNull();
     expect(buildHello(env({ SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_NAME: "s1" }), {})).toBeNull();
   });
@@ -24,12 +24,9 @@ describe("buildHello", () => {
   it("captain project from pane key", () => {
     expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:proj" }), {})).toMatchObject({ role: "captain", project: "proj", verbs: ["compact", "submit", "thread.open", "thread.park", "thread.close"] });
   });
-  it("a background or spare session says no hello, whatever role it inherited", () => {
-    const bg = { CLAUDE_CODE_SESSION_KIND: "bg" };
-    expect(buildHello(env({ ...bg, SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p" }), {})).toBeNull();
-    expect(buildHello(env({ ...bg, SQUADRANT_CREW_TASK_ID: "t" }), {})).toBeNull();
-    expect(buildHello(env({ ...bg, SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p", SQUADRANT_SIDE_NAME: "s1" }), {})).toBeNull();
-    expect(buildHello(env({ ...bg, SQUADRANT_ROLE: "thread", SQUADRANT_THREAD_ID: "th", SQUADRANT_THREAD_PROJECT: "p" }), {})).toBeNull();
+  it("a background session is nobody: its role was inherited from another session (#1266)", () => {
+    expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p", CLAUDE_CODE_SESSION_KIND: "bg" }), {})).toBeNull();
+    expect(buildHello(env({ SQUADRANT_CREW_TASK_ID: "t1", CLAUDE_CODE_SESSION_KIND: "bg" }), {})).toBeNull();
   });
   it("none => null", () => {
     expect(buildHello(env({}), {})).toBeNull();

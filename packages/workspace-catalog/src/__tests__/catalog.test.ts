@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addItem, closeItems, findItems, locate, newPath, showItem, snapshot, supersede } from "../catalog.js";
+import { addItem, closeItems, findItems, itemId, locate, newPath, showItem, snapshot, supersede } from "../catalog.js";
 import { fingerprint } from "../fingerprint.js";
 import { world, type World } from "./helpers.js";
 
@@ -217,5 +217,27 @@ describe("newPath", () => {
     expect(() => newPath(w.ctx, { kind: "nope", project: "alpha", title: "x" })).toThrow(/nope/);
     expect(() => newPath(w.ctx, { kind: "spec", project: "../up", title: "x" })).toThrow(/project/);
     expect(() => newPath(w.ctx, { kind: "spec", project: "alpha", title: "x", ext: "/../x" })).toThrow(/ext/);
+  });
+});
+
+describe("newPath and a title with a date", () => {
+  const name = (title: string, date?: boolean) => path.basename(newPath(w.ctx, { kind: "report", project: "demo", title, date }));
+  it("adds today's date only when the title has none", () => {
+    w.at("2026-12-25T12:00:00");
+    expect(name("probe check 2026-12-25")).toBe("probe-check-2026-12-25.md");
+    expect(name("2026-11-01 probe")).toBe("2026-11-01-probe.md");
+    expect(name("probe")).toBe("probe-2026-12-25.md");
+    expect(name("probe", false)).toBe("probe.md");
+  });
+});
+
+describe("itemId", () => {
+  it("takes an id or a path, and says which it did not find", () => {
+    const p = w.put("alpha/spec/a.md"), a = addItem(w.ctx, p);
+    expect(itemId(w.ctx, a.id)).toBe(a.id);
+    expect(itemId(w.ctx, p)).toBe(a.id);
+    expect(itemId(w.ctx, "alpha/spec/a.md")).toBe(a.id); // from the workspace root on
+    expect(() => itemId(w.ctx, "alpha/spec/none.md")).toThrow(/^no document at .*none\.md$/);
+    expect(() => itemId(w.ctx, "wnope123")).toThrow("no item with id wnope123");
   });
 });

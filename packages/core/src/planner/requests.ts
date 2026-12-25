@@ -40,7 +40,8 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
       if (m.projects !== undefined && !(Array.isArray(m.projects) && m.projects.every((x) => typeof x === "string"))) throw new Error("planner-board: 'projects' must be a list of names");
       return p.board(m.projects as string[] | undefined);
     }
-    case "planner-do": return p.act(text(m, "project"), m.action, m.by);
+    case "planner-do": return p.door(text(m, "project"), m.action, m.by);
+    case "planner-check": return p.checkCrew(text(m, "project"), text(m, "crewTaskId"), { liveCheck: optional(m, "liveCheck"), noLiveCheck: optional(m, "noLiveCheck"), prText: optional(m, "prText"), worktree: optional(m, "worktree") });
     case "planner-events": return p.events(text(m, "project"), { since: number(m, "since"), until: number(m, "until"), task: optional(m, "task"), goal: optional(m, "goal"), limit: number(m, "limit") });
     case "planner-tab": return p.tab(text(m, "project"), text(m, "task"), m.show === true ? "show" : "options");
     case "planner-log": return { path: p.writeLog(text(m, "project"), parseDay(text(m, "day"))) };
@@ -51,6 +52,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-start-failed": p.startFailed(text(m, "project"), text(m, "task"), text(m, "reason")); return ok;
     case "planner-holder": return p.holder(text(m, "project"), text(m, "task"), holder(m), m.inPlace === true);
     case "planner-captain-sent": p.captainSent(text(m, "project"), text(m, "crewTaskId"), text(m, "text"), m.by, typeof m.sentAt === "number" ? m.sentAt : undefined); return ok;
+    case "planner-resume-wait": return p.resumeWait(text(m, "project"), text(m, "crewTaskId"));
     // ── hooks ──
     case "planner-prompted": p.prompted(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: typeof m.text === "string" ? m.text : "" }); return ok;
     case "planner-inbox": p.drain(); return ok;

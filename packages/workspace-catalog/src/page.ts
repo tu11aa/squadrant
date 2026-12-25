@@ -8,7 +8,7 @@ import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from ".
 import { folderRule, MAX_FILE_BYTES } from "./actions.js";
 import { ACTIONS_SCRIPT } from "./page-actions.js";
 import { PAGE_STYLE, pageScript } from "./page-client.js";
-import { countsFrom, expiresAt, isDeletable, status } from "./retention.js";
+import { countsFrom, deletesAt, expiresAt, isDeletable, status } from "./retention.js";
 import { SCAN_STATE_KEY } from "./scan.js";
 import { catalogDir } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
@@ -18,14 +18,15 @@ const DAY = 86_400_000;
 export function keptText(r: Retention): string {
   if (r === "keep") return "Kept; a new version can replace it";
   const what = r.then === "hide" ? "Hidden from search" : "Goes on the delete list";
-  return r.closed_days === undefined ? `${what} after ${r.fallback_days} days` : `${what} ${r.closed_days} days after the work closes (${r.fallback_days} if it never closes)`;
+  const first = r.closed_days === undefined ? `${what} after ${r.fallback_days} days` : `${what} ${r.closed_days} days after the work closes (${r.fallback_days} if it never closes)`;
+  return r.delete_days === undefined ? first : `${first}; on the delete list at ${r.delete_days} days`;
 }
 
 function deleteReason(i: Item, kinds: Kinds, now: Date): string {
   const r = kinds.kinds[i.kind].retention as Exclude<Retention, "keep">;
   const closed = i.closedAt !== null && r.closed_days !== undefined;
-  const rule = closed ? r.closed_days! : r.fallback_days;
-  const n = rule + Math.floor((now.getTime() - expiresAt(i, kinds)!.getTime()) / DAY);
+  const rule = r.delete_days ?? (closed ? r.closed_days! : r.fallback_days);
+  const n = rule + Math.floor((now.getTime() - deletesAt(i, kinds)!.getTime()) / DAY);
   return closed ? `closed ${n} days ago (rule: ${rule})` : `unchanged for ${n} days (rule: ${rule})`;
 }
 
@@ -72,6 +73,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
         ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(kinds, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
         del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
         ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
+        deletes: deletesAt(items[n], kinds)?.toISOString() ?? null,
         // Whole days it has counted so far, and the folder a rule could name: for what the sort dialog says before saving.
         quiet: Math.floor((now.getTime() - countsFrom(items[n])) / DAY),
         rule: actions && ctx && i.inbox ? folderRule(ctx, items[n])?.match ?? null : null,

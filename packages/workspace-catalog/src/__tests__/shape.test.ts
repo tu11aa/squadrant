@@ -30,7 +30,7 @@ describe("the home of a kind", () => {
   });
 
   it.each([
-    ["crew-reports/a.md", "report"], ["review-guides/a.html", "report"], ["side-handoffs/a.md", "report"], ["daily-logs/a.md", "log"], ["standups/a.md", "log"],
+    ["crew-reports/a.md", "report"], ["review-guides/a.html", "review"], ["side-handoffs/a.md", "report"], ["daily-logs/a.md", "log"], ["standups/a.md", "log"],
     ["refs/a.pdf", "source"], ["teams/a.md", "source"], ["refs/meetings/a.md", "meeting"], ["architecture/a.md", "research"],
     ["follow-ups/a.md", "backlog"], ["squadrant-issues/a.md", "backlog"], ["archive/a.md", "backup"], ["decision-log.md", "decision"],
   ])("the older name artifacts/%s is still a %s", (rel, kind) => { expect(as(`alpha/artifacts/${rel}`)).toBe(kind); });

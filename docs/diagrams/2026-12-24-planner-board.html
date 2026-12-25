@@ -44,9 +44,9 @@
 var $=function(x){return document.getElementById(x)},COLS=[['backlog','Backlog'],['planning','Planning'],['progress','In progress'],['waiting','Waiting for you'],['done','Done']];
 var ST={
  'in the backlog':['backlog',{planning:['a captain is started to plan it','The card is dashed and lists its steps until the session picks it up.'],progress:['a captain is started, no plan step','The same steps.'],done:['done','']}],
- 'being planned':['planning',{progress:['the plan is accepted','The session is told to start building.'],backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
+ 'being planned':['planning',{progress:['the plan is accepted','The session is told to start building; a large captain is compacted first (Compacting).'],backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
  'being built':['progress',{backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
- 'a plan waits':['waiting',{progress:['the plan is accepted','The session is told to start building.'],backlog:['asked to stop at a safe point',''],done:['done','']}],
+ 'a plan waits':['waiting',{progress:['the plan is accepted','The session is told to start building; a large captain is compacted first (Compacting).'],backlog:['asked to stop at a safe point',''],done:['done','']}],
  'finished':['waiting',{progress:['sent back to redo','The button on the card also takes a comment.'],backlog:['back in the backlog',''],done:['done: your tick','No session can do this.']}],
  'asks a question':['waiting',{progress:null,backlog:['asked to stop at a safe point',''],done:['done','']}],
  'lost its session':['waiting',{progress:['the session is resumed','With its conversation, and what it missed.'],backlog:['back in the backlog',''],done:['done','']}],

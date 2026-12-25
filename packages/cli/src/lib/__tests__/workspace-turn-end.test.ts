@@ -38,7 +38,13 @@ const call = (name: string, input: object, during: () => void = () => {}, later 
   line("user", { type: "tool_result", tool_use_id: id, content: "ok" }, Date.now() + later);
 };
 /** A file on disk, however it got there. */
-const put = (rel: string) => { const p = path.join(ws, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, rel); return p; };
+const put = (rel: string) => {
+  const p = path.join(ws, rel), from = Date.now();
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  // Linux stamps ctime from a coarse clock, up to a few ms behind Date.now(): write until the stamp is past the call.
+  do fs.writeFileSync(p, rel); while (fs.statSync(p).ctimeMs <= from);
+  return p;
+};
 /** A file the session made with a shell command that names `said`. */
 const shell = (rel: string, said = rel) => { let p = ""; call("Bash", { command: `echo x > ${said}` }, () => { p = put(rel); }); return p; };
 /** A minute on: whatever runs now did not make the file. */
@@ -228,6 +234,18 @@ describe("turnEndReason", () => {
     withCtx((ctx) => ctx.store.setState("turn:s1", new Date(Date.now() + 60_000).toISOString()));
     shell("alpha/old.md");
     expect(end()).toBeUndefined();
+  });
+
+  it("a turn that ends on a question records the document for the session; the next turn end asks", () => {
+    start();
+    shell("alpha/artifacts/odd/q.md");
+    expect(end({ last_assistant_message: "Do you want A or B?" })).toBeUndefined();
+    expect(items()).toMatchObject([{ location: path.join(ws, "alpha/artifacts/odd/q.md"), meta: { session: "s1" } }]);
+    expect(end()).toContain("alpha/artifacts/odd/q.md: no kind yet");
+    expect(end()).toBeUndefined();
+    shell("alpha/artifacts/reports/r.md");
+    expect(end({ last_assistant_message: "Ok?" })).toBeUndefined();
+    expect(end()).toBeUndefined(); // it has its place
   });
 
   it("only captain, crew and side sessions; not a subagent, a child, a waiting question, nor when it is off", () => {

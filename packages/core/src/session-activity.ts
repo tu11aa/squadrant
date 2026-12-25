@@ -24,12 +24,12 @@ import { readFileSync, writeFileSync, renameSync } from "node:fs";
 
 export type Activity = "starting" | "busy" | "idle" | "waiting" | "ended" | "gone" | "unknown";
 export type ActivitySource = "session-file" | "hook" | "pid-floor" | "restored";
-/** `task`: a session that holds a task record and is neither (#1298). */
+/** `task`: a session that holds a task record and is neither (#1298), or a captain without a task (#1317). */
 export type SessionRole = "captain" | "crew" | "task";
 
 /** One tracked session — the current occupant of one pane. */
 export interface SessionActivity {
-  /** squadrant's own pane key (`captain:<project>` / `crew:<taskId>` / `task:<project>/<id>`); never a cmux id. */
+  /** squadrant's own pane key (`captain:<project>` / `crew:<taskId>` / `task:<project>/<id>` / `side:<project>/<name>`); never a cmux id. */
   paneKey: string;
   agent: string;
   project: string;
@@ -72,7 +72,7 @@ export interface HookSignal {
   sessionId: string;
   /** SessionStart `source` (startup|clear|resume|compact). */
   source?: string;
-  /** SessionEnd `reason`, StopFailure error text, PermissionRequest tool. */
+  /** SessionEnd `reason`, StopFailure error text, PermissionRequest tool and what it is asked to do. */
   detail?: string;
 }
 
@@ -301,9 +301,11 @@ export class ActivityTracker implements ActivitySink {
       if (pane.pid == null) { this.panes.set(pane.paneKey, { ...pane, ...identity }); this.persist(); }
       return "ignored"; // an older reading than the hook that set the state
     }
+    // Claude's file says only that a permission prompt is open; the hook that reported this one said for what.
+    const named = pane.activity === "waiting" && pane.waitingFor?.startsWith("permission prompt (") && sig.waitingFor?.startsWith("permission prompt");
     const next: SessionActivity = {
       ...pane, ...identity,
-      activity: sig.activity, waitingFor: sig.activity === "waiting" ? sig.waitingFor : undefined,
+      activity: sig.activity, waitingFor: sig.activity === "waiting" ? (named ? pane.waitingFor : sig.waitingFor) : undefined,
       backgroundWork: sig.backgroundWork || undefined,
       source: "session-file", at: sig.at,
     };

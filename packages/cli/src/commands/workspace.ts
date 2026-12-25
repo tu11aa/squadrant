@@ -2,11 +2,11 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, alsoOf, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
+  actor, addItem, allRoots, alsoOf, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, itemId, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
   requireSqlite, showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
 import { quote } from "../lib/workspace-hook.js";
@@ -128,8 +128,13 @@ export function createWorkspaceCommand(): Command {
       console.log("history:\n" + r.events.map((e) => `  ${e.at}  ${e.type}  ${e.by}${Object.keys(e.detail).length ? "  " + JSON.stringify(e.detail) : ""}`).join("\n"));
     }));
 
-  cmd.command("supersede").description("Mark a document as replaced by a newer one. Moves no file").argument("<new>").argument("<old>")
-    .action((next: string, old: string) => run("write", (ctx) => { supersede(ctx, next, old); console.log(`${next} replaces ${old}`); }));
+  cmd.command("supersede").description("Mark a document as replaced by a newer one. Moves no file")
+    .argument("<new>", "id or path").argument("<old>", "id or path")
+    .action((next: string, old: string) => run("write", (ctx) => {
+      const [a, b] = [itemId(ctx, next), itemId(ctx, old)];
+      supersede(ctx, a, b);
+      console.log(`${a} replaces ${b}`);
+    }));
 
   cmd.command("close").description("The work is done: start the retention clock").argument("[id]").option("--pr <number>").option("--task <task>")
     .action((id: string | undefined, o: { pr?: string; task?: string }) => run("write", (ctx) => {
@@ -172,8 +177,9 @@ export function createWorkspaceCommand(): Command {
     }));
 
   cmd.command("reconcile").description("scan, then expire what is past its time. Deletes nothing")
-    .action(() => run("start", (ctx) => {
-      const r = reconcile(ctx);
+    .addOption(new Option("--by <who>").hideHelp()) // the dashboard's check is recorded as its own (#1337)
+    .action((o: { by?: string }) => run("start", (ctx) => {
+      const r = reconcile(o.by ? { ...ctx, by: o.by } : ctx);
       printScan(r.scan);
       if (r.expired || r.restored) console.log(`${r.expired} expired, ${r.restored} restored`);
       console.log(r.summary ?? "nothing needs you");

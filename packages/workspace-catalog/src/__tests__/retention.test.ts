@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, closeItems, findItems, showItem } from "../catalog.js";
-import { expiresAt, formatSize, reconcile, RECONCILE_STATE_KEY, status, sweep } from "../retention.js";
+import { deletesAt, expiresAt, formatSize, reconcile, RECONCILE_STATE_KEY, status, sweep } from "../retention.js";
 import { scan } from "../scan.js";
 import type { Item } from "../types.js";
 import { DAY, firstReleaseKinds, world, type World } from "./helpers.js";
@@ -156,6 +156,44 @@ describe("sweep", () => {
     expect(fs.existsSync(path.join(out, "precious.txt"))).toBe(true);
     expect(fs.existsSync(p2)).toBe(true);
     fs.rmSync(out, { recursive: true });
+  });
+});
+
+describe("staged retention", () => {
+  const listed = () => sweep(w.ctx, { apply: false, isTTY: false }).items.map((i) => i.title);
+
+  it("keeps a backup, then hides it, then lists it; a change restarts the clock", () => {
+    const p = w.put("alpha/backup/a.patch");
+    w.put("alpha/backup/b.patch");
+    reconcile(w.ctx);
+    w.at(inDays(91));
+    expect(reconcile(w.ctx).expired).toBe(2);
+    expect(listed()).toEqual([]);
+    expect(status(w.ctx).deletable.count).toBe(0);
+    fs.writeFileSync(p, "edited");
+    fs.utimesSync(p, inDays(100), inDays(100));
+    w.at(inDays(181));
+    reconcile(w.ctx);
+    expect(at("alpha/backup/a.patch").status).toBe("current");
+    expect(listed()).toEqual(["b"]);
+    expect(status(w.ctx).deletable.count).toBe(1);
+  });
+
+  it("a closed plan is hidden 30 days later and never listed", () => {
+    const i = addItem(w.ctx, w.put("alpha/plan/p.md"));
+    w.at(inDays(100));
+    expect(reconcile(w.ctx).expired).toBe(0);
+    closeItems(w.ctx, { id: i.id });
+    w.at(inDays(131));
+    expect(reconcile(w.ctx).expired).toBe(1);
+    w.at(inDays(900));
+    expect(listed()).toEqual([]);
+  });
+
+  it("delete_days counts from the close when closed_days applies", () => {
+    const kinds = { ...w.ctx.kinds, kinds: { x: { describe: "x", retention: { fallback_days: 90, closed_days: 10, then: "hide" as const, delete_days: 100 } } } };
+    const item = { kind: "x", createdAt: ago(50), updatedAt: ago(50), closedAt: ago(20) } as Item;
+    expect(Math.round((deletesAt(item, kinds)!.getTime() - Date.now()) / DAY)).toBe(80);
   });
 });
 

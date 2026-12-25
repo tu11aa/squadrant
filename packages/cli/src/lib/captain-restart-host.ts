@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { parseLaunchLine, isDaemonSocketLive, type CaptainRestartHost } from "@squadrant/core";
 import { loadConfig, slotTabTitle, workspaceTitle } from "@squadrant/shared";
-import { makeFloorProbe } from "@squadrant/agents";
+import { makeFloorProbe, movedSession } from "@squadrant/agents";
 import { createCmuxDriver, parseDraftFromScreen } from "@squadrant/workspaces";
 
 /** Run the CLI; resolve stdout, reject with the captured output on a non-zero exit. */
@@ -39,7 +39,11 @@ export function buildCaptainRestartHost(o: {
       if (!line) throw new Error(`launch --print-command printed no launch line: ${out.trim().split("\n").slice(-3).join(" | ")}`);
       return line;
     },
-    typeLine: (surface, line) => runtime.sendToPane(surface, line),
+    // What the operator typed into the bare shell since the old session ended would prefix the command.
+    async typeLine(surface, line) {
+      await runtime.sendKeyToPane(surface, "ctrl+u");
+      await runtime.sendToPane(surface, line);
+    },
     async retitle(project, surface) {
       const proj = loadConfig().projects[project];
       await runtime.renamePane?.(surface, slotTabTitle(project, proj));
@@ -53,6 +57,10 @@ export function buildCaptainRestartHost(o: {
       if (s === "empty" || s === "draft" || s === "dialog") return s;
       const text = parseDraftFromScreen(await runtime.readPaneScreen(surface).catch(() => ""));
       return text === null ? undefined : text ? "draft" : "empty";
+    },
+    movedAway(socket) {
+      const to = movedSession(socket);
+      return to && { idle: to.status !== "busy" && to.status !== "waiting" };
     },
     socketLive: (path) => isDaemonSocketLive(path),
     processAlive: (pid, procStart) => floor(pid, procStart) === "alive",
