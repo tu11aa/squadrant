@@ -222,6 +222,48 @@ export function parseKinds(text: string, file: string): Kinds {
   return { groups, kinds, features, rules, roots };
 }
 
+export function keptText(r: Retention): string {
+  if (r === "keep") return "Kept; a new version can replace it";
+  const what = r.then === "hide" ? "Hidden from search" : "Goes on the delete list";
+  const first = r.closed_days === undefined ? `${what} after ${r.fallback_days} days` : `${what} ${r.closed_days} days after the work closes (${r.fallback_days} if it never closes)`;
+  return r.delete_days === undefined ? first : `${first}; on the delete list at ${r.delete_days} days`;
+}
+
+export interface Difference { label: string; entries: { name: string; detail: string }[] }
+
+/**
+ * What the default kinds have that the file lacks or has differently: kinds, their retention and group, and groups.
+ * squadrant never rewrites the file, so this is only shown. What the file adds, and colours and icons, are the operator's own.
+ */
+export function behindDefaults(mine: Kinds): Difference[] {
+  const def = parseKinds(DEFAULT_KINDS_YAML, "default kinds");
+  const out: Difference[] = ["Missing groups", "Groups named differently", "Missing kinds", "Kept differently", "In another group"].map((label) => ({ label, entries: [] }));
+  const [noGroup, renamed, noKind, kept, moved] = out;
+  const own = <T>(o: Record<string, T>, k: string): T | undefined => (Object.hasOwn(o, k) ? o[k] : undefined);
+  const label = (from: Kinds, id?: string) => (id === undefined ? "none" : own(from.groups, id)?.label ?? id);
+  for (const [name, g] of Object.entries(def.groups)) {
+    const has = own(mine.groups, name);
+    if (!has) noGroup.entries.push({ name, detail: g.label });
+    else if (has.label !== g.label) renamed.entries.push({ name, detail: `default: ${g.label}. Yours: ${has.label}` });
+  }
+  for (const [name, d] of Object.entries(def.kinds)) {
+    const has = own(mine.kinds, name);
+    if (!has) {
+      noKind.entries.push({ name, detail: `${d.describe}. ${keptText(d.retention)}` });
+      continue;
+    }
+    if (keptText(has.retention) !== keptText(d.retention)) kept.entries.push({ name, detail: `default: ${keptText(d.retention)}. Yours: ${keptText(has.retention)}` });
+    if (has.group !== d.group) moved.entries.push({ name, detail: `default: ${label(def, d.group)}. Yours: ${label(mine, has.group)}` });
+  }
+  return out.filter((d) => d.entries.length);
+}
+
+/** The same in one line, names only; null when the file lacks nothing. */
+export function behindLine(mine: Kinds): string | null {
+  const parts = behindDefaults(mine).map((d) => `${d.label.toLowerCase()}: ${d.entries.map((e) => e.name).join(", ")}`);
+  return parts.length ? `kinds.yaml is behind the default kinds — ${parts.join("; ")}. Nothing changes until a workspace-tidy you ask for.` : null;
+}
+
 /** The group of a kind; "Not sorted" for a kind that names none or is no longer in the file. */
 export function groupOf(kinds: Kinds, kind: string): GroupDef & { id: string } {
   const id = (Object.hasOwn(kinds.kinds, kind) && kinds.kinds[kind].group) || "unsorted";

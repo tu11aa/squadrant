@@ -6,7 +6,7 @@ import { Command, Option } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, alsoOf, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
+  actor, addItem, allRoots, alsoOf, applyKinds, applyMoves, behindLine, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
   requireSqlite, showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
 import { quote } from "../lib/workspace-hook.js";
@@ -205,6 +205,8 @@ export function createWorkspaceCommand(): Command {
       const proposed = Object.entries(s.proposedKinds).map(([k, n]) => `${k} (${n})`).join(", ");
       console.log(`inbox ${s.inbox}${proposed ? `; proposed kinds: ${proposed}` : ""}; to delete ${s.deletable.count} (${formatSize(s.deletable.bytes)}); same content twice ${s.duplicates.length}`);
       if (s.tidy) console.log(s.tidy);
+      const behind = behindLine(ctx.kinds);
+      if (behind) console.log(behind);
       console.log(s.lastReconcile ? `last reconcile ${s.lastReconcile}` : catalogExists() ? "never reconciled" : "no catalog yet; the operator starts it with: squadrant workspace scan");
     }, { createKinds: true }));
 
