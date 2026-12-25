@@ -199,3 +199,38 @@ describe("scan", () => {
     expect(changes(r)).toEqual([0, 1, 0, 0, 0, 0]);
   });
 });
+
+describe("an unsorted document that is gone", () => {
+  const gone = { status: "deleted", inbox: false };
+
+  it("leaves the inbox, also one already marked missing; a sorted one stays as missing", () => {
+    const loose = w.put("alpha/loose.md"), old = w.put("alpha/old.md", "old"), spec = w.put("alpha/spec/a.md", "spec");
+    scan(w.ctx);
+    const [a, b, c] = [at("alpha/loose.md")!.id, at("alpha/old.md")!.id, at("alpha/spec/a.md")!.id];
+    w.ctx.store.update(b, { missing: true }, "missing", "u"); // as an earlier version left it
+    fs.rmSync(loose); fs.rmSync(old); fs.rmSync(spec);
+    expect(scan(w.ctx).inbox).toBe(0);
+    expect(w.ctx.store.get(a)).toMatchObject(gone);
+    expect(w.ctx.store.get(b)).toMatchObject(gone);
+    expect(w.ctx.store.get(c)).toMatchObject({ status: "current", missing: true });
+    expect(w.ctx.store.events(a).map((e) => e.type)).toEqual(["created", "missing", "deleted"]);
+    w.put("alpha/loose.md");
+    expect(scan(w.ctx)).toMatchObject({ created: 1, inbox: 1 });
+  });
+
+  it("one with a proposed kind stays", () => {
+    const p = w.put("alpha/loose.md");
+    const { id } = addItem(w.ctx, p, { proposeKind: "odd" });
+    fs.rmSync(p);
+    scan(w.ctx);
+    expect(w.ctx.store.get(id)).toMatchObject({ status: "current", missing: true, inbox: true });
+  });
+
+  it("a folder with no file in it counts as gone, and is not catalogued again", () => {
+    fs.mkdirSync(path.join(w.ws, "alpha/x/y/empty/deeper"), { recursive: true });
+    const { id } = addItem(w.ctx, path.join(w.ws, "alpha/x/y/empty"));
+    expect(scan(w.ctx)).toMatchObject({ inbox: 0 });
+    expect(w.ctx.store.get(id)).toMatchObject(gone);
+    expect(changes(scan(w.ctx))).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+});

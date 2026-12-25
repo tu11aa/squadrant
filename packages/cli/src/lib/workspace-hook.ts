@@ -197,13 +197,15 @@ const MAX_ASKED = 10;
 /**
  * The reason to keep a captain, crew or side session going once: documents it made or changed since its last turn end,
  * in any project, that nobody could sort, or that lie outside artifacts/. undefined = let it stop, also on any error.
- * A document is asked about once per session; a turn that this check already prolonged always ends.
+ * A document is asked about once per session; a turn that this check already prolonged always ends. A turn that ends
+ * on a question only records.
  */
 export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild: () => boolean = thisHookIsChildClaude): string | undefined {
   try {
     const p = payload as { session_id?: unknown; transcript_path?: unknown; stop_hook_active?: unknown; agent_id?: unknown; last_assistant_message?: unknown } | null | undefined;
     if (typeof p?.session_id !== "string" || !p.session_id || typeof p.transcript_path !== "string" || p.stop_hook_active === true || p.agent_id !== undefined || !catalogExists()) return;
-    if (typeof p.last_assistant_message === "string" && detectTrailingQuestion(p.last_assistant_message)) return; // it waits for an answer: look at the next turn end
+    // It waits for an answer: record now, so the author is not lost to a scan, and ask at the next turn end.
+    const waiting = typeof p.last_assistant_message === "string" && Boolean(detectTrailingQuestion(p.last_assistant_message));
     const config = loadConfig();
     const project = squadrantProject(env, config);
     if (config.defaults?.documentTurnCheck === "off" || !project) return;
@@ -215,8 +217,9 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
       let calls: Call[] | undefined;
       const mine = madeBy(() => (calls ??= toolCalls(p.transcript_path as string)), project, since);
       const docs = store.transaction(() => {
-        const made = newDocuments(ctx, since, session, mine);
-        store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
+        const made = newDocuments(ctx, since, session, mine, { ask: !waiting });
+        // Not moved while waiting, so the next check looks at the same stretch again.
+        if (!waiting) store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
         return made;
       });
       return docs.length && !isChild() ? turnEndText(docs, kinds) : undefined;
