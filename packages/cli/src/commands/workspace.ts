@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
@@ -172,8 +172,9 @@ export function createWorkspaceCommand(): Command {
     }));
 
   cmd.command("reconcile").description("scan, then expire what is past its time. Deletes nothing")
-    .action(() => run("start", (ctx) => {
-      const r = reconcile(ctx);
+    .addOption(new Option("--by <who>").hideHelp()) // the dashboard's check is recorded as its own (#1337)
+    .action((o: { by?: string }) => run("start", (ctx) => {
+      const r = reconcile(o.by ? { ...ctx, by: o.by } : ctx);
       printScan(r.scan);
       if (r.expired || r.restored) console.log(`${r.expired} expired, ${r.restored} restored`);
       console.log(r.summary ?? "nothing needs you");
