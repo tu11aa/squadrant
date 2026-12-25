@@ -38,7 +38,13 @@ const call = (name: string, input: object, during: () => void = () => {}, later 
   line("user", { type: "tool_result", tool_use_id: id, content: "ok" }, Date.now() + later);
 };
 /** A file on disk, however it got there. */
-const put = (rel: string) => { const p = path.join(ws, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, rel); return p; };
+const put = (rel: string) => {
+  const p = path.join(ws, rel), from = Date.now();
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  // Linux stamps ctime from a coarse clock, up to a few ms behind Date.now(): write until the stamp is past the call.
+  do fs.writeFileSync(p, rel); while (fs.statSync(p).ctimeMs <= from);
+  return p;
+};
 /** A file the session made with a shell command that names `said`. */
 const shell = (rel: string, said = rel) => { let p = ""; call("Bash", { command: `echo x > ${said}` }, () => { p = put(rel); }); return p; };
 /** A minute on: whatever runs now did not make the file. */

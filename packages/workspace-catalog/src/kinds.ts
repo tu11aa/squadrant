@@ -24,17 +24,17 @@ export const SKIP_NAMES: ReadonlySet<string> = new Set([".catalog", ".git", "nod
 /** The start of the name of a folder a document is copied into before it is put in its place; never a document. */
 export const STAGING = ".filing-";
 /** Squadrant's own state directly under a project; the core keeps and cleans these. */
-export const CORE_OWNED: ReadonlySet<string> = new Set(["handoff.json", "handoffs", "inbox", "board.json", "captain-sessions.jsonl", "captain-sessions.jsonl.tmp"]);
+export const CORE_OWNED: ReadonlySet<string> = new Set(["handoff.json", "handoffs", "board.json", "captain-sessions.jsonl", "captain-sessions.jsonl.tmp"]);
 
 export const DEFAULT_KINDS_YAML = `# What the workspace catalog knows about your documents. Yours to edit; squadrant changes it only when you ask, with
 # "squadrant workspace kinds --apply" or a new kind or folder rule in the dashboard. Check your own edit with: squadrant workspace scan --dry-run
 
 # How the dashboard groups kinds. color: a dashboard colour name or a hex colour.
 groups:
-  plans: { label: "Plans and designs", color: "--f-plans", icon: plans }
-  work: { label: "Work output", color: "--f-work", icon: work }
-  records: { label: "Records", color: "--f-records", icon: records }
-  short: { label: "Short-lived", color: "--f-short", icon: short }
+  before: { label: "Before the work", color: "--f-plans", icon: plans }
+  after: { label: "After the work", color: "--f-work", icon: work }
+  outside: { label: "From outside", color: "--f-records", icon: records }
+  throwaway: { label: "Throwaway", color: "--f-short", icon: short }
   tools: { label: "Tools", color: "--f-tools", icon: tools }
   unsorted: { label: "Not sorted", color: "--f-unsorted", icon: unsorted }
 
@@ -43,23 +43,24 @@ groups:
 # A document's home is <project>/artifacts/<folder>/ (the kind's name when no folder is given); it needs no rule.
 # unit: what one document is: file, folder, or file-or-folder (a file, or a folder with its pictures and pages).
 kinds:
-  spec: { group: plans, folder: specs, unit: file, describe: "What will be built and how", retention: keep }
-  plan: { group: plans, folder: plans, unit: file, describe: "The order of the work", retention: keep }
-  research: { group: plans, folder: research, unit: file-or-folder, describe: "Compares options or explains, to help decide", retention: keep }
-  proto: { group: plans, folder: proto, unit: folder, describe: "UI prototype", retention: keep }
-  brief: { group: work, folder: briefs, unit: file, describe: "Starts a crew or a session", retention: { fallback_days: 90, then: hide } }
-  report: { group: work, folder: reports, unit: file-or-folder, describe: "What was done or found; also reviews, review guides, handoffs", retention: { fallback_days: 90, then: hide } }
-  log: { group: work, folder: logs, unit: file, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
-  backlog: { group: work, folder: backlog, unit: file, describe: "Backlog, follow-up or issue draft", retention: keep }
-  draft: { group: work, folder: drafts, unit: file, describe: "Text to paste elsewhere: PR body, message, ticket", retention: { fallback_days: 90, then: delete } }
-  decision: { group: records, folder: decisions, unit: file, describe: "What was decided", retention: keep }
-  meeting: { group: records, folder: meetings, unit: file, describe: "Meeting notes", retention: keep }
-  source: { group: records, folder: sources, unit: file-or-folder, describe: "Came from outside: PDF, export, sheet", retention: keep }
-  link: { group: records, describe: "A link worth keeping; it has no file", retention: keep }
-  backup: { group: records, folder: backup, unit: file-or-folder, describe: "Bundle, patch or clean-up record kept for recovery", retention: keep }
+  research: { group: before, folder: research, unit: file-or-folder, describe: "Compares options or explains, to help decide", retention: keep }
+  spec: { group: before, folder: specs, unit: file, describe: "What will be built and how", retention: keep }
+  proto: { group: before, folder: proto, unit: folder, describe: "UI prototype", retention: keep }
+  plan: { group: before, folder: plans, unit: file, describe: "The order of the work", retention: keep }
+  brief: { group: before, folder: briefs, unit: file, describe: "Starts a crew or a session", retention: { fallback_days: 90, then: hide } }
+  backlog: { group: before, folder: backlog, unit: file, describe: "Backlog, follow-up or issue draft", retention: keep }
+  report: { group: after, folder: reports, unit: file-or-folder, describe: "What was done or found; also handoffs", retention: { fallback_days: 90, then: hide } }
+  review: { group: after, folder: reviews, unit: file-or-folder, describe: "Does this pass? Reviews and review guides", retention: { fallback_days: 90, then: hide } }
+  log: { group: after, folder: logs, unit: file, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
+  live-check: { group: after, folder: live-check, unit: folder, describe: "One live-check run: log, review page, videos", retention: { fallback_days: 90, then: hide } }
+  decision: { group: after, folder: decisions, unit: file, describe: "What was decided", retention: keep }
+  backup: { group: after, folder: backup, unit: file-or-folder, describe: "Bundle, patch or clean-up record kept for recovery", retention: keep }
+  source: { group: outside, folder: sources, unit: file-or-folder, describe: "Came from outside: PDF, export, sheet", retention: keep }
+  meeting: { group: outside, folder: meetings, unit: file, describe: "Meeting notes", retention: keep }
+  link: { group: outside, describe: "A link worth keeping; it has no file", retention: keep }
+  draft: { group: throwaway, folder: drafts, unit: file, describe: "Text to paste elsewhere: PR body, message, ticket", retention: { fallback_days: 90, then: delete } }
+  scratch: { group: throwaway, folder: tmp, unit: file, describe: "Throwaway", retention: { fallback_days: 90, then: delete } }
   tool: { group: tools, folder: tools, unit: folder, describe: "A small script or tool", retention: keep }
-  live-check: { group: tools, folder: live-check, unit: folder, describe: "One live-check run: log, review page, videos", retention: { fallback_days: 90, then: hide } }
-  scratch: { group: short, folder: tmp, unit: file, describe: "Throwaway", retention: { fallback_days: 90, then: delete } }
   unsorted: { group: unsorted, describe: "Not classified yet", retention: keep }   # required, and always keep
 
 # The features of each project: a document whose file name starts with one of them belongs to it; the longest match wins.
@@ -74,8 +75,10 @@ rules:
   - { kind: research, unit: folder, match: "*/artifacts/architecture/*" }
   - { kind: research, match: "*/artifacts/architecture/*" }
   - { kind: log, match: "*/artifacts/{daily-logs,standups}/**" }
-  - { kind: report, unit: folder, match: "*/artifacts/{crew-reports,reviews,review-guides}/*" }   # a report with its screenshots
-  - { kind: report, match: "*/artifacts/{crew-reports,reviews,review-guides,side-handoffs}/**" }
+  - { kind: review, unit: folder, match: "*/artifacts/{reviews,review-guides}/*" }   # a review with its screenshots
+  - { kind: review, match: "*/artifacts/{reviews,review-guides}/**" }
+  - { kind: report, unit: folder, match: "*/artifacts/crew-reports/*" }
+  - { kind: report, match: "*/artifacts/{crew-reports,side-handoffs}/**" }
   - { kind: report, match: "*/{reports,side-handoffs}/**" }
   - { kind: decision, match: "*/artifacts/decision-log.md" }
   - { kind: backlog, match: "*/artifacts/backlog.md" }

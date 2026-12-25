@@ -12,7 +12,7 @@ import fs from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import chalk from "chalk";
-import { ClaudePeerChannel, ClaudeReceiptListener, writeLine, readClaudeStatusBySocketPath, CLAUDE_SESSIONS_DIR, OpencodeHttpChannel, parseRegistryDir, sameProcessStart } from "@squadrant/agents";
+import { ClaudePeerChannel, ClaudeReceiptListener, writeLine, readClaudeStatusBySocketPath, movedSession, CLAUDE_SESSIONS_DIR, OpencodeHttpChannel, parseRegistryDir, sameProcessStart } from "@squadrant/agents";
 import { captainSocketPath, CC_SOCKS_DIR, ensureSocksDir, readCaptainAddress } from "@squadrant/core";
 import type { ControlChannel } from "@squadrant/core";
 
@@ -208,6 +208,7 @@ export async function buildCaptainChannel(opts: { socketFor?: (project: string) 
     // in /tmp/x registers cwd "/private/tmp/x" on macOS, so cwd matching silently
     // missed and every captain ping reported accepted-unconfirmed.
     statusFor: (taskId) => readClaudeStatusBySocketPath(socketFor(taskId)),
+    movedTo: movedSession,
     wire: (p, e) => writeLine(p, e, { connect: (path) => netConnect(path) }),
     receipts,
     newMsgId: () => randomUUID(),

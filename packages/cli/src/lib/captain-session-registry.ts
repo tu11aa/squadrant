@@ -8,13 +8,37 @@
 // writes to it lives in commands/hooks.ts (SessionStart, captain role only).
 import fs from "node:fs";
 import path from "node:path";
+import { isolatedConfigDir, stateRoot, workspacePath } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "./handoff-facts.js";
 import { SESSION_WINDOW_MS } from "./handoff-facts.js";
 
 export { SESSION_WINDOW_MS };
 export const CAPTAIN_SESSION_REGISTRY_FILE = "captain-sessions.jsonl";
 
-/** Append one session record. Creates the dir (the project workspace, #983) if needed. Never overwrites — the registry is a log, not a snapshot. */
+/** Where a project's registry is written: it is system state, not a document (#1295, #1338). */
+export const captainSessionDir = (project: string): string => path.join(stateRoot(), project);
+
+/** Every place a project's registry is read from: the state root, then the documents folders it lived in before. */
+export const captainSessionDirs = (project: string, spokeVault?: string): string[] =>
+  [captainSessionDir(project), workspacePath(project), ...(spokeVault ? [spokeVault] : [])];
+
+/** Moves a registry still in the documents folder into the state root. */
+export function adoptWorkspaceRegistry(project: string): void {
+  // A dev daemon has its own state root beside the real documents folder: it must not take the live registry.
+  if ((process.env.SQUADRANT_STATE_DIR || isolatedConfigDir()) && !process.env.SQUADRANT_WORKSPACE_DIR) return;
+  const legacy = path.join(workspacePath(project), CAPTAIN_SESSION_REGISTRY_FILE), claimed = legacy + ".tmp";
+  try {
+    fs.renameSync(legacy, claimed); // claimed first, so two sessions starting at once do not both copy it
+  } catch {
+    return;
+  }
+  const dir = captainSessionDir(project), text = fs.readFileSync(claimed, "utf-8");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, CAPTAIN_SESSION_REGISTRY_FILE), !text || text.endsWith("\n") ? text : text + "\n");
+  fs.unlinkSync(claimed);
+}
+
+/** Append one session record. Creates the dir if needed. Never overwrites — the registry is a log, not a snapshot. */
 export function appendCaptainSession(spokeVault: string, record: CaptainSessionRecord): void {
   fs.mkdirSync(spokeVault, { recursive: true });
   const file = path.join(spokeVault, CAPTAIN_SESSION_REGISTRY_FILE);
@@ -27,22 +51,23 @@ export function appendCaptainSessionEnd(spokeVault: string, sessionId: string, e
   fs.appendFileSync(path.join(spokeVault, CAPTAIN_SESSION_REGISTRY_FILE), JSON.stringify({ event: "end", sessionId, endedAt }) + "\n");
 }
 
-/** Read every recorded session. A corrupt line is skipped, not fatal. */
-export function readCaptainSessionRegistry(spokeVault: string): CaptainSessionRecord[] {
-  const file = path.join(spokeVault, CAPTAIN_SESSION_REGISTRY_FILE);
-  if (!fs.existsSync(file)) return [];
-
+/** Read every recorded session in these dirs; an end marker in one closes a start in another. A corrupt line is skipped, not fatal. */
+export function readCaptainSessionRegistry(...dirs: string[]): CaptainSessionRecord[] {
   const records: CaptainSessionRecord[] = [];
   const ends = new Map<string, string>();
-  for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const rec = JSON.parse(line) as CaptainSessionRecord & { event?: string; endedAt?: string };
-      if (rec.event === "end") {
-        if (rec.endedAt) ends.set(rec.sessionId, rec.endedAt); // later end wins (resumed sessions end again)
-      } else records.push(rec);
-    } catch {
-      // skip corrupt line
+  for (const file of dirs.map((d) => path.join(d, CAPTAIN_SESSION_REGISTRY_FILE))) {
+    if (!fs.existsSync(file)) continue;
+    for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const rec = JSON.parse(line) as CaptainSessionRecord & { event?: string; endedAt?: string };
+        if (rec.event === "end") {
+          // the latest end wins (resumed sessions end again)
+          if (rec.endedAt && !(ends.get(rec.sessionId)! > rec.endedAt)) ends.set(rec.sessionId, rec.endedAt);
+        } else records.push(rec);
+      } catch {
+        // skip corrupt line
+      }
     }
   }
   return records.map((r) => (ends.has(r.sessionId) ? { ...r, endedAt: ends.get(r.sessionId) } : r));

@@ -36,6 +36,8 @@ All kinds are defaults in the code; `kinds.yaml` stays the operator's file. A ki
 | | live-check | hidden after 90 days |
 | Short-lived | scratch | on the delete list after 90 days |
 
+Since #1338 the default groups go by time (before the work, after the work, from outside, throwaway, tools), and reviews and review guides are their own kind, `review`.
+
 Why briefs are no longer deleted: a record is read again later, to look up why something was done. Only text that was pasted elsewhere (draft) and throwaway files (scratch) go.
 
 ## Who makes sure

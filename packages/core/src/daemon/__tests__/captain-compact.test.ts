@@ -682,7 +682,7 @@ describe("captain compact typed path with the module's input state", () => {
 });
 
 describe("deliverCompactResume (#1100)", () => {
-  const mk = (sendOverChannel: () => Promise<{ handled: boolean }>) => ({ sendOverChannel, enqueue: vi.fn(async () => 1), log: vi.fn() });
+  const mk = (sendOverChannel: Parameters<typeof deliverCompactResume>[2]["sendOverChannel"]) => ({ sendOverChannel, enqueue: vi.fn(async () => 1), log: vi.fn() });
 
   it("a channel that takes the message leaves the mailbox alone", async () => {
     const d = mk(async () => ({ handled: true }));
@@ -692,6 +692,12 @@ describe("deliverCompactResume (#1100)", () => {
 
   it("a channel that does not take it puts it in the mailbox instead of only logging", async () => {
     const d = mk(async () => ({ handled: false }));
+    await deliverCompactResume("p", "resume", d);
+    expect(d.enqueue).toHaveBeenCalledWith("p", "resume");
+  });
+
+  it("a held message goes to the mailbox, which offers it until it arrives (#1266)", async () => {
+    const d = mk(async () => ({ handled: true, outcome: { status: "held", via: "claude-peer", reason: "approval", msgId: "m" } }));
     await deliverCompactResume("p", "resume", d);
     expect(d.enqueue).toHaveBeenCalledWith("p", "resume");
   });

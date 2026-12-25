@@ -16,6 +16,9 @@ export interface PluginHello {
 type Env = (k: string) => string | undefined;
 
 export function buildHello(env: Env, extra: { sessionId?: string; claudeVersion?: string }): PluginHello | null {
+  // #1266: a background session has the environment of whichever session started Claude Code's supervisor, so its role
+  // is another session's: it would take that one's messages and compacts.
+  if (env("CLAUDE_CODE_SESSION_KIND") === "bg") return null;
   const base = { protocol: 1, sessionId: extra.sessionId, claudeVersion: extra.claudeVersion };
   const taskId = env("SQUADRANT_CREW_TASK_ID");
   if (taskId) return { ...base, role: "crew", taskId, project: env("SQUADRANT_CREW_PROJECT"), verbs: ["compact", "submit"] };
@@ -33,7 +36,7 @@ export function buildHello(env: Env, extra: { sessionId?: string; claudeVersion?
   if (env("SQUADRANT_SIDE_SESSION") === "1") {
     const project = env("SQUADRANT_SIDE_PROJECT");
     const side = env("SQUADRANT_SIDE_NAME");
-    return project && side ? { ...base, role: "side", project, side, verbs: ["submit"] } : null;
+    return project && side ? { ...base, role: "side", project, side, verbs: ["compact", "submit"] } : null;
   }
   return null;
 }

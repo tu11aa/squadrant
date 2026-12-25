@@ -36,11 +36,21 @@ export type DeliveryOutcome =
   // "the bytes were accepted by a listening process, but no turn was observed".
   // It is NOT a failure and MUST NOT fall back to the pane. opencode omits the
   // field entirely — its 204 is a real server-side accept.
-  | { status: "accepted"; via: ChannelName; confirmed?: boolean }
-  | { status: "queued"; via: ChannelName }
-  | { status: "held"; via: ChannelName; reason: string }
+  // `moved` (#1266): the operator sent the session to the background; this is the id of the session the
+  // conversation continues in, and the one the message went to.
+  | { status: "accepted"; via: ChannelName; confirmed?: boolean; moved?: string }
+  | { status: "queued"; via: ChannelName; moved?: string }
+  // `held` is NOT a delivery (#1266): a person must approve it, and an unanswered hold is dropped. `msgId`
+  // matches a late receipt; without one nothing was sent (a moved session with no running process).
+  | { status: "held"; via: ChannelName; reason: string; msgId?: string }
   | { status: "gone" }
   | { status: "unsupported" };
+
+/** What became of a held message, after the send had returned (#1266). */
+export interface LateReceipt { msgId: string; status: "held" | "denied" | "delivered" | "expired" }
+
+/** Is this a "the message is held" error of `crew send` or `deliverToSession`? It crosses a process boundary as text. */
+export const isHeldError = (e: unknown): boolean => /\bis held: /.test((e as Error)?.message ?? "");
 
 /** What a non-mutating reachability probe can conclude. Used by shadow mode. */
 export type ProbeResult =
@@ -68,6 +78,8 @@ export interface ControlChannel {
   send(taskId: string, message: string): Promise<DeliveryOutcome>;
   /** T1. Non-mutating liveness check. MUST NOT deliver anything. */
   probe(taskId: string): Promise<ProbeResult>;
+  /** Optional. One subscriber: told what became of a held message. */
+  onLateReceipt?(cb: (r: LateReceipt) => void): void;
   /** T2 (optional). Abort the running turn. */
   interrupt?(taskId: string): Promise<boolean>;
 }
@@ -75,8 +87,9 @@ export interface ControlChannel {
 /**
  * Only a dead session or a missing channel returns to the pane.
  *
- * accepted / queued / held all mean the message REACHED the agent. Retrying any
- * of them manufactures a duplicate — and for claude, a byte-identical retry
+ * accepted / queued mean the message REACHED the agent, held that it sits at the
+ * recipient's approval gate, which the pane must never go around. Retrying any
+ * of them at once manufactures a duplicate — and for claude, a byte-identical retry
  * inside 30 s is silently dropped, producing exactly the false negative this
  * port removes.
  */

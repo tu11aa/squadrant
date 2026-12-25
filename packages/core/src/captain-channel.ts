@@ -46,6 +46,7 @@ export interface CaptainChannelDeps {
  *
  * accepted / queued / held all mean the message reached the captain (or reached
  * a human gate in front of it) — using the pane as well would double-send.
+ * A `held` without a msgId was never sent (#1266): not handled, so the caller keeps it in the mailbox.
  * Only gone / unsupported fall through, and both are logged. A silent fallback
  * reintroduces exactly the ambiguity this port removes.
  */
@@ -74,5 +75,5 @@ export async function deliverToCaptain(
     deps.log?.(`captain-channel ${project}: falling back to pane`);
     return { handled: false, outcome };
   }
-  return { handled: true, outcome };
+  return { handled: outcome.status !== "held" || outcome.msgId !== undefined, outcome };
 }

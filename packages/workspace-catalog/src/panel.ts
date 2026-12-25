@@ -8,7 +8,7 @@ import { listFiles } from "./fingerprint.js";
 import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js";
 import { renderPage } from "./page.js";
 import { preview } from "./preview.js";
-import { formatSize, reconcile, status } from "./retention.js";
+import { formatSize, status } from "./retention.js";
 import { catalogExists, openStore, requireSqlite } from "./store.js";
 import type { Item } from "./types.js";
 
@@ -57,19 +57,14 @@ function summary(ctx: Ctx | null, kinds: Kinds): PanelSummary {
   };
 }
 
-/** `workspace reconcile`, as the page asks for it. A short wait for the lock: this process also serves the dashboard. */
-function check(): ActResult {
-  let store;
+/** `workspace reconcile`, as the page asks for it. The host runs it in a process of its own: this one serves the dashboard. */
+async function check(reconcileOutside: () => Promise<void>): Promise<ActResult> {
   try {
-    const kinds = loadKinds(undefined, { create: false });
-    store = openStore(undefined, { busyMs: 300 });
-    reconcile({ store, kinds, roots: roots(kinds), by: "dashboard", now: () => new Date() });
+    await reconcileOutside();
     return { ok: true, message: "Checked" };
   } catch (e) {
-    const busy = ((e as { errcode?: number }).errcode ?? 0) % 256 === 5; // SQLITE_BUSY and its variants
-    return { ok: false, message: busy ? "The catalog is busy with another change. Try again in a moment." : `Could not check: ${(e as Error).message}` };
-  } finally {
-    store?.close();
+    const { message } = e as Error;
+    return { ok: false, message: message.includes("database is locked") ? "The catalog is busy with another change. Try again in a moment." : `Could not check: ${message}` };
   }
 }
 
@@ -142,7 +137,7 @@ export function documentsBy(by: string[]): { id: string; title: string; kind: st
   });
 }
 
-export const workspacePanel: DashboardPanel = {
+export const createWorkspacePanel = (reconcileOutside: () => Promise<void>): DashboardPanel => ({
   id: "workspace",
   title: "Documents",
   order: 10,
@@ -162,7 +157,7 @@ export const workspacePanel: DashboardPanel = {
   maxActBytes: Math.ceil(MAX_FILE_BYTES / 3) * 4 + 64 * 1024, // a dropped file, as base64
   act: async (action, input) => {
     if (!catalogExists()) return { ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" };
-    if (action === "check") return check();
+    if (action === "check") return check(reconcileOutside);
     const kinds = loadKinds(undefined, { create: false });
     const store = openStore();
     try {
@@ -171,4 +166,4 @@ export const workspacePanel: DashboardPanel = {
       store.close();
     }
   },
-};
+});
