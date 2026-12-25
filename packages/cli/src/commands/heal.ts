@@ -39,6 +39,7 @@ export interface HealComponent {
   state: HealthState;
   detail?: string;
   stuck?: boolean;
+  role?: ComponentHealth["role"];
   healCmd: string | null;
 }
 
@@ -63,6 +64,7 @@ export function buildHealStatus(components: ComponentHealth[] | null): HealStatu
     state: c.state,
     detail: c.detail,
     stuck: c.stuck,
+    ...(c.role ? { role: c.role } : {}),
     healCmd: healCmdFor(c),
   }));
   const healthy = out.every((c) => {
@@ -142,7 +144,7 @@ export async function runHealStatus(opts: HealStatusOpts): Promise<number> {
       if (c.kind === "delivery" && c.state === "stale") {
         const glyph = chalk.yellow("•");
         const stateColor = chalk.yellow;
-        stdout.write(`  ${glyph} ${c.kind.padEnd(8)} ${c.ref.padEnd(16)} ${stateColor(c.state.padEnd(8))} ${c.project}\n`);
+        stdout.write(`  ${glyph} ${(c.role ?? c.kind).padEnd(9)} ${c.ref.padEnd(16)} ${stateColor(c.state.padEnd(8))} ${c.project}\n`);
         if (c.detail) {
           stdout.write(`      detail: ${c.detail}\n`);
         }
@@ -158,7 +160,7 @@ export async function runHealStatus(opts: HealStatusOpts): Promise<number> {
     if (isUnhealthy || isAdvisoryDelivery) {
       const glyph = (c.state === "stale" || isAdvisoryDelivery) ? chalk.yellow("•") : chalk.red("✘");
       const stateColor = (c.state === "stale" || isAdvisoryDelivery) ? chalk.yellow : chalk.red;
-      stdout.write(`  ${glyph} ${c.kind.padEnd(8)} ${c.ref.padEnd(16)} ${stateColor(c.state.padEnd(8))} ${c.project}\n`);
+      stdout.write(`  ${glyph} ${(c.role ?? c.kind).padEnd(9)} ${c.ref.padEnd(16)} ${stateColor(c.state.padEnd(8))} ${c.project}\n`);
       if (c.detail) {
         stdout.write(`      detail: ${c.detail}\n`);
       }

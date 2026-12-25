@@ -57,6 +57,50 @@ describe("workspace-backed scripts (#983)", () => {
     expect(fs.existsSync(path.join(tmp, "hub"))).toBe(false);
   });
 
+  const BODY = [
+    "## Decided",
+    "- Use \"quotes\", 'single', $HOME, ${x}, $(date) and `backticks` \\n as is (operator).",
+    "",
+    "| Đã chốt | Lý do |",
+    "|---|---|",
+    "| Tiếng Việt | đủ dấu |",
+    "EOF",
+    "",
+    "",
+  ].join("\n");
+  const record = (input: string | undefined, ...extra: string[]) =>
+    execFileSync("bash", [script("record-side-handoff.sh"), "p", "KB Paths", "research", "the summary", ...extra], {
+      encoding: "utf8", env, cwd: tmp, input,
+    }).trim().replace("Recorded side handoff: ", "");
+
+  it("record-side-handoff.sh with '-' writes stdin under the summary, byte for byte", () => {
+    const to = path.join(tmp, "handoff.md");
+    cli(`cat >/dev/null; echo "${to}"`); // a squadrant that reads stdin must not eat the report
+    record(BODY, "-");
+    expect(fs.readFileSync(to, "utf8").endsWith(`## Summary\nthe summary\n\n${BODY}`)).toBe(true);
+  });
+
+  it.each([
+    ["four arguments", undefined, []],
+    ["empty stdin", "", ["-"]],
+  ])("record-side-handoff.sh with %s ends at the summary", (_label, input, extra) => {
+    cli("exit 1");
+    const file = record(input, ...extra);
+    expect(fs.readFileSync(file, "utf8").endsWith("## Summary\nthe summary\n")).toBe(true);
+  });
+
+  it.each([
+    ["the fallback path", "exit 1"],
+    ["a path workspace new repeats", undefined],
+  ])("record-side-handoff.sh never overwrites a report (%s)", (_label, body) => {
+    cli(body ?? `echo "${path.join(tmp, "same.md")}"`);
+    const first = record("first\n", "-");
+    const second = record("second\n", "-");
+    expect(second).not.toBe(first);
+    expect(fs.readFileSync(first, "utf8")).toContain("first");
+    expect(fs.readFileSync(second, "utf8")).toContain("second");
+  });
+
   it("record-learning.sh creates a missing spoke dir instead of crashing (spoke-bound until 4b)", () => {
     const spoke = path.join(tmp, "hub", "spokes", "new-project");
     sh("record-learning.sh", spoke, "pattern", "a learning", "x");

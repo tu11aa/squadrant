@@ -57,6 +57,9 @@ export interface SpawnOptions {
   // claude: reopen this recorded session (`--resume <id>`) instead of starting one;
   // wins over sessionId (#1064 crew resume, #1065 side resume).
   resumeSessionId?: string;
+  // claude, with resumeSessionId: take the role file given now. Without it Claude Code reuses the conversation's
+  // first system prompt and the role is ignored until the next compact (#1298 spike).
+  freshSystemPrompt?: boolean;
   // claude: file whose contents become the positional prompt at launch, expanded
   // by the pane's shell (`"$(cat <file>)"`) so the first turn is a real user turn
   // with no paste/quoting limits. Absent ⇒ no positional prompt (today's shape).

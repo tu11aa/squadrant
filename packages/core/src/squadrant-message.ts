@@ -81,7 +81,9 @@ export function frameMessage(meta: FrameMeta, body: string): string {
 
 /** Whether a CLI/user-supplied sender label is acceptable as a `from` value. */
 export function isValidSender(s: string): boolean {
-  return /^[a-z][a-z0-9-]*(:[A-Za-z0-9_.-]+)?$/.test(s) && !RESERVED_NAME.test(s.split(":")[0]);
+  const role = s.split(":")[0];
+  // `dashboard` is the operator in the chat box of the board (#1269); only the daemon says so.
+  return /^[a-z][a-z0-9-]*(:[A-Za-z0-9_.-]+)?$/.test(s) && !RESERVED_NAME.test(role) && role !== "dashboard";
 }
 
 /** Labels that imitate the user, the harness or the model — never a legitimate peer name. */

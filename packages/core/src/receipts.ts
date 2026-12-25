@@ -7,6 +7,7 @@
 //   queued → handed → acked → replied | expired      (stages only move forward)
 //
 // - queued:   no receipt line. An entry above the delivery cursor.
+// - held:     (#1266) it waits at an approval prompt in the captain's session: not handed over, still above the cursor.
 // - handed:   a transport took it (pane typed / peer socket / HTTP), but nothing proves the captain saw it.
 // - acked:    the captain's session proved it saw it. The ack source per path is documented in docs/reference.md.
 // - replied:  the captain answered it (reserved — nothing writes it yet).
@@ -22,10 +23,11 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { withFileLock } from "./file-lock.js";
 
-export type ReceiptStage = "queued" | "handed" | "acked" | "replied" | "expired";
+export type ReceiptStage = "queued" | "held" | "handed" | "acked" | "replied" | "expired";
 
-const RANK: Record<ReceiptStage, number> = { queued: 0, handed: 1, acked: 2, replied: 3, expired: 3 };
+const RANK: Record<ReceiptStage, number> = { queued: 0, held: 0.5, handed: 1, acked: 2, replied: 3, expired: 3 };
 
 /** Re-offer a handed-but-unacked entry after this long (reason-network prior art: 90 s). */
 export const REOFFER_AFTER_MS = 90_000;
@@ -41,6 +43,8 @@ export interface Receipt {
   handedAt?: number;
   /** How many times the entry was handed over. */
   handoffs: number;
+  /** #1266: it was held for approval at some point. Only such an entry may be settled before the cursor reaches it. */
+  held?: true;
 }
 
 interface ReceiptLine {
@@ -54,26 +58,14 @@ const inbox = (stateRoot: string) => join(stateRoot, "inbox");
 const receiptsPath = (stateRoot: string, project: string) => join(inbox(stateRoot), `${project}.receipts.jsonl`);
 const generationPath = (stateRoot: string, project: string) => join(inbox(stateRoot), `${project}.generation.json`);
 
-/** A lock older than this is left over from a crashed writer and is taken over. */
-const LOCK_STALE_MS = 10_000;
-
 /**
- * Cross-process lock on the receipts log (a mkdir lock: atomic on every platform). The daemon and the captain's
- * hook processes both append, and compaction rewrites the file — an append landing between compaction's read and
- * its rename would be lost (a lost ack re-offers a seen entry; a lost handed line reads as legacy-acked).
+ * Cross-process lock on the receipts log. The daemon and the captain's hook processes both append, and compaction
+ * rewrites the file — an append landing between compaction's read and its rename would be lost (a lost ack
+ * re-offers a seen entry; a lost handed line reads as legacy-acked).
  */
 async function withReceiptsLock<T>(stateRoot: string, project: string, fn: () => Promise<T>): Promise<T> {
   await fs.mkdir(inbox(stateRoot), { recursive: true });
-  const lock = `${receiptsPath(stateRoot, project)}.lock`;
-  for (;;) {
-    try { await fs.mkdir(lock); break; } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const st = await fs.stat(lock).catch(() => null);
-      if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) { await fs.rmdir(lock).catch(() => {}); continue; }
-      await new Promise((r) => setTimeout(r, 5));
-    }
-  }
-  try { return await fn(); } finally { await fs.rmdir(lock).catch(() => {}); }
+  return withFileLock(`${receiptsPath(stateRoot, project)}.lock`, fn);
 }
 
 /** Append one receipt line. The caller decides the stage; `foldReceipts` enforces forward-only on read. */
@@ -94,6 +86,7 @@ export async function foldReceipts(stateRoot: string, project: string): Promise<
     try { l = JSON.parse(raw) as ReceiptLine; } catch { continue; }
     if (typeof l.seq !== "number" || !(l.stage in RANK)) continue;
     const cur = out.get(l.seq) ?? { seq: l.seq, stage: "queued" as ReceiptStage, handoffs: 0 };
+    if (l.stage === "held") cur.held = true;
     if (l.stage === "handed") {
       if (RANK[cur.stage] >= RANK.acked) continue; // a late handed line never un-acks
       out.set(l.seq, { ...cur, stage: "handed", gen: l.gen, handedAt: l.ts, handoffs: cur.handoffs + 1 });
@@ -222,7 +215,7 @@ export async function ackReceipt(o: { stateRoot: string; project: string; seq: n
   const current = await readGeneration(o.stateRoot, o.project);
   if (current && current.generation !== o.gen) return false;
   const r = (await foldReceipts(o.stateRoot, o.project)).get(o.seq);
-  if (r && r.stage !== "handed" && r.stage !== "expired") return false;
+  if (r && r.stage !== "held" && r.stage !== "handed" && r.stage !== "expired") return false;
   await recordReceipt({ stateRoot: o.stateRoot, project: o.project, seq: o.seq, stage: "acked", gen: o.gen, now: o.now });
   return true;
 }
@@ -260,9 +253,10 @@ export async function compactReceipts(stateRoot: string, project: string, cursor
     const tmp = `${dest}.${process.pid}.${randomUUID()}.tmp`;
     const lines = keep.flatMap((r) => {
       const out: ReceiptLine[] = [];
+      if (r.held) out.push({ seq: r.seq, stage: "held", ts: r.handedAt ?? 0 });
       // Re-emit `handoffs` handed lines so the fold keeps the attempt count; the last one carries gen/time.
       for (let i = 0; i < r.handoffs; i++) out.push({ seq: r.seq, stage: "handed", ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
-      if (r.stage !== "handed" && r.stage !== "queued") out.push({ seq: r.seq, stage: r.stage, ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
+      if (r.stage !== "handed" && r.stage !== "queued" && r.stage !== "held") out.push({ seq: r.seq, stage: r.stage, ts: r.handedAt ?? 0, ...(r.gen ? { gen: r.gen } : {}) });
       return out.map((l) => JSON.stringify(l));
     });
     await fs.writeFile(tmp, lines.length ? lines.join("\n") + "\n" : "", "utf-8");

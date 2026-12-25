@@ -51,7 +51,7 @@ export function colorState(state: HealthState): string {
 
 /** Pure plain-text row (no color) — kept colorless so it is trivially testable. */
 export function healthRow(c: ComponentHealth, now: number): string {
-  const head = `${healthIcon(c.state)} ${c.kind.padEnd(8)} ${c.ref.padEnd(16)} ${c.state.padEnd(8)} ${ageText(c.lastSeenMs, now)}`;
+  const head = `${healthIcon(c.state)} ${(c.role ?? c.kind).padEnd(9)} ${c.ref.padEnd(16)} ${c.state.padEnd(8)} ${ageText(c.lastSeenMs, now)}`;
   return c.detail ? `${head}  ${c.detail}` : head;
 }
 

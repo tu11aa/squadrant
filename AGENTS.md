@@ -26,6 +26,10 @@ Seven packages in a one-way DAG: `shared ◄ core ◄ {agents, workspaces, web} 
 
 Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon). See [architecture diagram](docs/diagrams/2026-08-22-squadrant-architecture.html).
 
+## Where data goes (#1295)
+
+System data (state, queues, logs) goes in `~/.local/state/squadrant/`, settings in `~/.config/squadrant/`, and the operator's own documents in `~/squadrant/`. If losing a file would lose something the operator made, decided or wants to read again, it is a document. Rules and the per-module table: [docs/reference.md](docs/reference.md#where-a-module-stores-data-1295).
+
 ## Telegram (opt-in, #65)
 
 Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`/`state`/`bridge`/`setup`) and is wired into the daemon by the CLI host (`squadrantd.ts`) — a daemon-internal `TelegramBridge`, **not** a separate process. Outbound crew lifecycle events push to a per-project forum topic; inbound replies become a `captain.message` mailbox entry delivered to the captain pane. It is constructed only when `config.telegram` is present (zero behavior change otherwise) and uses plain `fetch` — no runtime SDK (`@grammyjs/types` is a dev-only type dep). Set up via `squadrant telegram setup` (interactive wizard) then `squadrant telegram link <project>` / `squadrant telegram status`; full guide + config block in [docs/reference.md](docs/reference.md#telegram-two-way-opt-in).
@@ -36,7 +40,9 @@ Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`
 
 squadrant owns and reconciles `~/.claude/settings.json` via `installClaudeHooks` (`packages/workspaces/src/native-hooks/native-hook-source.ts`), called by `NativeHookSource.install()` on every daemon boot. It is idempotent and non-clobbering — unrelated top-level fields and non-squadrant hook entries (yours, cmux's, etc.) are always preserved.
 
-- **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd` / `PostToolUse` on `Read` (rules) and on `Write` (workspace catalog)) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
+- **Never written over (audit fix).** A `settings.json` that cannot be read, cannot be parsed, or is not a JSON object is left byte-identical: the installer logs one line and returns, so hooks are not verified on that boot. Writes go through a temp file in the same directory plus rename, keeping the file mode and a symlink (`writeFileAtomicSync`, `@squadrant/shared`).
+- **One owner per lifecycle event (crews).** The global set above owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`squadrant crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
+- **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd` / `PostToolUse` on `Read` (rules) and on `Write` (workspace catalog, plus its own `SessionStart` and `Stop` entries)) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
 - **`env` overlay — opt-in only, `defaults.claudeEnv`.** Set `defaults.claudeEnv` in `~/.config/squadrant/config.json` to deep-merge extra keys into settings.json's `env` block. Absent ⇒ nothing is written to `env`. The merge is non-clobbering: a key already present with a different value is never overwritten, just logged.
 
   ```json
@@ -55,9 +61,15 @@ Squadrant is replacing screen-scraped liveness/delivery inference with native ag
 - **opencode captains (#786)** are addressable too: squadrant launches them with `--port` and resumes by explicit `--session <id>` (never `-c`), persisting the address in `<stateRoot>/<project>/captain.json`. A captain without a control channel produces one actionable `no-channel` alert instead of an unbounded `no-box` deferral.
 - Scope is deliberately fixed to `claude` and `opencode` only — both expose a native control API that's been exercised live; `pi`/`gemini`/ACP agents don't fit this model and are out of scope (see the design doc's Appendix A).
 
+## Commander (#1298)
+
+Off by default, per project (`projects.<p>.commander`, `squadrant commander on|off <p>`). On: the captain slot runs a small **commander** that saves tasks, starts one **captain** per hard task (a side session with role `captain`, own worktree) or a **crew** per easy one, and answers status from records. The daemon is the only writer; everything goes through one read (`planner-board`) and one door (`planner-do`), typed in `packages/shared/src/planner.ts`; the logic is `packages/core/src/planner/` (`engine.ts` decides, `runtime.ts` acts). Rules to keep when you change it: a task is saved before a session is touched; "waiting for you" and the session's light are computed, never stored; only the operator's word ends a task, checked in the daemon (the role comes from the session's environment, so this guards against mistakes, not against a hostile process); every change is an event; a finished report is checked in the daemon (`finish-check.ts`) and Done runs the operator's `~/squadrant/planner/<project>/done.yaml` (`workflow.ts`, skill `done-workflow`); with the switch off nothing differs, pinned by `packages/cli/src/__tests__/commander-switch.test.ts`; a planner hook leaves at once for a session that holds no task. The board (#1269, `packages/web/src/planner/`, the Planner tab of `dashboard --web`) is a screen on that read and that door: it keeps no stage or holder of its own, sends every change as the operator `via: board`, and patches the page in place so a refresh never loses typed text, a drawer or a drag ([spec](docs/specs/2026-12-24-planner-board-design.md)). Run `scripts/planner-gate-check.mjs` on a dev daemon after changing the read or the door. How it works: [docs/reference.md](docs/reference.md#commander-task-records-and-goals-1298); design: [`docs/specs/2026-12-24-commander-design.md`](docs/specs/2026-12-24-commander-design.md).
+
 ## Workspace catalog (#1268)
 
-`squadrant workspace` catalogues the documents under the workspace root: `find` before you write, `new` for the path, `supersede` instead of deleting. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268). Never run `sweep --apply`: only the operator deletes. Kinds and rules change only in a tidy the operator asked for: [`plugin/skills/workspace-tidy/SKILL.md`](plugin/skills/workspace-tidy/SKILL.md). Claude sessions are recorded by a `PostToolUse` hook on `Write`; other agents register files with `add`, or the daily scan finds them.
+`squadrant workspace` catalogues the documents under the workspace root (`@squadrant/workspace-catalog`; files stay where they are): `find` before you write, `new` for the path, `supersede` instead of deleting, `move` to relocate. Never run `sweep --apply`: only the operator deletes. `kinds.yaml` holds the kinds, rules, `features` and outside `roots`; it changes only in a tidy the operator asked for ([`workspace-tidy`](plugin/skills/workspace-tidy/SKILL.md)). The dashboard's Documents tab shows and sorts the documents, and checks the disk itself when opened or on Refresh.
+
+Claude sessions: a `Write` hook records files, a session-start hook gives the kinds and features, and a turn-end `Stop` hook asks once about a document without a place (off switches: `defaults.documentSuggestions`, `defaults.documentTurnCheck`). Other agents register files with `add`, or the daily scan finds them. How to use it: [`plugin/skills/workspace/SKILL.md`](plugin/skills/workspace/SKILL.md); how it works: [docs/reference.md](docs/reference.md#workspace-catalog-1268).
 
 ## Coding Discipline: Karpathy Principles
 
@@ -130,6 +142,8 @@ Two-way Telegram lives in `@squadrant/core` (`src/telegram/*`: `client`/`format`
 
 squadrant owns and reconciles `~/.claude/settings.json` via `installClaudeHooks` (`packages/workspaces/src/native-hooks/native-hook-source.ts`), called by `NativeHookSource.install()` on every daemon boot. It is idempotent and non-clobbering — unrelated top-level fields and non-squadrant hook entries (yours, cmux's, etc.) are always preserved.
 
+- **Never written over (audit fix).** A `settings.json` that cannot be read, cannot be parsed, or is not a JSON object is left byte-identical: the installer logs one line and returns, so hooks are not verified on that boot. Writes go through a temp file in the same directory plus rename, keeping the file mode and a symlink (`writeFileAtomicSync`, `@squadrant/shared`).
+- **One owner per lifecycle event (crews).** The global set above owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`squadrant crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
 - **Hooks — always verified + repaired, unconditional.** The full squadrant-owned hook set (`SessionStart` / `UserPromptSubmit` / `PreToolUse` incl. the `AskUserQuestion` tool matcher / `Stop` / `Notification` / `SessionEnd`) is checked on every run. A missing hook is repaired and a one-line warning is logged. The `AskUserQuestion` → `squadrant hooks claude ask-question` mapping is what makes crew-blocked signalling work (#560); a machine that never had it — or had it clobbered — used to lose blocked-signalling silently. It no longer does.
 - **`env` overlay — opt-in only, `defaults.claudeEnv`.** Set `defaults.claudeEnv` in `~/.config/squadrant/config.json` to deep-merge extra keys into settings.json's `env` block. Absent ⇒ nothing is written to `env`. The merge is non-clobbering: a key already present with a different value is never overwritten, just logged.
 
@@ -194,7 +208,7 @@ Each rule has the shape:
 {
   "tier":  "<label>",      // human label, e.g. "extreme" / "hard" / "daily"
   "match": "<regex>",      // case-insensitive regex tested against the task text
-  "agent": "claude|codex|gemini|opencode",
+  "agent": "claude|codex|opencode",
   "model": "opus|sonnet"   // omit for codex/opencode (they use their own defaults)
 }
 ```
@@ -213,7 +227,7 @@ Rules are evaluated in order; the **first match wins**.
 3. Build the new rule object. Validate:
    - `tier` is a non-empty string
    - `match` is a valid regex (test it mentally against a sample task string)
-   - `agent` is one of `claude`, `codex`, `gemini`, `opencode`
+   - `agent` is one of `claude`, `codex`, `opencode` (gemini has no crew launcher; a rule naming it makes the spawn fail)
    - `model` is only set for claude rules (`opus` or `sonnet`); omit for other agents
 
 4. Insert the rule at the correct position — **rules are evaluated in order**.
@@ -365,7 +379,7 @@ A crew is an **interactive Claude sub-session** running in a tab inside your wor
 squadrant crew spawn <project> "<task description>" \
     [--name <name>] \
     [--direction tab|right|left|up|down] \
-    [--agent claude|codex|gemini|opencode]
+    [--agent claude|codex|opencode]
 ```
 
 What it does:
@@ -510,7 +524,7 @@ Structure non-trivial task prompts into load-bearing markdown sections:
 - **For complex multi-step tasks** (3+ steps, multiple files), tell the crew to use GSD inside the task prompt: *"This is a complex task. Use `/gsd:plan-phase` and `/gsd:execute-phase` for wave-based execution with fresh context per step."*
 - **For simple tasks**, don't mention GSD — the crew will handle it directly.
 
-> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini currently still launches in print-mode (one-shot) rather than as an interactive session; `send` won't reach it yet.
+> codex crews are fully interactive (parity with claude/opencode) — `send` reaches them for follow-up turns (verified live 2026-07-02). gemini has no crew launcher: `crew spawn --agent gemini` (or a routing rule naming it) fails with an error before any worktree or tab is created.
 
 ## Task Coordination
 
@@ -629,7 +643,7 @@ Right now → <one sentence: what just happened and what it unblocks>
 - **Live data only.** Run the commands above; do not recall from memory. A stale board is worse than no board.
 - **~20–35 lines total.** Omit rows with nothing to say — an empty ⏳ section is just noise.
 - **One punchline.** The `Right now →` line is one sentence capturing the net state change.
-- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex, opencode, and gemini crews alike.
+- **Portable.** Uses `gh` and `squadrant` CLI — works for claude, codex and opencode crews alike.
 
 ### Replying to Telegram-originated tasks
 
@@ -841,42 +855,19 @@ When the user gives a task for a project:
 ### 1. Identify project
 Match to `~/.config/squadrant/config.json`.
 
-### 2. Check for captain workspace
+### 2. Launch or reuse the workspace
 ```bash
-squadrant runtime list
+squadrant launch <project> --headless
 ```
-**CRITICAL:** Match the EXACT `captainName` from config. `Brove` ≠ `⚓ brove-captain`.
+It finds the project's workspace under its current or an older title, leaves a session of today running, and closes and reopens one from a previous day (`↻ new day — starting fresh session`). Never look for the workspace by a title of your own making, and never open one by hand: a second one next to it splits the project.
 
-### 3. Freshness gate (run BEFORE deciding to reuse)
-A name match is **not** sufficient — the workspace may be holding a session from a previous day. Check `sessions.json` against today before reusing:
-```bash
-TODAY=$(date +%Y-%m-%d)
-S="${SQUADRANT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/squadrant}/sessions.json"
-[ -f "$S" ] || S="$HOME/.config/squadrant/sessions.json"  # pre-#983 location
-LAST=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('workspaces',{}).get('{captainName}',{}).get('lastLaunched',''))" "$S" 2>/dev/null)
-[ "$LAST" = "$TODAY" ] && echo "fresh" || echo "stale"
-```
-- `fresh` → reuse the existing workspace, proceed to step 5.
-- `stale` (or no entry) → close the existing workspace, then go to step 4 to respawn so `spawn-workspace.sh` runs its `↻ new day — starting fresh session` path:
-  ```bash
-  squadrant runtime stop <project>
-  ```
-
-Never skip this gate when a workspace was found by name — that's how stale captains get reused.
-
-### 4. Spawn captain (missing or stale)
-```bash
-~/.config/squadrant/scripts/spawn-workspace.sh "{captainName}" "{projectPath}"
-```
-Wait a few seconds, then `squadrant runtime list` again to get its ref. Confirm the spawn logged `↻ new day — starting fresh session` (or a clean first-launch) before sending work.
-
-### 5. Send the task
+### 3. Send the task
 ```bash
 squadrant runtime send <project> "Task description with all context"
 ```
 
-### 6. Report back
-"Delegated to {captainName}."
+### 4. Report back
+"Delegated to the captain of <project>." (`squadrant commander status` says if a commander sits there instead.)
 
 ## Checking Status
 
@@ -1899,7 +1890,7 @@ If the topic already contains all of this, it confirms and proceeds. Otherwise i
 1. Side session produces a result (root cause / artifact).
 2. Session asks: "Notify the primary captain now? (y/n)"
 3. On yes:
-   - Writes durable record: {spokeVault}/side-handoffs/<topic>.md
+   - Writes the full report into the project's workspace: `record-side-handoff.sh <workspace> <topic> <role> "<summary>" - <<'SIDE_REPORT'` (the script asks `squadrant workspace new` for the path and prints it)
    - Sends: squadrant runtime send <project> "🗒 Side handoff [<role>] — <topic> ..."
 4. Primary captain receives handoff delivered daemon-direct via cmux (#332).
 5. Captain does NOT auto-spawn a crew — waits for user's go.
@@ -1912,6 +1903,7 @@ If the topic already contains all of this, it confirms and proceeds. Otherwise i
 Summary: <one-line summary>
 Artifacts: <gh issue #NNN | spec: path/to/file.md | …>
 Next: <recommended next action>
+Report: <the path the script printed>
 ```
 
 ### Structured handoff format (debug)
@@ -1921,7 +1913,15 @@ Next: <recommended next action>
 Root cause: <one-line root cause>
 Artifacts: <failing test path | instrumentation: <file> | draft patch: scratch branch crew/<name> | issue #NNN>
 Next: <what a crew should implement to fix this>
+Report: <the path the script printed>
 ```
+
+### The full report
+
+The message above stays short; the report holds the whole result, so the operator can find later what was decided and where the documents are. Write it in plain words, not as a transcript, and leave out a section with nothing in it.
+
+- Research: Decided (each decision with its reason, and who decided), Findings, Rejected options, Documents and issues (path or link, one line on each), Open questions, Next step.
+- Debug: Root cause, Evidence, How to reproduce, Rejected causes, Documents, patches and issues, Next step.
 
 ## Spawn by the primary captain
 
@@ -2010,7 +2010,6 @@ Skip if the repo already has content or the user wants to scaffold separately.
 
 ```bash
 squadrant projects add <repo-name> <parent-dir>/<repo-name> \
-  --captain "⚓ <repo-name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```
@@ -2070,7 +2069,6 @@ Then decide:
 
 ```bash
 squadrant projects add <name> <path> \
-  --captain "⚓ <name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```

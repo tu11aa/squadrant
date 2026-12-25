@@ -15,6 +15,7 @@ const pasteToPane = vi.hoisted(() => vi.fn());
 const readModalOptionsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@squadrant/workspaces", () => ({
+  globalClaudeHooksInstalled: () => false,
   createCmuxDriver: () => ({
     name: "cmux",
     probe,
@@ -87,6 +88,7 @@ const claudeDriver = vi.hoisted(() => ({
 }));
 
 vi.mock("@squadrant/agents", () => ({
+  movedSession: () => undefined,
   createClaudeDriver: () => claudeDriver,
   createCodexDriver: () => ({ ...claudeDriver, name: "codex", templateSuffix: "generic" }),
   createGeminiDriver: () => ({ ...claudeDriver, name: "gemini", templateSuffix: "generic" }),
@@ -636,8 +638,8 @@ describe("squadrant crew spawn", () => {
   });
 
   it("does NOT pass crew model when spawn agent differs from configured role agent", async () => {
-    // role config says crew=claude/sonnet, but user spawns with --agent gemini.
-    // Model names are agent-specific, so we must NOT pass "sonnet" to gemini.
+    // role config says crew=claude/sonnet, but user spawns with --agent opencode.
+    // Model names are agent-specific, so we must NOT pass "sonnet" to opencode.
     // (Codex is excluded — it bypasses buildCommand via the interactive daemon path.)
     loadConfig.mockReturnValue({
       ...baseConfig,
@@ -654,9 +656,11 @@ describe("squadrant crew spawn", () => {
     status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
     listSurfaces.mockResolvedValue([]);
     newPane.mockResolvedValue({ workspaceId: "workspace:5", surfaceId: "surface:9" });
-    buildCommand.mockReturnValue("gemini exec 'task'");
+    buildCommand.mockReturnValue("opencode 'task'");
+    buildDispatchRequest.mockImplementation((o) => ({ kind: "dispatch", record: { ...o, id: "task-oc" } }));
+    squadrantdCall.mockResolvedValue({ id: "task-oc" });
 
-    await runCrewSpawn({ project: "brove", task: "task", agent: "gemini" });
+    await runCrewSpawn({ project: "brove", task: "task", agent: "opencode" });
 
     expect(buildCommand).toHaveBeenCalledWith(expect.objectContaining({ model: undefined }));
   });
@@ -726,10 +730,10 @@ describe("squadrant crew spawn", () => {
     loadConfig.mockReturnValue(baseConfig);
     status.mockResolvedValue(null);
     await expect(runCrewSpawn({ project: "brove", task: "x" }))
-      .rejects.toThrow(/captain workspace 'brove-captain' is not running/i);
+      .rejects.toThrow(/^Workspace '⚓ brove-workspace' is not running/);
   });
 
-  it("delivered:false emits stderr warning and does NOT emit task.first-turn.confirmed (#466)", async () => {
+  it("delivered:false returns a warning and does NOT emit task.first-turn.confirmed (#466)", async () => {
     loadConfig.mockReturnValue(baseConfig);
     status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
     listSurfaces.mockResolvedValue([]);
@@ -739,22 +743,16 @@ describe("squadrant crew spawn", () => {
     squadrantdCall.mockResolvedValue({ id: "task-nd1", project: "brove", provider: "claude", mode: "interactive" });
     watchClaudeCrewBoot.mockResolvedValueOnce({ booted: false });
 
-    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-
     const promise = runCrewSpawn({ project: "brove", task: "undelivered task" });
     // #745: the daemon's firstTurnConfirmedAt is raced against the scrape for
     // its own full timeout window before the warning fires — advance past that
     // window (squadrantdCall's generic mock never reports firstTurnConfirmedAt).
     await vi.advanceTimersByTimeAsync(101_000);
-    await promise;
-
-    expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining("First turn not delivered"));
+    expect((await promise).warning).toContain("First turn not delivered");
     // emitEvent must NOT fire when delivery fails
     const kinds = (squadrantdCall.mock.calls as Array<[{ kind: string; event?: { type: string } }]>)
       .map(([r]) => r);
     expect(kinds).not.toContainEqual(expect.objectContaining({ event: { type: "task.first-turn.confirmed", id: "task-nd1" } }));
-
-    stderrSpy.mockRestore();
   });
 
   // #472: hooks installed (writeSettingsLocal mock succeeds) → scrape does NOT emit.
@@ -837,9 +835,11 @@ describe("squadrant crew spawn", () => {
       status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
       listSurfaces.mockResolvedValue([]);
       newPane.mockResolvedValue({ workspaceId: "workspace:5", surfaceId: "surface:9" });
-      buildCommand.mockReturnValue("gemini ...");
+      buildCommand.mockReturnValue("opencode ...");
+      buildDispatchRequest.mockImplementation((o) => ({ kind: "dispatch", record: { ...o, id: "task-oc" } }));
+    squadrantdCall.mockResolvedValue({ id: "task-oc" });
 
-      await runCrewSpawn({ project: "brove", task: "refactor the daemon", agent: "gemini", agentExplicit: true });
+      await runCrewSpawn({ project: "brove", task: "refactor the daemon", agent: "opencode", agentExplicit: true });
 
       // agentExplicit=true suppresses routing — model stays undefined (no override applied)
       expect(buildCommand).toHaveBeenCalledWith(expect.objectContaining({ model: undefined }));

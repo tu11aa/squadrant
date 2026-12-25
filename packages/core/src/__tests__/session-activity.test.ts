@@ -57,6 +57,15 @@ describe("ActivityTracker — identity and rebind", () => {
     expect(t.get(PANE)!.sessionId).toBe("S2");
   });
 
+  it("a session bound to its next task leaves the one before, and its file is read for the new one (#1269)", () => {
+    const t = new ActivityTracker();
+    const task = (id: string, at: number) => t.applyHook(hook({ event: "SessionStart", source: "resume", role: "task", paneKey: `task:p/${id}`, at }));
+    task("t1", 50); t.applyFile(file({ at: 60 }));
+    task("t2", 70); t.applyFile(file({ at: 80 }));
+    expect(t.get("task:p/t1")).toBeUndefined();
+    expect(t.get("task:p/t2")).toMatchObject({ activity: "idle", pid: 10 });
+  });
+
   it("two panes never share state even when their cmux workspace would be the same", () => {
     const t = new ActivityTracker();
     start(t);
@@ -95,6 +104,17 @@ describe("ActivityTracker — activity reducer", () => {
     expect(t.get(PANE)).toMatchObject({ activity: "waiting", waitingFor: "permission prompt (Bash)" });
     t.applyHook(hook({ event: "Stop", at: 80 }));
     expect(t.get(PANE)!.activity).toBe("idle");
+  });
+
+  it("the status file does not take away what a permission prompt is for (#1314)", () => {
+    const t = new ActivityTracker();
+    start(t);
+    t.applyHook(hook({ event: "PermissionRequest", detail: "Bash(ls)", at: 70 }));
+    t.applyFile(file({ at: 71, activity: "waiting", waitingFor: "permission prompt" }));
+    expect(t.get(PANE)!.waitingFor).toBe("permission prompt (Bash(ls))");
+    t.applyFile(file({ at: 72, activity: "busy" }));
+    t.applyFile(file({ at: 73, activity: "waiting", waitingFor: "permission prompt" }));
+    expect(t.get(PANE)!.waitingFor).toBe("permission prompt");
   });
 
   it("StopFailure records the error without terminalizing the session", () => {

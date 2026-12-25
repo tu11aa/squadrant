@@ -8,11 +8,11 @@
 // (#529).
 import fs from "node:fs";
 import path from "node:path";
-import { type SquadrantConfig, readConfigFileSync, writeConfigFileSync } from "@squadrant/shared";
+import { type SquadrantConfig, readConfigFileSync, writeConfigFileSync, workspaceTitles } from "@squadrant/shared";
 
 /** Minimal slice of RuntimeDriver used to resolve captain status. */
 export interface DaemonRestartNotifyDriver {
-  status(nameOrId: string): Promise<{ id: string } | null>;
+  status(nameOrId: string | readonly string[]): Promise<{ id: string } | null>;
 }
 
 /** Matches the appendCaptainMessage signature from @squadrant/core/mailbox.
@@ -87,7 +87,7 @@ export async function notifyCaptainsOfDaemonRestart(
   for (const [projName] of Object.entries(config.projects)) {
     try {
       const proj = config.projects[projName];
-      const ref = await driver.status(proj.captainName);
+      const ref = await driver.status(workspaceTitles(projName, proj));
       if (ref) {
         await appendCaptainMessage(projName, notice);
         reached++;

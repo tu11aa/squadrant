@@ -178,7 +178,8 @@ describe("readPkgVersion (bundled path, #363)", () => {
       cwd: os.tmpdir(),
       encoding: "utf-8",
       timeout: 15_000,
-      env: { ...process.env, SQUADRANT_DAEMON_SKIP: "1" },
+      // HOME: the CLI syncs its runtime copy into ~/.config/squadrant on startup — never the operator's.
+      env: { ...process.env, HOME: dir, SQUADRANT_CONFIG: undefined, SQUADRANT_DAEMON_SKIP: "1" },
     });
     expect(result.stderr ?? "").not.toMatch(/ENOENT/);
     expect(result.error).toBeUndefined();

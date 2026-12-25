@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { posixQuote } from "./posix-quote.js";
 import type { AgentDriver, AgentProbeResult, AgentSession, SpawnOptions, AgentResult } from "./types.js";
 import { listClaudeSessions } from "../sessions/claude-sessions.js";
 import { isolatedClaudeFlags, runtimeDir } from "@squadrant/shared";
@@ -41,7 +42,7 @@ export function createClaudeDriver(): AgentDriver {
       // and cmux's wrapper skips injecting its own when one is explicit.
       // #1064/#1065: a resume reopens that recorded session instead.
       if (opts.resumeSessionId) {
-        cmd += ` --resume ${opts.resumeSessionId}`;
+        cmd += ` --resume ${opts.resumeSessionId}${opts.freshSystemPrompt ? " --system-prompt-snapshot off" : ""}`;
       } else if (opts.sessionId) {
         cmd += ` --session-id ${opts.sessionId}`;
       }
@@ -111,7 +112,7 @@ export function createClaudeDriver(): AgentDriver {
       }
 
       if (!opts.interactive) {
-        cmd += ` -p "${opts.prompt.replace(/"/g, '\\"')}"`;
+        cmd += ` -p ${posixQuote(opts.prompt)}`;
       }
       return cmd;
     },
@@ -142,8 +143,4 @@ export function createClaudeDriver(): AgentDriver {
       return listClaudeSessions();
     },
   };
-}
-
-function posixQuote(p: string): string {
-  return "'" + p.replace(/'/g, "'\\''") + "'";
 }

@@ -6,8 +6,8 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "@squadrant/shared";
 import {
-  actor, addItem, allRoots, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
-  showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
+  actor, addItem, allRoots, alsoOf, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
+  requireSqlite, showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
 import { quote } from "../lib/workspace-hook.js";
 
@@ -18,6 +18,7 @@ import { quote } from "../lib/workspace-hook.js";
 type Access = "read" | "write" | "start";
 
 export function buildCtx(access: Access, o: { createKinds?: boolean } = {}): Ctx {
+  requireSqlite(); // fails before kinds.yaml or the catalog is created
   // Kinds first: a mistake in that file must stop the command before the catalog is touched.
   const kinds = loadKinds(undefined, { create: o.createKinds ?? access === "start" });
   const exists = catalogExists();
@@ -92,7 +93,8 @@ export function createWorkspaceCommand(): Command {
     .option("--kind <kind>").option("--project <project>", "for a URL").option("--title <title>").option("--supersedes <id>", "the item this one replaces")
     .option("--meta <key=value>", "repeatable; for example pr=12 or task=t1", collect).option("--propose-kind <name>", "no kind fits: suggest one and leave the item in the inbox")
     .option("--feature <name>", "repeatable; one more feature than the file name says", collect)
-    .action((target: string, o: { feature?: string[]; kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
+    .option("--also <name>", "repeatable; another project it is also for, or a group for the others of that group", collect)
+    .action((target: string, o: { also?: string[]; feature?: string[]; kind?: string; project?: string; title?: string; supersedes?: string; meta?: string[]; proposeKind?: string }) =>
       run("write", (ctx) => console.log(addItem(ctx, target, { ...o, features: o.feature, meta: o.meta && parsePairs("--meta takes key=value", o.meta) }).id)));
 
   cmd.command("find").description("Find current documents; every word must match a title, path, kind, project or note, or a document inside a folder")
@@ -120,7 +122,8 @@ export function createWorkspaceCommand(): Command {
       const { item: i } = r;
       console.log(line(i));
       console.log(`status: ${i.status}${i.missing ? ", missing" : ""}${i.inbox ? ", in inbox" : ""}; ${i.mode} ${i.unit}${i.size === null ? "" : `, ${formatSize(i.size)}`}`);
-      for (const [k, v] of Object.entries(i.meta)) console.log(`${k}: ${v}`);
+      for (const [k, v] of Object.entries(i.meta)) if (k !== "also") console.log(`${k}: ${v}`);
+      if (alsoOf(i).length) console.log(`also for: ${alsoOf(i).join(", ")}`);
       if (r.chain.length > 1) console.log("versions, oldest first:\n" + r.chain.map((c) => `  ${c.id === i.id ? "*" : " "} ${c.id}  ${c.title}`).join("\n"));
       console.log("history:\n" + r.events.map((e) => `  ${e.at}  ${e.type}  ${e.by}${Object.keys(e.detail).length ? "  " + JSON.stringify(e.detail) : ""}`).join("\n"));
     }));

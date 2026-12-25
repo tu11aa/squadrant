@@ -19,6 +19,7 @@ import {
   DEFAULT_MAX_THREADS, threadTitleFor, threadsDir, roleEnvPrefix,
   type ThreadDeps, type ThreadLaunch, type ThreadRecord,
 } from "@squadrant/core";
+import { saveDecisionDocument } from "../lib/thread-decision-doc.js";
 import { captainSession } from "../lib/captain-context.js";
 import { resolveLaunchAgent } from "../lib/launch-agent-resolve.js";
 import { resolveCaptainAgent } from "../lib/captain-channel-factory.js";
@@ -201,6 +202,7 @@ export async function runThreadPark(project: string, id: string, decisionRaw?: s
     runtime: ws?.runtime ?? ({ closePane: async () => {} } as unknown as ThreadDeps["runtime"]),
     workspaceId: ws?.workspaceId ?? "",
     workspaceDir: workspacePath(project),
+    saveDecisionDocument,
     now: () => now,
   });
   return `✔ Thread '${thread.id}' parked; decision queued to the captain (seq=${seq}) and added to the handoff.${paneWarning}`;

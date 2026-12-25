@@ -17,6 +17,7 @@ import {
   detectProviderPresetId,
   applyProviderPreset,
   PROVIDER_PRESETS,
+  writeFileAtomicSync,
   type ProviderPresetId,
   type SquadrantConfig,
 } from "@squadrant/shared";
@@ -248,7 +249,7 @@ export const initCommand = new Command("init")
       if (env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS !== "1") {
         settings.env = { ...env, CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" };
         fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-        fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+        writeFileAtomicSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
         console.log(chalk.green("    ✔ Agent Teams enabled in ~/.claude/settings.json"));
       } else {
         console.log(chalk.green("    ✔ Agent Teams already enabled"));

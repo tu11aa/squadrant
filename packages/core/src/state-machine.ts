@@ -95,6 +95,10 @@ export const CLEAR_TOOL_MARKERS = { pendingTool: undefined, pendingMonitor: unde
  */
 /** The `reason` of a task.blocked raised by an explicit `squadrant crew signal blocked`. */
 export const EXPLICIT_BLOCK_REASON = "crew signaled blocked";
+/** The Notification hook reports a prompt the PermissionRequest hook already reported, ~6s later, in other words. */
+export const PERMISSION_ECHO_REASON = "crew awaiting permission (notification hook)";
+/** #1312: the note of the task.progress that says the session's open prompt was answered. */
+export const PERMISSION_ANSWERED_NOTE = "permission-answered";
 
 export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskRecord {
   // task.reopened is the ONE event allowed to escape a terminal state.
@@ -153,6 +157,12 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
       // From blocked: liveness only — do not auto-unblock (explicit reply required).
       // From awaiting-input OR stalled: resume to working — the next real activity
       // (e.g. the matching PostToolUse) auto-clears a hung-tool warn instantly.
+      // #1312: no hook fires for a Yes; the session's own status does. A crew's own question has no
+      // blockedOnPermission and stays.
+      if (ev.note === PERMISSION_ANSWERED_NOTE) {
+        if (rec.state !== "blocked" || !rec.blockedOnPermission) return rec;
+        return { ...stampAttempt(base, {}, now), state: "working", question: undefined, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+      }
       const pendingTool = nextPendingTool(rec.pendingTool, ev, now);
       const pendingMonitor = nextPendingMonitor(rec.pendingMonitor, ev, now);
       if (isStickyAttention(rec.state)) return { ...rec, lastHeartbeat: now, lastEvent: ev.type, pendingTool, pendingMonitor };
@@ -183,6 +193,10 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
         const q = (ev.question ?? "").trim();
         if (ev.reason === EXPLICIT_BLOCK_REASON && q && q !== (rec.question ?? "").trim()) {
           return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedOnPermission: undefined, blockedRenudgedFor: undefined };
+        }
+        // #1312: another prompt on top of a prompt is its own thing; its echo and a repeat are not.
+        if (rec.blockedOnPermission && ev.permission && ev.reason !== PERMISSION_ECHO_REASON && q && q !== (rec.question ?? "").trim()) {
+          return { ...rec, lastHeartbeat: now, lastEvent: ev.type, question: ev.question, blockedRenudgedFor: undefined };
         }
         return { ...rec, lastHeartbeat: now, lastEvent: ev.type };
       }

@@ -2,20 +2,21 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type DashboardPanel, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
-import { MAX_FILE_BYTES, runAction } from "./actions.js";
+import { MAX_FILE_BYTES, runAction, type ActResult } from "./actions.js";
 import { innerDocuments, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js";
 import { renderPage } from "./page.js";
 import { preview } from "./preview.js";
-import { formatSize, status } from "./retention.js";
-import { catalogExists, openStore } from "./store.js";
+import { formatSize, reconcile, status } from "./retention.js";
+import { catalogExists, openStore, requireSqlite } from "./store.js";
 import type { Item } from "./types.js";
 
 const roots = (kinds: Kinds): Root[] => allRoots(kinds, Object.keys(loadConfig().projects));
 
 /** Opened per call and closed again, so a scan in another process is seen at once. ctx is null when there is no catalog. */
 function read<T>(fn: (ctx: Ctx | null, kinds: Kinds) => T): T {
+  requireSqlite(); // the tab and the Home card say why, even before there is a catalog
   const kinds = loadKinds(undefined, { create: false });
   if (!catalogExists()) return fn(null, kinds);
   const store = openStore(undefined, { readOnly: true });
@@ -54,6 +55,22 @@ function summary(ctx: Ctx | null, kinds: Kinds): PanelSummary {
     parts: [...parts.values()],
     needs,
   };
+}
+
+/** `workspace reconcile`, as the page asks for it. A short wait for the lock: this process also serves the dashboard. */
+function check(): ActResult {
+  let store;
+  try {
+    const kinds = loadKinds(undefined, { create: false });
+    store = openStore(undefined, { busyMs: 300 });
+    reconcile({ store, kinds, roots: roots(kinds), by: "dashboard", now: () => new Date() });
+    return { ok: true, message: "Checked" };
+  } catch (e) {
+    const busy = ((e as { errcode?: number }).errcode ?? 0) % 256 === 5; // SQLITE_BUSY and its variants
+    return { ok: false, message: busy ? "The catalog is busy with another change. Try again in a moment." : `Could not check: ${(e as Error).message}` };
+  } finally {
+    store?.close();
+  }
 }
 
 const MAX_SERVED = 64 * 1024 * 1024;
@@ -115,6 +132,16 @@ function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
   return file.startsWith(folder + path.sep) && fs.statSync(file).isFile() ? serve({ ...i, location: file, title: name }) : null;
 }
 
+/** The documents these writers made, newest first (`crew:<task>`, `session:<id>`), for the card of their task (#1269). */
+export function documentsBy(by: string[]): { id: string; title: string; kind: string; location: string; at: number }[] {
+  return read((ctx) => {
+    if (!ctx) return [];
+    const made = new Set(ctx.store.events().filter((e) => e.type === "created" && by.includes(e.by)).map((e) => e.item));
+    return ctx.store.list({ status: ["current"] }).filter((i) => made.has(i.id) && !i.missing)
+      .map((i) => ({ id: i.id, title: i.title, kind: i.kind, location: i.location, at: Date.parse(i.updatedAt) })).sort((a, b) => b.at - a.at);
+  });
+}
+
 export const workspacePanel: DashboardPanel = {
   id: "workspace",
   title: "Documents",
@@ -135,6 +162,7 @@ export const workspacePanel: DashboardPanel = {
   maxActBytes: Math.ceil(MAX_FILE_BYTES / 3) * 4 + 64 * 1024, // a dropped file, as base64
   act: async (action, input) => {
     if (!catalogExists()) return { ok: false, message: "No catalog yet. Start it in a terminal: squadrant workspace reconcile" };
+    if (action === "check") return check();
     const kinds = loadKinds(undefined, { create: false });
     const store = openStore();
     try {

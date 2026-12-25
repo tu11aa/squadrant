@@ -21,6 +21,8 @@ export class KindsError extends Error {}
 
 /** Never walked, never catalogued. */
 export const SKIP_NAMES: ReadonlySet<string> = new Set([".catalog", ".git", "node_modules", "__pycache__", ".DS_Store"]);
+/** The start of the name of a folder a document is copied into before it is put in its place; never a document. */
+export const STAGING = ".filing-";
 /** Squadrant's own state directly under a project; the core keeps and cleans these. */
 export const CORE_OWNED: ReadonlySet<string> = new Set(["handoff.json", "handoffs", "inbox", "board.json", "captain-sessions.jsonl", "captain-sessions.jsonl.tmp"]);
 

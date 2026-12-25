@@ -3,6 +3,7 @@ import type { RuntimeDriver, RuntimeProbeResult, RuntimeSpawnOptions, WorkspaceR
 import { resolveCmuxBin } from "@squadrant/shared";
 import { checkToolCompat } from "@squadrant/shared";
 import { compatManifest } from "@squadrant/shared";
+import { findTitled, isSlotTabTitle } from "@squadrant/shared";
 import type { ModalOption, DialogMatch, PendingDialog } from "@squadrant/shared";
 
 // 15s — cmux operations are local IPC (sub-50ms normally). 15s covers unusual
@@ -79,6 +80,32 @@ export function currentWorkspaceRef(): string {
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.
 // Async to avoid blocking the Node.js event loop during daemon timer ticks.
+/** The tty of one surface in `cmux tree --json`. */
+export function surfaceTty(tree: string, surface: string): string | undefined {
+  const t = JSON.parse(tree) as { windows?: { workspaces?: { panes?: { surfaces?: { ref?: string; tty?: string }[] }[] }[] }[] };
+  return t.windows?.flatMap((w) => w.workspaces ?? []).flatMap((w) => w.panes ?? []).flatMap((p) => p.surfaces ?? []).find((s) => s.ref === surface)?.tty;
+}
+
+/** A shell at its prompt, or the login that started it. A script a shell runs has arguments and is a program. */
+const IDLE_SHELL = /^(login( .*)?|-?(\S*\/)?(zsh|bash|sh|fish|dash|ksh|tcsh|nu)( -[\w-]+)*)$/;
+
+/**
+ * What `ps -o stat=,command=` shows in the foreground of a terminal (`+`): the first program that is not an idle
+ * shell, null when there is none. Background helpers of a prompt do not count.
+ */
+export function foregroundProgram(out: string): string | null | undefined {
+  const lines = out.split("\n").map((l) => /^\s*(\S+)\s+(.+?)\s*$/.exec(l)).filter((m) => m !== null);
+  if (!lines.length) return undefined;
+  const busy = lines.find((m) => m![1].includes("+") && !IDLE_SHELL.test(m![2]));
+  return busy ? busy![2].split(" ")[0].split("/").pop()! : null;
+}
+
+function ps(tty: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("ps", ["-t", tty, "-o", "stat=,command="], { encoding: "utf-8", timeout: 5_000 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+  });
+}
+
 function cmux(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -204,8 +231,8 @@ interface CmuxTreeJson {
 // Parse `cmux workspace list --json` into WorkspaceRefs. Replaces the old
 // regex over the human-readable `list-workspaces` text (audit B2). The display
 // name is the workspace's custom title when set (byte-identical to what the
-// text form showed, e.g. "⚓ squadrant-captain" — this is what squadrant matches
-// captains by), falling back to the cwd for untitled workspaces.
+// text form showed, e.g. "⚓ squadrant-workspace" — this is what squadrant matches
+// a project's workspace by), falling back to the cwd for untitled workspaces.
 function parseList(output: string): WorkspaceRef[] {
   let parsed: CmuxWorkspaceListJson;
   try {
@@ -856,10 +883,9 @@ export function createCmuxDriver(): RuntimeDriver {
       }
     },
 
-    async status(nameOrId: string): Promise<WorkspaceRef | null> {
+    async status(nameOrId: string | readonly string[]): Promise<WorkspaceRef | null> {
       const refs = await this.list();
-      const hit = refs.find((r) => r.name === nameOrId || r.id === nameOrId);
-      return hit ?? null;
+      return findTitled(refs, nameOrId, (r) => r.name) ?? findTitled(refs, nameOrId, (r) => r.id) ?? null;
     },
 
     async spawn(opts: RuntimeSpawnOptions): Promise<WorkspaceRef> {
@@ -872,14 +898,14 @@ export function createCmuxDriver(): RuntimeDriver {
         throw new Error(`cmux spawn did not return a workspace id: ${output}`);
       }
       await cmux(["workspace", "rename", id, "--title", opts.name]);
-      // Rename the initial tab to the workspace name so send() can route to it
+      // Name the initial tab (its own title, else the workspace's) so send() can route to it
       let initialSurface: string | undefined;
       try {
         const tree = await cmux(["tree", "--workspace", id, "--id-format", "refs"]);
         const m = tree.match(/surface\s+(surface:\d+)\s+\[\w+\]\s+"([^"]*)"/);
         if (m) {
           initialSurface = m[1];
-          await cmux(["rename-tab", "--workspace", id, "--surface", m[1], opts.name]);
+          await cmux(["rename-tab", "--workspace", id, "--surface", m[1], opts.tabTitle ?? opts.name]);
         }
       } catch { /* rename is best-effort */ }
       if (opts.pinToTop) {
@@ -896,21 +922,20 @@ export function createCmuxDriver(): RuntimeDriver {
     },
 
     async send(ref: string, message: string): Promise<void> {
-      // Route to the tab named after the workspace (e.g. ":captain" tab) so
-      // messages don't land on a focused crew tab by mistake.  Fall back to
-      // workspace-level send when no matching tab is found.
+      // Route to the slot's tab ("⚓ <project>:captain|commander", or a tab named after the
+      // workspace) so messages don't land on a focused crew tab by mistake. Only a workspace
+      // with no other tab to hit falls back to a workspace-level send.
       const allRefs = await this.list();
       const ws = allRefs.find((r) => r.id === ref);
       if (ws) {
-        try {
-          const surfaces = await this.listSurfaces(ws.id);
-          const target = surfaces.find((s) => s.title === ws.name);
-          if (target) {
-            await cmux(["send", "--workspace", ws.id, "--surface", target.surfaceId, sanitizeForCmuxSend(message)]);
-            await cmux(["send-key", "--workspace", ws.id, "--surface", target.surfaceId, "Enter"]);
-            return;
-          }
-        } catch { /* fall through to default */ }
+        const surfaces = await this.listSurfaces(ws.id);
+        const target = surfaces.find((s) => isSlotTabTitle(s.title ?? "")) ?? surfaces.find((s) => s.title === ws.name);
+        if (target) {
+          await cmux(["send", "--workspace", ws.id, "--surface", target.surfaceId, sanitizeForCmuxSend(message)]);
+          await cmux(["send-key", "--workspace", ws.id, "--surface", target.surfaceId, "Enter"]);
+          return;
+        }
+        if (surfaces.length > 1) throw new Error(`no captain or commander tab in workspace '${ws.name}' — nothing sent`);
       }
       await cmux(["send", "--workspace", ref, sanitizeForCmuxSend(message)]);
       await cmux(["send-key", "--workspace", ref, "Enter"]);
@@ -943,6 +968,14 @@ export function createCmuxDriver(): RuntimeDriver {
         if (/not found|no such|does not exist/i.test((e as Error).message)) return;
         throw e;
       }
+    },
+
+    async renameWorkspace(ref: string, title: string): Promise<void> {
+      await cmux(["workspace", "rename", ref, "--title", title]);
+    },
+
+    async renamePane(pane: PaneRef, title: string): Promise<void> {
+      await cmux(["rename-tab", "--workspace", pane.workspaceId, "--surface", pane.surfaceId, "--title", title]);
     },
 
     async newPane(opts: RuntimePaneOptions): Promise<PaneRef> {
@@ -1066,7 +1099,7 @@ export function createCmuxDriver(): RuntimeDriver {
           ?.flatMap((w) => w.workspaces ?? [])
           .flatMap((w) => w.panes ?? [])
           .flatMap((p) => p.surfaces ?? [])
-          .find((s) => s.ref === pane.surfaceId)?.id;
+          .find((s) => s.ref === pane.surfaceId || s.id === pane.surfaceId)?.id;
         if (!id) return undefined;
         const r = JSON.parse(await cmux(["rpc", "surface.input_state", JSON.stringify({ surface_id: id })])) as {
           state?: string; agent?: boolean;
@@ -1337,6 +1370,16 @@ export function createCmuxDriver(): RuntimeDriver {
       if (opts.focus) args.push("--focus", "true");
       else args.push("--no-focus");
       await cmuxStdin(args, opts.patch);
+    },
+
+    async paneProgram(pane: PaneRef): Promise<string | null | undefined> {
+      try {
+        // The tty, not `cmux top`: that lists no process at all for a tab whose agent has exited.
+        const tty = surfaceTty(await cmux(["tree", "--workspace", pane.workspaceId, "--json", "--id-format", "refs"]), pane.surfaceId);
+        return tty ? foregroundProgram(await ps(tty)) : undefined;
+      } catch {
+        return undefined;
+      }
     },
 
     async listSurfaces(workspaceId: string): Promise<PaneRef[]> {

@@ -239,12 +239,12 @@ describe("formatPingResult (#667 slice 4)", () => {
   });
 
   it("says held, and says a human must act", () => {
-    expect(formatPingResult("demo", { status: "held", via: "claude-peer", reason: "parity" }))
+    expect(formatPingResult("demo", { status: "held", via: "claude-peer", reason: "parity", msgId: "m" }))
       .toBe("⏸ Held for 'demo' — awaiting approval in that session: parity");
   });
 
   it("says gone — evidence the captain is dead, replacing a screen read", () => {
     expect(formatPingResult("demo", { status: "gone" }))
-      .toBe("⚠ Captain for 'demo' is not reachable — fell back to its pane mailbox");
+      .toBe("⚠ The captain of 'demo' is not reachable — fell back to its pane mailbox");
   });
 });

@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { ControlEvent, CrewTier, NotifyConfig, TelegramConfig } from "@squadrant/shared";
+import { slotRoleOf } from "../daemon-config.js";
+import type { ControlEvent, CrewTier, NotifyConfig, SlotRole, TelegramConfig } from "@squadrant/shared";
 import { resolveNotify, loadProjectOverride, saveProjectOverride, loadConfig } from "@squadrant/shared";
 import { TelegramApiError, type TelegramClient } from "./client.js";
 import { isAuthorized, isControlEnabled } from "./auth.js";
@@ -18,7 +19,8 @@ import { frameMessage } from "../squadrant-message.js";
 /** Stage-2 ACK text (#838 Option B). Deliberately ONE short line: stage 1 is the
  *  attached reaction, so the operator sees both ends of the hop without this
  *  path becoming the phone flood the original quiet-by-design rule avoided. */
-export const CAPTAIN_RECEIVED_ACK = "✅ captain received";
+export const receivedAck = (role: SlotRole): string => `✅ ${role} received`;
+export const CAPTAIN_RECEIVED_ACK = receivedAck("captain");
 
 /**
  * What to tell the phone about an inbound message's fate.
@@ -27,13 +29,13 @@ export const CAPTAIN_RECEIVED_ACK = "✅ captain received";
  * the operator's phone, and the pre-slice behaviour was silence. Only the three
  * states the operator can ACT on get a message.
  */
-export function formatInboundReceipt(project: string, outcome?: DeliveryOutcome): string | undefined {
+export function formatInboundReceipt(project: string, outcome?: DeliveryOutcome, role: SlotRole = "captain"): string | undefined {
   if (!outcome) return undefined;
   switch (outcome.status) {
     case "held":
       return `⏸ Your message to ${project} is HELD awaiting approval in that session: ${outcome.reason}`;
     case "gone":
-      return `⚠ ${project}'s captain is not reachable — your message went to its mailbox instead`;
+      return `⚠ ${project}'s ${role} is not reachable — your message went to its mailbox instead`;
     case "accepted":
       return outcome.confirmed === false
         ? `… Your message reached ${project}'s session but no turn was observed yet`
@@ -692,7 +694,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
       outcome = undefined;
     }
 
-    const receipt = formatInboundReceipt(resolved.project, outcome);
+    const receipt = formatInboundReceipt(resolved.project, outcome, slotRoleOf(resolved.project));
     if (receipt && sendReply) {
       await sendReply(threadId, receipt).catch((e) =>
         log(`telegram receipt failed project=${resolved.project}: ${(e as Error).message}`)
@@ -704,7 +706,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
     // `held`, where the operator is otherwise told only that the message is
     // queued. Silence here is what made a dropped photo look sent.
     if (media) {
-      await reply(threadId, formatMediaReceipt(media.kind, media.hasCaption));
+      await reply(threadId, formatMediaReceipt(media.kind, media.hasCaption, slotRoleOf(resolved.project)));
     }
 
     // `held` short-circuits both the ACK and the lifecycle handoff. Everything
@@ -716,7 +718,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
     // then hand the typing keep-alive + watchdog to the lifecycle. `begin()` IS
     // the shared signal: typing stops and the watchdog disarms when the captain
     // replies (clearPending) — there is no second detector.
-    await reply(threadId, CAPTAIN_RECEIVED_ACK);
+    await reply(threadId, receivedAck(slotRoleOf(resolved.project)));
     lifecycle?.begin(resolved.project, threadId);
   }
 

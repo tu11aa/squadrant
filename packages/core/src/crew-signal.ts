@@ -1,13 +1,14 @@
 // The crew signal path (`squadrant crew signal <state>`), shared by the CLI verb and the `squadrant mcp` tools
 // so there is one implementation (#1029). Only the daemon transport (`call`) is injected.
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendCaptainMessage } from "./mailbox.js";
+import { isSocketUnreachableError } from "./protocol.js";
 import { EXPLICIT_BLOCK_REASON } from "./state-machine.js";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
-import { TERMINAL_STATES, stateRoot, appliedKeyFor } from "@squadrant/shared";
+import { TERMINAL_STATES, loadConfig, stateRoot, appliedKeyFor, writeFileAtomicSync, type PlannerClaim } from "@squadrant/shared";
 import { scanCitations, readBranchOnlyMessages, type CiteText } from "./knowledge/cite.js";
 import { applyEvidenceGate } from "./evidence-gate.js";
 import type { AuditSink } from "./knowledge/audit.js";
@@ -129,6 +130,64 @@ export function logSignalCitations(
   }
 }
 
+// ── a report that finds no daemon ────────────────────────────────────────────
+// Kept on disk until the daemon applies it, one file each, read in the order they were made.
+
+export interface KeptReport {
+  project: string;
+  at: number;
+  taskId: string;
+  signal: CrewSignalState;
+  message?: string;
+  question?: string;
+  error?: string;
+  idempotencyKey?: string;
+}
+
+const keptDir = (root: string) => join(root, "_crew-inbox");
+let keptN = 0;
+
+function readKept(root: string): { file: string; report: KeptReport }[] {
+  let names: string[];
+  try { names = readdirSync(keptDir(root)).filter((f) => f.endsWith(".json")).sort(); } catch { return []; }
+  return names.flatMap((name) => {
+    const file = join(keptDir(root), name);
+    try { return [{ file, report: JSON.parse(readFileSync(file, "utf-8")) as KeptReport }]; }
+    catch { rmSync(file, { force: true }); return []; } // written atomically, so this is damage
+  });
+}
+
+export function keepCrewReport(root: string, report: KeptReport): void {
+  // A crew that signals the same thing again while the daemon is still down has said it once.
+  const said = (r: KeptReport) => JSON.stringify({ ...r, at: 0 });
+  if (readKept(root).some((k) => said(k.report) === said(report))) return;
+  mkdirSync(keptDir(root), { recursive: true });
+  writeFileAtomicSync(join(keptDir(root), `${report.at}-${process.pid}-${String(keptN++).padStart(4, "0")}.json`), JSON.stringify(report));
+}
+
+let applying: Promise<void> | undefined;
+
+/** The daemon applies what was kept, oldest first. A signal goes through the same checks as a live one. */
+export function applyKeptReports(root: string, handle: (req: never) => Promise<unknown>, log: (m: string) => void): Promise<void> | undefined {
+  const call = handle as (req: unknown) => Promise<unknown>;
+  if (applying) return applying;
+  const kept = readKept(root);
+  if (!kept.length) return undefined; // nothing to wait for
+  return (applying = (async () => {
+    for (const { file, report } of kept) {
+      try {
+        const { at, signal, ...o } = report;
+        await runCrewSignal(signal, { ...o, idempotencyKey: o.idempotencyKey ?? basename(file), writeResult: defaultWriteResult }, {
+          call: (req) => call((req as { kind: string }).kind === "event" ? { ...(req as object), at } : req),
+        });
+      } catch (e) {
+        log(`kept ${report.signal} of ${report.project} was not applied: ${(e as Error).message}`);
+      }
+      rmSync(file, { force: true });
+    }
+  })().finally(() => { applying = undefined; }));
+}
+
 export async function runCrewSignal(
   signal: CrewSignalState,
   o: {
@@ -141,7 +200,7 @@ export async function runCrewSignal(
     idempotencyKey?: string;
   },
   deps: { call: (req: unknown) => Promise<unknown> },
-): Promise<void> {
+): Promise<"kept" | void> {
   const taskId = o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID;
   const project = o.project ?? process.env.SQUADRANT_CREW_PROJECT;
   if (!taskId)
@@ -165,10 +224,16 @@ export async function runCrewSignal(
   // crash here drops CREW DONE exactly like #574 did, just via a new door.
   // Fall through to the normal emit, which surfaces its own clear error if the
   // id truly doesn't exist.
+  const keep = (): "kept" => {
+    const { message, question, error, idempotencyKey } = o;
+    keepCrewReport(stateRoot(), { project, at: Date.now(), taskId, signal, message, question, error, idempotencyKey });
+    return "kept";
+  };
   let current: TaskRecord | null | undefined;
   try {
     current = (await deps.call(buildStatusRequest(project, taskId))) as TaskRecord | null | undefined;
   } catch (e) {
+    if (isSocketUnreachableError(e)) return keep();
     await forward(undefined, `daemon unreachable: ${(e as Error).message}`);
     throw new Error(`${(e as Error).message} — your message was queued in the captain's mailbox and is delivered when the daemon is back.`);
   }
@@ -199,6 +264,7 @@ export async function runCrewSignal(
   try {
     after = (await deps.call(req)) as TaskRecord | null | undefined;
   } catch (e) {
+    if (isSocketUnreachableError(e)) return keep();
     const why = current ? `daemon error: ${(e as Error).message}` : `task record not found: ${(e as Error).message}`;
     await forward(current?.name, why);
     throw new Error(`${(e as Error).message} — signal not applied; your message was forwarded to the captain (mailbox).`);
@@ -247,17 +313,41 @@ export function signalConfirmation(signal: string, project: string, taskId: stri
   return `✔ signalled ${signal} for ${project} (task ${taskId.slice(0, 8)})`;
 }
 
+/** Looking at the work asks git and GitHub. */
+export const CHECK_TIMEOUT_MS = 90_000;
+
+/**
+ * In a project with task records the daemon looks at the work of a crew before its done or review counts. True: it
+ * did, and nothing is missing. It throws what is. False: it is not its business, so the evidence gate decides.
+ */
+async function checkedByPlanner(signal: string, project: string | undefined, crewTaskId: string | undefined, claim: PlannerClaim, call: SignalCall): Promise<boolean> {
+  if ((signal !== "done" && signal !== "review") || !project || !crewTaskId) return false;
+  try { if (loadConfig().projects[project]?.commander !== true) return false; } catch { return false; }
+  try {
+    return ((await call({ kind: "planner-check", project, crewTaskId, ...claim }, { timeoutMs: CHECK_TIMEOUT_MS })) as { checked?: boolean }).checked === true;
+  } catch (e) {
+    // The signal itself is kept for a daemon that is down; one from before this request does not know it.
+    if (isSocketUnreachableError(e) || /unknown request|keeps no task records/.test((e as Error).message)) return false;
+    throw e;
+  }
+}
+
+type SignalCall = (req: unknown, opts?: { timeoutMs?: number }) => Promise<unknown>;
+
 /** One full signal: emit via `runCrewSignal`, scan citations (#901), return the #1039 confirmation line. */
 export async function performCrewSignal(
   signal: CrewSignalState,
-  o: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string },
-  deps: { call: (req: unknown) => Promise<unknown> },
+  o: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string } & PlannerClaim,
+  deps: { call: SignalCall },
 ): Promise<string> {
   // #1136: done/review need green verify evidence for HEAD (policy off|warn|refuse). Refusal happens before any
   // event is emitted; the crew keeps working and re-signals once `squadrant verify` is green at HEAD.
-  const gate = applyEvidenceGate(signal, { project: o.project ?? process.env.SQUADRANT_CREW_PROJECT });
+  const { liveCheck, noLiveCheck, prText, worktree } = o;
+  const checked = await checkedByPlanner(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT, o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID, { liveCheck, noLiveCheck, prText, worktree }, deps.call);
+  const gate = checked ? {} as ReturnType<typeof applyEvidenceGate> : applyEvidenceGate(signal, { project: o.project ?? process.env.SQUADRANT_CREW_PROJECT });
   if (gate.refuse) throw new Error(gate.refuse);
-  await runCrewSignal(signal, { ...o, writeResult: defaultWriteResult }, deps);
+  const kept = await runCrewSignal(signal, { ...o, writeResult: defaultWriteResult }, deps);
   logSignalCitations(signal, o);
-  return (gate.warn ? `${gate.warn}\n` : "") + signalConfirmation(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT ?? "", o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID ?? "");
+  return (gate.warn ? `${gate.warn}\n` : "") + signalConfirmation(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT ?? "", o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID ?? "")
+    + (kept ? ". The daemon is down: kept; it counts once the daemon is back. Don't signal again." : "");
 }

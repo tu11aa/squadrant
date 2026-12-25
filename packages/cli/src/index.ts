@@ -6,8 +6,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { ensureRuntimeSynced, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
-import { ensureDaemon, isOperatorInitiatedCommand, isReadOnlyCrewCommand, isReadOnlyTopLevelCommand } from "@squadrant/core";
+import { ensureRuntimeSynced, linkEntrySkills, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
+import { ensureDaemon, isOperatorInitiatedCommand, isReadOnlyCrewCommand, isReadOnlyTopLevelCommand, isHookInvocation } from "@squadrant/core";
 import { syncShippedOpencodeSkills } from "@squadrant/agents";
 import { doctorCommand } from "./commands/doctor.js";
 import { updateCommand } from "./commands/update.js";
@@ -54,6 +54,7 @@ import { rulesCommand } from "./commands/rules.js";
 import { profileCommand } from "./commands/profile.js";
 import { mcpCommand } from "./commands/mcp.js";
 import { devCommand } from "./commands/dev.js";
+import { commanderCommand, goalCommand, taskCommand } from "./commands/task.js";
 import { detectDrift } from "@squadrant/shared";
 import { needsCheck, withStamp } from "@squadrant/shared";
 import { getDefaultConfig } from "@squadrant/shared";
@@ -67,13 +68,15 @@ const pkg = JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-
 // projection, the config stamp — or reconcile the launchd daemon. `dev` runs
 // its own isolated daemon, so it is treated the same way.
 const isolated = isolatedConfigDir() !== null || process.argv[2] === "dev";
+// A hook runs on every tool call: no sync, no config writes, no daemon reconcile.
+const hook = isHookInvocation(process.argv);
 
 // Self-heal the runtime copy of source-managed dirs before any command runs,
 // so source changes (skills, role templates, scripts) can never silently
 // drift from ~/.config/squadrant. Never throws.
 // #1245: sync everywhere except `dev` itself; under an isolated config this
 // targets its own runtime dir so dev sessions load this build's plugin and templates.
-if (process.argv[2] !== "dev") {
+if (process.argv[2] !== "dev" && !hook) {
   ensureRuntimeSynced({
     sourceRoot: join(__dirname, ".."),
     runtimeRoot: runtimeDir(),
@@ -86,13 +89,19 @@ if (process.argv[2] !== "dev") {
 // or update can't leave the projection stale. Never throws. Skipped under vitest
 // so a test that spawns the built CLI never writes into the developer's real
 // ~/.config/opencode.
-if (!process.env.VITEST && !isolated) {
+if (!process.env.VITEST && !isolated && !hook) {
   try {
     syncShippedOpencodeSkills({ pkgRoot: join(__dirname, "..") });
   } catch (err) {
     process.stderr.write(
       `squadrant: opencode skills sync skipped: ${(err as Error).message}\n`,
     );
+  }
+  // #1317: the entry skills for every Claude session, under the same rules.
+  try {
+    linkEntrySkills({ runtimeRoot: runtimeDir(), skillsRoot: join(homedir(), ".claude", "skills") });
+  } catch (err) {
+    process.stderr.write(`squadrant: entry skills not linked: ${(err as Error).message}\n`);
   }
 }
 
@@ -101,7 +110,7 @@ let versionNotice: string | null = null;
 // Non-blocking config-drift banner. Suppressed during "squadrant config" —
 // the config command already surfaces drift, making the banner redundant.
 // Detect + print only — never mutates config and never throws.
-if (process.argv[2] !== "config" && !isolated) {
+if (process.argv[2] !== "config" && !isolated && !hook) {
   try {
     const cfgPath = join(homedir(), ".config", "squadrant", "config.json");
     if (existsSync(cfgPath)) {
@@ -156,6 +165,7 @@ if (process.argv[2] !== "config" && !isolated) {
 if (
   !isolated &&
   !process.env.SQUADRANT_DAEMON_SKIP &&
+  !hook &&
   !isReadOnlyCrewCommand(process.argv) &&
   !isReadOnlyTopLevelCommand(process.argv)
 ) {
@@ -223,6 +233,9 @@ program.addCommand(profileCommand);
 program.addCommand(mcpCommand);
 program.addCommand(whoamiCommand);
 program.addCommand(devCommand);
+program.addCommand(commanderCommand);
+program.addCommand(taskCommand);
+program.addCommand(goalCommand);
 
 program.parseAsync().catch((e) => {
   process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);

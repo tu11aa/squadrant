@@ -7,8 +7,17 @@ import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { workspaceRoot } from "@squadrant/shared";
 import type { CatalogEvent, EventType, Item, ItemFilter } from "./types.js";
 
-// createRequire, not a static import: esbuild strips the "node:" prefix of this builtin in the bundle.
-const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+/**
+ * node:sqlite, loaded on first use: the CLI is one bundle, and a Node without it must still run everything else.
+ * createRequire, not a static import: esbuild strips the "node:" prefix of this builtin in the bundle.
+ */
+export function requireSqlite(): typeof import("node:sqlite") {
+  try {
+    return createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  } catch {
+    throw new Error(`the document catalog needs Node 22.13 or newer (running ${process.version})`);
+  }
+}
 
 export interface Store {
   /** Item row and its "created" event, in one transaction. */
@@ -71,6 +80,7 @@ function useWal(db: DatabaseSyncType, busyMs: number): void {
 
 /** `dir` defaults to <workspaceRoot()>/.catalog; ":memory:" keeps everything off the disk. readOnly throws when there is no catalog. */
 export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; busyMs?: number } = {}): Store {
+  const { DatabaseSync } = requireSqlite(); // before anything is created on disk
   const memory = dir === ":memory:";
   if (!memory && !o.readOnly) fs.mkdirSync(dir, { recursive: true });
   const db: DatabaseSyncType = new DatabaseSync(memory ? dir : path.join(dir, "catalog.db"), { readOnly: o.readOnly ?? false });

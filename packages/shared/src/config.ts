@@ -8,6 +8,7 @@ import type { KnowledgeKbConfig } from "./knowledge.js";
 
 export interface ProjectConfig {
   path: string;
+  /** The workspace's title. Read it through `workspaceTitle` (lib/workspace-names.ts): the old default still stands in existing configs. */
   captainName: string;
   /** @deprecated #983: exchange moved to workspacePath(project); still read for dual-read, migrate and learnings/wiki until phase 4b. */
   spokeVault: string;
@@ -25,6 +26,8 @@ export interface ProjectConfig {
   knowledgeHome?: string;
   /** #896 Rules KB: KB rule ids switched off for this project. */
   rulesDisabled?: string[];
+  /** #1298: true ⇒ the project's captain slot runs the commander, with one captain per hard task. Absent ⇒ off. */
+  commander?: boolean;
 }
 
 export interface PermissionConfig {
@@ -223,7 +226,7 @@ export function resolveRoleEnv(env: Record<string, unknown> | undefined): Record
   return out;
 }
 
-export type RoleConfig = Partial<Record<"command" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
+export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
 
 export type ControlChannelConfig = Partial<Record<string, ControlChannelMode>>;
 
@@ -325,6 +328,8 @@ export interface SquadrantConfig {
     permissions: PermissionConfig;
     models?: ModelRoutingConfig;
     roles?: RoleConfig;
+    /** #1298: local times ("HH:MM") of the commander's morning message and daily log. Default 08:30 and 21:00. */
+    planner?: { morningAt?: string; eveningAt?: string };
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */
@@ -484,11 +489,27 @@ export function getDefaultConfig(): SquadrantConfig {
   };
 }
 
+/** The config file exists but cannot be read or parsed. Never treat it as "no projects". */
+export class ConfigUnreadableError extends Error {
+  constructor(readonly configPath: string, cause: unknown) {
+    super(`config ${configPath} cannot be read or parsed: ${(cause as Error).message}. Fix or move the file; it was left untouched.`, { cause });
+    this.name = "ConfigUnreadableError";
+  }
+}
+
+/** Returns the defaults only when the file does not exist; otherwise throws ConfigUnreadableError. */
 export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
   migrateConfigPermsSync();
   try {
     const raw = readConfigFileSync(configPath);
     const config = JSON.parse(raw) as SquadrantConfig;
+
+    // A hand-written config may hold only "projects": fill what code reads unguarded, in memory only.
+    const fallback = getDefaultConfig();
+    config.commandName ??= fallback.commandName;
+    config.hubVault ??= fallback.hubVault;
+    config.projects ??= {};
+    config.defaults ??= fallback.defaults;
 
     // Backward compat: migrate models → roles if roles not set
     if (config.defaults.models && !config.defaults.roles) {
@@ -509,18 +530,21 @@ export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
     // #286: backfill crewRouting for configs written before routing existed
     if (!config.defaults.crewRouting) {
       config.defaults.crewRouting = getDefaultConfig().defaults.crewRouting;
-      saveConfig(config, configPath);
-      console.error(
-        chalk.cyan(
-          "⬆ squadrant upgrade: added default crew routing rules to your config (leveled routing now active). " +
-          "Edit defaults.crewRouting in ~/.config/squadrant/config.json or use the squadrant:add-pick-crew-rule skill.",
-        ),
-      );
+      try {
+        saveConfig(config, configPath);
+        console.error(
+          chalk.cyan(
+            "⬆ squadrant upgrade: added default crew routing rules to your config (leveled routing now active). " +
+            "Edit defaults.crewRouting in ~/.config/squadrant/config.json or use the squadrant:add-pick-crew-rule skill.",
+          ),
+        );
+      } catch { /* a read-only config still loads; the backfill stays in memory */ }
     }
 
     return config;
-  } catch {
-    return getDefaultConfig();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return getDefaultConfig();
+    throw new ConfigUnreadableError(configPath, e);
   }
 }
 
@@ -528,6 +552,12 @@ export function saveConfig(
   config: SquadrantConfig,
   configPath = DEFAULT_CONFIG_PATH,
 ): void {
+  // Never write over a file we could not parse (it may hold the operator's only copy of their projects).
+  try {
+    JSON.parse(readConfigFileSync(configPath));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new ConfigUnreadableError(configPath, e);
+  }
   writeConfigFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
 }
 

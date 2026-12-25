@@ -108,6 +108,8 @@ export interface TaskRecord {
    *  name when this task was dispatched by a sibling captain. When the task
    *  settles, the daemon fans the outcome back to originProject's mailbox. */
   originProject?: string;
+  /** #1298: the task record this crew works on, in a project that runs the commander. */
+  plannerTask?: string;
   /** #354: the tool call currently in flight, if any. Set when a PreToolUse
    *  liveness signal arrives (cmux events-bridge carries the tool name); cleared
    *  the moment its PostToolUse / next turn boundary arrives. A `working` crew

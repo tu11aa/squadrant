@@ -21,6 +21,7 @@ import type { DaemonSurfaceDriver } from "../interfaces.js";
 import type { SessionActivity } from "../session-activity.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { shellQuote } from "../crew-protocol.js";
+import { slotRoleOf } from "../daemon-config.js";
 import { captainIdleVerdict, CAPTAIN_IDLE_POLLS } from "./captain-idle.js";
 import type { CaptainHold } from "./captain-hold.js";
 import type { PluginRoute } from "../plugin-control/types.js";
@@ -36,6 +37,9 @@ export const RESTART_SOCKET_RELEASE_MS = 10_000;
 /** Launch typed (or `launch --fresh` done) → new session up. */
 export const RESTART_UP_TIMEOUT_MS = 2 * 60_000;
 
+/** Polls (one a second) an unreadable input box may stay so before the restart is given up. */
+const UNREADABLE_POLLS = 15;
+
 export type RestartMode = "quick" | "fresh";
 export type RestartPhase = "waiting-idle" | "stopping" | "relaunching" | "failed";
 
@@ -47,14 +51,20 @@ export const CAPTAIN_STOP_ADAPTERS: Readonly<Record<string, CaptainStopAdapter>>
 export interface CaptainRestartHost {
   /** `squadrant launch <project> --fresh --print-command`: the captain's launch line, `cd` included. */
   launchLine(project: string): Promise<string>;
-  /** Paste a line into the surface and press Enter (a bare shell: no agent input-box guard). */
+  /** Clear the shell's input line, type a line and press Enter (a bare shell: no agent input-box guard). */
   typeLine(surface: PaneRef, line: string): Promise<void>;
+  /** Give the workspace and the slot's tab their current titles, once the new session is launched in it. */
+  retitle?(project: string, surface: PaneRef): Promise<void>;
   /** The surface's CMUX_* ids, read fresh from the live tree (undefined when they can't be resolved). */
   paneEnv(surface: PaneRef): Promise<Record<string, string> | undefined>;
   /** `squadrant launch <project> --fresh --headless` — closes the captain workspace; throws on failure. */
   launchFresh(project: string): Promise<void>;
   /** The tracked captain's peer socket (derived path, else the tracked session's own), or undefined. */
   captainSocket(project: string): string | undefined;
+  /** #1298: what is in the surface's input box; undefined when it cannot be read. */
+  inputState?(surface: PaneRef): Promise<"empty" | "draft" | "dialog" | undefined>;
+  /** #1266: the captain was moved to the background; is the turn that runs there over? Undefined when it was not moved. */
+  movedAway?(socket: string): { idle: boolean } | undefined;
   socketLive(path: string): Promise<boolean>;
   /** The pid floor (#1178): is this pid still the same process instance? */
   processAlive(pid: number, procStart: string | null): boolean;
@@ -79,6 +89,11 @@ export interface CaptainRestartDeps {
   /** Operator notice (notifier + Telegram when configured). */
   notify: (project: string, text: string) => Promise<void>;
   deliveryBusy?: (project: string) => boolean;
+  /**
+   * #1298: the launch line resumes the same conversation. The old process is ended with SIGTERM (nothing is typed
+   * into a tab squadrant did not open), and "up" is a new process, because the session id stays.
+   */
+  keepsSession?: boolean;
   now?: () => number;
   timeouts?: Partial<{ idle: number; exit: number; signal: number; socketRelease: number; up: number }>;
 }
@@ -91,6 +106,7 @@ interface Job {
   phaseAt: number;
   idleDeadline: number;
   idlePolls: number;
+  unreadable: number;
   lastReason?: string;
   old?: OldSession;
   exitSentAt?: number;
@@ -134,9 +150,10 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     }
     const at = now();
     const job: Job = {
-      mode, phase: "waiting-idle", phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0,
+      mode, phase: "waiting-idle", phaseAt: at, idleDeadline: at + (o.timeoutMs ?? t.idle), idlePolls: 0, unreadable: 0,
       // A re-run keeps what it learned about the old session, so a captain that is already over is not stopped again.
-      old: cur?.old,
+      // Not with keepsSession: that is asked for only while the session runs, and by now it may be a new process.
+      old: deps.keepsSession ? undefined : cur?.old,
     };
     jobs.set(project, job);
     deps.hold.set(project, "restart");
@@ -152,7 +169,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
   async function fail(project: string, job: Job, reason: string): Promise<void> {
     toPhase(job, "failed");
     job.error = reason;
-    const text = `captain restart ${project} failed: ${reason}. Messages to the captain stay held. Fix the cause, then run \`squadrant captain restart ${project}\` again (it skips the stop step once the old session is over).`;
+    const text = `captain restart ${project} failed: ${reason}. Messages to the ${slotRoleOf(project)} stay held. Fix the cause, then run \`squadrant captain restart ${project}\` again (it skips the stop step once the old session is over).`;
     log(`captain-restart ${project}: FAILED — ${reason} (delivery stays held)`);
     await deps.notify(project, text).catch((e: unknown) => log(`captain-restart ${project}: operator notice failed: ${(e as Error).message}`));
   }
@@ -189,7 +206,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       jobs.delete(project);
       deps.hold.release(project, "restart");
       const waited = Math.round((job.idleDeadline - job.phaseAt) / 60_000);
-      const text = `captain restart ${project}: gave up after ${waited} min — the captain never went idle (last: ${job.lastReason ?? "busy"}). Nothing was restarted and delivery resumed; end the turn and run \`squadrant captain restart ${project}\` again.`;
+      const text = `captain restart ${project}: gave up after ${waited} min — the ${slotRoleOf(project)} never went idle (last: ${job.lastReason ?? "busy"}). Nothing was restarted and delivery resumed; end the turn and run \`squadrant captain restart ${project}\` again.`;
       log(`captain-restart ${project}: ${text}`);
       await deps.notify(project, text).catch(() => {});
       return;
@@ -204,6 +221,23 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     const surface = await deps.resolveSurface(project);
     // A missing surface may be a cmux read error: never treat it as gone (a launch would add a second captain).
     if (!surface) { job.idlePolls = 0; job.lastReason = "no-surface"; return; }
+    // #1266: a captain moved to the background. `/exit` typed in its tab would reach Claude Code's session list or the
+    // moved session, never the process left behind, so that one is ended directly, once the moved session's turn (which
+    // may be writing the handoff) is over.
+    const socket = job.mode === "quick" && !deps.keepsSession ? deps.host()!.captainSocket(project) : undefined;
+    const moved = socket ? deps.host()!.movedAway?.(socket) : undefined;
+    if (moved) {
+      if (!moved.idle) { job.idlePolls = 0; job.lastReason = "its background session is mid-turn"; return; }
+      if (++job.idlePolls < CAPTAIN_IDLE_POLLS) return;
+      if (deps.deliveryBusy?.(project)) { job.lastReason = "delivery-in-flight"; return; }
+      job.old = snapshotOld(project);
+      if (job.old.pid == null || !oldAlive(job.old)) { job.lastReason = "pid-unknown"; return; }
+      deps.signal(job.old.pid);
+      job.exitSentAt = job.signalledAt = now();
+      toPhase(job, "stopping");
+      log(`captain-restart ${project}: captain was moved to the background — sent SIGTERM to the process left in its tab (pid ${job.old.pid})`);
+      return;
+    }
     const a = deps.activity(project);
     // #1246: a live module's own session state is the idle truth; the screen is only read without it.
     const module = deps.plugin?.moduleState?.({ role: "captain", project })?.session;
@@ -223,6 +257,22 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     if (verdict.exited) {
       log(`captain-restart ${project}: captain session ${verdict.exited} — nothing to stop`);
       toPhase(job, "stopping"); // waits for its process to end and its socket to be released
+      return;
+    }
+    if (deps.keepsSession) {
+      if (job.old.pid == null) { job.lastReason = "pid-unknown"; return; }
+      // Ending the process would throw away what the operator has typed and not sent.
+      const box = await deps.host()!.inputState?.(surface);
+      if (box === "draft" || box === "dialog") { job.idlePolls = 0; job.lastReason = box === "draft" ? "unsent text in its input box" : "an open dialog"; return; }
+      if (box === undefined) {
+        job.lastReason = "input box not readable";
+        if (++job.unreadable > UNREADABLE_POLLS) await fail(project, job, "its input box could not be read, so it was not restarted: text that was typed and not sent would be lost");
+        return;
+      }
+      deps.signal(job.old.pid);
+      job.exitSentAt = job.signalledAt = now();
+      toPhase(job, "stopping");
+      log(`captain-restart ${project}: session ${job.old.sessionId} idle — sent SIGTERM to pid ${job.old.pid}`);
       return;
     }
     const adapter = CAPTAIN_STOP_ADAPTERS[deps.agentFor(project) ?? "claude"];
@@ -301,6 +351,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       }
       try { await host.typeLine(surface, exports + line); } catch (e) { await fail(project, job, `typing the launch command failed: ${(e as Error).message}`); return; }
       job.launchedAt = now();
+      await host.retitle?.(project, surface).catch((e: unknown) => log(`captain-restart ${project}: old titles kept: ${(e as Error).message}`));
       log(`captain-restart ${project}: launch command typed into ${surface.workspaceId}/${surface.surfaceId}`);
       return;
     }
@@ -308,7 +359,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     // An agent with no native activity (non-claude, fresh fallback) has no session id to wait for.
     if (agent !== "claude") { done(project, undefined); return; }
     const a = deps.activity(project);
-    const up = !!a?.sessionId && a.sessionId !== job.old?.sessionId && !over(a);
+    const up = !!a?.sessionId && (deps.keepsSession ? a.pid != null && (a.pid !== job.old?.pid || a.procStart !== job.old?.procStart) : a.sessionId !== job.old?.sessionId) && !over(a);
     if (up && deps.channelExpected(project)) {
       const sock = host.captainSocket(project);
       if (sock && (await host.socketLive(sock))) { done(project, a!.sessionId); return; }

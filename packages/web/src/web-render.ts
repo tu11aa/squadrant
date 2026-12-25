@@ -310,7 +310,7 @@ function componentRow(c: ComponentHealth, now: number): string {
   const row =
     `<tr>` +
     `<td>${statePill(c.state)}</td>` +
-    `<td class="mono">${esc(c.kind)}</td>` +
+    `<td class="mono">${esc(c.role ?? c.kind)}</td>` +
     `<td class="mono">${esc(c.ref)}</td>` +
     `<td class="mono dim">${esc(ageText(c.lastSeenMs, now))}</td>` +
     `<td class="dim">${detail}</td>` +
@@ -367,7 +367,7 @@ function renderProjects(snap: FullSnapshot, now: number): string {
     const captainComp = comps.find(c => c.kind === "captain");
     const captainState = captainComp?.state ?? "unknown";
     out.push(`<article class="card" data-rollup="${rollup}">`);
-    out.push(`<header class="card-head"><span class="card-title">${esc(project)}</span><div class="card-badges"><span class="captain-badge">captain ${statePill(captainState)}</span>${statePill(rollup)}</div></header>`);
+    out.push(`<header class="card-head"><span class="card-title">${esc(project)}</span><div class="card-badges"><span class="captain-badge">${captainComp?.role ?? "captain"} ${statePill(captainState)}</span>${statePill(rollup)}</div></header>`);
     if (comps.length) {
       out.push(
         `<table class="grid"><thead><tr><th>status</th><th>kind</th><th>ref</th><th>last seen</th><th>detail</th></tr></thead><tbody>`,
@@ -382,7 +382,7 @@ function renderProjects(snap: FullSnapshot, now: number): string {
       out.push(
         `<div class="dp-grid">`,
         `<div class="dp-block"><span class="dp-l">mailbox</span><span class="dp-v"><span class="mono">${dp.mailbox.maxSeq}</span> entries · ${fmtBytes(dp.mailbox.sizeBytes)} · rotated ${dp.mailbox.rotationCount} · oldest ${fmtAge(dp.mailbox.oldestEntryAgeMs)}</span></div>`,
-        `<div class="dp-block"><span class="dp-l">captain delivery</span>${deliveryBar(dp.delivery.behind, dp.mailbox.maxSeq)}<span class="dp-v"><span class="mono">${dp.delivery.behind}</span> behind${dp.deferral.maxDeferCount > 0 ? ` · <span class="mono">${dp.deferral.maxDeferCount}</span> deferred${dp.deferral.stuck ? ` ${pill("gone", "delivery stuck")}` : ""}` : ""}</span></div>`,
+        `<div class="dp-block"><span class="dp-l">${captainComp?.role ?? "captain"} delivery</span>${deliveryBar(dp.delivery.behind, dp.mailbox.maxSeq)}<span class="dp-v"><span class="mono">${dp.delivery.behind}</span> behind${dp.deferral.maxDeferCount > 0 ? ` · <span class="mono">${dp.deferral.maxDeferCount}</span> deferred${dp.deferral.stuck ? ` ${pill("gone", "delivery stuck")}` : ""}` : ""}</span></div>`,
         `<div class="dp-block"><span class="dp-l">task store</span><span class="chips">${counts || `<span class="dim small">no tasks</span>`}${dp.store.corruptCount > 0 ? pill("gone", `${dp.store.corruptCount} corrupt`) : ""}</span></div>`,
         `</div>`,
       );
@@ -579,7 +579,7 @@ function renderLiveGrid(snap: FullSnapshot, now: number): string {
         for (const c of other) parts.push(`${c.state} — ${c.ref}`);
         detail = parts.join(", ");
       } else if (captainState === "alive") {
-        detail = "captain idle";
+        detail = `${captainComp?.role ?? "captain"} idle`;
       }
       rows.push({ name: project, rollup, captainState, detail, crews, tasks: dp?.store.byState ?? {} });
       stateCounts[rollup]++;

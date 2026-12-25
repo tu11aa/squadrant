@@ -24,7 +24,7 @@ describe("opencode driver", () => {
       jsonOutput: true,
       model: "anthropic/claude-sonnet-4-5",
     });
-    expect(cmd).toContain('opencode run "explore this"');
+    expect(cmd).toContain("opencode run 'explore this'");
     expect(cmd).toContain("--format json");
     expect(cmd).toContain("-m anthropic/claude-sonnet-4-5");
   });
@@ -35,7 +35,7 @@ describe("opencode driver", () => {
       workdir: "/tmp/test",
       role: "crew",
     });
-    expect(cmd).toBe('opencode run "hello"');
+    expect(cmd).toBe("opencode run 'hello'");
   });
 
   it("escapes quotes in prompt", () => {
@@ -44,7 +44,7 @@ describe("opencode driver", () => {
       workdir: "/tmp/test",
       role: "crew",
     });
-    expect(cmd).toContain('\\"hi\\"');
+    expect(cmd).toContain(`'say "hi"'`);
   });
 
   it("buildCommand interactive returns bare opencode", () => {

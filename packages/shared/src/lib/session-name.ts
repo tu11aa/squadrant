@@ -11,6 +11,8 @@
 // captainSocketPath() already enforces, since these strings end up in
 // Claude's on-disk session registry.
 
+import type { SlotRole } from "./workspace-names.js";
+
 const UNSAFE_CHARS = /[^A-Za-z0-9._-]+/g;
 const MAX_LEN = 80;
 
@@ -23,8 +25,16 @@ export function sanitizeSessionName(raw: string): string {
     .slice(0, MAX_LEN);
 }
 
-export function captainSessionName(project: string): string {
-  return sanitizeSessionName(`squadrant-captain-${project}`);
+export function captainSessionName(project: string, role: SlotRole = "captain"): string {
+  return sanitizeSessionName(`squadrant-${role}-${project}`);
+}
+
+/**
+ * #1298: the captain of one task. `name` is the holder's name, which starts with the task id (`t1-fix-login`), so it
+ * is never the name of the project's own captain or commander.
+ */
+export function taskCaptainSessionName(project: string, name: string): string {
+  return sanitizeSessionName(`squadrant-captain-${project}-${name}`);
 }
 
 /** #1016: a captain discussion thread — never mistaken for the captain it forked. */

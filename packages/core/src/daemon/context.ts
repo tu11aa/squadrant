@@ -8,7 +8,8 @@ import { spawn as realSpawn } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { createStore } from "../store.js";
 import { createDaemon } from "./reduce.js";
-import { loadConfig, DAEMON_SOCK_PATH, stateRoot as defaultStateRoot } from "@squadrant/shared";
+import { DAEMON_SOCK_PATH, stateRoot as defaultStateRoot } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { TaskRecord, ControlEvent, Gate, AutoConfigResult } from "@squadrant/shared";
 import type { Socket } from "node:net";
 import type { PaneRef } from "@squadrant/shared";
@@ -104,6 +105,8 @@ export interface SquadrantdOpts {
    *  Supplied by the host (the session registry lives in the CLI package). Absent ⇒
    *  the context advisor is not constructed — zero behavior change. Suggest/warn only. */
   captainTranscript?: (project: string) => string | null;
+  /** #1292: writes a parked pane thread's decision document. Supplied by the host (the catalog is not core's). */
+  saveDecisionDocument?: import("../threads.js").SaveDecisionDocument;
 }
 
 export function defaultIsPidAlive(pid: number): boolean {
@@ -216,6 +219,14 @@ export interface DaemonContext {
   cancelCrewCompact?: (project: string, crew: string) => { cancelled: boolean; running?: true };
   /** #1246: offer a message to the in-session module (set by start.ts); `{sent:false}` ⇒ the caller types it as before. */
   pluginSubmit?: (target: import("../plugin-control/types.js").PluginTarget, text: string, label: string, waitAnsweringMs?: number) => Promise<import("../plugin-control/submit.js").SubmitOutcome>;
+  /** #1298: task records and goals; does nothing for a project without the `commander` switch (set by start.ts). */
+  planner?: import("../planner/runtime.js").Planner;
+  /** #1298: restart the operator's own session into the role of the task it took (set by start.ts with a cmux driver). */
+  plannerIntoRole?: (project: string, task: string) => void;
+  /** #1298: how the planner opens, reopens and messages sessions; set by the host. */
+  plannerHost?: import("../planner/runtime.js").PlannerHost & { roleLaunchLine(project: string, task: string): Promise<string>; roleSocket(project: string, task: string): string | undefined; joinLaunchLine(join: import("./planner.js").SessionJoin): Promise<string> };
+  /** #1317: restart an ordinary session, in its tab, into a captain without a task (set by start.ts with a cmux driver). */
+  joinSession?: (project: string, o: { sessionId: string; name?: string; pane: { workspaceId: string; surfaceId: string } }) => { name: string };
   /** #1196: pane threads that run as agents inside the captain's session (set by start.ts); absent ⇒ no module can answer. */
   pluginThread?: import("../plugin-control/thread-rpc.js").PluginThread;
   /** #1015/#1034: true while the delivery loop is mid-pass for THIS project (set by createDelivery). */
@@ -236,7 +247,7 @@ export function buildContext(opts: SquadrantdOpts): DaemonContext {
   const sockPath = opts.sockPath ?? DAEMON_SOCK_PATH;
   const store = createStore(stateRoot);
   const bootedAt = Date.now();
-  const config = loadConfig();
+  const config = loadConfigOrLastGood();
   const taskTimeoutMs = config.defaults.taskTimeoutMs;
   const takeoverNudgeHours = config.defaults.takeoverNudgeHours;
   const isPidAlive = opts.isPidAlive ?? defaultIsPidAlive;

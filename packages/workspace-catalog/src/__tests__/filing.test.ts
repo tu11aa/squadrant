@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { addItem, showItem } from "../catalog.js";
 import { fileDocument, undoFiling } from "../filing.js";
+import { scan } from "../scan.js";
 import { DEFAULT_KINDS_YAML, parseKinds } from "../kinds.js";
 import { world, type World } from "./helpers.js";
 
@@ -30,6 +31,23 @@ it("a folder kind gets a folder around one file; a folder goes in whole, and onl
   const r = fileDocument(w.ctx, { from: { path: path.dirname(dir) }, kind: "report", project: "alpha" });
   expect([rel(r.location), fs.readFileSync(path.join(r.location, "deep/a.md"), "utf8")]).toEqual(["alpha/artifacts/reports/pack-2026-12-22", "a"]);
   expect(() => fileDocument(w.ctx, { from: { path: dir }, kind: "spec", project: "alpha" })).toThrow("one spec is a file, not a folder");
+});
+
+it("a copy that fails partway leaves nothing behind; a link to a folder files what it points at", () => {
+  const src = path.dirname(w.put("demo/x/pack/a.md", "a")), locked = w.put("demo/x/pack/z.md", "z");
+  const reports = path.join(w.ws, "alpha/artifacts/reports");
+  fs.chmodSync(locked, 0o000);
+  expect(() => fileDocument(w.ctx, { from: { path: src }, kind: "report", project: "alpha" })).toThrow();
+  fs.chmodSync(locked, 0o644);
+  expect([fs.readdirSync(reports), w.ctx.store.list()]).toEqual([[], []]);
+  const link = path.join(w.ws, "demo/x/link");
+  fs.symlinkSync(src, link);
+  w.put("alpha/artifacts/reports/.filing-left/copy/a.md", "a"); // what a killed process would leave
+  scan(w.ctx);
+  expect(w.ctx.store.list().filter((i) => i.location.includes(".filing-"))).toEqual([]);
+  fs.rmSync(path.join(reports, ".filing-left"), { recursive: true });
+  const i = fileDocument(w.ctx, { from: { path: link }, kind: "report", project: "alpha" });
+  expect([fs.lstatSync(i.location).isDirectory(), fs.readdirSync(i.location).sort()]).toEqual([true, ["a.md", "z.md"]]);
 });
 
 it("refuses an unknown kind, project or feature, a missing file and a name that leads elsewhere, and writes nothing", () => {

@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-24
+
+A planner. A project can now run a **commander** instead of its single captain: you give it tasks, it starts a captain for each hard one and a crew for each easy one, and every state is on a record the daemon keeps. The dashboard has a **Planner** tab that shows those records as a board with goals. Off by default. PRs #1296, #1299, #1300.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and adds one hook to `~/.claude/settings.json`. Workspaces and tabs get new names (see Changed); a workspace that is open under its old name keeps working. Captains that are already open keep their old instructions until you restart them.
+
+**Try the commander on one project:** finish the open work of its captain or file it as tasks, then `squadrant commander on <project>` and `squadrant captain restart <project>`. `squadrant commander off <project>` goes back; the records stay. Claude only for now.
+
+### Added
+
+- **Commander and task records.** Tell the commander a task: it is saved first, then a captain or a crew starts in its own tab, where you talk to it. Every question, plan, report, answer and "done" is on the task record with its time, also what happens while the daemon is down. `squadrant task status` says what waits for you, `squadrant task --help` lists the rest. Only you accept a plan or call a captain's task done; you can say it in the captain's own tab (#1298, #1299, #1304).
+- **Goals** for the day, the week and the month, shared by a project's group. A session is told the goal of its task and the time left. A goal can be carried over with the due dates of its open tasks, let go, marked reached and reopened; reopening a task of a reached goal reopens the goal (#1298, #1307, #1308, #1309, #1310).
+- **Planner tab on the dashboard.** One board per project group: Backlog, Planning, In progress, Waiting for you, Done. Answer questions and permission prompts of crews on the card, accept plans, drag cards and goals, undo a drop, and chat with the commander. Everything works without the dashboard too (#1269, #1300, #1303).
+- **Sessions of a finished task close by themselves.** A session is only closed when its turn is over, a worktree is removed only when nothing exists only there, and a closed session can be resumed with its conversation. The board asks first; `--keep-sessions` keeps them (#1305).
+- **A redone step reruns the later steps.** When a step of a captain's plan is done again, every later phase is done again after it, in order; steps side by side are not (#1304).
+- **`/squadrant:take-task`** turns the Claude session you are in into the captain or crew of a task (#1298).
+
+### Changed
+
+- **New names, for every project.** The workspace is `⚓ <project>-workspace` (was `⚓ <project>-captain`) and its first tab is `⚓ <project>:captain` or `⚓ <project>:commander`. An open workspace is renamed in place at the next `squadrant launch` or `captain restart`; the config is not rewritten, and a name you chose stays. After going back to 0.45, rename the workspace and its first tab back, or launch again (#1298).
+- **A command that did not work says so.** `crew spawn`, `side spawn` and `dispatch` warn when the first message was not delivered; `crew resume` fails when Claude does not come up; `crew close` and `side close` fail when the tab could not be closed; a queued compact that will never run is reported (#1306, #1311).
+- **A tab left behind by Ctrl+C is no open session any more.** Resuming closes the leftover shell and opens the session again (#1306).
+- **The Documents drawer can be made wider** by dragging its edge (#1300).
+- **Docs: where squadrant keeps its data.** Settings, system state and your documents each have one place, with a table per module (#1295, #1296).
+
+### Fixed
+
+- **A crew reads as working once its permission prompt is answered.** Before, it showed as blocked while the approved command ran, and the next prompt showed the text of the first (#1312).
+- **A crew's done, blocked or failed signal is kept while the daemon is down** and applied once when it is back, with its own time (#1312).
+- **A `dispatch` with a broken record is refused.** Before, it was stored and could stop the daemon later (#1299).
+
+### Known gaps
+
+Small ones are listed in #1313 and #1314. Not tried live: Telegram messages of the commander, a reboot of the machine, Safari and Firefox.
+
+## [0.45.0] - 2026-12-23
+
+Documents follow the work better. One document can belong to several projects, the turn-end question goes only to the session that made or changed the document, and what you decide in a thread or a side session is saved as a document you can find later. PRs #1291, #1293.
+
+**Upgrade:** run `squadrant update`. The daemon restarts. Captains and side sessions that are already open keep their old instructions until you restart them; the old way of closing a side session still works.
+
+### Added
+
+- **One document for several projects.** A document keeps its one file and its home project, and can also be for others: `squadrant workspace add <path> --also <project|group>`, or the menu on the project badge in the Documents tab, with "All of <group>" and Undo. `find --project` and the page's project filter match both (#1289, #1291).
+- **Thread decisions are saved as documents.** Parking a thread with a decision also writes the question, decision, reasons, rejected options and actions to `<project>/artifacts/decisions/`. A later park writes a new file. An open question ("not decided") writes none, and a failed write never stops the park (#1292, #1293).
+
+### Changed
+
+- **A side session's closing report holds the whole result:** what was decided and why, findings, rejected options, links to its documents and issues, open questions and the next step. Before, it was one line. `record-side-handoff.sh` takes the text from stdin with a fifth argument `-`, and never overwrites an earlier report (#1292, #1293).
+- **New projects get only `handoffs/` and `artifacts/` in the workspace.** The `inbox/` folder was never used, and side session reports go to `artifacts/reports/` since 0.44.0. Existing folders stay (#1292, #1293).
+
+### Fixed
+
+- **The turn-end document check asks only the session that made or changed the document,** in any project. Before, reading, listing or mentioning a file was enough, so a session could be asked about another project's documents. A document that already has a kind is never asked about when it is only changed (#1290, #1291).
+
+## [0.44.0] - 2026-12-23
+
+A Documents tab for your workspace. `squadrant workspace` catalogues the documents your sessions and crews write, and the web dashboard has a new Home page and a Documents tab where you can find, sort and correct them. This release also stops squadrant from overwriting config files it cannot read. PRs #1215, #1273–#1275, #1278, #1281, #1283–#1285.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and adds three document hooks to `~/.claude/settings.json`; they do nothing until you create a catalog with `squadrant workspace scan` (try `scan --dry-run` first; needs Node 22.13 or newer). Running crews keep their old hook set until they are respawned.
+
+### Added
+
+- **Document catalog (`squadrant workspace`).** One SQLite file and one hand-edited `kinds.yaml` under the workspace root record each document with its kind, project and history. Files stay where they are. Commands: `new`, `add`, `find`, `show`, `supersede`, `move` (with undo), `close`, `snapshot`, `scan`, `reconcile`, `sweep`, `kinds`, `status`, `open`. Links can be catalogued too. Only `sweep --apply` deletes a catalogued file, in a terminal, after a y/N question (#1268, #1274).
+- **Documents tab.** Cards, list and tree views, filters, and search that also looks inside folder documents. You can sort documents, edit them in place, add a kind or a link, and drop a file to file it. The page checks the disk on Refresh, and by itself when it is opened and the last check is over 5 minutes old. Nothing in the dashboard deletes (#1270, #1274).
+- **Dashboard Home and theme switch.** `squadrant dashboard --web` opens on a Home page (what needs you, priorities, one card per module). The six earlier tabs are under System. Theme: Auto, Light or Dark. Only a loopback Host header is answered (#1270, #1273). Panels can act through `POST /panel/<id>/act`, which accepts only the dashboard's own Origin. There is no token, so other programs on the same machine are not kept out (#1278).
+- **Document hooks for Claude sessions.** A written file is recorded, a new session gets the kinds and features, and a turn that leaves a document without a place is held once so the agent can sort it. Off switches: `defaults.documentSuggestions: "off"` and `defaults.documentTurnCheck: "off"`. For other agents, the daemon's daily check finds the files, or they run `workspace add` (#1268, #1274).
+- **New skills.** `workspace` and `workspace-tidy` for documents (#1274); `research`, which makes research side sessions check what already exists before they suggest anything (#1281); `live-check`, which guides an agent to build a project's own live-check tool (#1082, #1284).
+
+### Changed
+
+- **`crew spawn --agent gemini` stops with an error,** and so does a routing rule that names gemini. Gemini has no crew launcher; before, the spawn went wrong later (#1275).
+- **The old `squadrant workspace` vault subcommands are gone** (`read`, `write`, `list`, `exists`, `mkdir`). The command now works on the document catalog (#1274).
+- **Shorter captain handoff after a compact.** The text put back into the session is at most 6,000 characters: the current state, the next steps that fit, and the path of the full file. Settled decisions move to `artifacts/decision-log.md` and parked items to `artifacts/backlog.md` (#1207, #1215).
+
+### Fixed
+
+- **Config files that cannot be read are never overwritten.** A broken `config.json` used to read as "no projects", and the next save wrote that over the file. A broken `~/.claude/settings.json` was replaced by squadrant's hooks only. Both now stay as they are, with a message that names the file. The daemon keeps running on the last good config. Writes go through a temp file and a rename (#1275).
+- **Shell code in a task no longer runs.** `$(…)` and backticks in a prompt could be expanded by the shell at launch. Prompts are now single-quoted for all agents (#1275).
+- **No duplicate mailbox numbers.** The daemon and CLI commands that write to a captain's mailbox at the same time now share one lock (#1275).
+- **Crew events are reported once.** A Claude crew had two hook sets reporting the same events. The global set now owns them, and the crew's own set stays as a fallback. Hook commands also skip the CLI's startup work (#1275).
+- **Squadrant starts on Node 18 and 20 again.** Since v0.17.0 every command crashed on a Node without built-in SQLite. Only the document catalog needs it now: `squadrant workspace` and the Documents tab ask for Node 22.13 or newer, and everything else works.
+- **A config without a `defaults` section works.** Missing top-level sections use the built-in defaults, in memory only.
+- **`retro` and `standup` use your local day.** East of UTC, `retro` never read today's log. `retro` now also reads the "Key Decisions" section (#1282, #1283).
+
 ## [0.43.0] - 2026-12-14
 
 Bug sweep. A crew that runs past its time limit is no longer cancelled, stale and repeated crew alerts stop, `crew approve` stops opening duplicate PRs, and MCP tools are scoped to the session's role. PRs #1254–#1261 (via #1262).

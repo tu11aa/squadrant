@@ -22,7 +22,10 @@ export interface DispatchCliOpts {
   warmupTimeout?: number;
 }
 
-export async function runDispatch(toProject: string, task: string, opts: DispatchCliOpts): Promise<TaskRecord> {
+/** `warning`: the crew is open without its task. */
+type Dispatched = TaskRecord & { warning?: string };
+
+export async function runDispatch(toProject: string, task: string, opts: DispatchCliOpts): Promise<Dispatched> {
   const fromProject = resolveCurrentProject(loadConfig());
   if (!fromProject) {
     throw new Error("Could not determine current project from cwd. Run from inside a registered project directory.");
@@ -43,14 +46,14 @@ export async function runDispatch(toProject: string, task: string, opts: Dispatc
 // #1195: an interactive dispatch is a `crew spawn` in the target project (its
 // worktree, agent routing and captain workspace), recorded under the origin so
 // the outcome reports back there. Without --provider, B's crew routing picks the agent.
-async function spawnDispatchedCrew(o: { project: string; task: string; provider?: Provider; originProject: string }): Promise<TaskRecord> {
+async function spawnDispatchedCrew(o: { project: string; task: string; provider?: Provider; originProject: string }): Promise<Dispatched> {
   const { runCrewSpawn } = await import("./crew.js");
   const r = await runCrewSpawn(
     { project: o.project, task: o.task, ...(o.provider ? { agent: o.provider, agentExplicit: true } : {}) },
     { originProject: o.originProject },
   );
   if (!r.task) throw new Error(`crew spawned in '${o.project}' (${r.title ?? r.surfaceId}) but no task was recorded`);
-  return r.task;
+  return r.warning ? { ...r.task, warning: r.warning } : r.task;
 }
 
 // #999: a first boot creates a cmux workspace and stays alive delivering the
@@ -75,11 +78,12 @@ function bootCaptain(project: string, timeoutMs: number): Promise<void> {
 }
 
 /** The `dispatch` confirmation: a headline, then detail lines. */
-export function formatDispatchResult(toProject: string, result: TaskRecord): string[] {
+export function formatDispatchResult(toProject: string, result: Dispatched): string[] {
   return [
     `✔ Dispatched to '${toProject}' (task ${result.id.slice(0, 8)})`,
     `  originProject: ${result.originProject ?? "none"}`,
     `  launched: ${result.mode} crew${result.name ? ` '${result.name}'` : ""} in '${toProject}'`,
+    ...(result.warning ? [`  ⚠️  ${result.warning}`] : []),
     "  You will be notified when the task settles (done/blocked/failed).",
   ];
 }

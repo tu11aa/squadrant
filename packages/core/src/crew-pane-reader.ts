@@ -1,4 +1,4 @@
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, findTitled, workspaceTitles } from "@squadrant/shared";
 import type { PaneRef, RuntimeDriver, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { DirectCmuxReader } from "./interfaces.js";
 import type { PaneReadResult } from "./telegram/inbound-lifecycle.js";
@@ -43,7 +43,7 @@ async function listCaptainSurfaceTitles(
     if (!proj) return null;
     const runtime = makeRuntime(rec.project, config);
     if (!runtime) return null;
-    const captain = await runtime.status(proj.captainName);
+    const captain = await runtime.status(workspaceTitles(rec.project, proj));
     if (!captain) return null;
     const surfaces = await runtime.listSurfaces(captain.id);
     return surfaces.map((s) => s.title ?? "");
@@ -82,7 +82,7 @@ export function createCrewPaneReader(
       if (!proj) return null;
       const runtime = makeRuntime(rec.project, config);
       if (!runtime) return null;
-      const captain = await runtime.status(proj.captainName);
+      const captain = await runtime.status(workspaceTitles(rec.project, proj));
       if (!captain) return null;
       const surfaces = await runtime.listSurfaces(captain.id);
       const want = crewPaneTitle(rec.project, rec.name);
@@ -103,7 +103,7 @@ export function createCrewPaneReader(
  */
 export function createDirectSurfaceLivenessProbe(
   cmux: DirectCmuxReader,
-  getCaptainTitle: (project: string) => string,
+  getCaptainTitle: (project: string) => string | readonly string[],
 ): (rec: TaskRecord) => Promise<SurfaceLiveness> {
   return async (rec) => {
     try {
@@ -210,7 +210,7 @@ export function screenHash(screen: string): string {
  * rendered-but-dead pane would read "mid-turn (working)" — the false-comfort
  * class #839 exists to kill.
  *
- * @param getCaptainTitle  Resolves a project's captain workspace/surface title.
+ * @param getCaptainTitle  Resolves the title(s) a project's workspace may be open under.
  * @param cmux  DirectCmuxReader (seam implemented by DaemonCmux in root).
  * @param noteScreen  Records the screen hash and returns ms since it last
  *                    CHANGED (undefined on first sight of a screen). Injected so
@@ -218,8 +218,10 @@ export function screenHash(screen: string): string {
  */
 export function createCaptainPaneReader(
   cmux: DirectCmuxReader,
-  getCaptainTitle: (project: string) => string,
+  getCaptainTitle: (project: string) => string | readonly string[],
   opts: {
+    /** Titles of the slot's tab, when they differ from the workspace's. */
+    tabTitles?: (project: string) => readonly string[];
     log?: (msg: string) => void;
     noteScreen?: (project: string, hash: string) => number | undefined;
     idleAfterMs?: number;
@@ -231,9 +233,8 @@ export function createCaptainPaneReader(
       const wsId = await cmux.findWorkspaceId(getCaptainTitle(project));
       if (!wsId) return { status: "no-session" };
       const surfaces = await cmux.listSurfaces(wsId);
-      const want = getCaptainTitle(project);
-      const pane: PaneRef | undefined =
-        surfaces.find((s) => s.title === want) ?? surfaces[0];
+      const want = opts.tabTitles?.(project) ?? getCaptainTitle(project);
+      const pane: PaneRef | undefined = findTitled(surfaces, want, (s) => s.title) ?? surfaces[0];
       if (!pane) return { status: "no-session" };
       const screen = await cmux.readPaneScreen(pane);
       if (screen == null) return { status: "unreadable" };
@@ -256,7 +257,7 @@ export function createCaptainPaneReader(
  */
 export function createDirectCrewPaneReader(
   cmux: DirectCmuxReader,
-  getCaptainTitle: (project: string) => string,
+  getCaptainTitle: (project: string) => string | readonly string[],
 ): (rec: TaskRecord) => Promise<string | null> {
   return async (rec) => {
     try {

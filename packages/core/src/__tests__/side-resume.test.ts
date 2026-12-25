@@ -35,6 +35,7 @@ function fakeRuntime(surfaces: Array<{ title: string; surfaceId: string }> = [])
     sendToPane: vi.fn(async (_p: unknown, line: string) => { sent.push(line); }),
     readPaneScreen: vi.fn(async () => ""),
     closePane: vi.fn(async () => {}),
+    paneProgram: vi.fn(async (): Promise<string | null | undefined> => null),
   };
   return { runtime: runtime as unknown as RuntimeDriver, sent, raw: runtime };
 }
@@ -81,20 +82,26 @@ describe("side record lifecycle (#1065)", () => {
     expect(sent[0]).toContain(`--session-id ${r.sessionId}`);
   });
 
+  it("#1311: a resume right after a spawn is refused: the session is being started", async () => {
+    const { runtime, raw } = fakeRuntime();
+    const { deps } = claudeDeps(runtime);
+    let booted!: (v: { booted: boolean }) => void;
+    const first = runSideSpawn({ project: "p", topic: "t", role: "research", name: "r8", agent: "claude" }, config(), { ...deps, watchBoot: () => new Promise((r) => { booted = r; }) });
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    await expect(runSideResume({ project: "p", name: "r8" }, config(), deps)).rejects.toThrow(/'r8' is being started/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+  });
+
   it("#1100: a first turn that was not delivered is reported, not silently dropped", async () => {
     const { runtime } = fakeRuntime();
     const { deps, sendFirstTurn } = claudeDeps(runtime);
     sendFirstTurn.mockResolvedValue({ delivered: false });
     deps.watchBoot = vi.fn(async () => ({ booted: false }));
-    const written: string[] = [];
-    const spy = vi.spyOn(process.stderr, "write").mockImplementation((c: string | Uint8Array) => { written.push(String(c)); return true; });
-    try {
-      await runSideSpawn({ project: "p", topic: "t", role: "research", name: "r9", agent: "claude" }, config(), deps);
-    } finally {
-      spy.mockRestore();
-    }
+    const pane = await runSideSpawn({ project: "p", topic: "t", role: "research", name: "r9", agent: "claude" }, config(), deps);
     expect(sendFirstTurn).toHaveBeenCalledOnce();
-    expect(written.join("")).toMatch(/First turn not delivered to side session 'r9'.*side send p r9/);
+    expect(pane.warning).toMatch(/First turn not delivered to side session 'r9'.*does not have its topic.*squadrant side send p r9/);
   });
 
   it("an agent without a boot watcher (no resume) is recorded without a session id", async () => {
@@ -166,10 +173,50 @@ describe("side resume (#1065)", () => {
     expect(raw.newPane).not.toHaveBeenCalled();
   });
 
-  it("never resumes twice: a live tab refuses", async () => {
+  it("never resumes twice: a tab in which its agent runs refuses", async () => {
     writeSideRecord(stateDir, rec());
     const { runtime, raw } = fakeRuntime([{ title: "🗒 p:r1", surfaceId: "s:1" }]);
-    await expect(runSideResume({ project: "p", name: "r1" }, config(), claudeDeps(runtime).deps)).rejects.toThrow(/already open in a tab/);
+    raw.paneProgram.mockResolvedValue("claude");
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), claudeDeps(runtime).deps)).rejects.toThrow(/already open/);
+    expect(raw.newPane).not.toHaveBeenCalled();
+    expect(raw.closePane).not.toHaveBeenCalled();
+  });
+
+  it.each([["research", "🗒 p:r1"], ["captain", "⚓ p:r1"]])("#1306: a dead %s tab with only a shell is closed and the session resumed", async (role, title) => {
+    writeSideRecord(stateDir, rec({ role }));
+    const { runtime, raw } = fakeRuntime([{ title, surfaceId: "s:1" }]);
+    await runSideResume({ project: "p", name: "r1" }, config(), claudeDeps(runtime).deps);
+    expect(raw.closePane).toHaveBeenCalledWith(expect.objectContaining({ surfaceId: "s:1" }));
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1306: a resume whose claude never comes up is an error, not a resume", async () => {
+    writeSideRecord(stateDir, rec());
+    const { runtime } = fakeRuntime();
+    const deps = { ...claudeDeps(runtime).deps, watchBoot: async () => ({ booted: false }) };
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), deps)).rejects.toThrow(/claude did not come up/);
+    expect(readSideRecord(stateDir, "p", "r1")!.lastActiveAt).toBe(rec().lastActiveAt);
+  });
+
+  it("#1311: a second resume while the first boots is refused and leaves its tab alone", async () => {
+    writeSideRecord(stateDir, rec());
+    const tabs: Array<{ title: string; surfaceId: string }> = [];
+    const { runtime, raw } = fakeRuntime(tabs);
+    let booted!: (v: { booted: boolean }) => void;
+    const deps = { ...claudeDeps(runtime).deps, watchBoot: () => { tabs.push({ title: "🗒 p:r1", surfaceId: "s:new" }); return new Promise<{ booted: boolean }>((r) => { booted = r; }); } };
+    const first = runSideResume({ project: "p", name: "r1" }, config(), deps);
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), deps)).rejects.toThrow(/being resumed right now/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1306: a running agent refuses even with no tab", async () => {
+    writeSideRecord(stateDir, rec());
+    const { runtime, raw } = fakeRuntime();
+    await expect(runSideResume({ project: "p", name: "r1" }, config(), { ...claudeDeps(runtime).deps, agentRuns: () => true })).rejects.toThrow(/already open/);
     expect(raw.newPane).not.toHaveBeenCalled();
   });
 

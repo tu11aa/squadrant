@@ -36,6 +36,7 @@ function fakeRuntime(surfaces: Array<{ title: string; surfaceId: string }> = [])
     sendToPane: vi.fn(async (_p: unknown, line: string) => { lines.push(line); }),
     readPaneScreen: vi.fn(async () => ""),
     closePane: vi.fn(async () => {}),
+    paneProgram: vi.fn(async (): Promise<string | null | undefined> => null),
   };
   return { runtime: runtime as unknown as RuntimeDriver, lines, raw: runtime };
 }
@@ -121,6 +122,20 @@ afterEach(() => {
 });
 
 describe("crew resume = crew spawn, except the session flag and the first turn (#1064)", () => {
+  it("waits for a closing to be over before it touches anything", async () => {
+    const spawned = await spawnCrew();
+    const { runtime, lines } = fakeRuntime();
+    const { deps, events } = resumeDeps(runtime, fakeAgent().agent, [spawned.task]);
+    let over!: () => void;
+    deps.waitForClosing = vi.fn(() => new Promise<void>((r) => { over = r; }));
+    const p = runCrewResume({ project: PROJECT, target: "c1" }, config(), deps);
+    await vi.waitFor(() => expect(deps.waitForClosing).toHaveBeenCalledWith(spawned.task.id));
+    expect([events, lines]).toEqual([[], []]);
+    over();
+    await p;
+    expect(events.map((e) => e.type)).toEqual(["task.reopened"]);
+  });
+
   it("launch argv and env equal spawn's except --resume <id> for --session-id <id> and no init prompt", async () => {
     const spawned = await spawnCrew();
     const { runtime, lines } = fakeRuntime();
@@ -199,8 +214,9 @@ describe("crew resume refusals (#1064)", () => {
     createdAt: 1, lastHeartbeat: 1, lastEvent: "task.done", heartbeatBudgetMs: 1, attempts: [],
   };
 
-  async function refuse(tasks: TaskRecord[], surfaces: Array<{ title: string; surfaceId: string }>, target: string, cfg = config()) {
+  async function refuse(tasks: TaskRecord[], surfaces: Array<{ title: string; surfaceId: string }>, target: string, cfg = config(), program: string | null = "claude") {
     const { runtime, raw } = fakeRuntime(surfaces);
+    raw.paneProgram.mockResolvedValue(program);
     const { agent } = fakeAgent();
     const { deps, events } = resumeDeps(runtime, agent, tasks);
     const p = runCrewResume({ project: PROJECT, target }, cfg, deps);
@@ -213,7 +229,77 @@ describe("crew resume refusals (#1064)", () => {
   beforeEach(() => { base.cwd = repo; });
 
   it("a live crew with that name (never twice)", async () => {
-    await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9")).rejects.toThrow(/already open.*crew send/);
+    await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9")).rejects.toThrow(/already open/);
+  });
+
+  it("#1306: a dead tab with only a shell is closed and the crew resumed", async () => {
+    const { runtime, raw } = fakeRuntime([{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }]);
+    const { agent } = fakeAgent();
+    const { deps } = resumeDeps(runtime, agent, [base]);
+    await runCrewResume({ project: PROJECT, target: "c9" }, config(), deps);
+    expect(raw.closePane).toHaveBeenCalledWith(expect.objectContaining({ surfaceId: "s:9" }));
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1306: a launch that fails leaves the task failed, not open", async () => {
+    const { runtime, raw } = fakeRuntime();
+    raw.newPane.mockRejectedValue(new Error("cmux is gone"));
+    const { agent } = fakeAgent();
+    const { deps, events } = resumeDeps(runtime, agent, [base]);
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), deps)).rejects.toThrow("cmux is gone");
+    expect(events.at(-1)).toMatchObject({ type: "task.failed", error: "resume failed: cmux is gone" });
+  });
+
+  it("#1306: claude does not come up: an error, no terminal event, so a late claude still lands on an open task", async () => {
+    const { runtime } = fakeRuntime();
+    const { agent } = fakeAgent();
+    const { deps, events } = resumeDeps(runtime, agent, [base]);
+    deps.watchClaudeBoot = async () => ({ booted: false });
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), deps)).rejects.toThrow(/claude did not come up in the tab .*c9.*comes up late/s);
+    expect(events.map((e) => e.type)).toEqual(["task.reopened"]);
+  });
+
+  it("#1306: an agent that runs the session counts as resumed, registered or not", async () => {
+    const { runtime } = fakeRuntime();
+    const { agent } = fakeAgent();
+    const { deps } = resumeDeps(runtime, agent, [base]);
+    deps.watchClaudeBoot = async () => ({ booted: false });
+    let asked = 0;
+    deps.agentRuns = () => ++asked > 1; // not before the launch, running after it
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), deps)).resolves.toBeTruthy();
+  });
+
+  it("#1311: a resume right after a spawn is refused: the session is being started", async () => {
+    const { runtime, raw } = fakeRuntime();
+    const { agent } = fakeAgent();
+    let booted!: (v: { booted: boolean }) => void;
+    const first = runCrewSpawn({ project: PROJECT, task: "Fix the widget.", name: "c1", agent: "claude", agentExplicit: true }, config(), { ...spawnDeps(runtime, agent), watchClaudeBoot: () => new Promise<{ booted: boolean }>((r) => { booted = r; }) });
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    const { deps } = resumeDeps(runtime, agent, [dispatched!]);
+    await expect(runCrewResume({ project: PROJECT, target: "c1" }, config(), deps)).rejects.toThrow(/Crew 'c1' is being started/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+    await expect(runCrewResume({ project: PROJECT, target: "c1" }, config(), deps)).resolves.toBeTruthy();
+  });
+
+  it("#1311: a second resume while the first boots is refused and leaves its tab alone", async () => {
+    const { runtime, raw } = fakeRuntime();
+    const { agent } = fakeAgent();
+    const { deps } = resumeDeps(runtime, agent, [base]);
+    let booted!: (v: { booted: boolean }) => void;
+    const slow = { ...deps, watchClaudeBoot: () => new Promise<{ booted: boolean }>((r) => { booted = r; }) };
+    const first = runCrewResume({ project: PROJECT, target: "c9" }, config(), slow);
+    await vi.waitFor(() => expect(booted).toBeDefined());
+    await expect(runCrewResume({ project: PROJECT, target: "c9" }, config(), slow)).rejects.toThrow(/being resumed right now/);
+    expect(raw.closePane).not.toHaveBeenCalled();
+    booted({ booted: true });
+    await first;
+    expect(raw.newPane).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1306: another program in the tab is left alone", async () => {
+    await expect(refuse([base], [{ title: `🔧 ${PROJECT}:c9`, surfaceId: "s:9" }], "c9", config(), "vim")).rejects.toThrow(/runs 'vim'/);
   });
 
   it("a non-claude crew", async () => {

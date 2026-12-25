@@ -33,14 +33,14 @@ export interface CmuxEventsBridge {
 
 /** DaemonCmux read-only subset used by direct crew-pane probes. */
 export interface DirectCmuxReader {
-  findWorkspaceId(name: string): Promise<string | null>;
+  findWorkspaceId(name: string | readonly string[]): Promise<string | null>;
   listSurfaces(wsId: string): Promise<PaneRef[]>;
   readPaneScreen(pane: PaneRef): Promise<string | null>;
 }
 
 /** Full DaemonCmux seam: send (delivery loop) + read (pane probes). DaemonCmux in root implements this. */
 export interface DaemonSurfaceDriver extends DirectCmuxReader {
-  findWorkspaceId(name: string): Promise<string | null>;
+  findWorkspaceId(name: string | readonly string[]): Promise<string | null>;
   listSurfaces(wsId: string): Promise<PaneRef[]>;
   /** opts.agent selects the input-box grammar at the workspaces layer (#786);
    *  "opencode" uses the agent-appropriate gate, anything else the claude path. */

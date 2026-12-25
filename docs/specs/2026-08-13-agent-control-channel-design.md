@@ -237,6 +237,10 @@ But once there is a real ACK, most retries lose their reason to exist — squadr
 today only because it cannot tell whether a message arrived.
 
 - `accepted` / `queued` / `held` → **never retry**. Surface `held` to the operator.
+  *(#1266 amendment: `held` is not a delivery. The daemon used to count it as acked, so an unanswered hold lost the message.
+  The channel still never retries, but the captain mailbox keeps a held entry until it is approved, denied, or offered
+  again after 5 minutes and more. A session moved to the background is followed to its new process. See
+  [`reference.md` § Held messages](../reference.md#held-messages-and-moved-sessions-1266).)*
   *(#1177/#1218 amendment: the channel still never retries. The captain mailbox's receipts layer, one level up, re-offers a
   handed entry that no captain hook acked, but only once the captain is idle (no turn running, no question or permission
   prompt open) and at least 90 s apart, well outside the 30 s dedup window. See

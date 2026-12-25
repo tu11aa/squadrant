@@ -111,7 +111,9 @@ describe("installClaudeHooks — basic installation", () => {
     expect(result.hooks.PostToolUse[0].matcher).toBe("Read");
     // #1268: and to Write, for the workspace catalog
     expect(result.hooks.PostToolUse[1]).toMatchObject({ matcher: "Write", hooks: [{ command: `${HOOK_CMD} claude workspace-record` }] });
-    expect(result.hooks.PostToolUse).toHaveLength(2);
+    // and to the question dialog, for what a person answered there
+    expect(result.hooks.PostToolUse[2]).toMatchObject({ matcher: "AskUserQuestion", hooks: [{ command: `${HOOK_CMD} claude dialog-answered` }] });
+    expect(result.hooks.PostToolUse).toHaveLength(3);
     // #1268: the workspace's turn-end check is an entry of its own, so the lifecycle Stop command stays what it was
     expect(result.hooks.Stop.map((e: { hooks: { command: string }[] }) => e.hooks.map((h) => h.command))).toEqual([[`${HOOK_CMD} claude stop`], [`${HOOK_CMD} claude workspace-turn-end`]]);
     // PreToolUse: catch-all (matcher "") and AskUserQuestion-specific (matcher "AskUserQuestion")
@@ -501,12 +503,10 @@ describe("installClaudeHooks — non-clobbering (D4: preserves existing hooks)",
     )).toBe(true);
   });
 
-  it("handles malformed JSON in settings file gracefully (resets hooks section)", () => {
+  it("handles malformed JSON in settings file gracefully (writes nothing)", () => {
     const { opts, written } = makeInstallOpts({ existingRaw: "not-valid-json{{" });
     expect(() => installClaudeHooks(opts)).not.toThrow();
-    expect(written).toHaveLength(1);
-    const result = JSON.parse(written[0].content);
-    expect(result.hooks.Stop).toBeDefined();
+    expect(written).toHaveLength(0);
   });
 
   it("resets hooks when existing value is a non-object (e.g. null)", () => {
@@ -1122,7 +1122,7 @@ describe("NativeHookSource — install()", () => {
     });
     src.install();
 
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("failed to parse"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("cannot read or parse"));
   });
 
   it("install() is idempotent when called twice", () => {

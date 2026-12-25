@@ -2,8 +2,8 @@
 // CLI-edge concerns (concrete driver construction, cmuxLocal, buildAgentCmd) are
 // injected as closures; core only imports from @squadrant/shared.
 
-import type { RuntimeDriver } from "@squadrant/shared";
-import { isolatedSessionEnvPrefix } from "@squadrant/shared";
+import type { RuntimeDriver, WorkspaceRef } from "@squadrant/shared";
+import { findTitled, isolatedSessionEnvPrefix, isSlotTabTitle } from "@squadrant/shared";
 import { shouldStartFresh, recordSession } from "./session-freshness.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { isDaemonSocketLive } from "./protocol.js";
@@ -116,9 +116,29 @@ export async function deliverStartupPrompt(
 
 // ─── bootWorkspace ───────────────────────────────────────────────────────────
 
+/** What an open workspace and its slot tab may be called; the first of each is what they are called now. */
+export interface SlotTitles { workspace: readonly string[]; tab: readonly string[] }
+
+/**
+ * Give a workspace that was opened under an older title its current titles, in place. A tab that already names a role
+ * keeps it: the session in it was not restarted, so a switch of the role has not reached it. Best effort: the old
+ * titles keep working.
+ */
+async function retitleOpen(runtime: RuntimeDriver, ws: WorkspaceRef, titles: SlotTitles): Promise<void> {
+  try {
+    const tab = findTitled(await runtime.listSurfaces(ws.id), titles.tab, (s) => s.title);
+    if (tab && !isSlotTabTitle(tab.title ?? "")) await runtime.renamePane?.(tab, titles.tab[0]);
+    if (ws.name !== titles.workspace[0]) await runtime.renameWorkspace?.(ws.id, titles.workspace[0]);
+  } catch (e) {
+    process.stderr.write(`(workspace '${ws.name}' keeps its old title: ${(e as Error).message})\n`);
+  }
+}
+
 export interface BootWorkspaceOpts {
   runtime: RuntimeDriver;
   workspaceName: string;
+  /** A project's workspace: every title to look for, and the slot tab's. Absent: `workspaceName` alone names both. */
+  titles?: SlotTitles;
   agentCmd: string;
   cwd?: string;
   forceFresh?: boolean;
@@ -164,7 +184,7 @@ export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
     forceFresh = false, pinToTop = false, initialPrompt,
   } = opts;
 
-  const existing = await runtime.status(workspaceName);
+  const existing = await runtime.status(opts.titles?.workspace ?? workspaceName);
   if (existing && forceFresh) {
     opts.onStoppingStale?.(workspaceName);
     try {
@@ -176,12 +196,14 @@ export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
       await waitForSocketRelease(opts.messagingSocketPath, opts.staleExitTimeoutMs ?? 10_000);
     }
   } else if (existing) {
+    if (opts.titles) await retitleOpen(runtime, existing, opts.titles);
     opts.onAlreadyExists?.(workspaceName);
     return;
   }
 
   const ref = await runtime.spawn({
     name: workspaceName,
+    ...(opts.titles ? { tabTitle: opts.titles.tab[0] } : {}),
     workdir: cwd ?? process.cwd(),
     command: boundedLaunchLine(agentCmd),
     pinToTop,
@@ -206,7 +228,13 @@ export async function bootWorkspace(opts: BootWorkspaceOpts): Promise<void> {
 
 export interface LaunchOneOpts {
   workspaceName: string;
+  /** See BootWorkspaceOpts.titles. */
+  titles?: SlotTitles;
+  /** The workspace's key in sessions.json (default: `workspaceName`). It must outlive a new title, or the next launch reads as the first one. */
+  sessionKey?: string;
   role: string;
+  /** #1298: the role file when it is not `role`'s own (`commander` in the captain slot). */
+  roleFile?: string;
   cwd: string;
   /** Honour the --fresh CLI flag when true. */
   forceFreshOverride?: boolean;
@@ -255,7 +283,7 @@ export interface LaunchOneOpts {
 function prepareLaunch(opts: LaunchOneOpts): { agentCmd: string; forceFresh: boolean } {
   let forceFresh = !!opts.forceFreshOverride;
   if (!forceFresh) {
-    const auto = shouldStartFresh(opts.workspaceName, opts.role, {
+    const auto = shouldStartFresh(opts.sessionKey ?? opts.workspaceName, opts.roleFile ?? opts.role, {
       sessionsPath: opts.sessionsPath,
       legacySessionsPath: opts.legacySessionsPath,
       templatesDir: opts.templatesDir,
@@ -276,9 +304,9 @@ function prepareLaunch(opts: LaunchOneOpts): { agentCmd: string; forceFresh: boo
   // shared daemon's registration; every other role is deliberately unmarked.
   // #1046: an isolated config (dev daemon) also carries SQUADRANT_CONFIG.
   const agentCmd = isolatedSessionEnvPrefix() + (opts.role === "captain"
-    ? `${opts.paneKey ? `SQUADRANT_PANE_KEY=${opts.paneKey} ` : ""}SQUADRANT_ROLE=captain ${builtCmd}`
+    ? `${opts.paneKey ? `SQUADRANT_PANE_KEY=${opts.paneKey} ` : ""}SQUADRANT_ROLE=captain ${opts.roleFile === "commander" ? "SQUADRANT_COMMANDER=1 " : ""}${builtCmd}`
     : builtCmd);
-  recordSession(opts.workspaceName, opts.role, {
+  recordSession(opts.sessionKey ?? opts.workspaceName, opts.roleFile ?? opts.role, {
     sessionsPath: opts.sessionsPath,
     legacySessionsPath: opts.legacySessionsPath,
     templatesDir: opts.templatesDir,
@@ -311,6 +339,7 @@ export async function launchOneWorkspace(opts: LaunchOneOpts): Promise<void> {
   await bootWorkspace({
     runtime: opts.runtime,
     workspaceName: opts.workspaceName,
+    titles: opts.titles,
     agentCmd,
     cwd: opts.cwd,
     forceFresh,

@@ -22,7 +22,7 @@ export type HealthState = "alive" | "stale" | "gone" | "stopped" | "unknown";
 export interface ComponentHealth {
   kind: ComponentKind;
   project: string;
-  /** crew name / captain name / "command". */
+  /** crew name / workspace title (captain) / "command". */
   ref: string;
   state: HealthState;
   /** epoch ms of last evidence of life, or null when there is no timestamp
@@ -32,6 +32,8 @@ export interface ComponentHealth {
   detail?: string;
   /** true when a delivery queue has crossed its maxDefers retry threshold (#715) */
   stuck?: boolean;
+  /** Who a "captain" row is about, when the slot runs the commander. */
+  role?: "commander";
 }
 
 // Crews legitimately idle for long (24h interactive budget), so the surface uses
@@ -96,6 +98,7 @@ export function projectHealth(input: {
   project: string;
   now: number;
   captainName: string;
+  commander?: boolean;
   /** Delivery-loop captain surface state. See docs above. Ignored when `captainState` is supplied. */
   captainStopped: boolean | null;
   /** Registry-derived captain state (Task 4+). Wins over `captainStopped` when present. */
@@ -109,9 +112,10 @@ export function projectHealth(input: {
    *  --detailed` show a stuck delivery with zero extra configuration (no
    *  Telegram, no mute state to fight) — a pull-based fallback that can never
    *  be silenced, unlike the push alerts in delivery-loop.ts. */
-  captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: DeliverDeferReason };
+  captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: DeliverDeferReason; /** Messages the captain has not seen (#1266). */ waiting?: number };
 }): ComponentHealth[] {
   const { project, now, captainName, captainStopped, commandPresent, crews } = input;
+  const who = input.commander ? "commander" : "captain";
   const out: ComponentHealth[] = [];
 
   // ── captain ────────────────────────────────────────────────────────────
@@ -121,17 +125,22 @@ export function projectHealth(input: {
     "unknown"
   );
   const deferral = input.captainDeferral;
+  const waiting = `${deferral?.waiting ?? "some"} message(s)`;
+  const stuckDetail = !deferral?.stuck ? undefined
+    : deferral.reason === "held" ? `⚠️ ${waiting} held for your approval in the ${who}'s session — not delivered`
+    : deferral.reason === "down" ? `⚠️ ${who} is not running — ${waiting} wait for it`
+    : `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})`;
   out.push({
     kind: "captain",
     project,
     ref: captainName,
+    ...(input.commander ? { role: "commander" as const } : {}),
     state: captainState,
     lastSeenMs: null,
     detail:
-      captainState === "stopped" ? "captain workspace closed — crews reaped; delivery paused" :
-      captainState === "gone" ? "captain process died (crash) — crews reaped" :
-      deferral?.stuck ? `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})` :
-      undefined,
+      captainState === "stopped" ? "workspace closed — crews reaped; delivery paused" :
+      captainState === "gone" ? `${who} process died (crash) — crews reaped` :
+      stuckDetail,
   });
 
   // ── delivery ───────────────────────────────────────────────────────────
@@ -141,8 +150,8 @@ export function projectHealth(input: {
     "alive";
 
   const deliveryDetail =
-    captainState === "stopped" ? "delivery paused (captain stopped)" :
-    deferral?.stuck ? `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})` :
+    captainState === "stopped" ? `delivery paused (${who} stopped)` :
+    stuckDetail ? stuckDetail :
     deferral && deferral.maxDeferCount > 0 ? `delivery deferred (${deferral.maxDeferCount} retries, reason: ${deferral.reason ?? "unknown"})` :
     undefined;
 

@@ -29,7 +29,7 @@ function setup(agent: string | undefined, reofferAfterMs: number, extraCtx: Reco
   const sent: string[] = [];
   const cmux = {
     listSurfaces: async (ws: string) => [{ id: "s1", title: ws, command: "bash" }],
-    findWorkspaceId: async (t: string) => t,
+    findWorkspaceId: async (t: string | string[]) => [t].flat().at(-1)!,
     readScreen: async () => "",
     send: async (_s: any, text: string) => { await onSend?.(stateRoot, text); sent.push(unframe(text)); },
   };
@@ -109,17 +109,6 @@ describe("delivery-loop receipts (#1177)", () => {
     const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
     for (let i = 0; i < 4; i++) await deliv.deliveryTick!();
     expect(sent).toEqual(["hi"]);
-    expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("acked");
-  });
-
-  it("a held peer delivery (awaiting the recipient's approval) is never re-offered (R2)", async () => {
-    let peerSends = 0;
-    const claude = { name: "claude-peer", agent: "claude", send: async () => { peerSends++; return { status: "held", via: "claude-peer", reason: "awaiting approval" }; }, probe: async () => ({ status: "reachable", via: "claude-peer" }) };
-    const { stateRoot, sent, deliv } = setup("claude", 0, { captainChannels: { claude }, captainChannelMode: () => "on" });
-    const seq = await appendCaptainMessage({ stateRoot, project: "p", text: "hi", source: "cli" });
-    for (let i = 0; i < 4; i++) await deliv.deliveryTick!();
-    expect(peerSends).toBe(1);
-    expect(sent).toEqual([]); // never typed into the pane either
     expect((await foldReceipts(stateRoot, "p")).get(seq)?.stage).toBe("acked");
   });
 

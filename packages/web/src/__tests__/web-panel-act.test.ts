@@ -27,6 +27,7 @@ const acting: DashboardPanel = {
     if (action === "junk") return undefined as never;
     calls.push([action, input]);
     if (action === "made") return { ok: true, message: "Done.", id: "w1" };
+    if (action === "held") return { ok: true, message: "Not yet.", open: ["t1 \"x\""] };
     return action === "refuse" ? { ok: false, message: "Not that one." } : { ok: true, message: "Done." };
   },
 };
@@ -57,6 +58,11 @@ describe("panel actions", () => {
     rmSync(dir, { recursive: true, force: true });
   });
   beforeEach(() => { calls.length = 0; });
+
+  it("passes on what held an action back (#1308)", async () => {
+    const r = await post({ body: '{"action":"held","input":{}}' });
+    expect(JSON.parse(r.body)).toEqual({ ok: true, message: "Not yet.", open: ['t1 "x"'] });
+  });
 
   interface Sent { path?: string; method?: string; origin?: string | null; type?: string | null; host?: string; body?: string; chunked?: boolean }
   function post({ path = "/panel/acting/act", method = "POST", origin = own, type = "application/json", host, body = '{"action":"save","input":{"a":1}}', chunked }: Sent = {}) {

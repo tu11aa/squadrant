@@ -2,6 +2,7 @@
 // All daemon logic lives in daemon/start.ts; this file owns only the
 // concrete class instantiation and the launchd entry guard.
 import "./lib/suppress-sqlite-warning.js";
+import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, statSync, existsSync } from "node:fs";
@@ -31,19 +32,21 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir,
-} from "@squadrant/shared";
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
 import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
+import { saveDecisionDocument } from "./lib/thread-decision-doc.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
 import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry, resolveCaptainSocket } from "./lib/captain-channel-factory.js";
 import { buildCaptainRestartHost } from "./lib/captain-restart-host.js";
+import { buildPlannerHost } from "./lib/planner-host.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 // Bundled CLI bin sits next to this daemon entry (dist/index.js · dist/squadrantd.js).
@@ -95,11 +98,9 @@ function buildTelegramBridge(
     sendReply: async (threadId, text) => { await client.sendMessage(cfg.supergroupId, threadId, text); },
     readPane: createCaptainPaneReader(
       new DaemonCmux(createCmuxDriver()),
-      (project) => {
-        try { return loadConfig().projects[project]?.captainName ?? `${project}-captain`; }
-        catch { return `${project}-captain`; }
-      },
+      (project) => workspaceTitles(project, loadConfigOrLastGood().projects[project]),
       {
+        tabTitles: (project) => slotTabTitles(project, loadConfigOrLastGood().projects[project]),
         log,
         // #839 staleness, measured for real: cmux has no pane activity
         // timestamp, so the reader hashes the screen and asks the persisted
@@ -113,10 +114,9 @@ function buildTelegramBridge(
   return createTelegramBridge({
     cfg, stateRoot, configRoot: CONFIG_DIR, client, appendCaptainMessage, log,
     ensureCaptainAlive, runCommand, sendReply, deliverInbound, usageFor, lifecycle,
-    // #321 registry prune. Read the file directly rather than via loadConfig():
-    // loadConfig swallows every failure and returns defaults, so an unreadable
-    // config would look like "no projects registered" and the prune would delete
-    // every link on the machine. `undefined` correctly means "don't prune".
+    // #321 registry prune. Read the file directly: a missing or unreadable config
+    // must not look like "no projects registered", or the prune would delete every
+    // link on the machine. `undefined` correctly means "don't prune".
     registeredProjects: () => {
       try {
         const parsed = JSON.parse(readFileSync(DEFAULT_CONFIG_PATH, "utf8")) as { projects?: Record<string, unknown> };
@@ -138,7 +138,7 @@ function buildNotifyFault(log: (m: string) => void): (project: string, text: str
   const registry = new NotifierRegistry({ cmux: createCmuxNotifier });
   return async (project: string, text: string) => {
     try {
-      await registry.get(loadConfig()).notify(`[${project}] ${text}`);
+      await registry.get(loadConfigOrLastGood()).notify(`[${project}] ${text}`);
     } catch (e) {
       log(`fault notify failed project=${project}: ${(e as Error).message}`);
     }
@@ -324,10 +324,10 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       // #872: absolute node + CLI paths — Claude runs hooks via /bin/sh with its
       // own PATH, which often lacks a version-managed Node's global bin.
       cliCmd: `${shellQuote(process.execPath)} ${shellQuote(CLI_BIN)}`,
-      claudeEnv: loadConfig().defaults.claudeEnv,
+      claudeEnv: loadConfigOrLastGood().defaults.claudeEnv,
       // #P6 (§15#5): only an explicit gate mode "on" lets squadrant remove a
       // foreign auto-gate PermissionRequest handler; auto/absent leaves it alone.
-      gateMode: loadConfig().defaults.gate?.mode,
+      gateMode: loadConfigOrLastGood().defaults.gate?.mode,
     },
   });
 
@@ -341,7 +341,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // #1178: native session activity — Claude's own status file + pid floor feed ctx.activity; the
   // squadrant hooks (incl. captains') feed it over the `session-activity` request.
   const claudeActivityAdapter = new ClaudeActivityAdapter({
-    projects: () => loadConfig().projects,
+    projects: () => loadConfigOrLastGood().projects,
     crews: () => store.listAll()
       .filter((r) => r.mode === "interactive" && r.provider === "claude" && !TERMINAL_STATES.has(r.state))
       .map((r) => ({ id: r.id, project: r.project, cwd: r.cwd })),
@@ -367,7 +367,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // Built only when config.telegram is present. Skipped under vitest because the
   // bridge's pushLifecycle is composed onto notify and would hit the network;
   // tests inject opts.telegramBridge instead.
-  const tgCfg = loadConfig().telegram;
+  const tgCfg = loadConfigOrLastGood().telegram;
   ctx.telegramBridge = opts.telegramBridge
     ?? (tgCfg && !process.env.VITEST ? buildTelegramBridge(tgCfg, stateRoot, log, (project, text) =>
       // #1179: during a captain restart the message goes through the mailbox (handled:false), which the hold
@@ -383,7 +383,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // ── Router shim (opt-in #774) ─────────────────────────────────────────────
   // Built only when config.defaults.router exists. Skipped under vitest (tests
   // inject opts.routerService); absent config ⇒ undefined ⇒ zero behavior change.
-  const cfg = loadConfig();
+  const cfg = loadConfigOrLastGood();
   const routerCfg = cfg.defaults.router;
   ctx.routerService = opts.routerService
     ?? (shouldBuildRouterService(routerCfg, !!process.env.VITEST) && routerCfg
@@ -405,8 +405,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // activity tracker holds for this captain (a captain not started by `squadrant launch`).
   const captainSocketFor = (project: string) => resolveCaptainSocket(project, { tracked: (p) => ctx.activity.get(`captain:${p}`) });
   if (!process.env.VITEST) {
+    ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
-    ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfig().defaults);
+    ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
     // Build ONLY when the operator has opted in. This used to run unconditionally,
     // so an off-by-default feature bound a socket at every boot — and on 2026-08-19
     // a leftover socket file made that bind throw, killing the daemon and the whole
@@ -421,7 +422,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       ctx.captainChannelBuilding = true;
       void buildCaptainChannelsWithRetry({
         stateRoot: ctx.stateRoot,
-        configAgent: loadConfig().defaults.roles?.captain?.agent,
+        configAgent: loadConfigOrLastGood().defaults.roles?.captain?.agent,
         socketFor: captainSocketFor,
         log,
         // #1100: wait for the channel only during the first attempt; a failing build must not
@@ -452,14 +453,13 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   const resendRuntime = createCmuxDriver();
   ctx.resendFirstTurn = opts.resendFirstTurn ?? (async (rec) => {
     if (rec.provider !== "claude" || !rec.name) return { delivered: false };
-    const proj = loadConfig().projects[rec.project];
-    const captainName = proj?.captainName ?? `${rec.project}-captain`;
+    const proj = loadConfigOrLastGood().projects[rec.project];
     // A crew launched with an init prompt gets the same init.md again; older
     // crews (or a spawn that fell back to a first-turn send) get the brief.
     // rec.task is a title: without init.md the brief comes from brief.md / the dispatch entry (old records hold it whole).
     const message = await firstTurnResendMessage(ctx.stateRoot, rec);
     return resendFirstTurnViaModule(rec, message, ctx.pluginSubmit, () =>
-      resendCrewFirstTurn(resendRuntime, captainName, rec.project, rec.name!, message));
+      resendCrewFirstTurn(resendRuntime, workspaceTitles(rec.project, proj), rec.project, rec.name!, message));
   });
 
   // ── launchHeadless default ────────────────────────────────────────────────
@@ -479,7 +479,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     }
   });
 
-  const h = startDaemon(ctx, { ...opts, launchHeadless }, PKG_VERSION);
+  const h = startDaemon(ctx, { ...opts, launchHeadless, saveDecisionDocument }, PKG_VERSION);
 
   // The fact pipeline resolves by taskId only — the strongest correlation
   // hint (SQUADRANT_CREW_TASK_ID), already threaded through by the bridge's
@@ -539,6 +539,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     if (!isolatedConfigDir()) {
       try { syncShippedOpencodeSkills({ pkgRoot: join(dirname(SELF_PATH), "..") }); }
       catch (e) { log(`opencode skills sync failed: ${(e as Error).message}`); }
+      // #1317: the entry skills for every Claude session.
+      try { linkEntrySkills({ runtimeRoot: runtimeDir(), skillsRoot: join(homedir(), ".claude", "skills") }); }
+      catch (e) { log(`entry skills not linked: ${(e as Error).message}`); }
     }
     const hookPrevSnaps = new Map<string, LifecycleSnapshot>();
     const hookDeps: LifecycleSourceDeps = {
@@ -643,7 +646,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // other real-I/O boot actions guarded the same way above).
   if (!process.env.VITEST) {
     try {
-      const restartConfig = loadConfig();
+      const restartConfig = loadConfigOrLastGood();
       const registry = new RuntimeRegistry({ cmux: createCmuxDriver() });
       void maybeBroadcastDaemonRestart({
         version: PKG_VERSION,
@@ -658,8 +661,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       const updateTick = () => void runDaemonUpdateCheck({
         version: PKG_VERSION,
         stateRoot,
-        config: loadConfig(),
-        driver: registry.global(loadConfig()),
+        config: loadConfigOrLastGood(),
+        driver: registry.global(loadConfigOrLastGood()),
         appendCaptainMessage: (project: string, text: string) =>
           appendCaptainMessage({ stateRoot, project, text, source: "daemon" }),
       });
@@ -693,14 +696,14 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
           await runReactorTick({
             stateRoot, config: cfg, log, sources, ownTopicCache, loggedLookupFailures,
             loadOverride: (p) => loadReactorOverride(p, isolatedConfigDir() ?? undefined),
-            isOpen: async (p) => !!(await registry.global(cfg).status(cfg.projects[p].captainName)),
+            isOpen: async (p) => !!(await registry.global(cfg).status(workspaceTitles(p, cfg.projects[p]))),
             appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", from: "reactor" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
           });
         } catch (e) { log(`reactor tick failed: ${(e as Error).message}`); }
         if (!reactorStopped) { reactorTimer = setTimeout(() => void reactorTick(), next); reactorTimer.unref(); }
       };
-      reactorTimer = setTimeout(() => void reactorTick(), reactorIntervalMs(loadConfig()));
+      reactorTimer = setTimeout(() => void reactorTick(), reactorIntervalMs(loadConfigOrLastGood()));
       reactorTimer.unref();
       const stopWithReactor = h.stop.bind(h);
       h.stop = async (reason?: string) => { reactorStopped = true; clearTimeout(reactorTimer); return stopWithReactor(reason); };

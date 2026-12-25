@@ -73,7 +73,7 @@ describe("delivery-loop probe-failed surface re-resolution (#713)", () => {
       // call 1 = tick-start discovery (old surface still listed); call 2 =
       // the post-failure re-resolution (old pane gone, new one up).
       listSurfaces: async () => (++listCalls === 1 ? [oldSurface] : [newSurface]),
-      findWorkspaceId: async (name: string) => (name === captainName ? "w1" : null),
+      findWorkspaceId: async (name: string | string[]) => ([name].flat().includes(captainName) ? "w1" : null),
       send: async (surface: PaneRef) => {
         sendsTo.push(surface);
         if (surface.surfaceId === "surface:1") throw new DeferDelivery(null, "probe-failed");
@@ -111,7 +111,7 @@ describe("delivery-loop probe-failed surface re-resolution (#713)", () => {
       let sendCalls = 0;
       const cmux = {
         listSurfaces: async () => { listCalls++; return [surface]; },
-        findWorkspaceId: async (name: string) => (name === captainName ? "w1" : null),
+        findWorkspaceId: async (name: string | string[]) => ([name].flat().includes(captainName) ? "w1" : null),
         send: async () => { sendCalls++; throw new DeferDelivery(null, reason); },
       };
       const deliv = createDelivery({
@@ -142,7 +142,7 @@ describe("delivery-loop probe-failed surface re-resolution (#713)", () => {
     const cmux = {
       // Discovery sees it once; after the failure the captain surface is gone.
       listSurfaces: async () => { listCalls++; return listCalls === 1 ? [surface] : []; },
-      findWorkspaceId: async (name: string) => (name === captainName ? "w1" : null),
+      findWorkspaceId: async (name: string | string[]) => ([name].flat().includes(captainName) ? "w1" : null),
       send: async () => { sendCalls++; throw new DeferDelivery(null, "probe-failed"); },
     };
     const deliv = createDelivery({
@@ -171,7 +171,7 @@ describe("delivery-loop probe-failed surface re-resolution (#713)", () => {
     const logs: string[] = [];
     const cmux = {
       listSurfaces: async () => { listCalls++; return [surface]; },
-      findWorkspaceId: async (name: string) => (name === captainName ? "w1" : null),
+      findWorkspaceId: async (name: string | string[]) => ([name].flat().includes(captainName) ? "w1" : null),
       send: async () => { sendCalls++; throw new DeferDelivery(null, "probe-failed"); },
     };
     const deliv = createDelivery({

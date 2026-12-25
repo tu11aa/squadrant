@@ -4,8 +4,8 @@
 // slash command, so the daemon types it through the pane behind the usual send guard.
 // Crew-bound delivery (`crew send`, a CLI-side path) asks `holdsCrew` and waits while a compact is
 // queued or running, so a message sent meanwhile lands after the compact, never inside its summary.
-import { loadConfig } from "@squadrant/shared";
-import { TERMINAL_STATES } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
+import { TERMINAL_STATES, targetTitles } from "@squadrant/shared";
 import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
@@ -71,11 +71,8 @@ export function createCrewCompact(deps: CrewCompactDeps) {
    *  compact timeout, pruned in tick: a compact that errors ("not enough messages") sends no SessionStart, and must not mark a later auto-compact. */
   const compacting = new Map<string, { project: string; until: number }>();
 
-  const titleOf = (project: string): string => {
-    if (deps.captainTitle) return deps.captainTitle(project);
-    const cfg = loadConfig();
-    return project === cfg.commandName ? cfg.commandName : (cfg.projects?.[project]?.captainName ?? `${project}-captain`);
-  };
+  const titleOf = (project: string): string | string[] =>
+    deps.captainTitle ? deps.captainTitle(project) : targetTitles(loadConfigOrLastGood(), project).workspace;
 
   /** The crew's live record: the most recently created task with this name. */
   function taskFor(project: string, name: string): TaskRecord | undefined {
@@ -94,14 +91,14 @@ export function createCrewCompact(deps: CrewCompactDeps) {
   }
 
   /** #1125: one captain notice when a queued compact is dropped — it never ran, so the captain must not assume it did. */
-  function dropped(label: string, project: string, why: string): void {
+  function dropped(label: string, project: string, why: string): Promise<unknown> {
     log(`crew-compact ${label}: ${why} — not compacted`);
-    tell(project, `CREW COMPACT DROPPED [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${project} ${label.split(":")[1]}' when you want it.`);
+    return tell(project, `CREW COMPACT DROPPED [${label}] — ${why}. The crew was NOT compacted; re-run 'squadrant crew compact ${project} ${label.split(":")[1]}' when you want it.`);
   }
 
   /** #1125/#1227: one captain mailbox line (best effort; absent notify ⇒ log only). */
-  function tell(project: string, text: string): void {
-    void Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+  function tell(project: string, text: string): Promise<unknown> {
+    return Promise.resolve(deps.notify?.(project, text)).catch(() => {});
   }
 
   /** True when the crew still has a live pane (the same lookup `crew compact` uses). */
@@ -345,5 +342,12 @@ export function createCrewCompact(deps: CrewCompactDeps) {
     } finally { ticking = false; }
   }
 
-  return { request, cancel, tick, holdsCrew, hasPane, compactBegin, compactDone, pendingCount: () => pending.size };
+  /** #1306: the queue is in memory; a daemon that stops says what it will never run. */
+  async function abandon(): Promise<void> {
+    const lost = [...pending.values()];
+    pending.clear();
+    await Promise.all(lost.map((p) => dropped(`${p.project}:${p.name}`, p.project, "the daemon stopped before it ran")));
+  }
+
+  return { request, cancel, abandon, tick, holdsCrew, hasPane, compactBegin, compactDone, pendingCount: () => pending.size };
 }

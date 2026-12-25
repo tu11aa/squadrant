@@ -1,11 +1,12 @@
 // src/control/daemon/delivery.ts
 // Mailbox notification + daemon-direct captain delivery loop (#332).
-import { appendToMailbox, appendCaptainMessage, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
+import { appendToMailbox, appendCaptainMessage, readUndelivered, readCursor, writeCursor, readFromCursor, readMailboxEntry, type MailboxEntry } from "../mailbox.js";
 import { statSync } from "node:fs";
 import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, captainBusy as isCaptainBusy, REOFFER_AFTER_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
-import { loadConfig, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, type CrewTier } from "@squadrant/shared";
+import { TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, findTitled, slotRole, targetTitles, workspaceTitle, type CrewTier, type SlotRole } from "@squadrant/shared";
+import { loadConfigOrLastGood } from "../daemon-config.js";
 import { captainPaneAllows, isAddressedTurnEnd, isInformational, InformationalDigest } from "./captain-noise.js";
 import { crewTag } from "./reduce.js";
 import { STALE_THRESHOLD_MS } from "./interactive-probe.js";
@@ -15,7 +16,7 @@ import { deliverToCaptain } from "../captain-channel.js";
 import { frameEntry } from "../squadrant-message.js";
 import { readCaptainAddress, writeCaptainAddress, type CaptainAddress } from "../captain-record.js";
 import { listSessions, newestSessionInDirectory, discoverLiveOpencodeServer } from "../opencode-session.js";
-import type { DeliveryOutcome } from "../control-channel.js";
+import type { DeliveryOutcome, LateReceipt } from "../control-channel.js";
 import type { TaskRecord, ControlEvent, RuntimeLivenessRecord, LivenessEntry } from "@squadrant/shared";
 import type { PaneRef } from "@squadrant/shared";
 import type { Store } from "../store.js";
@@ -34,6 +35,25 @@ const CURSOR_SUBSCRIBER = "captain";
  */
 export const SESSION_START_GRACE_MS = 30_000;
 
+/**
+ * #1266: how long after a held send the same message is offered again: 5 min (Claude Code drops an unanswered hold
+ * after that by default, and does not always say so), then doubling up to the cap. Each offer is a new approval prompt.
+ */
+export const HELD_REOFFER_MS = 5 * 60_000;
+export const HELD_REOFFER_CAP_MS = 30 * 60_000;
+/** Nothing was sent (a moved session with no running process), so trying again adds no prompt. */
+export const HELD_UNSENT_RETRY_MS = 30_000;
+/** A hold younger than this raises no alert: one taken while a session starts clears by itself. */
+export const HELD_ALERT_MS = 30_000;
+/** #1266: the slowest retry while the captain is stopped or gone. Its next SessionStart ends the wait at once. */
+export const DOWN_RETRY_CAP_MS = 30 * 60_000;
+
+/** A message waiting at the recipient's approval prompt; the project's later messages wait behind it. */
+interface Hold {
+  seq: number; reason: string; since: number; retryAt: number; offers: number; session: string;
+  msgIds: string[]; alerted: boolean; settled?: "delivered" | "denied";
+}
+
 // Must-deliver event kinds that bypass the stale-skip path (#474 D1).
 // Includes terminal transitions (done/failed/cancelled), task.blocked, task.timeout (a silent
 // reaper cancel must always reach the captain, #1112), task.overtime (D11's replacement for
@@ -49,39 +69,44 @@ const TERMINAL_KINDS = new Set(["task.done", "task.failed", "task.cancelled", "t
 // the real cause was a destroyed surface). One distinct sentence per reason;
 // "stable"/"unknown" have no operator action of their own, so they keep the
 // generic retry-assurance wording.
-export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number) => string> = {
-  "no-box": (n) =>
-    `⚠️ DELIVERY STUCK: your captain pane's input box could not be confirmed visible (an overlay, menu, or scrolled view may be covering it) and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once the input box is visible again.`,
-  modal: (n) =>
-    `⚠️ DELIVERY STUCK: a modal question is open in your captain pane and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once you answer or dismiss it.`,
+export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number, role?: SlotRole) => string> = {
+  "no-box": (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: your ${role} pane's input box could not be confirmed visible (an overlay, menu, or scrolled view may be covering it) and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once the input box is visible again.`,
+  modal: (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: a modal question is open in your ${role} pane and has blocked pending notification(s) for ${n}+ retries. This keeps retrying safely and will deliver automatically once you answer or dismiss it.`,
   draft: (n) =>
     `⚠️ DELIVERY STUCK: an in-progress draft (or ghost text) in your input box has blocked pending notification(s) for ${n}+ retries. Your input is never touched — this keeps retrying safely and will deliver automatically once you submit or clear it.`,
-  "probe-failed": (n) =>
-    `⚠️ DELIVERY STUCK: reading your captain pane failed (stale/dead surface reference or cmux unavailable) and has blocked pending notification(s) for ${n}+ retries. Delivery re-resolves the pane automatically; if this persists after a captain restart, bounce the daemon to refresh its surface references.`,
-  "no-channel": (n) =>
-    `⚠️ CAPTAIN NOT DELIVERABLE: this project's captain has no control channel (missing launch record, or a manually opened session). Crew notifications are queued and not lost, but cannot be delivered until the captain is launched by squadrant. Run \`squadrant launch <project>\` — a manually opened \`opencode -c\` cannot receive lifecycle notifications. (blocked for ${n}+ retries)`,
+  "probe-failed": (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: reading your ${role} pane failed (stale/dead surface reference or cmux unavailable) and has blocked pending notification(s) for ${n}+ retries. Delivery re-resolves the pane automatically; if this persists after a restart, bounce the daemon to refresh its surface references.`,
+  "no-channel": (n, role = "captain") =>
+    `⚠️ ${role.toUpperCase()} NOT DELIVERABLE: this project's ${role} has no control channel (missing launch record, or a manually opened session). Crew notifications are queued and not lost, but cannot be delivered until the ${role} is launched by squadrant. Run \`squadrant launch <project>\` — a manually opened \`opencode -c\` cannot receive lifecycle notifications. (blocked for ${n}+ retries)`,
   stable: (n) =>
     `⚠️ DELIVERY STUCK: pending notification(s) have been blocked for ${n}+ retries. This keeps retrying safely and will deliver automatically once the blocker clears.`,
+  held: (n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: ${n} squadrant message(s) are held for your approval in the ${role}'s session and have NOT been delivered. Answer the prompt there; squadrant never approves for you.`,
+  down: (_n, role = "captain") =>
+    `⚠️ DELIVERY STUCK: your ${role} is not running. Its messages wait and none is lost; they are delivered as soon as it runs again (\`squadrant launch <project>\`).`,
   unknown: (n) =>
     `⚠️ DELIVERY STUCK: pending notification(s) have been blocked for ${n}+ retries. This keeps retrying safely and will deliver automatically once the blocker clears.`,
 };
 
 /**
  * #1177: does this handoff already count as an ack? claude acks through its UserPromptSubmit hook (the prompt
- * carries the entry's `seq:`), so only a peer-socket handoff with a receipt (`confirmed: true`) acks at once —
- * or a `held` one: the message sits at the recipient's approval prompt, where a human decides; re-offering it would
- * only stack approval prompts (a held message must never be retried, control-channel.ts).
+ * carries the entry's `seq:`), so only a peer-socket handoff with a receipt (`confirmed: true`) acks at once — or one
+ * to a session that was moved to the background: squadrant's captain hooks do not act there, so nothing else would ack it (#1266).
+ * A `held` message is not handed over at all; the loop keeps it (see Hold).
  * Every other agent has no such hook — the channel's own accept (opencode's HTTP 204) or the pane submit
  * confirmation is its ack. Legacy callers with no agent resolver keep the pre-receipt behaviour (acked).
  */
 export function ackedOnHandoff(agent: string | undefined, outcome?: DeliveryOutcome): boolean {
   if (agent !== "claude") return true;
-  return (outcome?.status === "accepted" && outcome.confirmed === true) || outcome?.status === "held";
+  if (outcome?.status !== "accepted" && outcome?.status !== "queued") return false;
+  return outcome.moved !== undefined || (outcome.status === "accepted" && outcome.confirmed === true);
 }
 
-/** Pure: find the captain surface by title in a surface list (#332). */
-export function discoverCaptainSurface(surfaces: PaneRef[], captainTitle: string): PaneRef | null {
-  return surfaces.find((s) => s.title === captainTitle) ?? null;
+/** Pure: find the captain surface by title in a surface list (#332). Several titles: the first that matches wins. */
+export function discoverCaptainSurface(surfaces: PaneRef[], captainTitle: string | readonly string[]): PaneRef | null {
+  return findTitled(surfaces, captainTitle, (s) => s.title) ?? null;
 }
 
 /**
@@ -393,11 +418,25 @@ export function createDelivery(
 
   const cmux = daemonCmux;
   // Read once at boot: delivery.* is listed in DAEMON_CACHED_PREFIXES, so `config set` restarts the daemon (#1224).
-  const cfg = loadConfig();
+  const cfg = loadConfigOrLastGood();
   const deliveries = new Map<string, CaptainDelivery>();
+  // #1266: messages held for approval, and the moves to the background already reported, per project.
+  const holds = new Map<string, Hold>();
+  const moveReported = new Map<string, string>();
+  // #1266: the entries that waited behind a message held when this daemon started; waiting does not make them stale.
+  const spared = new Map<string, number>();
+  const isDown = (project: string): boolean => {
+    // Only a Claude captain reports its end; another agent's record here can be an old Claude captain's.
+    if ((ctx.captainAgentFor?.(project) ?? "claude") !== "claude") return false;
+    const state = deriveCaptainState(livenessRegistry.get(project));
+    return state === "stopped" || state === "gone";
+  };
   const deliveryStats = (project: string): CaptainDeliveryStats | undefined => {
+    const hold = holds.get(project);
+    if (hold) return { maxDeferCount: hold.offers, stuck: Date.now() - hold.since >= HELD_ALERT_MS, reason: "held" };
     const s = deliveries.get(project)?.stats();
     if (!s) return s;
+    if (s.stuck && isDown(project)) return { ...s, reason: "down" };
     // #786: no-channel is not a UI condition — nothing the operator does in the
     // pane can clear it, so it reads as stuck from the FIRST defer (the alert and
     // the health row both act on this within seconds, not after maxDefers).
@@ -418,7 +457,14 @@ export function createDelivery(
   // instead of retrying every 1s tick forever — cuts churn without ever
   // dropping the message (the cursor never advances past a deferred entry, so
   // it still delivers the moment the blocker clears).
-  const projectBackoff = new Map<string, { nextAttemptAt: number; streak: number }>();
+  // `mark` (#1266) names the captain session it was taken against: another one ends the wait.
+  const projectBackoff = new Map<string, { nextAttemptAt: number; streak: number; mark: string }>();
+  /** The captain session and its last start: a relaunch can keep the session id. */
+  const sessionMark = async (project: string): Promise<string> => {
+    const g = await readGeneration(stateRoot, project);
+    return `${g?.generation} ${g?.startedAt}`;
+  };
+  const captainMark = async (project: string): Promise<string> => `${isDown(project)} ${await sessionMark(project)}`;
   // #579/#484: deferring forever behind an actively-changing draft is the
   // correct, SAFE behaviour — but safe-and-silent is #560's disease. Track
   // which projects we've already alerted on for the CURRENT stall episode so
@@ -488,6 +534,67 @@ export function createDelivery(
     return false;
   };
 
+  // #1266: a person answered the approval prompt. The next pass settles the entry.
+  const onLateReceipt = (r: LateReceipt): void => {
+    if (r.status !== "delivered" && r.status !== "denied") return; // an expired hold is offered again on the timer
+    for (const h of holds.values()) if (h.msgIds.includes(r.msgId)) h.settled = r.status;
+  };
+  const tellOperator = (project: string, text: string): void => {
+    Promise.resolve(notifyFault(project, text)).catch((e) => log(`delivery alert failed project=${project}: ${(e as Error).message}`));
+    telegramBridge?.pushRaw(project, text);
+  };
+  const noteHeld = async (project: string, seq: number, o: Extract<DeliveryOutcome, { status: "held" }>): Promise<void> => {
+    const prev = holds.get(project);
+    const same = prev?.seq === seq ? prev : undefined;
+    const now = Date.now();
+    const offers = (same?.offers ?? 0) + 1;
+    const wait = o.msgId ? Math.min(HELD_REOFFER_CAP_MS, HELD_REOFFER_MS * 2 ** (offers - 1)) : HELD_UNSENT_RETRY_MS;
+    holds.set(project, {
+      seq, reason: o.reason, since: same?.since ?? now, retryAt: now + wait, offers, session: await sessionMark(project),
+      msgIds: [...(same?.msgIds ?? []), ...(o.msgId ? [o.msgId] : [])], alerted: same?.alerted ?? false,
+    });
+    // On disk, so that a daemon restart does not take the entry for a stale one.
+    if (offers === 1) await recordReceipt({ stateRoot, project, seq, stage: "held" });
+    if (offers === 1 || o.msgId) log(`delivery seq=${seq} outcome=held project=${project} offer=${offers} — not delivered, offered again in ${Math.round(wait / 1000)}s unless it is approved`);
+  };
+  /**
+   * #1266: does a held message still keep this project's queue waiting? It ends when a person answered (the late
+   * receipt, or the captain's own hook acked the entry), when another captain session started, or when it is time to
+   * offer the message again. Nothing here approves it, and it is never typed into the pane instead.
+   */
+  const stillHeld = async (project: string): Promise<boolean> => {
+    const h = holds.get(project);
+    if (!h) return false;
+    const gen = (await readGeneration(stateRoot, project))?.generation ?? null;
+    const stage = (await foldReceipts(stateRoot, project)).get(h.seq)?.stage;
+    if (h.settled === "delivered" && stage !== "acked") {
+      await recordReceipt({ stateRoot, project, seq: h.seq, stage: "handed", gen: gen ?? undefined });
+      await recordReceipt({ stateRoot, project, seq: h.seq, stage: "acked", gen: gen ?? undefined });
+    } else if (h.settled === "denied") {
+      log(`delivery seq=${h.seq} outcome=declined project=${project} — denied in the recipient's session; read it with: squadrant crew msg ${project} ${h.seq}`);
+      await recordReceipt({ stateRoot, project, seq: h.seq, stage: "expired" });
+    }
+    if (h.settled || stage === "acked" || stage === "replied" || stage === "expired" || (await sessionMark(project)) !== h.session) { holds.delete(project); return false; }
+    const now = Date.now();
+    if (!h.alerted && now - h.since >= HELD_ALERT_MS) {
+      h.alerted = true;
+      const waiting = (await readUndelivered(stateRoot, project)).length;
+      log(`delivery held project=${project} seq=${h.seq} waiting=${waiting}: ${h.reason}`);
+      tellOperator(project, `${STUCK_ALERT_TEXT.held(waiting, slotRole(cfg.projects?.[project]))} (${h.reason})`);
+    }
+    return now < h.retryAt;
+  };
+  /** #1266: once per move, to the operator and (through the mailbox) into the session itself. */
+  const noteMoved = async (project: string, session: string): Promise<void> => {
+    if (moveReported.get(project) === session) return;
+    moveReported.set(project, session);
+    const role = slotRole(cfg.projects?.[project]);
+    const text = `⚠️ ${role.toUpperCase()} MOVED TO THE BACKGROUND: Claude Code continues this ${role} as background session ${session.slice(0, 8)} (one ← on an empty prompt does that). Messages are delivered there, but squadrant's tools and hooks are not reliable in it. Run /squadrant:restart in it to get a full ${role} back in its tab.`;
+    log(`captain-channel ${project}: moved to background session ${session} — delivering there`);
+    tellOperator(project, text);
+    await appendCaptainMessage({ stateRoot, project, text, source: "daemon" });
+  };
+
   // Re-entrancy guard: each tick does multiple slow cmux subprocess calls and
   // can exceed the 1s interval.
   let delivering = false;
@@ -509,8 +616,7 @@ export function createDelivery(
       reap: async (project) => {
         const reaped = await reapOrphanedCrews(store, project, surfaceProbe);
         if (reaped > 0) {
-          const title = cfg.projects?.[project]?.captainName ?? `${project}-captain`;
-          log(`captain ${title}: reaped ${reaped} orphaned crew(s)`);
+          log(`${workspaceTitle(project, cfg.projects?.[project])}: reaped ${reaped} orphaned crew(s)`);
         }
         return reaped;
       },
@@ -533,27 +639,26 @@ export function createDelivery(
         // #590: still backing off this stuck project — skip the whole pass
         // (including the cmux round trips below) until nextAttemptAt.
         const backoff = projectBackoff.get(project);
-        if (backoff && Date.now() < backoff.nextAttemptAt) continue;
+        if (backoff && Date.now() < backoff.nextAttemptAt && backoff.mark === await captainMark(project)) continue;
         // #1015: a captain /compact is armed or running — type nothing. Entries stay on the
         // durable mailbox, the cursor does not move, and they deliver in order afterwards.
         if (ctx.captainDeliveryHeld?.(project)) continue;
         // #1209: the launch prompt is the captain's first turn — hold the backlog behind it.
         if (await captainStartingUp(project)) continue;
+        // #1266: a message waits for approval in the captain's session — send nothing more until it is settled.
+        if (await stillHeld(project)) continue;
 
-        const projCfg = cfg.projects?.[project];
-        const captainTitle = project === cfg.commandName
-          ? cfg.commandName
-          : (projCfg?.captainName ?? `${project}-captain`);
+        const titles = targetTitles(cfg, project);
 
         // Surface discovery is ONLY for the delivery target (where to cmux.send);
         // captain presence/liveness authority now lives in livenessRegistry.
         let surface: PaneRef | null = null;
         const resolveCaptainSurface = async (): Promise<PaneRef | null> => {
-          const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(captainTitle) : null;
+          const wsId = cmux.findWorkspaceId ? await cmux.findWorkspaceId(titles.workspace) : null;
           if (!wsId) return injectedSurfaces[project] ?? null;
           const surfaces = await cmux.listSurfaces(wsId);
           // Fall back to injected surface (tests / config-less projects).
-          return discoverCaptainSurface(surfaces, captainTitle) ?? injectedSurfaces[project] ?? null;
+          return discoverCaptainSurface(surfaces, titles.tab) ?? injectedSurfaces[project] ?? null;
         };
         surface = await resolveCaptainSurface();
 
@@ -571,8 +676,10 @@ export function createDelivery(
         }
         // One handoff to the captain, shared by the first offer and by re-offers (#1177).
         let ackNow = false;
+        let heldNow: Extract<DeliveryOutcome, { status: "held" }> | undefined;
         const sendFn = async (text: string, sendOpts?: { probe?: boolean }): Promise<void> => {
           ackNow = false;
+          heldNow = undefined;
           const agent = ctx.captainAgentFor?.(project);
           // #786: with no agent resolver, fall back to the legacy single channel —
           // byte-for-byte the pre-#786 behaviour (existing tests rely on it).
@@ -596,7 +703,10 @@ export function createDelivery(
             // break delivery — fall through to the pane, which is the behaviour that
             // predates this slice.
             try {
+              picked.onLateReceipt?.(onLateReceipt);
               const r = await deliverToCaptain(project, text, { channel: picked, mode, log });
+              if (r.outcome?.status === "held") { heldNow = r.outcome; return; }
+              if (r.outcome && "moved" in r.outcome && r.outcome.moved) await noteMoved(project, r.outcome.moved);
               if (r.handled) { ackNow = ackedOnHandoff(agent, r.outcome); return; }
             } catch (e) {
               log(`captain-channel ${project}: threw, falling back to pane — ${(e as Error).message}`);
@@ -715,11 +825,13 @@ export function createDelivery(
           const busyNow = isCaptainBusy(g, Date.now(), cfg.delivery?.busyCapMs);
           if (nowRec?.stage !== "handed" || offerVerdict(nowRec, g?.generation ?? null, Date.now(), reofferMs, busyNow) !== "offer") continue;
           const res = await d.deliver({ ...e, message: frameEntry(project, e, body) }, sendFn);
+          if (heldNow) { await noteHeld(project, r.seq, heldNow); break; }
           if ("delivered" in res) {
             log(`delivery seq=${r.seq} kind=${e.kind} outcome=re-offered reason=${r.gen && gen && r.gen !== gen ? "new-generation" : "no-ack"} attempt=${r.handoffs + 1}`);
             await handoffReceipt(r.seq);
           } else break;
         }
+        if (heldNow) continue;
         // #890: read the whole pending backlog first so each entry can be judged
         // against what is queued behind it and the task's current state —
         // a recovered captain gets the current truth, not a chronological flood.
@@ -729,14 +841,24 @@ export function createDelivery(
           now: Date.now(),
           taskState: (taskId) => store.get(project, taskId)?.state,
         });
+        const receipts = await foldReceipts(stateRoot, project);
+        if (pending.length && receipts.get(pending[0].seq)?.stage === "held") spared.set(project, pending.at(-1)!.seq);
         for (const [i, entry] of pending.entries()) {
           // #1015: the hold can land mid-pass (between entries) — stop before typing the next one.
           if (ctx.captainDeliveryHeld?.(project)) break;
+          // #1266: a held entry that was answered meanwhile (approved and acked, or declined) is not sent again.
+          // Only an entry that was held: an ack for one that was never offered (a pasted header line) proves nothing.
+          const known = receipts.get(entry.seq);
+          if (known?.held && known.stage !== "held" && known.stage !== "handed") {
+            log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=${known.stage === "expired" ? "expired" : "delivered"} reason=already-settled`);
+            await writeCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER, lastAckedSeq: entry.seq });
+            continue;
+          }
           // #332 storm BUG 3: silently ack entries that pre-date this daemon
           // session by more than STALE_THRESHOLD_MS.
           // #890: stale-* outcomes are logged once per seq, not on every retry.
           const logStale = lastStaleLogged.get(project) !== entry.seq;
-          if (new Date(entry.ts).getTime() < sessionStartMs - STALE_THRESHOLD_MS) {
+          if (entry.seq > (spared.get(project) ?? 0) && new Date(entry.ts).getTime() < sessionStartMs - STALE_THRESHOLD_MS) {
             // D1 (#474): terminal events must deliver regardless of age — an
             // undelivered CREW DONE must reach the captain even after a daemon
             // restart >5min after enqueue. Non-terminal backlog suppression stays.
@@ -771,7 +893,10 @@ export function createDelivery(
           // opencode, pane fallback). The mailbox keeps the bare text, so a retry re-frames.
           const body = deliverable(decision.entry);
           const framedEntry = body === null ? decision.entry : { ...decision.entry, message: frameEntry(project, decision.entry, body) };
+          heldNow = undefined;
           const result = await d.deliver(framedEntry, sendFn);
+          if (heldNow) { await noteHeld(project, entry.seq, heldNow); break; }
+          holds.delete(project);
           if ("delivered" in result) {
             log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=delivered`);
             if (body !== null) await handoffReceipt(entry.seq); // nothing to show ⇒ nothing to receipt
@@ -803,9 +928,10 @@ export function createDelivery(
               const streak = (projectBackoff.get(project)?.streak ?? 0) + 1;
               // #786: a no-channel captain is healed by a RELAUNCH, not by a pane
               // change, so retry on a slower cadence than the UI-condition cap.
-              const cap = d.stats().reason === "no-channel" ? 300_000 : 60_000;
+              // #1266: nor is one that is stopped or gone.
+              const cap = isDown(project) ? DOWN_RETRY_CAP_MS : d.stats().reason === "no-channel" ? 300_000 : 60_000;
               const backoffMs = Math.min(cap, 1000 * 2 ** streak);
-              projectBackoff.set(project, { nextAttemptAt: Date.now() + backoffMs, streak });
+              projectBackoff.set(project, { nextAttemptAt: Date.now() + backoffMs, streak, mark: await captainMark(project) });
             }
             break;
           }
@@ -840,13 +966,13 @@ export function createDelivery(
         const stuck = stats.stuck || stats.reason === "no-channel";
         if (stuck && !stuckNotified.has(project)) {
           stuckNotified.add(project);
-          const { maxDeferCount, reason } = d.stats();
+          const { maxDeferCount, reason } = deliveryStats(project) ?? stats;
           log(`delivery stuck project=${project} deferCount=${maxDeferCount} reason=${reason ?? "unknown"}`);
           // #617/#714: report the ACTUAL blocker instead of always blaming the
           // input box — a modal (#484) isn't a draft, and a failed screen probe
           // (#714) is neither: it's a dead surface/cmux invocation failure that
           // re-resolution should heal (#713). One distinct sentence per reason.
-          const text = STUCK_ALERT_TEXT[reason ?? "unknown"](maxDeferCount);
+          const text = STUCK_ALERT_TEXT[reason ?? "unknown"](maxDeferCount, slotRole(cfg.projects?.[project]));
           // #590: awaited (not fire-and-forget) — once a project can be backed
           // off to a whole tick's worth of no-op skips, this write needs to be
           // durably landed before the tick "completes" rather than racing

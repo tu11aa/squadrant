@@ -29,6 +29,8 @@ import {
   removeGeneratedWorktreeFiles,
   TERMINAL_STATES,
   crewSessionName,
+  workspaceTitle,
+  workspaceTitles,
   resolveRouterModel,
   type ThinkingLevel,
   type BackendMode,
@@ -77,6 +79,7 @@ export { FIRST_TURN_INLINE_MAX_BYTES } from "./first-turn-spill.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
 import { writeInitPrompt, taskStateDir, briefDir } from "./first-turn-init.js";
 import { readTaskBrief } from "./task-brief.js";
+import { claimResume, clearForReopen } from "./session-alive.js";
 import type { PeerFirstTurnResult } from "./peer-first-turn.js";
 
 import {
@@ -165,6 +168,8 @@ export interface CrewSpawnInput {
    *  enabling the crew to `Read ./<basename>` without hunting the main checkout (#458).
    *  Ignored for --shared spawns and when absent. */
   taskFile?: string;
+  /** #1298: go on in this crew name's worktree when a first try left one. */
+  reuseWorktree?: boolean;
 }
 
 // ─── CrewSpawnDeps ───────────────────────────────────────────────────────────
@@ -387,7 +392,7 @@ async function runCodexInteractiveSpawn(o: {
   roleInstructions?: string;
   dispatchCrew: CrewSpawnDeps["dispatchCrew"];
   sendCodexFirstTurn: CrewSpawnDeps["sendCodexFirstTurn"];
-}): Promise<PaneRef> {
+}): Promise<SpawnedPane> {
   const rec = await o.dispatchCrew({
     provider: "codex",
     mode: "interactive",
@@ -412,12 +417,13 @@ async function runCodexInteractiveSpawn(o: {
   // #1100: awaited — the CLI exits right after the spawn, which used to drop both
   // the send and its failure notice; a miss is now reported like the other agents' (#466).
   const firstTurnText = o.firstTurn ?? o.task;
+  let warning: string | undefined;
   if (firstTurnText && firstTurnText !== "(interactive)") {
     await o.sendCodexFirstTurn(rec.id, frameFirstTurn(firstTurnText, { project: o.project, taskId: rec.id })).catch((e: unknown) => {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${o.name}' (${(e as Error).message}) — use 'squadrant crew send ${o.project} ${o.name}' to re-send the task.\n`);
+      warning = crewNotDelivered(o.project, o.name, (e as Error).message);
     });
   }
-  return { ...pane, title };
+  return { ...pane, title, ...(warning ? { warning } : {}) };
 }
 
 /** #892: the agent pane never reached a TUI (e.g. the launch command failed and
@@ -614,22 +620,39 @@ async function launchClaudeCrewPane(o: ClaudeCrewLaunch): Promise<{ pane: PaneRe
   return { pane, title, hooksInstalled, preLaunchScreen };
 }
 
+/** Agents with a dedicated launch branch in runCrewSpawn. */
+const CREW_LAUNCHER_AGENTS = ["claude", "codex", "opencode"];
+
 // ─── runCrewSpawn ─────────────────────────────────────────────────────────────
 
 export async function runCrewSpawn(
   input: CrewSpawnInput,
   config: SquadrantConfig,
   deps: CrewSpawnDeps,
-): Promise<PaneRef> {
+): Promise<SpawnedPane> {
+  const claims: (() => void)[] = [];
+  try {
+    return await spawnCrew(input, config, deps, claims);
+  } finally {
+    claims.forEach((release) => release());
+  }
+}
+
+async function spawnCrew(
+  input: CrewSpawnInput,
+  config: SquadrantConfig,
+  deps: CrewSpawnDeps,
+  claims: (() => void)[],
+): Promise<SpawnedPane> {
   const proj = config.projects[input.project];
   if (!proj) {
     throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
   }
 
-  const captain = await deps.runtime.status(proj.captainName);
+  const captain = await deps.runtime.status(workspaceTitles(input.project, proj));
   if (!captain) {
     throw new Error(
-      `Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${input.project}' first.`,
+      `Workspace '${workspaceTitle(input.project, proj)}' is not running. Run 'squadrant launch ${input.project}' first.`,
     );
   }
 
@@ -639,7 +662,7 @@ export async function runCrewSpawn(
     const wantTitle = titleFor(input.project, input.name);
     if (existingTitles.includes(wantTitle)) {
       throw new Error(
-        `Crew '${input.name}' already exists for ${input.project}. Use 'squadrant crew send ${input.project} ${input.name}' to send a follow-up, or pick a different --name.`,
+        `Crew '${input.name}' already exists for ${input.project}. Use 'squadrant crew send ${input.project} ${input.name}' to send a follow-up ('squadrant crew resume ${input.project} ${input.name}' if its agent has ended), or pick a different --name.`,
       );
     }
   }
@@ -665,6 +688,15 @@ export async function runCrewSpawn(
     );
   }
 
+  // Fail closed, before any worktree or tab exists: an agent without a launcher below would run outside its
+  // worktree with no task record.
+  if (!deps.resolveAgent(requestedAgent)) {
+    throw new Error(`Unknown agent '${requestedAgent}'. Known: claude, codex, gemini, opencode.`);
+  }
+  if (!CREW_LAUNCHER_AGENTS.includes(requestedAgent)) {
+    throw new Error(`Agent '${requestedAgent}' has no crew launcher. Crews run on ${CREW_LAUNCHER_AGENTS.join(", ")}; pick one with --agent.`);
+  }
+
   // Crews run in an isolated worktree+branch by default so multiple parallel
   // crews never collide on a shared HEAD (#296). Pass shared:true (CLI: --shared)
   // for small/one-off tasks that should run on the root checkout.
@@ -681,6 +713,7 @@ export async function runCrewSpawn(
         project: input.project,
         name,
         base,
+        ...(input.reuseWorktree ? { reuse: true } : {}),
       })
     : proj.path;
 
@@ -701,10 +734,7 @@ export async function runCrewSpawn(
   }
 
   const agentName = requestedAgent;
-  const agent = deps.resolveAgent(agentName);
-  if (!agent) {
-    throw new Error(`Unknown agent '${agentName}'. Known: claude, codex, gemini, opencode.`);
-  }
+  const agent = deps.resolveAgent(agentName)!;
 
   const crewRoleCfg = config.defaults.roles?.crew;
   const roleBackend = crewRoleCfg && crewRoleCfg.agent === agent.name ? crewRoleCfg.backend : undefined;
@@ -738,10 +768,6 @@ export async function runCrewSpawn(
   }
 
   const promptFile = path.join(TEMPLATES_DIR, `crew.${agent.templateSuffix}.md`);
-  // Claude crews run interactively (no -p) so the session stays alive between
-  // turns; the task is sent via cmux after the CLI boots. Other agents that
-  // don't yet honor `interactive` will keep their existing print-mode shape.
-  const interactive = agent.name === "claude" || agent.name === "opencode";
   // Honor configured model routing only when the spawn agent matches the
   // configured role agent — model names are agent-specific. Cross-agent crews
   // fall back to the agent's own default to avoid passing an invalid model arg.
@@ -775,6 +801,8 @@ export async function runCrewSpawn(
     // Pre-generated so the TaskRecord knows the session (and its transcript)
     // from dispatch; passed as --session-id at launch.
     const sessionId = randomUUID();
+    // #1311: until claude is up its tab holds only a shell, which a resume would close as a dead one.
+    claims.push(claimResume(sessionId, `Crew '${name}'`, "started"));
 
     const rec = await deps.dispatchCrew({
       provider: "claude",
@@ -864,14 +892,12 @@ export async function runCrewSpawn(
       : await scrapeDelivered;
     cancelHookPoll.stopped = true;
     if (agentNotStarted) await failAgentNotStarted(deps, input.project, rec.id, name, agent.name);
-    if (!delivered) {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${name}' — use 'squadrant crew send ${input.project} ${name}' to re-send the task.\n`);
-    } else if (!hooksInstalled) {
+    if (delivered && !hooksInstalled) {
       // #472: hooks unavailable — scrape is the only confirmation source for this crew.
       await deps.emitEvent?.(input.project, { type: "task.first-turn.confirmed", id: rec.id });
     }
     // When hooksInstalled=true: UserPromptSubmit hook stamps firstTurnConfirmedAt.
-    return { ...pane, title };
+    return { ...pane, title, ...(delivered ? {} : { warning: crewNotDelivered(input.project, name) }) };
   }
 
   // Opencode crews route through the control-plane daemon so the captain learns
@@ -954,36 +980,12 @@ export async function runCrewSpawn(
     } satisfies TurnAcceptanceConfig);
     if (opencodeResult.agentNotStarted) await failAgentNotStarted(deps, input.project, rec.id, name, agent.name);
     // #466: surface non-delivery; emit confirmed event on success.
-    if (!opencodeResult.delivered) {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${name}' — use 'squadrant crew send ${input.project} ${name}' to re-send the task.\n`);
-    } else {
-      await deps.emitEvent?.(input.project, { type: "task.first-turn.confirmed", id: rec.id });
-    }
-    return { ...pane, title };
+    if (opencodeResult.delivered) await deps.emitEvent?.(input.project, { type: "task.first-turn.confirmed", id: rec.id });
+    return { ...pane, title, ...(opencodeResult.delivered ? {} : { warning: crewNotDelivered(input.project, name) }) };
   }
 
-  // Generic / fallback branch — agents that don't yet have a first-class branch.
-  const cliCommand = agent.buildCommand({
-    prompt: input.task,
-    workdir: spawnCwd,
-    role: "crew",
-    promptFile,
-    interactive,
-    model: crewModel,
-  });
-  const direction: PanePlacement = input.direction ?? "tab";
-  const title = titleFor(input.project, name);
-  const pane = await deps.runtime.newPane({ workspaceId: captain.id, direction, title });
-  await deps.runtime.sendToPane(pane, boundedLaunchLine(niceCrewCommand(cliCommand)));
-  if (interactive) {
-    const preLaunchScreen = (await deps.runtime.readPaneScreen(pane)) ?? "";
-    const genericResult = await deps.sendFirstTurn(pane, frameFirstTurn(firstTurnTask, { project: input.project }), preLaunchScreen);
-    // Generic branch has no daemon task record — only warn on non-delivery.
-    if (!genericResult.delivered) {
-      process.stderr.write(`⚠️  First turn not delivered for crew '${name}' — use 'squadrant crew send ${input.project} ${name}' to re-send the task.\n`);
-    }
-  }
-  return { ...pane, title };
+  // Unreachable: every agent in CREW_LAUNCHER_AGENTS returned above.
+  throw new Error(`Agent '${agentName}' has no crew launcher.`);
 }
 
 // ─── runCrewResume (#1064) ────────────────────────────────────────────────────
@@ -998,6 +1000,10 @@ export interface CrewResumeInput {
 }
 
 export interface CrewResumeDeps extends Pick<CrewSpawnDeps, "runtime" | "resolveAgent" | "writeSettingsLocal" | "writeRouterSettings" | "routerCredentials" | "watchClaudeBoot"> {
+  /** #1306: does an agent process run this session id right now? */
+  agentRuns?(sessionId: string): boolean;
+  /** Resolves once nothing is closing this crew: a closing that runs now removes the worktree it would open in. */
+  waitForClosing?(taskId: string): Promise<void>;
   listTasks(project: string): Promise<TaskRecord[]>;
   emitEvent(project: string, event: ControlEvent): Promise<void>;
 }
@@ -1024,26 +1030,41 @@ export async function runCrewResume(
   config: SquadrantConfig,
   deps: CrewResumeDeps,
 ): Promise<{ pane: PaneRef & { title: string }; task: TaskRecord; state: "awaiting-input" | "working" }> {
+  const claims: (() => void)[] = [];
+  try {
+    return await resumeCrew(input, config, deps, claims);
+  } finally {
+    claims.forEach((release) => release());
+  }
+}
+
+async function resumeCrew(
+  input: CrewResumeInput,
+  config: SquadrantConfig,
+  deps: CrewResumeDeps,
+  claims: (() => void)[],
+): Promise<{ pane: PaneRef & { title: string }; task: TaskRecord; state: "awaiting-input" | "working" }> {
   const proj = config.projects[input.project];
   if (!proj) throw new Error(`Project '${input.project}' not found. Run 'squadrant projects list'.`);
-  const captain = await deps.runtime.status(proj.captainName);
+  const captain = await deps.runtime.status(workspaceTitles(input.project, proj));
   if (!captain) {
-    throw new Error(`Captain workspace '${proj.captainName}' is not running. Run 'squadrant launch ${input.project}' first.`);
+    throw new Error(`Workspace '${workspaceTitle(input.project, proj)}' is not running. Run 'squadrant launch ${input.project}' first.`);
   }
   const tasks = await deps.listTasks(input.project);
   const task = findCrewTask(tasks, input.target);
   if (!task) throw new Error(`No crew task '${input.target}' in ${input.project}. Run 'squadrant crew tasks ${input.project}'.`);
   const name = task.name;
   if (!name) throw new Error(`Task ${task.id.slice(0, 8)} has no crew name (recorded before names existed), so it cannot be reopened as a crew tab.`);
-  if (await findCrewPane(deps.runtime, captain.id, input.project, name)) {
-    throw new Error(`Crew '${name}' is already open. Use 'squadrant crew send ${input.project} ${name}'.`);
-  }
   if (task.provider !== "claude") {
     throw new Error(`Crew '${name}' runs ${task.provider}; squadrant can resume only claude crews (a recorded session to reopen) today. Spawn a new crew instead.`);
   }
   if (!task.sessionId || !task.messagingSocketPath) {
     throw new Error(`Crew '${name}' has no recorded ${task.sessionId ? "messaging socket" : "session id"} (spawned before v0.32), so it cannot be resumed. Spawn a new crew instead.`);
   }
+  claims.push(claimResume(task.sessionId, `Crew '${name}'`));
+  await deps.waitForClosing?.(task.id);
+  const tab = await findCrewPane(deps.runtime, captain.id, input.project, name);
+  await clearForReopen(deps, { what: `Crew '${name}'`, sessionId: task.sessionId, tab: tab ?? undefined });
   // maxCrew counts live crew tabs; operator-held crews are not counted (same rule as `crew list`).
   const held = new Set(tasks.filter((t) => t.operatorHold && t.name).map((t) => t.name!));
   const live = (await listCrewPanes(deps.runtime, captain.id, input.project)).filter((p) => !held.has(nameFromTitle(input.project, p.title!)));
@@ -1083,6 +1104,11 @@ export async function runCrewResume(
 
   ensureSocksDir();
   fs.rmSync(task.messagingSocketPath, { force: true });
+  // The record is open again by now: a launch that fails must not leave it looking so.
+  const failed = async (e: unknown): Promise<never> => {
+    await deps.emitEvent(input.project, { type: "task.failed", id: task.id, error: `resume failed: ${(e as Error).message}` }).catch(() => {});
+    throw e;
+  };
   const { pane, title } = await launchClaudeCrewPane({
     config, deps, agent, project: input.project, name, taskId: task.id, cwd, workspaceId: captain.id,
     direction: input.direction ?? "tab", promptFile: path.join(TEMPLATES_DIR, `crew.${agent.templateSuffix}.md`),
@@ -1091,12 +1117,18 @@ export async function runCrewResume(
     backend, routerEnv, crewModel, crewThinking,
     ...(initPromptFile ? { initPromptFile } : {}),
     ...(fs.existsSync(bDir) ? { addDirs: [bDir] } : {}),
-  });
+  }).catch(failed);
   const boot = deps.watchClaudeBoot
     ? await deps.watchClaudeBoot({ pane, messagingSocketPath: task.messagingSocketPath }).catch(() => ({ booted: false, agentNotStarted: false }))
     : { booted: true };
   if (boot.agentNotStarted) await failAgentNotStarted(deps, input.project, task.id, name, "claude");
-  if (!boot.booted) process.stderr.write(`⚠️  Crew '${name}' resumed but claude has not registered yet — check 'squadrant crew read ${input.project} ${name}'.\n`);
+  if (!boot.booted) {
+    // Same rule as a side resume. The task is not failed: a claude that comes up late goes on in it.
+    if (!deps.agentRuns?.(task.sessionId)) {
+      throw new Error(`claude did not come up in the tab '${title}'; look at that tab for its own message. The crew task stays ${state}, so a claude that comes up late goes on there.`);
+    }
+    process.stderr.write(`⚠️  Crew '${name}' resumed but claude has not registered yet — check 'squadrant crew read ${input.project} ${name}'.\n`);
+  }
   return { pane: { ...pane, title }, task, state };
 }
 
@@ -1112,6 +1144,16 @@ export async function runCrewResume(
 function pickMostRecentTask(tasks: TaskRecord[]): TaskRecord {
   return tasks.reduce((a, b) => ((b.createdAt ?? 0) > (a.createdAt ?? 0) ? b : a));
 }
+
+/** A session that was opened; `warning` says it is open without what it was started for. */
+export type SpawnedPane = PaneRef & { warning?: string };
+
+/** The success reply of `crew spawn` / `side spawn` and their MCP tools. */
+export const spawnedText = (what: "Crew" | "Side session" | "Captain", p: { title?: string; surfaceId: string; warning?: string }): string =>
+  [`✔ ${what} '${p.title}' spawned (${p.surfaceId})`, ...(p.warning ? [`⚠️  ${p.warning}`] : [])].join("\n");
+
+const crewNotDelivered = (project: string, name: string, why?: string): string =>
+  `First turn not delivered to crew '${name}'${why ? ` (${why})` : ""}: it is open but does not have its task. Send it with: squadrant crew send ${project} ${name} "<the task>"`;
 
 /** #1073: how far a `crew send` got. Absent = delivered and confirmed. */
 export type SendDelivery = "queued" | "unconfirmed";
@@ -1395,7 +1437,8 @@ export async function runCrewClose(
     /** Injectable for tests; defaults to a real delay. */
     sleep?: (ms: number) => Promise<void>;
   },
-  opts?: { force?: boolean }
+  /** `keepWorktree`: only the session ends; what is in its worktree is no reason to refuse. */
+  opts?: { force?: boolean; keepWorktree?: boolean }
 ): Promise<void> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   // resolveCaptainWorkspace already validated the project exists; reload for its
@@ -1446,7 +1489,7 @@ export async function runCrewClose(
   }
 
   // Pre-check dirty worktree before ANY mutation (#649)
-  if (worktreeCwd && projRoot) {
+  if (worktreeCwd && projRoot && !opts?.keepWorktree) {
     const dirty = worktreeDirtyFiles(worktreeCwd);
     if (dirty.length > 0 && !opts?.force) {
       const transcriptStr = buildRecoveryHint(sessId, provider, worktreeCwd, project, name);
@@ -1487,10 +1530,12 @@ export async function runCrewClose(
   // children / clean the worktree. Only a genuine miss (no pane AND no daemon
   // task) is a typo → surface the not-found error.
   const crew = await findCrewPane(runtime, workspaceId, project, name);
+  let tabLeft: Error | undefined;
   if (crew) {
     try {
       await runtime.closePane(crew);
     } catch (e) {
+      tabLeft = e as Error;
       process.stderr.write(`(pane close failed: ${(e as Error).message})\n`);
     }
   } else if (taskId === undefined) {
@@ -1506,7 +1551,7 @@ export async function runCrewClose(
   // Auto-clean the crew's worktree AFTER its processes are gone, so we don't
   // yank a dir out from under a live shell. Best-effort: a failed removal must
   // not break close (the branch is preserved regardless).
-  if (worktreeCwd && projRoot) {
+  if (worktreeCwd && projRoot && !opts?.keepWorktree) {
     // #1064: the branch the crew left checked out, so `crew resume` recreates the worktree on it.
     const branch = worktreeBranch(worktreeCwd);
     if (branch && taskId) writeCrewResumeInfo(project, taskId, { branch });
@@ -1522,6 +1567,8 @@ export async function runCrewClose(
   if (hint) {
     process.stdout.write(hint);
   }
+  // The cleanup above is done either way; a tab that is still there is not a close that worked.
+  if (tabLeft) throw new Error(`Crew '${name}' was closed on the record, but its tab could not be closed: ${tabLeft.message}`);
 }
 
 export async function runCrewList(

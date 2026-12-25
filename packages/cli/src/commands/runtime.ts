@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { queueIfCaptainUnreachable } from "../lib/queue-if-unreachable.js";
-import { loadConfig } from "@squadrant/shared";
+import { loadConfig, workspaceTitle, workspaceTitles } from "@squadrant/shared";
 import { currentSenderLabel } from "../lib/sender-label.js";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { RuntimeDriver } from "@squadrant/workspaces";
@@ -16,6 +16,8 @@ export function buildRegistry(): RuntimeRegistry {
 export interface ResolvedTarget {
   driver: RuntimeDriver;
   workspaceName: string;
+  /** Every title the workspace may be open under (default: `workspaceName`). */
+  titles?: readonly string[];
 }
 
 export function resolveTarget(
@@ -39,12 +41,13 @@ export function resolveTarget(
   }
   return {
     driver: registry.forProject(target, config),
-    workspaceName: proj.captainName,
+    workspaceName: workspaceTitle(target, proj),
+    titles: workspaceTitles(target, proj),
   };
 }
 
 export async function needRef(resolved: ResolvedTarget): Promise<string> {
-  const ref = await resolved.driver.status(resolved.workspaceName);
+  const ref = await resolved.driver.status(resolved.titles ?? resolved.workspaceName);
   if (!ref) {
     throw new Error(`Workspace '${resolved.workspaceName}' is not running`);
   }
@@ -58,13 +61,13 @@ runtimeCommand
   .command("status")
   .description("Print 'running' or 'stopped' for a target; exit 0 if running, 1 if not")
   .argument("[target]", "Project name")
-  .option("--command", "Target the command workspace instead of a project captain")
+  .option("--command", "Target the command workspace instead of a project workspace")
   .action(async (target: string | undefined, opts: { command?: boolean }) => {
     const config = loadConfig();
     const registry = buildRegistry();
     try {
       const resolved = resolveTarget(registry, config, target, !!opts.command);
-      const ref = await resolved.driver.status(resolved.workspaceName);
+      const ref = await resolved.driver.status(resolved.titles ?? resolved.workspaceName);
       if (ref) {
         console.log("running");
         process.exit(0);
@@ -223,7 +226,7 @@ runtimeCommand
     const registry = buildRegistry();
     try {
       const resolved = resolveTarget(registry, config, target, !!opts.command);
-      const ref = await resolved.driver.status(resolved.workspaceName);
+      const ref = await resolved.driver.status(resolved.titles ?? resolved.workspaceName);
       if (!ref) {
         console.log(chalk.yellow(`Workspace '${resolved.workspaceName}' already stopped`));
         return;

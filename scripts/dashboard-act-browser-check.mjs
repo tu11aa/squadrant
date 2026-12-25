@@ -25,7 +25,7 @@ process.env.SQUADRANT_CONFIG = join(dir, "config.json");
 writeFileSync(process.env.SQUADRANT_CONFIG, JSON.stringify({ defaults: {}, projects: { alpha: { path: dir, captainName: "alpha", spokeVault: join(dir, "workspace", "alpha"), host: "local" } } }));
 mkdirSync(join(dir, "workspace", "alpha", "x"), { recursive: true });
 const { startWebServer } = await import("../packages/web/dist/web-server.js");
-const { addItem, allRoots, loadKinds, openStore, workspacePanel } = await import("../packages/workspace-catalog/dist/index.js");
+const { addItem, allRoots, loadKinds, openStore, scan, workspacePanel } = await import("../packages/workspace-catalog/dist/index.js");
 
 /** Every way a page can send something without being asked: fetch, beacon, form. */
 const attack = (target, from) => `<!doctype html><body><iframe name="sink"></iframe>
@@ -85,6 +85,7 @@ for (const [how, run] of [["fetch", () => fetch(url, { method: "POST", headers: 
   const kinds = loadKinds();
   const ctx = { store: openStore(), kinds, roots: allRoots(kinds, ["alpha"]), by: "user:t", now: () => new Date() };
   const item = addItem(ctx, file, { kind: "research" });
+  scan(ctx); // just checked, so the Documents page posts nothing of its own when it is opened
   ctx.store.close();
   return item.id;
 }

@@ -2653,3 +2653,52 @@ describe("named-session input box (top rule carries the session name)", () => {
     expect(parseDraftFromScreen(screen.replace(/❯[^\S\n]*\n/, "❯ half-typed\n"))).toBe("half-typed");
   });
 });
+
+describe("workspace and slot tab titles", () => {
+  const driver = createCmuxDriver();
+  let cmds: string[][];
+  const cmux = (wsTitle: string, tabs: string[]) => {
+    cmds = [];
+    execFileMock.mockReset().mockImplementation((_b: string, args: string[]) => {
+      cmds.push(args);
+      if (args[0] === "workspace" && args[1] === "list") return wsListJson({ ref: "workspace:1", title: "other" }, { ref: "workspace:2", title: wsTitle });
+      if (args[0] === "tree") return treeJson("workspace:2", ...tabs.map((title, i) => ({ ref: `surface:${i + 1}`, title })));
+      return "";
+    });
+  };
+  const sentTo = () => cmds.filter((a) => a[0] === "send").map((a) => a[a.indexOf("--surface") + 1]);
+  const TABS = ["🔧 shop:api", "⚓ shop:t1-fix-login", "🔍 shop:research-1"];
+
+  it("status finds a workspace by any of its titles, the first title first", async () => {
+    for (const open of ["⚓ shop-workspace", "⚓ shop-captain", "shop-captain"]) {
+      cmux(open, []);
+      expect(await driver.status(["⚓ shop-workspace", "⚓ shop-captain", "shop-captain"])).toMatchObject({ id: "workspace:2", name: open });
+    }
+    expect(await driver.status(["⚓ nope-workspace"])).toBeNull();
+  });
+  it("send reaches the slot's tab when its title is not the workspace's, and when it is the old one", async () => {
+    for (const [ws, tab] of [["⚓ shop-workspace", "⚓ shop:commander"], ["Shop", "⚓ shop:captain"], ["⚓ shop-captain", "⚓ shop-captain"]]) {
+      cmux(ws, [...TABS, tab]);
+      await driver.send("workspace:2", "hello");
+      expect(sentTo()).toEqual(["surface:4"]);
+    }
+  });
+  it("send refuses rather than type into whichever crew tab has the focus", async () => {
+    cmux("⚓ shop-workspace", TABS);
+    await expect(driver.send("workspace:2", "hello")).rejects.toThrow(/nothing sent/);
+    expect(sentTo()).toEqual([]);
+  });
+  it("spawn gives the first tab its own title and pins both", async () => {
+    cmux("x", []);
+    const base = execFileMock.getMockImplementation()!;
+    execFileMock.mockImplementation((b: string, args: string[]) => {
+      const out = base(b, args);
+      return args[1] === "create" ? "OK workspace:2" : args[0] === "tree" ? 'surface surface:7 [terminal] "zsh"' : out;
+    });
+    await driver.spawn({ name: "⚓ shop-workspace", tabTitle: "⚓ shop:commander", workdir: "/p", command: "x", pinToTop: true });
+    const lines = cmds.map((a) => a.join(" "));
+    expect(lines).toContain("workspace rename workspace:2 --title ⚓ shop-workspace");
+    expect(lines).toContain("rename-tab --workspace workspace:2 --surface surface:7 ⚓ shop:commander");
+    expect(lines.filter((l) => l.endsWith("--action pin"))).toHaveLength(2);
+  });
+});

@@ -746,40 +746,19 @@ When the user gives a task for a project:
 ### 1. Identify project
 Match to `~/.config/squadrant/config.json`.
 
-### 2. Check for captain workspace
+### 2. Launch or reuse the workspace
 ```bash
-squadrant runtime list
+squadrant launch <project> --headless
 ```
-**CRITICAL:** Match the EXACT `captainName` from config. `Brove` ≠ `⚓ brove-captain`.
+It finds the project's workspace under its current or an older title, leaves a session of today running, and closes and reopens one from a previous day (`↻ new day — starting fresh session`). Never look for the workspace by a title of your own making, and never open one by hand: a second one next to it splits the project.
 
-### 3. Freshness gate (run BEFORE deciding to reuse)
-A name match is **not** sufficient — the workspace may be holding a session from a previous day. Check `sessions.json` against today before reusing:
-```bash
-TODAY=$(date +%Y-%m-%d)
-LAST=$(python3 -c "import json; d=json.load(open('$HOME/.config/squadrant/sessions.json')); print(d.get('workspaces',{}).get('{captainName}',{}).get('lastLaunched',''))" 2>/dev/null)
-[ "$LAST" = "$TODAY" ] && echo "fresh" || echo "stale"
-```
-- `fresh` → reuse the existing workspace, proceed to step 5.
-- `stale` (or no entry) → close the existing workspace, then go to step 4 to respawn so `spawn-workspace.sh` runs its `↻ new day — starting fresh session` path:
-  ```bash
-  squadrant runtime stop <project>
-  ```
-
-Never skip this gate when a workspace was found by name — that's how stale captains get reused.
-
-### 4. Spawn captain (missing or stale)
-```bash
-~/.config/squadrant/scripts/spawn-workspace.sh "{captainName}" "{projectPath}"
-```
-Wait a few seconds, then `squadrant runtime list` again to get its ref. Confirm the spawn logged `↻ new day — starting fresh session` (or a clean first-launch) before sending work.
-
-### 5. Send the task
+### 3. Send the task
 ```bash
 squadrant runtime send <project> "Task description with all context"
 ```
 
-### 6. Report back
-"Delegated to {captainName}."
+### 4. Report back
+"Delegated to the captain of <project>." (`squadrant commander status` says if a commander sits there instead.)
 
 ## Checking Status
 
@@ -1802,7 +1781,7 @@ If the topic already contains all of this, it confirms and proceeds. Otherwise i
 1. Side session produces a result (root cause / artifact).
 2. Session asks: "Notify the primary captain now? (y/n)"
 3. On yes:
-   - Writes durable record: {spokeVault}/side-handoffs/<topic>.md
+   - Writes the full report into the project's workspace: `record-side-handoff.sh <workspace> <topic> <role> "<summary>" - <<'SIDE_REPORT'` (the script asks `squadrant workspace new` for the path and prints it)
    - Sends: squadrant runtime send <project> "🗒 Side handoff [<role>] — <topic> ..."
 4. Primary captain receives handoff delivered daemon-direct via cmux (#332).
 5. Captain does NOT auto-spawn a crew — waits for user's go.
@@ -1815,6 +1794,7 @@ If the topic already contains all of this, it confirms and proceeds. Otherwise i
 Summary: <one-line summary>
 Artifacts: <gh issue #NNN | spec: path/to/file.md | …>
 Next: <recommended next action>
+Report: <the path the script printed>
 ```
 
 ### Structured handoff format (debug)
@@ -1824,7 +1804,15 @@ Next: <recommended next action>
 Root cause: <one-line root cause>
 Artifacts: <failing test path | instrumentation: <file> | draft patch: scratch branch crew/<name> | issue #NNN>
 Next: <what a crew should implement to fix this>
+Report: <the path the script printed>
 ```
+
+### The full report
+
+The message above stays short; the report holds the whole result, so the operator can find later what was decided and where the documents are. Write it in plain words, not as a transcript, and leave out a section with nothing in it.
+
+- Research: Decided (each decision with its reason, and who decided), Findings, Rejected options, Documents and issues (path or link, one line on each), Open questions, Next step.
+- Debug: Root cause, Evidence, How to reproduce, Rejected causes, Documents, patches and issues, Next step.
 
 ## Spawn by the primary captain
 
@@ -1913,7 +1901,6 @@ Skip if the repo already has content or the user wants to scaffold separately.
 
 ```bash
 squadrant projects add <repo-name> <parent-dir>/<repo-name> \
-  --captain "⚓ <repo-name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```
@@ -1973,7 +1960,6 @@ Then decide:
 
 ```bash
 squadrant projects add <name> <path> \
-  --captain "⚓ <name>-captain" \
   [--group <group-name>] \
   [--group-role "<role description>"]
 ```

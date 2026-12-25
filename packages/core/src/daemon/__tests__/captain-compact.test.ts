@@ -485,6 +485,29 @@ describe("captain compact via the plugin module", () => {
     expect(notices).toEqual([]);
   });
 
+  it("#1306: a failed module compact still says NOT RUN when a restart took the hold", async () => {
+    const p = picked();
+    const notices: string[] = [];
+    const hold = createCaptainHold({ now: () => 1000 }); // the harness clock
+    const h = harness({ screens: [IDLE], hold, plugin: route(p.offer).plugin, notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.tick(); await h.c.tick();
+    hold.set("demo", "restart");
+    p.resolve({ status: "failed", reason: "session ended" });
+    await flush();
+    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — session ended. Nothing was compacted."]);
+    expect(hold.reason("demo")).toBe("restart");
+  });
+
+  it("#1306: a daemon that stops says which queued compact will never run, once", async () => {
+    const notices: string[] = [];
+    const h = harness({ screens: [IDLE], notify: (_p, t) => { notices.push(t); } });
+    h.c.request("demo");
+    await h.c.abandon(); await h.c.abandon();
+    expect(notices).toEqual(["CAPTAIN COMPACT NOT RUN — the daemon stopped before it ran. Nothing was compacted."]);
+    expect(h.c.pendingCount()).toBe(0);
+  });
+
   it("a done result after the hold lapsed sends one DONE (late) correction and resumes", async () => {
     const p = picked();
     const notices: string[] = [];
@@ -659,7 +682,7 @@ describe("captain compact typed path with the module's input state", () => {
 });
 
 describe("deliverCompactResume (#1100)", () => {
-  const mk = (sendOverChannel: () => Promise<{ handled: boolean }>) => ({ sendOverChannel, enqueue: vi.fn(async () => 1), log: vi.fn() });
+  const mk = (sendOverChannel: Parameters<typeof deliverCompactResume>[2]["sendOverChannel"]) => ({ sendOverChannel, enqueue: vi.fn(async () => 1), log: vi.fn() });
 
   it("a channel that takes the message leaves the mailbox alone", async () => {
     const d = mk(async () => ({ handled: true }));
@@ -669,6 +692,12 @@ describe("deliverCompactResume (#1100)", () => {
 
   it("a channel that does not take it puts it in the mailbox instead of only logging", async () => {
     const d = mk(async () => ({ handled: false }));
+    await deliverCompactResume("p", "resume", d);
+    expect(d.enqueue).toHaveBeenCalledWith("p", "resume");
+  });
+
+  it("a held message goes to the mailbox, which offers it until it arrives (#1266)", async () => {
+    const d = mk(async () => ({ handled: true, outcome: { status: "held", via: "claude-peer", reason: "approval", msgId: "m" } }));
     await deliverCompactResume("p", "resume", d);
     expect(d.enqueue).toHaveBeenCalledWith("p", "resume");
   });

@@ -11,10 +11,14 @@ import { resolveRouterCredentials } from "../router/credentials.js";
 import { reloadDaemonConfig } from "./config-reload.js";
 import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 import { parseThreadRef } from "../plugin-control/thread-rpc.js";
+import { plannerRequest } from "../planner/requests.js";
+import { captainTabTitle } from "@squadrant/shared";
+import { tabOf } from "../planner/board.js";
+import { slotRoleOf } from "../daemon-config.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
-  buildHealth: (project?: string) => ComponentHealth[];
+  buildHealth: (project?: string) => ComponentHealth[] | Promise<ComponentHealth[]>;
   /** Gather full snapshot inputs (all I/O). */
   gatherSnapshotInputs: (now: number) => Promise<DaemonSnapshotInputs>;
   /** Cancel pending gate-promotion timers when a client attaches. */
@@ -23,15 +27,33 @@ export interface ServerHandlers {
   broadcast: (taskId: string, f: AttachFrame) => void;
 }
 
+function assertDispatchRecord(r: any): void {
+  const bad = ["id", "project", "provider", "mode", "state", "task"].filter((k) => typeof r?.[k] !== "string" || !r[k]);
+  if (typeof r?.createdAt !== "number") bad.push("createdAt");
+  if (typeof r?.lastHeartbeat !== "number") bad.push("lastHeartbeat");
+  if (!Array.isArray(r?.attempts)) bad.push("attempts");
+  if (bad.length) throw new Error(`dispatch: the record's ${bad.join(", ")} ${bad.length === 1 ? "is" : "are"} missing or not valid`);
+}
+
 export function createServer(
   ctx: DaemonContext,
   handlers: ServerHandlers,
 ) {
   const { store, log, attachConns } = ctx;
   const { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast } = handlers;
+  /** A session that holds a task (`<project>/<task>`) is called what its tab is called. */
+  const taskLabel = (project: string, paneKey: string): string => {
+    // A captain without a task (#1317) has no record to ask for, also where the commander is off.
+    if (paneKey.startsWith("side:")) return captainTabTitle(project, paneKey.slice(`side:${project}/`.length));
+    const key = paneKey.replace(/^task:/, "");
+    const t = ctx.planner?.task(project, key.slice(project.length + 1));
+    return (t && tabOf(t)) ?? key;
+  };
 
   return startServer(ctx.sockPath, {
     handler: async (msg: any) => {
+      // A malformed record would be stored and then break every sweep that reads it.
+      if (msg.kind === "dispatch") assertDispatchRecord(msg.record);
       if (msg.kind === "seed") { store.put(msg.record); return { ok: true }; }
       // Crew-close teardown for codex: the cmux pane only hosts the `crew attach`
       // renderer — the thread lives on the shared app-server, so closing the pane
@@ -61,11 +83,13 @@ export function createServer(
             const restart = a.role === "captain" ? ctx.captainRestartState?.(a.project) : undefined;
             return {
               ...a,
-              label: a.role === "captain" ? "captain" : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
+              label: a.role === "captain" ? slotRoleOf(a.project) : a.role === "task" ? taskLabel(a.project, a.paneKey) : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
               ...(restart ? { restart } : {}),
             };
           });
       }
+      // #1298: the one read, the one door, and what the CLI and the hooks report about sessions that hold a task.
+      if (typeof msg.kind === "string" && msg.kind.startsWith("planner-")) return plannerRequest(ctx, msg);
       // #1179: why captain delivery is held — senders that bypass the mailbox (ping, Telegram) queue during a restart.
       if (msg.kind === "captain-hold") {
         return { reason: ctx.captainHoldReason?.(msg.project as string) ?? null };
@@ -74,6 +98,12 @@ export function createServer(
       if (msg.kind === "captain-restart") {
         if (!ctx.requestCaptainRestart) throw new Error("captain restart needs the cmux runtime — the daemon has no pane driver");
         return ctx.requestCaptainRestart(msg.project as string, { fresh: !!msg.fresh, timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : undefined });
+      }
+      // #1317: an ordinary session becomes a captain without a task, in its own tab once its turn ends.
+      if (msg.kind === "session-join") {
+        if (!ctx.joinSession) throw new Error("joining needs the cmux runtime — the daemon has no pane driver");
+        const text = (k: string): string => { const v = msg[k]; if (typeof v !== "string" || !v) throw new Error(`session-join: '${k}' must be a non-empty text`); return v; };
+        return ctx.joinSession(text("project"), { sessionId: text("sessionId"), ...(msg.name === undefined ? {} : { name: text("name") }), pane: { workspaceId: text("workspaceId"), surfaceId: text("surfaceId") } });
       }
       // #44 dashboard: read-only full system snapshot (Tier 0/1/2).
       if (msg.kind === "snapshot") {

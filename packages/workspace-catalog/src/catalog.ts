@@ -2,9 +2,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { workspaceRoot } from "@squadrant/shared";
+import { loadConfig, workspaceRoot } from "@squadrant/shared";
 import { fingerprint, innerOf, listFiles, type Fingerprint, type Inner } from "./fingerprint.js";
-import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, unitOf, type Kinds, type Root } from "./kinds.js";
+import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, STAGING, unitOf, type Kinds, type Root } from "./kinds.js";
 import { movedOutOf, movedTo } from "./move.js";
 import { catalogDir, mintId, type Store } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
@@ -38,7 +38,7 @@ export function locate(ctx: Pick<Ctx, "roots">, abs: string): Located | null {
 /** True for names the catalog leaves alone: tool folders anywhere, and squadrant's own state directly under a project. */
 export const isSkipped = (rel: string, mode: "managed" | "linked") => {
   const segs = rel.split("/").slice(1);
-  return segs.some((s) => SKIP_NAMES.has(s)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]));
+  return segs.some((s) => SKIP_NAMES.has(s) || s.startsWith(STAGING)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]));
 };
 
 /** When a change noticed now really happened: the file's own time if that is plausible. */
@@ -74,7 +74,9 @@ function checkKind(kinds: Kinds, kind: string): void {
 
 export interface AddOptions { kind?: string; project?: string; title?: string; meta?: Record<string, string>; supersedes?: string; proposeKind?: string;
   /** More features for it, beside the ones it has. */
-  features?: string[]; }
+  features?: string[];
+  /** More projects it is also for; a group name means the others of that group. */
+  also?: string[]; }
 
 function checkFeature(kinds: Kinds, project: string, feature: string): void {
   const known = Object.hasOwn(kinds.features, project) ? kinds.features[project] : [];
@@ -94,6 +96,40 @@ export function setFeatures(ctx: Ctx, id: string, features: string[]): Item {
   const i = must(ctx, id);
   for (const f of features) checkFeature(ctx.kinds, i.project, f);
   return ctx.store.update(id, { meta: { ...i.meta, features: [...new Set(features)].join(" ") } }, "updated", ctx.by, { features });
+}
+
+/** The projects a document is also for, besides its home project (meta.also). */
+export function alsoOf(i: Pick<Item, "project" | "meta">): string[] {
+  return (i.meta.also ?? "").split(" ").filter((p) => p && p !== i.project);
+}
+
+/** The projects of the workspace; an outside place of kinds.yaml is not one a document can be for. */
+const projectsOf = (ctx: Pick<Ctx, "roots">) => [...new Set(ctx.roots.filter((r) => !r.listed).map((r) => r.project))].sort();
+
+/** Project name to its group, as the config has it. */
+export const projectGroups = (): Record<string, string> =>
+  Object.fromEntries(Object.entries(loadConfig().projects).flatMap(([name, p]) => (p.group ? [[name, p.group]] : [])));
+
+/** Replaces the projects a document is also for. The file stays in its home project. */
+export function setAlso(ctx: Ctx, id: string, projects: string[]): Item {
+  const i = must(ctx, id);
+  // One already there stays allowed, so a project that left the config does not block the other changes.
+  const known = projectsOf(ctx), had = alsoOf(i);
+  for (const p of projects) if (!known.includes(p) && !had.includes(p)) throw new Error(`no project "${p}"; projects: ${known.join(", ")}`);
+  const also = [...new Set(projects)].filter((p) => p !== i.project);
+  return ctx.store.update(id, { meta: { ...i.meta, also: also.join(" ") } }, "updated", ctx.by, { also });
+}
+
+/** What `--also` means: a project by its name, else every project of a group. */
+function alsoNames(ctx: Ctx, names: string[]): string[] {
+  const projects = projectsOf(ctx), groups = projectGroups();
+  return names.flatMap((n) => {
+    if (projects.includes(n)) return [n];
+    const members = projects.filter((p) => groups[p] === n);
+    if (members.length) return members;
+    const known = [...new Set(Object.values(groups))].sort();
+    throw new Error(`no project or group "${n}"; projects: ${projects.join(", ")}; groups: ${known.join(", ") || "none"}`);
+  });
 }
 
 /** The outside place a document is in ("from" of its root, or that folder's name); null for the workspace and for links. */
@@ -162,6 +198,7 @@ export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
     }
     rememberInner(ctx.store, item.id, fp?.inner);
     if (o.features?.length) item = setFeatures(ctx, item.id, [...featuresOf(ctx.kinds, item), ...o.features]);
+    if (o.also?.length) item = setAlso(ctx, item.id, [...alsoOf(item), ...alsoNames(ctx, o.also)]);
     if (o.supersedes !== undefined) {
       supersede(ctx, item.id, o.supersedes);
       item = ctx.store.get(item.id)!;
@@ -241,7 +278,8 @@ export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project
   const movedHere = (i: Item) => i.mode !== "url" && (cameFrom.has(i.id) || (now !== null && inside(i.location, now)));
   const items: Item[] = [];
   const hidden = { superseded: 0, expired: 0, missing: 0 };
-  for (const i of ctx.store.list({ kind: o.kind, project: o.project })) {
+  for (const i of ctx.store.list({ kind: o.kind })) {
+    if (o.project !== undefined && i.project !== o.project && !alsoOf(i).includes(o.project)) continue;
     if ((o.feature !== undefined && !featuresOf(ctx.kinds, i).includes(o.feature)) || !(matches(i) || movedHere(i))) continue;
     if (o.all || (i.status === "current" && !i.missing)) items.push(i);
     else if (i.missing) hidden.missing++;
@@ -308,7 +346,7 @@ const slugOf = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(
  * Where a new document should be written: <project>/artifacts/<folder>/<feature>-<title>-<date>.<ext>. Creates the folder
  * only, and never answers a path that exists. date: false is for a document that stays alive (a plan, a decision log).
  */
-export function newPath(ctx: Ctx, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
+export function newPath(ctx: Pick<Ctx, "kinds" | "roots" | "now">, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
   checkKind(ctx.kinds, o.kind);
   if (o.kind === "link") throw new Error("a link has no file; save it with: squadrant workspace add <url> --project <project>");
   const root = ctx.roots.find((r) => r.project === o.project && !r.listed);

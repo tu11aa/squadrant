@@ -25,6 +25,8 @@ Current references that stay accurate as the project evolves.
 | [diagrams/2026-07-24-cmux-session-tracking-swimlane.html](diagrams/2026-07-24-cmux-session-tracking-swimlane.html) | cmux session tracking swimlane | Active |
 | [diagrams/2026-07-24-cmux-session-tracking-swimlane-vi.html](diagrams/2026-07-24-cmux-session-tracking-swimlane-vi.html) | Vietnamese companion | Active |
 | [diagrams/2026-12-20-workspace-catalog.html](diagrams/2026-12-20-workspace-catalog.html) | Workspace catalog: how documents get in, are found, expire and are deleted (#1268) | Active |
+| [diagrams/2026-12-24-commander.html](diagrams/2026-12-24-commander.html) | Commander: who starts whom, where a question goes, and what a task's stage and light say (#1298) | Active |
+| [diagrams/2026-12-24-planner-board.html](diagrams/2026-12-24-planner-board.html) | The board: what moving a card does, and what one change goes through (#1269) | Active |
 | [diagrams/2026-08-13-agent-control-channel.html](diagrams/2026-08-13-agent-control-channel.html) | Agent control channel design (#667) — claude/opencode native APIs as ground truth | Active |
 | [testing/crew-lifecycle-checklist.md](testing/crew-lifecycle-checklist.md) | Regression checklist — crew/daemon/delivery/template changes | Active (living) |
 
@@ -54,6 +56,8 @@ Specs for features currently in progress or governing active systems.
 | [specs/2026-08-06-crew-operator-takeover.md](specs/2026-08-06-crew-operator-takeover.md) | Crew operator takeover (`/takeover`, `/handback`) | Shipped — #649, v0.18.0 |
 | [specs/2026-08-13-agent-control-channel-design.md](specs/2026-08-13-agent-control-channel-design.md) | Agent control channel — native agent APIs as ground truth | Live — #667, `captainChannel=on` for claude (cutover 2026-08-20); opencode still shadow/off |
 | [specs/2026-12-20-workspace-module-design.md](specs/2026-12-20-workspace-module-design.md) | Workspace catalog design (`squadrant workspace`, Documents tab) | Built — #1268 |
+| [specs/2026-12-24-commander-design.md](specs/2026-12-24-commander-design.md) | Commander phase 1: a commander per project, a captain per task, task records and goals | Built — #1298 |
+| [specs/2026-12-24-planner-board-design.md](specs/2026-12-24-planner-board-design.md) | The board on the dashboard: a screen on the task records and goals | Built — #1269 |
 | [superpowers/specs/2026-06-18-docs-cleanup-and-refresh-design.md](superpowers/specs/2026-06-18-docs-cleanup-and-refresh-design.md) | Docs cleanup & refresh design | Shipped — superseded by this 2026-08-22 refresh pass |
 
 ---

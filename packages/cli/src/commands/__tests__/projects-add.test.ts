@@ -37,9 +37,10 @@ describe("projects add (#983)", () => {
 
     expect(fs.existsSync(state.hub)).toBe(false);
     const ws = path.join(process.env.SQUADRANT_WORKSPACE_DIR!, "demo");
-    expect(fs.readdirSync(ws).sort()).toEqual(["artifacts", "handoffs", "inbox", "side-handoffs"]);
+    expect(fs.readdirSync(ws).sort()).toEqual(["artifacts", "handoffs"]);
     // spokeVault stays in the entry as a deprecated alias (learnings/wiki until phase 4b).
-    const saved = state.saved as { projects: Record<string, { spokeVault: string }> };
+    const saved = state.saved as { projects: Record<string, { spokeVault: string; captainName: string }> };
+    expect(saved.projects.demo.captainName).toBe("⚓ demo-workspace");
     expect(saved.projects.demo.spokeVault).toBe(path.join(state.hub, "spokes", "demo"));
   });
 });
