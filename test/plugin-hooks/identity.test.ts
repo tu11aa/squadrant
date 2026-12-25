@@ -24,6 +24,13 @@ describe("buildHello", () => {
   it("captain project from pane key", () => {
     expect(buildHello(env({ SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:proj" }), {})).toMatchObject({ role: "captain", project: "proj", verbs: ["compact", "submit", "thread.open", "thread.park", "thread.close"] });
   });
+  it("a background or spare session says no hello, whatever role it inherited", () => {
+    const bg = { CLAUDE_CODE_SESSION_KIND: "bg" };
+    expect(buildHello(env({ ...bg, SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p" }), {})).toBeNull();
+    expect(buildHello(env({ ...bg, SQUADRANT_CREW_TASK_ID: "t" }), {})).toBeNull();
+    expect(buildHello(env({ ...bg, SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "p", SQUADRANT_SIDE_NAME: "s1" }), {})).toBeNull();
+    expect(buildHello(env({ ...bg, SQUADRANT_ROLE: "thread", SQUADRANT_THREAD_ID: "th", SQUADRANT_THREAD_PROJECT: "p" }), {})).toBeNull();
+  });
   it("none => null", () => {
     expect(buildHello(env({}), {})).toBeNull();
   });

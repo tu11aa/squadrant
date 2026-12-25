@@ -17,6 +17,9 @@ type Env = (k: string) => string | undefined;
 
 export function buildHello(env: Env, extra: { sessionId?: string; claudeVersion?: string }): PluginHello | null {
   const base = { protocol: 1, sessionId: extra.sessionId, claudeVersion: extra.claudeVersion };
+  // Claude Code's background supervisor keeps the env of the session that started it, so its background and spare
+  // sessions inherit SQUADRANT_*. A hello from one would take over the real session's requests (newest hello wins).
+  if (env("CLAUDE_CODE_SESSION_KIND") === "bg") return null;
   const taskId = env("SQUADRANT_CREW_TASK_ID");
   if (taskId) return { ...base, role: "crew", taskId, project: env("SQUADRANT_CREW_PROJECT"), verbs: ["compact", "submit"] };
   const role = env("SQUADRANT_ROLE");

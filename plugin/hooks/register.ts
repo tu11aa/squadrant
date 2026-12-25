@@ -159,7 +159,8 @@ export const register: Register = on => {
       const mine = ++generation
       const stopped = () => generation !== mine
       // $.env.get needs literal names, so each variable is spelled out.
-      const [taskId, crewProject, role, paneKey, side, sideProject, sideName, threadId, threadProject, stateDir, config, xdg, home] = await Promise.all([
+      const [sessionKind, taskId, crewProject, role, paneKey, side, sideProject, sideName, threadId, threadProject, stateDir, config, xdg, home] = await Promise.all([
+        $.env.get('CLAUDE_CODE_SESSION_KIND'),
         $.env.get('SQUADRANT_CREW_TASK_ID'),
         $.env.get('SQUADRANT_CREW_PROJECT'),
         $.env.get('SQUADRANT_ROLE'),
@@ -175,6 +176,7 @@ export const register: Register = on => {
         $.env.get('HOME'),
       ])
       const vals: Record<string, string | undefined> = {
+        CLAUDE_CODE_SESSION_KIND: sessionKind ?? undefined,
         SQUADRANT_CREW_TASK_ID: taskId ?? undefined,
         SQUADRANT_CREW_PROJECT: crewProject ?? undefined,
         SQUADRANT_ROLE: role ?? undefined,
