@@ -138,10 +138,10 @@ function transcriptTail(file: string): string {
 }
 
 /** One tool call of the session: what it was given, and when it ran. */
-type Call = { name: string; input: Record<string, unknown>; start: number; end: number; failed?: boolean; text?: string };
+type Call = { name: string; input: Record<string, unknown>; start: number; end: number; failed?: boolean; text?: string; out?: unknown };
 
-/** The tool calls in the end of the transcript. What tools answered and what was said is left out: it shows nothing. */
-function toolCalls(transcript: string): Call[] {
+/** The tool calls in the end of the transcript, each with what the tool answered (`out`). What was said is left out. */
+export function toolCalls(transcript: string): Call[] {
   const calls = new Map<string, Call>();
   let outer = 0;
   for (const line of transcriptTail(transcript).split("\n")) {
@@ -157,7 +157,7 @@ function toolCalls(transcript: string): Call[] {
           if (b.name === "REPL") outer = at; // not the Poll that waits for the script
         } else if (b.type === "tool_result" && d.type === "user") {
           const c = calls.get(b.tool_use_id);
-          if (c) { c.end = at; c.failed = b.is_error === true; }
+          if (c) { c.end = at; c.failed = b.is_error === true; c.out = b.content; }
         }
       }
     } catch { /* the cut first line of the tail, or a line of another shape */ }
@@ -199,13 +199,15 @@ const MAX_ASKED = 10;
 /**
  * The reason to keep a captain, crew or side session going once: documents it made or changed since its last turn end,
  * in any project, that nobody could sort, or that lie outside artifacts/. undefined = let it stop, also on any error.
- * A document is asked about once per session; a turn that this check already prolonged always ends.
+ * A document is asked about once per session; a turn that this check already prolonged always ends. A turn that ends
+ * on a question only records.
  */
 export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild: () => boolean = thisHookIsChildClaude): string | undefined {
   try {
     const p = payload as { session_id?: unknown; transcript_path?: unknown; stop_hook_active?: unknown; agent_id?: unknown; last_assistant_message?: unknown } | null | undefined;
     if (typeof p?.session_id !== "string" || !p.session_id || typeof p.transcript_path !== "string" || p.stop_hook_active === true || p.agent_id !== undefined || !catalogExists()) return;
-    if (typeof p.last_assistant_message === "string" && detectTrailingQuestion(p.last_assistant_message)) return; // it waits for an answer: look at the next turn end
+    // It waits for an answer: record now, so the author is not lost to a scan, and ask at the next turn end.
+    const waiting = typeof p.last_assistant_message === "string" && Boolean(detectTrailingQuestion(p.last_assistant_message));
     const config = loadConfig();
     const project = squadrantProject(env, config);
     if (config.defaults?.documentTurnCheck === "off" || !project) return;
@@ -217,8 +219,9 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
       let calls: Call[] | undefined;
       const mine = madeBy(() => (calls ??= toolCalls(p.transcript_path as string)), project, since);
       const docs = store.transaction(() => {
-        const made = newDocuments(ctx, since, session, mine);
-        store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
+        const made = newDocuments(ctx, since, session, mine, { ask: !waiting });
+        // Not moved while waiting, so the next check looks at the same stretch again.
+        if (!waiting) store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
         return made;
       });
       return docs.length && !isChild() ? turnEndText(docs, kinds) : undefined;

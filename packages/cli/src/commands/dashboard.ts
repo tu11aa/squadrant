@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { loadConfig, type DashboardPanel } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, currentWorkspaceRef } from "@squadrant/workspaces";
@@ -17,10 +18,13 @@ import type { SyncHubResult } from "@squadrant/web";
 import { createWorkspacePanel, documentsBy } from "@squadrant/workspace-catalog";
 import { documentRoots } from "../lib/document-roots.js";
 import { sendRequest } from "@squadrant/core";
+import { runWorkspaceReconcile } from "../lib/workspace-tick.js";
 import { squadrantdCall } from "./crew-control.js";
 import { DAEMON_SOCK_PATH } from "@squadrant/shared";
 
 const SOCK = DAEMON_SOCK_PATH;
+/** The built bin: this bundle's index.js, as the daemon finds it. */
+const CLI = join(dirname(fileURLToPath(import.meta.url)), "index.js");
 
 function detectCurrentWorkspace(): string {
   try {
@@ -86,7 +90,7 @@ export interface DashboardWebInput {
 }
 
 /** Module panels shown by `dashboard --web`, one tab each. */
-const PANELS: DashboardPanel[] = [createWorkspacePanel(documentRoots), createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
+const PANELS: DashboardPanel[] = [createWorkspacePanel(() => runWorkspaceReconcile(CLI), documentRoots), createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from

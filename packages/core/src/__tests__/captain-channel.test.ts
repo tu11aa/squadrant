@@ -36,10 +36,15 @@ describe("deliverToCaptain", () => {
   });
 
   it("on + held: handled — a human must act, so the pane must NOT double-send", async () => {
-    const c = ch({ status: "held", via: "claude-peer", reason: "permission-mode parity" });
+    const c = ch({ status: "held", via: "claude-peer", reason: "permission-mode parity", msgId: "m" });
     const r = await deliverToCaptain("demo", "hi", { channel: c, mode: "on" });
     expect(r.handled).toBe(true);
     expect(r.outcome).toMatchObject({ status: "held" });
+  });
+
+  it("on + held with nothing sent: NOT handled, so the caller keeps the message in the mailbox (#1266)", async () => {
+    const r = await deliverToCaptain("demo", "hi", { channel: ch({ status: "held", via: "claude-peer", reason: "no running process" }), mode: "on" });
+    expect(r).toMatchObject({ handled: false, outcome: { status: "held" } });
   });
 
   it("on + gone: NOT handled, so the caller falls back to the pane exactly once", async () => {

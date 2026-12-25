@@ -40,7 +40,7 @@ describe("reading", () => {
   it("gives the board, the log and the ends of the periods, without the long texts", async () => {
     const x = setup();
     const { data } = await x.get("data");
-    expect(data).toMatchObject({ ends: { week: "2026-12-25", month: "2026-12-31" }, starts: { week: "2026-12-21", month: "2026-12-01" }, events: [{ seq: 1 }] });
+    expect(data).toMatchObject({ ends: { week: "2026-12-27", month: "2026-12-31" }, starts: { week: "2026-12-21", month: "2026-12-01" }, events: [{ seq: 1 }] });
     expect(data.board.tasks[0]).toMatchObject({ id: "t1", last: { from: "operator", state: "delivered", at: 3 } });
     for (const k of ["messages", "text", "told", "ownPrompts"]) expect(data.board.tasks[0]).not.toHaveProperty(k);
   });

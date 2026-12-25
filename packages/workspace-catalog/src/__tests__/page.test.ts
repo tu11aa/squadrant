@@ -8,9 +8,9 @@ import { PAGE_SCRIPT } from "../page-client.js";
 import { renderPage } from "../page.js";
 import { createWorkspacePanel } from "../panel.js";
 import { expiresAt, reconcile } from "../retention.js";
-import { world, type World } from "./helpers.js";
 
-const panel = createWorkspacePanel();
+const panel = createWorkspacePanel(async () => {});
+import { world, type World } from "./helpers.js";
 
 let w: World;
 beforeEach(() => { w = world(); });

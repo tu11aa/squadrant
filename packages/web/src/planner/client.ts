@@ -110,7 +110,9 @@ function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return
 var running={},UNDO={'task.drop':'task.undo-drop','goal.reach':'goal.reopen','goal.let-go':'goal.reopen','goal.delete':'goal.reopen'};
 function post(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input})}).then(function(r){return r.json();}).catch(function(){return {ok:false,message:'The dashboard does not answer. Nothing was changed as far as this page knows.'};});}
 /** The daemon names a task by its id; a person knows it by its title. */
-function named(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])t\d+ (?=")/g,'$1').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
+function named(text,p,made){return text.replace(/ and in 'squadrant task show [^']*', and you are told\./,'.').split(/('squadrant [^']*')/).map(function(x,i){return i%2?x:titled(x,p,made);}).join('');}
+/** Not inside a command: that needs the id. */
+function titled(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])t\d+ (?=")/g,'$1').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
 /** One action through the door; the daemon's own sentence is shown. A second click on the same thing waits for the first. */
 function act(project,action){
   var id=project+JSON.stringify(action);if(running[id])return Promise.resolve({ok:false});running[id]=1;
@@ -128,18 +130,21 @@ var remember=load('sq-planner-close',{});
 /** The open sessions squadrant opened that end with the card: its own, and those of the children that end with it. */
 function endsWith(c,kind){return [c].concat(kidsOf(M,c).filter(function(s){return !ended(s)&&(kind==='drop'||s.finished);})).filter(function(s){var h=s.holder;return h&&(h.crewTaskId||(h.side&&!h.pane))&&['none','closed','failed'].indexOf(s.light)<0;});}
 function working(c){return ['working','needs','starting'].indexOf(c.light)>=0;}
-function finishCard(c,kind,close){return doCard(c,close?{type:'task.'+kind}:{type:'task.'+kind,keepSessions:true});}
+function finishCard(c,kind,close,plain){var a={type:'task.'+kind};if(!close)a.keepSessions=true;if(plain)a.noWorkflow=true;return doCard(c,a);}
 /** Asked once per dialog: unsaved work per session. A check that fails is a reason too. */
 function checkUnsaved(E,list){return Promise.all(list.map(function(s){var k=keyOf(s);return get('unsaved/'+path(k)).then(function(r){E.why[k]=r.why||'';},function(){E.why[k]='could not be checked';}).then(function(){if(S.ending===E)render();});}));}
-function ending(c,kind){
-  var list=endsWith(c,kind);if(!list.length)return doCard(c,{type:'task.'+kind});
-  var E={key:keyOf(c),kind:kind,why:{},box:null,every:false},known=remember[kind];
+function ending(c,kind,plain){
+  // Its steps stopped: Done once more goes on with them.
+  if(kind==='done'&&going(c)&&!plain)return doCard(c,{type:'task.done'});
+  var list=endsWith(c,kind),runs=kind==='done'&&!plain&&!!doneRuns(c);if(!list.length&&!runs)return finishCard(c,kind,true,plain);
+  var E={key:keyOf(c),kind:kind,why:{},box:null,every:false,plain:!!plain},known=remember[kind];
   function ask(){opener=document.activeElement;S.ending=E;render();focus('endgo');}
   var checked=checkUnsaved(E,list);
-  if(typeof known!=='boolean'||list.some(working))return ask();
+  // What Done runs reaches other people: it is always shown first.
+  if(runs||typeof known!=='boolean'||list.some(working))return ask();
   // Remembered: acted on only when every check says nothing is at stake; a slow one brings the dialog.
   var slow=false,late=setTimeout(function(){slow=true;ask();},2000);
-  checked.then(function(){if(slow)return;clearTimeout(late);if(list.some(function(s){return working(s)||E.why[keyOf(s)];}))ask();else finishCard(c,kind,known);});
+  checked.then(function(){if(slow)return;clearTimeout(late);if(list.some(function(s){return working(s)||E.why[keyOf(s)];}))ask();else finishCard(c,kind,known,plain);});
 }
 function dueOf(w){return w==='today'?M.board.today:w==='tomorrow'?addDay(M.board.today,1):M.ends[w];}
 function anyProject(){return grp().projects[0];}
@@ -188,7 +193,7 @@ function send(c){
     // Typed on while it was sent: the rest stays.
     if(!r.ok||(S.drafts[k]||'').trim()!==v)return;delete S.drafts[k];if(S.form===f)S.form=null;render();});
 }
-function copyText(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast('Session id copied.');},function(){toast('The browser did not allow it. Select the id and copy it.',1);});}
+function copyText(t,what){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast(what+' copied.');},function(){toast('The browser did not allow it. Select the text and copy it.',1);});}
 
 var ACTS={
   'new':function(){newCard();},
@@ -200,10 +205,11 @@ var ACTS={
   form:function(c,el){S.form={kind:el.getAttribute('data-kind'),key:keyOf(c),where:el.getAttribute('data-where')};if(S.form.kind==='answer')S.form.asked=c.question.askedAt;render();focus('f-text');},
   noform:function(){S.form=null;render();},
   send:send,
-  pick:function(c,el){var d=S.dialogs[keyOf(c)],o=d&&d.options[+el.getAttribute('data-i')];if(!o||d.picked)return;d.picked=o;d.at=Date.now();render();doCard(c,{type:'task.pick',option:o,since:d.since}).then(function(r){if(!r.ok){d.picked=null;render();}});},
+  pick:function(c,el){var d=S.dialogs[keyOf(c)],o=d&&d.options[+el.getAttribute('data-i')];if(!o||d.picked||!c.waiting)return;d.picked=o;d.at=Date.now();render();doCard(c,{type:'task.pick',option:o,prompt:c.waiting.text}).then(function(r){if(!r.ok){d.picked=null;render();}});},
   plan:function(c){move(c,'planning');},doit:function(c){move(c,'progress');},back:function(c){move(c,'backlog');},
   approve:function(c){doCard(c,{type:'task.accept-plan'});},
-  done:function(c){ending(c,'done');},
+  done:function(c){ending(c,'done');},plain:function(c){ending(c,'done',true);},
+  endplain:function(){if(S.ending){S.ending.plain=true;render();}},
   drop:function(c){S.menu=null;ending(c,'drop');},
   askagain:function(){store('sq-planner-close',{done:null,drop:null});remember={};S.menu=null;render();},
   reopen:function(c){doCard(c,{type:'task.reopen'});},
@@ -212,7 +218,8 @@ var ACTS={
   close:function(c){doCard(c,{type:'task.close-session'});},
   mv:function(){S.menu=S.menu==='mv'?null:'mv';render();var b=document.querySelector('.mv .menu button');if(b)b.focus();},
   whole:function(){S.whole=true;render();},
-  copy:function(c){copyText(c.holder.sessionId);},
+  copy:function(c){copyText(c.holder.sessionId,'Session id');},
+  copywt:function(c){copyText(c.worktree,'Worktree path');},
   tab:function(c){post('tab',{project:c.project,id:c.id}).then(function(r){toast(r.message,!r.ok);});},
   mkcard:function(c,el){act(el.getAttribute('data-p'),{type:'session.adopt',sessionId:el.getAttribute('data-s')});},
   dismiss:function(c,el){act(el.getAttribute('data-p'),{type:'session.dismiss',sessionId:el.getAttribute('data-s')});}
@@ -281,7 +288,7 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
     doGoal(a).then(function(r){if(r.ok){S.editg=null;render();}});return;}
   if(e.target.id==='endf'){var E=S.ending,ec=E&&M.by[E.key];if(!ec)return;var close=closeBox(E);
     if(E.every){remember[E.kind]=close;store('sq-planner-close',remember);}
-    closeOne();finishCard(ec,E.kind,close);return;}
+    var held=E.kind==='done'&&!E.plain&&doneRuns(ec);closeOne();finishCard(ec,E.kind,close,E.plain||!!(held&&held.why));return;}
   if(e.target.id==='reachf'){var R=S.reaching,rg=R&&goalAt(R.g);if(!rg)return;closeOne();doGoal({type:'goal.reach',id:rg.id,withOpen:true});return;}
   if(e.target.id==='gform'){v=document.getElementById('gin').value.trim();if(!v){S.addg=null;render();return;}
     doGoal({type:'goal.create',text:v,horizon:S.addg}).then(function(r){if(r.ok){S.addg=null;render();}});return;}

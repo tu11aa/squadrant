@@ -74,6 +74,15 @@ describe("projectHealth (pure projection)", () => {
     expect(delivery.detail).toContain("no-box");
   });
 
+  it.each([
+    ["held", /3 message\(s\) held for your approval in the captain's session/],
+    ["down", /captain is not running — 3 message\(s\) wait/],
+  ] as const)("a %s captain says what it is and how many messages wait, not a retry count (#1266)", (reason, text) => {
+    const delivery = find(projectHealth({ ...base, now: 1_000, captainStopped: false, captainDeferral: { stuck: true, maxDeferCount: 2556, reason, waiting: 3 } }), "delivery")!;
+    expect(delivery).toMatchObject({ state: "stale", stuck: true, detail: expect.stringMatching(text) });
+    expect(delivery.detail).not.toContain("2556");
+  });
+
   it("captainDeferral.maxDeferCount > 0 and stuck=false → delivery component is stale (deferring)", () => {
     const cs = projectHealth({
       ...base, now: 1_000, captainStopped: false,
