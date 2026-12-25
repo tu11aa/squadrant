@@ -33,7 +33,7 @@ squadrant workspace new --kind plan --project demo --title "import order of work
 ```
 
 - **Never make up a folder.** Every document lives in `<project>/artifacts/<folder of its kind>/`; the command knows the folder and makes it. It never answers a path that exists, so nothing is overwritten.
-- **Kind:** what the document is. `squadrant workspace status` lists them with one line each. Handoffs, reviews and review guides are reports.
+- **Kind:** what the document is. `squadrant workspace status` lists them with one line each. Reviews and review guides are `review` (does this pass?); handoffs are reports (what was done or found). A `kinds.yaml` without `review` files reviews as reports.
 - **`--feature`:** the part of the product it is about, from the project's list; leave it out when none fits. It becomes the start of the file name.
 - **`--no-date`:** only for a document that stays alive: a plan, a tracker, a decision log, a tool.
 - **One document is one file**, except where the path comes without an extension: then make that folder and put everything of it inside. A report or research note with pictures or pages of its own is a folder too: use the path without `.md`.

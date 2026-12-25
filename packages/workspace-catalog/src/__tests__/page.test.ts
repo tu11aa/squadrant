@@ -25,9 +25,9 @@ describe("page", () => {
     supersede(w.ctx, b.id, a.id);
     const d = dataOf(renderPage(w.ctx, w.ctx.kinds, "panel"));
     expect(d.items.map((i: { id: string }) => i.id).sort()).toEqual([a.id, b.id].sort());
-    expect(d.items.find((i: { id: string }) => i.id === b.id)).toMatchObject({ kind: "spec", g: "plans", project: "alpha", title: "b", supersedes: a.id, href: `item/${b.id}`, del: null });
+    expect(d.items.find((i: { id: string }) => i.id === b.id)).toMatchObject({ kind: "spec", g: "before", project: "alpha", title: "b", supersedes: a.id, href: `item/${b.id}`, del: null });
     expect(d.events[a.id].map((e: { type: string }) => e.type)).toEqual(["created", "superseded"]);
-    expect(d.groups.plans.kinds).toEqual(["spec", "plan", "research", "proto"]);
+    expect(d.groups.before.kinds).toEqual(["research", "spec", "proto", "plan", "brief", "backlog"]);
     expect(() => new vm.Script(PAGE_SCRIPT)).not.toThrow();
   });
 
@@ -65,7 +65,7 @@ describe("page", () => {
     expect(of(a.id)).toMatchObject({ mode: "managed", rule: "alpha/x/*", ends: null, quiet: 3 });
     expect(of(b.id)).toMatchObject({ rule: null, ends: expiresAt(b, w.ctx.kinds)!.toISOString(), quiet: 2 });
     expect(d.projects).toEqual(["alpha", "demo"]);
-    expect(d.kinds.scratch).toMatchObject({ group: "short", retention: { fallback_days: 90, then: "delete" } });
+    expect(d.kinds.scratch).toMatchObject({ group: "throwaway", retention: { fallback_days: 90, then: "delete" } });
     for (const s of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new vm.Script(s[1])).not.toThrow();
   });
 

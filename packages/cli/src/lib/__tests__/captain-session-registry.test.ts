@@ -3,7 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  adoptWorkspaceRegistry,
   appendCaptainSession,
+  captainSessionDir,
+  captainSessionDirs,
   readCaptainSessionRegistry,
   selectGapSessions,
   CAPTAIN_SESSION_REGISTRY_FILE,
@@ -135,5 +138,43 @@ describe("selectGapSessions", () => {
     expect(selectGapSessions(records, "x", null, NOW).gapSessions.map((r) => r.sessionId)).toEqual([
       "only-captain-ever-appears",
     ]);
+  });
+});
+
+describe("registry in the state root (#1338)", () => {
+  let root: string;
+  const saved = { ...process.env };
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "captain-registry-state-"));
+    process.env.SQUADRANT_STATE_DIR = path.join(root, "state");
+    process.env.SQUADRANT_WORKSPACE_DIR = path.join(root, "ws");
+  });
+
+  afterEach(() => {
+    process.env = { ...saved };
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("reads one still in the documents folder, then moves it, keeping its order", () => {
+    const old = path.join(root, "ws", "p");
+    appendCaptainSession(old, record({ sessionId: "old" }));
+    expect(readCaptainSessionRegistry(...captainSessionDirs("p")).map((r) => r.sessionId)).toEqual(["old"]);
+
+    adoptWorkspaceRegistry("p");
+    appendCaptainSession(captainSessionDir("p"), record({ sessionId: "new" }));
+
+    expect(fs.readdirSync(old)).toEqual([]);
+    expect(readCaptainSessionRegistry(captainSessionDir("p")).map((r) => r.sessionId)).toEqual(["old", "new"]);
+  });
+
+  it("a dev state root beside the real documents folder leaves the file where it is", () => {
+    delete process.env.SQUADRANT_WORKSPACE_DIR;
+    const home = fs.mkdtempSync(path.join(root, "home-"));
+    process.env.HOME = home;
+    const old = path.join(home, "squadrant", "workspace", "p");
+    appendCaptainSession(old, record());
+    adoptWorkspaceRegistry("p");
+    expect(readCaptainSessionRegistry(old)).toHaveLength(1);
   });
 });

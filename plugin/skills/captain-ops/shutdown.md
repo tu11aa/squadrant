@@ -18,12 +18,12 @@ End-of-session writes are **opt-in**, not on a schedule. Only write what is mean
   "openBranches": ["feat/branch-name — what it contains"],
   "nextSteps": ["First thing to do tomorrow", "Second thing"],
   "blockedItems": ["Any unresolved blockers"],
-  "decisions": ["Decisions that still govern open work (settled ones go to artifacts/decision-log.md)"],
+  "decisions": ["Decisions that still govern open work (settled ones go to the decision log)"],
   "activeTasks": "Summary of task progress (e.g., 3/7 done)"
 }'
 ```
 
-`write-handoff.sh` warns on stderr (it still writes) when a `[thread <id>] …` decision from the previous handoff is missing from both the new content and `artifacts/decision-log.md`, and when the written handoff is over 6000 characters (naming the largest section). Over that size, a compact re-injects only `currentState` and the first `nextSteps` plus the file path, so trim it.
+`write-handoff.sh` warns on stderr (it still writes) when a `[thread <id>] …` decision from the previous handoff is missing from both the new content and the decision log, and when the written handoff is over 6000 characters (naming the largest section). Over that size, a compact re-injects only `currentState` and the first `nextSteps` plus the file path, so trim it.
 
 If everything is shipped and there is no in-flight work, you do not need to write a handoff.
 
@@ -32,9 +32,16 @@ If everything is shipped and there is no in-flight work, you do not need to writ
 - Merge duplicates and restate overlapping items once.
 - The handoff carries only what is current and what governs the next run (#1207):
   - Keep every still-open `openBranches` and `blockedItems` entry.
-  - `decisions`: keep only decisions that still govern open work, including `[thread <id>] …` lines (verbatim) whose work is still open. Move every other settled decision to `~/squadrant/workspace/{project}/artifacts/decision-log.md`: append, one dated line with its source, the decision text verbatim (e.g. `- 2026-12-05 (handoff 2026-12-02) [thread t1] …`).
-  - `nextSteps`: actionable items only. Move follow-ups, watch items and unanswered asks to `artifacts/backlog.md` (append) and leave one pointer line in `nextSteps`, e.g. `Backlog: artifacts/backlog.md (N items)`.
-  - Never delete a decision or open item to save space; move it. Create the `artifacts/` files with `mkdir -p` + append (`>>`) if missing.
+  - `decisions`: keep only decisions that still govern open work, including `[thread <id>] …` lines (verbatim) whose work is still open. Move every other settled decision to the decision log: append, one dated line with its source, the decision text verbatim (e.g. `- 2026-12-05 (handoff 2026-12-02) [thread t1] …`).
+  - `nextSteps`: actionable items only. Move follow-ups, watch items and unanswered asks to the backlog (append) and leave one pointer line in `nextSteps`, e.g. `Backlog: <its path> (N items)`.
+  - Never delete a decision or open item to save space; move it. Ask the catalog where the two files are; never make the path up:
+    ```bash
+    squadrant workspace find decision-log --project {project} --kind decision   # the last column is the path
+    squadrant workspace find backlog.md --project {project} --kind backlog
+    # no match: this prints the path to create; append (`>>`) to it
+    squadrant workspace new --kind decision --project {project} --title "decision log" --no-date
+    squadrant workspace new --kind backlog --project {project} --title backlog --no-date
+    ```
 
 ### Rollover (context getting full, Claude captains)
 
