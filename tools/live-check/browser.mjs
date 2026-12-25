@@ -168,7 +168,7 @@ export const GENERAL = `(() => {
     if (!vis(box)) continue;
     const b = box.getBoundingClientRect();
     for (const e of box.querySelectorAll("*")) {
-      if (!vis(e) || e.closest("svg") !== null && e.tagName !== "svg") continue;
+      if (!vis(e) || e.closest("svg") !== null && e.tagName !== "svg" || e.matches(".drawer-edge")) continue; // the resize handle straddles the edge on purpose
       let clipped = false;
       for (let p = e.parentElement; p && p !== box; p = p.parentElement) if (getComputedStyle(p).overflowX !== "visible") { clipped = true; break; }
       const r = e.getBoundingClientRect();

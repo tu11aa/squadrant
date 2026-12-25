@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="live-check-template" content="1">
+<meta name="live-check-template" content="2">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live check review</title>
 <style>
@@ -61,9 +61,9 @@ h2{font-size:15px;margin:22px 0 8px;display:flex;gap:8px;align-items:baseline}
 h2 small{color:var(--mut);font-weight:400}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;min-width:0;border-top:4px solid var(--na)}
-.card.s-pass{border-top-color:var(--pass)}.card.s-fail{border-top-color:var(--fail)}.card.s-fixed{border-top-color:var(--fixed)}.card.s-unsure{border-top-color:var(--unsure)}.card.s-ask{border-top-color:var(--accent)}
+.card.s-pass{border-top-color:var(--pass)}.card.s-fail{border-top-color:var(--fail)}.card.s-fixed{border-top-color:var(--fixed)}.card.s-unsure{border-top-color:var(--unsure)}.card.s-ask{border-top-color:var(--accent)}.card.s-deferred{border-top-color:var(--def)}
 .more-shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px;padding:6px 10px 0}
-.more-shots .shot{border:1px solid var(--line);border-radius:4px}.card.s-deferred{border-top-color:var(--def)}
+.more-shots .shot{border:1px solid var(--line);border-radius:4px}
 .card.m-ok{outline:2px solid var(--pass);outline-offset:-2px}.card.m-concern{outline:2px solid var(--fail);outline-offset:-2px}
 .shot{display:block;width:100%;aspect-ratio:16/8;background:var(--shade);border:0;padding:0;border-radius:0;cursor:zoom-in;position:relative}
 .shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
@@ -207,17 +207,20 @@ Text is a string, or [english, vietnamese].
   report      {title, pr?, tool}
   variants    ["1440-light", ...]          width and theme; picture files are shots/<shot>-<variant>.png
   areas       [[id, text], ...]
-  takes       oldest first: {id, name, at, sha, metrics}      metrics = the take's metrics.json
-  checks      {id, area, kind: "measured"|"judged", findings: [finding id], title, runs: [run]}
-    run       {take, status: "pass"|"fail"|"fixed"|"unsure"|"deferred", text, shot?, status_by_variant?, planted?,
+  takes       oldest first: {id, name, at, sha, page?, metrics}      metrics = the take's metrics.json
+              page = the commit of the product under test, when it differs from the tool's own sha
+  checks      {id, area, kind: "measured"|"judged"|"person", findings: [finding id], title, runs: [run]}
+    run       {take, status: "pass"|"fail"|"fixed"|"unsure"|"deferred"|"ask", text, shot?, status_by_variant?, planted?,
+               more? [shot] (extra pictures under the main one), show? (the variant shown first),
+               eyes? (keep under "Needs your eyes" whatever the status),
                pair? (the picture is prototype|built side by side), boxes? {variant: [["p"|"b", left%, top%, width%, height%, n]]},
                gaps? [[n, english, vietnamese?]], fail? {expected, found, where, repeat}, debug?}
     debug     {console: [line], network: [line], server: [line], steps: [line]}    a line starting with "! " is an error.
               For long ones: {file: "debug/<name>.js", n: [the four counts]}, a file holding one call,
               lcDebug("<check id>@<take id>", {console: [...], ...}), with the object written by a JSON serializer.
               It is loaded only while Debug details is on.
-  findings    {id, title, found: {take, text, shot?}, fixed?: {take, sha, text, shot?}}   shot = a full file name
-  deferred    [{take, text}]        not_covered  [text]
+  findings    {id, title, found: {take, text, shot?}, fixed?: {take, sha, text, shot?}}   shot = a full file name; sha = the code the after picture was taken on
+  deferred    [{take, text}]  (shown and counted for the selected take only)        not_covered  [text]
   sample, pictures: only for the sample below; leave them out.
 -->
 <script type="application/json" id="data">

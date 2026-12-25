@@ -1,6 +1,6 @@
 # Live check: squadrant
 
-Template version of `review.html`: 1. Tool version: 1.
+Template version of `review.html`: 2. Tool version: 1.
 
 Built with the `live-check` skill (`plugin/skills/live-check/`). First page covered: the dashboard's Documents tab. A later page adds its own steps file beside its code; the command stays this one.
 
@@ -51,7 +51,7 @@ Every take also plants one fault in the served page (`outside-click`) and expect
 
 ## Review page
 
-This folder's `review.html` is the skill's template with these changes: a "FOR YOU" status with more than one picture for the questions only a person can answer; pairs and new features stay under "Needs your eyes" on a clean take; the Deferred tile and list show the same take's items.
+This folder's `review.html` is a copy of the skill's template. It uses the "FOR YOU" status (`ask`, with more than one picture) for the questions only a person can answer, and keeps pairs and new features under "Needs your eyes" on a clean take.
 
 ## Safety
 
@@ -77,3 +77,4 @@ Start the improve step when: a take is over 180 s, a take prints over 1,500 char
 | 2026-12-23 | The newest default kinds let nothing be closed and no brief be deleted; the made-up world states its own brief rule | final page |
 | 2026-12-23 | A pair of one screen reads a part further down as missing | final take |
 | 2026-12-23 | Nothing is on the delete list until a reconcile has run; the made-up world runs one | first run |
+| 2026-12-26 | The drawer's resize handle hangs 5 px over its edge on purpose, so the overflow check leaves it out | template 2 take |
