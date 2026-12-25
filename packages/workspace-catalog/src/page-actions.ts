@@ -47,7 +47,7 @@ function kindForm(el,done,cancel,preset){
  el.innerHTML='<h2>New kind</h2><form class="f" id="kf">'+
  '<label>Name<input id="kn" autocomplete="off" placeholder="dataset" value="'+esc(preset||"")+'"></label>'+
  '<label>What it is<input id="kd" autocomplete="off" placeholder="Data files you work from"></label>'+
- '<label>Group<select id="kg">'+G.concat(Object.keys(D.groups).filter(g=>!G.includes(g))).filter(g=>g!=="unsorted").map(g=>'<option value="'+g+'"'+(g==="records"?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
+ '<label>Group<select id="kg">'+G.concat(Object.keys(D.groups).filter(g=>!G.includes(g))).filter(g=>g!=="unsorted").map(g=>'<option value="'+g+'"'+(g==="records"||g==="outside"?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
  '<label>How long to keep<span class="row2"><select id="kr"><option value="keep">Keep for good</option><option value="hide">Hide from search after</option><option value="delete">Put on the delete list after</option></select><input id="ky" type="number" min="1" value="30" hidden><span id="kyl" hidden>days</span></span></label>'+
  '<p class="sub" id="kwt" hidden></p>'+
  '<div class="line">Adds this line to kinds.yaml:<code id="kp"></code></div>'+
