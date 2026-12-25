@@ -1004,6 +1004,8 @@ A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **chil
 
 The record, the conversation and the branch stay. The worktree squadrant made for the session is removed only when nothing would be lost with it (`worktreeUnsaved`): no changed, untracked or ignored file (what an install or a build makes again does not count) and no commit that only this branch has and that is on no remote. Otherwise it stays, and the history says why. Back in the backlog, "start" or "resume" reopens the same conversation and brings a removed worktree back on its branch.
 
+`crew resume` does not take the daemon's queue, so it asks first (`planner-resume-wait`): a closing that is running is waited for, and the resume then brings the worktree back; a closing that has not started is held for a minute and is dropped once the crew's record is reopened. The card stays as it was, says "session still open", and the history says why.
+
 #### The captain rolls over when its plan is accepted ([#1320](https://github.com/tu11aa/squadrant/issues/1320))
 
 A captain plans and builds in one session, so all it read while planning would be sent again on every call of the build. When the plan of a task's captain is accepted (in its tab, on the board or through the commander) and its context is **100k tokens or more**, the daemon compacts that same session before it builds. Design: [spec](specs/2026-12-24-captain-rollover-after-plan-design.md).

@@ -1231,6 +1231,15 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "task.stopped", `${holderSays(t)} stopped at a safe point`, DAEMON);
       });
     },
+    /** The crew of an ended card was resumed: the closing that was due is off. */
+    resumed(project: string, id: string): void {
+      change(project, id, (t) => {
+        if (!t.closing) return;
+        delete t.closing;
+        t.sessionKept = true;
+        save(t, "session.resumed", `Its session is not closed: ${holderSays(t)} was resumed`, DAEMON);
+      });
+    },
     /** The session of a task that ended is closed (`text` says what became of its worktree), or could not be. */
     sessionEnded(project: string, id: string, text: string): void {
       change(project, id, (t) => { delete t.closing; delete t.sessionKept; t.closedAt = deps.now(); save(t, "session.closed", text, DAEMON); });
