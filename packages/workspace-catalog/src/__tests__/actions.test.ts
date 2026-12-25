@@ -124,21 +124,21 @@ describe("sort", () => {
 });
 
 describe("new kind", () => {
-  const dataset = { name: "dataset", describe: 'Data files: "raw"', group: "records", retention: "keep" };
+  const dataset = { name: "dataset", describe: 'Data files: "raw"', group: "outside", retention: "keep" };
 
   it("adds one line before unsorted and sorts the documents waiting for it", () => {
     const a = addItem(w.ctx, w.put("alpha/x/a.csv"), { proposeKind: "dataset" });
     expect(act("newKind", dataset)).toEqual({ ok: true, message: "Kind dataset added. 1 waiting document sorted" });
     expect(item(a.id)).toMatchObject({ kind: "dataset", inbox: false });
     const text = yamlText();
-    expect(text).toMatch(/  dataset: \{ group: records, describe: "Data files: .*raw.*", retention: keep \}\n  unsorted:/);
+    expect(text).toMatch(/  dataset: \{ group: outside, describe: "Data files: .*raw.*", retention: keep \}\n  unsorted:/);
     expect(parseKinds(text, "k").kinds.dataset.describe).toBe(dataset.describe);
     expect(text.split("\n").length).toBe(DEFAULT_KINDS_YAML.split("\n").length + 1);
   });
 
   it("writes a retention with days, even when it puts waiting documents on the delete list", () => {
     addItem(w.ctx, w.put("alpha/x/a.csv", "a", 40), { proposeKind: "dump" });
-    expect(act("newKind", { name: "dump", describe: "Dumps", group: "short", retention: { fallback_days: 7, then: "delete" } }).ok).toBe(true);
+    expect(act("newKind", { name: "dump", describe: "Dumps", group: "throwaway", retention: { fallback_days: 7, then: "delete" } }).ok).toBe(true);
     expect(yamlText()).toContain("retention: { fallback_days: 7, then: delete } }");
   });
 

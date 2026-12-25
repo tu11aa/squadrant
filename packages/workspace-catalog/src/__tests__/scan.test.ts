@@ -94,7 +94,7 @@ describe("scan", () => {
   it("a large unknown tree is one item; tool folders, symlinks and squadrant's own state are left alone", () => {
     for (let i = 0; i < 300; i++) w.put(`alpha/artifacts/odd/deep/tree/d${i % 7}/f${i}.txt`, "x");
     w.put("alpha/node_modules/p/i.js"); w.put("alpha/artifacts/node_modules/i.js"); w.put("alpha/.git/config");
-    w.put("alpha/handoff.json"); w.put("alpha/handoffs/x.json"); w.put("alpha/inbox/m.md");
+    w.put("alpha/handoff.json"); w.put("alpha/handoffs/x.json"); w.put("alpha/captain-sessions.jsonl");
     fs.symlinkSync(os.tmpdir(), path.join(w.ws, "alpha/link"));
     expect(scan(w.ctx)).toMatchObject({ created: 1, inbox: 1, byKind: { unsorted: 1 } });
     expect(at("alpha/artifacts/odd/deep")).toMatchObject({ unit: "folder", size: 300 });
