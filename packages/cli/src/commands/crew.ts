@@ -47,7 +47,7 @@ import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSetti
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
 import { claudeSessionRuns } from "../lib/planner-host.js";
-import { commanderOn, plannerActor, plannerBrief, notePlannerClosing, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
+import { commanderOn, plannerActor, plannerBrief, notePlannerClosing, waitForPlannerClosing, PLANNER_INTERNAL_ENV } from "../lib/planner-client.js";
 
 export type { CrewSpawnInput };
 
@@ -241,6 +241,7 @@ export async function runCrewResume(
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
     agentRuns: claudeSessionRuns,
+    waitForClosing: (taskId) => waitForPlannerClosing(project, taskId),
   });
   return { title: pane.title, surfaceId: pane.surfaceId, task, state };
 }

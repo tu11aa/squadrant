@@ -124,6 +124,8 @@ const SETTLED_MS = 10_000;
 const SILENT_AFTER_MS = 60_000;
 /** How close to an end of a session squadrant's own closing of it explains that end. */
 const OURS_FOR_MS = 5 * 60_000;
+/** How long a resume of a crew holds off the closing of its card: it has reopened the crew well within this. */
+const RESUME_HOLD_MS = 60_000;
 /** A dialog a gate answers by itself, or a session that is only restarting, is no news. */
 const SETTLE_MS: Partial<Record<PlannerWaiting["kind"], number>> = { dialog: 15_000, lost: 30_000 };
 /** A session that got a step of the Done workflow and has been idle this long since has forgotten to report it. */
@@ -540,12 +542,27 @@ export function createPlanner(deps: PlannerDeps) {
     return stop?.state !== "delivered" || a.at > stop.settledAt! || now - stop.settledAt! > SETTLED_MS;
   }
 
+  /** Cards whose ended session is being closed right now, and cards whose crew is being resumed (since when). */
+  const ending = new Set<string>();
+  const resuming = new Map<string, number>();
+
+  /** `crew resume` asks before it touches anything: a running closing goes first, one not started waits for it. */
+  function resumeWait(project: string, crewTaskId: string): { wait: boolean } {
+    const t = enabled(project) ? heldBy(project, { crewTaskId }) : undefined;
+    if (!t) return { wait: false };
+    const k = key(project, t.id);
+    resuming.set(k, deps.now());
+    return { wait: ending.has(k) };
+  }
+
   /** The task ended: close its session once its turn is over. One that never ends its turn stays, and the card says so. */
   function watchClosing(t: PlannerTask, now: number): void {
     const { project, id } = t;
     const host = deps.host();
     if (!t.closing || t.closing.failed || !hasEnded(t) || !host || busy.has(key(project, id))) return;
     if (!t.closing.now && isUp(t) && !turnOver(t, now)) return;
+    if (now - (resuming.get(key(project, id)) ?? -Infinity) < RESUME_HOLD_MS) return;
+    ending.add(key(project, id));
     forget(exclusive(project, id, async () => {
       if (!store.get(project, id)?.closing) return; // reopened meanwhile
       try {
@@ -553,7 +570,7 @@ export function createPlanner(deps: PlannerDeps) {
         await closed(project, id);
         internal.sessionEnded(project, id, text);
       } catch (e) { internal.closeFailed(project, id, (e as Error).message); }
-    }), `ending the session of ${key(project, id)}`);
+    }).finally(() => ending.delete(key(project, id))), `ending the session of ${key(project, id)}`);
   }
 
   /** The waiting each task was last announced for, so the operator hears of each once. */
@@ -932,7 +949,14 @@ export function createPlanner(deps: PlannerDeps) {
       const tells = engine.tells(t);
       return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...planLines(t)].join("\n");
     },
-    onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void { if (enabled(rec.project)) internal.crewEvent(rec, ev, at); },
+    onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void {
+      if (!enabled(rec.project)) return;
+      const t = ev.type === "task.reopened" ? heldBy(rec.project, { crewTaskId: rec.id }) : undefined;
+      // Only a resume: a message sent to a crew reopens its record too, the stop message of this card included.
+      if (t && resuming.delete(key(rec.project, t.id))) internal.resumed(rec.project, t.id);
+      internal.crewEvent(rec, ev, at);
+    },
+    resumeWait,
     /**
      * A crew notice in a project that runs the commander never goes to the commander's pane: a captain's crew
      * reports to that captain, and any other crew shows in the records. True ⇒ taken care of here.

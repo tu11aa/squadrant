@@ -525,6 +525,45 @@ describe("a task that is over closes its session", () => {
     expect(ends(a)).toEqual([]);
   });
 
+  it("a resume asked for while the closing runs waits until it is over (t22)", async () => {
+    const a = await up("crew", "idle");
+    let open!: () => void;
+    a.s.gate = new Promise<void>((r) => { open = r; });
+    await a.act({ type: "task.done", id: "t1" });
+    await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+    expect(a.planner.resumeWait("alpha", "crew-t1")).toEqual({ wait: true });
+    open();
+    await flush();
+    expect(a.planner.resumeWait("alpha", "crew-t1")).toEqual({ wait: false });
+  });
+
+  it("a closing that has not started stops when the crew of the card is resumed (t22)", async () => {
+    const a = await up("crew", "busy");
+    await a.act({ type: "task.done", id: "t1" });
+    expect(a.planner.resumeWait("alpha", "crew-t1")).toEqual({ wait: false });
+    a.s.activity[a.key] = "ended";
+    await a.tick(); // the resume is on its way: not closed under it
+    expect(ends(a)).toEqual([]);
+    a.crewSays("t1", "working", { type: "task.reopened", id: "crew-t1" }, "");
+    a.s.activity[a.key] = "idle"; // the resumed session is up
+    await a.tick(120_000);
+    expect(ends(a)).toEqual([]);
+    expect(a.planner.task("alpha", "t1")).not.toHaveProperty("closing");
+    expect(a.task("t1")).toMatchObject({ column: "done", facts: ["session-open"] });
+    expect(last(a)).toMatchObject({ kind: "session.resumed" });
+  });
+
+  it("a resume that never reopens the crew only holds the closing for a while (t22)", async () => {
+    const a = await up("crew", "idle");
+    await a.act({ type: "task.done", id: "t1" });
+    a.planner.resumeWait("alpha", "crew-t1");
+    await a.tick();
+    expect(ends(a)).toEqual([]);
+    await a.tick(60_000);
+    expect(ends(a)).toEqual(["end t1"]);
+  });
+
   it("a close that fails is one line in the history, and done stays done", async () => {
     const a = await up("crew", "idle");
     a.s.fail.end = "Crew 't1' is under operator takeover";

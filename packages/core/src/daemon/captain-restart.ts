@@ -51,7 +51,7 @@ export const CAPTAIN_STOP_ADAPTERS: Readonly<Record<string, CaptainStopAdapter>>
 export interface CaptainRestartHost {
   /** `squadrant launch <project> --fresh --print-command`: the captain's launch line, `cd` included. */
   launchLine(project: string): Promise<string>;
-  /** Paste a line into the surface and press Enter (a bare shell: no agent input-box guard). */
+  /** Clear the shell's input line, type a line and press Enter (a bare shell: no agent input-box guard). */
   typeLine(surface: PaneRef, line: string): Promise<void>;
   /** Give the workspace and the slot's tab their current titles, once the new session is launched in it. */
   retitle?(project: string, surface: PaneRef): Promise<void>;

@@ -39,7 +39,11 @@ export function buildCaptainRestartHost(o: {
       if (!line) throw new Error(`launch --print-command printed no launch line: ${out.trim().split("\n").slice(-3).join(" | ")}`);
       return line;
     },
-    typeLine: (surface, line) => runtime.sendToPane(surface, line),
+    // What the operator typed into the bare shell since the old session ended would prefix the command.
+    async typeLine(surface, line) {
+      await runtime.sendKeyToPane(surface, "ctrl+u");
+      await runtime.sendToPane(surface, line);
+    },
     async retitle(project, surface) {
       const proj = loadConfig().projects[project];
       await runtime.renamePane?.(surface, slotTabTitle(project, proj));
