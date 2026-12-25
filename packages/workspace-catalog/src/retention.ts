@@ -22,6 +22,16 @@ export function expiresAt(item: Item, kinds: Kinds): Date | null {
   return new Date(countsFrom(item) + r.fallback_days * DAY);
 }
 
+/** When an item gets on the delete list. null = never. */
+export function deletesAt(item: Item, kinds: Kinds): Date | null {
+  const r = retentionOf(kinds, item.kind);
+  if (r === "keep") return null;
+  if (r.then === "delete") return expiresAt(item, kinds);
+  if (r.delete_days === undefined) return null;
+  const from = item.closedAt && r.closed_days !== undefined ? Date.parse(item.closedAt) : countsFrom(item);
+  return new Date(from + r.delete_days * DAY);
+}
+
 /** The moment an item that was never closed counts its days from. */
 export const countsFrom = (item: Item) => Math.max(Date.parse(item.createdAt), Date.parse(item.updatedAt));
 
@@ -31,10 +41,14 @@ function isOver(ctx: Ctx, item: Item): boolean {
   return end !== null && end <= ctx.now() && Date.parse(item.updatedAt) <= end.getTime();
 }
 
+function isDue(ctx: Ctx, item: Item): boolean {
+  const at = deletesAt(item, ctx.kinds);
+  return at !== null && at <= ctx.now() && isOver(ctx, item);
+}
+
 /** On the delete list as far as the catalog knows; sweep looks at the disk again before it acts. */
 export function isDeletable(ctx: Ctx, i: Item): boolean {
-  const r = retentionOf(ctx.kinds, i.kind);
-  return i.status === "expired" && i.mode === "managed" && !i.missing && r !== "keep" && r.then === "delete" && isOver(ctx, i);
+  return i.status === "expired" && i.mode === "managed" && !i.missing && isDue(ctx, i);
 }
 
 export function formatSize(b: number): string {
@@ -132,5 +146,5 @@ function untouchedOnDisk(ctx: Ctx, i: Item): boolean {
   const at = locate(ctx, i.location);
   if (!fs.existsSync(i.location) || at?.location !== i.location || at.mode !== "managed" || at.rel === at.root.project) return false;
   const mtime = fingerprint(i.location).mtime.toISOString();
-  return isOver(ctx, mtime > i.updatedAt ? { ...i, updatedAt: mtime } : i);
+  return isDue(ctx, mtime > i.updatedAt ? { ...i, updatedAt: mtime } : i);
 }

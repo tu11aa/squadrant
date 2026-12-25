@@ -104,7 +104,7 @@ squadrant workspace snapshot <id>   # keeps a copy of the current content
 squadrant workspace close --pr 12      # or --task t1, or an id
 ```
 
-This marks the documents that belong to it as finished; a kind with its own time after closing starts it now. They are found by the `--meta pr=` / `task=` you gave them.
+This marks the documents that belong to it as finished; a kind with its own time after closing starts it now. They are found by the `--meta pr=` / `task=` you gave them. A plan is finished when its last box is ticked: close it then (`close <id>`), and it leaves search later.
 
 ## 7. A meeting or an outside document
 

@@ -48,7 +48,7 @@
 <div class="card">
   <div>Kind: <span id="kindsel"></span></div>
   <p style="margin:10px 0 0">Untouched for <b id="days"></b> days</p>
-  <input type="range" id="age" min="0" max="120" value="20" aria-label="days">
+  <input type="range" id="age" min="0" max="400" value="20" aria-label="days">
   <p id="verdict" style="font:600 16px var(--mono)"></p>
   <p class="dim">Defaults from <code>kinds.yaml</code>. Editing an expired document makes it current again.</p>
 </div>
@@ -80,12 +80,12 @@ const $=id=>document.getElementById(id);let sc='claude',i=0;
 function draw(){const q=S[sc],x=q[i];$('step').textContent=(i+1)+'/'+q.length+' · '+x[0];$('why').textContent=x[1];document.querySelectorAll('.box').forEach(b=>b.classList.toggle('on',x[2].includes(b.id)));$('prev').disabled=i===0;$('next').disabled=i===q.length-1}
 document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));sc=b.dataset.s;i=0;draw()});
 $('prev').onclick=()=>{i--;draw()};$('next').onclick=()=>{i++;draw()};draw();
-const K={'spec, plan, research, proto, decision, meeting, backlog, backup, tool':null,'brief, report, log, live-check':[90,'hide'],'draft, scratch':[90,'delete']};let k='draft, scratch';
+const K={'spec, research, proto, decision, meeting, backlog, tool':null,'brief, report, log, live-check':[90,'hide'],'plan (never closed)':[365,'hide'],'backup':[90,'hide',180],'draft, scratch':[90,'delete']};let k='draft, scratch';
 for(const n in K){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{k=n;life()};$('kindsel').append(b)}
 function life(){[...$('kindsel').children].forEach(b=>b.classList.toggle('on',b.textContent===k));const d=+$('age').value,r=K[k],v=$('verdict');$('days').textContent=d;
  if(!r){v.className='ok';v.textContent='kept for good';return}
  const end=r[0];
- if(d<end){v.className='ok';v.textContent='current, '+(end-d)+' days left'}else if(r[1]==='hide'){v.className='warn';v.textContent='hidden from find; the file stays'}else{v.className='bad';v.textContent='on the delete list; still there until you sweep'}}
+ if(d<end){v.className='ok';v.textContent='current, '+(end-d)+' days left'}else if(r[1]==='hide'&&!(r[2]&&d>=r[2])){v.className='warn';v.textContent='hidden from find; the file stays'}else{v.className='bad';v.textContent='on the delete list; still there until you sweep'}}
 $('age').oninput=life;life();
 </script>
 </div></body></html>

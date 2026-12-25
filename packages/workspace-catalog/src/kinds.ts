@@ -6,7 +6,8 @@ import path from "node:path";
 import yaml from "js-yaml";
 import { workspaceRoot } from "@squadrant/shared";
 
-export type Retention = "keep" | { fallback_days: number; closed_days?: number; then: "hide" | "delete" };
+/** delete_days (with then: hide): a second stage, on the delete list, counted from the same start as the first. */
+export type Retention = "keep" | { fallback_days: number; closed_days?: number; then: "hide" | "delete"; delete_days?: number };
 /** color: a PANEL_CSS variable name ("--f-plans") or a hex colour. icon: a name the page knows. */
 export interface GroupDef { label: string; color: string; icon: string; }
 export type KindUnit = "file" | "folder" | "file-or-folder";
@@ -38,7 +39,8 @@ groups:
   tools: { label: "Tools", color: "--f-tools", icon: tools }
   unsorted: { label: "Not sorted", color: "--f-unsorted", icon: unsorted }
 
-# The closed list. retention: keep, or { fallback_days, closed_days (optional), then: hide | delete }.
+# The closed list. retention: keep, or { fallback_days, closed_days (optional), then: hide | delete, delete_days (optional) }.
+# closed_days counts from "squadrant workspace close"; delete_days (with then: hide) lists a hidden document later.
 # "delete" only puts an item on the list of "squadrant workspace sweep"; you delete.
 # A document's home is <project>/artifacts/<folder>/ (the kind's name when no folder is given); it needs no rule.
 # unit: what one document is: file, folder, or file-or-folder (a file, or a folder with its pictures and pages).
@@ -46,7 +48,7 @@ kinds:
   research: { group: before, folder: research, unit: file-or-folder, describe: "Compares options or explains, to help decide", retention: keep }
   spec: { group: before, folder: specs, unit: file, describe: "What will be built and how", retention: keep }
   proto: { group: before, folder: proto, unit: folder, describe: "UI prototype", retention: keep }
-  plan: { group: before, folder: plans, unit: file, describe: "The order of the work", retention: keep }
+  plan: { group: before, folder: plans, unit: file, describe: "The order of the work", retention: { closed_days: 30, fallback_days: 365, then: hide } }
   brief: { group: before, folder: briefs, unit: file, describe: "Starts a crew or a session", retention: { fallback_days: 90, then: hide } }
   backlog: { group: before, folder: backlog, unit: file, describe: "Backlog, follow-up or issue draft", retention: keep }
   report: { group: after, folder: reports, unit: file-or-folder, describe: "What was done or found; also handoffs", retention: { fallback_days: 90, then: hide } }
@@ -54,7 +56,7 @@ kinds:
   log: { group: after, folder: logs, unit: file, describe: "Daily log or run log", retention: { fallback_days: 90, then: hide } }
   live-check: { group: after, folder: live-check, unit: folder, describe: "One live-check run: log, review page, videos", retention: { fallback_days: 90, then: hide } }
   decision: { group: after, folder: decisions, unit: file, describe: "What was decided", retention: keep }
-  backup: { group: after, folder: backup, unit: file-or-folder, describe: "Bundle, patch or clean-up record kept for recovery", retention: keep }
+  backup: { group: after, folder: backup, unit: file-or-folder, describe: "Bundle, patch or clean-up record kept for recovery", retention: { fallback_days: 90, then: hide, delete_days: 180 } }
   source: { group: outside, folder: sources, unit: file-or-folder, describe: "Came from outside: PDF, export, sheet", retention: keep }
   meeting: { group: outside, folder: meetings, unit: file, describe: "Meeting notes", retention: keep }
   link: { group: outside, describe: "A link worth keeping; it has no file", retention: keep }
@@ -184,11 +186,17 @@ export function parseKinds(text: string, file: string): Kinds {
 
   function retention(r: unknown, at: string): Retention {
     if (r === "keep") return "keep";
-    if (!isObj(r)) return fail(`${at}: retention must be keep or { fallback_days, closed_days, then }`);
-    only(r, ["fallback_days", "closed_days", "then"], `${at}: retention`);
+    if (!isObj(r)) return fail(`${at}: retention must be keep or { fallback_days, closed_days, then, delete_days }`);
+    only(r, ["fallback_days", "closed_days", "then", "delete_days"], `${at}: retention`);
     const days = (v: unknown, n: string): number => (typeof v === "number" && v > 0 && Number.isFinite(v) ? v : fail(`${at}: retention needs ${n}, a number of days above 0`));
     if (r.then !== "hide" && r.then !== "delete") return fail(`${at}: retention needs then: hide or delete`);
-    return { fallback_days: days(r.fallback_days, "fallback_days"), ...(r.closed_days == null ? {} : { closed_days: days(r.closed_days, "closed_days") }), then: r.then };
+    const out: Exclude<Retention, "keep"> = { fallback_days: days(r.fallback_days, "fallback_days"), ...(r.closed_days == null ? {} : { closed_days: days(r.closed_days, "closed_days") }), then: r.then };
+    if (r.delete_days != null) {
+      out.delete_days = days(r.delete_days, "delete_days");
+      if (out.then !== "hide") fail(`${at}: retention takes delete_days only with then: hide`);
+      if (out.delete_days <= Math.max(out.fallback_days, out.closed_days ?? 0)) fail(`${at}: retention needs delete_days above fallback_days and closed_days`);
+    }
+    return out;
   }
 
   const rules = seq(doc.rules, "rules").map((r, i): Rule => {

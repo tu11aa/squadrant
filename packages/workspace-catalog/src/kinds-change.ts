@@ -6,7 +6,7 @@ import type { Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, kindsFile, parseKinds, type Kinds, type Retention, type Rule } from "./kinds.js";
 import { keptText } from "./page.js";
-import { expiresAt } from "./retention.js";
+import { deletesAt } from "./retention.js";
 import { scan } from "./scan.js";
 import { catalogDir, openStore } from "./store.js";
 import type { Item } from "./types.js";
@@ -95,8 +95,7 @@ export function tally(ctx: Ctx): Tally {
 
 /** When an item may be deleted; Infinity = never. */
 function deleteDate(i: Item, kinds: Kinds): number {
-  const r = kinds.kinds[i.kind].retention;
-  return r === "keep" || r.then !== "delete" || i.mode !== "managed" || i.missing || i.status === "superseded" ? Infinity : expiresAt(i, kinds)!.getTime();
+  return i.mode !== "managed" || i.missing || i.status === "superseded" ? Infinity : deletesAt(i, kinds)?.getTime() ?? Infinity;
 }
 
 /** Writes nothing. Both sides are scanned, so files the catalog has not seen yet do not look like an effect of the draft. */

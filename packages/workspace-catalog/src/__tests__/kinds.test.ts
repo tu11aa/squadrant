@@ -14,7 +14,9 @@ describe("loadKinds", () => {
     expect(Object.keys(k.kinds).sort()).toEqual(["backlog", "backup", "brief", "decision", "draft", "link", "live-check", "log", "meeting", "plan", "proto", "report", "research", "review", "scratch", "source", "spec", "tool", "unsorted"]);
     for (const n of ["draft", "scratch"]) expect(k.kinds[n].retention).toEqual({ fallback_days: 90, then: "delete" });
     for (const n of ["brief", "report", "review", "log", "live-check"]) expect(k.kinds[n].retention).toEqual({ fallback_days: 90, then: "hide" });
-    for (const n of ["spec", "plan", "decision", "meeting", "backlog", "backup"]) expect(k.kinds[n].retention).toBe("keep");
+    for (const n of ["spec", "decision", "meeting", "backlog"]) expect(k.kinds[n].retention).toBe("keep");
+    expect(k.kinds.plan.retention).toEqual({ closed_days: 30, fallback_days: 365, then: "hide" });
+    expect(k.kinds.backup.retention).toEqual({ fallback_days: 90, then: "hide", delete_days: 180 });
     fs.utimesSync(file, 1000, 1000);
     loadKinds(file);
     expect(fs.statSync(file).mtimeMs).toBe(1_000_000);
@@ -48,6 +50,8 @@ describe("loadKinds", () => {
     ["an unsorted kind that is hidden after a while", "kinds: { unsorted: { describe: x, retention: { fallback_days: 7, then: hide } } }", /"unsorted".*must be keep/],
     ["retention without fallback_days", `kinds: { ${U}, brief: { describe: x, retention: { closed_days: 3, then: delete } } }`, /brief.*fallback_days/],
     ["retention with a bad then", `kinds: { ${U}, brief: { describe: x, retention: { fallback_days: 3, then: burn } } }`, /brief.*then/],
+    ["delete_days on a delete kind", `kinds: { ${U}, brief: { describe: x, retention: { fallback_days: 3, then: delete, delete_days: 9 } } }`, /brief.*delete_days only with then: hide/],
+    ["delete_days not after the hide", `kinds: { ${U}, brief: { describe: x, retention: { fallback_days: 9, then: hide, delete_days: 9 } } }`, /brief.*delete_days above/],
     ["an unknown group", `kinds: { ${U}, brief: { describe: x, retention: keep, group: zz } }`, /brief.*zz/],
     ["a group colour that is no colour", `groups: { a: { label: A, color: "red;}" , icon: docs } }\nkinds: { ${U} }`, /group "a".*color/],
     ["a misspelt section", `kinds: { ${U} }\nrule: []`, /rule/],
