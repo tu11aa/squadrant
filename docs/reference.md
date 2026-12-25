@@ -75,7 +75,7 @@ guided first run — come back here when you need the details.
 | `squadrant projects add <name> <path>` | Register a project (creates `~/squadrant/workspace/<name>/`; no Obsidian spoke scaffold since #983) |
 | `squadrant projects remove <name>` | Unregister a project |
 | `squadrant dashboard [--once]` | Print a one-shot status grid for all projects to the terminal. |
-| `squadrant dashboard --web [--port <n>] [--interval <s>]` | Serve the [web dashboard](#web-dashboard) on 127.0.0.1 (default port 7878). |
+| `squadrant dashboard --web [--port <n>] [--interval <s>]` | Serve the [web dashboard](#web-dashboard) on 127.0.0.1 (default port 7878). The daemon already [does this](#starts-with-the-daemon-1301). |
 | `squadrant dashboard --pane [--direction <dir>] [--interval <s>]` | Open a refreshing sidebar pane in the current cmux workspace. |
 | `squadrant dashboard sync-hub [--json]` | Mirror spoke `status.md` files into `{hubVault}/projects/` for Obsidian Dataview. |
 | `squadrant runtime status <project>` | Check if a project's workspace is open |
@@ -127,6 +127,22 @@ guided first run — come back here when you need the details.
 `squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have them; Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
+
+### Starts with the daemon (#1301)
+
+The daemon runs `squadrant dashboard --web` as a child process, so the page answers at <http://127.0.0.1:7878> after a daemon start with no other command, and stops with the daemon. A dashboard crash does not touch the daemon: it starts the child again, after 5 s and then up to 60 s apart while it keeps failing. `squadrant update` restarts the daemon, so the page runs the new version.
+
+| Setting (`~/.config/squadrant/config.json`) | Unset | Effect |
+|---|---|---|
+| `defaults.dashboard` | `"on"` | `"off"` stops the child. |
+| `defaults.dashboardPort` | `7878` | The port it serves on. |
+
+Both are read every 5 s, so no restart is needed: `squadrant config set defaults.dashboardPort 7979`.
+
+- **Port taken:** nothing else breaks. The daemon log gets one line, `squadrant doctor` warns, and the daemon keeps retrying, so the page comes up once the port is free. A dashboard you started by hand on the same port counts.
+- **Isolated daemon** ([`squadrant dev`](#dev-daemon-squadrant-dev-1046), any isolated `SQUADRANT_CONFIG`): it takes a free port, whatever `dashboardPort` says. `squadrant doctor` and the daemon log print the address.
+- **State:** `<stateRoot>/dashboard.json` holds what the running daemon last saw (serving, off, port taken, failing).
+- The [guards](#panel-actions) are the same as when it is started by hand: localhost only, origin and token checks on writes.
 
 ### Panels
 
@@ -1217,7 +1233,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **The drawer's width.** Drag the left edge of a drawer (or focus it and use the left and right arrows); double click sets the normal width again. It goes from 360 px to the window less 80 px, is remembered by the browser and is one width for every drawer, here and on the Documents page. In a window of 480 px or less the drawer takes the whole width.
 
-Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
+Home shows only how many cards wait. The dashboard is a process of its own, which the daemon [keeps running](#starts-with-the-daemon-1301): the board is there whenever the daemon is.
 
 ### Knowledge System (opt-in writes)
 
