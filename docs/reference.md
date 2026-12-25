@@ -927,9 +927,13 @@ A document recorded for the session by the `Write` hook is asked about too. Anyt
 
 | Kinds | Then |
 |---|---|
-| spec, plan, research, proto, source, meeting, link, decision, backlog, backup, tool, unsorted | kept |
+| spec, research, proto, source, meeting, link, decision, backlog, tool, unsorted | kept |
 | brief, report, review, log, live-check | 90: hidden from `find`, the file stays |
+| plan | hidden 30 days after `close`, 365 if never closed; the file stays |
+| backup | 90: hidden from `find`; 180: on the delete list |
 | draft, scratch | 90: on the delete list |
+
+Retention has one optional second stage: `retention: { fallback_days: 90, then: hide, delete_days: 180 }`. `delete_days` needs `then: hide`, must be above `fallback_days` and `closed_days`, and counts from the same start as the first stage (the last change, or the close when `closed_days` applies). A change to the file restarts a clock that runs from the last change. Nothing closes a plan by itself: ticking its last box does not, `workspace close` does.
 
 **A tool and its runs.** A tool is one document: its folder `<project>/artifacts/tools/<name>/` (or the older `<project>/tools/<name>/`), kind `tool`, kept. Each run of it is one document too, a folder, in a kind named after the tool. `live-check` is the first such kind; add the next one when a tool first needs it. There is no kind for evidence, because that is what a document is used for, not what it is. Proof for a PR or a task is any document with `--meta pr=<n>` or `--meta task=<id>`; loose screenshots go in the folder of the report or run they belong to. An existing `kinds.yaml` is never updated to new defaults: one that still has `evidence` keeps working.
 
