@@ -699,6 +699,19 @@ describe("small gaps (#1313, #1314)", () => {
       expect(x.planner.events("alpha", { task: "t2" }).filter((e) => e.text === "Reopened by the captain: Once more")).toHaveLength(1);
     }
   });
+  it("a crew's report kept before the captain's message is applied before it, also when the daemon starts", async () => {
+    const x = await family();
+    const reported = x.s.now + 10;
+    keepHookEntry(join(x.s.root, "state"), { project: "alpha", crewTaskId: "crew-t2", kind: "sent", text: "Once more", by: KID as PlannerActor, at: reported + 10 });
+    x.s.now += 1000;
+    x.planner.boot();
+    x.s.crews["crew-t2"] = { ...x.s.crews["crew-t2"], state: "done", lastHeartbeat: reported };
+    x.planner.onCrewEvent(x.s.crews["crew-t2"], { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, reported);
+    expect(x.task("t2").finished).toBeDefined();
+    await x.tick();
+    expect(x.task("t2").finished).toBeUndefined();
+    expect(x.s.calls).toContain("reopen crew-t2");
+  });
 });
 
 describe("what only the board asks for (#1269)", () => {

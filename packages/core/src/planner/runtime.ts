@@ -802,8 +802,8 @@ export function createPlanner(deps: PlannerDeps) {
     for (const t of all) if (t) internal.closingByUs(project, t.id, o.at);
   }
 
-  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied. */
-  function drain(): void {
+  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied; one of the kind `later` stays for the next time. */
+  function drain(later?: PlannerHookEntry["kind"]): void {
     const apply: Record<PlannerHookEntry["kind"], (e: never) => void> = {
       prompted: (e: PlannerHookEntry & { kind: "prompted" }) => prompted(e.project, e),
       answered: (e: PlannerHookEntry & { kind: "answered" }) => answered(e.project, e),
@@ -816,6 +816,7 @@ export function createPlanner(deps: PlannerDeps) {
       closing: (e: PlannerHookEntry & { kind: "closing" }) => closing(e.project, e),
     };
     for (const { file, entry } of readHookEntries(deps.stateRoot)) {
+      if (entry.kind === later) continue;
       // One that cannot be applied is dropped with a line in the log; it must not hold the ones behind it.
       try { apply[entry.kind](entry as never); } catch (e) { deps.log(`planner: a ${entry.kind} report of ${entry.project} was not applied: ${(e as Error).message}`); }
       rmSync(file, { force: true });
@@ -920,7 +921,7 @@ export function createPlanner(deps: PlannerDeps) {
       return internal.holder(project, id, { ...h, startedBy: t?.holder?.startedBy ?? { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
     },
     captainSent: (project: string, crewTaskId: string, text: string, by: unknown, sentAt?: number) => captainSent(need(project), { crewTaskId }, text, by, sentAt),
-    prompted, answered, scheduled, stopped, carried, drain,
+    prompted, answered, scheduled, stopped, carried, drain: () => drain(),
     /** What a session is told when it starts, resumes or was compacted. */
     remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {
       if (typeof project !== "string" || !enabled(project)) return undefined;
@@ -964,7 +965,8 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
-      drain();
+      // What a captain sent its crew waits for the next tick: a report the crew kept before it is applied right after this.
+      drain("sent");
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.
       announce(deps.now());
     },
