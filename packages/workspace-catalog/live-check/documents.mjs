@@ -1,5 +1,6 @@
 // The steps and the made-up world of the Documents page's live check. The command is tools/live-check/run.mjs.
 // Everything here is invented: projects, documents, names. Nothing is read from a real workspace.
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -163,7 +164,11 @@ export async function createWorld(dir, repo) {
       fs.rmSync(ws, { recursive: true, force: true });
       fs.cpSync(seed, ws, { recursive: true, preserveTimestamps: true });
     },
-    panel: cat.workspacePanel,
+    // As the dashboard does it: the reconcile runs in a process of its own, inside the made-up world.
+    panel: cat.createWorkspacePanel(() => new Promise((resolve, reject) => {
+      execFile(process.execPath, [path.join(repo, "dist/index.js"), "workspace", "reconcile", "--by", "dashboard"],
+        { timeout: 60_000, env: { ...process.env, SQUADRANT_DAEMON_SKIP: "1" } }, (e) => (e ? reject(e) : resolve()));
+    })),
   };
 }
 
@@ -288,7 +293,7 @@ export const CHECKS = [
       await tab.click("#main .ddbtn");
       await tab.click('#main [data-p="alpha"]');
       await tab.click("#main .head, #totals");
-      if (!(await tab.eval("document.querySelector('#rail [data-k=\"spec\"]')?.offsetParent != null"))) await tab.click('#rail [data-caret="plans"]');
+      if (!(await tab.eval("document.querySelector('#rail [data-k=\"spec\"]')?.offsetParent != null"))) await tab.click('#rail [data-caret="before"]');
       await tab.click('#rail [data-k="spec"]');
       const want = world.items().filter((i) => i.project === "alpha" && i.kind === "spec" && i.status === "current").map((i) => i.id).sort();
       same((await rows(tab)).sort(), want, "documents for alpha + spec", "#rail");
@@ -496,7 +501,7 @@ export const CHECKS = [
       await tickFeature(tab, "export");
       const match = (kind) => world.items().filter((i) => i.project === "alpha" && i.status === "current" && /^export-/.test(path.basename(i.location)) && (!kind || i.kind === kind)).map((i) => i.id).sort();
       same((await rows(tab)).sort(), match(), "documents for alpha + export", "#rail");
-      await tickKind(tab, "plans", "spec");
+      await tickKind(tab, "before", "spec");
       same((await rows(tab)).sort(), match("spec"), "documents for alpha + export + spec", "#rail");
       ok(await count(tab, "#main .chip") >= 3, "a chip for each of the three filters", await count(tab, "#main .chip"), "#main .chips");
       await snap();
@@ -555,7 +560,7 @@ export const CHECKS = [
       await tab.click("#main .chips .clear");
       same(await count(tab, '#rail [data-from]:checked'), 2, "sources ticked after Clear all", "#main .chips .clear");
       await onlyProject(tab, "alpha");
-      await tickKind(tab, "work", "report");
+      await tickKind(tab, "after", "report");
       await tab.click('#rail [data-from="pocket-notes"]');
       const reports = items.filter((i) => i.project === "alpha" && i.kind === "report" && !outside.includes(i.id)).map((i) => i.id).sort();
       same(await allRows(tab), reports, "alpha reports without pocket-notes", "#rail");
@@ -574,7 +579,7 @@ export const CHECKS = [
   { id: "shape-filters-stay", area: "shape", title: "Filters stay when a change in the drawer reloads the page", mutates: true,
     async run({ tab, world, snap }) {
       await onlyProject(tab, "alpha");
-      await tickKind(tab, "work", "report");
+      await tickKind(tab, "after", "report");
       await tab.click('#rail [data-from="pocket-notes"]');
       await tickFeature(tab, "export");
       const before = { chips: await chipsNow(tab), rows: await rows(tab) };
