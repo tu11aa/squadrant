@@ -248,7 +248,7 @@ describe("turnEndReason", () => {
     expect(end()).toBeUndefined(); // it has its place
   });
 
-  it("only captain, crew and side sessions; not a subagent, a child, a waiting question, nor when it is off", () => {
+  it("only sessions of a project; not a subagent, a child, a waiting question, nor when it is off", () => {
     start();
     shell("alpha/a.md");
     expect(end({}, {})).toBeUndefined();
@@ -297,7 +297,7 @@ describe("beside the lifecycle Stop hook", () => {
 });
 
 describe("sessionStartText", () => {
-  it("one line each for the command, the kinds and the features; only for a squadrant session with a catalog, and not on resume", () => {
+  it("one line each for the command, the kinds and the features; only for a project session with a catalog, and not on resume", () => {
     expect(sessionStartText({}, CREW)).toBeUndefined();
     start();
     fs.writeFileSync(path.join(ws, "kinds.yaml"), DEFAULT_KINDS_YAML.replace("features: {}", "features: { alpha: [order, sign-in] }"));
@@ -308,6 +308,18 @@ describe("sessionStartText", () => {
     expect(lines[2]).toBe("Features of alpha: order, sign-in");
     expect(sessionStartText({ source: "resume" }, CREW)).toBeUndefined();
     expect(sessionStartText({}, {})).toBeUndefined();
+  });
+  it("a plain session inside a project folder gets its project; outside every project, nothing", () => {
+    start();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue("/nope2/src");
+    try {
+      expect(sessionStartText({}, {})).toContain("--project beta");
+      shell("beta/a.md");
+      expect(end({}, {})).toContain("beta/a.md");
+      expect(sessionStartText({}, CREW)).toContain("--project alpha"); // the session's own project wins over the folder
+      cwd.mockReturnValue("/elsewhere");
+      expect(sessionStartText({}, {})).toBeUndefined();
+    } finally { cwd.mockRestore(); }
   });
   it("is bounded", () => {
     start();
