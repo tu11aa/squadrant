@@ -39,6 +39,18 @@ export async function notePlannerClosing(project: string, crewTaskId?: string): 
   await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
 }
 
+/** A card that was ended may be closing this crew's session and worktree right now; a resume goes after that. */
+export async function waitForPlannerClosing(project: string, crewTaskId: string, call: Call = squadrantdCall, pollMs = 500): Promise<void> {
+  if (!commanderOn(project)) return;
+  // The daemon gives a closing 60 s.
+  for (let waited = 0; waited < 90_000; waited += pollMs) {
+    const r = (await call({ kind: "planner-resume-wait", project, crewTaskId }).catch(() => undefined)) as { wait?: boolean } | undefined;
+    if (!r?.wait) return;
+    await new Promise((done) => setTimeout(done, pollMs));
+  }
+  throw new Error("its session is still being closed; try the resume again in a moment");
+}
+
 export const plannerDo = async (project: string, action: PlannerAction | unknown, by: PlannerActor, call: Call = squadrantdCall): Promise<PlannerReply> =>
   (await call({ kind: "planner-do", project, action, by }, (action as { type?: unknown } | undefined)?.type === "report.finished" ? { timeoutMs: CHECK_TIMEOUT_MS } : undefined)) as PlannerReply;
 
