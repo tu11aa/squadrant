@@ -249,6 +249,8 @@ describe("tools call the shared function", () => {
     const d = fakes({ readUndelivered: vi.fn().mockResolvedValue([{ seq: 4, kind: "task.done", name: "crew-1", message: "\nCREW DONE\nmore" }]) });
     const r = await call("check_inbox", {}, d);
     expect(r.text).toBe("1 undelivered for own:\nseq 4 · task.done · crew-1 — CREW DONE\nRead one in full with crew_msg <seq>.");
+    d.deliveryNote.mockResolvedValue("⚠️ 1 message(s) held for your approval in the captain's session — not delivered"); // #1266
+    expect((await call("check_inbox", {}, d)).text).toMatch(/^1 undelivered for own:\n⚠️ 1 message\(s\) held for your approval/);
     d.readUndelivered.mockResolvedValue([]);
     expect((await call("check_inbox", {}, d)).text).toBe("Inbox empty for own.");
   });

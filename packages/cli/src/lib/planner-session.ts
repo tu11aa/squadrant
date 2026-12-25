@@ -188,15 +188,9 @@ export async function deliverToTask(project: string, id: string, from: string, t
   const h = t.holder;
   if (!h) throw new Error(`${id} has no session`);
   if (h.crewTaskId) {
-    try {
-      // A state warning says the crew's record lags behind; the message itself has arrived.
-      const r = await runCrewSend(project, h.name, text);
-      if (r.stateWarning) console.error(r.stateWarning);
-    } catch (e) {
-      // Held at a prompt in the crew's session: a person decides there. Sending it again would only stack prompts.
-      if (!/^Message to crew '.*' is held: /.test((e as Error).message)) throw e;
-      console.error((e as Error).message);
-    }
+    // A state warning says the crew's record lags behind; the message itself has arrived.
+    const r = await runCrewSend(project, h.name, text);
+    if (r.stateWarning) console.error(r.stateWarning);
     return;
   }
   const socket = h.side ? sideSocketPath(project, h.side) : h.socket;

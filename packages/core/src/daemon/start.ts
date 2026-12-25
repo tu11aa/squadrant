@@ -22,7 +22,7 @@ import { openPaneRecords, threadEventHandler } from "../plugin-control/pane-thre
 import { DEFAULT_MAX_THREADS } from "../threads.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
-import { rotateIfNeeded, mailboxStats, readCursor, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
+import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
@@ -211,7 +211,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Health + snapshot ─────────────────────────────────────────────────────
 
-  function buildHealth(only?: string): ComponentHealth[] {
+  async function buildHealth(only?: string): Promise<ComponentHealth[]> {
     const config = loadConfigOrLastGood();
     const now = Date.now();
     const known = new Set<string>([
@@ -226,6 +226,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       // Captain liveness from the ground-truth registry (Task 4) — runtime
       // snapshot + pid floor, survives daemon restart (§4.1/§4.5).
       const capEntry = ctx.livenessRegistry.get(project);
+      const deferral = deliveryStats(project);
       out.push(
         ...projectHealth({
           project, now, captainName, commander: proj?.commander === true,
@@ -237,7 +238,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
           // the snapshot (line ~135 below) on the health row too, so `squadrant
           // doctor` / `squadrant status --detailed` show a stuck delivery with
           // zero configuration.
-          captainDeferral: deliveryStats(project),
+          captainDeferral: deferral && { ...deferral, ...(deferral.stuck ? { waiting: (await readUndelivered(stateRoot, project)).length } : {}) },
         }),
       );
     }
@@ -282,7 +283,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
         ...ctx.lifecycleSources.map((s) => ({ name: s.name, ...(s.health?.() ?? { active: true, error: null }) })),
         ...(ctx.activityHealth ? [{ name: "claude-activity", ...ctx.activityHealth() }] : []),
       ],
-      health: buildHealth(),
+      health: await buildHealth(),
       projects,
       results: gatherResults(resultsDir),
     };
@@ -488,7 +489,8 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       injectedSurfaces: ctx.opts.captainSurfaces,
       plugin: pluginControl.registry,
       notify: captainNotify,
-      undeliveredCount: (project) => compactBacklogCount(stateRoot, project),
+      // #1266: a message held for approval does not hold a compact up: it is offered again afterwards.
+      undeliveredCount: async (project) => (deliveryStats(project)?.reason === "held" ? 0 : compactBacklogCount(stateRoot, project)),
       deliveryBusy: (project) => ctx.deliveryBusy?.(project) ?? false,
       // #1038: straight over the peer channel (not the mailbox — the compact hold gates that, and a
       // pane fallback would type over the compact). Claude Code queues it until the compact ends.

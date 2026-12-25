@@ -3,7 +3,7 @@ import chalk from "chalk";
 import { loadConfig, loadProjectOverride, resolveContextBudget, resolveTextInput, stateRoot, resolveControlChannelMode, parseThinkingLevel, THINKING_LEVELS, isBackendMode } from "@squadrant/shared";
 import type { PanePlacement, BackendMode, PaneRef } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort, globalClaudeHooksInstalled } from "@squadrant/workspaces";
-import { CapabilityRegistry, createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver, OpencodeHttpChannel, ClaudePeerChannel, readClaudeStatus, writeLine, ensureClaudeApiKeyApproved, type EnsureApprovedResult } from "@squadrant/agents";
+import { CapabilityRegistry, createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver, OpencodeHttpChannel, ClaudePeerChannel, movedSession, readClaudeStatus, writeLine, ensureClaudeApiKeyApproved, type EnsureApprovedResult } from "@squadrant/agents";
 import { connect as netConnect } from "node:net";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -279,6 +279,7 @@ export async function runCrewSend(project: string, name: string, message: string
       socketPathFor: (taskId) => tasks.find((t) => t.id === taskId)?.messagingSocketPath,
       sessionIdFor: (taskId) => tasks.find((t) => t.id === taskId)?.sessionId,
       statusFor: (taskId) => readClaudeStatus(tasks.find((t) => t.id === taskId)),
+      movedTo: movedSession,
       wire: (p, e) => writeLine(p, e, { connect: (path) => netConnect(path) }),
       receipts,
       newMsgId: () => randomUUID(),

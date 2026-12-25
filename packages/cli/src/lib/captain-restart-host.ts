@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { parseLaunchLine, isDaemonSocketLive, type CaptainRestartHost } from "@squadrant/core";
 import { loadConfig, slotTabTitle, workspaceTitle } from "@squadrant/shared";
-import { makeFloorProbe } from "@squadrant/agents";
+import { makeFloorProbe, movedSession } from "@squadrant/agents";
 import { createCmuxDriver, parseDraftFromScreen } from "@squadrant/workspaces";
 
 /** Run the CLI; resolve stdout, reject with the captured output on a non-zero exit. */
@@ -57,6 +57,10 @@ export function buildCaptainRestartHost(o: {
       if (s === "empty" || s === "draft" || s === "dialog") return s;
       const text = parseDraftFromScreen(await runtime.readPaneScreen(surface).catch(() => ""));
       return text === null ? undefined : text ? "draft" : "empty";
+    },
+    movedAway(socket) {
+      const to = movedSession(socket);
+      return to && { idle: to.status !== "busy" && to.status !== "waiting" };
     },
     socketLive: (path) => isDaemonSocketLive(path),
     processAlive: (pid, procStart) => floor(pid, procStart) === "alive",

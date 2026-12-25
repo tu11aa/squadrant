@@ -40,6 +40,9 @@ export const realDeps = {
   runThreadOpen, runThreadPark, runThreadResume, threadListLines,
   runCaptainOpen, runSideSpawn, runSideSend, runSideResume, runPing, runDispatch, runCaptainCompact,
   runRulesSearch, readUndelivered,
+  /** Why delivery to the project's captain waits (held for approval, not running, …), or null. */
+  deliveryNote: async (project: string): Promise<string | null> =>
+    (await queryHealth(project))?.find((c) => c.kind === "delivery" && c.stuck)?.detail ?? null,
   /** The session's own project (from cwd), or null. */
   currentProject: (): string | null => process.env.SQUADRANT_SIDE_PROJECT ?? resolveCurrentProject(loadConfig()),
   /** One row per registered project. */
@@ -288,7 +291,8 @@ export function createCaptainTools(): CaptainTool[] {
         if (entries.length === 0) return `Inbox empty for ${p}.`;
         const first = (m: string | null | undefined) => (m ?? "").split("\n").find((l) => l.trim()) ?? "";
         const shown = entries.slice(-20).map((e) => `seq ${e.seq} · ${e.kind}${e.name ? ` · ${e.name}` : ""} — ${first(e.message).slice(0, 160)}`);
-        return [`${entries.length} undelivered for ${p}:`, ...shown, "Read one in full with crew_msg <seq>."].join("\n");
+        const note = await d.deliveryNote(p);
+        return [`${entries.length} undelivered for ${p}:`, ...(note ? [note] : []), ...shown, "Read one in full with crew_msg <seq>."].join("\n");
       },
     },
   ];
