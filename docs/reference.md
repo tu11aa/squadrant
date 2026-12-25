@@ -901,7 +901,7 @@ A document recorded for the session by the `Write` hook is asked about too. Anyt
 - The lifecycle hook `squadrant hooks claude stop` is separate and unchanged: the captain gets the crew's own last message at once. While the crew sorts, its task shows as working again for a moment.
 - Off switch: `defaults.documentTurnCheck: "off"`. Agents other than Claude have no such hook; the daily scan covers them.
 
-**At session start** those sessions also get three lines (`workspace-session-start`): how to ask for a place, the kinds with one line each, and the features of the project; at most 2,500 characters, and not on resume.
+**At session start** those sessions also get four lines (`workspace-session-start`): how to ask for a place, how to pick a kind (the one question it answers: before the work, after it, from outside, or throwaway), the kinds with one line each, and the features of the project; at most 2,500 characters, and not on resume.
 
 **When a document cannot be sorted.** The file is saved and recorded first. Then the hook hands the session a note beside the result of its own `Write` (`additionalContext`): the full path, a guess when the file name has one, the kinds with their descriptions, and two commands: `add --kind`, or `add --propose-kind` with a group and a reason. The file stays where it is and nothing is refused. An ignored note leaves the document in the inbox. Crews and plain sessions get the same note.
 

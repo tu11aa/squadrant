@@ -9,6 +9,25 @@ description: Find, save, move and replace documents in the squadrant workspace. 
 
 If a command answers "no catalog yet", the operator has not started one. Do not start it: `scan` and `reconcile` create it, and that is the operator's choice. Write your file to the path you were given and carry on.
 
+## Which kind
+
+**A document is an act, not a thing: ask what it does for the work, and when.**
+
+1. **Describe it, don't hunt for its place.** Project, kind, feature, where it came from: answer each and the path follows.
+2. **The kind is the one question it answers**, never its topic or file format.
+3. **Place it in time:** before the work, after it, from outside, or throwaway.
+4. **Evidence or working copy.** What proves something was done or decided is kept; a step on the way can go.
+5. **Unsorted is honest, a wrong kind is a lie.** Replace, never delete.
+
+| When | Question → kind |
+|---|---|
+| Before | which option? `research` · what and how? `spec` · how will it look? `proto` · in what order? `plan` · who starts now? `brief` · what is not started? `backlog` |
+| After | what was done or found? `report` · does it pass? `review` · what happened, in order? `log` · did this run pass? `live-check` · what was chosen? `decision` · what do I restore from? `backup` |
+| From outside | someone's file `source` · what was said? `meeting` · no file, a URL `link` |
+| Throwaway | to paste elsewhere `draft` · no use later `scratch` |
+
+Something you run is a `tool`. Often confused: research ends in "I recommend B", a spec starts after B is chosen; a spec stays true after the work, a plan ends with its last box; a report says what was found, a decision what was chosen, a review whether it passes; a log has only time order.
+
 ## 1. Find before you write
 
 ```bash

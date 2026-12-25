@@ -279,15 +279,16 @@ describe("beside the lifecycle Stop hook", () => {
 });
 
 describe("sessionStartText", () => {
-  it("one line each for the command, the kinds and the features; only for a squadrant session with a catalog, and not on resume", () => {
+  it("one line each for the command, how to classify, the kinds and the features; only for a squadrant session with a catalog, and not on resume", () => {
     expect(sessionStartText({}, CREW)).toBeUndefined();
     start();
     fs.writeFileSync(path.join(ws, "kinds.yaml"), DEFAULT_KINDS_YAML.replace("features: {}", "features: { alpha: [order, sign-in] }"));
     const lines = sessionStartText({ source: "startup" }, CREW)!.split("\n");
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toContain("squadrant workspace new --kind <kind> --project alpha");
-    expect(lines[1]).toContain("draft (Text to paste elsewhere");
-    expect(lines[2]).toBe("Features of alpha: order, sign-in");
+    expect(lines[1]).toContain("the one question the document answers");
+    expect(lines[2]).toContain("draft (Text to paste elsewhere");
+    expect(lines[3]).toBe("Features of alpha: order, sign-in");
     expect(sessionStartText({ source: "resume" }, CREW)).toBeUndefined();
     expect(sessionStartText({}, {})).toBeUndefined();
   });

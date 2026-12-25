@@ -251,6 +251,7 @@ export function sessionStartText(payload: unknown, env: NodeJS.ProcessEnv): stri
     const kinds = loadKinds(undefined, { create: false }), features = Object.hasOwn(kinds.features, project) ? kinds.features[project] : [];
     const text = [
       `To save a document, ask for its place and write there: squadrant workspace new --kind <kind> --project ${project} --title "<title>"${features.length ? " [--feature <feature>]" : ""}. The workspace skill has the rest.`,
+      "Classify by the one question the document answers, never its topic or file format. Before the work (which option? what and how? in what order?), after it (what was found? what was chosen? does it pass?), from outside, or throwaway? Unsure: leave it unsorted; a wrong kind is worse.",
       `Kinds: ${Object.entries(kinds.kinds).filter(([k]) => k !== "unsorted").map(([k, d]) => `${k} (${d.describe.length > 80 ? d.describe.slice(0, 79) + "…" : d.describe})`).join("; ")}`,
       ...(features.length ? [`Features of ${project}: ${features.join(", ")}`] : []),
     ].join("\n");
