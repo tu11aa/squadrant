@@ -60,6 +60,9 @@ const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
   "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen",
 ]);
 
+/** A `!` command runs with the environment of the agent's own commands: the daemon cannot tell them apart (#1313). */
+const WHAT_WORKS = "They say it in this tab in their own words, use the board or the commander, or type the command in a terminal of their own; a command typed here with '!' counts as this session's";
+
 /** What a captain may do to its own card and its children without the operator's word (#1304). "Done" and plans are not here. */
 const CAPTAIN_MOVES: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.start", "task.retry", "task.resume", "task.move", "task.redo", "task.drop", "task.reopen", "task.close-session",
@@ -286,12 +289,12 @@ export function createPlannerEngine(deps: EngineDeps) {
       // "Done" is the operator's: their captain passes it on for its own card, after its report and their answer to it.
       if (a.type === "task.done" && who.role === "captain") {
         if (!own) no("task.done needs the operator's word; you pass it on for your own card only");
-        if (!t.finished) no("task.done needs the operator's word, and you have not reported it finished");
-        if ((t.operatorPrompt?.at ?? 0) <= t.finished!.at) no("task.done needs the operator's word, and the operator has not typed in this tab since you reported finished");
+        if (!t.finished) no(`task.done needs the operator's word, and you have not reported it finished. ${WHAT_WORKS}`);
+        if ((t.operatorPrompt?.at ?? 0) <= t.finished!.at) no(`task.done needs the operator's word, and the operator has not typed in this tab since you reported finished. ${WHAT_WORKS}`);
         return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
       }
     }
-    return no(`${a.type} needs the operator's word; tell the operator what you need. They say it in this tab in their own words, use the board or the commander, or type the command in a terminal of their own; a command typed here with '!' counts as this session's`);
+    return no(`${a.type} needs the operator's word; tell the operator what you need. ${WHAT_WORKS}`);
   }
 
   // ── the actions ────────────────────────────────────────────────────────────

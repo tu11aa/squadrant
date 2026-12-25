@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  isLinkedWorktree, plannerScope,
+  isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
@@ -78,6 +78,8 @@ export interface PlannerDeps {
   log(line: string): void;
   crew(project: string, id: string): TaskRecord | undefined;
   activity(paneKey: string): SessionActivity | undefined;
+  /** Take a finished crew's own record back to waiting for input, so that its next report counts. */
+  reopenCrew?(project: string, id: string): void;
   /** Follow a session that reports through no hook of ours. */
   bind(paneKey: string, project: string, h: PlannerHolder): void;
   host(): PlannerHost | undefined;
@@ -782,7 +784,11 @@ export function createPlanner(deps: PlannerDeps) {
   function captainSent(project: string, o: { crewTaskId?: string; crew?: string }, text: string, by: unknown, sentAt?: number): void {
     const named = () => store.list(project).filter((t) => t.holder?.role === "crew" && [t.holder.name, t.holder.crewTaskId].includes(o.crew)).sort((a, b) => b.holder!.startedAt - a.holder!.startedAt)[0];
     const t = o.crewTaskId ? heldBy(project, { crewTaskId: o.crewTaskId }) : o.crew ? named() : undefined;
-    if (t?.parent) internal.captainSent(project, t.id, text, parseActor(by), sentAt);
+    if (!t?.parent) return;
+    internal.captainSent(project, t.id, text, parseActor(by), sentAt);
+    // Sent while the daemon was down: nobody reopened the crew's own record, and a finished one takes no report.
+    const rec = t.holder?.crewTaskId ? deps.crew(project, t.holder.crewTaskId) : undefined;
+    if (rec && sentAt !== undefined && TERMINAL_STATES.has(rec.state) && rec.lastHeartbeat < sentAt) deps.reopenCrew?.(project, rec.id);
   }
 
   function ended(project: string, o: { task?: string; crewTaskId?: string; text: string; at: number }): void {

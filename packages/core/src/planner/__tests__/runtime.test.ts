@@ -41,7 +41,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true }, off: { path: "/w/off", captainName: "o" } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
     stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
-    crew: (_p, id) => s.crews[id],
+    crew: (_p, id) => s.crews[id], reopenCrew: (_p, id) => { s.calls.push(`reopen ${id}`); },
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
     toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, id, t) => { s.operator.push(t); s.operatorTab.push(id); }, morning: (_p, t) => { s.morning.push(t); },
@@ -688,11 +688,14 @@ describe("small gaps (#1313, #1314)", () => {
   it("what a captain sent while the daemon was down counts once it is back, by the crew's id or its name", async () => {
     for (const who of [{ crewTaskId: "crew-t2" }, { crew: "t2" }]) {
       const x = await family();
+      x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+      x.s.crews["crew-t2"].lastHeartbeat = x.s.now;
       await x.act({ type: "task.done", id: "t2", noWorkflow: true });
       expect(x.task("t2").stage).toBe("done");
       keepHookEntry(join(x.s.root, "state"), { project: "alpha", ...who, kind: "sent", text: "Once more", by: KID as PlannerActor, at: x.s.now + 10 });
       await x.tick(); await x.tick();
       expect(x.task("t2").stage).toBe("progress");
+      expect(x.s.calls.filter((c) => c === "reopen crew-t2")).toHaveLength(1);
       expect(x.planner.events("alpha", { task: "t2" }).filter((e) => e.text === "Reopened by the captain: Once more")).toHaveLength(1);
     }
   });
