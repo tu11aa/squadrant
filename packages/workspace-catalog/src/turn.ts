@@ -16,8 +16,9 @@ const isHome = (rel: string) => rel.split("/")[1] === "artifacts";
  * or they lie outside <project>/artifacts/, or there before, changed, and still without a kind. Records the ones the
  * catalog did not know. `mine` says whether the session's own work
  * shows it: `at` is when the file last changed, `theirs` that another session is on record for it.
+ * ask: false records them and leaves the asking to a later call.
  */
-export function newDocuments(ctx: Ctx, since: number, session: string, mine: (p: Place, at: number, theirs: boolean) => boolean): (Item & { rel: string })[] {
+export function newDocuments(ctx: Ctx, since: number, session: string, mine: (p: Place, at: number, theirs: boolean) => boolean, o: { ask?: boolean } = {}): (Item & { rel: string })[] {
   const known = new Map(ctx.store.list({ status: ["current", "superseded", "expired"] }).map((i) => [i.location, i]));
   const found: Place[] = [];
   eachPlace(ctx, ctx.roots.filter((r) => !r.listed), (p) => {
@@ -34,6 +35,7 @@ export function newDocuments(ctx: Ctx, since: number, session: string, mine: (p:
   if (found.length > MAX_NEW) return [];
   const docs = found.map((p) => ({ ...(known.get(p.location) ?? addItem(ctx, p.location, { meta: { session } })), rel: p.rel }))
     .filter((i) => i.inbox || !isHome(i.rel));
+  if (o.ask === false) return [];
   for (const d of docs) ctx.store.setState(asked(session, d.id), "1");
   return docs;
 }

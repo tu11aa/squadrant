@@ -85,7 +85,7 @@ guided first run — come back here when you need the details.
 | `squadrant workspace add <path\|url> [--kind] [--project] [--title] [--meta k=v] [--feature <f>] [--also <project\|group>] [--supersedes <id>] [--propose-kind <name>]` | Register a file, folder or link, or update what the catalog says about it. Prints the id. |
 | `squadrant workspace find <words...> [--kind] [--project] [--feature] [--body] [--all] [--json]` | Find current documents, and the documents inside a folder that is one document; says how many replaced, expired or missing ones it left out. |
 | `squadrant workspace show <id> [--json]` | One document: details, versions, history. |
-| `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one. Moves no file. |
+| `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one; each is an id or a path. Moves no file. |
 | `squadrant workspace move <from> <to>` / `--list <file>` [`--apply`] [`--recent`] / `--undo <list>` | Move documents with their entries. Shows the plan; `--apply` moves and writes an undo list. |
 | `squadrant workspace close <id>` / `--pr <n>` / `--task <t>` | The work is done: start the retention clock. |
 | `squadrant workspace snapshot <id>` | Keep a copy of the current content before a large rewrite. |
@@ -867,7 +867,7 @@ The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadra
 | `.catalog/moves/` | The undo list of each `move --apply`. |
 | `.catalog/undone/` | Copies taken back with Undo after a drop on the page. |
 
-**Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). Older names and places keep working and are not renamed.
+**Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). A title that already holds a date gets no second one. Older names and places keep working and are not renamed.
 
 **One document for more than one project.** A document keeps its one file and its home project (where the file is), and can also be for others: `add <path> --also <name>` (repeatable, adds to the list). `<name>` is a project, or a `group` from the config, which means every other project of that group; a project name wins over a group name. `find --project X` returns the documents at home in X and those also for X. `show` prints the list. Everything else (`scan`, `status`, retention, the Tree view's placing) goes by the home project. Stored as `also` in the document's metadata, names joined by a space.
 
@@ -891,7 +891,7 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 
 **Inside a folder.** For a folder that is one document, the catalog keeps the names of the documents in it (md, html, txt, pdf, Office files, csv; no pictures, code or `node_modules`), at most 300, those nearest the top first, as of the last scan. `find` and the page search them and say which one matched.
 
-`scan` follows a renamed or moved file by its content and marks one that vanished as missing. Squadrant's own state (`handoff.json`, `handoffs/`, a session registry not yet moved) is skipped.
+`scan` follows a renamed or moved file by its content and marks one that vanished as missing. An unsorted one with no proposed kind that vanished, or a folder of that sort with no file left in it, is marked deleted instead, so it leaves the inbox; its history stays. Squadrant's own state (`handoff.json`, `handoffs/`, a session registry not yet moved) is skipped.
 
 **At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for captain, crew and side sessions, catches what the `Write` hook cannot see: files made by a shell command or a script, and changes to documents that were there before. A session is asked about a document it **made or changed**, in any project. Reading, listing or mentioning it is never enough: the hook looks only at the inputs of the session's own tool calls (in the last 8 MB of its transcript), never at what a tool answered or what was said. A document is the session's when:
 
@@ -902,7 +902,7 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 A document recorded for the session by the `Write` hook is asked about too. Anything else is not asked about and not recorded for the session: the daily scan puts it in the inbox. A new document of the session that is unsorted, or lies outside `<project>/artifacts/`, gets the session asked once to sort or move it, and it may then stop. One that was there before and was only changed is asked about only when it has no kind: with a kind it is never asked about, wherever it lies.
 
 - It asks about a document once per session, however often it is changed again, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
-- It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong.
+- It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong. On a question it still records the session's new documents and asks at the next turn end.
 - The lifecycle hook `squadrant hooks claude stop` is separate and unchanged: the captain gets the crew's own last message at once. While the crew sorts, its task shows as working again for a moment.
 - Off switch: `defaults.documentTurnCheck: "off"`. Agents other than Claude have no such hook; the daily scan covers them.
 

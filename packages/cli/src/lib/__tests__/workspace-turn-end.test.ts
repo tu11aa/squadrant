@@ -236,6 +236,18 @@ describe("turnEndReason", () => {
     expect(end()).toBeUndefined();
   });
 
+  it("a turn that ends on a question records the document for the session; the next turn end asks", () => {
+    start();
+    shell("alpha/artifacts/odd/q.md");
+    expect(end({ last_assistant_message: "Do you want A or B?" })).toBeUndefined();
+    expect(items()).toMatchObject([{ location: path.join(ws, "alpha/artifacts/odd/q.md"), meta: { session: "s1" } }]);
+    expect(end()).toContain("alpha/artifacts/odd/q.md: no kind yet");
+    expect(end()).toBeUndefined();
+    shell("alpha/artifacts/reports/r.md");
+    expect(end({ last_assistant_message: "Ok?" })).toBeUndefined();
+    expect(end()).toBeUndefined(); // it has its place
+  });
+
   it("only captain, crew and side sessions; not a subagent, a child, a waiting question, nor when it is off", () => {
     start();
     shell("alpha/a.md");
