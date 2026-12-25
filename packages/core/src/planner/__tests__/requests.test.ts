@@ -17,6 +17,6 @@ describe("planner requests", () => {
   ])("refuses %j before it reaches the records", (m, why) => { expect(ask(m as never)).toThrow(why); });
 
   it("lets a well-formed one through", () => {
-    expect(ask({ kind: "planner-do", project: "a", action: {} })).toThrow("reached act");
+    expect(ask({ kind: "planner-do", project: "a", action: {} })).toThrow("reached door");
   });
 });

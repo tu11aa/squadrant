@@ -6,6 +6,7 @@
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { targetTitles, type PaneRef } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
+import type { DeliveryOutcome } from "../control-channel.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
 import { discoverCaptainSurface } from "./delivery-loop.js";
 import { readNewForReader } from "../mailbox.js";
@@ -80,16 +81,16 @@ export async function deliverCompactResume(
   project: string,
   text: string,
   deps: {
-    sendOverChannel(): Promise<{ handled: boolean }>;
+    sendOverChannel(): Promise<{ handled: boolean; outcome?: DeliveryOutcome }>;
     enqueue(project: string, text: string): Promise<unknown>;
     log(line: string): void;
   },
 ): Promise<void> {
   const r = await deps.sendOverChannel().catch((e: unknown) => {
     deps.log(`captain-compact ${project}: resume message channel threw — ${(e as Error).message}`);
-    return { handled: false };
+    return { handled: false, outcome: undefined };
   });
-  if (r.handled) return;
+  if (r.handled && r.outcome?.status !== "held") return; // #1266: a hold can expire; the mailbox keeps it
   deps.log(`captain-compact ${project}: resume message not taken by the captain channel — queued in the mailbox`);
   await deps.enqueue(project, text);
 }

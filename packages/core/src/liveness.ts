@@ -112,7 +112,7 @@ export function projectHealth(input: {
    *  --detailed` show a stuck delivery with zero extra configuration (no
    *  Telegram, no mute state to fight) — a pull-based fallback that can never
    *  be silenced, unlike the push alerts in delivery-loop.ts. */
-  captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: DeliverDeferReason };
+  captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: DeliverDeferReason; /** Messages the captain has not seen (#1266). */ waiting?: number };
 }): ComponentHealth[] {
   const { project, now, captainName, captainStopped, commandPresent, crews } = input;
   const who = input.commander ? "commander" : "captain";
@@ -125,6 +125,11 @@ export function projectHealth(input: {
     "unknown"
   );
   const deferral = input.captainDeferral;
+  const waiting = `${deferral?.waiting ?? "some"} message(s)`;
+  const stuckDetail = !deferral?.stuck ? undefined
+    : deferral.reason === "held" ? `⚠️ ${waiting} held for your approval in the ${who}'s session — not delivered`
+    : deferral.reason === "down" ? `⚠️ ${who} is not running — ${waiting} wait for it`
+    : `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})`;
   out.push({
     kind: "captain",
     project,
@@ -135,8 +140,7 @@ export function projectHealth(input: {
     detail:
       captainState === "stopped" ? "workspace closed — crews reaped; delivery paused" :
       captainState === "gone" ? `${who} process died (crash) — crews reaped` :
-      deferral?.stuck ? `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})` :
-      undefined,
+      stuckDetail,
   });
 
   // ── delivery ───────────────────────────────────────────────────────────
@@ -147,7 +151,7 @@ export function projectHealth(input: {
 
   const deliveryDetail =
     captainState === "stopped" ? `delivery paused (${who} stopped)` :
-    deferral?.stuck ? `⚠️ delivery stuck (${deferral.maxDeferCount}+ retries, reason: ${deferral.reason ?? "unknown"})` :
+    stuckDetail ? stuckDetail :
     deferral && deferral.maxDeferCount > 0 ? `delivery deferred (${deferral.maxDeferCount} retries, reason: ${deferral.reason ?? "unknown"})` :
     undefined;
 

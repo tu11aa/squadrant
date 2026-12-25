@@ -34,6 +34,18 @@ describe("what the board shows can be old (#1269)", () => {
     x.act({ type: "task.answer", id: "t1", text: "no", askedAt: x.get("t1").question!.askedAt });
     expect(x.get("t1").question).toBeUndefined();
   });
+  it("a pick goes with the words of its dialog, and is refused when another one is open (#1314)", () => {
+    const x = world();
+    x.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); x.run("t1", "crew"); x.w.lights.t1 = "needs";
+    Object.assign(x.w.crews["crew-t1"], { state: "blocked", blockedOnPermission: true, question: "crew needs permission to run Bash(ls)" });
+    const r = x.act({ type: "task.pick", id: "t1", option: "Yes", prompt: "Bash(ls)" });
+    expect(r.effects).toEqual([{ kind: "pick", project: "alpha", task: "t1", option: "Yes", prompt: "crew needs permission to run Bash(ls)" }]);
+    expect(r.message).toContain('for "crew needs permission to run Bash(ls)"');
+    x.w.crews["crew-t1"].question = "crew needs permission to run Bash(rm -r x)";
+    expect(() => x.act({ type: "task.pick", id: "t1", option: "Yes", prompt: "Bash(ls)" })).toThrow(/no longer the open one; open now: "crew needs permission to run Bash\(rm -r x\)"/);
+    x.w.lights.t1 = "working"; x.w.crews["crew-t1"] = crewRecord("crew-t1", "working");
+    expect(() => x.act({ type: "task.pick", id: "t1", option: "Yes", prompt: "Bash(ls)" })).toThrow(/no longer the open one/);
+  });
   it("a pick is refused when its dialog is not the open one", () => {
     const x = world();
     x.act({ type: "task.create", title: "A", start: true, difficulty: "easy" }); x.run("t1", "crew"); x.w.lights.t1 = "needs"; x.w.crews["crew-t1"].state = "blocked"; x.w.crews["crew-t1"].blockedOnPermission = true;

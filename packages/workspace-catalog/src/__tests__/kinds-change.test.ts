@@ -25,7 +25,7 @@ describe("checkKinds", () => {
     w.put("alpha/cv/a.md"); w.put("alpha/cv/b.md"); w.put("alpha/x/c.md"); w.put("alpha/spec/d.md"); w.put("alpha/m/n/o/1.txt"); w.put("alpha/m/n/o/2.txt");
     scan(w.ctx);
     const events = w.ctx.store.events().length, before = fs.readFileSync(live(), "utf8");
-    const c = checkKinds(w.ctx, draft((t) => addKind(t, 'cv: { group: work, describe: "CV", retention: keep }')));
+    const c = checkKinds(w.ctx, draft((t) => addKind(t, 'cv: { group: after, describe: "CV", retention: keep }')));
     expect(c).toMatchObject({ added: ["cv"], removed: [], changes: [{ from: "unsorted", to: "cv", count: 2 }], toDelete: [],
       before: { documents: 5, sorted: 1, files: 6, sortedFiles: 1 }, after: { documents: 5, sorted: 3, files: 6, sortedFiles: 3 } });
     expect(w.ctx.store.events()).toHaveLength(events);
@@ -138,7 +138,7 @@ it("kindsUse counts documents per kind and hits per rule", () => {
   w.put("alpha/spec/a.md"); w.put("alpha/briefs/b.md"); w.put("demo/briefs/c.md"); w.put("alpha/proto/run/1.png"); w.put("alpha/x/d.md");
   scan(w.ctx);
   const u = kindsUse(w.ctx), hits = (m: string) => u.rules.find((r) => r.match === m)!.hits;
-  expect(u.kinds.find((k) => k.name === "brief")).toMatchObject({ documents: 2, group: "work" });
+  expect(u.kinds.find((k) => k.name === "brief")).toMatchObject({ documents: 2, group: "before" });
   expect([hits("*/briefs/**"), hits("*/artifacts/backlog.md"), hits("**")]).toEqual([2, 0, 1]);
   expect(u.byFolder).toBe(2);
   expect(u).toMatchObject({ file: live(), tally: { documents: 5, sorted: 4 } });

@@ -10,12 +10,24 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 
 | When | Action |
 |---|---|
-| Your plan is ready and you want a yes | `report.plan-ready` with a short note, and `path` if it is written down. Then ask in this tab and end your turn |
-| The operator said yes to the plan here | `task.accept-plan`. Then build |
+| Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
+| The operator said yes to the plan here | `task.accept-plan`. Then do what the reply says: build, or end your turn so that your context is compacted first |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
+| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
-| After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes |
+| After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes once the project's Done workflow is through |
 | It cannot be done | `report.gave-up` with the reason |
+
+**What "finished" needs.** squadrant looks at the work itself and refuses the report until it is there, naming everything that is missing:
+
+- all work committed, and `squadrant verify` green for that commit (when the repo has `.squadrant/verify.json`);
+- a live check: pass the folder or report of the run as `liveCheck`. When one makes no sense (docs, a refactor), pass the reason as `noLiveCheck`; the operator sees it on the card;
+- a pull request that is open already has the newest commit and its checks passed. None is needed: Done opens it where the project is set up so. Then pass `prText`, a file outside the worktree with the title in the first line and the body below. Other people may read it, so nothing private;
+- work in another worktree than your session's folder: pass `worktree`.
+
+Work without commits (research, a plan) needs none of this.
+
+**A step of Done.** After the operator said done, squadrant may give you one step of the project's Done workflow. That message carries the operator's word for that step and nothing else. Do it, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
 
 Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
 
@@ -25,7 +37,7 @@ You need a plan accepted before you build, unless your first message says the pl
 
 ## 2. Your cards are yours, but only the operator says "done"
 
-You say "finished". The operator decides if it is done: on the board, through the commander, or by telling you here. Only a clear "done" they typed in this tab after your report counts; then pass it on with `task.done` for your own card. "Looks good, but…" or a question is not a done. When unsure, ask, and never ask for it more than once. Never decide it yourself, and never for a crew's card. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too.
+You say "finished". The operator decides if it is done: on the board, through the commander, or by telling you here. Only a clear "done" they typed in this tab after your report counts; then pass it on with `task.done` for your own card. "Looks good, but…" or a question is not a done. When unsure, ask, and never ask for it more than once. Never tell the operator to type `! squadrant …` in this tab: a command typed here with `!` counts as yours and is refused. They say it here in their own words, use the board or the commander, or type the command in a terminal of their own. Never decide it yourself, and never for a crew's card. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too, unless a step of Done hands it to you.
 
 Everything else on **your own card and your child cards** you may do without asking the daemon's leave, also on a card the operator dropped. Another task's card is not yours.
 
@@ -43,7 +55,7 @@ A crew's card follows the crew: `crew_send` moves it to In progress by itself, a
 
 - Start one with `crew_spawn` (or `squadrant crew spawn`). Give it a brief it can work from alone: goal, scope, what "finished" means, what it must not touch. Pass `step`, the number of the step in your plan: `2.1` and `2.2` run side by side, `3` comes after them. The daemon makes it a child task of yours.
 - Each crew works in its own worktree and branch. Bringing the work together is your job.
-- A crew's reports come to you. Check the result. Not good enough: `crew_send` what is wrong. Two levels only: a crew starts no crews.
+- A crew's reports come to you, checked for commits and verify evidence only: the live check is yours, on the work brought together. Check the result. Not good enough: `crew_send` what is wrong. Two levels only: a crew starts no crews.
 - **Redo follows the plan order.** When a step is done again, every step in a later phase is done again after it, in plan order, even if the operator names only the first one. Steps side by side with it are not redone. Reuse the same crews with `crew_send`: check and merge the redone step first, then send the next phase. Leave later steps alone only if the operator says so.
 - **A crew asks you first.** Answer with `crew_send` when the task, the plan, the code or an earlier decision answers it. The operator then never hears of it.
 - **Pass it up** when it is the operator's decision or you are not sure: `report.pass-up` with the crew's task id and what you would choose. Ask the operator in this tab. When they answer, send the answer to the crew with `crew_send`. If they answered the crew directly, you are told: do not answer again.
@@ -55,7 +67,7 @@ A message that starts with `📨 daemon` tells you what changed in your record: 
 
 - **Goal line.** If your task belongs to a goal you are told the goal, its last day and the due date. Fit the scope to that time. Ask before you add what the goal does not need. Tell your crews the same.
 - **Asked to stop:** reach a safe point, commit or save, say in one or two lines where you are, end your turn. Delete nothing.
-- You write no handoff. If this session is lost, the record and your documents are what the next one has. Put the plan and decisions in files, not only in the chat.
+- The `handoff` of `report.plan-ready` is the only one you write. If this session is lost, the record and your documents are what the next one has. Put the plan and decisions in files, not only in the chat.
 
 ## Working rules
 

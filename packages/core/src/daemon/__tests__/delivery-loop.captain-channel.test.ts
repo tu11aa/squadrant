@@ -108,12 +108,11 @@ describe("captain delivery via the control channel (#667 slice 4)", () => {
     expect(paneSend).toHaveBeenCalledTimes(1);
   });
 
-  it("on + held: cursor advances and the pane is NOT used — no double-send", async () => {
-    // The message is sitting in front of a human. Re-delivering via the pane
-    // would put the same text in twice.
+  it("on + held: not delivered — the cursor stays, and the pane is NOT used (#1266)", async () => {
+    // The message sits in front of a human. Typing it into the pane would go around their approval.
     const { paneSend, cursorAdvanced } = await runTick({ mode: "on", outcome: { status: "held", via: "claude-peer", reason: "parity" } });
     expect(paneSend).not.toHaveBeenCalled();
-    expect(cursorAdvanced).toBe(true);
+    expect(cursorAdvanced).toBe(false);
   });
 
   it("a channel throw never breaks the loop — it falls back to the pane", async () => {

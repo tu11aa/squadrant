@@ -30,6 +30,7 @@ export function formatPingResult(project: string, outcome?: DeliveryOutcome, rol
     case "queued":
       return `✔ Queued for '${project}' (${describeOutcome(outcome)})`;
     case "held":
+      if (!outcome.msgId) return `⏸ Queued for '${project}' — ${outcome.reason}; it is delivered when the session runs again`;
       return `⏸ Held for '${project}' — awaiting approval in that session: ${outcome.reason}`;
     case "gone":
       return `⚠ The ${role} of '${project}' is not reachable — fell back to its pane mailbox`;

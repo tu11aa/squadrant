@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { connect as netConnect } from "node:net";
 import chalk from "chalk";
-import { ClaudePeerChannel, readClaudeStatusBySocketPath, writeLine } from "@squadrant/agents";
+import { ClaudePeerChannel, movedSession, readClaudeStatusBySocketPath, writeLine } from "@squadrant/agents";
 import type { RuntimeDriver } from "@squadrant/shared";
 import type { PluginTarget, SessionDeliveryDeps } from "@squadrant/core";
 import { confirmedSendToPane } from "@squadrant/workspaces";
@@ -29,6 +29,7 @@ export async function withSessionDelivery<T>(
         socketPathFor: (socketPath) => socketPath,
         sessionIdFor: (socketPath) => readClaudeStatusBySocketPath(socketPath)?.sessionId,
         statusFor: readClaudeStatusBySocketPath,
+        movedTo: movedSession,
         wire: (p, e) => writeLine(p, e, { connect: (path) => netConnect(path) }),
         receipts,
         newMsgId: () => randomUUID(),
