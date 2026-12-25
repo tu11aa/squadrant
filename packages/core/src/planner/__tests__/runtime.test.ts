@@ -330,6 +330,15 @@ describe("messages to a session", () => {
     expect(a.task("t1").messages.at(-1)).toMatchObject({ kind: "goal", state: "delivered" });
   });
 
+  it("a message held for approval in the session is not delivered, and is not sent again: each try would add a prompt (#1266)", async () => {
+    const a = await running();
+    a.s.fail.deliver = "Message to crew 'x' is held: approval. Resolve it in the crew's session, then re-send.";
+    await a.act({ type: "goal.edit", id: "g1", horizon: "month" });
+    await a.tick(); await a.tick(60_000); await a.tick(60_000);
+    expect(a.s.calls.filter((c) => c.startsWith("deliver"))).toHaveLength(1);
+    expect(a.task("t1")).toMatchObject({ facts: ["not-delivered"], messages: [expect.objectContaining({ state: "not-delivered", reason: expect.stringContaining("is held") })] });
+  });
+
   it("a message that cannot be delivered is tried for five minutes, then marked not delivered", async () => {
     const a = await running();
     a.s.fail.deliver = "an open dialog";

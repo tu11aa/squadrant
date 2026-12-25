@@ -9,6 +9,7 @@ import {
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
 } from "@squadrant/shared";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
+import { isHeldError } from "../control-channel.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
 import { REGISTRY_CLOSED, type PluginRoute, type PluginTarget } from "../plugin-control/types.js";
 import type { SessionActivity } from "../session-activity.js";
@@ -446,7 +447,8 @@ export function createPlanner(deps: PlannerDeps) {
         internal.settle(t.project, t.id, m.id, "delivered");
         lastTry.delete(k);
       } catch (e) {
-        if (deps.now() - m.at < DELIVER_FOR_MS) return; // tried again
+        // Held at an approval prompt in the session: a person decides there, and each new try would add a prompt (#1266).
+        if (!isHeldError(e) && deps.now() - m.at < DELIVER_FOR_MS) return; // tried again
         internal.settle(t.project, t.id, m.id, "not-delivered", (e as Error).message);
         // A note the daemon wrote about a failure is not tried again; an undelivered nudge shows as a silent captain.
         if (!(m.from === "daemon" && (m.kind === "note" || m.kind === "nudge"))) internal.opFailed(t.project, t.id, "message", (e as Error).message, m.by);

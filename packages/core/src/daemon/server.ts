@@ -18,7 +18,7 @@ import { slotRoleOf } from "../daemon-config.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
-  buildHealth: (project?: string) => ComponentHealth[];
+  buildHealth: (project?: string) => ComponentHealth[] | Promise<ComponentHealth[]>;
   /** Gather full snapshot inputs (all I/O). */
   gatherSnapshotInputs: (now: number) => Promise<DaemonSnapshotInputs>;
   /** Cancel pending gate-promotion timers when a client attaches. */

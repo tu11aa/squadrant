@@ -59,7 +59,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:570
   - packages/cli/src/squadrantd.ts:601
   - packages/core/src/daemon/reduce.ts:707
-  - packages/core/src/daemon/start.ts:298
+  - packages/core/src/daemon/start.ts:299
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
 - `task.blocked`
@@ -107,7 +107,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:568
   - packages/cli/src/squadrantd.ts:599
   - packages/core/src/daemon/reduce.ts:846
-  - packages/core/src/daemon/start.ts:548
+  - packages/core/src/daemon/start.ts:550
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
@@ -136,7 +136,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/reduce.ts:859
   - packages/core/src/daemon/reduce.ts:876
 - `task.quiet`
-  - packages/core/src/daemon/delivery-loop.ts:329
+  - packages/core/src/daemon/delivery-loop.ts:353
   - packages/core/src/daemon/reduce.ts:914
 - `task.warn`
   - packages/core/src/daemon/interactive-probe.ts:217
