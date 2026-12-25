@@ -50,7 +50,7 @@ export const DOWN_RETRY_CAP_MS = 30 * 60_000;
 
 /** A message waiting at the recipient's approval prompt; the project's later messages wait behind it. */
 interface Hold {
-  seq: number; reason: string; since: number; retryAt: number; offers: number; gen: string | null;
+  seq: number; reason: string; since: number; retryAt: number; offers: number; session: string;
   msgIds: string[]; alerted: boolean; settled?: "delivered" | "denied";
 }
 
@@ -423,7 +423,11 @@ export function createDelivery(
   // #1266: messages held for approval, and the moves to the background already reported, per project.
   const holds = new Map<string, Hold>();
   const moveReported = new Map<string, string>();
+  // #1266: the entries that waited behind a message held when this daemon started; waiting does not make them stale.
+  const spared = new Map<string, number>();
   const isDown = (project: string): boolean => {
+    // Only a Claude captain reports its end; another agent's record here can be an old Claude captain's.
+    if ((ctx.captainAgentFor?.(project) ?? "claude") !== "claude") return false;
     const state = deriveCaptainState(livenessRegistry.get(project));
     return state === "stopped" || state === "gone";
   };
@@ -455,10 +459,12 @@ export function createDelivery(
   // it still delivers the moment the blocker clears).
   // `mark` (#1266) names the captain session it was taken against: another one ends the wait.
   const projectBackoff = new Map<string, { nextAttemptAt: number; streak: number; mark: string }>();
-  const captainMark = async (project: string): Promise<string> => {
+  /** The captain session and its last start: a relaunch can keep the session id. */
+  const sessionMark = async (project: string): Promise<string> => {
     const g = await readGeneration(stateRoot, project);
-    return `${isDown(project)} ${g?.generation} ${g?.startedAt}`;
+    return `${g?.generation} ${g?.startedAt}`;
   };
+  const captainMark = async (project: string): Promise<string> => `${isDown(project)} ${await sessionMark(project)}`;
   // #579/#484: deferring forever behind an actively-changing draft is the
   // correct, SAFE behaviour — but safe-and-silent is #560's disease. Track
   // which projects we've already alerted on for the CURRENT stall episode so
@@ -537,16 +543,18 @@ export function createDelivery(
     Promise.resolve(notifyFault(project, text)).catch((e) => log(`delivery alert failed project=${project}: ${(e as Error).message}`));
     telegramBridge?.pushRaw(project, text);
   };
-  const noteHeld = (project: string, seq: number, gen: string | null, o: Extract<DeliveryOutcome, { status: "held" }>): void => {
+  const noteHeld = async (project: string, seq: number, o: Extract<DeliveryOutcome, { status: "held" }>): Promise<void> => {
     const prev = holds.get(project);
     const same = prev?.seq === seq ? prev : undefined;
     const now = Date.now();
     const offers = (same?.offers ?? 0) + 1;
     const wait = o.msgId ? Math.min(HELD_REOFFER_CAP_MS, HELD_REOFFER_MS * 2 ** (offers - 1)) : HELD_UNSENT_RETRY_MS;
     holds.set(project, {
-      seq, reason: o.reason, since: same?.since ?? now, retryAt: now + wait, offers, gen,
+      seq, reason: o.reason, since: same?.since ?? now, retryAt: now + wait, offers, session: await sessionMark(project),
       msgIds: [...(same?.msgIds ?? []), ...(o.msgId ? [o.msgId] : [])], alerted: same?.alerted ?? false,
     });
+    // On disk, so that a daemon restart does not take the entry for a stale one.
+    if (offers === 1) await recordReceipt({ stateRoot, project, seq, stage: "held" });
     if (offers === 1 || o.msgId) log(`delivery seq=${seq} outcome=held project=${project} offer=${offers} — not delivered, offered again in ${Math.round(wait / 1000)}s unless it is approved`);
   };
   /**
@@ -566,7 +574,7 @@ export function createDelivery(
       log(`delivery seq=${h.seq} outcome=declined project=${project} — denied in the recipient's session; read it with: squadrant crew msg ${project} ${h.seq}`);
       await recordReceipt({ stateRoot, project, seq: h.seq, stage: "expired" });
     }
-    if (h.settled || stage === "acked" || stage === "replied" || stage === "expired" || gen !== h.gen) { holds.delete(project); return false; }
+    if (h.settled || stage === "acked" || stage === "replied" || stage === "expired" || (await sessionMark(project)) !== h.session) { holds.delete(project); return false; }
     const now = Date.now();
     if (!h.alerted && now - h.since >= HELD_ALERT_MS) {
       h.alerted = true;
@@ -817,7 +825,7 @@ export function createDelivery(
           const busyNow = isCaptainBusy(g, Date.now(), cfg.delivery?.busyCapMs);
           if (nowRec?.stage !== "handed" || offerVerdict(nowRec, g?.generation ?? null, Date.now(), reofferMs, busyNow) !== "offer") continue;
           const res = await d.deliver({ ...e, message: frameEntry(project, e, body) }, sendFn);
-          if (heldNow) { noteHeld(project, r.seq, gen, heldNow); break; }
+          if (heldNow) { await noteHeld(project, r.seq, heldNow); break; }
           if ("delivered" in res) {
             log(`delivery seq=${r.seq} kind=${e.kind} outcome=re-offered reason=${r.gen && gen && r.gen !== gen ? "new-generation" : "no-ack"} attempt=${r.handoffs + 1}`);
             await handoffReceipt(r.seq);
@@ -833,14 +841,16 @@ export function createDelivery(
           now: Date.now(),
           taskState: (taskId) => store.get(project, taskId)?.state,
         });
-        const settled = await foldReceipts(stateRoot, project);
+        const receipts = await foldReceipts(stateRoot, project);
+        if (pending.length && receipts.get(pending[0].seq)?.stage === "held") spared.set(project, pending.at(-1)!.seq);
         for (const [i, entry] of pending.entries()) {
           // #1015: the hold can land mid-pass (between entries) — stop before typing the next one.
           if (ctx.captainDeliveryHeld?.(project)) break;
           // #1266: a held entry that was answered meanwhile (approved and acked, or declined) is not sent again.
-          const known = settled.get(entry.seq)?.stage;
-          if (known === "acked" || known === "replied" || known === "expired") {
-            log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=${known === "expired" ? "expired" : "delivered"} reason=already-settled`);
+          // Only an entry that was held: an ack for one that was never offered (a pasted header line) proves nothing.
+          const known = receipts.get(entry.seq);
+          if (known?.held && known.stage !== "held" && known.stage !== "handed") {
+            log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=${known.stage === "expired" ? "expired" : "delivered"} reason=already-settled`);
             await writeCursor({ stateRoot, project, subscriber: CURSOR_SUBSCRIBER, lastAckedSeq: entry.seq });
             continue;
           }
@@ -848,7 +858,7 @@ export function createDelivery(
           // session by more than STALE_THRESHOLD_MS.
           // #890: stale-* outcomes are logged once per seq, not on every retry.
           const logStale = lastStaleLogged.get(project) !== entry.seq;
-          if (new Date(entry.ts).getTime() < sessionStartMs - STALE_THRESHOLD_MS) {
+          if (entry.seq > (spared.get(project) ?? 0) && new Date(entry.ts).getTime() < sessionStartMs - STALE_THRESHOLD_MS) {
             // D1 (#474): terminal events must deliver regardless of age — an
             // undelivered CREW DONE must reach the captain even after a daemon
             // restart >5min after enqueue. Non-terminal backlog suppression stays.
@@ -885,7 +895,7 @@ export function createDelivery(
           const framedEntry = body === null ? decision.entry : { ...decision.entry, message: frameEntry(project, decision.entry, body) };
           heldNow = undefined;
           const result = await d.deliver(framedEntry, sendFn);
-          if (heldNow) { noteHeld(project, entry.seq, gen, heldNow); break; }
+          if (heldNow) { await noteHeld(project, entry.seq, heldNow); break; }
           holds.delete(project);
           if ("delivered" in result) {
             log(`delivery seq=${entry.seq} kind=${entry.kind} outcome=delivered`);

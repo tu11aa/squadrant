@@ -21,8 +21,8 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(T0);
 afterEach(() => vi.useRealTimers());
 const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
-function setup(outcomes: (n: number) => DeliveryOutcome, o: { paneBlocked?: boolean; maxDefers?: number } = {}) {
-  const stateRoot = mkdtempSync(join(tmpdir(), "deliv-held-"));
+function setup(outcomes: (n: number) => DeliveryOutcome, o: { paneBlocked?: boolean; maxDefers?: number; stateRoot?: string; agent?: string } = {}) {
+  const stateRoot = o.stateRoot ?? mkdtempSync(join(tmpdir(), "deliv-held-"));
   loadConfigMock.mockReturnValue({ projects: { p: { captainName: "p-captain" } }, commandName: "cmd", delivery: { maxDeferDeliveries: o.maxDefers ?? 300, stableProbePolls: 999 } });
   const registry = new LivenessRegistry({ path: join(stateRoot, "live.json") });
   let up = true;
@@ -46,7 +46,7 @@ function setup(outcomes: (n: number) => DeliveryOutcome, o: { paneBlocked?: bool
   const deliv = createDelivery({
     stateRoot, store: createStore(stateRoot), livenessRegistry: registry, log: () => {}, isPidAlive: () => up, opts: {},
     activity: { livenessRecords: () => [] }, notifyFault: (_p: string, t: string) => { alerts.push(t); },
-    captainAgentFor: () => "claude", captainChannels: { claude }, captainChannelMode: () => "on",
+    captainAgentFor: () => o.agent ?? "claude", captainChannels: { [o.agent ?? "claude"]: claude }, captainChannelMode: () => "on",
   } as never, cmux as never);
   return {
     stateRoot, sent, pane, alerts, deliv, tick: () => deliv.deliveryTick!(), late: (r: LateReceipt) => late(r),
@@ -68,7 +68,7 @@ describe("a held message (#1266)", () => {
     expect(t.sent).toEqual(["a"]);
     expect(t.pane).toEqual([]);
     expect(await t.cursor()).toBe(0);
-    expect(await t.stage(a)).toBeUndefined();
+    expect(await t.stage(a)).toBe("held");
     expect((await readUndelivered(t.stateRoot, "p")).length).toBe(2);
   });
 
@@ -141,6 +141,39 @@ describe("a held message (#1266)", () => {
     await t.tick();
     expect(t.sent).toEqual(["a", "a"]);
     expect(await t.cursor()).toBe(1);
+  });
+
+  it("so does the same session, relaunched: its prompt went with the old process", async () => {
+    const t = setup((n) => (n < 4 ? held(n) : ok));
+    await setGeneration(t.stateRoot, "p", "s");
+    await t.say("a");
+    await t.tick();
+    pass(HELD_REOFFER_MS); await t.tick();
+    pass(1000);
+    await setCaptainStarted(t.stateRoot, "p", Date.now(), "s");
+    await t.tick();
+    expect(t.sent).toHaveLength(3);
+  });
+
+  it("a daemon restart after a long hold drops neither the message nor the queue behind it", async () => {
+    const t = setup(held);
+    for (const text of ["a", "b", "c"]) await appendCaptainMessage({ stateRoot: t.stateRoot, project: "p", text, source: "daemon" });
+    await t.tick();
+    pass(60 * 60_000);
+    const again = setup((n) => (n === 1 ? held(9) : ok), { stateRoot: t.stateRoot });
+    await again.tick();
+    again.late({ msgId: "m9", status: "delivered" });
+    await again.tick();
+    expect(again.sent.map((x) => x.at(-1))).toEqual(["a", "b", "c"]);
+    expect(await again.cursor()).toBe(3);
+  });
+
+  it("an ack for an entry that was never offered does not swallow it", async () => {
+    const t = setup(() => ok);
+    await ackReceipt({ stateRoot: t.stateRoot, project: "p", seq: 1, gen: "s" }); // a pasted `seq: 1` header line
+    await t.say("a");
+    await t.tick();
+    expect(t.sent).toEqual(["a"]);
   });
 
   it("one alert per episode, only after it has lasted, and it shows in the stats", async () => {
@@ -216,6 +249,14 @@ describe("a captain that is down (#1266)", () => {
     await setCaptainStarted(t.stateRoot, "p", Date.now(), "s");
     await t.tick();
     expect(await t.cursor()).toBeGreaterThanOrEqual(1);
+  });
+
+  it("an agent that never reports its end is not taken for down", async () => {
+    const t = setup(() => ({ status: "gone" }), { paneBlocked: true, maxDefers: 2, agent: "codex" });
+    t.setUp(false);
+    await t.say("a");
+    await run(t, 10);
+    expect(t.deliv.deliveryStats("p")).toMatchObject({ stuck: true, reason: "no-box" });
   });
 
   it("a running captain with a blocked pane keeps the one-minute cadence", async () => {
