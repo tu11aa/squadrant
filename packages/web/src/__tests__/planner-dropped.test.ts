@@ -23,7 +23,7 @@ function page(tasks: object[]) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve(path === "act" ? { ok: true, message: "t1 is dropped." } : { mark: "1" }) });
   };
   const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
-  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,M:function(){return M;},render,openCard,ACTS,doCard};`)(...Object.values(env)) as Any;
+  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,M:function(){return M;},render,openCard,ACTS,doCard,named};`)(...Object.values(env)) as Any;
   return { P, pl: () => els.pl.__html as string, layer: () => els.layer.__html as string, toast, sent };
 }
 
@@ -37,6 +37,22 @@ describe("the commander's name on the board", () => {
     expect(read).toContain("Ask the commander");
     expect(read).toContain("Commander of");
     expect(read).not.toMatch(/butler/i);
+  });
+});
+
+describe("what the daemon says, on the board (#1314)", () => {
+  it("names a task by its title, but never inside a command", () => {
+    const { P } = page([card("t1", { title: "Random file" })]);
+    expect(P.named("t1 is in the backlog.", "alpha")).toBe('"Random file" is in the backlog.');
+    expect(P.named("retry t1 with 'squadrant task retry t1 --project alpha'", "alpha")).toBe(`retry "Random file" with 'squadrant task retry t1 --project alpha'`);
+    expect(P.named("Requested, not done yet: t1 is dropped. A failure shows on the card and in 'squadrant task show t1 --project alpha', and you are told.", "alpha"))
+      .toBe('Requested, not done yet: "Random file" is dropped. A failure shows on the card.');
+  });
+  it("sends a pick with the words of its dialog", () => {
+    const { P, sent } = page([card("t1", { stage: "progress", column: "waiting", light: "needs", holder: { role: "crew", name: "t1", crewTaskId: "c1" }, waiting: { kind: "dialog", text: "Bash(ls)", since: 5 } })]);
+    P.S.dialogs["alpha/t1"] = { since: 5, at: 1, options: ["Yes"] };
+    P.ACTS.pick(P.M().by["alpha/t1"], { getAttribute: () => "0" });
+    expect(sent).toEqual([{ type: "task.pick", id: "t1", option: "Yes", prompt: "Bash(ls)" }]);
   });
 });
 

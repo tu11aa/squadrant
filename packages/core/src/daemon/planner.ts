@@ -31,6 +31,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     config: configByMtime(),
     now: () => Date.now(),
     crew: (project, id) => ctx.store.get(project, id),
+    reopenCrew: (project, id) => { void ctx.d.handle({ kind: "event", project, event: { type: "task.reopened", id, awaitingInput: true } }).catch((e: Error) => log(`planner: the record of crew ${id} was not reopened: ${e.message}`)); },
     activity: (key) => ctx.activity.get(key),
     // The session's own status file does the rest once the pane is bound to its id.
     bind: (paneKey, project, h) => {
@@ -40,7 +41,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     plugin: () => ctx.plugin,
     intoRole: (project, task) => ctx.plannerIntoRole?.(project, task),
     toOperator: (project, task, text) => {
-      void ctx.plannerHost?.notice(project, task, text).catch((e: Error) => log(`planner: notice for ${project}/${task} failed: ${e.message}`));
+      void ctx.plannerHost?.notice(project, task, text).catch((e: Error) => log(`planner: notice for ${project}${task ? `/${task}` : ""} failed: ${e.message}`));
       ctx.telegramBridge?.pushRaw(project, text);
     },
     morning: (project, text) => {

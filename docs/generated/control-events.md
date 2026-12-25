@@ -22,7 +22,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 | `task.input.requested` | 4 | ✓ | ✓ | ✓ |
 | `task.approval.requested` | 3 | ✓ | ✓ | ✓ |
 | `task.reattached` | 1 | ✓ | ✓ | — |
-| `task.reopened` | 2 | — | ✓ | — |
+| `task.reopened` | 3 | — | ✓ | — |
 | `task.stalled` | 4 | ✓ | ✓ | — |
 | ⚠ `task.idle` | 0 (known zombie) | ✓ | ✓ | ✓ |
 | `task.quiet` | 2 | ✓ | ✓ | — |
@@ -79,10 +79,10 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/crew-control.ts:340
   - packages/cli/src/commands/task.ts:74
   - packages/core/src/crew-signal.ts:64
-  - packages/core/src/planner/engine.ts:909
+  - packages/core/src/planner/engine.ts:916
   - packages/core/src/telegram/bridge.test.ts:201
   - packages/shared/src/planner.ts:300
-  - packages/web/src/planner/client.ts:136
+  - packages/web/src/planner/client.ts:138
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122
   - packages/agents/src/codex/normalize.ts:78
@@ -129,6 +129,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1100
   - packages/core/src/crew-spawn.ts:1272
+  - packages/core/src/daemon/planner.ts:34
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:856
   - packages/core/src/daemon/reduce.ts:858

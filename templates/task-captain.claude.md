@@ -37,7 +37,7 @@ You need a plan accepted before you build, unless your first message says the pl
 
 ## 2. Your cards are yours, but only the operator says "done"
 
-You say "finished". The operator decides if it is done: on the board, through the commander, or by telling you here. Only a clear "done" they typed in this tab after your report counts; then pass it on with `task.done` for your own card. "Looks good, but…" or a question is not a done. When unsure, ask, and never ask for it more than once. Never decide it yourself, and never for a crew's card. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too, unless a step of Done hands it to you.
+You say "finished". The operator decides if it is done: on the board, through the commander, or by telling you here. Only a clear "done" they typed in this tab after your report counts; then pass it on with `task.done` for your own card. "Looks good, but…" or a question is not a done. When unsure, ask, and never ask for it more than once. Never tell the operator to type `! squadrant …` in this tab: a command typed here with `!` counts as yours and is refused. They say it here in their own words, use the board or the commander, or type the command in a terminal of their own. Never decide it yourself, and never for a crew's card. Accepting a plan or sending it back, goals, merging and marking a PR ready are the operator's too, unless a step of Done hands it to you.
 
 Everything else on **your own card and your child cards** you may do without asking the daemon's leave, also on a card the operator dropped. Another task's card is not yours.
 

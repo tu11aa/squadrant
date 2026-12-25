@@ -106,6 +106,17 @@ describe("ActivityTracker — activity reducer", () => {
     expect(t.get(PANE)!.activity).toBe("idle");
   });
 
+  it("the status file does not take away what a permission prompt is for (#1314)", () => {
+    const t = new ActivityTracker();
+    start(t);
+    t.applyHook(hook({ event: "PermissionRequest", detail: "Bash(ls)", at: 70 }));
+    t.applyFile(file({ at: 71, activity: "waiting", waitingFor: "permission prompt" }));
+    expect(t.get(PANE)!.waitingFor).toBe("permission prompt (Bash(ls))");
+    t.applyFile(file({ at: 72, activity: "busy" }));
+    t.applyFile(file({ at: 73, activity: "waiting", waitingFor: "permission prompt" }));
+    expect(t.get(PANE)!.waitingFor).toBe("permission prompt");
+  });
+
   it("StopFailure records the error without terminalizing the session", () => {
     const t = new ActivityTracker();
     start(t);

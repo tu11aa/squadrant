@@ -2,7 +2,7 @@
 // loses nothing. One file per entry, named so that reading them in name order is the order they happened.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomicSync } from "@squadrant/shared";
+import { writeFileAtomicSync, type PlannerActor } from "@squadrant/shared";
 
 export type PlannerHookEntry = { project: string; task?: string; crewTaskId?: string; at: number } & (
   /** A prompt typed or relayed, an answer picked in a dialog, a prompt the session scheduled for itself. */
@@ -15,6 +15,8 @@ export type PlannerHookEntry = { project: string; task?: string; crewTaskId?: st
   /** Tickets and pull requests the session created, each with the time it did. */
   | { kind: "made"; links: { url: string; at: number }[] }
   | { kind: "carried" }
+  /** A captain's message has gone to its crew (`at`: when it was sent). `crew`: its name, when its id could not be looked up. */
+  | { kind: "sent"; text: string; by: PlannerActor; crew?: string }
 );
 
 const inbox = (stateRoot: string) => join(stateRoot, "_planner", "_inbox");

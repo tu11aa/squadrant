@@ -69,7 +69,7 @@ verb(taskCommand, "move <id> <column>", "Move a task: backlog, planning, progres
 verb(taskCommand, "accept-plan <id>", "Accept the captain's plan", (a) => ({ type: "task.accept-plan", id: a[0] }));
 verb(taskCommand, "revise-plan <id> <comment>", "Send the plan back with a comment", (a) => ({ type: "task.revise-plan", id: a[0], comment: a[1] }));
 verb(taskCommand, "answer <id> <text>", "Answer the open question of a task", (a) => ({ type: "task.answer", id: a[0], text: a[1] }));
-verb(taskCommand, "pick <id> <option>", "Pick an option of the dialog open in a crew's tab", (a) => ({ type: "task.pick", id: a[0], option: a[1] }));
+verb(taskCommand, "pick <id> <option>", "Pick an option of the dialog open in a crew's tab", (a, o) => given({ type: "task.pick" as const, id: a[0], option: a[1], prompt: s(o, "expect") }), [["--expect <text>", "refuse unless the open dialog's words contain this text"]]);
 const KEEP = [["--keep-sessions", "leave its session and its children's open; `task close` closes one later"]] as const;
 verb(taskCommand, "done <id>", "The task is done (the operator's word only)", (a, o) => given({ type: "task.done" as const, id: a[0], keepSessions: o.keepSessions ? true : undefined, noWorkflow: o.workflow === false ? true : undefined }), [...KEEP, ["--no-workflow", "only mark it done; run none of the project's Done steps"]]);
 verb(taskCommand, "redo <id> [comment]", "Send finished work back", (a) => given({ type: "task.redo" as const, id: a[0], comment: a[1] }));
@@ -167,7 +167,7 @@ hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (awai
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));
 hidden("_close <project> <id>", closeTaskSession);
 hidden("_end <project> <id>", endTaskSession);
-hidden("_pick <project> <id> <option>", pickForTask);
+hidden("_pick <project> <id> <option>", async (p, id, option) => pickForTask(p, id, option, (await readStdin()) || undefined));
 hidden("_options <project> <id>", async (p, id) => JSON.stringify(await dialogOptions(p, id)));
 hidden("_place <project> <id>", placeTaskSession);
 hidden("_role-line <project> <id>", roleLaunchLine);

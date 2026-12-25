@@ -17,7 +17,7 @@ import { cmuxLocal, createCmuxDriver, readModalOptions, resolveCaptainWorkspace,
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
 import { sideDeps } from "../commands/side.js";
-import { plannerBrief } from "./planner-client.js";
+import { plannerBoard, plannerBrief } from "./planner-client.js";
 import { withSessionDelivery } from "./session-delivery-factory.js";
 
 const setHolder = (t: PlannerTask, holder: Partial<PlannerHolder>, inPlace = false) =>
@@ -293,9 +293,16 @@ export function rowOf(options: { index: number; label: string }[], option: strin
   return row;
 }
 
-export async function pickForTask(project: string, id: string, option: string): Promise<void> {
+/** `prompt`: the words of the dialog the option was picked for. Another one that opened since must not get it. */
+export async function pickForTask(project: string, id: string, option: string, prompt?: string): Promise<void> {
   const { task: t } = await plannerBrief(project, id);
   if (!t.holder?.crewTaskId) throw new Error(`${id} is not held by a crew`);
+  const confirm = async () => {
+    if (!prompt) return;
+    const w = (await plannerBoard([project])).tasks.find((x) => x.id === id)?.waiting;
+    if (w?.kind !== "dialog" || w.text !== prompt) throw new Error(`the dialog it was picked for is no longer the open one${w?.kind === "dialog" ? `; open now: "${w.text}"` : ""}. Nothing was typed`);
+  };
+  await confirm(); // before the record hears of an answer
   const row = rowOf(await openDialog(project, t.holder.name), option);
-  await runCrewAnswer(project, t.holder.name, String(row.index), { expect: row.label });
+  await runCrewAnswer(project, t.holder.name, String(row.index), { expect: row.label, confirm });
 }

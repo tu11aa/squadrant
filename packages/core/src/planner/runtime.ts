@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  isLinkedWorktree, plannerScope,
+  isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
@@ -52,7 +52,8 @@ export interface PlannerHost {
   close(project: string, task: string): Promise<void>;
   /** The task is over: close its session and its tab, and its worktree when nothing in it would be lost. Resolves with one line for the history. */
   end(project: string, task: string): Promise<string>;
-  pick(project: string, task: string, option: string): Promise<void>;
+  /** `prompt`: the words of the dialog the option was picked for; another one that is open by now is left alone. */
+  pick(project: string, task: string, option: string, prompt?: string): Promise<void>;
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
   /** The pull request of the branch checked out in `cwd`, when there is one. */
   prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
@@ -65,8 +66,8 @@ export interface PlannerHost {
   options(project: string, task: string): Promise<string[]>;
   /** Bring the task's tab to the front. Only ever on the operator's own click. */
   showTab(project: string, task: string): Promise<void>;
-  /** Show the operator a notice on the task's tab. */
-  notice(project: string, task: string, text: string): Promise<void>;
+  /** Show the operator a notice on the task's tab; without a task, on the commander's. */
+  notice(project: string, task: string | undefined, text: string): Promise<void>;
 }
 
 export interface PlannerDeps {
@@ -77,6 +78,8 @@ export interface PlannerDeps {
   log(line: string): void;
   crew(project: string, id: string): TaskRecord | undefined;
   activity(paneKey: string): SessionActivity | undefined;
+  /** Take a finished crew's own record back to waiting for input, so that its next report counts. */
+  reopenCrew?(project: string, id: string): void;
   /** Follow a session that reports through no hook of ours. */
   bind(paneKey: string, project: string, h: PlannerHolder): void;
   host(): PlannerHost | undefined;
@@ -84,8 +87,8 @@ export interface PlannerDeps {
   intoRole(project: string, task: string): void;
   /** Queue a message for the commander (the project's captain slot). */
   toCommander(project: string, text: string, from?: string): Promise<unknown>;
-  /** A notice on the task's tab, and Telegram where linked. */
-  toOperator(project: string, task: string, text: string): void;
+  /** A notice on the task's tab (without a task: the commander's), and Telegram where linked. */
+  toOperator(project: string, task: string | undefined, text: string): void;
   /** Telegram only. */
   morning(project: string, text: string): void;
   crewTier(project: string): CrewTier;
@@ -412,7 +415,7 @@ export function createPlanner(deps: PlannerDeps) {
         picking.add(k);
         const pick = async () => {
           if (!host) throw new Error("the daemon has no way to reach sessions");
-          await host.pick(project, id, e.option);
+          await host.pick(project, id, e.option, e.prompt);
         };
         forget(pick().then(() => internal.opDone(project, id, "answer"), (err: Error) => internal.opFailed(project, id, "answer", err.message)).finally(() => picking.delete(k)), `the dialog of ${project}/${id}`);
         return;
@@ -778,6 +781,16 @@ export function createPlanner(deps: PlannerDeps) {
     if (t) internal.answerCarried(project, t.id, o.at);
   }
 
+  function captainSent(project: string, o: { crewTaskId?: string; crew?: string }, text: string, by: unknown, sentAt?: number): void {
+    const named = () => store.list(project).filter((t) => t.holder?.role === "crew" && [t.holder.name, t.holder.crewTaskId].includes(o.crew)).sort((a, b) => b.holder!.startedAt - a.holder!.startedAt)[0];
+    const t = o.crewTaskId ? heldBy(project, { crewTaskId: o.crewTaskId }) : o.crew ? named() : undefined;
+    if (!t?.parent) return;
+    internal.captainSent(project, t.id, text, parseActor(by), sentAt);
+    // Sent while the daemon was down: nobody reopened the crew's own record, and a finished one takes no report.
+    const rec = t.holder?.crewTaskId ? deps.crew(project, t.holder.crewTaskId) : undefined;
+    if (rec && sentAt !== undefined && TERMINAL_STATES.has(rec.state) && rec.lastHeartbeat < sentAt) deps.reopenCrew?.(project, rec.id);
+  }
+
   function ended(project: string, o: { task?: string; crewTaskId?: string; text: string; at: number }): void {
     const t = enabled(project) ? heldBy(project, o) : undefined;
     // After /clear and /resume the session goes on.
@@ -789,8 +802,8 @@ export function createPlanner(deps: PlannerDeps) {
     for (const t of all) if (t) internal.closingByUs(project, t.id, o.at);
   }
 
-  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied. */
-  function drain(): void {
+  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied; one of the kind `later` stays for the next time. */
+  function drain(later?: PlannerHookEntry["kind"]): void {
     const apply: Record<PlannerHookEntry["kind"], (e: never) => void> = {
       prompted: (e: PlannerHookEntry & { kind: "prompted" }) => prompted(e.project, e),
       answered: (e: PlannerHookEntry & { kind: "answered" }) => answered(e.project, e),
@@ -798,10 +811,12 @@ export function createPlanner(deps: PlannerDeps) {
       stopped: (e: PlannerHookEntry & { kind: "stopped" }) => stopped(e.project, e),
       made: (e: PlannerHookEntry & { kind: "made" }) => made(e.project, e),
       carried: (e: PlannerHookEntry & { kind: "carried" }) => carried(e.project, e),
+      sent: (e: PlannerHookEntry & { kind: "sent" }) => { if (enabled(e.project)) captainSent(e.project, e, e.text, e.by, e.at); },
       ended: (e: PlannerHookEntry & { kind: "ended" }) => ended(e.project, e),
       closing: (e: PlannerHookEntry & { kind: "closing" }) => closing(e.project, e),
     };
     for (const { file, entry } of readHookEntries(deps.stateRoot)) {
+      if (entry.kind === later) continue;
       // One that cannot be applied is dropped with a line in the log; it must not hold the ones behind it.
       try { apply[entry.kind](entry as never); } catch (e) { deps.log(`planner: a ${entry.kind} report of ${entry.project} was not applied: ${(e as Error).message}`); }
       rmSync(file, { force: true });
@@ -825,7 +840,8 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
     announce(now);
-    for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, task.id, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
+    // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
+    for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
   }
@@ -904,12 +920,8 @@ export function createPlanner(deps: PlannerDeps) {
       const t = store.get(need(project), id);
       return internal.holder(project, id, { ...h, startedBy: t?.holder?.startedBy ?? { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
     },
-    captainSent: (project: string, crewTaskId: string, text: string, by: unknown, sentAt?: number) => {
-      const t = store.list(need(project)).find((x) => x.holder?.crewTaskId === crewTaskId);
-      const actor: PlannerActor = parseActor(by);
-      if (t?.parent) internal.captainSent(project, t.id, text, actor, sentAt);
-    },
-    prompted, answered, scheduled, stopped, carried, drain,
+    captainSent: (project: string, crewTaskId: string, text: string, by: unknown, sentAt?: number) => captainSent(need(project), { crewTaskId }, text, by, sentAt),
+    prompted, answered, scheduled, stopped, carried, drain: () => drain(),
     /** What a session is told when it starts, resumes or was compacted. */
     remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {
       if (typeof project !== "string" || !enabled(project)) return undefined;
@@ -953,7 +965,8 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
-      drain();
+      // What a captain sent its crew waits for the next tick: a report the crew kept before it is applied right after this.
+      drain("sent");
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.
       announce(deps.now());
     },
