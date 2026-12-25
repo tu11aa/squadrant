@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isOpenCaptain, listSideRecords, listThreads, parseLaunchLine, sideSocketPath, tabOf, type DaemonContext, type RunningSession } from "@squadrant/core";
 import { CLAUDE_SESSIONS_DIR, parseClaudeSessionFile, sameProcessStart } from "@squadrant/agents";
-import { resolveCmuxBin, workspaceTitles } from "@squadrant/shared";
+import { findTitled, resolveCmuxBin, slotTabTitles, workspaceTitles } from "@squadrant/shared";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { PLANNER_INTERNAL_ENV } from "./planner-client.js";
 
@@ -74,16 +74,18 @@ const SESSIONS_FRESH_MS = 2000;
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
 
-export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projects: () => Record<string, { path: string; captainName: string }> }): NonNullable<DaemonContext["plannerHost"]> {
+export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projects: () => Record<string, { path: string; captainName: string; commander?: boolean }> }): NonNullable<DaemonContext["plannerHost"]> {
   const alive = createAliveCheck();
   const runtime = createCmuxDriver();
   let sessions: { at: number; list: RunningSession[] } | undefined;
   const task = (verb: string, project: string, id: string, more: string[] = [], stdin?: string, ms = START_TIMEOUT_MS) =>
     run(o.cliBin, ["task", verb, project, id, ...more], ms, stdin);
-  /** The tab of a task's session, and the project's workspace when the tab is not there. */
-  async function tabFor(project: string, id: string) {
+  /** The tab of a task's session, or without a task the commander's; and the project's workspace when the tab is not there. */
+  async function tabFor(project: string, id: string | undefined) {
+    const proj = o.projects()[project];
+    const ws = await runtime.status(workspaceTitles(project, proj));
+    if (!id) return { ws, pane: ws ? findTitled(await runtime.listSurfaces(ws.id), slotTabTitles(project, proj), (x) => x.title) : undefined };
     const t = ctx.planner?.task(project, id);
-    const ws = await runtime.status(workspaceTitles(project, o.projects()[project]));
     const tab = t && tabOf(t);
     return { ws, pane: t?.holder?.pane ?? (ws ? (await runtime.listSurfaces(ws.id)).find((x) => x.title === tab) : undefined) };
   }
@@ -102,7 +104,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
     deliver: async (project, id, from, text) => { await task("_deliver", project, id, [from], text, 60_000); },
     close: async (project, id) => { await task("_close", project, id, [], undefined, 60_000); },
     end: async (project, id) => (await task("_end", project, id, [], undefined, 60_000)).trim().split("\n").at(-1)!,
-    pick: async (project, id, option) => { await task("_pick", project, id, [option], undefined, 60_000); },
+    pick: async (project, id, option, prompt) => { await task("_pick", project, id, [option], prompt, 60_000); },
     options: async (project, id) => JSON.parse(await task("_options", project, id, [], undefined, 20_000)) as string[],
     async showTab(project, id) {
       const { pane } = await tabFor(project, id);

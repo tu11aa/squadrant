@@ -6,6 +6,7 @@
 import { sendRequest, withBudget, projectForPath } from "@squadrant/core";
 import type { HookEvent, HookSignal } from "@squadrant/core";
 import { loadConfig, DAEMON_SOCK_PATH } from "@squadrant/shared";
+import { summarizeToolInput } from "@squadrant/agents";
 import { thisHookIsChildClaude } from "./captain-own-session.js";
 
 /** Hook sub-command → the activity event it reports (#1178). */
@@ -52,7 +53,7 @@ export function buildActivityHookSignal(
   const detail =
     event === "SessionEnd" ? (typeof p.reason === "string" ? p.reason : undefined) :
     event === "StopFailure" ? (typeof p.error === "string" ? p.error : typeof p.error_details === "string" ? p.error_details : undefined) :
-    event === "PermissionRequest" ? (typeof p.tool_name === "string" ? p.tool_name : undefined) :
+    event === "PermissionRequest" ? (typeof p.tool_name === "string" ? summarizeToolInput(p.tool_name, p.tool_input).replace(/\s+/g, " ") : undefined) :
     undefined;
   return {
     at: now, paneKey, agent: "claude", project, role, event, sessionId: p.session_id,

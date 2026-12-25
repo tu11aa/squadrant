@@ -227,19 +227,21 @@ export async function runCrewResume(
   const config = loadConfig();
   const runtime = new RuntimeRegistry({ cmux: createCmuxDriver() }).forProject(project, config);
   const agents = new CapabilityRegistry({ claude: createClaudeDriver() });
-  const sentAt = Date.now();
   const { pane, task, state } = await coreRunCrewResume({ project, target, ...(opts.message ? { message: opts.message } : {}) }, config, {
     runtime,
     resolveAgent: (name) => (agents.get(name) as unknown as ResolvedAgent) ?? null,
     listTasks: async (p) => (await squadrantdCall({ kind: "list", project: p })) as TaskRecord[],
-    emitEvent: async (p, event) => { await squadrantdCall({ kind: "event", project: p, event }); },
+    emitEvent: async (p, event) => {
+      await squadrantdCall({ kind: "event", project: p, event });
+      // Before the launch: stopped after it, a crew would be at work while its card still says done.
+      if (opts.message && event.type === "task.reopened") await noteCaptainSent(p, event.id, opts.message);
+    },
     writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),
     agentRuns: claudeSessionRuns,
   });
-  if (opts.message) await noteCaptainSent(project, task.id, opts.message, sentAt);
   return { title: pane.title, surfaceId: pane.surfaceId, task, state };
 }
 
@@ -316,14 +318,14 @@ async function noteCrewAnswer(project: string, name: string): Promise<void> {
   await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
 }
 
-/** #1298: the crew's task record learns that its captain answered (or sent work back). The message itself has already gone out. */
-async function noteCaptainSent(project: string, nameOrId: string, text: string, sentAt = Date.now()): Promise<void> {
+/** #1298: the crew's task record learns that its captain answered (or sent work back). Kept on disk first: a daemon that is down gets it later. */
+export async function noteCaptainSent(project: string, nameOrId: string, text: string, sentAt = Date.now(), call: (req: unknown) => Promise<unknown> = squadrantdCall): Promise<void> {
   if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
-  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
-  const task = tasks.find((t) => t.id === nameOrId) ?? findCrewTask(tasks, nameOrId);
-  if (!task) return;
-  await squadrantdCall({ kind: "planner-captain-sent", project, crewTaskId: task.id, text, sentAt, by: plannerActor("cli") })
-    .catch((e: Error) => console.error(chalk.yellow(`⚠ the task record was not updated: ${e.message}`)));
+  const tasks = (await call({ kind: "list", project }).catch(() => undefined)) as TaskRecord[] | undefined;
+  const task = tasks && (tasks.find((t) => t.id === nameOrId) ?? findCrewTask(tasks, nameOrId));
+  if (tasks && !task) return;
+  keepHookEntry(stateRoot(), { project, ...(task ? { crewTaskId: task.id } : { crew: nameOrId }), kind: "sent", text, by: plannerActor("cli"), at: sentAt });
+  await call({ kind: "planner-inbox" }).catch(() => console.error(chalk.yellow("⚠ the daemon does not answer; the task record is updated when it is back")));
 }
 
 export async function runCrewRead(project: string, name: string): Promise<string> {
@@ -354,7 +356,7 @@ export async function runCrewAnswer(
   project: string,
   name: string,
   option: string,
-  opts?: { expect?: string; text?: string },
+  opts?: { expect?: string; text?: string; confirm?: () => Promise<void> },
 ): Promise<CrewAnswerResult> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
   await noteCrewAnswer(project, name);
@@ -374,6 +376,7 @@ export async function runCrewAnswer(
         return { agentSessionId: t.sessionId, cwd: t.cwd };
       },
       log: (m) => console.log(chalk.dim(m)),
+      ...(opts?.confirm ? { confirm: opts.confirm } : {}),
     },
     opts,
   );

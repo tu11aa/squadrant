@@ -40,7 +40,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     plugin: () => ctx.plugin,
     intoRole: (project, task) => ctx.plannerIntoRole?.(project, task),
     toOperator: (project, task, text) => {
-      void ctx.plannerHost?.notice(project, task, text).catch((e: Error) => log(`planner: notice for ${project}/${task} failed: ${e.message}`));
+      void ctx.plannerHost?.notice(project, task, text).catch((e: Error) => log(`planner: notice for ${project}${task ? `/${task}` : ""} failed: ${e.message}`));
       ctx.telegramBridge?.pushRaw(project, text);
     },
     morning: (project, text) => {

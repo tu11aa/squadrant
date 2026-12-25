@@ -17,7 +17,7 @@ import { goalView, hasEnded, inOwnTab, oldStep, openWork, sessionStep } from "./
 
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind" | "compact"; project: string; task: string }
-  | { kind: "pick"; project: string; task: string; option: string }
+  | { kind: "pick"; project: string; task: string; option: string; prompt?: string }
   | { kind: "into-role"; project: string; task: string }
   | { kind: "chat"; project: string; text: string };
 
@@ -291,7 +291,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { role: "operator", via: "tab", word: t.operatorPrompt!.text };
       }
     }
-    return no(`${a.type} needs the operator's word; tell the operator what you need (a button on the board, or the commander, does it)`);
+    return no(`${a.type} needs the operator's word; tell the operator what you need. They say it in this tab in their own words, use the board or the commander, or type the command in a terminal of their own; a command typed here with '!' counts as this session's`);
   }
 
   // ── the actions ────────────────────────────────────────────────────────────
@@ -566,12 +566,16 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.pick": {
         if (!t.holder?.crewTaskId) throw new Error(`only a crew's dialog can be answered from here; use the tab of ${holderSays(t)}`);
-        const open = a.since === undefined ? undefined : deps.view(t).waiting;
-        if (a.since !== undefined && (open?.kind !== "dialog" || open.since !== a.since)) throw new Error(`that dialog of ${t.id} is no longer the open one; look at the card again`);
-        effects.push({ kind: "pick", project: t.project, task: t.id, option: a.option });
+        const w = deps.view(t).waiting;
+        const open = w?.kind === "dialog" ? w : undefined;
+        if ((a.since !== undefined && open?.since !== a.since) || (a.prompt !== undefined && !open?.text.includes(a.prompt))) {
+          throw new Error(`that dialog of ${t.id} is no longer the open one${open ? `; open now: "${open.text}"` : ""}. Look at the card again`);
+        }
+        // The words go along: another dialog can open before the option is typed.
+        effects.push({ kind: "pick", project: t.project, task: t.id, option: a.option, ...(open ? { prompt: open.text } : {}) });
         t.op = { what: "answer", by, at: deps.now(), option: a.option };
         save(t, "session.asked", `Asked to pick "${a.option}" in the dialog of ${holderSays(t)}`, by);
-        return { message: `Picking "${a.option}" in the tab of ${holderSays(t)}.`, task: t };
+        return { message: `Picking "${a.option}"${open ? ` for "${open.text}"` : ""} in the tab of ${holderSays(t)}.`, task: t };
       }
       case "task.done": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);

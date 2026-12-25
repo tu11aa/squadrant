@@ -520,7 +520,7 @@ export function classifyNotification(
 // tool_input — only this one field, truncated — so a PermissionRequest
 // question can never leak large file contents (hard rule, #760).
 const TOOL_INPUT_HINT_LEN = 80;
-function summarizeToolInput(toolName: unknown, toolInput: unknown): string {
+export function summarizeToolInput(toolName: unknown, toolInput: unknown): string {
   if (typeof toolName !== "string" || !toolName) return "a tool call";
   const input = toolInput as Record<string, unknown> | null | undefined;
   if (!input || typeof input !== "object") return toolName;

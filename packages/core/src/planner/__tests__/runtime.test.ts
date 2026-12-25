@@ -2,17 +2,18 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
+import type { ControlEvent, PlannerActor, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import { createPlanner, isRelayedPrompt, taskPaneKey, type PlannerHost } from "../runtime.js";
-import { statusText } from "../status-text.js";
+import { statusText, taskText } from "../status-text.js";
+import { keepHookEntry } from "../inbox.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
-    root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
+    root, now: WED, calls: [] as string[], operator: [] as string[], operatorTab: [] as (string | undefined)[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
     gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
@@ -43,7 +44,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     crew: (_p, id) => s.crews[id],
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
-    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
+    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, id, t) => { s.operator.push(t); s.operatorTab.push(id); }, morning: (_p, t) => { s.morning.push(t); },
     crewTier: () => "alert_only", reopenAgainMs: 4,
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
@@ -656,6 +657,44 @@ describe("a project with the switch off", () => {
     await a.tick();
     expect([a.s.calls, a.s.operator, a.s.commander, a.s.morning]).toEqual([[], [], [], []]);
     expect(existsSync(join(a.s.root, "state", "_planner", "off"))).toBe(false);
+  });
+});
+
+describe("small gaps (#1313, #1314)", () => {
+  const KID = { role: "captain", via: "mcp", task: "t1" };
+  async function family() {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: KID });
+    x.crewUp("t2");
+    return x;
+  }
+  it("the notice that a goal is through goes to no task's tab: that tab is closing", async () => {
+    const x = setup();
+    await x.act({ type: "goal.create", text: "Ship", horizon: "week" });
+    await x.act({ type: "task.create", title: "A", goal: "g1", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    await x.act({ type: "task.done", id: "t1", noWorkflow: true });
+    await x.tick();
+    const at = x.s.operator.findIndex((t) => t.includes("Mark it reached?"));
+    expect([at >= 0, x.s.operatorTab[at]]).toEqual([true, undefined]);
+  });
+  it("a finished child says so in its parent's record", async () => {
+    const x = await family();
+    x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    x.s.activity["crew:crew-t2"] = "idle";
+    const b = x.planner.board();
+    expect(taskText(b.tasks.find((t) => t.id === "t1")!, b, [])).toMatch(/"Kid" \[t2\]: finished, its captain checks it\n/);
+  });
+  it("what a captain sent while the daemon was down counts once it is back, by the crew's id or its name", async () => {
+    for (const who of [{ crewTaskId: "crew-t2" }, { crew: "t2" }]) {
+      const x = await family();
+      await x.act({ type: "task.done", id: "t2", noWorkflow: true });
+      expect(x.task("t2").stage).toBe("done");
+      keepHookEntry(join(x.s.root, "state"), { project: "alpha", ...who, kind: "sent", text: "Once more", by: KID as PlannerActor, at: x.s.now + 10 });
+      await x.tick(); await x.tick();
+      expect(x.task("t2").stage).toBe("progress");
+      expect(x.planner.events("alpha", { task: "t2" }).filter((e) => e.text === "Reopened by the captain: Once more")).toHaveLength(1);
+    }
   });
 });
 

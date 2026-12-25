@@ -38,12 +38,16 @@ function head(t: PlannerCard, b: PlannerBoard): string {
 function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
   const kids = b.tasks.filter((k) => k.project === t.project && k.parent === t.id && k.stage !== "dropped" && k.stage !== "done")
     .sort((x, y) => (x.step ?? "").localeCompare(y.step ?? "", "en", { numeric: true }));
-  const notes = [
+  return [`${"  ".repeat(depth + 1)}${head(t, b)}: ${notes(t)}`, ...kids.flatMap((k) => running(k, b, depth + 1))];
+}
+
+/** What a task that is in work is doing, in words. */
+function notes(t: PlannerCard): string {
+  return [...new Set([
     t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finishing ? doneNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
-  ];
-  return [`${"  ".repeat(depth + 1)}${head(t, b)}: ${[...new Set(notes)].join(", ")}`, ...kids.flatMap((k) => running(k, b, depth + 1))];
+  ])].join(", ");
 }
 
 /** "finishing Done: Wait for CI (3 of 4)" */
@@ -129,7 +133,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? ["Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
-    ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.waiting ? "waiting" : k.column}, ${LIGHT[k.light]}`)] : []),
+    ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.stage === "planning" || k.stage === "progress" ? notes(k) : k.stage}`)] : []),
     ...(t.messages.at(-1) ? [`Last message to the session: ${t.messages.at(-1)!.kind}, ${t.messages.at(-1)!.state}${t.messages.at(-1)!.reason ? ` (${t.messages.at(-1)!.reason})` : ""}`] : []),
     "", t.text, "", "History:", eventsText(events),
   ].join("\n");

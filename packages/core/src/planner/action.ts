@@ -22,7 +22,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.accept-plan": { id: "string" },
   "task.revise-plan": { id: "string", comment: "text" },
   "task.answer": { id: "string", text: "text", "askedAt?": "time" },
-  "task.pick": { id: "string", option: "string", "since?": "time" },
+  "task.pick": { id: "string", option: "string", "since?": "time", "prompt?": "text" },
   "task.done": { id: "string", "keepSessions?": "bool", "noWorkflow?": "bool" },
   "task.redo": { id: "string", "comment?": "text" },
   "task.drop": { id: "string", "keepSessions?": "bool" },

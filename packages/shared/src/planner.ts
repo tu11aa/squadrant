@@ -295,7 +295,7 @@ export type PlannerAction =
   /** `askedAt`: the question the answer was written for; refused when another one is open by now. */
   | { type: "task.answer"; id: string; text: string; askedAt?: number }
   /** Pick an option of the dialog that is open in the crew's tab. `since`: the dialog it was shown for (`waiting.since`). */
-  | { type: "task.pick"; id: string; option: string; since?: number }
+  | { type: "task.pick"; id: string; option: string; since?: number; prompt?: string }
   /** Runs the project's Done workflow first, when there is one. `noWorkflow`: only mark it done. */
   | { type: "task.done"; id: string; keepSessions?: boolean; noWorkflow?: boolean }
   | { type: "task.redo"; id: string; comment?: string }
