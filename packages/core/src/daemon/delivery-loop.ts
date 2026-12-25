@@ -93,7 +93,7 @@ export const STUCK_ALERT_TEXT: Record<DeliverDeferReason, (n: number, role?: Slo
 /**
  * #1177: does this handoff already count as an ack? claude acks through its UserPromptSubmit hook (the prompt
  * carries the entry's `seq:`), so only a peer-socket handoff with a receipt (`confirmed: true`) acks at once — or one
- * to a session that was moved to the background: it lost squadrant's environment, so no hook acks there (#1266).
+ * to a session that was moved to the background: squadrant's captain hooks do not act there, so nothing else would ack it (#1266).
  * A `held` message is not handed over at all; the loop keeps it (see Hold).
  * Every other agent has no such hook — the channel's own accept (opencode's HTTP 204) or the pane submit
  * confirmation is its ack. Legacy callers with no agent resolver keep the pre-receipt behaviour (acked).
@@ -581,7 +581,7 @@ export function createDelivery(
     if (moveReported.get(project) === session) return;
     moveReported.set(project, session);
     const role = slotRole(cfg.projects?.[project]);
-    const text = `⚠️ ${role.toUpperCase()} MOVED TO THE BACKGROUND: Claude Code continues this ${role} as background session ${session.slice(0, 8)} (one ← on an empty prompt does that). Messages are delivered there, but squadrant's tools and hooks do not work in it. Run /squadrant:restart in it to get a full ${role} back in its tab.`;
+    const text = `⚠️ ${role.toUpperCase()} MOVED TO THE BACKGROUND: Claude Code continues this ${role} as background session ${session.slice(0, 8)} (one ← on an empty prompt does that). Messages are delivered there, but squadrant's tools and hooks are not reliable in it. Run /squadrant:restart in it to get a full ${role} back in its tab.`;
     log(`captain-channel ${project}: moved to background session ${session} — delivering there`);
     tellOperator(project, text);
     await appendCaptainMessage({ stateRoot, project, text, source: "daemon" });

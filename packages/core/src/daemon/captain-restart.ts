@@ -63,6 +63,8 @@ export interface CaptainRestartHost {
   captainSocket(project: string): string | undefined;
   /** #1298: what is in the surface's input box; undefined when it cannot be read. */
   inputState?(surface: PaneRef): Promise<"empty" | "draft" | "dialog" | undefined>;
+  /** #1266: the captain was moved to the background; is the turn that runs there over? Undefined when it was not moved. */
+  movedAway?(socket: string): { idle: boolean } | undefined;
   socketLive(path: string): Promise<boolean>;
   /** The pid floor (#1178): is this pid still the same process instance? */
   processAlive(pid: number, procStart: string | null): boolean;
@@ -219,6 +221,23 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     const surface = await deps.resolveSurface(project);
     // A missing surface may be a cmux read error: never treat it as gone (a launch would add a second captain).
     if (!surface) { job.idlePolls = 0; job.lastReason = "no-surface"; return; }
+    // #1266: a captain moved to the background. `/exit` typed in its tab would reach Claude Code's session list or the
+    // moved session, never the process left behind, so that one is ended directly, once the moved session's turn (which
+    // may be writing the handoff) is over.
+    const socket = job.mode === "quick" && !deps.keepsSession ? deps.host()!.captainSocket(project) : undefined;
+    const moved = socket ? deps.host()!.movedAway?.(socket) : undefined;
+    if (moved) {
+      if (!moved.idle) { job.idlePolls = 0; job.lastReason = "its background session is mid-turn"; return; }
+      if (++job.idlePolls < CAPTAIN_IDLE_POLLS) return;
+      if (deps.deliveryBusy?.(project)) { job.lastReason = "delivery-in-flight"; return; }
+      job.old = snapshotOld(project);
+      if (job.old.pid == null || !oldAlive(job.old)) { job.lastReason = "pid-unknown"; return; }
+      deps.signal(job.old.pid);
+      job.exitSentAt = job.signalledAt = now();
+      toPhase(job, "stopping");
+      log(`captain-restart ${project}: captain was moved to the background — sent SIGTERM to the process left in its tab (pid ${job.old.pid})`);
+      return;
+    }
     const a = deps.activity(project);
     // #1246: a live module's own session state is the idle truth; the screen is only read without it.
     const module = deps.plugin?.moduleState?.({ role: "captain", project })?.session;
