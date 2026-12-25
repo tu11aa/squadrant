@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import yaml from "js-yaml";
-import { workspaceRoot } from "@squadrant/shared";
+import { workspaceRoot, type DocumentRoot } from "@squadrant/shared";
 
 /** delete_days (with then: hide): a second stage, on the delete list, counted from the same start as the first. */
 export type Retention = "keep" | { fallback_days: number; closed_days?: number; then: "hide" | "delete"; delete_days?: number };
@@ -14,8 +14,12 @@ export type KindUnit = "file" | "folder" | "file-or-folder";
 /** folder: its home is <project>/artifacts/<folder>/; the kind's own name when it states none. unit: what one document of it is. */
 export interface KindDef { describe: string; retention: Retention; group?: string; folder?: string; unit?: KindUnit; }
 export interface Rule { kind: string; unit: "file" | "folder"; match: string; }
-/** from: the outside place it is, for a badge. kind: every file in it is one document of that kind. listed: it comes from kinds.yaml. */
-export interface Root { path: string; project: string; from?: string; kind?: string; listed?: true; }
+/**
+ * from: the outside place it is, for a badge. kind: every file in it is one document of that kind. files: a module's
+ * root, only these are documents. skip: a pattern from the path on; what it matches is left out. listed: an outside
+ * place (of kinds.yaml or a module), not a project's own folder.
+ */
+export interface Root { path: string; project: string; from?: string; kind?: string; files?: DocumentRoot["files"]; skip?: string; listed?: true; }
 /** features: per project, the names its documents may start with. */
 export interface Kinds { groups: Record<string, GroupDef>; kinds: Record<string, KindDef>; features: Record<string, string[]>; rules: Rule[]; roots: Root[]; }
 export class KindsError extends Error {}
@@ -95,8 +99,9 @@ rules:
   - { kind: unsorted, match: "**" }
 
 # Folders outside the workspace, shown where they are; squadrant never moves or deletes anything in them. from: the badge
-# the page shows. kind: every file in it is one document of that kind; without it the rules above decide.
-#   - { path: "~/notes", from: notes, project: demo, kind: source }
+# the page shows. kind: every file in it is one document of that kind; without it the rules above decide. skip: a
+# pattern for folders or files in it that are no documents. Modules (the planner) declare their own folders.
+#   - { path: "~/notes", from: notes, project: demo, kind: source, skip: "**/drafts" }
 roots: []
 `;
 
@@ -211,12 +216,13 @@ export function parseKinds(text: string, file: string): Kinds {
 
   const roots = seq(doc.roots, "roots").map((r, i): Root => {
     const at = `root ${i + 1}`;
-    only(r, ["path", "project", "from", "kind"], at);
+    only(r, ["path", "project", "from", "kind", "skip"], at);
     const p = str(r.path, `${at}: path`).replace(/^~(?=\/|$)/, os.homedir());
     if (!path.isAbsolute(p)) fail(`${at}: path must be absolute or start with ~`);
     const from = r.from == null ? undefined : str(r.from, `${at}: from`), kind = r.kind == null ? undefined : str(r.kind, `${at}: kind`);
     if (kind !== undefined && !Object.hasOwn(kinds, kind)) fail(`${at}: kind "${kind}" is not in kinds`);
-    return { path: path.resolve(p), project: str(r.project ?? from, `${at}: project (or from)`), ...(from ? { from } : {}), ...(kind ? { kind } : {}), listed: true };
+    const skip = r.skip == null ? undefined : str(r.skip, `${at}: skip`);
+    return { path: path.resolve(p), project: str(r.project ?? from, `${at}: project (or from)`), ...(from ? { from } : {}), ...(kind ? { kind } : {}), ...(skip ? { skip } : {}), listed: true };
   });
 
   return { groups, kinds, features, rules, roots };
@@ -228,8 +234,18 @@ export function groupOf(kinds: Kinds, kind: string): GroupDef & { id: string } {
   return { id, ...(kinds.groups[id] ?? { label: "Not sorted", color: "--f-unsorted", icon: "unsorted" }) };
 }
 
-export function allRoots(kinds: Kinds, projects: string[]): Root[] {
-  return [...projects.map((project) => ({ path: path.join(workspaceRoot(), project), project })), ...kinds.roots];
+/** declared: what modules declare; a kinds.yaml root at the same path wins, it is the operator's. */
+export function allRoots(kinds: Kinds, projects: string[], declared: DocumentRoot[] = []): Root[] {
+  const taken = new Set(kinds.roots.map((r) => r.path));
+  return [...projects.map((project) => ({ path: path.join(workspaceRoot(), project), project })), ...kinds.roots,
+    ...declared.filter((r) => !taken.has(r.path)).map((r): Root => ({ ...r, listed: true }))];
+}
+
+/** Does this outside root leave the path (from the root on) out? */
+export function leftOut(root: Root, sub: string, isDir: boolean): boolean {
+  const segs = sub.split("/");
+  if (root.skip && segs.some((_, n) => glob(root.skip!).test(segs.slice(0, n + 1).join("/")))) return true;
+  return !isDir && !!root.files && !root.files.some((f) => glob(f.match).test(sub));
 }
 
 /** What one document of this kind is. A kind that does not say is read from its rules. */
@@ -257,8 +273,14 @@ export function featureOf(kinds: Kinds, project: string, name: string): string |
  * What a path is. `rel` = "<project>/<path inside the root>". null for a directory that is no item itself: walk into it.
  */
 export function classify(rel: string, isDir: boolean, kinds: Kinds, root?: Root): { kind: string; unit: "file" | "folder"; inbox: boolean } | null {
-  const hit = root?.kind ? inRoot(rel, isDir, kinds, root.kind) : decide(rel, isDir, kinds);
+  const hit = root?.files ? inDeclared(rel, isDir, kinds, root.files) : root?.kind ? inRoot(rel, isDir, kinds, root.kind) : decide(rel, isDir, kinds);
   return hit && { kind: hit.kind, unit: isDir ? "folder" : "file", inbox: hit.kind === "unsorted" };
+}
+
+/** In a module's root every document is a file it names; a kind the operator's file lacks waits to be sorted. */
+function inDeclared(rel: string, isDir: boolean, kinds: Kinds, files: DocumentRoot["files"]) {
+  const sub = rel.slice(rel.indexOf("/") + 1), kind = isDir ? undefined : files.find((f) => glob(f.match).test(sub))?.kind;
+  return kind === undefined ? null : { kind: Object.hasOwn(kinds.kinds, kind) ? kind : "unsorted" };
 }
 
 /** In a root that names its kind the rules say nothing: each file is one document, or each top folder for a folder kind. */

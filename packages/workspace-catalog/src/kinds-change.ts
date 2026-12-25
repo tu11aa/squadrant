@@ -50,7 +50,7 @@ function readDraft(ctx: Ctx, file: string, replace: Replace) {
 /** The two homes of a kind counted without a rule. Where such a folder exists, the draft must still say the same of it. */
 function checkOldFolder(ctx: Ctx, kinds: Kinds, from: string, to: string): void {
   const folders = isFolderKind(ctx.kinds, from);
-  for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && fs.existsSync(path.join(x.path, home)))) {
+  for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && !x.files && fs.existsSync(path.join(x.path, home)))) {
     const at = `${r.project}/${home}`;
     const ok = classify(`${at}/a.md`, false, kinds)?.kind === to && (folders ? classify(`${at}/a`, true, kinds)?.kind === to
       : classify(`${at}/a/b.md`, false, kinds)?.kind === to && !classify(`${at}/a/b`, true, kinds)?.inbox);
@@ -195,7 +195,7 @@ export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name:
   let byFolder = 0;
   for (const i of items) {
     const root = i.mode === "url" ? undefined : roots.find((r) => i.location.startsWith(r.path + path.sep));
-    if (root?.kind) { byFolder++; continue; }
+    if (root?.kind || root?.files) { byFolder++; continue; }
     const d = root && decide(`${root.project}/${path.relative(root.path, i.location).split(path.sep).join("/")}`, i.unit === "folder", ctx.kinds);
     if (d?.rule !== undefined) hits[d.rule]++;
     else if (d && d.kind !== "unsorted") byFolder++;

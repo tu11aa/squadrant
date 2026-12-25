@@ -70,7 +70,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
     items: items.map(({ hash: _hash, ...i }, n) => {
       const inner = innerDocuments(ctx!, items[n]);
       return {
-        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(kinds, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
+        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
         del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
         ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
         deletes: deletesAt(items[n], kinds)?.toISOString() ?? null,

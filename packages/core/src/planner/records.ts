@@ -3,7 +3,7 @@
 //   <plannerRoot>/<project>/daily/<day>.md
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerTask } from "@squadrant/shared";
+import { plannerRoot, writeFileAtomicSync, type Day, type DocumentRootsExport, type PlannerEvent, type PlannerTask } from "@squadrant/shared";
 import { dayOf } from "./days.js";
 
 const clock = (at: number) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -12,6 +12,12 @@ const MAX_REPORT = 512 * 1024;
 
 export const taskDocsDir = (docsRoot: string, t: Pick<PlannerTask, "project" | "id">) => join(docsRoot, t.project, "tasks", t.id);
 export const dailyLogPath = (docsRoot: string, project: string, day: Day) => join(docsRoot, project, "daily", `${day}.md`);
+
+/** What of these documents the workspace catalog shows (#1336): results and daily logs, not briefs or messages. */
+export const plannerDocumentRoots: DocumentRootsExport = (projects) => projects.map((project) => ({
+  path: join(plannerRoot(), project), project, from: "planner",
+  files: [{ match: "tasks/*/result.md", kind: "report" }, { match: "daily/*.md", kind: "log" }],
+}));
 
 function write(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });

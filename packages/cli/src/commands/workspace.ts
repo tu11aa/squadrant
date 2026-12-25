@@ -9,6 +9,7 @@ import {
   actor, addItem, allRoots, alsoOf, applyKinds, applyMoves, catalogExists, checkKinds, closeItems, findItems, formatSize, itemId, kindsUse, loadKinds, newPath, openStore, planMoves, readMoves, reconcile, scan,
   requireSqlite, showItem, snapshot, status, supersede, sweep, RECENT_MINUTES, toMove, undoMoves, writePage, type Ctx, type Item, type KindsCheck, type ScanReport, type Tally,
 } from "@squadrant/workspace-catalog";
+import { documentRoots } from "../lib/document-roots.js";
 import { quote } from "../lib/workspace-hook.js";
 
 /**
@@ -24,7 +25,8 @@ export function buildCtx(access: Access, o: { createKinds?: boolean } = {}): Ctx
   const exists = catalogExists();
   if (access === "write" && !exists) throw new Error("no catalog yet; the operator starts it with: squadrant workspace scan");
   const store = access === "read" ? (exists ? openStore(undefined, { readOnly: true }) : openStore(":memory:")) : openStore();
-  return { store, kinds, roots: allRoots(kinds, Object.keys(loadConfig().projects)), by: actor(process.env), now: () => new Date() };
+  const projects = Object.keys(loadConfig().projects);
+  return { store, kinds, roots: allRoots(kinds, projects, documentRoots(projects)), by: actor(process.env), now: () => new Date() };
 }
 
 /** Runs one command body; every error is one line on stderr and exit 1. */
