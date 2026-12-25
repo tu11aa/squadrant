@@ -18,7 +18,7 @@ function session(over: Partial<SessionActivity> = {}): SessionActivity {
   };
 }
 
-function harness(o: { keepsSession?: boolean; box?: () => "empty" | "draft" | "dialog" | undefined; plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
+function harness(o: { moved?: () => { idle: boolean } | undefined; keepsSession?: boolean; box?: () => "empty" | "draft" | "dialog" | undefined; plugin?: unknown; agent?: string; screens?: string[]; send?: (text: string) => Promise<void>; channel?: boolean; launchLine?: () => Promise<string> } = {}) {
   let t = 1_000;
   const logs: string[] = [];
   const notices: string[] = [];
@@ -39,6 +39,7 @@ function harness(o: { keepsSession?: boolean; box?: () => "empty" | "draft" | "d
     paneEnv: async () => ({ CMUX_WORKSPACE_ID: "WS-UUID", CMUX_SURFACE_ID: "SF-UUID" }),
     launchFresh: vi.fn(async () => {}),
     captainSocket: () => OLD_SOCK,
+    ...(o.moved ? { movedAway: o.moved } : {}),
     ...(o.keepsSession ? { inputState: async () => (o.box ? o.box() : "empty" as const) } : {}),
     socketLive: async (p) => live.has(p),
     processAlive: (pid) => alive.has(pid),
@@ -187,6 +188,23 @@ describe("captain restart (#1179)", () => {
     h.set(session({ activity: "busy", backgroundWork: true })); // a background shell only: the turn is over
     await h.ticks(2);
     expect(h.sent).toEqual(["/exit"]);
+  });
+
+  it("a captain moved to the background: waits for the moved session's turn, types nothing, ends the process left in the tab (#1266)", async () => {
+    let idle = false;
+    const h = harness({ moved: () => ({ idle }) });
+    h.r.request("demo");
+    await h.ticks(5);
+    expect([h.signals, h.sent]).toEqual([[], []]); // the handoff is still being written there
+    idle = true;
+    await h.ticks(2);
+    expect([h.signals, h.sent]).toEqual([[100], []]);
+    exitOld(h);
+    await h.ticks(2);
+    expect(h.typed).toHaveLength(1);
+    newUp(h);
+    await h.ticks(1);
+    expect(h.r.state("demo")).toBeUndefined();
   });
 
   it("falls back to SIGTERM on the verified pid when /exit does not end the session", async () => {

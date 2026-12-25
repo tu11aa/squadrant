@@ -8,7 +8,7 @@ import { appendCaptainMessage } from "./mailbox.js";
 import { isSocketUnreachableError } from "./protocol.js";
 import { EXPLICIT_BLOCK_REASON } from "./state-machine.js";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
-import { TERMINAL_STATES, stateRoot, appliedKeyFor, writeFileAtomicSync } from "@squadrant/shared";
+import { TERMINAL_STATES, loadConfig, stateRoot, appliedKeyFor, writeFileAtomicSync, type PlannerClaim } from "@squadrant/shared";
 import { scanCitations, readBranchOnlyMessages, type CiteText } from "./knowledge/cite.js";
 import { applyEvidenceGate } from "./evidence-gate.js";
 import type { AuditSink } from "./knowledge/audit.js";
@@ -313,15 +313,38 @@ export function signalConfirmation(signal: string, project: string, taskId: stri
   return `✔ signalled ${signal} for ${project} (task ${taskId.slice(0, 8)})`;
 }
 
+/** Looking at the work asks git and GitHub. */
+export const CHECK_TIMEOUT_MS = 90_000;
+
+/**
+ * In a project with task records the daemon looks at the work of a crew before its done or review counts. True: it
+ * did, and nothing is missing. It throws what is. False: it is not its business, so the evidence gate decides.
+ */
+async function checkedByPlanner(signal: string, project: string | undefined, crewTaskId: string | undefined, claim: PlannerClaim, call: SignalCall): Promise<boolean> {
+  if ((signal !== "done" && signal !== "review") || !project || !crewTaskId) return false;
+  try { if (loadConfig().projects[project]?.commander !== true) return false; } catch { return false; }
+  try {
+    return ((await call({ kind: "planner-check", project, crewTaskId, ...claim }, { timeoutMs: CHECK_TIMEOUT_MS })) as { checked?: boolean }).checked === true;
+  } catch (e) {
+    // The signal itself is kept for a daemon that is down; one from before this request does not know it.
+    if (isSocketUnreachableError(e) || /unknown request|keeps no task records/.test((e as Error).message)) return false;
+    throw e;
+  }
+}
+
+type SignalCall = (req: unknown, opts?: { timeoutMs?: number }) => Promise<unknown>;
+
 /** One full signal: emit via `runCrewSignal`, scan citations (#901), return the #1039 confirmation line. */
 export async function performCrewSignal(
   signal: CrewSignalState,
-  o: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string },
-  deps: { call: (req: unknown) => Promise<unknown> },
+  o: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string } & PlannerClaim,
+  deps: { call: SignalCall },
 ): Promise<string> {
   // #1136: done/review need green verify evidence for HEAD (policy off|warn|refuse). Refusal happens before any
   // event is emitted; the crew keeps working and re-signals once `squadrant verify` is green at HEAD.
-  const gate = applyEvidenceGate(signal, { project: o.project ?? process.env.SQUADRANT_CREW_PROJECT });
+  const { liveCheck, noLiveCheck, prText, worktree } = o;
+  const checked = await checkedByPlanner(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT, o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID, { liveCheck, noLiveCheck, prText, worktree }, deps.call);
+  const gate = checked ? {} as ReturnType<typeof applyEvidenceGate> : applyEvidenceGate(signal, { project: o.project ?? process.env.SQUADRANT_CREW_PROJECT });
   if (gate.refuse) throw new Error(gate.refuse);
   const kept = await runCrewSignal(signal, { ...o, writeResult: defaultWriteResult }, deps);
   logSignalCitations(signal, o);

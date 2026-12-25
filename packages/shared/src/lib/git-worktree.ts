@@ -177,6 +177,11 @@ export function addWorktree(spec: WorktreeSpec): string {
   return wt;
 }
 
+/** Is `dir` the top of a linked worktree that is still on disk? There `.git` is a file; in a repo's own checkout it is a folder. */
+export function isLinkedWorktree(dir: string): boolean {
+  try { return fs.statSync(path.join(dir, ".git")).isFile(); } catch { return false; }
+}
+
 /** The branch checked out in a worktree; undefined when detached or unreadable. */
 export function worktreeBranch(wtPath: string): string | undefined {
   try {

@@ -1,18 +1,19 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
+import { describe, expect, it, vi } from "vitest";
+import type { ControlEvent, PlannerActor, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import { createPlanner, isRelayedPrompt, taskPaneKey, type PlannerHost } from "../runtime.js";
-import { statusText } from "../status-text.js";
+import { statusText, taskText } from "../status-text.js";
+import { keepHookEntry } from "../inbox.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
-    root, now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
+    root, now: WED, calls: [] as string[], operator: [] as string[], operatorTab: [] as (string | undefined)[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
     gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
@@ -40,11 +41,11 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true }, off: { path: "/w/off", captainName: "o" } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
     stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
-    crew: (_p, id) => s.crews[id],
+    crew: (_p, id) => s.crews[id], reopenCrew: (_p, id) => { s.calls.push(`reopen ${id}`); },
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
-    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); },
-    crewTier: () => "alert_only",
+    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, id, t) => { s.operator.push(t); s.operatorTab.push(id); }, morning: (_p, t) => { s.morning.push(t); },
+    crewTier: () => "alert_only", reopenAgainMs: 4,
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
   const act = async (a: object, by: object = OP) => { s.now += 1000; const r = planner.act("alpha", a, by); await flush(); return r; };
@@ -67,7 +68,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     planner.onCrewEvent(rec, ev);
     return planner.routeNotice({ project: "alpha", message, record: rec, event: ev });
   };
-  return { s, config, planner, tick, act, task, captainUp, crewUp, crewSays };
+  return { s, config, host, planner, tick, act, task, captainUp, crewUp, crewSays };
 }
 
 describe("a crew of an ended card (#1304)", () => {
@@ -162,6 +163,120 @@ describe("starting", () => {
     expect(a.s.intoRole).toEqual(["t1", "t1"]);
     expect(a.s.calls.filter((c) => !c.startsWith("bind"))).toEqual([]);
   });
+
+  it("#1317: finds the task's folder before the restart, and restarts nothing when the task was dropped meanwhile", async () => {
+    const a = setup();
+    const ref = { sessionId: "own", agent: "claude", cwd: "/w/alpha", workspaceId: "w", surfaceId: "f" };
+    a.s.sessions = [{ ...ref, activity: "busy", openCaptain: true }];
+    let ready = () => {};
+    a.host.place = async (_p, t) => { a.s.calls.push(`place ${t}`); await new Promise<void>((r) => { ready = r; }); };
+    const settle = () => new Promise((r) => { setTimeout(r, 5); });
+    // A captain without a task is nobody's loose end, and may take one.
+    expect(a.planner.board().loose).toEqual([]);
+    await a.act({ type: "session.take", as: "captain", title: "Mine", ...ref }, { role: "session", via: "cli" });
+    await settle();
+    expect([a.s.calls, a.s.intoRole]).toEqual([["place t1"], []]);
+    ready(); await settle();
+    expect(a.s.intoRole).toEqual(["t1"]);
+
+    a.s.sessions = [{ ...ref, sessionId: "two", activity: "busy" }];
+    await a.act({ type: "session.take", as: "captain", title: "Other", ...ref, sessionId: "two" }, { role: "session", via: "cli" });
+    await settle();
+    await a.act({ type: "task.drop", id: "t2" });
+    ready(); await settle();
+    expect(a.s.intoRole).toEqual(["t1"]);
+  });
+});
+
+describe("starting a card whose session was closed (#1325)", () => {
+  const pane = taskPaneKey("alpha", "t1");
+  /** In the backlog, its session closed; `s.activity` still says "ended" when it is started again. */
+  async function closedInBacklog() {
+    const a = setup();
+    await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
+    a.s.activity[pane] = "idle";
+    await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick(); await a.tick();
+    a.s.activity[pane] = "ended";
+    await a.act({ type: "task.close-session", id: "t1" }); await a.tick();
+    expect(a.task("t1")).toMatchObject({ column: "backlog", light: "closed" });
+    a.s.calls.length = 0;
+    return a;
+  }
+  const delivered = (a: ReturnType<typeof setup>) => a.s.calls.filter((c) => c.startsWith("deliver"));
+  const goOn = expect.stringContaining("Go on from where you stopped");
+
+  it("keeps the note until the session reports that it is open", async () => {
+    const a = await closedInBacklog();
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.tick(); await a.tick();
+    expect(delivered(a)).toEqual([]);
+    expect(a.task("t1").messages.at(-1)).toMatchObject({ kind: "note", state: "pending" });
+    a.s.activity[pane] = "idle"; // its SessionStart hook came
+    await a.tick();
+    expect(delivered(a)).toEqual([goOn]);
+    a.planner.prompted("alpha", { task: "t1", text: "📨 note" });
+    expect(a.task("t1").setup).toBeUndefined();
+  });
+
+  it("gives the note up only when the session never comes", async () => {
+    const a = await closedInBacklog();
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.tick(121_000);
+    expect(a.task("t1").setup!.steps.at(-1)).toMatchObject({ key: "pickup", state: "failed" });
+    expect(a.task("t1").messages.at(-1)).toMatchObject({ state: "not-delivered", reason: expect.stringContaining("closed") });
+  });
+
+  it("also gets what it missed while it was closed, first", async () => {
+    const a = await closedInBacklog();
+    a.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: { role: "captain", via: "mcp", task: "t1" } });
+    a.crewUp("t2");
+    a.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    await a.tick();
+    expect(a.planner.task("alpha", "t1")!.messages.at(-1)).toMatchObject({ kind: "crew-report", state: "not-delivered" });
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    a.s.activity[pane] = "idle";
+    await a.tick(); await a.tick();
+    expect(delivered(a)).toEqual([expect.stringContaining("CREW DONE: built"), goOn]);
+  });
+
+  it("a new session gets nothing that was for the one before", async () => {
+    const a = await closedInBacklog();
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.tick(121_000); // the note is dropped with the reason "closed"
+    a.host.start = async (_p, t) => { a.s.calls.push(`start ${t}`); a.planner.holder("alpha", t, { role: "captain", name: t, side: t, agent: "claude", sessionId: "another" }); };
+    await a.act({ type: "task.retry", id: "t1" });
+    a.s.activity[pane] = "idle";
+    await a.tick(); await a.tick();
+    expect(delivered(a)).toEqual([expect.stringContaining("Your task (t1)")]);
+  });
+
+  it("a reopening that fails is tried three more times, with growing waits, before the step fails", async () => {
+    const a = await closedInBacklog();
+    const starts = () => a.s.calls.filter((c) => c.startsWith("start")).length;
+    a.s.fail.start = "claude did not come up";
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    expect(starts()).toBe(1);
+    expect(a.task("t1").light).toBe("starting");
+    await vi.waitFor(() => expect(a.task("t1").setup!.steps.find((x) => x.key === "start")).toMatchObject({ state: "failed", reason: "claude did not come up" }));
+    expect(starts()).toBe(4);
+    // one that works on the way is not a failure
+    const b = await closedInBacklog();
+    b.s.fail.start = "request timed out";
+    await b.act({ type: "task.move", id: "t1", to: "planning" });
+    delete b.s.fail.start;
+    await vi.waitFor(() => expect(b.task("t1").setup!.steps.at(-1)).toMatchObject({ key: "pickup", state: "running" }));
+    expect(b.s.calls).toEqual(["start t1", "start t1"]);
+    expect(b.s.operator.join()).not.toContain("failed");
+  });
+
+  it("a dropped card is not reopened any more", async () => {
+    const a = await closedInBacklog();
+    a.s.fail.start = "claude did not come up";
+    await a.act({ type: "task.move", id: "t1", to: "planning" });
+    await a.act({ type: "task.drop", id: "t1" });
+    await new Promise((r) => { setTimeout(r, 40); });
+    expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
+  });
 });
 
 describe("one thing at a time", () => {
@@ -213,6 +328,15 @@ describe("messages to a session", () => {
     await a.tick(); await a.tick(); await a.tick();
     expect(a.s.calls.filter((c) => c.startsWith("deliver"))).toEqual([expect.stringContaining("this month")]);
     expect(a.task("t1").messages.at(-1)).toMatchObject({ kind: "goal", state: "delivered" });
+  });
+
+  it("a message held for approval in the session is not delivered, and is not sent again: each try would add a prompt (#1266)", async () => {
+    const a = await running();
+    a.s.fail.deliver = "Message to crew 'x' is held: approval. Resolve it in the crew's session, then re-send.";
+    await a.act({ type: "goal.edit", id: "g1", horizon: "month" });
+    await a.tick(); await a.tick(60_000); await a.tick(60_000);
+    expect(a.s.calls.filter((c) => c.startsWith("deliver"))).toHaveLength(1);
+    expect(a.task("t1")).toMatchObject({ facts: ["not-delivered"], messages: [expect.objectContaining({ state: "not-delivered", reason: expect.stringContaining("is held") })] });
   });
 
   it("a message that cannot be delivered is tried for five minutes, then marked not delivered", async () => {
@@ -401,6 +525,45 @@ describe("a task that is over closes its session", () => {
     expect(ends(a)).toEqual([]);
   });
 
+  it("a resume asked for while the closing runs waits until it is over (t22)", async () => {
+    const a = await up("crew", "idle");
+    let open!: () => void;
+    a.s.gate = new Promise<void>((r) => { open = r; });
+    await a.act({ type: "task.done", id: "t1" });
+    await a.tick();
+    expect(ends(a)).toEqual(["end t1"]);
+    expect(a.planner.resumeWait("alpha", "crew-t1")).toEqual({ wait: true });
+    open();
+    await flush();
+    expect(a.planner.resumeWait("alpha", "crew-t1")).toEqual({ wait: false });
+  });
+
+  it("a closing that has not started stops when the crew of the card is resumed (t22)", async () => {
+    const a = await up("crew", "busy");
+    await a.act({ type: "task.done", id: "t1" });
+    expect(a.planner.resumeWait("alpha", "crew-t1")).toEqual({ wait: false });
+    a.s.activity[a.key] = "ended";
+    await a.tick(); // the resume is on its way: not closed under it
+    expect(ends(a)).toEqual([]);
+    a.crewSays("t1", "working", { type: "task.reopened", id: "crew-t1" }, "");
+    a.s.activity[a.key] = "idle"; // the resumed session is up
+    await a.tick(120_000);
+    expect(ends(a)).toEqual([]);
+    expect(a.planner.task("alpha", "t1")).not.toHaveProperty("closing");
+    expect(a.task("t1")).toMatchObject({ column: "done", facts: ["session-open"] });
+    expect(last(a)).toMatchObject({ kind: "session.resumed" });
+  });
+
+  it("a resume that never reopens the crew only holds the closing for a while (t22)", async () => {
+    const a = await up("crew", "idle");
+    await a.act({ type: "task.done", id: "t1" });
+    a.planner.resumeWait("alpha", "crew-t1");
+    await a.tick();
+    expect(ends(a)).toEqual([]);
+    await a.tick(60_000);
+    expect(ends(a)).toEqual(["end t1"]);
+  });
+
   it("a close that fails is one line in the history, and done stays done", async () => {
     const a = await up("crew", "idle");
     a.s.fail.end = "Crew 't1' is under operator takeover";
@@ -542,6 +705,60 @@ describe("a project with the switch off", () => {
     await a.tick();
     expect([a.s.calls, a.s.operator, a.s.commander, a.s.morning]).toEqual([[], [], [], []]);
     expect(existsSync(join(a.s.root, "state", "_planner", "off"))).toBe(false);
+  });
+});
+
+describe("small gaps (#1313, #1314)", () => {
+  const KID = { role: "captain", via: "mcp", task: "t1" };
+  async function family() {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: KID });
+    x.crewUp("t2");
+    return x;
+  }
+  it("the notice that a goal is through goes to no task's tab: that tab is closing", async () => {
+    const x = setup();
+    await x.act({ type: "goal.create", text: "Ship", horizon: "week" });
+    await x.act({ type: "task.create", title: "A", goal: "g1", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    await x.act({ type: "task.done", id: "t1", noWorkflow: true });
+    await x.tick();
+    const at = x.s.operator.findIndex((t) => t.includes("Mark it reached?"));
+    expect([at >= 0, x.s.operatorTab[at]]).toEqual([true, undefined]);
+  });
+  it("a finished child says so in its parent's record", async () => {
+    const x = await family();
+    x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    x.s.activity["crew:crew-t2"] = "idle";
+    const b = x.planner.board();
+    expect(taskText(b.tasks.find((t) => t.id === "t1")!, b, [])).toMatch(/"Kid" \[t2\]: finished, its captain checks it\n/);
+  });
+  it("what a captain sent while the daemon was down counts once it is back, by the crew's id or its name", async () => {
+    for (const who of [{ crewTaskId: "crew-t2" }, { crew: "t2" }]) {
+      const x = await family();
+      x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+      x.s.crews["crew-t2"].lastHeartbeat = x.s.now;
+      await x.act({ type: "task.done", id: "t2", noWorkflow: true });
+      expect(x.task("t2").stage).toBe("done");
+      keepHookEntry(join(x.s.root, "state"), { project: "alpha", ...who, kind: "sent", text: "Once more", by: KID as PlannerActor, at: x.s.now + 10 });
+      await x.tick(); await x.tick();
+      expect(x.task("t2").stage).toBe("progress");
+      expect(x.s.calls.filter((c) => c === "reopen crew-t2")).toHaveLength(1);
+      expect(x.planner.events("alpha", { task: "t2" }).filter((e) => e.text === "Reopened by the captain: Once more")).toHaveLength(1);
+    }
+  });
+  it("a crew's report kept before the captain's message is applied before it, also when the daemon starts", async () => {
+    const x = await family();
+    const reported = x.s.now + 10;
+    keepHookEntry(join(x.s.root, "state"), { project: "alpha", crewTaskId: "crew-t2", kind: "sent", text: "Once more", by: KID as PlannerActor, at: reported + 10 });
+    x.s.now += 1000;
+    x.planner.boot();
+    x.s.crews["crew-t2"] = { ...x.s.crews["crew-t2"], state: "done", lastHeartbeat: reported };
+    x.planner.onCrewEvent(x.s.crews["crew-t2"], { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, reported);
+    expect(x.task("t2").finished).toBeDefined();
+    await x.tick();
+    expect(x.task("t2").finished).toBeUndefined();
+    expect(x.s.calls).toContain("reopen crew-t2");
   });
 });
 

@@ -158,8 +158,22 @@ describe("runCrewAnswer", () => {
     const existing = { ...makePaneRef(), title: "🔧 myproj:crew-1" };
     const runtime = makeRuntime([existing]);
     const readModalOptions = vi.fn().mockResolvedValue(VERTICAL_MODAL); // still open on re-read
-    const result = await runCrewAnswer(PROJECT, "crew-1", "1", runtime, "workspace:1", { readModalOptions });
+    const result = await runCrewAnswer(PROJECT, "crew-1", "1", runtime, "workspace:1", { readModalOptions, sleep: async () => {} });
     expect(result.closed).toBe(false);
+  });
+
+  it("a modal that is still drawn right after Enter counts as closed once it is gone (#1314)", async () => {
+    const runtime = makeRuntime([{ ...makePaneRef(), title: "🔧 myproj:crew-1" }]);
+    const readModalOptions = vi.fn().mockResolvedValueOnce(VERTICAL_MODAL).mockResolvedValueOnce(VERTICAL_MODAL).mockResolvedValueOnce(VERTICAL_MODAL).mockResolvedValue(null);
+    const result = await runCrewAnswer(PROJECT, "crew-1", "1", runtime, "workspace:1", { readModalOptions, sleep: async () => {} });
+    expect(result.closed).toBe(true);
+  });
+
+  it("types nothing when the dialog is no longer the one it was meant for (#1314)", async () => {
+    const runtime = makeRuntime([{ ...makePaneRef(), title: "🔧 myproj:crew-1" }]);
+    const confirm = vi.fn().mockRejectedValue(new Error("another dialog"));
+    await expect(runCrewAnswer(PROJECT, "crew-1", "1", runtime, "workspace:1", { readModalOptions: vi.fn().mockResolvedValue(VERTICAL_MODAL), confirm })).rejects.toThrow("another dialog");
+    expect(runtime.sendKeyToPane).not.toHaveBeenCalled();
   });
 
   it("--text types a free-text answer after selecting the option", async () => {
