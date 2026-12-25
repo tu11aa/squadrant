@@ -294,6 +294,18 @@ const must = (ctx: Ctx, id: string): Item => {
   return i;
 };
 
+/** The id of what was named on the command line: an id, or the path of a catalogued document. */
+export function itemId(ctx: Ctx, ref: string): string {
+  if (ctx.store.get(ref)) return ref;
+  // As given, else from the workspace root on, as find and move take it.
+  for (const abs of [path.resolve(ref), path.resolve(workspaceRoot(), ref)]) {
+    const at = locate(ctx, abs), item = at && ctx.store.byLocation(at.location);
+    if (item) return item.id;
+  }
+  if (!/[/\\.]/.test(ref)) throw new Error(`no item with id ${ref}`);
+  throw new Error(`no document at ${path.resolve(ref)}`);
+}
+
 export function showItem(ctx: Ctx, id: string): { item: Item; events: CatalogEvent[]; chain: Item[] } {
   const item = must(ctx, id);
   const newer = new Map(ctx.store.list().filter((i) => i.supersedes).map((i) => [i.supersedes!, i]));
@@ -345,6 +357,7 @@ const slugOf = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(
 /**
  * Where a new document should be written: <project>/artifacts/<folder>/<feature>-<title>-<date>.<ext>. Creates the folder
  * only, and never answers a path that exists. date: false is for a document that stays alive (a plan, a decision log).
+ * A title that holds a date gets no second one.
  */
 export function newPath(ctx: Pick<Ctx, "kinds" | "roots" | "now">, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
   checkKind(ctx.kinds, o.kind);
@@ -355,8 +368,9 @@ export function newPath(ctx: Pick<Ctx, "kinds" | "roots" | "now">, o: { kind: st
   if (o.ext && !/^\.?[A-Za-z0-9]+$/.test(o.ext)) throw new Error(`bad --ext "${o.ext}"`);
   const ext = o.ext !== undefined ? o.ext && "." + o.ext.replace(/^\./, "") : unitOf(ctx.kinds, o.kind) === "folder" ? "" : ".md";
   const title = slugOf(o.title) || "untitled", d = ctx.now(), two = (n: number) => String(n).padStart(2, "0");
+  const dated = /(^|-)\d{4}-\d{2}-\d{2}(-|$)/.test(title);
   const parts = [o.feature && featureOf(ctx.kinds, o.project, title) !== o.feature && o.feature, title,
-    o.date !== false && `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`];
+    o.date !== false && !dated && `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`];
   const folder = folderOf(ctx.kinds, o.kind), base = path.join(root.path, "artifacts", folder, parts.filter(Boolean).join("-"));
   const got = decide(`${o.project}/artifacts/${folder}/${path.basename(base)}${ext}`, ext === "" && isFolderKind(ctx.kinds, o.kind), ctx.kinds);
   if (got?.kind !== o.kind) throw new Error(`a rule in kinds.yaml says artifacts/${folder}/ is ${got?.kind ?? "no kind"}, not ${o.kind}; the operator should change that rule`);

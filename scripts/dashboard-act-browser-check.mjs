@@ -25,7 +25,7 @@ process.env.SQUADRANT_CONFIG = join(dir, "config.json");
 writeFileSync(process.env.SQUADRANT_CONFIG, JSON.stringify({ defaults: {}, projects: { alpha: { path: dir, captainName: "alpha", spokeVault: join(dir, "workspace", "alpha"), host: "local" } } }));
 mkdirSync(join(dir, "workspace", "alpha", "x"), { recursive: true });
 const { startWebServer } = await import("../packages/web/dist/web-server.js");
-const { addItem, allRoots, loadKinds, openStore, scan, workspacePanel } = await import("../packages/workspace-catalog/dist/index.js");
+const { addItem, allRoots, loadKinds, openStore, scan, createWorkspacePanel } = await import("../packages/workspace-catalog/dist/index.js");
 
 /** Every way a page can send something without being asked: fetch, beacon, form. */
 const attack = (target, from) => `<!doctype html><body><iframe name="sink"></iframe>
@@ -92,7 +92,7 @@ for (const [how, run] of [["fetch", () => fetch(url, { method: "POST", headers: 
 const links = () => { const s = openStore(undefined, { readOnly: true }); try { return s.list({ kind: "link" }).map((i) => i.location); } finally { s.close(); } };
 
 const handle = await startWebServer({
-  port: 0, intervalMs: 60_000, sockPath: join(dir, "no.sock"), panels: [probe, workspacePanel], prioritiesPath: join(dir, "priorities.md"),
+  port: 0, intervalMs: 60_000, sockPath: join(dir, "no.sock"), panels: [probe, createWorkspacePanel(async () => {})], prioritiesPath: join(dir, "priorities.md"),
   runners: { probeCmuxBin: async () => true, probeOnPath: async () => true, pathExists: () => true, loadConfig: () => { throw new Error("none"); }, loadSessionsHashes: () => [] },
 });
 dashboard = handle.port;

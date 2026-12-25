@@ -5,6 +5,13 @@ import path from "node:path";
 import { readUndelivered } from "../mailbox.js";
 import { CREW_SIGNAL_TOOLS, callCrewSignalTool, crewSignalToolList } from "../crew-signal-tools.js";
 
+/** Set by a test: the project is known and runs the commander or not. The config file itself is never touched. */
+const config = vi.hoisted(() => ({ commander: undefined as boolean | undefined }));
+vi.mock("@squadrant/shared", async (original) => {
+  const real = await original<typeof import("@squadrant/shared")>();
+  return { ...real, loadConfig: (...a: Parameters<typeof real.loadConfig>) => (config.commander === undefined ? real.loadConfig(...a) : { projects: { proj: { commander: config.commander } }, defaults: {} }) };
+});
+
 let root: string;
 const saved = { ...process.env };
 const savedCwd = process.cwd();
@@ -219,5 +226,38 @@ describe("signal receipt (#1069)", () => {
   it("a repeat blocked stays a silent success (#174)", async () => {
     const r = await callCrewSignalTool("crew_signal_blocked", { question: "q" }, { call: receipt("blocked") });
     expect(r.isError).toBe(false);
+  });
+});
+
+describe("a crew's signal in a project with task records", () => {
+  const on = (commander: boolean) => { config.commander = commander; };
+  afterEach(() => { config.commander = undefined; });
+  const call = (check: () => unknown) => vi.fn(async (req: any, _o?: unknown) => (req.kind === "planner-check" ? check() : req.kind === "status" ? { id: "11111111-aaaa", state: "working" } : undefined));
+  const sent = (c: ReturnType<typeof call>) => c.mock.calls.map((x) => (x[0] as any).kind);
+
+  it("has the work looked at first, with what the crew says about it", async () => {
+    on(true);
+    const c = call(() => ({ checked: true }));
+    expect((await callCrewSignalTool("crew_signal_review", { message: "m", no_live_check: "docs", pr_text: "/p" }, { call: c })).isError).toBe(false);
+    expect(c.mock.calls[0]![0]).toMatchObject({ kind: "planner-check", project: "proj", crewTaskId: "11111111-aaaa", noLiveCheck: "docs", prText: "/p" });
+    expect(sent(c)).toContain("event");
+  });
+  it("is refused with what is missing, and nothing is sent", async () => {
+    on(true);
+    const c = call(() => { throw new Error("Not recorded as finished yet:\n- No live check."); });
+    expect(await callCrewSignalTool("crew_signal_done", { message: "m" }, { call: c })).toEqual({ text: "Not recorded as finished yet:\n- No live check.", isError: true });
+    expect(sent(c)).toEqual(["planner-check"]);
+  });
+  it("goes through with an older daemon, and is not looked at when it asks or the commander is off", async () => {
+    on(true);
+    const old = call(() => { throw new Error("unknown request 'planner-check'"); });
+    expect((await callCrewSignalTool("crew_signal_done", { message: "m" }, { call: old })).isError).toBe(false);
+    const asks = call(() => { throw new Error("no"); });
+    await callCrewSignalTool("crew_signal_blocked", { question: "q" }, { call: asks });
+    expect(sent(asks)).not.toContain("planner-check");
+    on(false);
+    const off = call(() => { throw new Error("no"); });
+    expect((await callCrewSignalTool("crew_signal_done", { message: "m" }, { call: off })).isError).toBe(false);
+    expect(sent(off)).not.toContain("planner-check");
   });
 });

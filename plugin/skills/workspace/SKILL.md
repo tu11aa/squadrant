@@ -54,7 +54,7 @@ squadrant workspace new --kind plan --project demo --title "import order of work
 - **Never make up a folder.** Every document lives in `<project>/artifacts/<folder of its kind>/`; the command knows the folder and makes it. It never answers a path that exists, so nothing is overwritten.
 - **Kind:** what the document is. `squadrant workspace status` lists them with one line each. Reviews and review guides are `review` (does this pass?); handoffs are reports (what was done or found). A `kinds.yaml` without `review` files reviews as reports.
 - **`--feature`:** the part of the product it is about, from the project's list; leave it out when none fits. It becomes the start of the file name.
-- **`--no-date`:** only for a document that stays alive: a plan, a tracker, a decision log, a tool.
+- **`--no-date`:** only for a document that stays alive: a plan, a tracker, a decision log, a tool. A title that holds a date gets no second one.
 - **One document is one file**, except where the path comes without an extension: then make that folder and put everything of it inside. A report or research note with pictures or pages of its own is a folder too: use the path without `.md`.
 
 In Claude Code a file written with the Write tool is recorded by itself. From another agent, or for a file made by a script, register it: `squadrant workspace add <path>`. The daily scan picks up what nobody registered.
@@ -102,7 +102,7 @@ Never edit `kinds.yaml` yourself. Changing kinds and rules is the `workspace-tid
 Write the new document or prototype to its own path from `new`, then link them. Never delete the old one.
 
 ```bash
-squadrant workspace supersede <new id> <old id>
+squadrant workspace supersede <new id or path> <old id or path>
 ```
 
 **Moving.** Use the command, never `mv`: it keeps the entry, and the old path still finds the document. Move your own documents; others only when the operator asks. Without `--apply` it only shows what it would do. It refuses to overwrite, and a file changed in the last 10 minutes needs `--recent`.
