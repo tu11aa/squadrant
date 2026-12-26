@@ -43,6 +43,10 @@ function goalById(m,scope,id){return m.board.goals.filter(function(g){return g.i
 /** The goal a card shows: a goal that was let go or deleted is not one. */
 function goalOf(m,c){var g=c.goalId&&goalById(m,m.scope[c.project],c.goalId);return g&&(g.state==='open'||g.state==='reached')?g:undefined;}
 function goalsIn(m,scope,horizon){return m.board.goals.filter(function(g){return g.scope===scope&&g.horizon===horizon&&(g.state==='open'||(g.state==='reached'&&g.daysLeft>=0));});}
+/** #1342: the phase that is the operator's to start; the first one of a plan is no news. */
+function nextPhase(g){return g.state==='open'?(g.phases||[]).filter(function(p){return p.state==='ready'&&p.n>1;})[0]:undefined;}
+/** The phase of a goal's own card. */
+function phaseOf(m,c){var g=!c.parent&&goalOf(m,c);return g?parseInt(c.step,10)||0:0;}
 function linkedTo(m,g){return m.board.tasks.filter(function(c){return !c.parent&&c.goalId===g.id&&m.scope[c.project]===g.scope;});}
 
 function waitingKids(m,c){return ended(c)?[]:kidsOf(m,c).filter(function(s){return s.waiting;});}
@@ -148,7 +152,7 @@ function movesOf(c){
   return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
-var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask',
+var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask',
   'setup.failed':'error','session.failed':'error','workflow.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){

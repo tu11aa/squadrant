@@ -1,5 +1,5 @@
 // #1298: "where am I?" in plain text, built only from the board. The commander reads it out; it knows nothing else.
-import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView } from "@squadrant/shared";
+import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView, PlannerPhase } from "@squadrant/shared";
 import { dayOf, sayDay, sayDaysLeft } from "./days.js";
 import { tabOf } from "./board.js";
 
@@ -23,16 +23,28 @@ const LIGHT = { none: "no session", starting: "starting", working: "working", id
 
 const ALL_DONE = "all its tasks are done, mark it reached?";
 
+const PHASE = { through: "through", running: "running", ready: "can start", waits: "waits" } as const;
+const inPhase = (c: PlannerPhase["cards"][number], project: string) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${oneLine(c.title, 80)}"`;
+/** #1342: the plan of a goal, a line per phase, as seen from this project. */
+export function phaseLines(g: PlannerGoalView, project: string): string[] {
+  return (g.phases ?? []).map((p) => `phase ${p.n}, ${PHASE[p.state]}: ${p.cards.map((c) => `${inPhase(c, project)}${c.through ? " ✓" : ""}`).join(", ")}`);
+}
+/** The phase after a finished one, when it is the operator's turn to start it. */
+const nextPhase = (g: PlannerGoalView) => g.phases?.find((p) => p.state === "ready" && p.n > 1);
+const ofPhases = (g: PlannerGoalView, n: number): string => `phase ${n} of ${g.phases!.at(-1)!.n}`;
+
 export function goalLine(g: PlannerGoalView, today: string): string {
   const all = g.state === "open" && g.allDone ? `; ${ALL_DONE}` : "";
-  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${g.carried ? `, carried over ${g.carried}×` : ""}${all}`;
+  const at = g.state === "open" ? g.phases?.find((p) => p.state !== "through") : undefined;
+  const phase = at ? `, ${ofPhases(g, at.n)} ${PHASE[at.state]}` : "";
+  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${all}`;
 }
 
 function head(t: PlannerCard, b: PlannerBoard): string {
   // A captain is called what its tab is called.
   const who = !t.holder ? "" : `${t.holder.role === "captain" ? tabOf(t) : t.holder.role} `;
   const due = t.due && t.stage !== "done" ? `, due ${sayDay(t.due, b.today)}` : "";
-  return `${t.step ? `step ${t.step} ` : ""}${who}"${oneLine(t.title, 80)}" [${t.id}]${due}`;
+  return `${t.step ? `${t.parent ? "step" : "phase"} ${t.step} ` : ""}${who}"${oneLine(t.title, 80)}" [${t.id}]${due}`;
 }
 
 function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
@@ -79,7 +91,8 @@ export function statusText(b: PlannerBoard): string {
       const w = t.waiting!;
       const pr = t.pr ? `, PR ${t.pr.number ? `#${t.pr.number} ` : ""}${t.pr.state}` : "";
       return `  ${head(t, b)} ${SAYS[w.kind]}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
-    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`)]));
+    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`),
+    ...goals.flatMap((g) => { const at = nextPhase(g); return at ? [`  goal ${g.id} "${oneLine(g.text)}": ${ofPhases(g, at.n)} can start: ${at.cards.filter((c) => c.startable).map((c) => inPhase(c, p.name)).join(", ")}`] : []; })]));
 
     const stuck = open.filter((t) => t.facts.includes("setup-failed"));
     out.push(...section("Could not start", stuck.map((t) => {

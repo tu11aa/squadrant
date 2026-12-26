@@ -70,6 +70,56 @@ describe("the goal of a done card", () => {
   });
 });
 
+describe("the plan of a goal (#1342)", () => {
+  const cards = (n: number, o: object = {}) => Array.from({ length: n }, (_, i) => ({ project: "alpha", id: `t${i + 1}`, title: `T${i + 1}`, through: false, startable: true, ...o }));
+  const plan = [
+    { n: 1, state: "through", cards: cards(3, { through: true, startable: false }) },
+    { n: 2, state: "ready", cards: cards(2) }, { n: 3, state: "waits", cards: cards(1) },
+  ];
+  const card = (o: object = {}) => ({ id: "t1", project: "alpha", title: "Build it", stage: "backlog", column: "backlog", light: "none", facts: [], createdAt: 1, updatedAt: 1, rollovers: 0, createdBy: { role: "operator" }, goal: "g1", goalId: "g1", ...o });
+
+  it("shows nothing on a goal without one", () => {
+    const x = page([goal({ linked: 1 })], [card()]);
+    expect(x.chip()).not.toMatch(/class="phs"|data-gact="start"/);
+    expect(x.pl()).not.toContain(">phase ");
+  });
+
+  it("is a mark per phase, and one button that starts the phase that is ready", async () => {
+    const x = page([goal({ linked: 6, phases: plan })]);
+    expect([...x.chip().matchAll(/class="ph (\w+)"/g)].map((m) => m[1])).toEqual(["through", "ready", "waits"]);
+    expect(x.chip()).toContain('title="Phase 2, can start: T1, T2"');
+    expect(x.chip()).toMatch(/data-gact="start"[^>]*>[^]*Start phase 2 · 2 cards</);
+    x.P.GACTS.start(x.P.goalAt("group:shop/g1"));
+    await x.settle();
+    expect(x.sent).toEqual([{ type: "goal.start", id: "g1" }]);
+  });
+
+  it("has no button while a phase is in work, or when the goal is closed", () => {
+    expect(page([goal({ phases: [{ n: 1, state: "running", cards: cards(2, { startable: false }) }] })]).chip()).not.toContain('data-gact="start"');
+    expect(page([goal({ state: "reached", phases: plan })]).chip()).not.toContain('class="phs"');
+  });
+
+  it("counts in what waits for you from its second phase on", () => {
+    expect(page([goal({ phases: plan })]).pl()).toContain("1 goal waits for you in shop.");
+    expect(page([goal({ phases: [{ n: 1, state: "ready", cards: cards(2) }] })]).pl()).toContain("Nothing waits for you in shop.");
+  });
+
+  it("is on the card, and picked in its drawer under the goal", () => {
+    const x = page([goal({ phases: plan })], [card({ step: "2" })]);
+    x.P.V.when = "any"; x.P.render();
+    expect(x.pl()).toContain(">phase 2</span>");
+    x.P.S.open = "alpha/t1"; x.P.render();
+    const select = /<select id="d-phase"[^]*?<\/select>/.exec(x.layer())![0];
+    expect([...select.matchAll(/<option value="(\d*)"( selected)?>/g)].map((m) => m[1] + (m[2] ? "!" : ""))).toEqual(["", "1", "2!", "3", "4"]);
+  });
+
+  it("offers no phase without a goal", () => {
+    const x = page([goal({ phases: plan })], [card({ goal: undefined, goalId: undefined })]);
+    x.P.S.open = "alpha/t1"; x.P.render();
+    expect(x.layer()).not.toContain("d-phase");
+  });
+});
+
 describe("a late goal on the board", () => {
   it.each([["day", -1, "from yesterday"], ["day", -22, "from 22 days ago"], ["month", -3, "from 3 days ago"]])("says how late it really is (%s, %i)", (horizon, daysLeft, text) => {
     expect(page([goal({ horizon, daysLeft, leftOver: true })]).chip()).toContain(`<span>${text}</span>`);

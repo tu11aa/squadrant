@@ -180,7 +180,7 @@ export interface PlannerTask {
   /** One line: why the commander judged it so. */
   difficultyWhy?: string;
   parent?: string;
-  /** Step number of the parent's plan: "1", "2.1", "2.2" (2.1 and 2.2 run in parallel). */
+  /** Step number of the parent's plan: "1", "2.1", "2.2" (2.1 and 2.2 run in parallel). On a goal's own card: its phase in the goal's plan (#1342). */
   step?: string;
   /** Goal id. Only a parent task stores one; a child takes its parent's (`PlannerCard.goalId`). */
   goal?: string;
@@ -243,6 +243,8 @@ export interface PlannerGoal {
   carried: number;
   /** Since when all its tasks are done; kept so that the operator is told once. */
   allDoneAt?: number;
+  /** #1342: the phase its plan had come to at the last look; kept so that the operator is told once when the next one can start. */
+  phaseAt?: number;
   history: { at: number; by: PlannerActor; text: string }[];
 }
 
@@ -271,7 +273,7 @@ export type PlannerEventKind =
   | "workflow.started" | "workflow.step" | "workflow.failed"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
-  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done"
+  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed";
 
 /** What a session says about its own work when it reports finished. */
@@ -282,7 +284,7 @@ export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText
 export type PlannerAction =
   // anyone may file a task; `start` runs the setup steps
   | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
-  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string }
+  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null }
   /** Put something made for the task on its card. The first pull request becomes the card's PR. */
   | { type: "task.attach"; id: string; url: string; title?: string }
   | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
@@ -329,6 +331,10 @@ export type PlannerAction =
   /** With open work it changes nothing and names it, unless `withOpen` says the operator has seen that. */
   | { type: "goal.reach"; id: string; withOpen?: boolean }
   | { type: "goal.delete"; id: string }
+  /** The whole plan in one line: `t1 t2 > t3` (t1 and t2 side by side, then t3), or `none`. A card of another project of the group: `beta/t4`. */
+  | { type: "goal.order"; id: string; order: string }
+  /** Start what is still in the backlog of the phase that is ready. */
+  | { type: "goal.start"; id: string }
   | { type: "goal.reopen"; id: string }
   // the chat box of the board (#1269): both sides are only events, there is no other copy
   | { type: "chat.ask"; text: string }
@@ -387,7 +393,20 @@ export interface PlannerCard extends PlannerTask {
   ticket?: { url: string; key: string };
 }
 
+/**
+ * One phase of a goal's plan. `through`: each card is finished or done. `ready`: every phase before it is
+ * through and it has cards to start. `waits`: a phase before it is not through.
+ */
+export interface PlannerPhase {
+  n: number;
+  state: "through" | "running" | "ready" | "waits";
+  /** `startable`: in the backlog, and nobody is starting it. */
+  cards: { project: string; id: string; title: string; through: boolean; startable: boolean }[];
+}
+
 export interface PlannerGoalView extends PlannerGoal {
+  /** Computed from the steps of its own cards; absent when none has one. */
+  phases?: PlannerPhase[];
   /** It has tasks and none of them, nor a child of one, is open. */
   allDone: boolean;
   linked: number;

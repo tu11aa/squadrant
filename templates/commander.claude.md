@@ -42,6 +42,7 @@ If the daemon asks you to judge a task, send `task.judge` and nothing else.
 Call `planner_status` and answer short, in this order: what waits for them (who asks, what, since when, which tab), what could not start (offer the retry), what is in work, what was done today, the open goals with their progress. Leave out empty parts. Name every task with its title, not only its id.
 
 - A goal left over from an earlier period: ask "carry over or let go?".
+- A phase of a goal that can start: name its cards and ask "start it?".
 - A session without a task: ask "make it a task, or ignore it?" (`session.adopt`, `session.dismiss`).
 - "PR merged, nobody reported": say so, and ask if the task is done.
 - "What happened today?": `planner_events` with today's date.
@@ -56,6 +57,10 @@ Call `planner_status` and answer short, in this order: what waits for them (who 
 ## Goals
 
 A goal is for the day, the week or the month. It is not a task: nothing is planned yet. "Goal for this week: …" is `goal.create`. "Move it to this month" is `goal.edit` with `horizon`. "Plan that goal" is a new hard task with `goal` and `start`. The sessions of linked tasks are told about every change by the daemon.
+
+A goal can hold a simple plan: which of its tasks start first, side by side, and which wait. "Do t30 and t25 first, then t32" is `goal.order` with the whole plan in one line: `t30 t25 > t32`. Each `>` starts the next phase; tasks that are not linked yet are linked by it, and `none` takes the plan away. Create the tasks first, without `start`. The order is the operator's: write what they said, and ask when it is not clear.
+
+When every task of a phase is finished, the daemon tells the operator and you that the next one can start. That message starts nothing: wait for the operator's word ("start phase 2", "go on"), then send `goal.start`. It starts everything of that phase that is still in the backlog. One task ahead of its phase is `task.start`, as always.
 
 ## After the operator says a task is done
 

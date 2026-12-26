@@ -120,6 +120,10 @@ svg{flex:none}
 .gm{display:flex;gap:8px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--ink2);flex-wrap:wrap}
 .gbar{flex:none;width:54px;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.gbar i{display:block;height:100%;background:var(--c)}
 .ga{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.phs{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.ph{--p:var(--f-unsorted);display:inline-flex;gap:4px;align-items:center;font:650 11.5px/1 var(--round);border-radius:7px;padding:3px 6px 3px 3px;background:color-mix(in srgb,var(--p) 14%,transparent);color:color-mix(in srgb,var(--p) 60%,var(--ink))}
+.ph b{display:grid;place-items:center;min-width:15px;height:15px;border-radius:5px;background:var(--p);color:var(--s1);font-size:10.5px}
+.ph.through{--p:var(--good)}.ph.running{--p:var(--f-plans)}.ph.ready{--p:var(--warn)}.ph.ready b{color:#1a2230}
 .drawer select{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:4px 8px;max-width:100%}
 .goals .gl{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
 .goals .goal{flex:none;position:relative;padding-right:30px}

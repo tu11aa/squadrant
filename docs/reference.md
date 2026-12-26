@@ -62,7 +62,7 @@ guided first run — come back here when you need the details.
 | `squadrant captain open [project] [--name <name>] [--brief <text>\|--brief-file <path>]` | Open a new tab with a captain without a task. |
 | `squadrant commander on\|off <project>` / `commander status` | Run the commander in the project's captain slot, or go back to one captain. Off by default. This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
 | `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
-| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `list` / … | Goals of the day, the week and the month. |
+| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
@@ -1096,7 +1096,7 @@ The daemon decides, not a prompt.
 | Done; plan accepted or sent back; goal carried over, let go, reached, deleted | yes | with the operator's words (`word`), kept in the event | no; a captain may pass on a plan's acceptance, or "done" for its own card after it reported finished, when the operator typed in its tab since | no |
 | Redo, drop | yes | with the operator's words | a captain: its own card and its children | no |
 | Start, retry, resume, move, put aside, reopen, close the session | yes | yes | a captain: its own card and its children, also one the operator dropped | no |
-| Create, link, due date, goals | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
+| Create, link, due date, goals, the plan of a goal and the start of its phases | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
 | Answer a question | yes | no | a captain answers its crews | no |
 | Report (plan ready, question, finished, gave up) | no | no | for its own task | no |
 
@@ -1131,6 +1131,27 @@ The session of a linked task is told one line: the goal, its last day and days l
 **Mark reached ([#1308](https://github.com/tu11aa/squadrant/issues/1308)).** One rule, decided in the daemon: an open goal can always be marked reached, also a late one and one without tasks. With open tasks, or open children of its tasks, the first `goal.reach` changes nothing and names them; it goes through with `withOpen: true` (`goal reach <id> --with-open`, the second button of the board's warning), and the history says what was still open. When the last task is done the operator gets one notice, and a line under "Waiting for you" (`task status`, the morning message, the board's header) until the goal is marked or gets new work. The question shows on open goals only. On the board "Mark reached" is on the goal when all is done or its period is over, and otherwise in its edit form.
 
 **Reopening a goal ([#1307](https://github.com/tu11aa/squadrant/issues/1307)).** `goal reopen <id>` opens a reached, let-go or deleted goal again: the operator's (the commander with their words), never a captain or crew. The notice that all tasks of a goal are done goes to the commander's tab (#1314), not to the tab of the last task, which is closing. On the board it is "Reopen" in the goal history, and "Undo" right after Mark reached, Let go or Delete. A goal whose period is over comes back late, with its old last day. A **reached** goal also reopens by itself when one of its tasks is reopened, by anyone, with a history line that names the task; a let-go or deleted one stays closed. A session at work gets one message per change: the goal was reached, let go, deleted (go on unless told otherwise) or is open again; "no longer has a goal" only when the task was taken off it. A task started under a reached goal is told so.
+
+#### The plan of a goal (#1342)
+
+A goal can say which of its tasks start first, which run side by side and which wait. `squadrant goal order g4 't30 t25 t31 > t32 t27 > t28'` (action `goal.order`) writes the whole plan in one line: tasks between two `>` are one **phase**. It links tasks that have no goal yet, takes tasks it does not name out of the plan (they stay linked), and is refused as a whole when one part of it cannot be: an unknown, dropped or child task, a task named twice, a task of another goal. `none` removes the plan. A task of another project of the group is written `beta/t4`. One task: `task edit <id> --step 2` (or `none`), or the Phase picker on its card.
+
+The phase is the task's own `step`, the field that is the step number on a child task. No list is kept: the phases are computed from the tasks on every read (`phases` of a goal), so dropping, linking or unlinking a task needs no repair. A task without a phase holds nothing up. Moving a task to another goal, or off its goal, clears its phase.
+
+| Phase | When |
+|---|---|
+| through | each of its tasks is finished (reported, waits for you) or done; dropped ones do not count |
+| can start | every phase before it is through, and tasks of it are in the backlog |
+| running | every phase before it is through, and nothing of it is left to start |
+| waits | a phase before it is not through |
+
+Finished is enough, not done: the next phase builds on the work, also while you still review it. Work that is sent back opens its phase again.
+
+**Nothing starts by itself.** When a phase is through and the next one has tasks to start, you get one notice and a line under "Waiting for you", and the commander one message (event `goal.phase-ready`). It comes again only when the phase before was opened again and is through once more. The first phase is no news. You start it with the button on the goal, a word to the commander, or `goal start <id>` (action `goal.start`): every task of it that is in the backlog starts, with a captain or a crew as judged. When there is nothing to start, the refusal names what is still open. Nothing is locked: a single task can be started ahead of its phase as always.
+
+A phase waits for all of the one before it, also when a task needs only one task of that. Start that one task by hand.
+
+The one line a session is told about its goal also has its phase and what the phase before left: each task with its pull request and if that is merged, else its branch, else its report. A change of the plan alone sends no message to a session at work.
 
 #### Your own session takes a task
 
@@ -1230,7 +1251,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". When there are no options to pick, the card says why in one line. Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
-**Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards.
+**Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards. A goal with [a plan](#the-plan-of-a-goal-1342) has a mark per phase (finished, in work, can start, waits) and a button that starts the phase that can start; its cards say "phase 2", and their drawer has a Phase picker under the goal.
 
 **The commander box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
