@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, workspaceRoot } from "@squadrant/shared";
 import { fingerprint, innerOf, listFiles, type Fingerprint, type Inner } from "./fingerprint.js";
-import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, SKIP_NAMES, STAGING, unitOf, type Kinds, type Root } from "./kinds.js";
+import { classify, CORE_OWNED, decide, featureOf, folderOf, isFolderKind, leftOut, SKIP_NAMES, STAGING, unitOf, type Kinds, type Root } from "./kinds.js";
 import { movedOutOf, movedTo } from "./move.js";
 import { catalogDir, mintId, type Store } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
@@ -35,10 +35,11 @@ export function locate(ctx: Pick<Ctx, "roots">, abs: string): Located | null {
   return { root: best.root, rel, mode: rootMode(best.root), location: path.join(best.root.path, sub) };
 }
 
-/** True for names the catalog leaves alone: tool folders anywhere, and squadrant's own state directly under a project. */
-export const isSkipped = (rel: string, mode: "managed" | "linked") => {
+/** True for what the catalog leaves alone: tool folders anywhere, squadrant's own state directly under a project, and what the root leaves out. */
+export const isSkipped = (rel: string, mode: "managed" | "linked", root: Root, isDir = false) => {
   const segs = rel.split("/").slice(1);
-  return segs.some((s) => SKIP_NAMES.has(s) || s.startsWith(STAGING)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]));
+  return segs.some((s) => SKIP_NAMES.has(s) || s.startsWith(STAGING)) || (mode === "managed" && segs.length > 0 && CORE_OWNED.has(segs[0]))
+    || (segs.length > 0 && leftOut(root, segs.join("/"), isDir));
 };
 
 /** When a change noticed now really happened: the file's own time if that is plausible. */
@@ -47,12 +48,17 @@ export function changedAt(ctx: Ctx, fp: Fingerprint, item: Item): string {
   return (fp.mtime.toISOString() > item.updatedAt && fp.mtime <= now ? fp.mtime : now).toISOString();
 }
 
-export function freshItem(at: { location: string; project: string; mode: "managed" | "linked" }, kind: string, inbox: boolean, fp: Fingerprint): Item {
+export function freshItem(at: { location: string; project: string; mode: "managed" | "linked"; root?: Root }, kind: string, inbox: boolean, fp: Fingerprint): Item {
   const t = fp.mtime.toISOString();
   return {
-    id: mintId(), kind, project: at.project, title: titleFrom(at.location, fp.unit), location: at.location, mode: at.mode, unit: fp.unit,
+    id: mintId(), kind, project: at.project, title: (at.root?.files && headingOf(at.location)) || titleFrom(at.location, fp.unit), location: at.location, mode: at.mode, unit: fp.unit,
     hash: fp.hash, size: fp.size, status: "current", missing: false, inbox, supersedes: null, createdAt: t, updatedAt: t, closedAt: null, meta: {},
   };
+}
+
+/** A module names its files alike (result.md), so the document's own heading says what it is. */
+function headingOf(location: string): string | undefined {
+  try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(location, "utf8"))?.[1]; } catch { return undefined; }
 }
 
 function titleFrom(location: string, unit: "file" | "folder"): string {
@@ -133,9 +139,9 @@ function alsoNames(ctx: Ctx, names: string[]): string[] {
 }
 
 /** The outside place a document is in ("from" of its root, or that folder's name); null for the workspace and for links. */
-export function fromOf(kinds: Kinds, i: Pick<Item, "location" | "mode">): string | null {
+export function fromOf(roots: Root[], i: Pick<Item, "location" | "mode">): string | null {
   if (i.mode === "url") return null;
-  const root = kinds.roots.filter((r) => inside(r.path, i.location)).sort((a, b) => b.path.length - a.path.length)[0];
+  const root = roots.filter((r) => r.listed && inside(r.path, i.location)).sort((a, b) => b.path.length - a.path.length)[0];
   return root ? root.from ?? path.basename(root.path) : null;
 }
 
@@ -221,19 +227,19 @@ function resolvePath(ctx: Ctx, target: string, kindGiven: boolean, project?: str
   if (!at) throw new Error("not under a workspace root; add it to roots in kinds.yaml");
   if (!fs.existsSync(at.location)) throw new Error(`no such file: ${abs}`);
   if (at.rel === at.root.project) throw new Error(`${abs} is a workspace root, not a document`);
-  if (isSkipped(at.rel, at.mode)) throw new Error(`${abs} is not catalogued: squadrant or a tool owns it`);
+  if (isSkipped(at.rel, at.mode, at.root, fs.statSync(at.location).isDirectory())) throw new Error(`${abs} is not catalogued: squadrant or a tool owns it, or its root leaves it out`);
   if (project !== undefined && project !== at.root.project) throw new Error(`${abs} belongs to project ${at.root.project}, not ${project}`);
 
   const segs = at.rel.split("/");
   for (let n = 2; n < segs.length; n++) {
     const location = path.join(at.root.path, ...segs.slice(1, n));
     const hit = folderAt(ctx, location, segs.slice(0, n).join("/"), at.root);
-    if (hit) return { location, project: at.root.project, mode: at.mode, kind: hit.kind as string | undefined };
+    if (hit) return { location, project: at.root.project, mode: at.mode, root: at.root, kind: hit.kind as string | undefined };
   }
   const isDir = fs.statSync(at.location).isDirectory();
   const hit = isDir ? folderAt(ctx, at.location, at.rel, at.root) : classify(at.rel, false, ctx.kinds, at.root);
   if (!hit && !kindGiven) throw new Error(`${abs} is a folder of documents, not one document; pass --kind to register it as a whole`);
-  return { location: at.location, project: at.root.project, mode: at.mode, kind: hit?.kind };
+  return { location: at.location, project: at.root.project, mode: at.mode, root: at.root, kind: hit?.kind };
 }
 
 /** A folder someone gave a kind, or proposed one for, stays one item whatever the rules say now. */
@@ -294,6 +300,18 @@ const must = (ctx: Ctx, id: string): Item => {
   return i;
 };
 
+/** The id of what was named on the command line: an id, or the path of a catalogued document. */
+export function itemId(ctx: Ctx, ref: string): string {
+  if (ctx.store.get(ref)) return ref;
+  // As given, else from the workspace root on, as find and move take it.
+  for (const abs of [path.resolve(ref), path.resolve(workspaceRoot(), ref)]) {
+    const at = locate(ctx, abs), item = at && ctx.store.byLocation(at.location);
+    if (item) return item.id;
+  }
+  if (!/[/\\.]/.test(ref)) throw new Error(`no item with id ${ref}`);
+  throw new Error(`no document at ${path.resolve(ref)}`);
+}
+
 export function showItem(ctx: Ctx, id: string): { item: Item; events: CatalogEvent[]; chain: Item[] } {
   const item = must(ctx, id);
   const newer = new Map(ctx.store.list().filter((i) => i.supersedes).map((i) => [i.supersedes!, i]));
@@ -345,6 +363,7 @@ const slugOf = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(
 /**
  * Where a new document should be written: <project>/artifacts/<folder>/<feature>-<title>-<date>.<ext>. Creates the folder
  * only, and never answers a path that exists. date: false is for a document that stays alive (a plan, a decision log).
+ * A title that holds a date gets no second one.
  */
 export function newPath(ctx: Pick<Ctx, "kinds" | "roots" | "now">, o: { kind: string; project: string; title: string; feature?: string; ext?: string; date?: boolean }): string {
   checkKind(ctx.kinds, o.kind);
@@ -355,8 +374,9 @@ export function newPath(ctx: Pick<Ctx, "kinds" | "roots" | "now">, o: { kind: st
   if (o.ext && !/^\.?[A-Za-z0-9]+$/.test(o.ext)) throw new Error(`bad --ext "${o.ext}"`);
   const ext = o.ext !== undefined ? o.ext && "." + o.ext.replace(/^\./, "") : unitOf(ctx.kinds, o.kind) === "folder" ? "" : ".md";
   const title = slugOf(o.title) || "untitled", d = ctx.now(), two = (n: number) => String(n).padStart(2, "0");
+  const dated = /(^|-)\d{4}-\d{2}-\d{2}(-|$)/.test(title);
   const parts = [o.feature && featureOf(ctx.kinds, o.project, title) !== o.feature && o.feature, title,
-    o.date !== false && `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`];
+    o.date !== false && !dated && `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`];
   const folder = folderOf(ctx.kinds, o.kind), base = path.join(root.path, "artifacts", folder, parts.filter(Boolean).join("-"));
   const got = decide(`${o.project}/artifacts/${folder}/${path.basename(base)}${ext}`, ext === "" && isFolderKind(ctx.kinds, o.kind), ctx.kinds);
   if (got?.kind !== o.kind) throw new Error(`a rule in kinds.yaml says artifacts/${folder}/ is ${got?.kind ?? "no kind"}, not ${o.kind}; the operator should change that rule`);

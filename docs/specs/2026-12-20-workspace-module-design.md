@@ -75,6 +75,8 @@ roots:                      # folders outside the workspace root, registered in 
   - { path: "~/squadrant/kb/<name>/raw", project: "<name>" }
 ```
 
+- A module can declare a root of its own (#1336); any root can have a `skip` pattern. See [reference.md](../reference.md#workspace-catalog-1268).
+
 - A file under `<project>/<kind>/` (the layout for new files) gets that kind without any rule.
 - **decided:** an agent classifies only into existing kinds, or registers the item as unknown with a proposed kind; the proposal takes effect when the operator adds the kind to the file. The item waits in the inbox.
 - A malformed file is an error that names the problem. Nothing falls back to defaults. `unsorted` is required and must be `keep`.

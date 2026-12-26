@@ -17,10 +17,10 @@ it("a tool is one document that is kept; each live-check run is one of its own, 
   expect(sweep(w.ctx, { apply: false, isTTY: false }).items).toEqual([]);
 });
 
-it.each(["reports", "crew-reports", "reviews", "review-guides"])("artifacts/%s: a folder is one report, a file beside it stays its own", (d) => {
+it.each([["reports", "report"], ["crew-reports", "report"], ["reviews", "review"], ["review-guides", "review"]])("artifacts/%s: a folder is one %s, a file beside it stays its own", (d, kind) => {
   for (const f of ["topic/1.png", "topic/deep/2.png", "topic/notes.md", "topic.md"]) w.put(`alpha/artifacts/${d}/${f}`);
   expect(scan(w.ctx, {})).toMatchObject({ created: 2, inbox: 0 });
-  expect(w.ctx.store.list().map((i) => [path.basename(i.location), i.kind, i.unit]).sort()).toEqual([["topic", "report", "folder"], ["topic.md", "report", "file"]]);
+  expect(w.ctx.store.list().map((i) => [path.basename(i.location), i.kind, i.unit]).sort()).toEqual([["topic", kind, "folder"], ["topic.md", kind, "file"]]);
 });
 
 it("a folder next to a file of the same name says so in its title", () => {

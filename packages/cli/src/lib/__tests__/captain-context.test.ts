@@ -11,6 +11,7 @@ vi.mock("@squadrant/shared", async (orig) => ({
   workspacePath: () => "/ws",
 }));
 vi.mock("../captain-session-registry.js", () => ({
+  captainSessionDirs: () => [],
   readCaptainSessionRegistry: () => records.list,
 }));
 

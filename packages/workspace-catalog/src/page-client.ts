@@ -469,8 +469,12 @@ function fate(i){
  if(r==="keep"||!i.ends)return ["Keeping","Kept for good"];
  if(r.then==="delete"&&i.mode==="linked")return ["Keeping","Never deleted, it is outside the workspace"];
  const end=new Date(i.ends);
- const left=dayNo(end)-TODAY,when=left>0?fullDay(end)+", in "+plural(left,"day"):"At the next daily check";
- if(r.then==="hide")return i.status==="expired"?["Hidden","Since "+fullDay(end)]:["Hides",when];
+ const on=d=>dayNo(d)>TODAY?fullDay(d)+", in "+plural(dayNo(d)-TODAY,"day"):"At the next daily check",when=on(end);
+ if(r.then==="hide"){
+  if(i.status!=="expired")return ["Hides",when];
+  if(!i.deletes||i.mode==="linked")return ["Hidden","Since "+fullDay(end)];
+  const due=new Date(i.deletes),now=dayNo(due)<=TODAY;
+  return ["Delete list",now?"On it now":"Hidden; "+on(due),"warn","trash"]}
  return i.status==="expired"?["Delete list","On it now","warn","trash"]:["Delete list",when,"warn","trash"];
 }
 /** Cut from the left, so the file name is what survives. */

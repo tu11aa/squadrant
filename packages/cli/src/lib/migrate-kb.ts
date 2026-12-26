@@ -93,7 +93,7 @@ function transferDir(kb: string, from: string, to: string, archive: boolean, dry
   return transferFiles(kb, from, to, filesUnder(from), archive, dryRun);
 }
 
-/** Spoke `captain-sessions.jsonl`: when the workspace already has one, merge the lines in and archive the original. */
+/** Spoke `captain-sessions.jsonl` goes to the state root (#1338): when one is already there, merge the lines in and archive the original. */
 function migrateRegistry(kb: string, from: string, to: string, archived: string, dryRun: boolean): MigrateKbEntry[] {
   if (!fs.existsSync(from)) return [];
   if (!fs.existsSync(to)) return transferFile(kb, from, to, false, dryRun);
@@ -146,7 +146,7 @@ export function migrateKb(cfg: SquadrantConfig, opts: MigrateKbOpts = {}): Migra
     if (spoke === ws) continue;
     const kb = `workspace:${project}`;
     rows.push(...transferFile(kb, path.join(spoke, "handoff.json"), path.join(ws, "handoff.json"), false, dryRun));
-    rows.push(...migrateRegistry(kb, path.join(spoke, "captain-sessions.jsonl"), path.join(ws, "captain-sessions.jsonl"),
+    rows.push(...migrateRegistry(kb, path.join(spoke, "captain-sessions.jsonl"), path.join(opts.stateRoot ?? stateRoot(), project, "captain-sessions.jsonl"),
       path.join(day, "spokes", project, "captain-sessions.jsonl"), dryRun));
     for (const d of EXCHANGE_DIRS) rows.push(...transferDir(kb, path.join(spoke, d), path.join(ws, d), false, dryRun));
     for (const d of ARTIFACT_DIRS) rows.push(...transferDir(kb, path.join(spoke, d), path.join(ws, "artifacts", d), false, dryRun));

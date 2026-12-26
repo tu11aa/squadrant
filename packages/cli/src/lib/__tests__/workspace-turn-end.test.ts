@@ -38,7 +38,13 @@ const call = (name: string, input: object, during: () => void = () => {}, later 
   line("user", { type: "tool_result", tool_use_id: id, content: "ok" }, Date.now() + later);
 };
 /** A file on disk, however it got there. */
-const put = (rel: string) => { const p = path.join(ws, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, rel); return p; };
+const put = (rel: string) => {
+  const p = path.join(ws, rel), from = Date.now();
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  // Linux stamps ctime from a coarse clock, up to a few ms behind Date.now(): write until the stamp is past the call.
+  do fs.writeFileSync(p, rel); while (fs.statSync(p).ctimeMs <= from);
+  return p;
+};
 /** A file the session made with a shell command that names `said`. */
 const shell = (rel: string, said = rel) => { let p = ""; call("Bash", { command: `echo x > ${said}` }, () => { p = put(rel); }); return p; };
 /** A minute on: whatever runs now did not make the file. */
@@ -230,7 +236,19 @@ describe("turnEndReason", () => {
     expect(end()).toBeUndefined();
   });
 
-  it("only captain, crew and side sessions; not a subagent, a child, a waiting question, nor when it is off", () => {
+  it("a turn that ends on a question records the document for the session; the next turn end asks", () => {
+    start();
+    shell("alpha/artifacts/odd/q.md");
+    expect(end({ last_assistant_message: "Do you want A or B?" })).toBeUndefined();
+    expect(items()).toMatchObject([{ location: path.join(ws, "alpha/artifacts/odd/q.md"), meta: { session: "s1" } }]);
+    expect(end()).toContain("alpha/artifacts/odd/q.md: no kind yet");
+    expect(end()).toBeUndefined();
+    shell("alpha/artifacts/reports/r.md");
+    expect(end({ last_assistant_message: "Ok?" })).toBeUndefined();
+    expect(end()).toBeUndefined(); // it has its place
+  });
+
+  it("only sessions of a project; not a subagent, a child, a waiting question, nor when it is off", () => {
     start();
     shell("alpha/a.md");
     expect(end({}, {})).toBeUndefined();
@@ -279,17 +297,30 @@ describe("beside the lifecycle Stop hook", () => {
 });
 
 describe("sessionStartText", () => {
-  it("one line each for the command, the kinds and the features; only for a squadrant session with a catalog, and not on resume", () => {
+  it("one line each for the command, how to classify, the kinds and the features; only for a project session with a catalog, and not on resume", () => {
     expect(sessionStartText({}, CREW)).toBeUndefined();
     start();
     fs.writeFileSync(path.join(ws, "kinds.yaml"), DEFAULT_KINDS_YAML.replace("features: {}", "features: { alpha: [order, sign-in] }"));
     const lines = sessionStartText({ source: "startup" }, CREW)!.split("\n");
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toContain("squadrant workspace new --kind <kind> --project alpha");
-    expect(lines[1]).toContain("draft (Text to paste elsewhere");
-    expect(lines[2]).toBe("Features of alpha: order, sign-in");
+    expect(lines[1]).toContain("the one question the document answers");
+    expect(lines[2]).toContain("draft (Text to paste elsewhere");
+    expect(lines[3]).toBe("Features of alpha: order, sign-in");
     expect(sessionStartText({ source: "resume" }, CREW)).toBeUndefined();
     expect(sessionStartText({}, {})).toBeUndefined();
+  });
+  it("a plain session inside a project folder gets its project; outside every project, nothing", () => {
+    start();
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue("/nope2/src");
+    try {
+      expect(sessionStartText({}, {})).toContain("--project beta");
+      shell("beta/a.md");
+      expect(end({}, {})).toContain("beta/a.md");
+      expect(sessionStartText({}, CREW)).toContain("--project alpha"); // the session's own project wins over the folder
+      cwd.mockReturnValue("/elsewhere");
+      expect(sessionStartText({}, {})).toBeUndefined();
+    } finally { cwd.mockRestore(); }
   });
   it("is bounded", () => {
     start();

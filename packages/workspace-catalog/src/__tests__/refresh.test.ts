@@ -2,7 +2,8 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIONS_SCRIPT } from "../page-actions.js";
-import { workspacePanel as panel } from "../panel.js";
+import { createWorkspacePanel } from "../panel.js";
+import { reconcile } from "../retention.js";
 import { SCAN_STATE_KEY, scan } from "../scan.js";
 import { catalogDir, catalogExists, openStore } from "../store.js";
 import { world, type World } from "./helpers.js";
@@ -11,10 +12,13 @@ import { world, type World } from "./helpers.js";
 vi.mock("@squadrant/shared", async (original) => ({ ...(await original<object>()), loadConfig: () => ({ projects: { alpha: {} } }) }));
 
 let w: World;
-beforeEach(() => { w = world(); });
+beforeEach(() => { w = world(); pass = async () => { reconcile(w.ctx); }; });
 afterEach(() => { w.dispose(); });
 
 const filed = () => w.ctx.store.list().map((i) => i.location);
+/** Stands in for the host's child process. */
+let pass: () => Promise<void> = async () => { reconcile(w.ctx); };
+const panel = createWorkspacePanel(() => pass());
 const check = () => panel.act!("check", {});
 
 describe("Refresh checks the disk", () => {
@@ -26,18 +30,21 @@ describe("Refresh checks the disk", () => {
     expect(JSON.parse(w.ctx.store.getState(SCAN_STATE_KEY)!)).toMatchObject({ created: 1 });
   });
 
-  it("a catalog another process is writing: says so, changes nothing, and the next try works", async () => {
-    scan(w.ctx);
-    const before = w.ctx.store.getState(SCAN_STATE_KEY);
-    w.put("alpha/artifacts/specs/today.md", "# Written today");
-    const other = openStore();
-    let answer;
-    other.transaction(() => { answer = panel.act!("check", {}); });
-    expect(await answer).toEqual({ ok: false, message: "The catalog is busy with another change. Try again in a moment." });
-    other.close();
-    expect(filed()).toEqual([]);
-    expect(w.ctx.store.getState(SCAN_STATE_KEY)).toBe(before);
-    expect(await check()).toMatchObject({ ok: true });
+  it("leaves the disk check to the host, so this process goes on serving while it runs", async () => {
+    let done = () => {};
+    pass = () => new Promise<void>((r) => { done = r; });
+    w.put("alpha/artifacts/specs/today.md");
+    const answer = check();
+    expect(filed()).toEqual([]); // nothing was scanned here
+    done();
+    expect(await answer).toEqual({ ok: true, message: "Checked" });
+  });
+
+  it("says when the catalog is busy, and what else went wrong", async () => {
+    pass = async () => { throw new Error("database is locked"); };
+    expect(await check()).toEqual({ ok: false, message: "The catalog is busy with another change. Try again in a moment." });
+    pass = async () => { throw new Error("kinds.yaml: bad"); };
+    expect(await check()).toEqual({ ok: false, message: "Could not check: kinds.yaml: bad" });
   });
 
   it("starts no catalog", async () => {

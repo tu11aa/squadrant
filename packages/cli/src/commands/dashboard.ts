@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { loadConfig, type DashboardPanel } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, currentWorkspaceRef } from "@squadrant/workspaces";
@@ -14,12 +15,17 @@ import {
   defaultProbeRunners,
 } from "@squadrant/web";
 import type { SyncHubResult } from "@squadrant/web";
-import { documentsBy, workspacePanel } from "@squadrant/workspace-catalog";
+import { createWorkspacePanel, documentsBy } from "@squadrant/workspace-catalog";
+import { documentRoots } from "../lib/document-roots.js";
 import { sendRequest } from "@squadrant/core";
+import { runWorkspaceReconcile } from "../lib/workspace-tick.js";
 import { squadrantdCall } from "./crew-control.js";
+import { DASHBOARD_DEFAULT_PORT, DASHBOARD_PORT_TAKEN_EXIT, DASHBOARD_SUPERVISED_ENV } from "../lib/dashboard-child.js";
 import { DAEMON_SOCK_PATH } from "@squadrant/shared";
 
 const SOCK = DAEMON_SOCK_PATH;
+/** The built bin: this bundle's index.js, as the daemon finds it. */
+const CLI = join(dirname(fileURLToPath(import.meta.url)), "index.js");
 
 function detectCurrentWorkspace(): string {
   try {
@@ -85,7 +91,7 @@ export interface DashboardWebInput {
 }
 
 /** Module panels shown by `dashboard --web`, one tab each. */
-const PANELS: DashboardPanel[] = [workspacePanel, createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
+const PANELS: DashboardPanel[] = [createWorkspacePanel(() => runWorkspaceReconcile(CLI), documentRoots), createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy })];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from
@@ -94,6 +100,8 @@ const PANELS: DashboardPanel[] = [workspacePanel, createPlannerPanel({ call: (re
  * process is killed; the HTTP server + tick loop hold the event loop open.
  */
 export async function runDashboardWeb(input: DashboardWebInput): Promise<void> {
+  // Started by the daemon (#1301): leave with it, even when it was killed.
+  if (process.env[DASHBOARD_SUPERVISED_ENV]) process.stdin.on("end", () => process.exit(0)).resume();
   const handle = await startWebServer({
     port: input.port,
     intervalMs: input.interval * 1000,
@@ -110,7 +118,7 @@ export const dashboardCommand = new Command("dashboard")
   .option("--once", "Print one snapshot and exit (used by --pane's refresh loop)")
   .option("--pane", "Open a refreshing sidebar pane in the current cmux workspace")
   .option("--web", "Serve the live system-health web dashboard on 127.0.0.1 (HTTP + SSE)")
-  .option("--port <port>", "Port for --web (default 7878)", (v) => parseInt(v, 10), 7878)
+  .option("--port <port>", "Port for --web (default 7878)", (v) => parseInt(v, 10), DASHBOARD_DEFAULT_PORT)
   .option("--direction <dir>", "Pane split direction (right|left|up|down)", "right")
   .option("--interval <seconds>", "Daemon poll interval for --web (default 5); refresh interval for --pane (default 10)", (v) => parseInt(v, 10))
   .action(async (opts: { once?: boolean; pane?: boolean; web?: boolean; port: number; direction: "right" | "left" | "up" | "down"; interval?: number }) => {
@@ -128,6 +136,10 @@ export const dashboardCommand = new Command("dashboard")
       await runDashboardOnce();
     } catch (err) {
       console.error(chalk.red((err as Error).message));
+      if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") {
+        console.error(chalk.dim("The daemon serves the dashboard itself; see `squadrant doctor` for its address, or pass --port."));
+        process.exit(DASHBOARD_PORT_TAKEN_EXIT);
+      }
       process.exit(1);
     }
   });
