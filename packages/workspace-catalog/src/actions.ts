@@ -1,10 +1,12 @@
-// What the dashboard's Documents page may do. It calls the functions the CLI calls; nothing here deletes a file.
+// What the dashboard's Documents page may do. It calls the functions the CLI calls; only "delete" removes a file.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { addItem, closeItems, locate, setAlso, setFeatures, supersede, type AddOptions, type Ctx } from "./catalog.js";
 import { fileDocument, undoFiling } from "./filing.js";
 import { addKind, addRule } from "./kinds-change.js";
 import type { Retention } from "./kinds.js";
+import { deleteItem } from "./retention.js";
 import { workspaceRoot } from "@squadrant/shared";
 import type { Item } from "./types.js";
 
@@ -146,6 +148,21 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResul
   unfile(ctx, input) {
     undoFiling(ctx, need(input, "id"));
     return "Taken back. The copy is in .catalog/undone/";
+  },
+
+  /** Shows the file in the file manager of the machine the dashboard runs on. */
+  reveal(ctx, input) {
+    const item = itemOf(ctx, need(input, "id"));
+    if (item.mode === "url" || !fs.existsSync(item.location)) refuse("There is no file to show");
+    if (process.platform === "darwin") execFileSync("open", ["-R", item.location]);
+    else execFileSync("xdg-open", [path.dirname(item.location)]);
+    return "Shown in its folder";
+  },
+
+  delete(ctx, input) {
+    const item = itemOf(ctx, need(input, "id"));
+    deleteItem(ctx, item);
+    return item.mode === "url" ? "Link removed" : `Deleted ${item.title}`;
   },
 
   close(ctx, input) {

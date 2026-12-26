@@ -68,6 +68,28 @@ describe("file a dropped document", () => {
   });
 });
 
+describe("delete", () => {
+  it("removes the file for good and keeps the history; a link only leaves the catalog", () => {
+    const a = unsorted("alpha/x/a.md");
+    expect(act("delete", { id: a.id })).toEqual({ ok: true, message: `Deleted ${a.title}` });
+    expect([fs.existsSync(a.location), item(a.id).status, last(a.id).type, last(a.id).by]).toEqual([false, "deleted", "deleted", "dashboard"]);
+    expect(act("delete", { id: a.id })).toMatchObject({ ok: false });
+    const link = addItem(w.ctx, "https://example.com/x", { project: "alpha" });
+    expect(act("delete", { id: link.id })).toEqual({ ok: true, message: "Link removed" });
+  });
+
+  it("refuses a folder that holds another document, and a file swapped for a link that leads elsewhere", () => {
+    const inner = unsorted("alpha/x/run/note.md"), folder = addItem(w.ctx, path.join(w.ws, "alpha/x/run"), { kind: "report" });
+    expect(act("delete", { id: folder.id })).toMatchObject({ ok: false, message: expect.stringContaining("1 other document") });
+    expect(fs.existsSync(inner.location)).toBe(true);
+    const a = unsorted("alpha/x/a.md"), other = unsorted("alpha/x/b.md");
+    fs.rmSync(a.location);
+    fs.symlinkSync(other.location, a.location);
+    expect(act("delete", { id: a.id })).toMatchObject({ ok: false });
+    expect([fs.existsSync(other.location), item(a.id).status]).toEqual([true, "current"]);
+  });
+});
+
 describe("outside places", () => {
   it("offers no folder rule where the place names the kind, because a rule would change nothing", () => {
     const out = path.join(w.ws, "..", path.basename(w.ws) + "-notes");

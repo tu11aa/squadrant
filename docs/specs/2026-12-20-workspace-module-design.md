@@ -9,6 +9,7 @@ Status words: **decided** = the operator decided it; **proposal** = from the des
 - Only `scan` and `reconcile` create the catalog. The other commands, the Write hook and the daily pass do nothing or refuse until the operator has run the first scan.
 - The browse view is a panel of the squadrant dashboard (Documents); `open` writes the same page to a file.
 - `sweep --apply` lists, asks once (default No), and deletes only what was listed.
+- **Operator delete (2026-12-26):** the Documents tab's drawer has Open in Finder and Delete. Delete asks first and removes that one file or folder for good, of any kind, linked ones too; a folder holding other documents is refused.
 - A folder of reports with their screenshots is one `report` item, and side-session records are reports: neither reaches the delete list.
 - A file rule placed above the "unknown folder" rule opens the folders it reaches into.
 - A scan also sorts inbox items that a new rule recognises. Items that are already sorted keep their kind.

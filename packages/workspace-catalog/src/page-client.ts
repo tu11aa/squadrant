@@ -192,7 +192,7 @@ input[type=number]{width:80px}
 .confirm{margin:8px 0;font-size:13px}.confirm p{margin:0 0 8px}.kmenu .confirm{padding:0 8px 4px 33px}
 .drawer .acts2{margin:16px 0 0;gap:8px}
 .drawer .btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 16px;border-radius:8px;line-height:1}
-.btn.sure{border-color:var(--ink);font-weight:600}#cl.sure{border-color:var(--warn-text);color:var(--warn-text)}
+.btn.sure{border-color:var(--ink);font-weight:600}.btn.danger{border-color:var(--warn-text);color:var(--warn-text)}.confirm code{overflow-wrap:anywhere}#cl.sure{border-color:var(--warn-text);color:var(--warn-text)}
 .ov{margin-top:16px;line-height:1.6}.ov p{margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .ov table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}.ov th{font-weight:600;text-align:left}.ov td,.ov th{padding:0 16px 0 0;line-height:24px}
 .pic{display:block;width:100%;max-height:220px;object-fit:contain;background:var(--s2);border:1px solid var(--line);border-radius:8px}.pv.img img{max-width:100%;max-height:74px;object-fit:contain}
@@ -448,7 +448,7 @@ function delView(){
   L.length?'<div class="rows">'+L.slice(0,LONG).map(i=>rowHtml(i,'<div>'+esc(i.del)+'</div><div class="sizebar" style="width:'+Math.max(4,Math.round((i.size||0)/max*160))+'px"></div>')).join("")+'</div>'+(L.length>LONG?'<p class="note">and '+(L.length-LONG)+' smaller ones</p>':""):"");
  if(!L.length)return;
  const box=document.createElement("div");box.className="cmdbox";
- box.innerHTML='<span>Deleting stays in your terminal. It lists these again and asks first:</span><code>squadrant workspace sweep --apply</code><button class="btn" id="cp">Copy</button>';
+ box.innerHTML='<span>To delete all of these at once, use your terminal. It lists them again and asks first:</span><code>squadrant workspace sweep --apply</code><button class="btn" id="cp">Copy</button>';
  $("#main .note").after(box);box.querySelector("#cp").onclick=()=>copy("squadrant workspace sweep --apply","Copied")}
 function missView(){
  sub(missing.length?plural(missing.length,"document")+" missing":"Nothing is missing",'The last scan did not find them where they were, and found no copy elsewhere. If you put them back or moved them since, run <code class="cmd">squadrant workspace scan</code>. Their history stays here either way.',
@@ -515,7 +515,7 @@ function openItem(id){
  d.innerHTML=drawerEdge(460)+'<div class="dtop"><h2'+(edit?' class="inplace" id="et" contenteditable="plaintext-only" role="textbox" aria-label="Title"':"")+'>'+esc(i.title)+'</h2><button class="iconbtn" id="dx" aria-label="Close" title="Close (Esc)">'+ico("close",18)+'</button></div>'+
  '<div class="dbadges">'+kind+proj+feats+fromBadge(i)+states(i)+'</div>'+
  (edit?'<div id="km" class="kmenu" hidden></div>':"")+
- '<div class="acts2">'+(i.href?'<a class="btn primary" id="op" target="_blank" rel="noopener noreferrer" href="'+esc(i.href)+'">Open</a>':"")+'</div>'+
+ '<div class="acts2">'+(i.href?'<a class="btn primary" id="op" target="_blank" rel="noopener noreferrer" href="'+esc(i.href)+'">Open</a>':"")+(ACT?ACT.fileButtons(i):"")+'</div>'+
  (ACT?'<div class="ov" hidden></div>':"")+
  sorting+
  inside+

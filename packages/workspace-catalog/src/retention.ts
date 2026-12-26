@@ -109,7 +109,7 @@ export function reconcile(ctx: Ctx): { scan: ScanReport; expired: number; restor
   return { scan: report, expired, restored, summary };
 }
 
-/** Lists what may go; with apply, in a terminal, deletes it (only: just these ids, the ones the operator saw). The only code in the package that removes a catalogued file. */
+/** Lists what may go; with apply, in a terminal, deletes it (only: just these ids, the ones the operator saw). With deleteItem, the only code in the package that removes a catalogued file. */
 export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean; only?: ReadonlySet<string> }): { items: Item[]; bytes: number; deleted: number } {
   if (o.apply && !o.isTTY) throw new Error("sweep --apply must be run by the operator in a terminal");
   const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
@@ -125,6 +125,22 @@ export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean; only?: Read
     }
   }
   return { items, bytes: items.reduce((a, i) => a + (i.size ?? 0), 0), deleted };
+}
+
+/**
+ * The operator's Delete on one document, whatever its kind or age: what is on disk is removed for good, outside the
+ * workspace too. A link, or a document whose file is already gone, only leaves the catalog.
+ */
+export function deleteItem(ctx: Ctx, i: Item): void {
+  if (i.mode !== "url" && fs.lstatSync(i.location, { throwIfNoEntry: false })) {
+    const at = locate(ctx, i.location);
+    if (at?.location !== i.location || at.rel === at.root.project) throw new Error(`${i.location} is not a document inside a known folder; delete it by hand`);
+    const inside = ctx.store.list({ status: ["current", "superseded", "expired"] })
+      .filter((x) => x.id !== i.id && x.location.startsWith(i.location + path.sep)).length;
+    if (inside) throw new Error(`This folder holds ${inside} other document${inside === 1 ? "" : "s"}; delete ${inside === 1 ? "it" : "them"} first`);
+    fs.rmSync(i.location, { recursive: true });
+  }
+  ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { bytes: i.size ?? 0 });
 }
 
 /** The disk may know more than the catalog: still at its own place under a root, and not modified after it expired. */
