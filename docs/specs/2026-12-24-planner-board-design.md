@@ -32,6 +32,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | A redraw patches the page in place, by key. The drawer, typed text, focus and scroll stay; while a card is dragged nothing is redrawn | replacing the HTML, which loses all of them |
 | A refused move is sent to the door and its own sentence is shown. The page only colours the column while dragging | the rules a second time in the page |
 | The board's filter starts on "Everything" | "This week": most tasks have no due date, and running work would be invisible at first sight |
+| A card that leaves the backlog for In progress goes back to the captain or crew that held it; one nobody held goes by its difficulty. To Planning it always gets a captain | a captain every time: a card done by a crew and reopened lost its conversation |
 | A planning card that asks stays in Planning, first in the column, and is answered there. In progress a question moves the card to "Waiting for you" | moving it on every question: planning is asking, and the card jumped back and forth |
 | The board's filter hides no card that needs the operator. What a column's own filter, a project or a goal hides is counted in that column, and another group's waiting cards on its button | a filter that silently hides a question |
 | Chat is two actions and two events (`chat.ask`, `chat.reply`) | reading the commander's answers from its screen or its transcript |
