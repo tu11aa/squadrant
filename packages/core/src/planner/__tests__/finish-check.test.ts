@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerClaim } from "@squadrant/shared";
-import { checkFinished, movedSince, type FinishInput, type PrFacts } from "../finish-check.js";
+import { checkFinished, conflictOf, conflictSays, movedSince, type FinishInput, type PrFacts } from "../finish-check.js";
 
 /** A project with a remote-like base branch and a worktree for the task. */
 function repo(o: { verify?: boolean } = {}) {
@@ -94,6 +94,15 @@ describe("the check on finished work", () => {
     // Merged before this commit: the new work needs a pull request, and so a text, of its own.
     pr({ state: "merged", head: "older" }); await expect(r.check({ liveCheck: r.live })).rejects.toThrow("No text for the pull request");
   });
+  it("leaves the pull request and its checks to the steps before review, where the project has them", async () => {
+    const r = repo(); const head = r.commit();
+    const pr = (x: Partial<PrFacts>) => { r.s.pr = { url: "https://github.com/x/y/pull/1", state: "open", head, ci: "green", ...x }; };
+    for (const x of [{ ci: "red" as const }, { ci: "running" as const }, { head: "other" }]) { pr(x); expect((await r.check(undefined, { pre: true })).ci).toBe("none"); }
+    pr({}); expect((await r.check(undefined, { pre: true })).ci).toBe("green");
+    r.s.pr = undefined;
+    await expect(r.check({ liveCheck: r.live }, { pre: true })).rejects.toThrow("No text for the pull request");
+    expect(await r.check({ liveCheck: r.live }, { pre: true, prOf: async () => { throw new Error("GitHub is down"); } }).catch((e: Error) => e.message)).not.toContain("GitHub is down");
+  });
   it("wants a text for the pull request only where Done runs steps, and with a title", async () => {
     const r = repo(); r.commit();
     expect((await r.check({ liveCheck: r.live }, { workflow: false })).prText).toBeUndefined();
@@ -179,5 +188,48 @@ describe("what was checked and what is there now", () => {
     expect(await movedSince(c, { commits: true })).toBeUndefined();
     r.git(r.wt, "checkout", "-q", "-b", "other");
     expect(await movedSince(c, { commits: true })).toContain("on the branch other");
+  });
+});
+
+describe("a conflict with the base", () => {
+  /** The task and the base both changed the same file since the branch was cut. */
+  const apart = (o: { verify?: boolean } = {}) => { const r = repo(o); const sha = r.commit(r.wt, "a"); r.commit(r.wt, "b"); r.commit(r.root, "a"); r.commit(r.root, "c"); return { ...r, sha }; };
+
+  it("is found with its files, and the worktree is not touched", async () => {
+    const r = apart();
+    const head = r.git(r.wt, "rev-parse", "HEAD");
+    expect(await conflictOf(r.wt, "develop")).toEqual({ ref: "develop", files: ["a"] });
+    expect(r.git(r.wt, "rev-parse", "HEAD")).toBe(head);
+    expect(r.git(r.wt, "status", "--porcelain")).toBe("");
+  });
+  it("is none for a branch that merges cleanly, or when git cannot tell", async () => {
+    const r = repo(); r.commit(r.wt, "a"); r.commit(r.root, "c");
+    expect(await conflictOf(r.wt, "develop")).toBeUndefined();
+    expect(await conflictOf(r.wt, "no-such-branch")).toBeUndefined();
+    expect(await conflictOf(join(r.dir, "nowhere"), "develop")).toBeUndefined();
+  });
+  it("is looked for on the remote's base, fetched first", async () => {
+    const r = repo(); r.commit(r.wt, "a");
+    const remote = join(r.dir, "remote.git"), other = join(r.dir, "other");
+    execFileSync("git", ["init", "-q", "--bare", "-b", "develop", remote]);
+    r.git(r.root, "remote", "add", "origin", remote); r.git(r.root, "push", "-q", "-u", "origin", "develop");
+    execFileSync("git", ["clone", "-q", remote, other], { stdio: "ignore" });
+    r.commit(other, "a"); r.git(other, "push", "-q");
+    expect(await conflictOf(r.wt, "develop")).toEqual({ ref: "origin/develop", files: ["a"] });
+  });
+  it("refuses the finished report, with the files and the way to solve it", async () => {
+    const r = apart();
+    const e = await r.check().catch((x: Error) => x.message);
+    expect(e).toContain("It conflicts with develop in: a.");
+    expect(e).toContain("git merge develop");
+    expect(e).toMatch(/never rebase/i);
+  });
+  it("is not looked for where Done runs nothing, or for a captain's crew", async () => {
+    const r = apart();
+    expect(await r.check({ noLiveCheck: "x" }, { workflow: false })).toMatchObject({ code: true });
+    expect(await r.check({}, { child: true })).toMatchObject({ code: true });
+  });
+  it("names a few files and counts the rest", () => {
+    expect(conflictSays("develop", { ref: "origin/develop", files: ["a", "b", "c", "d", "e", "f", "g", "h"] })).toContain("a, b, c, d, e, f and 2 more.");
   });
 });
