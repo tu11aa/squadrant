@@ -12,8 +12,10 @@ function dayOf(ms){var d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth(
 function noon(day){var p=day.split('-');return new Date(+p[0],p[1]-1,+p[2],12);}
 function days(from,to){return Math.round((noon(to)-noon(from))/864e5);}
 function addDay(day,n){var d=noon(day);d.setDate(d.getDate()+n);return dayOf(d.getTime());}
-/** Marked done, with the project's Done steps still running: it stands in Done and is not done. */
+/** Steps of the project run for it, before review or of Done: it stands in the column it moves to and is not there yet. */
 function going(c){return !!c.finishing;}
+/** On its way to another column, with no step stopped: such a card does not count in the column yet. */
+function moving(c){var r=c.setup||c.finishing;return !!r&&!r.steps.some(function(s){return s.state==='failed';});}
 function ended(c){return (c.column==='done'&&!going(c))||c.column==='dropped';}
 
 /** The data of one read, with what the page looks up all the time. */
@@ -116,9 +118,11 @@ function lamp(c){
   if(c.waiting){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
     if(c.waiting.kind==='question'||c.waiting.kind==='dialog')return ['Needs you','var(--warn)'];
-    if(c.waiting.kind==='workflow')return ['Done stopped','var(--crit)'];
+    if(c.waiting.kind==='workflow')return [c.finishing&&c.finishing.phase==='pre'?'Stopped':'Done stopped','var(--crit)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
+  if(c.finishing&&c.finishing.phase==='pre')return ['Before review','var(--f-plans)',1];
+  if(c.fixing&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];
   if(c.finished&&c.finished.for==='captain'&&c.light!=='working')return ['With its captain','var(--f-records)'];
   return {none:['No session','var(--f-unsorted)'],starting:['Starting','var(--f-plans)',1],working:['Working','var(--f-plans)',1],idle:['Idle','var(--f-unsorted)'],
@@ -149,7 +153,7 @@ function goalLeft(g){
 /** Where a card may be moved, as the door will answer. */
 function movesOf(c){
   if(c.setup&&!c.setup.steps.some(function(s){return s.state==='failed';}))return [];
-  return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
+  return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&c.waiting&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask',

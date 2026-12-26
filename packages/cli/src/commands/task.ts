@@ -139,19 +139,24 @@ taskCommand.command("log [day]").description("Write a day's log from the events 
     const r = (await squadrantdCall({ kind: "planner-log", project: plannerProject(s(o, "project")), day: dayArg(day ?? "today") })) as { path: string };
     console.log(r.path);
   });
-taskCommand.command("workflow").description("What Done does in this project: read its done.yaml and show the steps; runs nothing").option(...PROJECT)
+taskCommand.command("workflow").description("What runs before review and at Done in this project: read its done.yaml and show the steps; runs nothing").option(...PROJECT)
   .action((o: Opts) => {
     const project = plannerProject(s(o, "project"));
-    const w = loadWorkflow(plannerRoot(), project), steps = w?.steps;
+    const w = loadWorkflow(plannerRoot(), project);
     const file = workflowPath(plannerRoot(), project);
-    if (!steps?.length) { console.log(`${project}: Done only marks a task done. ${steps ? `${file} says so.` : `There is no ${file}.`}`); return; }
-    console.log(`${project}: Done runs ${steps.length} step${steps.length === 1 ? "" : "s"} (${file})${w!.base ? `, into ${w!.base}` : ""}`);
-    steps.forEach((x, i) => {
-      const lines = (label: string, text: string) => text.trim().split("\n").forEach((l, n) => console.log(`     ${n ? " ".repeat(label.length) : label} ${l}`));
-      console.log(`  ${i + 1}. ${x.name}${x.run ? ` (at most ${x.timeoutMs / 60_000} min)` : ""}`);
-      if (x.run) lines("run:", x.run); else lines("session:", x.session!);
-      if (x.check) lines("check:", x.check);
-    });
+    if (!w?.steps.length && !w?.pre?.length) { console.log(`${project}: Done only marks a task done. ${w ? `${file} says so.` : `There is no ${file}.`}`); return; }
+    console.log(`${project}: ${file}${w.base ? `, into ${w.base}` : ""}`);
+    const list = (head: string, steps: NonNullable<typeof w>["steps"]) => {
+      console.log(`${head}: ${steps.length ? `${steps.length} step${steps.length === 1 ? "" : "s"}` : "nothing"}`);
+      steps.forEach((x, i) => {
+        const lines = (label: string, text: string) => text.trim().split("\n").forEach((l, n) => console.log(`     ${n ? " ".repeat(label.length) : label} ${l}`));
+        console.log(`  ${i + 1}. ${x.name}${x.run ? ` (at most ${x.timeoutMs / 60_000} min)` : ""}`);
+        if (x.run) lines("run:", x.run); else lines("session:", x.session!);
+        if (x.check) lines("check:", x.check);
+      });
+    };
+    list("Before review (pre-done), when the work passed the local gate", w.pre ?? []);
+    list("Done, when the operator said done", w.steps);
   });
 taskCommand.command("actions").description("Every action the daemon accepts, with its fields").action(() => console.log(plannerActionHelp()));
 

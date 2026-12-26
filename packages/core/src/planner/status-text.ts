@@ -56,12 +56,14 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
 /** What a task that is in work is doing, in words. */
 function notes(t: PlannerCard): string {
   return [...new Set([
-    t.setup ? moving(t)! : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
+    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ])].join(", ");
 }
 
+/** Why a card waits, in two or three words. */
+const waitSays = (t: Pick<PlannerCard, "waiting" | "finishing">) => (t.waiting!.kind === "workflow" && t.finishing?.phase === "pre" ? "did not pass the steps before review" : SAYS[t.waiting!.kind]);
 const SETUP_SAYS = { saved: "saved", judge: "judged", start: "session started", pickup: "picked up" } as const;
 /**
  * The one line for a card that is moving to another column, with the step it is at:
@@ -101,7 +103,7 @@ export function statusText(b: PlannerBoard): string {
     out.push(...section("Waiting for you", [...wait.map((t) => {
       const w = t.waiting!;
       const pr = t.pr ? `, PR ${t.pr.number ? `#${t.pr.number} ` : ""}${t.pr.state}` : "";
-      return `  ${head(t, b)} ${SAYS[w.kind]}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
+      return `  ${head(t, b)} ${waitSays(t)}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
     }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`),
     ...goals.flatMap((g) => { const at = nextPhase(g); return at ? [`  goal ${g.id} "${oneLine(g.text)}": ${ofPhases(g, at.n)} can start: ${at.cards.filter((c) => c.startable).map((c) => inPhase(c, p.name)).join(", ")}`] : []; })]));
 
@@ -144,7 +146,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
   const kids = b.tasks.filter((k) => k.project === t.project && k.parent === t.id);
   return [
     `${t.id} ${t.title}`,
-    `Stage: ${t.column}${t.waiting ? ` (${SAYS[t.waiting.kind]}: ${t.waiting.text})` : ""}. Session: ${LIGHT[t.light]}${tabOf(t) ? `, ${tabOf(t)}` : ""}${t.holder?.sessionId ? `, session id ${t.holder.sessionId}` : ""}`,
+    `Stage: ${t.column}${t.waiting ? ` (${waitSays(t)}: ${t.waiting.text})` : ""}. Session: ${LIGHT[t.light]}${tabOf(t) ? `, ${tabOf(t)}` : ""}${t.holder?.sessionId ? `, session id ${t.holder.sessionId}` : ""}`,
     ...(t.difficulty ? [`Judged ${t.difficulty}${t.difficultyWhy ? `: ${t.difficultyWhy}` : ""}`] : []),
     ...(goal ? [`Goal: ${goalLine(goal, b.today)}`] : []), ...(t.due ? [`Due: ${t.due}${t.rollovers ? ` (moved past its date ${t.rollovers}×)` : ""}`] : []),
     ...(t.tells ? [`Its session is told: ${t.tells}`] : []),

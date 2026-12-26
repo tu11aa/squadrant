@@ -211,7 +211,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
   const failedStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "failed");
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
-  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; }
+  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; }
   const step = (t: PlannerTask, key: SetupStepKey) => t.setup?.steps.find((s) => s.key === key);
   const live = (t: PlannerTask) => !!t.holder && !["none", "closed", "failed"].includes(deps.view(t).light);
 
@@ -860,7 +860,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       `Solve it in your worktree, then report finished again: the work is checked again and the steps run from the start. If nothing has to change on your side (an outage, for example), just report again. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${t.doneWord ? " The operator's \"done\" stands: when the steps passed, Done goes on by itself. Do not ask for it again." : ""}`,
       `This is failure ${n} in a row; at ${FIX_TRIES} the operator decides.`,
     ].join("\n\n"));
-    save(t, "workflow.failed", `${PHASE_SAYS[phase]}: ${step} failed: ${reason}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
+    save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
   }
   const waitingSteps = (steps: PlannerWorkflowStep[]) => steps.map((s) => ({ ...s, state: "waiting" as const }));
   /** The work passed the local gate: the project's steps before review start. False: there are none for this work. */
@@ -891,6 +891,7 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string, at = deps.now()): void {
     delete t.setup; // it is clearly up, whatever a step said
+    delete t.gate;
     endRun(t, "the work was reported finished again");
     t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t), ...(t.checked ? { check: t.checked } : {}) };
     const c = t.finished.check;
@@ -1560,13 +1561,21 @@ export function createPlannerEngine(deps: EngineDeps) {
       });
     },
     /** The pull request of the branch, when the card shows another one: an earlier one of this task, or one somebody attached. */
-    workflowPr(project: string, id: string, url: string, state: "open" | "merged" | "closed"): void {
+    workflowPr(project: string, id: string, url: string, state: "open" | "merged" | "closed", draft?: boolean): void {
       change(project, id, (t) => {
         if (t.pr?.url === url) return;
         setPr(t, url);
         save(t, "pr.open", `PR open: ${url}`, DAEMON);
       });
-      internal.prState(project, id, state);
+      internal.prState(project, id, state, draft);
+    },
+    /** The local gate refused a finished report: the card says what is missing, where the operator would look for it. */
+    refused(project: string, id: string, text: string): void {
+      change(project, id, (t) => {
+        if (hasEnded(t) || t.gate?.text === text) return;
+        t.gate = { text, at: deps.now() };
+        save(t, "report.refused", `The local gate refused the report: ${text.replace(/\s+/g, " ")}`, DAEMON);
+      });
     },
     /** Its pull request, with exactly the checked commit, is in already: nothing is left to run. */
     workflowSkip(project: string, id: string, run: number, why: string): void {
@@ -1617,17 +1626,21 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "session.asked", `Asked to reopen ${holderSays(t)}`, DAEMON);
       });
     },
-    prFound(project: string, id: string, url: string, state: "open" | "merged" | "closed"): void {
+    prFound(project: string, id: string, url: string, state: "open" | "merged" | "closed", draft?: boolean): void {
       change(project, id, (t) => {
         if (t.pr) return;
         setPr(t, url);
         save(t, "pr.open", `PR open: ${url}`, DAEMON);
       });
-      internal.prState(project, id, state);
+      internal.prState(project, id, state, draft);
     },
-    prState(project: string, id: string, state: "open" | "merged" | "closed"): void {
+    /** `draft`: undefined when the one who asked could not tell; then what the card says stays. */
+    prState(project: string, id: string, state: "open" | "merged" | "closed", draft?: boolean): void {
       change(project, id, (t) => {
-        if (!t.pr || t.pr.state === state) return;
+        if (!t.pr) return;
+        const is = state === "open" && (draft ?? !!t.pr.draft);
+        if (!!t.pr.draft !== is) { if (is) t.pr.draft = true; else delete t.pr.draft; store.put(t); }
+        if (t.pr.state === state) return;
         t.pr = { ...t.pr, state, at: deps.now() };
         save(t, `pr.${state}`, `PR ${state}: ${t.pr.url}`, DAEMON);
       });

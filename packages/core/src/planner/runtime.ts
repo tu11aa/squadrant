@@ -57,7 +57,7 @@ export interface PlannerHost {
   pick(project: string, task: string, option: string, prompt?: string): Promise<void>;
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
   /** The pull request of the branch checked out in `cwd`, when there is one. */
-  prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
+  prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed"; draft?: boolean } | undefined>;
   /** The same pull request with its newest commit and what its checks say. */
   prFacts?(cwd: string): Promise<PrFacts | undefined>;
   sessions(): RunningSession[];
@@ -668,7 +668,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (stop.signal.aborted) return;
       if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile: logOf(i), signal: stop.signal });
       const pr = await host?.prOf(c.cwd).catch(() => undefined);
-      if (pr) internal.workflowPr(project, id, pr.url, pr.state);
+      if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
     const logOf = (n: number) => join(runsDir(t), `${run.phase === "pre" ? "pre" : "step"}-${n + 1}.log`);
@@ -722,6 +722,15 @@ export function createPlanner(deps: PlannerDeps) {
     });
   }
 
+  /** The local gate. What it refuses is told to the session, and stands on the card. */
+  async function gate(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
+    try { return await checkWork(t, claim); } catch (e) {
+      const missing = /^- .*$/gm.exec((e as Error).message) ? (e as Error).message.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2)).join(" ") : (e as Error).message;
+      internal.refused(t.project, t.id, missing);
+      throw e;
+    }
+  }
+
   /** Ask once per project what Done should do. The answer is the operator's file; until there is one, Done does nothing more. */
   function askAboutDone(project: string): void {
     const a = deps.activity(`captain:${project}`)?.activity;
@@ -747,7 +756,7 @@ export function createPlanner(deps: PlannerDeps) {
         } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
           const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
-          if (pr) internal.prFound(p, t.id, pr.url, pr.state);
+          if (pr) internal.prFound(p, t.id, pr.url, pr.state, pr.draft);
         }
       }
     } finally { checkingPrs = false; }
@@ -959,14 +968,14 @@ export function createPlanner(deps: PlannerDeps) {
     if (a.type !== "report.finished") return act(project, action, by);
     const p = need(project);
     engine.mayReport(p, a, parseActor(by));
-    return act(project, action, by, await checkWork(store.get(p, a.id)!, a));
+    return act(project, action, by, await gate(store.get(p, a.id)!, a));
   }
   /** A crew is about to signal that it is done. False: this crew holds no task here, the old gate counts. */
   async function checkCrew(project: unknown, crewTaskId: string, claim: PlannerClaim): Promise<{ checked: boolean }> {
     if (typeof project !== "string" || !enabled(project)) return { checked: false };
     const t = store.list(project).find((x) => x.holder?.crewTaskId === crewTaskId);
     if (!t || hasEnded(t) || (t.finishing && t.finishing.steps.every((s) => s.state !== "failed"))) return { checked: !!t };
-    internal.checked(t.project, t.id, await checkWork(t, claim));
+    internal.checked(t.project, t.id, await gate(t, claim));
     return { checked: true };
   }
 

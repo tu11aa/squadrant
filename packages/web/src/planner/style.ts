@@ -74,6 +74,12 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .steps .run i{border-top-color:var(--accent)}
 .steps .fail{color:var(--ink)}.steps .fail i{border-color:var(--crit);background:var(--crit)}
 .steps .wait{opacity:.5}
+.steps em.who{font-style:normal;font-size:11px;color:var(--ink3);border:1px solid var(--line);border-radius:999px;padding:0 6px;margin-left:6px;white-space:nowrap}
+.steps .fail em.who{border-color:var(--crit);color:var(--crit)}
+.runh{margin:9px 0 -3px;font-size:11.5px;font-weight:650;color:var(--ink2)}
+.b.k.pr.draft{border-style:dashed}
+.q .told{font-size:11.5px;color:var(--ink2);margin:0}
+.keep{font-size:12px;font-weight:650;margin:6px 0 0;color:var(--good-text)}
 .kbar i.review{background:var(--f-records)}
 .sub{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:10px;cursor:pointer}
 .sub:hover{border-color:var(--ink3)}

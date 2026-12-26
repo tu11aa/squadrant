@@ -94,7 +94,8 @@ export interface PlannerMessage {
   takenBack?: true;
 }
 
-export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number }
+/** `draft`: open, and not yet marked ready for review. */
+export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number; draft?: true }
 
 /**
  * What squadrant does to the task's session outside its setup (start) and its closing (end): who asked, since
@@ -202,6 +203,8 @@ export interface PlannerTask {
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
   finishing?: PlannerRun;
+  /** The local gate refused its last finished report: what is missing. Gone with the next report that is taken. */
+  gate?: { text: string; at: number };
   /**
    * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
    * (`review`): the task's session was told and solves it. `n`: failures in a row; at 3 the operator decides. Gone
@@ -287,8 +290,8 @@ export type PlannerEventKind =
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
-  | "report.finished" | "report.gave-up"
-  | "workflow.started" | "workflow.step" | "workflow.failed"
+  | "report.finished" | "report.gave-up" | "report.refused"
+  | "workflow.started" | "workflow.step" | "workflow.failed" | "workflow.sent-back"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"

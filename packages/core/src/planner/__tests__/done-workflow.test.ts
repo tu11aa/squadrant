@@ -26,7 +26,7 @@ function setup(steps?: string) {
     resume: async (p: string, t: string, m?: string) => { s.calls.push(`resume ${t}: ${m ?? ""}`); s.activity[taskPaneKey(p, t)] = "busy"; },
     deliver: async (_p: string, t: string, _f: string, m: string) => { s.calls.push(`deliver ${t}: ${m}`); },
     end: async (p: string, t: string) => { s.calls.push(`end ${t}`); s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; },
-    prState: async () => s.pr?.state, prOf: async () => (s.pr ? { url: s.pr.url, state: s.pr.state } : undefined), prFacts: async () => s.pr,
+    prState: async () => s.pr?.state, prOf: async () => (s.pr ? { url: s.pr.url, state: s.pr.state, draft: !!(s as { draft?: boolean }).draft } : undefined), prFacts: async () => s.pr,
   } as unknown as PlannerHost;
   const config = { projects: { alpha: { path: root, captainName: "c", commander: true } }, defaults: {} } as unknown as SquadrantConfig;
   const make = () => createPlanner({
@@ -91,6 +91,19 @@ describe("a finished report", () => {
     x.w.planner.onCrewEvent(x.s.crews.c1, { type: "task.review", id: "c1", message: "ready" });
     expect(x.card()).toMatchObject({ column: "waiting", finished: { note: "ready", check: { noLiveCheck: "why" } } });
     expect(await x.w.planner.checkCrew("alpha", "nobody", {})).toEqual({ checked: false });
+  });
+});
+
+describe("a report the local gate refused", () => {
+  it("stands on the card with what is missing, once in the history, until a report is taken", async () => {
+    const x = setup(HANG); await x.work();
+    for (let n = 0; n < 2; n++) await expect(x.act({ type: "report.finished", id: "t1", note: "n" }, x.cap())).rejects.toThrow("No live check");
+    expect(x.card().gate?.text).toContain("No live check.");
+    expect(x.card().gate?.text).toContain("No text for the pull request.");
+    expect(x.card().gate?.text).not.toContain("Not recorded as finished yet");
+    expect(x.events().filter((e) => e.startsWith("report.refused"))).toHaveLength(1);
+    await x.report();
+    expect(x.card().gate).toBeUndefined();
   });
 });
 
@@ -491,6 +504,17 @@ describe("the steps before review", () => {
     expect(read(x, "pushed")).toBe("push\npush\npush\n");
     expect(x.card().fixing).toBeUndefined();
   });
+  it("show the pull request they opened as a draft, until it is merged", async () => {
+    const x = setup("pre-done:\n  - name: Open\n    run: 'true'\ndone:\n  - name: Merge\n    run: 'true'\n"); await x.work();
+    x.s.pr = { url: "https://github.com/x/y/pull/9", state: "open", head: "", ci: "none" }; (x.s as { draft?: boolean }).draft = true;
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().pr).toMatchObject({ number: 9, state: "open", draft: true });
+    x.s.pr = { ...x.s.pr, state: "merged" };
+    await x.act({ type: "task.done", id: "t1" });
+    await x.until(() => x.card().stage === "done");
+    expect(x.card().pr).toMatchObject({ state: "merged" }); expect(x.card().pr!.draft).toBeUndefined();
+  });
   it("a session that is closed is opened again to solve it", async () => {
     const x = setup(PRE); await x.work();
     x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
@@ -536,6 +560,18 @@ describe("the steps before review", () => {
     await x.act({ type: "report.gave-up", id: "t1", reason: "the checks are broken for everyone" }, x.cap());
     expect(x.card()).toMatchObject({ column: "waiting", waiting: { kind: "gave-up", text: "the checks are broken for everyone" } });
     expect(x.card().fixing).toBeUndefined();
+  });
+  it("a captain that was told and ends its turn without a word is asked once; then the operator sees that it is silent", async () => {
+    const x = setup(PRE); await x.work(); await x.report();
+    await x.sentBack();
+    await x.until(() => x.s.calls.some((c) => c.includes("failed: \"CI\"")));
+    const turn = () => { x.w.planner.prompted("alpha", { task: "t1", text: "📨 daemon → task.message" }); x.s.activity[taskPaneKey("alpha", "t1")] = "idle"; x.w.planner.stopped("alpha", { task: "t1", waits: false, at: x.s.now }); };
+    turn();
+    for (let i = 0; i < 9; i++) await x.tick(10_000);
+    expect(x.card().messages.filter((m) => m.kind === "nudge")).toMatchObject([{ state: "delivered" }]);
+    turn();
+    for (let i = 0; i < 60; i++) await x.tick(10_000);
+    expect(x.card()).toMatchObject({ column: "waiting", waiting: { kind: "silent" }, fixing: { step: "CI" } });
   });
   it("a crew that holds the task is told the same way", async () => {
     const x = setup(PRE); const wt = await x.work();

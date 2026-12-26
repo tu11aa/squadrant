@@ -138,7 +138,7 @@ function finishCard(c,kind,close,plain){var a={type:'task.'+kind};if(!close)a.ke
 function checkUnsaved(E,list){return Promise.all(list.map(function(s){var k=keyOf(s);return get('unsaved/'+path(k)).then(function(r){E.why[k]=r.why||'';},function(){E.why[k]='could not be checked';}).then(function(){if(S.ending===E)render();});}));}
 function ending(c,kind,plain){
   // Its steps stopped: Done once more goes on with them.
-  if(kind==='done'&&going(c)&&!plain)return doCard(c,{type:'task.done'});
+  if(kind==='done'&&going(c)&&c.finishing.phase!=='pre'&&!plain)return doCard(c,{type:'task.done'});
   var list=endsWith(c,kind),runs=kind==='done'&&!plain&&!!doneRuns(c);if(!list.length&&!runs)return finishCard(c,kind,true,plain);
   var E={key:keyOf(c),kind:kind,why:{},box:null,every:false,plain:!!plain},known=remember[kind];
   function ask(){opener=document.activeElement;S.ending=E;render();focus('endgo');}
