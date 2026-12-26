@@ -990,7 +990,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}) }) };
+      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
@@ -1009,7 +1009,7 @@ export function createPlanner(deps: PlannerDeps) {
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
       if (!t || hasEnded(t)) return undefined;
       const tells = engine.tells(t);
-      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...planLines(t)].join("\n");
+      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...engine.relatedLines(t), ...planLines(t)].join("\n");
     },
     onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void {
       if (!enabled(rec.project)) return;

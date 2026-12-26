@@ -14,7 +14,7 @@ const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"]
 const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string" },
   "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "nullable-line" },
-  "task.attach": { id: "string", url: "string", "title?": "string" },
+  "task.attach": { id: "string", "url?": "string", "card?": "string", "path?": "string", "title?": "string" },
   "task.judge": { id: "string", difficulty: HARDNESS, why: "string" },
   "task.start": { id: "string", "as?": SESSION },
   "task.retry": { id: "string" },
@@ -32,7 +32,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.close-session": { id: "string" },
   "task.link": { id: "string", goal: "nullable" },
   "task.due": { id: "string", due: "nullable-day" },
-  "report.plan-ready": { id: "string", note: "text", "path?": "string", "handoff?": "text" },
+  "report.plan-ready": { id: "string", note: "text", "path?": "string", "proto?": "string", "handoff?": "text" },
   "report.ask": { id: "string", question: "text" },
   "report.pass-up": { id: "string", "note?": "text" },
   "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "prText?": "string", "worktree?": "string" },

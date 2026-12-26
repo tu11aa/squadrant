@@ -39,6 +39,7 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
+ (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
@@ -58,6 +59,10 @@ function formHtml(c,hint,label){var k=draftKey(S.form);
 function formHere(kind,c,where){return S.form&&S.form.kind===kind&&S.form.key===keyOf(c)&&S.form.where===where;}
 /** The form of a question that is not the open one any more. */
 function lateForm(c,where){return formHere('answer',c,where)&&(!c.question||c.question.askedAt!==S.form.asked);}
+/** The documents of a plan that waits, opened like a Documents row. */
+function planBtns(c){var d=c.planDocs,o='';if(!d)return '';
+ [['plan','Plan'],['proto','Prototype']].forEach(function(x){if(d[x[0]])o+='<a class="btn sm" target="_blank" href="'+esc(d[x[0]])+'">'+x[1]+'</a>';});
+ return '<div class="acts">'+o+'</div>';}
 /** What the session wants, or says. */
 function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(q){var mine=q.for==='operator';
@@ -69,7 +74,7 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[],why=c.holder&&c.holder.crewTaskId?on&&d.why:'Its options can be picked only in its tab.';
   o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
- if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
+ if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
  if(c.finished&&!ended(c)&&!going(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;

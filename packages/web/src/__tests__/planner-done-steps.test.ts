@@ -39,6 +39,26 @@ describe("a finished card", () => {
   });
 });
 
+describe("what a card holds (t37)", () => {
+  const plan = { column: "waiting", light: "idle", stage: "planning", finished: undefined, waiting: { kind: "plan", text: "two steps", since: 1 }, plan: { note: "two steps", at: 1 } };
+  it("shows a chip per related card with its number, title and light, which opens it", () => {
+    const h = page(card({ relatedCards: [{ id: "t34", title: "Goal <plan>", column: "waiting", stage: "progress", light: "idle", waiting: { kind: "question", text: "?", since: 1 } }] })).column("waiting");
+    const chip = /<a href="#" class="b k rel"[^>]*>.*?<\/a>/.exec(h)?.[0] ?? "";
+    expect(chip).toContain('data-openc="alpha/t34"');
+    expect(chip).toContain("t34");
+    expect(chip).toContain("Goal &lt;plan&gt;");
+    expect(chip).toContain("Needs you");
+  });
+  it("has Plan and Prototype on a ready plan, each only when it is there", () => {
+    const both = page(card({ ...plan, planDocs: { plan: "doc/alpha/t1/plan", proto: "doc/alpha/t1/proto/index.html" } })).column("waiting");
+    expect(both).toMatch(/<a class="btn sm" target="_blank" href="doc\/alpha\/t1\/plan">Plan<\/a>/);
+    expect(both).toMatch(/href="doc\/alpha\/t1\/proto\/index.html">Prototype<\/a>/);
+    const one = page(card({ ...plan, planDocs: { plan: "doc/alpha/t1/plan" } })).column("waiting");
+    expect(one).not.toContain(">Prototype</a>");
+    expect(page(card(plan)).column("waiting")).not.toContain(">Plan</a>");
+  });
+});
+
 describe("pressing Done", () => {
   it("shows the steps first, also when the sessions question was answered for good", () => {
     const p = page(card(), undefined, { "sq-planner-close": '{"done":true}' });

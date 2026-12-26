@@ -196,7 +196,8 @@ export interface PlannerTask {
   holder?: PlannerHolder;
   setup?: PlannerSetup;
   question?: PlannerQuestion;
-  plan?: { note: string; path?: string; handoff?: string; at: number; acceptedAt?: number };
+  /** `proto`: a page, or a folder with an index.html. */
+  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck };
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
@@ -218,6 +219,10 @@ export interface PlannerTask {
   pr?: PlannerPr;
   /** What its session made for it and where it is: tickets, further pull requests, pages. */
   links?: { url: string; title?: string; at: number }[];
+  /** Files and folders on this machine that were put on the card (absolute paths). */
+  files?: { path: string; title?: string; at: number }[];
+  /** Ids of cards of the same project that are related to this one. Both records hold the link; it orders and blocks nothing. */
+  related?: string[];
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
@@ -298,8 +303,11 @@ export type PlannerAction =
   // anyone may file a task; `start` runs the setup steps
   | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
   | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null }
-  /** Put something made for the task on its card. The first pull request becomes the card's PR. */
-  | { type: "task.attach"; id: string; url: string; title?: string }
+  /**
+   * Put something on the card: exactly one of `url` (made for the task; the first pull request becomes the card's PR),
+   * `card` (a related card of the project) or `path` (an absolute file or folder on this machine).
+   */
+  | { type: "task.attach"; id: string; url?: string; card?: string; path?: string; title?: string }
   | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
   | { type: "task.start"; id: string; as?: "captain" | "crew" }
   | { type: "task.retry"; id: string }
@@ -323,7 +331,7 @@ export type PlannerAction =
   | { type: "task.link"; id: string; goal: string | null }
   | { type: "task.due"; id: string; due: Day | null }
   // reports of the session that holds the task
-  | { type: "report.plan-ready"; id: string; note: string; path?: string; handoff?: string }
+  | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string }
   | { type: "report.ask"; id: string; question: string }
   | { type: "report.pass-up"; id: string; note?: string }
   /** Refused until the work is checked (`PlannerCheck`). `worktree`: where the work is, when the session itself runs elsewhere. */
@@ -387,6 +395,9 @@ export interface PlannerWaiting {
 
 export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered" | "session-open" | "action-failed";
 
+/** What a card shows of a related one: its number, title and what its light needs. Computed, never stored. */
+export type PlannerRelatedCard = Pick<PlannerCard, "id" | "title" | "stage" | "column" | "light" | "waiting" | "setup" | "finishing" | "op">;
+
 /** A task with everything a card shows. */
 export interface PlannerCard extends PlannerTask {
   column: PlannerColumn;
@@ -396,6 +407,7 @@ export interface PlannerCard extends PlannerTask {
   facts: PlannerFact[];
   /** Own goal, or the parent's. */
   goalId?: string;
+  relatedCards?: PlannerRelatedCard[];
   /** What its session is told about the goal and the dates; absent without a goal and a due date. */
   tells?: string;
   children?: { total: number; done: number; finished: number; blocked: number };

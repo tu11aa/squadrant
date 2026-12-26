@@ -1,6 +1,6 @@
 // GET /panel/<id>[/] returns the panel's page(); GET /panel/<id>/<path> returns
 // its get(); POST /panel/<id>/act runs its act(). Every call runs behind the guard.
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import type { DashboardPanel, PanelActResult } from "@squadrant/shared";
 import { errorPage, errorStatus, errorText, guard, withTheme } from "./panels.js";
 
@@ -12,8 +12,9 @@ const PAGE_CSP = "default-src 'self' 'unsafe-inline' data: blob:; frame-ancestor
 // applied to other types: a sandbox stops the browser's PDF viewer.
 const FILE_CSP = "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:";
 
-function send(res: ServerResponse, status: number, type: string, body: string | Uint8Array, csp?: string): void {
+function send(res: ServerResponse, status: number, type: string, body: string | Uint8Array, csp?: string, more?: Record<string, string>): void {
   res.writeHead(status, {
+    ...more,
     "Content-Type": type,
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -22,7 +23,18 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
   res.end(body);
 }
 
-export async function servePanel(panels: DashboardPanel[], url: string, res: ServerResponse, ms: number): Promise<void> {
+/** A video is read in parts: some browsers play or seek it only then. */
+function sendMedia(res: ServerResponse, type: string, body: Uint8Array, asked: string | undefined): void {
+  const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(asked ?? "") ?? [];
+  if (!from && !to) return send(res, 200, type, body, undefined, { "Accept-Ranges": "bytes" });
+  const size = body.byteLength;
+  const start = from ? Number(from) : Math.max(size - Number(to), 0);
+  const end = from && to ? Math.min(Number(to), size - 1) : size - 1;
+  if (start > end) return send(res, 416, type, "", undefined, { "Content-Range": `bytes */${size}` });
+  send(res, 206, type, body.subarray(start, end + 1), undefined, { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}` });
+}
+
+export async function servePanel(panels: DashboardPanel[], url: string, res: ServerResponse, ms: number, headers: IncomingHttpHeaders = {}): Promise<void> {
   const { pathname, searchParams } = new URL(url, "http://127.0.0.1");
   const match = /^\/panel\/([^/]+)(?:\/(.*))?$/.exec(pathname);
   const panel = match && panels.find((p) => p.id === match[1]);
@@ -54,7 +66,10 @@ export async function servePanel(panels: DashboardPanel[], url: string, res: Ser
     const reply = await guard(async () => (await panel.get?.(path, searchParams)) ?? null, ms);
     if (!reply) { res.writeHead(404).end(); return; }
     const active = /html|svg|xml/i.test(reply.contentType);
-    send(res, 200, reply.contentType, reply.body, active ? FILE_CSP : undefined);
+    if (/^(video|audio)\//.test(reply.contentType) && typeof reply.body !== "string") return sendMedia(res, reply.contentType, reply.body, headers.range);
+    // The Host was checked by the server: a loopback name, or nothing was served.
+    const own = reply.folder ? ` http://${headers.host}/panel/${panel.id}/${path.slice(0, path.lastIndexOf("/") + 1).split("/").map(encodeURIComponent).join("/")}` : "";
+    send(res, 200, reply.contentType, reply.body, active ? FILE_CSP + own : undefined);
   } catch (err) {
     send(res, errorStatus(err), "text/plain; charset=utf-8", errorText(err));
   }

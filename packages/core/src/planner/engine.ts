@@ -2,6 +2,8 @@
 //
 // Everything is saved and logged before any session is touched: this file never starts, stops or messages a
 // session. It returns effects, and leaves messages `pending` on the task; the runtime (runtime.ts) does the rest.
+import { existsSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import {
   captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
@@ -12,7 +14,7 @@ import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines } from "./brief.js";
 import type { PlannerStore } from "./store.js";
-import { goalNews, phaseSays, toldFacts, toldLine } from "./told.js";
+import { goalNews, phaseSays, relatedDone, relatedLine, toldFacts, toldLine } from "./told.js";
 import { goalView, hasEnded, inOwnTab, inSetup, oldStep, openWork, phaseOf, phasesOf, sessionStep } from "./board.js";
 
 export type PlannerEffect =
@@ -178,6 +180,13 @@ export function createPlannerEngine(deps: EngineDeps) {
     }
   }
 
+  // ── related cards ──────────────────────────────────────────────────────────
+
+  /** One line per card that is related to this one, as its session is told. */
+  const relatedLines = (t: PlannerTask): string[] => (t.related ?? []).flatMap((id) => { const o = store.get(t.project, id); return o ? [relatedLine(o)] : []; });
+  /** Is its session there, with work to take the line into? */
+  const atWork = (t: PlannerTask) => (t.stage === "planning" || t.stage === "progress") && live(t);
+
   // ── messages and setup steps (callers save) ────────────────────────────────
 
   function message(t: PlannerTask, kind: PlannerMessage["kind"], from: string, text: string, by?: PlannerActor): void {
@@ -282,6 +291,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (a.type === "task.edit" && a.step !== undefined && !t.parent) no("the phase of a card in its goal is the operator's or the commander's to set");
       if (a.type === "report.pass-up") { if (!child) no("only the captain of a crew passes its question up"); return who; }
       if (a.type.startsWith("report.")) { if (!own) no(`${a.type} is only for the session that holds ${t.id}`); return who; }
+      if (a.type === "task.attach" && a.card !== undefined && !(own && who.role === "captain")) no("cards are linked by the operator, the commander, or a captain for its own card");
       if ((a.type === "task.edit" || a.type === "task.attach") && (own || child)) return who;
       if (a.type === "task.due" && child) return who;
       if (a.type === "task.accept-plan" && own && who.role === "captain") {
@@ -506,8 +516,11 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { message: `${t.id} changed.`, task: t };
       }
       case "task.attach": {
-        if (!/^https?:\/\/\S+$/.test(a.url)) throw new Error("task.attach: 'url' must be a web address (https://…)");
-        return { message: attach(t, a.url, by, a.title) ? `Attached to ${t.id}: ${a.url}` : `${t.id} already has ${a.url}.`, task: t };
+        if ([a.url, a.card, a.path].filter((x) => x !== undefined).length !== 1) throw new Error("task.attach: give exactly one of 'url', 'card' or 'path'");
+        if (a.card !== undefined) return relate(t, need(t.project, a.card), by);
+        if (a.path !== undefined) return attachFile(t, a.path, by, a.title);
+        if (!/^https?:\/\/\S+$/.test(a.url!)) throw new Error("task.attach: 'url' must be a web address (https://…)");
+        return { message: attach(t, a.url!, by, a.title) ? `Attached to ${t.id}: ${a.url}` : `${t.id} already has ${a.url}.`, task: t };
       }
       case "task.judge": {
         t.difficulty = a.difficulty;
@@ -728,7 +741,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         mustRun();
         if (t.finishing) throw new Error(`${t.id} ${t.finishing.phase === "pre" ? "was reported finished and its steps before review are" : "was marked done and its Done workflow is"} not through; a plan comes after it is sent back`);
         t.stage = "planning";
-        t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), ...(a.handoff ? { handoff: a.handoff } : {}), at: deps.now() };
+        t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), ...(a.proto ? { proto: a.proto } : {}), ...(a.handoff ? { handoff: a.handoff } : {}), at: deps.now() };
         delete t.question; // the plan is what it wants from the operator now
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
@@ -908,6 +921,29 @@ export function createPlannerEngine(deps: EngineDeps) {
     return true;
   }
 
+  /** A file or folder on this machine; false message when it is there already. */
+  function attachFile(t: PlannerTask, given: string, by: PlannerActor, title?: string): PlannerReply {
+    if (!isAbsolute(given)) throw new Error("task.attach: 'path' must be absolute");
+    const path = resolve(given);
+    if (!existsSync(path)) throw new Error(`task.attach: ${path} is not there`);
+    if (t.files?.some((f) => f.path === path)) return { message: `${t.id} already has ${path}.`, task: t };
+    (t.files ??= []).push({ path, ...(title ? { title } : {}), at: deps.now() });
+    save(t, "task.attached", `Attached ${title ? `${title}: ` : ""}${path}`, by);
+    return { message: `Attached to ${t.id}: ${path}`, task: t };
+  }
+
+  /** Both records hold the link; the sessions at work on both hear of the other card. */
+  function relate(t: PlannerTask, other: PlannerTask, by: PlannerActor): PlannerReply {
+    if (other.id === t.id) throw new Error(`task.attach: ${t.id} cannot be related to itself`);
+    if (t.related?.includes(other.id)) return { message: `${t.id} and ${other.id} are related already.`, task: t };
+    for (const [a, b] of [[t, other], [other, t]]) (a.related ??= []).push(b.id);
+    for (const [a, b] of [[t, other], [other, t]]) {
+      if (atWork(a) && !itself(a, by)) message(a, "note", "daemon", relatedLine(b));
+      save(a, "task.attached", `Related to ${b.id} "${b.title}"`, by);
+    }
+    return { message: `${t.id} and ${other.id} are related now. ${relatedLine(other)}`, task: t };
+  }
+
   /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
   function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, keep?: boolean, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
     endRun(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
@@ -940,6 +976,11 @@ export function createPlannerEngine(deps: EngineDeps) {
       ].join("\n") : `${did} Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${after}`);
     }
     save(t, stage === "done" ? "task.done" : "task.dropped", (stage === "done" ? "Done" : "Dropped") + (kept ? ". Its session is kept open" : ""), by);
+    if (stage !== "done") return;
+    for (const id of t.related ?? []) {
+      const o = store.get(t.project, id);
+      if (o && atWork(o)) { message(o, "note", "daemon", relatedDone(t)); store.put(o); }
+    }
   }
   /** The card as the drop found it. A stop not delivered and a close not run are taken back. */
   function undrop(t: PlannerTask, by: PlannerActor, effects: PlannerEffect[]): void {
@@ -1711,7 +1752,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
   };
 
-  return { apply, mayReport, tells, internal };
+  return { apply, mayReport, tells, relatedLines, internal };
 }
 
 const STEP_NAME: Record<SetupStepKey, string> = { saved: "saving", judge: "judging how hard it is", start: "starting the session", pickup: "picking the task up" };

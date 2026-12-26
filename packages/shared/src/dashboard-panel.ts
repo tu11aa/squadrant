@@ -55,6 +55,8 @@ export interface PanelSummary {
 export interface PanelResponse {
   contentType: string;
   body: string | Uint8Array;
+  /** A page that may load the files beside it: those under its own path, and nothing else of this server. */
+  folder?: true;
 }
 
 export interface PanelActResult {

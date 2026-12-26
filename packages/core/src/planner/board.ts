@@ -205,6 +205,17 @@ export function buildBoard(i: BoardInput): PlannerBoard {
       ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}), ...(ticket ? { ticket } : {}),
     };
   });
+  // What a card shows of a related one is known only when every card is.
+  const made = new Map(cards.map((c) => [`${c.project}/${c.id}`, c]));
+  for (const c of cards) {
+    const related = (c.related ?? []).flatMap((id) => {
+      const o = made.get(`${c.project}/${id}`);
+      if (!o) return [];
+      const { title, stage, column, light, waiting, setup, finishing, op } = o;
+      return [{ id, title, stage, column, light, ...(waiting ? { waiting } : {}), ...(setup ? { setup } : {}), ...(finishing ? { finishing } : {}), ...(op ? { op } : {}) }];
+    });
+    if (related.length) c.relatedCards = related;
+  }
   return {
     at: i.now, today,
     projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}) })),
