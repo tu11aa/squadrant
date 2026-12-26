@@ -693,7 +693,7 @@ describe("asking about Done", () => {
     expect(existsSync(x.file)).toBe(false);
     x.s.activity["captain:alpha"] = "idle";
     await x.tick(61_000); await x.tick(61_000);
-    expect(x.s.commander.filter((m) => m.includes("What should happen when you mark a task done"))).toHaveLength(1);
+    expect(x.s.commander.filter((m) => m.includes("What should run before you are asked to review a task here, and what when you mark it done?"))).toHaveLength(1);
     expect(readFileSync(x.file, "utf-8")).toContain("workflow: ignore");
     expect(readFileSync(join(x.dir, "docs/README.md"), "utf-8")).toContain("## Before review, and Done");
   });
