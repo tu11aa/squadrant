@@ -96,11 +96,13 @@ export async function conflictOf(cwd: string, base: string): Promise<Conflict | 
   const files = r.code === 1 ? r.out.trim().split("\n").slice(1).filter(Boolean) : [];
   return files.length ? { ref, files } : undefined;
 }
-/** One line with the files, and the only way a task's session solves it. */
+/** One line with the files. */
 export function conflictSays(base: string, c: Conflict): string {
-  const shown = c.files.slice(0, 6).join(", ");
-  return `It conflicts with ${base} in: ${shown}${c.files.length > 6 ? ` and ${c.files.length - 6} more` : ""}. Merge the base into your branch (${c.ref.startsWith("origin/") ? "git fetch origin && " : ""}git merge ${c.ref}), solve the conflicts, commit, and run verify again. Never rebase and never force a push.`;
+  return `It conflicts with ${base} in: ${c.files.slice(0, 6).join(", ")}${c.files.length > 6 ? ` and ${c.files.length - 6} more` : ""}.`;
 }
+/** The only way a task's session solves a conflict: its branch is never rewritten. */
+export const howToMerge = (c: Conflict): string =>
+  `Merge the base into your branch (${c.ref.startsWith("origin/") ? "git fetch origin && " : ""}git merge ${c.ref}), solve the conflicts, commit, and run verify again. Never rebase and never force a push.`;
 
 /** When the newest thing of a live check was written: a file, or the newest file in its folder. */
 function writtenAt(path: string): number {
@@ -137,7 +139,7 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
 
   // Found now, the session solves it before anything is pushed; found at the merge, Done stops on it.
   const conflict = i.workflow && !i.child && base?.name && !detached && !onShared ? await conflictOf(top, base.name) : undefined;
-  if (conflict) missing.push(conflictSays(base!.name!, conflict));
+  if (conflict) missing.push(`${conflictSays(base!.name!, conflict)} ${howToMerge(conflict)}`);
 
   const check: PlannerCheck = { at: i.now, code: true, cwd: top, sha, ...(branch ? { branch } : {}), ...(base?.name ? { base: base.name } : {}) };
   const v = i.policy === "off" ? { kind: "skipped" as const } : evidenceVerdict(top);

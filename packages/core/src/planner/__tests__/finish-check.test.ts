@@ -220,7 +220,7 @@ describe("a conflict with the base", () => {
   it("refuses the finished report, with the files and the way to solve it", async () => {
     const r = apart();
     const e = await r.check().catch((x: Error) => x.message);
-    expect(e).toContain("It conflicts with develop in: a.");
+    expect(e).toContain("It conflicts with develop in: a. Merge the base into your branch");
     expect(e).toContain("git merge develop");
     expect(e).toMatch(/never rebase/i);
   });
@@ -230,6 +230,6 @@ describe("a conflict with the base", () => {
     expect(await r.check({}, { child: true })).toMatchObject({ code: true });
   });
   it("names a few files and counts the rest", () => {
-    expect(conflictSays("develop", { ref: "origin/develop", files: ["a", "b", "c", "d", "e", "f", "g", "h"] })).toContain("a, b, c, d, e, f and 2 more.");
+    expect(conflictSays("develop", { ref: "origin/develop", files: ["a", "b", "c", "d", "e", "f", "g", "h"] })).toBe("It conflicts with develop in: a, b, c, d, e, f and 2 more.");
   });
 });

@@ -93,8 +93,8 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
   if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
   if (t.nudge?.silentAt && light === "idle" && !t.question && !t.finished && !t.gaveUp) return at("silent", "ended its turn without a report", t.nudge.silentAt);
-  // squadrant is reopening it for a step of Done.
-  if (t.finishing && t.op?.what === "reopen" && !t.op.failed) return undefined;
+  // squadrant is reopening it for a step, or to solve one that failed.
+  if ((t.finishing || t.fixing) && t.op?.what === "reopen" && !t.op.failed) return undefined;
   // A child's lost session is its captain's business.
   if (!parent && t.holder && !t.stopping && (light === "closed" || light === "failed") && !t.setup) {
     return at("lost", light === "closed" ? "its session is closed and can be resumed" : (f.crew?.error ?? "its session failed"), f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
@@ -104,12 +104,13 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
 
 /** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
 export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
-  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.finishing ? "done" : t.stage;
+  // A card that is moving stands in the column it moves to: before review that is "Waiting for you", though it does not wait yet.
+  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.finishing ? (t.finishing.phase === "pre" ? "waiting" : "done") : t.stage;
 }
 
 export interface BoardInput {
   now: number;
-  projects: { name: string; scope: string; commander?: SessionActivity; workflow?: string[]; workflowError?: string }[];
+  projects: { name: string; scope: string; commander?: SessionActivity; workflow?: string[]; pre?: string[]; workflowError?: string }[];
   tasks: PlannerTask[];
   goals: PlannerGoal[];
   factsOf(t: PlannerTask): SessionFacts;
@@ -137,7 +138,7 @@ export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
 /** Its setup runs: somebody is starting it. */
 export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
 /** Finished is enough: the next phase builds on the work, not on the operator's "done". */
-const isThrough = (t: PlannerTask) => t.stage === "done" || !!t.finished;
+const isThrough = (t: PlannerTask) => t.stage === "done" || (!!t.finished && t.finishing?.phase !== "pre");
 /** The phase of a goal's own card: the first number of its step. */
 export const phaseOf = (t: PlannerTask): number | undefined => (t.goal && !t.parent && parseInt(t.step ?? "", 10)) || undefined;
 
@@ -206,7 +207,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
   });
   return {
     at: i.now, today,
-    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}) })),
+    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}) })),
     tasks: cards, goals, loose: i.loose,
   };
 }

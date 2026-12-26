@@ -56,14 +56,25 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
 /** What a task that is in work is doing, in words. */
 function notes(t: PlannerCard): string {
   return [...new Set([
-    t.setup ? "being started" : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finishing ? doneNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
+    t.setup ? moving(t)! : t.waiting ? `waits for you: ${SAYS[t.waiting.kind]}` : t.question ? "asked its captain" : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ])].join(", ");
 }
 
-/** "finishing Done: Wait for CI (3 of 4)" */
-const doneNow = (t: PlannerCard) => { const { steps } = t.finishing!; const i = steps.findIndex((s) => s.state !== "ok"); return i < 0 ? "finishing Done" : `finishing Done: ${steps[i].name} (${i + 1} of ${steps.length})`; };
+const SETUP_SAYS = { saved: "saved", judge: "judged", start: "session started", pickup: "picked up" } as const;
+/**
+ * The one line for a card that is moving to another column, with the step it is at:
+ * "starting: session started (3 of 4)", "before review: Wait for CI (3 of 3)", "finishing: Merge (1 of 1)".
+ */
+export function moving(t: Pick<PlannerCard, "setup" | "finishing">): string | undefined {
+  const at = (word: string, steps: { name: string; state: string }[]) => { const i = steps.findIndex((s) => s.state !== "ok"); return i < 0 ? word : `${word}: ${steps[i].name} (${i + 1} of ${steps.length})`; };
+  if (t.setup) return at("starting", t.setup.steps.map((s) => ({ name: SETUP_SAYS[s.key], state: s.state })));
+  return t.finishing && at(t.finishing.phase === "pre" ? "before review" : "finishing", t.finishing.steps);
+}
+const FIXING = { pre: "before review", done: "of Done", review: "while it waited for you" } as const;
+/** "solves what stopped before review: Wait for CI (failure 1 of 3)" */
+const fixingNow = (t: PlannerCard) => { const f = t.fixing!; return `solves what stopped ${FIXING[f.phase]}: ${f.step} (failure ${f.n} of 3)${t.doneWord ? "; Done goes on after this" : ""}`; };
 /** What squadrant found when the work was reported finished. */
 export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
   const c = t.finished?.check;
@@ -145,7 +156,9 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.op ? [`${t.op.failed ? "Failed" : "Under way"}: ${DOING[t.op.what]}, asked by the ${t.op.by.via === "commander" ? "operator through the commander" : t.op.by.role}${t.op.failed ? `. ${t.op.failed}` : ""}`] : []),
     ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
-    ...(t.finishing ? ["Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
+    ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
+    ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
+    ...(t.doneWord ? ["The operator said done: Done goes on by itself when the steps before review are through."] : []),
     ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.stage === "planning" || k.stage === "progress" ? notes(k) : k.stage}`)] : []),
     ...(t.messages.at(-1) ? [`Last message to the session: ${t.messages.at(-1)!.kind}, ${t.messages.at(-1)!.state}${t.messages.at(-1)!.reason ? ` (${t.messages.at(-1)!.reason})` : ""}`] : []),
     "", t.text, "", "History:", eventsText(events),

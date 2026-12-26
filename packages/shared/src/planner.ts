@@ -152,10 +152,15 @@ export interface PlannerRunStep extends PlannerWorkflowStep {
   /** The command that runs now: its process group and when that started, so that a daemon that comes back can end it. */
   proc?: { pid: number; start: string };
 }
-/** The operator said "done": what is still being carried out before the task is. Gone once it is, or was stopped. */
+/**
+ * Steps of the project's own that are being carried out for a task. `phase: "pre"`: the work passed the local gate,
+ * and these run before the operator is asked to look at it. Without a phase: the operator said "done", and these run
+ * before the task is. Gone once they are through, or were stopped.
+ */
 export interface PlannerRun {
   at: number;
   by: PlannerActor;
+  phase?: "pre";
   keepSessions?: boolean;
   /** Its first step was started: from here on a merged pull request may be its own doing. */
   begun?: true;
@@ -196,6 +201,14 @@ export interface PlannerTask {
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
   finishing?: PlannerRun;
+  /**
+   * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
+   * (`review`): the task's session was told and solves it. `n`: failures in a row; at 3 the operator decides. Gone
+   * when the steps are through.
+   */
+  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };
+  /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
+  doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
@@ -430,8 +443,8 @@ export interface PlannerLooseSession {
 export interface PlannerBoard {
   at: number;
   today: Day;
-  /** `workflow`: the names of the steps that Done runs. `workflowError`: why its file cannot be used. */
-  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; workflowError?: string }[];
+  /** `workflow`: the names of the steps that Done runs; `pre`: of those before review. `workflowError`: why its file cannot be used. */
+  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; pre?: string[]; workflowError?: string }[];
   tasks: PlannerCard[];
   goals: PlannerGoalView[];
   loose: PlannerLooseSession[];
