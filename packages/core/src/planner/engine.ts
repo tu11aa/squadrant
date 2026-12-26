@@ -1614,7 +1614,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     /** The base moved under work that waits for the operator: its session merges it in before anybody says done. */
     conflicted(project: string, id: string, base: string, reason: string, files: string[]): boolean {
       const t = store.get(project, id);
-      if (!t || t.stage !== "progress" || !t.finished || t.finishing || !t.holder || (t.fixing?.n ?? 0) + 1 >= FIX_TRIES) return false;
+      if (!t || hasEnded(t) || !t.finished || t.finishing || !t.holder || (t.fixing?.n ?? 0) + 1 >= FIX_TRIES) return false;
       sendBack(t, "review", `it conflicts with ${base} now`, reason, { files });
       return true;
     },

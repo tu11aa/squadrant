@@ -781,7 +781,8 @@ export function createPlanner(deps: PlannerDeps) {
         if (!w?.steps.length && !w?.pre?.length) continue;
         for (const t of store.list(p)) {
           const c = t.finished?.check;
-          if (t.stage !== "progress" || t.finishing || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
+          // Finished work waits in whatever stage it was reported from: a captain may report before its plan was accepted.
+          if (hasEnded(t) || t.finishing || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
           const conflict = await conflictOf(c.cwd, c.base);
           if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files)) wake(p, t.id);
         }

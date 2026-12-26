@@ -670,6 +670,20 @@ describe("a conflict that comes after the report", () => {
     await x.until(() => x.card().waiting?.kind === "finished");
     expect(x.card().fixing).toBeUndefined();
   });
+  it("is found for every card that waits, also when their sessions are closed", async () => {
+    const x = setup(PRE); touch(x, "green");
+    for (const id of ["t1", "t2", "t3"]) { await x.work(id); await x.report(id); }
+    for (const id of ["t1", "t2", "t3"]) await x.until(() => x.card(id).waiting?.kind === "finished");
+    // One reported from Planning, before a plan of its was accepted: it waits all the same.
+    await x.act({ type: "task.redo", id: "t3" }); await x.act({ type: "report.plan-ready", id: "t3", note: "a plan" }, x.cap("t3")); await x.report("t3");
+    await x.until(() => x.card("t3").waiting?.kind === "finished");
+    expect(x.card("t3").stage).toBe("planning");
+    for (const id of ["t1", "t2", "t3"]) x.s.activity[taskPaneKey("alpha", id)] = "ended";
+    baseMoves(x);
+    await x.w.planner.checkConflicts();
+    expect(["t1", "t2", "t3"].map((id) => x.card(id).fixing?.phase)).toEqual(["review", "review", "review"]);
+    await x.until(() => ["t1", "t2", "t3"].every((id) => x.s.calls.some((c) => c.startsWith(`resume ${id}`))));
+  });
   it("is looked for again when a Done went through", async () => {
     const x = setup("done:\n  - name: Merge\n    run: git -C \"$ROOT\" merge -q \"$SQUADRANT_BRANCH\"\n".replace("$ROOT", "../p"));
     await x.work("t1"); await x.report("t1");
