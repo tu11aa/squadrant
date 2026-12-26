@@ -43,7 +43,7 @@
 <script>
 var $=function(x){return document.getElementById(x)},COLS=[['backlog','Backlog'],['planning','Planning'],['progress','In progress'],['waiting','Waiting for you'],['done','Done']];
 var ST={
- 'in the backlog':['backlog',{planning:['a captain is started to plan it','The card is dashed and lists its steps until the session picks it up.'],progress:['a captain is started, no plan step','The same steps.'],done:['done','']}],
+ 'in the backlog':['backlog',{planning:['a captain is started to plan it','Also when a crew held it before: a crew has no plan step. The card is dashed and lists its steps until the session picks it up.'],progress:['the captain or crew that held it comes back','A card nobody held: easy starts a crew, else a captain with no plan step. The same steps.'],done:['done','']}],
  'being planned':['planning',{progress:['the plan is accepted','The session is told to start building; a large captain is compacted first (Compacting).'],backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
  'being built':['progress',{backlog:['asked to stop at a safe point','Nothing is deleted.'],done:['done','Open child cards and an open PR are named.']}],
  'a plan waits':['waiting',{progress:['the plan is accepted','The session is told to start building; a large captain is compacted first (Compacting).'],backlog:['asked to stop at a safe point',''],done:['done','']}],

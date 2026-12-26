@@ -1019,6 +1019,8 @@ Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task 
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
+**Which session a backlog task starts.** The role you name (`task start --captain`, `--crew`) wins. Otherwise a child task gets a crew, and any other task goes back to the captain or crew that held it last, with its conversation. Only a task that neither held goes by its difficulty: hard a captain, easy a crew; without a difficulty the commander judges first (on the board, a move to In progress starts a captain). Planning always means a captain, because a crew has no plan step: moving a crew's card to Planning starts a new captain, and the crew's conversation is not reopened.
+
 **A card whose session was closed ([#1325](https://github.com/tu11aa/squadrant/issues/1325)).** Starting it again reopens that session. The message to go on, and whatever the session missed while it was closed, stay on their way until the session reports that it is open; only when the pickup step fails are they "not delivered". A reopening that fails is tried again after 5, 10 and 20 seconds before the step fails. The first start of a session is not repeated by itself: that could open a second tab.
 
 A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **child task**. Two levels only. The operator's "done" on a parent also closes its finished children, one event each, and names the open ones. A child that stays open keeps its session and asks the operator from then on.
@@ -1217,11 +1219,14 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 
 **Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. A card in Planning that asks something stays there, comes first (the oldest question on top) and is answered there; the filter at the top does not hide it either. With "Parents only" a parent in Planning stays there while a child asks, and moves when a child needs you for another reason. Dropped cards show from the filter of Done, and all of a board's dropped cards are listed behind "Dropped" in the top bar, each with "Back to backlog". A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, its column says how many, and "Show" brings them back. The browser remembers the filters.
 
+**Card number and search.** Every card shows its number (`t36`) before the title. The search box in the bar finds cards by number (`36`, `t36` or `#36`, that card only) or by words of the title. While something is typed all filters are paused, as for a chosen goal, so a done, dropped or child card is found too; a chosen goal still narrows the result. The search covers the board on the screen and says how many cards match on the other boards. Clearing it, or Escape, brings the filters back; the search is not remembered.
+
 **Moves.** Drag a card, or open it and use "Move to".
 
 | Move | What happens |
 |---|---|
-| Backlog to Planning or In progress | the daemon starts a captain (a crew for a child card) |
+| Backlog to Planning | the daemon starts a captain, or reopens the one that held the card (a crew for a child card) |
+| Backlog to In progress | the captain or crew that held the card comes back. A card nobody held starts a crew when it is easy or a child card, else a captain with no plan step |
 | Planning, or a waiting plan, to In progress | the plan is accepted; a large captain is [compacted first](#the-captain-rolls-over-when-its-plan-is-accepted-1320) |
 | Waiting (lost) to In progress | the session is resumed |
 | Waiting (finished, gave up) to In progress | sent back to redo |

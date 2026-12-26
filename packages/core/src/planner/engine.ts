@@ -407,9 +407,17 @@ export function createPlannerEngine(deps: EngineDeps) {
     return start(t, undefined, by, effects);
   }
 
-  function start(t: PlannerTask, as: "captain" | "crew" | undefined, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+  /** The role a task starts with when nobody names one; none: the commander judges first. */
+  function usualRole(t: PlannerTask): "captain" | "crew" | undefined {
     // A child task runs on a crew, however hard it is.
-    const role = as ?? (t.parent ? "crew" : t.difficulty ? (t.difficulty === "hard" ? "captain" : "crew") : undefined);
+    if (t.parent) return "crew";
+    // Who held it comes back, with its conversation; the difficulty only decides for a task no captain or crew held.
+    if (t.holder && t.holder.role !== "session") return t.holder.role;
+    return t.difficulty && (t.difficulty === "hard" ? "captain" : "crew");
+  }
+
+  function start(t: PlannerTask, as: "captain" | "crew" | undefined, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    const role = as ?? usualRole(t);
     if (role === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
     // A captain starting its own card is the session: nothing to open and nothing to wait for.
     if (itself(t, by)) {
@@ -932,14 +940,16 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (to === "backlog") return putAside(t, by);
     if (v.column === "backlog") {
       if (inSetup(t)) throw new Error(`${t.id} is being started`);
-      const as = t.parent ? "crew" : "captain";
+      // Planning is a captain's: a crew has no plan step.
+      const as = to === "planning" && !t.parent ? "captain" : usualRole(t) ?? "captain";
       // Past planning without a plan step is the operator's decision, like accepting a plan.
       // A captain accepts no plan: its own card passes planning only on an earlier acceptance, and a child has none.
       if (to === "progress" && by.role === "captain") {
         if (!t.parent && !t.plan?.acceptedAt) throw new Error(`refused: the plan of ${t.id} is not accepted; move it to Planning`);
       } else if (to === "progress") {
         authorize({ type: "task.accept-plan", id: t.id }, by, t.project);
-        t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
+        // A crew plans nothing: an acceptance left here would let a later captain skip its plan.
+        if (as === "captain") t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
       }
       return start(t, as, by, effects);
     }

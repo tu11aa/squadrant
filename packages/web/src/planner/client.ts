@@ -11,7 +11,7 @@ var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
-  butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,reaching:null,addg:null,editg:null,anim:0,drag:null};
+  q:'',butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,reaching:null,addg:null,editg:null,anim:0,drag:null};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
 function goalAt(k){return M.board.goals.filter(function(g){return goalKey(g)===k;})[0];}
@@ -63,6 +63,8 @@ function render(){
   var active=document.activeElement,fid=active&&active!==document.body?active.id:'',sel=null;
   try{if(fid&&active.selectionStart!==undefined&&active.selectionStart!==null)sel=[active.selectionStart,active.selectionEnd];}catch(e){}
   var g=grp(),n=waitingIn(M,V.group).length,news=notes(M).filter(function(x){return isNews(x,seen);}).length,loose=looseIn().length,gone=droppedIn().length,G=S.goal,gw=M.board.goals.filter(function(x){return x.scope===V.group&&x.state==='open'&&(x.allDone||nextPhase(x));}).length;
+  var q=S.q.trim(),found=q?M.groups.map(function(x){return [x,M.board.tasks.filter(function(c){return M.scope[c.project]===x.id&&matches(c,q);}).length];}):[];
+  var here=found.filter(function(f){return f[0].id===V.group;}).map(function(f){return f[1];})[0],other=found.filter(function(f){return f[0].id!==V.group&&f[1];}).map(function(f){return f[0].name+': '+f[1];}).join(', ');
   var waits=[n?n+' card'+(n>1?'s':''):'',gw?gw+' goal'+(gw>1?'s':''):''].filter(Boolean).join(' and ');
   draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
     (loose?'<button type="button" class="btn" data-act="loose" title="Sessions that hold no card">'+ic('crew',15)+'Without a card<span class="h-count">'+loose+'</span></button>':'')+
@@ -71,8 +73,9 @@ function render(){
     '<div class="pl-bar"><div class="seg" role="group" aria-label="Project group">'+M.groups.map(function(x){var w=x.id===V.group?0:waitingIn(M,x.id).length;return '<button type="button" class="'+(x.id===V.group?'on':'')+'" aria-pressed="'+(x.id===V.group)+'" data-group="'+esc(x.id)+'">'+esc(x.name)+(w?'<span class="sh-cnt" title="'+w+' waiting for you">'+w+'</span>':'')+'</button>';}).join('')+'</div>'+
     g.projects.map(function(p){var on=!V.off[p];return '<button type="button" class="chip'+(on?' on':'')+'" style="--c:'+colour(p)+'" data-proj="'+esc(p)+'" aria-pressed="'+on+'"><i></i>'+esc(p)+'</button>';}).join('')+
     '<div class="seg" role="group" aria-label="Child cards"><button type="button" class="'+(V.kids?'on':'')+'" aria-pressed="'+V.kids+'" data-kids="1">All cards</button><button type="button" class="'+(V.kids?'':'on')+'" aria-pressed="'+!V.kids+'" data-kids="0">Parents only</button></div>'+
+    '<input id="pl-q" type="search" class="search" data-v="'+esc(S.q)+'" value="'+esc(S.q)+'" placeholder="Search by number or title" aria-label="Search cards" autocomplete="off">'+
     '<span class="sp" style="margin-left:auto"></span><span class="lbl">Board shows</span><div class="seg" role="group" aria-label="Board filter">'+[['today','Today'],['week','This week'],['month','This month'],['any','Everything']].map(function(w){return '<button type="button" class="'+(V.when===w[0]?'on':'')+'" aria-pressed="'+(V.when===w[0])+'" data-when="'+w[0]+'">'+w[1]+'</button>';}).join('')+'</div></div>'+
-    '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>');
+    '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(q?'<div class="gnote" data-k="qnote" style="--c:var(--accent)"><span>'+(here?here+(here>1?' cards match':' card matches'):'No card matches')+' <b>'+esc(q)+'</b>. All filters are paused.'+(other?' Also on '+esc(other)+'.':'')+'</span><button type="button" class="btn sm" data-qclear="1">Clear the search</button></div>':'')+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>');
   var log=document.getElementById('bulog'),was=log&&log.getAttribute('data-n');
   draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+(S.reaching?reachHtml():'')+butlerHtml());
   log=document.getElementById('bulog');if(log&&log.getAttribute('data-n')!==was)log.scrollTop=log.scrollHeight;
@@ -255,6 +258,7 @@ document.addEventListener('click',function(e){
   if(el=t.closest('[data-gact]')){var gk=el.getAttribute('data-g');GACTS[el.getAttribute('data-gact')](gk&&goalAt(gk),gk);return;}
   if(el=t.closest('[data-act]')){var c=el.getAttribute('data-id')&&M.by[el.getAttribute('data-id')];ACTS[el.getAttribute('data-act')](c,el);return;}
   if((el=t.closest('[data-goal]'))&&!t.closest('button')){var g=goalAt(el.getAttribute('data-goal'));S.goal=S.goal&&goalKey(S.goal)===goalKey(g)?null:g;render();return;}
+  if(t.closest('[data-qclear]')){S.q='';render();focus('pl-q');return;}
   if(t.closest('[data-gclear]')){S.goal=null;render();return;}
   if(el=t.closest('[data-hf]')){S.hf=el.getAttribute('data-hf');render();return;}
   if(el=t.closest('[data-btab]')){S.btab=el.getAttribute('data-btab');render();return;}
@@ -269,7 +273,7 @@ document.addEventListener('click',function(e){
   if(el=t.closest('[data-close]')){if(t.closest('button[data-close],a[data-close]')||(t===el&&pressed===el))closeOne();return;}
   if((el=t.closest('[data-card]'))&&!t.closest('textarea,button,a')){if(!String(window.getSelection()))openCard(el.getAttribute('data-card'));}
 });
-document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;});
+document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;else if(e.target.id==='pl-q'){S.q=e.target.value;render();}});
 var dueT={};
 function setDue(k,t){clearTimeout(dueT[k]);var c=M.by[k];if(!c||(t.validity&&t.validity.badInput)||t.value===(c.due||'')||(t.value&&t.value<'2000'))return;doCard(c,{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});}
 document.addEventListener('change',function(e){var t=e.target,k;
@@ -306,6 +310,7 @@ document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest
     if(S.menu){var back=S.menu==='mv'?'[data-act=mv]':'[data-menu="'+S.menu+'"]';S.menu=null;render();var b=document.querySelector(back);if(b)b.focus();}
     else if(S.modal||S.ending||S.reaching)closeOne();
     else if(t.id==='f-text'){S.form=null;render();}
+    else if(t.id==='pl-q'&&S.q){e.preventDefault();S.q=t.value='';render();}
     else if(S.open||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();
     else if(S.addg||S.editg){S.addg=S.editg=null;render();}
     else if(S.butler&&t.closest('.butler')){S.butler=false;render();}
