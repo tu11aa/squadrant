@@ -30,7 +30,7 @@ const TASK = {
 
 function panelFor(task: object = TASK) {
   const panel = createPlannerPanel({
-    docsRoot: at("docs"), documentAt: (p) => (p === at("notes.md") ? { kind: "research" } : undefined),
+    docsRoot: at("docs"), reveal: () => {}, documentAt: (p) => (p === at("notes.md") ? { kind: "research" } : undefined),
     call: async (req) => (req.kind === "planner-board" ? { at: 1, today: "2026-12-26", projects: [{ name: "alpha", scope: "project:alpha", commander: "idle" }], tasks: [task], goals: [], loose: [] } : []),
   });
   const get = async (path: string) => { const r = await panel.get!(path, new URLSearchParams()); return r && (r.contentType === "application/json" ? JSON.parse(String(r.body)) : { ...r, body: String(r.body) }); };
@@ -49,7 +49,7 @@ describe("the drawer", () => {
       { kind: "file", title: "bare" },
       { kind: "file", title: `gone: ${at("gone")} is not there` },
     ]);
-    expect(docs[4]).not.toHaveProperty("href");
+    expect(docs[4]).toMatchObject({ folder: true }); // no page to read it by: shown in Finder
     expect((await get("doc/alpha/t1/file-0")).body).toBe("# notes");
     expect((await get("doc/alpha/t1/file-1")).body).toBe("<p>run</p>");
     expect(JSON.stringify(docs)).not.toContain('"href":"doc/alpha/t1//');

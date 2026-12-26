@@ -231,7 +231,7 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .q.bad{background:color-mix(in srgb,var(--crit) 10%,var(--s1))}.q.bad .who{color:var(--crit)}
 .q.fin{background:color-mix(in srgb,var(--f-records) 12%,var(--s1))}.q.fin .who{color:var(--good-text)}
 a.b{text-decoration:none;cursor:pointer}a.b:hover{text-decoration:underline;border-color:currentColor}.drawer a.b{color:var(--ink2)}.drawer a.b:not(:hover){text-decoration:none}.drawer a.b.k{color:color-mix(in srgb,var(--c) 65%,var(--ink))}
-.drawer a.item{color:inherit;text-decoration:none}.drawer a.item:hover b{text-decoration:underline}
+.drawer a.item{color:inherit;text-decoration:none}.drawer button.item{width:100%;border-width:1px 0 0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.drawer button.item:first-child{border-top:0}.drawer a.item:hover b,.drawer button.item:hover b{text-decoration:underline}
 .drawer input[type=date]{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:2px 8px;margin-left:6px}
 .drawer:focus{outline:0}
 .hid{border:0;font-size:12px;color:var(--warn-text);background:color-mix(in srgb,var(--warn) 24%,transparent);border-radius:8px;padding:4px 9px;margin:0 12px 8px;align-self:flex-start;text-align:left;font-weight:650}

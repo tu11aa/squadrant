@@ -253,6 +253,10 @@ function moreHtml(i){
  const more=(!i.inbox&&i.status!=="superseded"&&i.status!=="deleted"?'<p class="lbl">Replaced by a newer one?</p><div class="row2"><input id="ro" list="rl" placeholder="Type to find the newer document" aria-label="Newer document" autocomplete="off"><datalist id="rl">'+newerOptions(i).map(x=>'<option value="'+esc(label(x))+'">').join("")+'</datalist><button class="btn" id="rb">Mark replaced</button></div>':"")+
   (edit&&r&&r!=="keep"&&r.closed_days&&!i.closedAt?'<p class="lbl">Work finished? It '+(r.then==="hide"?"is hidden from search ":"goes on the delete list ")+r.closed_days+' days after closing'+(r.delete_days?" and goes on the delete list at "+r.delete_days:"")+'. No undo.</p><button class="btn" id="cl">Close it</button>':"");
  return more?'<details class="fold"><summary>More</summary>'+more+'<div class="err" id="xe" role="alert"></div></details>':""}
+/** Beside Open: show the file in its folder, and delete the document for good. */
+function fileButtons(i){
+ if(i.status==="deleted")return "";
+ return (i.unit!=="url"&&!i.missing?'<button class="btn" id="rv">Open in Finder</button>':"")+'<button class="btn danger" id="rm">Delete</button>'}
 /** An unsorted document: the likely kinds, one click each. */
 function sortingHtml(i){
  const chip=k=>'<button class="pick" data-pick="'+k+'" style="--c:'+color(K[k].group)+'">'+ico(D.groups[K[k].group].icon,13)+esc(k)+(k===i.proposed?' <small>guess</small>':"")+'</button>';
@@ -270,6 +274,15 @@ const likely=i=>{const l=i.unit==="url"?["link"]:LIKELY[(i.location.match(/\.(\w
 /** What the drawer can change. Called after it is drawn; edit is false for a missing or deleted document. */
 function wireDrawer(i,edit){
  const d=$("#drawer"),q=s=>d.querySelector(s),note=i.meta.note||"";
+ if(q("#rv"))q("#rv").onclick=async()=>{await call("reveal",{id:i.id});flash=null};
+ if(q("#rm"))q("#rm").onclick=()=>{
+  if(q("#rmyes"))return;
+  const what=i.unit==="url"?"Removes this link from the catalog.":i.missing?"The file is already gone; this removes it from the catalog.":"Deletes "+(i.unit==="folder"?"this folder and everything in it":"this file")+" from disk for good. It does not go to the Trash, and there is no undo.";
+  q(".acts2").insertAdjacentHTML("afterend",'<div class="confirm" role="alert"><p>'+what+(i.unit==="url"?"":" <code>"+esc(i.location)+"</code>")+'</p><div class="row2"><button class="btn danger" id="rmyes">Delete</button><button class="btn" id="rmno">Cancel</button></div><div class="err" id="rme"></div></div>');
+  const box=q("#rmyes").closest(".confirm");
+  q("#rmno").onclick=()=>{box.remove();q("#rm").focus()};
+  q("#rmyes").onclick=async()=>{q("#rmyes").disabled=true;const res=await call("delete",{id:i.id});if(res.ok)return reload();q("#rme").textContent=res.message;q("#rmyes").disabled=false};
+  q("#rmno").focus()};
  if(i.unit!=="url"&&!i.missing&&i.status!=="deleted")loadPreview(i.id).then(p=>{
   const at=q(".ov");if(!at||d.dataset.id!==i.id)return;
   const html=p.image?picture(i):p.rows?'<table>'+p.rows.map((r,n)=>'<tr>'+r.map(c=>(n?'<td>':'<th>')+esc(c)).join("")).join("")+'</table>':p.para?'<p>'+esc(p.para)+'</p>':"";
@@ -400,5 +413,5 @@ function after(s){
  const b=document.createElement("button");b.id="undo";b.textContent="Undo";t.classList.add("act");t.appendChild(b);
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
  b.onclick=async()=>{off();const r=u.also?await call("also",{id:u.id,projects:u.also}):u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
-ACT={openSort,sortingHtml,moreHtml,wireDrawer,restore,after};
+ACT={openSort,sortingHtml,fileButtons,moreHtml,wireDrawer,restore,after};
 `;
