@@ -35,10 +35,11 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(!ended(c)&&c.due)o+='<span class="b'+(c.due<=today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,today)+'</span>';
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
  if(c.ticket)o+='<a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'" class="b k ticket" title="Ticket: '+esc(c.ticket.url)+'">'+ic('ticket',12)+esc(c.ticket.key)+'</a>';
- if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
+ if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+(c.pr.draft?' draft':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+(c.pr.draft?'draft':esc(c.pr.state))+(u?'</a>':'</span>');}
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
+ (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
@@ -58,6 +59,10 @@ function formHtml(c,hint,label){var k=draftKey(S.form);
 function formHere(kind,c,where){return S.form&&S.form.kind===kind&&S.form.key===keyOf(c)&&S.form.where===where;}
 /** The form of a question that is not the open one any more. */
 function lateForm(c,where){return formHere('answer',c,where)&&(!c.question||c.question.askedAt!==S.form.asked);}
+/** The documents of a plan that waits, opened like a Documents row. */
+function planBtns(c){var d=c.planDocs,o='';if(!d)return '';
+ [['plan','Plan'],['proto','Prototype']].forEach(function(x){if(d[x[0]])o+='<a class="btn sm" target="_blank" href="'+esc(d[x[0]])+'">'+x[1]+'</a>';});
+ return '<div class="acts">'+o+'</div>';}
 /** What the session wants, or says. */
 function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(q){var mine=q.for==='operator';
@@ -69,8 +74,11 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[],why=c.holder&&c.holder.crewTaskId?on&&d.why:'Its options can be picked only in its tab.';
   o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
- if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
+ if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
  if(c.finished&&!ended(c)&&!going(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
+ if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
+ var fx=c.fixing;
+ if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
  if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message',compact:'Compacting'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
@@ -89,8 +97,25 @@ function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c
  if(c.parent||!c.holder||(k&&!k.code))return null;
  if(p.workflowError)return {why:p.workflowError};if(!p.workflow)return null;
  return k?{steps:p.workflow}:{why:c.finished?'Its work was reported finished without a check. Send it back, so that its session reports again.':'Its session has not reported the work finished.'};}
-/** The steps of Done, as far as they are. */
-function runHtml(c){return c.finishing?'<ul class="steps">'+c.finishing.steps.map(function(s){return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+esc(s.name)+'</b>'+(s.state==='failed'?' '+esc(s.reason||'failed'):s.state==='running'&&s.session&&!s.reported?' '+esc(holderName(c))+' does it':'')+'</span></li>';}).join('')+'</ul>':'';}
+var WHOS={operator:'you',commander:'commander',daemon:'daemon',captain:'captain',crew:'crew',session:'session'};
+function stepText(c,s){var as=c.setup.as;
+ if(s.key==='saved')return 'Card saved';
+ if(s.key==='judge')return 'Judge how hard it is';
+ if(s.key==='start')return as==='captain'?(c.stage==='planning'?'Start a captain to plan it':'Start a captain, no plan step'):as==='crew'?'Start a crew'+(c.parent?'':', no plan step'):'Start a captain or a crew';
+ return 'Pick up the card';}
+/** The steps of a card that is moving, whatever the move: its start, the steps before review, or Done. */
+function movingOf(c){
+ if(c.setup)return {head:'Start',steps:c.setup.steps.map(function(s){return {name:stepText(c,s),who:s.key==='pickup'&&!c.setup.as?'captain or crew':WHOS[s.who],state:s.state,reason:s.reason};})};
+ var r=c.finishing;if(!r)return null;
+ var pre=r.phase==='pre',who=c.holder?c.holder.role:'session';
+ // The local gate is what let these steps start.
+ return {head:pre?'Before review':'Done',steps:(pre?[{name:'Local gate',who:'daemon',state:'ok'}]:[]).concat(r.steps.map(function(s){return {name:s.name,who:s.session?who:'daemon',state:s.state,reason:s.reason};}))};}
+/** One piece for every such card: where it goes and how far it is, then each step with its state and who does it. */
+function movingHtml(c){var m=movingOf(c);if(!m)return '';
+ var n=m.steps.length,i=m.steps.filter(function(s){return s.state==='ok';}).length,f=m.steps.some(function(s){return s.state==='failed';});
+ return '<div class="runh">'+m.head+' · '+(f?'stopped at step '+(i+1):i===n?'all through':'step '+(i+1))+' of '+n+'</div><ul class="steps">'+m.steps.map(function(s){
+  return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+esc(s.name)+'</b><em class="who">'+esc(s.who)+'</em>'+(s.state==='failed'?' '+esc(s.reason||'failed'):'')+'</span></li>';}).join('')+'</ul>'+
+  (c.doneWord&&c.finishing?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when these are through.</p>':'');}
 function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="'+where+'"';
  function form(kind,label,pri){a.push(btn('form',label,{pri:pri,c:c,x:' data-kind="'+kind+'" data-i="'+kind+'"'+x}));}
  function b(act,label,pri){a.push(btn(act,label,{pri:pri,c:c}));}
@@ -113,23 +138,16 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
   if(to.length)a.push('<span class="mv">'+btn('mv','Move to',{x:' aria-haspopup="menu" aria-expanded="'+(S.menu==='mv')+'"'})+(S.menu==='mv'?'<div class="menu" role="menu">'+to.map(function(t){return '<button type="button" role="menuitem" data-moveto="'+t+'" data-id="'+esc(keyOf(c))+'">'+ic(COLS.filter(function(k){return k[0]===t;})[0][2],14)+names(t)+'</button>';}).join('')+(ended(c)?'':'<div class="sep"></div><button type="button" role="menuitem" data-act="drop" data-id="'+esc(keyOf(c))+'">'+ic('x',14)+'Drop the card</button>')+'</div>':'')+'</span>');
  }
  return a.length?'<div class="acts">'+a.join('')+'</div>':'';}
-var WHO={operator:'Board',commander:'Commander',daemon:'Daemon',captain:'Captain',crew:'Crew',session:'Session'};
-function stepText(c,s){var as=c.setup.as;
- if(s.key==='saved')return s.who==='operator'?'card saved, by you':'card saved';
- if(s.key==='judge')return 'reads the card to judge how hard it is';
- if(s.key==='start')return as==='captain'?(c.stage==='planning'?'starts a captain to plan it':'starts a captain, no plan step'):as==='crew'?'starts a crew'+(c.parent?'':', no plan step'):'starts a captain or a crew';
- return 'picks up the card';}
-function stepsHtml(c){return c.setup?'<ul class="steps">'+c.setup.steps.map(function(s){return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+(s.key==='pickup'&&!c.setup.as?'Captain or crew':WHO[s.who])+'</b> '+esc(s.state==='failed'?s.reason||'failed':stepText(c,s))+'</span></li>';}).join('')+'</ul>':'';}
 function parentLine(c){var p=parentOf(M,c);return p?'<div class="par" data-openc="'+esc(keyOf(p))+'" title="Open the parent card">'+(c.step?'<span class="stp">step '+esc(c.step)+'</span>':'')+'<span>'+esc(p.title)+'</span></div>':'';}
 /** The number people use for a card: "t36". */
 function num(c){return '<span class="num">'+esc(c.id)+'</span> ';}
 function cardHtml(c){var k=keyOf(c),w=c.waiting&&c.waiting.kind,fail=c.setup&&c.setup.steps.some(function(s){return s.state==='failed';}),typing=S.form&&S.form.where==='board'&&S.form.key===k;
  var kids=!V.kids&&!S.goal&&!S.q.trim()?waitingKids(M,c).map(function(s){return '<div data-k="kid:'+esc(keyOf(s))+'"><div class="par" data-openc="'+esc(keyOf(s))+'" style="margin-top:9px" title="Open this child card">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span>':'')+'<span>'+esc(s.title)+'</span></div>'+askHtml(s,'board')+actsHtml(s,'board')+'</div>';}).join(''):'';
- return '<article class="card'+(going(c)?' going'+(w==='workflow'?' fail':''):'')+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+num(c)+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+runHtml(c)+kids+kidsHtml(c)+stepsHtml(c)+actsHtml(c,'board')+'</div></article>';}
+ return '<article class="card'+(going(c)?' going'+(w==='workflow'?' fail':''):'')+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+num(c)+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+movingHtml(c)+kids+kidsHtml(c)+actsHtml(c,'board')+'</div></article>';}
 
-function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh,q:S.q.trim()},list=cardsIn(M,id,V,o),f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
+function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh,q:S.q.trim()},list=cardsIn(M,id,V,o),solid=list.filter(function(c){return !moving(c);}).length,f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
  var m=S.menu===id?'<div class="menu" role="menu"><small>'+(id==='done'?'Finished':'Due')+'</small>'+WHEN.map(function(w){return '<button type="button" role="menuitem" class="'+((f||'follow')===w[0]?'on':'')+'" data-colf="'+id+'" data-w="'+w[0]+'">'+w[1]+'</button>';}).join('')+(id==='done'?'<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="'+!!V.dropped+'" class="'+(V.dropped?'on':'')+'" data-dropped="1">Dropped cards too</button>'+(typeof remember.done==='boolean'||typeof remember.drop==='boolean'?'<button type="button" role="menuitem" data-act="askagain">Ask about sessions again</button>':''):'')+'</div>':'';
- return '<section class="col'+(id==='waiting'?' w':'')+'" data-col="'+id+'" data-k="col:'+id+'"><div class="col-h">'+ic(k[2],17)+k[1]+'<span class="n">'+list.length+'</span><button type="button" class="fb'+(set||(id==='done'&&V.dropped)?' set':'')+'" data-menu="'+id+'" title="Filter this column" aria-label="Filter '+k[1]+'" aria-haspopup="menu" aria-expanded="'+(S.menu===id)+'">'+ic('funnel',15)+'</button>'+m+'</div>'+
+ return '<section class="col'+(id==='waiting'?' w':'')+'" data-col="'+id+'" data-k="col:'+id+'"><div class="col-h">'+ic(k[2],17)+k[1]+'<span class="n">'+solid+'</span><button type="button" class="fb'+(set||(id==='done'&&V.dropped)?' set':'')+'" data-menu="'+id+'" title="Filter this column" aria-label="Filter '+k[1]+'" aria-haspopup="menu" aria-expanded="'+(S.menu===id)+'">'+ic('funnel',15)+'</button>'+m+'</div>'+
  (set?'<div class="col-f"'+(o.goal||o.q?' style="opacity:.55">'+whenName(f)+', paused':'>'+whenName(f)+', kept<button type="button" title="This column keeps its own filter until you clear it" data-colf="'+id+'" data-w="follow" aria-label="Clear the filter of '+k[1]+'">×</button>')+'</div>':'')+
  (hid?'<button type="button" class="hid" data-act="unhide">'+hid+' more '+(hid===1?'waits':'wait')+', hidden by a filter. Show</button>':'')+
  '<div class="col-b" data-k="body:'+id+'">'+(list.map(cardHtml).join('')||'<div class="empty">'+(id==='waiting'?'Nothing waits for you'+(hid?' here':'')+'.':!o.q&&!S.goal&&filterOf(id,V)!=='any'?'Nothing here with this filter.':'No cards.')+'</div>')+'</div></section>';}
@@ -177,7 +195,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
  var tabs=(subs?[['subs','Sub-cards '+subs]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
  var body=tab==='subs'?kidsBody(kids,gone):!full?'':tab==='docs'?docsBody(docs):tab==='msgs'?msgsBody(full):histBody(full);
  return side(c.title,(up?'<a class="crumb" href="#" data-close="1">‹ Back to '+esc(up.title)+'</a>':'')+'<h2>'+esc(c.title)+'</h2>'+badges(c),
-  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+stepsHtml(c)+runHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
+  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+movingHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
   '<dl class="rows"><dt>Session</dt><dd><span class="b p" style="--c:'+L[1]+'">'+L[0]+'</span> '+(c.holder?esc(holderName(c)+', '+(c.holder.model||c.holder.agent)):'nobody holds this card')+'</dd>'+
   (c.holder&&c.holder.sessionId?'<dt>Session id</dt><dd><span class="mono">'+esc(c.holder.sessionId)+'</span> '+btn('copy','Copy',{c:c})+'</dd>':'')+
   (c.holder?'<dt>Open it</dt><dd>'+btn('tab','Go to its tab',{c:c})+(c.light==='closed'&&!c.setup&&!ended(c)&&!(c.waiting&&c.waiting.kind==='lost')?' '+btn('resume','Resume session',{pri:1,c:c}):'')+'</dd>':'')+
@@ -187,7 +205,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
   linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+phaseRow(c)+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
-function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+num(s)+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}
+function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+num(s)+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+movingHtml(s)+actsHtml(s,'sub')+'</div></div>';}
 function kidsBody(kids,gone){var ph={},order=[];kids.forEach(function(s){var k=s.step?s.step.split('.')[0]:'';if(!ph[k]){ph[k]=[];order.push(k);}ph[k].push(s);});
  return order.map(function(k){var L=ph[k],d=L.filter(function(s){return s.column==='done';}).length;return '<div class="gsec">'+(k?'Phase '+esc(k):'Without a step')+' · '+d+'/'+L.length+' done'+(k&&L.length>1?' · in parallel':'')+'</div>'+L.map(subRow).join('');}).join('')+(gone.length?'<div class="gsec">Dropped · '+gone.length+'</div>'+gone.map(subRow).join(''):'');}
 var DOCK={brief:['Brief','var(--f-work)','brief'],plan:['Plan','var(--f-plans)','plan'],spec:['Spec','var(--f-plans)','plan'],report:['Report','var(--f-work)','report'],proto:['Prototype','var(--f-plans)','proto'],'live-check':['Live check','var(--f-short)','live'],result:['Result','var(--f-records)','result'],log:['Session log','var(--f-unsorted)','log']};

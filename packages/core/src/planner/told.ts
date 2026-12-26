@@ -1,5 +1,6 @@
 // #1298: the one line a task's session is told about its goal. Rebuilt from the records every time.
-import type { Day, PlannerGoal, PlannerGoalView, PlannerTask } from "@squadrant/shared";
+import { resolve } from "node:path";
+import type { Day, PlannerGoal, PlannerGoalView, PlannerStage, PlannerTask } from "@squadrant/shared";
 import { daysBetween, sayDay, sayDaysLeft } from "./days.js";
 
 const PERIOD = { day: "today", week: "this week", month: "this month" } as const;
@@ -22,6 +23,19 @@ function left(t: PlannerTask): string {
   const { check, report } = t.finished ?? {};
   return check?.branch ? `branch ${check.branch}, no PR yet` : report ? `report ${report}` : "";
 }
+const AT: Record<PlannerStage, string> = { backlog: "in the backlog", planning: "in planning", progress: "in progress", done: "done", dropped: "dropped" };
+const prLine = (t: PlannerTask) => t.pr && `PR ${t.pr.url}`;
+
+/** What a session hears about a card that is related to its own: whatever of these exists. */
+export function relatedLine(t: PlannerTask): string {
+  // Another session reads it, from another folder.
+  const file = (p: string) => resolve(t.holder?.cwd ?? "/", p);
+  const at = t.finished && (t.stage === "planning" || t.stage === "progress") ? "reported finished" : AT[t.stage];
+  const has = [at, t.pr && `${prLine(t)} (${t.pr.state})`, t.plan?.path && `plan ${file(t.plan.path)}`, t.plan?.proto && `prototype ${file(t.plan.proto)}`];
+  return `Related card ${t.id} "${t.title}": ${has.filter(Boolean).join(", ")}`;
+}
+export const relatedDone = (t: PlannerTask): string => `Related card ${t.id} "${t.title}" is done${t.pr ? ` (${prLine(t)}, ${t.pr.state === "merged" ? "merged" : t.pr.state === "closed" ? "closed" : "not merged"})` : ""}.`;
+
 /** #1342: the phase of this card and what the phase before it left. Not part of `toldFacts`: it moves on its own. */
 export function phaseSays(task: PlannerTask, goal: PlannerGoalView, tasks: PlannerTask[]): string | undefined {
   const phases = goal.phases ?? [];

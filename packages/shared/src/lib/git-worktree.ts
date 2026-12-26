@@ -9,7 +9,7 @@
 //
 // Builds and the daemon still run from the MAIN checkout's `dist`; worktrees
 // edit source only (issue #216 caveat).
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -86,6 +86,19 @@ export function resolveWorktreeBase(repoRoot: string, fallback = "develop"): str
 }
 
 /**
+ * Where a new branch starts (#1357): `origin/<base>` after a fetch, when the local base is only behind it. The main
+ * checkout's own base moves only when its owner pulls, so a worktree cut from it started days old and conflicted with
+ * what was merged since. A local base with commits of its own, no remote, or a remote never seen: the local base.
+ */
+export function newestBase(repoRoot: string, base: string): string {
+  const git = (...args: string[]) => spawnSync("git", ["-C", repoRoot, ...args], { stdio: "ignore", timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).status === 0;
+  // A fetch that fails (no network) leaves the last commit seen of the remote, which is still not older than the local one.
+  git("fetch", "--quiet", "origin", base);
+  const remote = `origin/${base}`;
+  return git("rev-parse", "--verify", "--quiet", `refs/remotes/${remote}`) && git("merge-base", "--is-ancestor", base, remote) ? remote : base;
+}
+
+/**
  * Create the crew's worktree + branch and return its absolute path.
  * Handles a stale crew/<name> branch left by a previously-closed crew (#460):
  * - No existing branch → unchanged behavior.
@@ -103,6 +116,7 @@ export function addWorktree(spec: WorktreeSpec): string {
     if (fs.existsSync(own) && worktreeBranch(own) === originalBranch) return own;
   }
 
+  const start = newestBase(spec.repoRoot, spec.base);
   let targetName = spec.name;
   let targetBranch = originalBranch;
 
@@ -122,7 +136,7 @@ export function addWorktree(spec: WorktreeSpec): string {
   if (branchExists) {
     const log = execFileSync(
       "git",
-      ["-C", spec.repoRoot, "log", "--oneline", `${spec.base}..${originalBranch}`],
+      ["-C", spec.repoRoot, "log", "--oneline", `${start}..${originalBranch}`],
       { stdio: ["ignore", "pipe", "ignore"] },
     ).toString().trim();
 
@@ -163,7 +177,8 @@ export function addWorktree(spec: WorktreeSpec): string {
   const wt = worktreePath(spec.repoRoot, spec.worktreeDir, spec.project, targetName);
   execFileSync(
     "git",
-    ["-C", spec.repoRoot, "worktree", "add", wt, "-b", targetBranch, spec.base],
+    // Never following the remote base: a plain `git push` from the new branch must not aim at it.
+    ["-C", spec.repoRoot, "worktree", "add", wt, "-b", targetBranch, ...(start === spec.base ? [] : ["--no-track"]), start],
     { stdio: "pipe" },
   );
   try {

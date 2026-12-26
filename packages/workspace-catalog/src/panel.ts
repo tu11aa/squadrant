@@ -140,6 +140,11 @@ export function documentsBy(by: string[]): { id: string; title: string; kind: st
   });
 }
 
+/** The catalog's record of this file or folder, when there is one (#1269). */
+export function documentAt(location: string): { kind: string } | undefined {
+  return read((ctx) => ctx?.store.byLocation(location));
+}
+
 /** declared: the folders the modules own (#1336), which the CLI host lists. */
 export const createWorkspacePanel = (reconcileOutside: () => Promise<void>, declared: DocumentRootsExport = () => []): DashboardPanel => {
   const roots = rootsOf(declared);

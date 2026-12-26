@@ -77,11 +77,11 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.done`
   - packages/agents/src/headless-launcher.ts:92
   - packages/cli/src/commands/crew-control.ts:340
-  - packages/cli/src/commands/task.ts:74
+  - packages/cli/src/commands/task.ts:77
   - packages/core/src/crew-signal.ts:64
-  - packages/core/src/planner/engine.ts:936
+  - packages/core/src/planner/engine.ts:1053
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:302
+  - packages/shared/src/planner.ts:326
   - packages/web/src/planner/client.ts:141
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122

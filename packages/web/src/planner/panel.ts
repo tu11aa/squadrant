@@ -2,8 +2,8 @@
 // change one `planner-do` with the operator as actor. It stores nothing; what the page remembers (filters, what was
 // seen) is in the browser.
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { addDays, isDeliveryUnknownError, isSocketUnreachableError, parseAction, periodEnd, taskDocsDir } from "@squadrant/core";
 import {
   plannerRoot, worktreeUnsaved,
@@ -18,6 +18,8 @@ export interface PlannerPanelDeps {
   /** Catalogued documents made by these writers, when there is a catalog. */
   documentsBy?(by: string[]): { id: string; title: string; kind: string; location: string; at: number }[];
   docsRoot?: string;
+  /** The catalog's record of a file or folder, when there is one. */
+  documentAt?(location: string): { kind: string } | undefined;
 }
 
 /** The only actor this page has. The server lets nothing in that did not come from the dashboard's own page. */
@@ -32,6 +34,8 @@ const MAX_SERVED = 64 * 1024 * 1024;
 /** A card as the board draws it. The drawer reads the whole record of one task. */
 export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt"> & {
   last?: { from: string; state: string; at: number; reason?: string };
+  /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
+  planDocs?: { plan?: string; proto?: string };
 };
 export interface PlannerPageData {
   board: Omit<PlannerBoard, "tasks"> & { tasks: BoardCard[] };
@@ -43,7 +47,8 @@ export interface PlannerPageData {
 
 function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, ...t }: PlannerCard): BoardCard {
   const m = messages.filter((x) => !x.takenBack).at(-1);
-  return { ...t, ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
+  const docs = planDocs({ ...t, messages, text: _t });
+  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
 }
 
 export interface CardDocument { kind: string; title: string; href?: string; at?: number }
@@ -53,17 +58,45 @@ const TYPES: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm",
 };
 
+/** What else a prototype's page loads from its folder. */
+const FOLDER_TYPES: Record<string, string> = { ...TYPES, ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": JSON_TYPE, ".mp3": "audio/mpeg", ".woff2": "font/woff2" };
+
 /** A live check is a report, or the folder of a run: then the page made for reading it. */
 const runPage = (path: string) => ["review.html", "index.html", "log.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
+
+const named = (t: PlannerCard, p: string) => resolve(t.holder?.cwd ?? "/", p);
+
+/** The page of the plan's prototype: the page named, or the index.html of the folder. */
+function protoPage(t: PlannerCard): string | undefined {
+  if (!t.plan?.proto) return undefined;
+  const p = named(t, t.plan.proto);
+  return [p, join(p, "index.html")].find((f) => fileInfo(f));
+}
+
+/** Where the board asks for a document of a card. */
+const docHref = (t: PlannerCard, name: string) => `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`;
+const protoHref = (t: PlannerCard, page: string) => docHref(t, `proto/${encodeURIComponent(basename(page))}`);
+
+function planDocs(t: PlannerCard): BoardCard["planDocs"] {
+  if (t.waiting?.kind !== "plan") return undefined;
+  const page = protoPage(t);
+  const out = {
+    ...(t.plan?.path && fileInfo(named(t, t.plan.path)) ? { plan: docHref(t, "plan") } : {}),
+    ...(page ? { proto: protoHref(t, page) } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** The files of a task's record: its own copies, and the paths its session named. The page asks by name, never by path. */
 function filesOf(t: PlannerCard, docsRoot: string): Record<string, { title: string; path: string }> {
   const own = (f: string) => join(taskDocsDir(docsRoot, t), f);
-  const named = (p: string) => resolve(t.holder?.cwd ?? "/", p);
+  const proto = protoPage(t) ?? (t.plan?.proto ? named(t, t.plan.proto) : undefined);
   return {
     brief: { title: "Brief as sent", path: own("brief.md") },
-    ...(t.plan?.path ? { plan: { title: "Plan", path: named(t.plan.path) } } : {}),
-    ...(t.finished?.report ? { report: { title: "Report", path: named(t.finished.report) } } : {}),
+    ...(t.plan?.path ? { plan: { title: "Plan", path: named(t, t.plan.path) } } : {}),
+    ...(proto ? { proto: { title: "Prototype", path: proto } } : {}),
+    ...Object.fromEntries((t.files ?? []).map((f, i) => [`file-${i}`, { title: f.title ?? basename(f.path), path: runPage(f.path) }])),
+    ...(t.finished?.report ? { report: { title: "Report", path: named(t, t.finished.report) } } : {}),
     ...(t.finished?.check?.liveCheck ? { "live-check": { title: "Live check", path: runPage(t.finished.check.liveCheck) } } : {}),
     pr: { title: "Pull request text", path: own("pr.md") },
     result: { title: "Result", path: own("result.md") },
@@ -145,9 +178,14 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     for (const [name, f] of Object.entries(files)) {
       const st = fileInfo(f.path);
       seen.add(f.path);
-      if (st) out.push({ kind: name === "messages" ? "log" : name, title: f.title, href: `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`, at: st.mtimeMs });
-      // A plan or report the session named and that is gone is worth knowing; our own copies come with time.
-      else if (name === "plan" || name === "report") out.push({ kind: name, title: `${f.title}: ${f.path} is not there` });
+      const put = name.startsWith("file-") ? t.files![Number(name.slice(5))].path : undefined;
+      if (put) seen.add(put);
+      const kind = put ? kindOf(put) : name === "messages" ? "log" : name;
+      if (st) out.push({ kind, title: f.title, href: name === "proto" ? protoHref(t, f.path) : docHref(t, name), at: st.mtimeMs });
+      // A folder with no page to read it by is there all the same.
+      else if (put && existsSync(f.path)) out.push({ kind, title: f.title });
+      // What a session named or put here and that is gone is worth knowing; our own copies come with time.
+      else if (put || name === "plan" || name === "proto" || name === "report") out.push({ kind, title: `${f.title}: ${f.path} is not there` });
     }
     const by = [...(t.holder?.crewTaskId ? [`crew:${t.holder.crewTaskId}`] : []), ...(t.holder?.sessionId ? [`session:${t.holder.sessionId}`] : [])];
     let more: ReturnType<NonNullable<typeof deps.documentsBy>> = [];
@@ -157,13 +195,32 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     return out;
   }
 
-  function serve(path: string): PanelResponse | null {
+  /** "unsorted" is the catalog saying that it does not know. */
+  function kindOf(path: string): string {
+    // No catalog, or one that cannot be read: it is a file.
+    try { const k = deps.documentAt?.(path)?.kind; return k && k !== "unsorted" ? k : "file"; } catch { return "file"; }
+  }
+
+  /** A file of the prototype's folder, by its place in it. Never one outside, or a hidden one. */
+  function serveProto(t: PlannerCard, name: string): PanelResponse | null {
+    const page = protoPage(t);
+    if (!page || !name || name.split("/").some((s) => s.startsWith("."))) return null;
+    let folder: string, file: string;
+    try {
+      folder = realpathSync(dirname(page));
+      file = realpathSync(join(folder, name));
+    } catch { return null; }
+    const res = file.startsWith(folder + sep) ? serve(file, FOLDER_TYPES) : null;
+    return res && { ...res, folder: true };
+  }
+
+  function serve(path: string, types = TYPES): PanelResponse | null {
     let real: string;
     try { real = realpathSync(path); } catch { return null; }
     const st = fileInfo(real);
     if (!st || st.size > MAX_SERVED) return null;
     // The server sandboxes HTML and SVG; everything not listed is shown as plain text.
-    return { contentType: TYPES[extname(real).toLowerCase()] ?? "text/plain; charset=utf-8", body: readFileSync(real) };
+    return { contentType: types[extname(real).toLowerCase()] ?? "text/plain; charset=utf-8", body: readFileSync(real) };
   }
 
   return {
@@ -193,12 +250,13 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       const json = (v: unknown) => ({ contentType: JSON_TYPE, body: typeof v === "string" ? v : JSON.stringify(v) });
       if (path === "data") return json(await read(query.get("have")));
       const [what, project, id, name, ...rest] = path.split("/");
-      if (!project || !id || rest.length) return null;
+      if (!project || !id || (rest.length && !(what === "doc" && name === "proto"))) return null;
       if (what !== "task" && what !== "doc" && what !== "dialog" && what !== "unsaved") return null;
       const t = await card(project, id);
       if (!t) return null;
       if (what === "unsaved") return name === undefined ? json({ why: unsaved(t.holder?.cwd) }) : null;
       if (what === "dialog") return name === undefined ? json((await optionsOf(t)) ?? { options: null }) : null;
+      if (what === "doc" && name === "proto") return serveProto(t, rest.join("/"));
       if (what === "doc") { const f = Object.entries(filesOf(t, docsRoot())).find(([k]) => k === name); return f ? serve(f[1].path) : null; }
       if (name !== undefined) return null;
       return json({ task: t, events: await deps.call({ kind: "planner-events", project, task: id }), docs: documents(t) });

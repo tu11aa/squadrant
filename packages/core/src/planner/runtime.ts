@@ -1,6 +1,6 @@
 // #1298: what the daemon does with the records: carries out the engine's effects, delivers messages, watches
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
@@ -18,7 +18,7 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
-import { checkFinished, movedSince, type PrFacts } from "./finish-check.js";
+import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
@@ -57,7 +57,7 @@ export interface PlannerHost {
   pick(project: string, task: string, option: string, prompt?: string): Promise<void>;
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
   /** The pull request of the branch checked out in `cwd`, when there is one. */
-  prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed" } | undefined>;
+  prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed"; draft?: boolean } | undefined>;
   /** The same pull request with its newest commit and what its checks say. */
   prFacts?(cwd: string): Promise<PrFacts | undefined>;
   sessions(): RunningSession[];
@@ -109,6 +109,10 @@ const PICKUP_TIMEOUT_MS = 2 * 60_000;
 const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
+/** The base and the branch changed the same files: no step may run on that. */
+class Conflicted extends Error {
+  constructor(base: string, readonly conflict: Conflict) { super(conflictSays(base, conflict)); }
+}
 /** #1320: a smaller context is not worth a compact. */
 const ROLL_FROM_TOKENS = 100_000;
 const MODULE_WAIT_MS = 60_000;
@@ -195,7 +199,7 @@ export function createPlanner(deps: PlannerDeps) {
 
   const engine = createPlannerEngine({
     store, now: deps.now, scopeOf, view, loose,
-    workflow: (project) => loadWorkflow(deps.docsRoot, project)?.steps,
+    workflow: (project) => loadWorkflow(deps.docsRoot, project),
     // The card keeps the text: the session's own file may go with its folder.
     keepText(t, path) {
       const file = join(taskDocsDir(deps.docsRoot, t), "pr.md");
@@ -591,7 +595,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (first) continue; // after a daemon restart nothing here is new
       // cmux keeps one notice per tab: "stopped" must not replace the one that says why resuming failed.
       if (w.kind === "lost" && t.op?.failed) continue;
-      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: "could not finish Done" }[w.kind];
+      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: t.finishing?.phase === "pre" ? "did not pass the steps before review" : "could not finish Done" }[w.kind];
       deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }
   }
@@ -627,7 +631,12 @@ export function createPlanner(deps: PlannerDeps) {
     const i = run.steps.findIndex((s) => s.state !== "ok");
     const s = run.steps[i];
     if (!s) {
-      if (internal.workflowDone(project, id, run.at)) deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
+      const ended = internal.workflowDone(project, id, run.at);
+      if (ended === "done" || (ended && store.get(project, id)?.stage === "done")) {
+        deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
+        // What it merged may be in the way of work that waits for the operator.
+        forget(checkConflicts(project), `looking for conflicts in ${project}`);
+      } else if (ended) drive(project, id, now); // a "done" that was said before goes on
       return;
     }
     if (sessionStep(t)) { watchStep(t, now); return; }
@@ -641,6 +650,9 @@ export function createPlanner(deps: PlannerDeps) {
         const pr = await facts();
         if (pr?.state === "merged" && pr.head === c.sha) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this commit`); return; }
         if (pr?.state !== "open" && !c.prText) throw new Error("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again");
+        // The base may have moved since the work was checked: found here, nothing is pushed or merged on top of it.
+        const conflict = c.base ? await conflictOf(c.cwd, c.base) : undefined;
+        if (conflict) throw new Conflicted(c.base!, conflict);
       }
       // A session step may commit; everything else that was checked must still hold, before every step.
       const moved = s.reported ? undefined : await movedSince(c, { commits: run.steps.slice(0, i).some((x) => x.session) });
@@ -654,21 +666,43 @@ export function createPlanner(deps: PlannerDeps) {
       const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
       const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
-      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile: join(runsDir(t), `step-${i + 1}.log`), signal: stop.signal });
+      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile: logOf(i), signal: stop.signal });
       const pr = await host?.prOf(c.cwd).catch(() => undefined);
-      if (pr) internal.workflowPr(project, id, pr.url, pr.state);
+      if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
-    forget(carry().catch((e: Error) => { if (!stop.signal.aborted) internal.workflowFailed(project, id, run.at, s.name, e.message); }).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `Done of ${k}`);
+    const logOf = (n: number) => join(runsDir(t), `${run.phase === "pre" ? "pre" : "step"}-${n + 1}.log`);
+    const failed = async (e: Error) => {
+      if (stop.signal.aborted) return;
+      const c = t.finished?.check;
+      // Why a push, a check or a merge failed is often this: the base moved meanwhile.
+      const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
+      if (stop.signal.aborted) return;
+      const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
+      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logOf(i)) ? { log: logOf(i) } : {}) });
+      const now = store.get(project, id);
+      if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
+      wake(project, id);
+      // Their "done" did not go through: they hear it once, and that nothing is asked of them.
+      if (!run.phase) deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${e.message}. Its session was told and solves it; Done goes on by itself after that.`);
+    };
+    forget(carry().catch(failed).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `${run.phase === "pre" ? "the steps before review" : "Done"} of ${k}`);
+  }
+  /** A step failed and the task's session was told: one that is closed is opened for it. */
+  function wake(project: string, id: string): void {
+    const t = store.get(project, id);
+    if (!t?.fixing || t.finished || !t.holder || t.op || isUp(t)) return;
+    internal.reopenFor(project, id);
+    carryOut({ kind: "resume", project, task: id });
   }
   /** Its session has the step, ended its turn and said nothing. */
   function watchStep(t: PlannerTask, now: number): void {
     const a = factsOf(t).activity;
     const sent = t.messages.filter((m) => m.kind === "step").at(-1);
-    if (sent?.state === "not-delivered" && !t.op) { internal.workflowFailed(t.project, t.id, t.finishing!.at, sessionStep(t)!.name, `its session could not be told: ${sent.reason ?? "not delivered"}`); return; }
+    if (sent?.state === "not-delivered" && !t.op) { internal.workflowFailed(t.project, t.id, t.finishing!.at, sessionStep(t)!.name, `its session could not be told: ${sent.reason ?? "not delivered"}`, { stay: true }); return; }
     if (t.question || t.turn?.waits || t.messages.some((m) => m.state === "pending") || !sent?.settledAt) return;
     if (a?.activity !== "idle" || a.backgroundWork || a.at <= sent.settledAt || now - a.at < STEP_SILENT_MS) return;
-    internal.workflowFailed(t.project, t.id, t.finishing!.at, sessionStep(t)!.name, "its session ended its turn without reporting the step");
+    internal.workflowFailed(t.project, t.id, t.finishing!.at, sessionStep(t)!.name, "its session ended its turn without reporting the step", { stay: true });
   }
   /** A task sent back, dropped or put aside: what still runs for it ends. */
   function stopSteps(): void {
@@ -678,14 +712,23 @@ export function createPlanner(deps: PlannerDeps) {
   /** Look at the work of a task that is being reported finished. Throws what is missing. */
   async function checkWork(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     const root = deps.config().projects[t.project].path;
-    let workflow = true, base: string | undefined;
-    try { const w = loadWorkflow(deps.docsRoot, t.project); workflow = !!w?.steps.length; base = w?.base; } catch { /* a file that cannot be read stops Done, not the report */ }
+    let workflow = true, pre = false, base: string | undefined;
+    try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* a file that cannot be read stops Done, not the report */ }
     const parent = parentOf(t);
     return checkFinished({
-      root, claim, workflow, ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
+      root, claim, workflow, pre, ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
       ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
       prOf: async (cwd) => deps.host()?.prFacts?.(cwd),
     });
+  }
+
+  /** The local gate. What it refuses is told to the session, and stands on the card. */
+  async function gate(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
+    try { return await checkWork(t, claim); } catch (e) {
+      const missing = /^- .*$/gm.exec((e as Error).message) ? (e as Error).message.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2)).join(" ") : (e as Error).message;
+      internal.refused(t.project, t.id, missing);
+      throw e;
+    }
   }
 
   /** Ask once per project what Done should do. The answer is the operator's file; until there is one, Done does nothing more. */
@@ -713,14 +756,38 @@ export function createPlanner(deps: PlannerDeps) {
         } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
           const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
-          if (pr) internal.prFound(p, t.id, pr.url, pr.state);
+          if (pr) internal.prFound(p, t.id, pr.url, pr.state, pr.draft);
         }
       }
     } finally { checkingPrs = false; }
   }
 
-  function workflowOf(project: string): { workflow?: string[]; workflowError?: string } {
-    try { return { workflow: loadWorkflow(deps.docsRoot, project)?.steps.map((s) => s.name) ?? [] }; } catch (e) { return { workflowError: (e as Error).message }; }
+  function workflowOf(project: string): { workflow?: string[]; pre?: string[]; workflowError?: string } {
+    try { const w = loadWorkflow(deps.docsRoot, project); return { workflow: w?.steps.map((s) => s.name) ?? [], pre: w?.pre?.map((s) => s.name) ?? [] }; } catch (e) { return { workflowError: (e as Error).message }; }
+  }
+
+  let checkingConflicts = false;
+  /**
+   * Work that waits for the operator while its base moves on: a conflict is found now, and its session merges the
+   * base in before anybody says done. Asked after every Done that went through, and with the pull request poll.
+   */
+  async function checkConflicts(only?: string): Promise<void> {
+    if (checkingConflicts) return;
+    checkingConflicts = true;
+    try {
+      for (const p of only ? [only] : projects()) {
+        let w: ReturnType<typeof loadWorkflow>;
+        try { w = loadWorkflow(deps.docsRoot, p); } catch { continue; }
+        if (!w?.steps.length && !w?.pre?.length) continue;
+        for (const t of store.list(p)) {
+          const c = t.finished?.check;
+          // Finished work waits in whatever stage it was reported from: a captain may report before its plan was accepted.
+          if (hasEnded(t) || t.finishing || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
+          const conflict = await conflictOf(c.cwd, c.base);
+          if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files)) wake(p, t.id);
+        }
+      }
+    } finally { checkingConflicts = false; }
   }
 
   function board(only?: string[]): PlannerBoard {
@@ -867,7 +934,7 @@ export function createPlanner(deps: PlannerDeps) {
       forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
     }
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
-    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
+    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); forget(checkConflicts(), "looking for conflicts"); }
   }
 
   // ── requests ───────────────────────────────────────────────────────────────
@@ -902,19 +969,19 @@ export function createPlanner(deps: PlannerDeps) {
     if (a.type !== "report.finished") return act(project, action, by);
     const p = need(project);
     engine.mayReport(p, a, parseActor(by));
-    return act(project, action, by, await checkWork(store.get(p, a.id)!, a));
+    return act(project, action, by, await gate(store.get(p, a.id)!, a));
   }
   /** A crew is about to signal that it is done. False: this crew holds no task here, the old gate counts. */
   async function checkCrew(project: unknown, crewTaskId: string, claim: PlannerClaim): Promise<{ checked: boolean }> {
     if (typeof project !== "string" || !enabled(project)) return { checked: false };
     const t = store.list(project).find((x) => x.holder?.crewTaskId === crewTaskId);
     if (!t || hasEnded(t) || (t.finishing && t.finishing.steps.every((s) => s.state !== "failed"))) return { checked: !!t };
-    internal.checked(t.project, t.id, await checkWork(t, claim));
+    internal.checked(t.project, t.id, await gate(t, claim));
     return { checked: true };
   }
 
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, writeLog,
+    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */
@@ -933,7 +1000,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}) }) };
+      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
@@ -952,7 +1019,7 @@ export function createPlanner(deps: PlannerDeps) {
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
       if (!t || hasEnded(t)) return undefined;
       const tells = engine.tells(t);
-      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...planLines(t)].join("\n");
+      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...engine.relatedLines(t), ...planLines(t)].join("\n");
     },
     onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void {
       if (!enabled(rec.project)) return;

@@ -161,7 +161,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
       return;
     }
     if (req.url?.startsWith("/panel/")) {
-      void servePanel(panels, req.url, res, panelMs).catch(() => res.destroy());
+      void servePanel(panels, req.url, res, panelMs, req.headers).catch(() => res.destroy());
       return;
     }
     res.writeHead(404).end();

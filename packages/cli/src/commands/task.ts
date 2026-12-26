@@ -61,7 +61,10 @@ verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a se
 ]);
 verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") === "none" ? null : s(o, "step") }),
   [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "its step in the parent's plan, or its phase in the plan of its goal; 'none' takes it out"]]);
-verb(taskCommand, "attach <id> <url>", "Put something made for the task on its card: a ticket, a pull request, a page", (a, o) => given({ type: "task.attach" as const, id: a[0], url: a[1], title: s(o, "title") }), [["--title <text>", "what it is"]]);
+/** What was named for `task attach`: a web address, a card of the project, or a file or folder (`./t3` for a file called t3). */
+export const attached = (what: string): { url: string } | { card: string } | { path: string } =>
+  (/^https?:\/\/\S+$/.test(what) ? { url: what } : /^t\d+$/.test(what) ? { card: what } : { path: resolve(what) });
+verb(taskCommand, "attach <id> <what>", "Put something on a card: a web address (ticket, pull request, page), a related card (t34), or a file or folder", (a, o) => given({ type: "task.attach" as const, id: a[0], ...attached(a[1]), title: s(o, "title") }), [["--title <text>", "what it is"]]);
 verb(taskCommand, "judge <id>", "Say if a task is hard or easy, and why", (a, o) => { const h = HARD(o); if (!h.difficulty || !h.why) throw new Error("pass --hard or --easy, and --why"); return { type: "task.judge", id: a[0], difficulty: h.difficulty, why: h.why }; }, [...HARD_OPTIONS]);
 verb(taskCommand, "start <id>", "Start a backlog task: with the captain or crew that held it, else a captain when it is hard, a crew when it is easy", (a, o) => given({ type: "task.start" as const, id: a[0], as: o.captain ? "captain" as const : o.crew ? "crew" as const : undefined }), [["--captain", "with a captain"], ["--crew", "with a crew"]]);
 verb(taskCommand, "retry <id>", "Try the step that failed again", (a) => ({ type: "task.retry", id: a[0] }));
@@ -80,7 +83,7 @@ verb(taskCommand, "close <id>", "Close the task's session; it can be resumed", (
 verb(taskCommand, "link <id> <goal>", "Link a task to a goal ('none' takes it off)", (a) => ({ type: "task.link", id: a[0], goal: a[1] === "none" ? null : a[1] }));
 verb(taskCommand, "due <id> <day>", "Set the due date: today, tomorrow, YYYY-MM-DD, or none", (a) => ({ type: "task.due", id: a[0], due: a[1] === "none" ? null : dayArg(a[1]) }));
 // what the session that holds a task reports
-verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path"), handoff: s(o, "handoff") }), [["--path <file>", "where the plan is written"], ["--handoff <text>", "what to build from: decisions, dead ends, the first step"]]);
+verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path"), proto: s(o, "proto"), handoff: s(o, "handoff") }), [["--path <file>", "where the plan is written"], ["--proto <path>", "a prototype: a page, or a folder with an index.html"], ["--handoff <text>", "what to build from: decisions, dead ends, the first step"]]);
 verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a) => ({ type: "report.ask", id: a[0], question: a[1] }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
@@ -136,19 +139,24 @@ taskCommand.command("log [day]").description("Write a day's log from the events 
     const r = (await squadrantdCall({ kind: "planner-log", project: plannerProject(s(o, "project")), day: dayArg(day ?? "today") })) as { path: string };
     console.log(r.path);
   });
-taskCommand.command("workflow").description("What Done does in this project: read its done.yaml and show the steps; runs nothing").option(...PROJECT)
+taskCommand.command("workflow").description("What runs before review and at Done in this project: read its done.yaml and show the steps; runs nothing").option(...PROJECT)
   .action((o: Opts) => {
     const project = plannerProject(s(o, "project"));
-    const w = loadWorkflow(plannerRoot(), project), steps = w?.steps;
+    const w = loadWorkflow(plannerRoot(), project);
     const file = workflowPath(plannerRoot(), project);
-    if (!steps?.length) { console.log(`${project}: Done only marks a task done. ${steps ? `${file} says so.` : `There is no ${file}.`}`); return; }
-    console.log(`${project}: Done runs ${steps.length} step${steps.length === 1 ? "" : "s"} (${file})${w!.base ? `, into ${w!.base}` : ""}`);
-    steps.forEach((x, i) => {
-      const lines = (label: string, text: string) => text.trim().split("\n").forEach((l, n) => console.log(`     ${n ? " ".repeat(label.length) : label} ${l}`));
-      console.log(`  ${i + 1}. ${x.name}${x.run ? ` (at most ${x.timeoutMs / 60_000} min)` : ""}`);
-      if (x.run) lines("run:", x.run); else lines("session:", x.session!);
-      if (x.check) lines("check:", x.check);
-    });
+    if (!w?.steps.length && !w?.pre?.length) { console.log(`${project}: Done only marks a task done. ${w ? `${file} says so.` : `There is no ${file}.`}`); return; }
+    console.log(`${project}: ${file}${w.base ? `, into ${w.base}` : ""}`);
+    const list = (head: string, steps: NonNullable<typeof w>["steps"]) => {
+      console.log(`${head}: ${steps.length ? `${steps.length} step${steps.length === 1 ? "" : "s"}` : "nothing"}`);
+      steps.forEach((x, i) => {
+        const lines = (label: string, text: string) => text.trim().split("\n").forEach((l, n) => console.log(`     ${n ? " ".repeat(label.length) : label} ${l}`));
+        console.log(`  ${i + 1}. ${x.name}${x.run ? ` (at most ${x.timeoutMs / 60_000} min)` : ""}`);
+        if (x.run) lines("run:", x.run); else lines("session:", x.session!);
+        if (x.check) lines("check:", x.check);
+      });
+    };
+    list("Before review (pre-done), when the work passed the local gate", w.pre ?? []);
+    list("Done, when the operator said done", w.steps);
   });
 taskCommand.command("actions").description("Every action the daemon accepts, with its fields").action(() => console.log(plannerActionHelp()));
 

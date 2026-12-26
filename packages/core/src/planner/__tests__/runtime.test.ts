@@ -83,6 +83,22 @@ describe("a crew of an ended card (#1304)", () => {
   });
 });
 
+describe("related cards (t37)", () => {
+  it("are in the brief and in what a session is told after a resume", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Login", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    await x.act({ type: "task.create", title: "Logout" });
+    await x.act({ type: "task.attach", id: "t1", card: "t2" });
+    const line = 'Related card t2 "Logout": in the backlog';
+    expect(x.planner.brief("alpha", "t1").brief).toContain(line);
+    expect(x.planner.remind("alpha", { task: "t1" })).toContain(line);
+    expect(x.s.calls.some((c) => c.startsWith("deliver t1:") && c.includes(line))).toBe(false);
+    await x.tick();
+    expect(x.s.calls).toContain(`deliver t1: ${line}`);
+    expect(taskText(x.task("t1"), x.planner.board(), [])).toContain("Related: t2 Logout");
+  });
+});
+
 describe("starting", () => {
   it("is on disk before the session is opened, survives a daemon stop midway, and is retried", async () => {
     const a = setup();
