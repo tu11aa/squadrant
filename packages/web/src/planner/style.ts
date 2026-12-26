@@ -134,6 +134,8 @@ svg{flex:none}
 .band .dot{width:9px;height:9px;border-radius:50%;background:var(--accent)}
 .cb{padding:9px 11px 10px}
 .ct{font:650 14.5px/1.3 var(--round);margin:0 0 7px;overflow-wrap:anywhere}
+.num{font:600 12px var(--mono);color:var(--ink3);margin-right:2px}
+.search{border:1px solid var(--line);background:var(--s1);border-radius:10px;padding:6px 10px;width:230px;max-width:100%}
 .bd{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .b{font-size:11.5px;line-height:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;color:var(--ink2);display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
 .b.p{border-color:color-mix(in srgb,var(--c) 55%,var(--line));background:color-mix(in srgb,var(--c) 10%,transparent);color:var(--ink);font-weight:600}

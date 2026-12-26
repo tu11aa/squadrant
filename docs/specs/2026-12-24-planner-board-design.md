@@ -44,6 +44,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | While a captain is compacted after an accepted plan (#1320) the lamp says "Compacting"; a failed compact shows its reason with no "Try again" | a new session light, or a retry the captain no longer needs |
 | Seen marks and filters live in the browser | the record: they are about this screen, not about the task |
 | A panel page cannot be framed by another site | relying on the origin check alone, which a click guided by a frame passes |
+| A search pauses every filter and looks at number and title only (t36) | filtering inside the filters: a card asked for by number would stay hidden |
 
 ## Not here
 
