@@ -10,10 +10,11 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 
 | When | Action |
 |---|---|
-| Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
+| Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, `proto` if there is a prototype, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
 | The operator said yes to the plan here | `task.accept-plan`. Then do what the reply says: build, or end your turn so that your context is compacted first |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
-| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` and a short `title`, right away. The operator looks for it on the card, not in this chat |
+| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` (or the `path` of a local file or folder) and a short `title`, right away. The operator looks for it on the card, not in this chat |
+| Your task and another card of the project belong together | `task.attach` on your own card with the other one as `card`. Both sessions are told about each other. It orders nothing |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
 | After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes once the project's Done workflow is through |
 | It cannot be done | `report.gave-up` with the reason |
@@ -28,6 +29,8 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 Work without commits (research, a plan) needs none of this.
 
 **A step of Done.** After the operator said done, squadrant may give you one step of the project's Done workflow. That message carries the operator's word for that step and nothing else. Do it, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
+
+**A prototype with the plan.** When the task changes what the operator sees, show a prototype with the plan: build it at the path `squadrant workspace new --kind proto --project <project> --title "<title>"` prints (a page, or a folder with an `index.html`) and pass it as `proto`.
 
 Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
 

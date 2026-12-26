@@ -22,6 +22,7 @@ svg{flex:none}
 .btn.sm{padding:4px 9px;border-radius:8px;font-size:12.5px}
 .btn.ghost{border-color:transparent;background:none;color:var(--ink2)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .pl-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 14px}
 .seg{display:flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
 .seg button{border:0;background:none;border-radius:8px;padding:5px 11px;color:var(--ink2);display:flex;gap:6px;align-items:center}
