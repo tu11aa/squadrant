@@ -94,7 +94,8 @@ export interface PlannerMessage {
   takenBack?: true;
 }
 
-export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number }
+/** `draft`: open, and not yet marked ready for review. */
+export interface PlannerPr { url: string; number?: number; state: "open" | "merged" | "closed"; at: number; draft?: true }
 
 /**
  * What squadrant does to the task's session outside its setup (start) and its closing (end): who asked, since
@@ -152,10 +153,15 @@ export interface PlannerRunStep extends PlannerWorkflowStep {
   /** The command that runs now: its process group and when that started, so that a daemon that comes back can end it. */
   proc?: { pid: number; start: string };
 }
-/** The operator said "done": what is still being carried out before the task is. Gone once it is, or was stopped. */
+/**
+ * Steps of the project's own that are being carried out for a task. `phase: "pre"`: the work passed the local gate,
+ * and these run before the operator is asked to look at it. Without a phase: the operator said "done", and these run
+ * before the task is. Gone once they are through, or were stopped.
+ */
 export interface PlannerRun {
   at: number;
   by: PlannerActor;
+  phase?: "pre";
   keepSessions?: boolean;
   /** Its first step was started: from here on a merged pull request may be its own doing. */
   begun?: true;
@@ -180,7 +186,7 @@ export interface PlannerTask {
   /** One line: why the commander judged it so. */
   difficultyWhy?: string;
   parent?: string;
-  /** Step number of the parent's plan: "1", "2.1", "2.2" (2.1 and 2.2 run in parallel). */
+  /** Step number of the parent's plan: "1", "2.1", "2.2" (2.1 and 2.2 run in parallel). On a goal's own card: its phase in the goal's plan (#1342). */
   step?: string;
   /** Goal id. Only a parent task stores one; a child takes its parent's (`PlannerCard.goalId`). */
   goal?: string;
@@ -191,11 +197,22 @@ export interface PlannerTask {
   holder?: PlannerHolder;
   setup?: PlannerSetup;
   question?: PlannerQuestion;
-  plan?: { note: string; path?: string; handoff?: string; at: number; acceptedAt?: number };
+  /** `proto`: a page, or a folder with an index.html. */
+  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck };
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
   finishing?: PlannerRun;
+  /** The local gate refused its last finished report: what is missing. Gone with the next report that is taken. */
+  gate?: { text: string; at: number };
+  /**
+   * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
+   * (`review`): the task's session was told and solves it. `n`: failures in a row; at 3 the operator decides. Gone
+   * when the steps are through.
+   */
+  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };
+  /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
+  doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
@@ -205,6 +222,10 @@ export interface PlannerTask {
   pr?: PlannerPr;
   /** What its session made for it and where it is: tickets, further pull requests, pages. */
   links?: { url: string; title?: string; at: number }[];
+  /** Files and folders on this machine that were put on the card (absolute paths). */
+  files?: { path: string; title?: string; at: number }[];
+  /** Ids of cards of the same project that are related to this one. Both records hold the link; it orders and blocks nothing. */
+  related?: string[];
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
@@ -243,6 +264,8 @@ export interface PlannerGoal {
   carried: number;
   /** Since when all its tasks are done; kept so that the operator is told once. */
   allDoneAt?: number;
+  /** #1342: the phase its plan had come to at the last look; kept so that the operator is told once when the next one can start. */
+  phaseAt?: number;
   history: { at: number; by: PlannerActor; text: string }[];
 }
 
@@ -267,11 +290,11 @@ export type PlannerEventKind =
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
-  | "report.finished" | "report.gave-up"
-  | "workflow.started" | "workflow.step" | "workflow.failed"
+  | "report.finished" | "report.gave-up" | "report.refused"
+  | "workflow.started" | "workflow.step" | "workflow.failed" | "workflow.sent-back"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
-  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done"
+  | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed";
 
 /** What a session says about its own work when it reports finished. */
@@ -282,9 +305,12 @@ export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText
 export type PlannerAction =
   // anyone may file a task; `start` runs the setup steps
   | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
-  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string }
-  /** Put something made for the task on its card. The first pull request becomes the card's PR. */
-  | { type: "task.attach"; id: string; url: string; title?: string }
+  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null }
+  /**
+   * Put something on the card: exactly one of `url` (made for the task; the first pull request becomes the card's PR),
+   * `card` (a related card of the project) or `path` (an absolute file or folder on this machine).
+   */
+  | { type: "task.attach"; id: string; url?: string; card?: string; path?: string; title?: string }
   | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
   | { type: "task.start"; id: string; as?: "captain" | "crew" }
   | { type: "task.retry"; id: string }
@@ -308,7 +334,7 @@ export type PlannerAction =
   | { type: "task.link"; id: string; goal: string | null }
   | { type: "task.due"; id: string; due: Day | null }
   // reports of the session that holds the task
-  | { type: "report.plan-ready"; id: string; note: string; path?: string; handoff?: string }
+  | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string }
   | { type: "report.ask"; id: string; question: string }
   | { type: "report.pass-up"; id: string; note?: string }
   /** Refused until the work is checked (`PlannerCheck`). `worktree`: where the work is, when the session itself runs elsewhere. */
@@ -329,6 +355,10 @@ export type PlannerAction =
   /** With open work it changes nothing and names it, unless `withOpen` says the operator has seen that. */
   | { type: "goal.reach"; id: string; withOpen?: boolean }
   | { type: "goal.delete"; id: string }
+  /** The whole plan in one line: `t1 t2 > t3` (t1 and t2 side by side, then t3), or `none`. A card of another project of the group: `beta/t4`. */
+  | { type: "goal.order"; id: string; order: string }
+  /** Start what is still in the backlog of the phase that is ready. */
+  | { type: "goal.start"; id: string }
   | { type: "goal.reopen"; id: string }
   // the chat box of the board (#1269): both sides are only events, there is no other copy
   | { type: "chat.ask"; text: string }
@@ -368,6 +398,9 @@ export interface PlannerWaiting {
 
 export type PlannerFact = "setup-failed" | "stalled" | "failed" | "session-closed" | "pr-merged-unreported" | "overdue" | "stopping" | "not-delivered" | "session-open" | "action-failed";
 
+/** What a card shows of a related one: its number, title and what its light needs. Computed, never stored. */
+export type PlannerRelatedCard = Pick<PlannerCard, "id" | "title" | "stage" | "column" | "light" | "waiting" | "setup" | "finishing" | "op">;
+
 /** A task with everything a card shows. */
 export interface PlannerCard extends PlannerTask {
   column: PlannerColumn;
@@ -377,6 +410,7 @@ export interface PlannerCard extends PlannerTask {
   facts: PlannerFact[];
   /** Own goal, or the parent's. */
   goalId?: string;
+  relatedCards?: PlannerRelatedCard[];
   /** What its session is told about the goal and the dates; absent without a goal and a due date. */
   tells?: string;
   children?: { total: number; done: number; finished: number; blocked: number };
@@ -387,7 +421,20 @@ export interface PlannerCard extends PlannerTask {
   ticket?: { url: string; key: string };
 }
 
+/**
+ * One phase of a goal's plan. `through`: each card is finished or done. `ready`: every phase before it is
+ * through and it has cards to start. `waits`: a phase before it is not through.
+ */
+export interface PlannerPhase {
+  n: number;
+  state: "through" | "running" | "ready" | "waits";
+  /** `startable`: in the backlog, and nobody is starting it. */
+  cards: { project: string; id: string; title: string; through: boolean; startable: boolean }[];
+}
+
 export interface PlannerGoalView extends PlannerGoal {
+  /** Computed from the steps of its own cards; absent when none has one. */
+  phases?: PlannerPhase[];
   /** It has tasks and none of them, nor a child of one, is open. */
   allDone: boolean;
   linked: number;
@@ -411,8 +458,8 @@ export interface PlannerLooseSession {
 export interface PlannerBoard {
   at: number;
   today: Day;
-  /** `workflow`: the names of the steps that Done runs. `workflowError`: why its file cannot be used. */
-  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; workflowError?: string }[];
+  /** `workflow`: the names of the steps that Done runs; `pre`: of those before review. `workflowError`: why its file cannot be used. */
+  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; pre?: string[]; workflowError?: string }[];
   tasks: PlannerCard[];
   goals: PlannerGoalView[];
   loose: PlannerLooseSession[];

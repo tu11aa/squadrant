@@ -91,6 +91,16 @@ describe("register: state reporter wiring (I2)", () => {
   });
 });
 
+describe("register: background sessions", () => {
+  it("starts nothing when CLAUDE_CODE_SESSION_KIND is bg", async () => {
+    const h = host(() => 200, { env: { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p", HOME: "/h", CLAUDE_CODE_SESSION_KIND: "bg" } });
+    await h.fire("session.start", {});
+    await h.settle();
+    expect(h.ticks).toHaveLength(0);
+    expect(h.events()).toEqual([]);
+  });
+});
+
 describe("register: pane threads (#1196)", () => {
   const captain = { SQUADRANT_ROLE: "captain", SQUADRANT_PANE_KEY: "captain:p", HOME: "/h" };
   const hello = { session: "S", threads: [{ threadId: "t1", agentId: "a1", topic: "T" }] };

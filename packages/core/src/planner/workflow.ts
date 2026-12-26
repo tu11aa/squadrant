@@ -9,8 +9,12 @@ import type { PlannerWorkflowStep } from "@squadrant/shared";
 export const DEFAULT_STEP_MS = 10 * 60_000;
 const UNIT = { s: 1000, m: 60_000, h: 3_600_000 } as const;
 
-/** `base`: the branch the work goes into, when squadrant should not work it out. No steps: the file says "ignore". */
-export interface Workflow { base?: string; steps: PlannerWorkflowStep[] }
+/**
+ * `pre`: what runs when the work passed the local gate, before the operator is asked to look at it (`pre-done:`).
+ * `steps`: what runs when the operator said done (`done:`, or `steps:`, its old name). `base`: the branch the work
+ * goes into, when squadrant should not work it out. Nothing in either: the file says "ignore".
+ */
+export interface Workflow { base?: string; pre?: PlannerWorkflowStep[]; steps: PlannerWorkflowStep[] }
 
 export const workflowPath = (docsRoot: string, project: string) => join(docsRoot, project, "done.yaml");
 
@@ -19,8 +23,8 @@ export const IGNORED = `# What "done" does in this project. Now: it only marks t
 workflow: ignore
 `;
 
-function step(raw: unknown, n: number): PlannerWorkflowStep {
-  const bad = (why: string): never => { throw new Error(`step ${n}: ${why}`); };
+function step(raw: unknown, n: number, list = ""): PlannerWorkflowStep {
+  const bad = (why: string): never => { throw new Error(`${list}step ${n}: ${why}`); };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad("must be a list item with 'run' or 'session'");
   const s = raw as Record<string, unknown>;
   const unknown = Object.keys(s).filter((k) => !["name", "run", "session", "check", "timeout"].includes(k));
@@ -51,17 +55,26 @@ export function loadWorkflow(docsRoot: string, project: string): Workflow | unde
   }
   try {
     const y = yaml.load(text) as Record<string, unknown> | null | undefined;
-    if (!y || typeof y !== "object" || Array.isArray(y)) throw new Error("it must say 'steps:' or 'workflow: ignore'");
-    const unknown = Object.keys(y).filter((k) => k !== "steps" && k !== "workflow" && k !== "base");
-    if (unknown.length) throw new Error(`it does not know '${unknown[0]}'. Known: steps, base, workflow`);
+    if (!y || typeof y !== "object" || Array.isArray(y)) throw new Error("it must say 'pre-done:', 'done:' or 'workflow: ignore'");
+    const lists = ["pre-done", "done", "steps"].filter((k) => y[k] !== undefined);
+    const unknown = Object.keys(y).filter((k) => !lists.includes(k) && k !== "workflow" && k !== "base");
+    if (unknown.length) throw new Error(`it does not know '${unknown[0]}'. Known: pre-done, done, base, workflow`);
     if (y.workflow !== undefined) {
-      if (y.workflow !== "ignore") throw new Error("'workflow' can only be 'ignore'; list what to do under 'steps:'");
-      if (y.steps !== undefined) throw new Error("it says both 'workflow: ignore' and 'steps:'");
+      if (y.workflow !== "ignore") throw new Error("'workflow' can only be 'ignore'; list what to do under 'pre-done:' and 'done:'");
+      if (lists.length) throw new Error(`it says both 'workflow: ignore' and '${lists[0]}:'`);
       return { steps: [] };
     }
     if (y.base !== undefined && (typeof y.base !== "string" || !/^[\w][\w./-]*$/.test(y.base))) throw new Error("'base' must be the name of a branch");
-    if (!Array.isArray(y.steps) || !y.steps.length) throw new Error("'steps:' must be a list with at least one step");
-    return { steps: y.steps.map((s, i) => step(s, i + 1)), ...(y.base ? { base: y.base as string } : {}) };
+    if (y.steps !== undefined && y.done !== undefined) throw new Error("it says both 'steps:' and 'done:'; 'steps' is the old name of 'done'");
+    if (!lists.length) throw new Error("it lists no steps: say 'pre-done:', 'done:' or 'workflow: ignore'");
+    const list = (k: string) => {
+      const l = y[k];
+      if (l === undefined) return undefined;
+      if (!Array.isArray(l) || !l.length) throw new Error(`'${k}:' must be a list with at least one step`);
+      return l.map((s, i) => step(s, i + 1, k === "pre-done" ? "pre-done " : ""));
+    };
+    const pre = list("pre-done");
+    return { ...(pre ? { pre } : {}), steps: list("done") ?? list("steps") ?? [], ...(y.base ? { base: y.base as string } : {}) };
   } catch (e) { throw new Error(`${file}: ${(e as Error).message.split("\n")[0]}`); }
 }
 

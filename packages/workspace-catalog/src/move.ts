@@ -53,7 +53,7 @@ function problemWith(ctx: Ctx, m: Move, recent: boolean): string | null {
   for (const p of [m.from, m.to]) {
     const at = locate(ctx, p), segs = at?.rel.split("/") ?? [];
     if (!at || at.mode !== "managed" || at.location !== p) return `${p} is not in a project of the workspace`;
-    if (segs.length < 2 || (segs.length === 2 && segs[1] === "artifacts") || isSkipped(at.rel, at.mode)) return `${p} is not a document; squadrant or a tool owns it`;
+    if (segs.length < 2 || (segs.length === 2 && segs[1] === "artifacts") || isSkipped(at.rel, at.mode, at.root)) return `${p} is not a document; squadrant or a tool owns it`;
   }
   if (recent) return null;
   const files = fs.statSync(m.from).isDirectory() ? listFiles(m.from).map((f) => path.join(m.from, f)) : [m.from];

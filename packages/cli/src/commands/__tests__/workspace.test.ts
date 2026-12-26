@@ -67,6 +67,17 @@ describe("squadrant workspace", () => {
     expect((await run("show", a)).out).toMatch(/note: a=b[\s\S]*superseded/);
   });
 
+  it("supersede takes paths or ids, and says what it did not find", async () => {
+    await run("scan");
+    const [p1, p2, p3, p4] = [1, 2, 3, 4].map((n) => put(`alpha/spec/s${n}.md`));
+    const ids = [];
+    for (const p of [p1, p2, p3, p4]) ids.push((await run("add", p)).out.trim());
+    expect((await run("supersede", p2, p1)).out).toContain(`${ids[1]} replaces ${ids[0]}`);
+    expect((await run("supersede", p4, ids[2])).out).toContain(`${ids[3]} replaces ${ids[2]}`);
+    expect((await run("supersede", ids[3], p2)).code).toBe(1); // s4 replaces s3 already
+    expect((await run("supersede", p2, path.join(ws, "alpha/none.md"))).err).toContain(`no document at ${path.join(ws, "alpha/none.md")}`);
+  });
+
   it("add --kind nope exits 1 and lists the kinds", async () => {
     await run("scan");
     const r = await run("add", put("alpha/a.md"), "--kind", "nope");

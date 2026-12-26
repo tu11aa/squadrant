@@ -24,7 +24,8 @@ describe("done.yaml", () => {
     expect(load("workflow: ignore\n")).toEqual({ steps: [] });
   });
   it.each([
-    ["", "it must say 'steps:' or 'workflow: ignore'"],
+    ["", "it must say 'pre-done:', 'done:' or 'workflow: ignore'"],
+    ["base: develop", "it lists no steps"],
     ["steps: []", "at least one step"],
     ["workflow: later", "can only be 'ignore'"],
     ["workflow: ignore\nsteps:\n  - run: ls", "both"],
@@ -40,6 +41,28 @@ describe("done.yaml", () => {
   ])("refuses %j with a sentence that names the file", (text, says) => {
     expect(() => load(text)).toThrow(says);
     expect(() => load(text)).toThrow("done.yaml");
+  });
+  it("takes two lists: what runs before the operator is asked, and what Done runs", () => {
+    expect(load("base: develop\npre-done:\n  - name: Push\n    run: git push\n  - session: Ask a reviewer.\n    check: test 1 = 1\ndone:\n  - name: Merge\n    run: gh pr merge\n")).toEqual({
+      base: "develop",
+      pre: [{ name: "Push", run: "git push", timeoutMs: 600_000 }, { name: "Ask a reviewer.", session: "Ask a reviewer.", check: "test 1 = 1", timeoutMs: 600_000 }],
+      steps: [{ name: "Merge", run: "gh pr merge", timeoutMs: 600_000 }],
+    });
+  });
+  it("'steps' is the old name of 'done', and either list may be left out", () => {
+    expect(load("pre-done:\n  - run: ls\nsteps:\n  - run: pwd\n")).toMatchObject({ pre: [{ name: "ls" }], steps: [{ name: "pwd" }] });
+    expect(load("pre-done:\n  - run: ls\n")).toMatchObject({ pre: [{ name: "ls" }], steps: [] });
+    expect(load("done:\n  - run: pwd\n")).toEqual({ steps: [{ name: "pwd", run: "pwd", timeoutMs: 600_000 }] });
+  });
+  it.each([
+    ["steps:\n  - run: ls\ndone:\n  - run: ls", "both 'steps:' and 'done:'"],
+    ["workflow: ignore\npre-done:\n  - run: ls", "both"],
+    ["pre-done: []\ndone:\n  - run: ls", "'pre-done:' must be a list with at least one step"],
+    ["pre-done:\n  - run: ls\ndone: 3", "'done:' must be a list with at least one step"],
+    ["pre-done:\n  - name: x\ndone:\n  - run: ls", "pre-done step 1: needs one of 'run'"],
+    ["predone:\n  - run: ls", "does not know 'predone'. Known: pre-done, done, base, workflow"],
+  ])("refuses %j", (text, says) => {
+    expect(() => load(text)).toThrow(says);
   });
   it("is written once, to say that the operator was asked, and never over a file", () => {
     const root = docs();

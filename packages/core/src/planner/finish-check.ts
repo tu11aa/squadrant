@@ -18,8 +18,10 @@ export interface FinishInput {
   child: boolean;
   claim: PlannerClaim;
   policy: VerifyGatePolicy;
-  /** Does Done run steps here? Only then is a pull request's text needed. `base`: what its file names. */
+  /** Does the project run steps of its own, before review or at Done? Only then is a pull request's text needed. `base`: what its file names. */
   workflow: boolean;
+  /** It has steps before review: they push and wait for the checks, so the pull request is not looked at here. */
+  pre?: boolean;
   base?: string;
   /** Undefined: there is none. Throws when GitHub could not say. */
   prOf(cwd: string): Promise<PrFacts | undefined>;
@@ -74,6 +76,34 @@ export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {})
   return !files ? "git could not read it" : files.length ? "it has files that are not committed" : undefined;
 }
 
+/** What the base and the branch both changed. `ref`: the base as it was merged, the remote's when there is one. */
+export interface Conflict { ref: string; files: string[] }
+
+/**
+ * Would merging the base into the branch conflict? Asked of git alone (`merge-tree`), so nothing in the worktree
+ * changes. Undefined: no conflict, or git could not tell. Not knowing is never a conflict.
+ */
+export async function conflictOf(cwd: string, base: string): Promise<Conflict | undefined> {
+  if (!existsSync(cwd)) return undefined;
+  const run = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => {
+    execFile("git", ["-C", cwd, ...args], { timeout: 20_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, out) => done({ code: err ? (typeof err.code === "number" ? err.code : -1) : 0, out: String(out) }));
+  });
+  // No remote, or no network: the base as it was last seen.
+  await run("fetch", "--quiet", "origin", base);
+  const ref = (await run("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`)).code === 0 ? `origin/${base}` : base;
+  const r = await run("merge-tree", "--write-tree", "--name-only", "--no-messages", ref, "HEAD");
+  // 1 is a conflict: the tree first, then the files. Anything else (no such branch, an old git) says nothing.
+  const files = r.code === 1 ? r.out.trim().split("\n").slice(1).filter(Boolean) : [];
+  return files.length ? { ref, files } : undefined;
+}
+/** One line with the files. */
+export function conflictSays(base: string, c: Conflict): string {
+  return `It conflicts with ${base} in: ${c.files.slice(0, 6).join(", ")}${c.files.length > 6 ? ` and ${c.files.length - 6} more` : ""}.`;
+}
+/** The only way a task's session solves a conflict: its branch is never rewritten. */
+export const howToMerge = (c: Conflict): string =>
+  `Merge the base into your branch (${c.ref.startsWith("origin/") ? "git fetch origin && " : ""}git merge ${c.ref}), solve the conflicts, commit, and run verify again. Never rebase and never force a push.`;
+
 /** When the newest thing of a live check was written: a file, or the newest file in its folder. */
 function writtenAt(path: string): number {
   const st = statSync(path);
@@ -107,6 +137,10 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   else if (onShared) missing.push(`The work is on ${branch} itself. Put it on a branch of its own.`);
   else if (!base?.name && i.workflow) missing.push(`It is not clear which branch the work goes into${i.base ? `: ${i.base}, named in done.yaml, is not there` : ""}. The operator can name it in the project's done.yaml ('base:').`);
 
+  // Found now, the session solves it before anything is pushed; found at the merge, Done stops on it.
+  const conflict = i.workflow && !i.child && base?.name && !detached && !onShared ? await conflictOf(top, base.name) : undefined;
+  if (conflict) missing.push(`${conflictSays(base!.name!, conflict)} ${howToMerge(conflict)}`);
+
   const check: PlannerCheck = { at: i.now, code: true, cwd: top, sha, ...(branch ? { branch } : {}), ...(base?.name ? { base: base.name } : {}) };
   const v = i.policy === "off" ? { kind: "skipped" as const } : evidenceVerdict(top);
   if (v.kind === "skipped" || v.kind === "green") check.evidence = v.kind === "green" ? "green" : "none";
@@ -125,12 +159,14 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
     else missing.push("No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.");
 
     let pr: PrFacts | undefined;
-    try { pr = await i.prOf(top); } catch (e) { missing.push(`${(e as Error).message}. Try again in a moment.`); }
+    try { pr = await i.prOf(top); } catch (e) { if (!i.pre) missing.push(`${(e as Error).message}. Try again in a moment.`); }
     const open = pr?.state === "open" ? pr : undefined;
-    if (open && open.head !== sha) missing.push(`The pull request ${open.url} does not have the newest commit. Push it, and let its checks pass.`);
+    const current = open?.head === sha;
+    if (i.pre) { /* its steps push this commit and wait for the checks */ }
+    else if (open && !current) missing.push(`The pull request ${open.url} does not have the newest commit. Push it, and let its checks pass.`);
     else if (open?.ci === "red") missing.push(`The checks of ${open.url} failed. Fix them.`);
     else if (open?.ci === "running") missing.push(`The checks of ${open.url} are still running. Report again when they passed.`);
-    check.ci = open?.ci === "green" ? "green" : "none";
+    check.ci = current && open?.ci === "green" ? "green" : "none";
 
     if (claim.prText) {
       const path = resolve(top, claim.prText);

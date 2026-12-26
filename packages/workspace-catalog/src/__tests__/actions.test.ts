@@ -68,6 +68,37 @@ describe("file a dropped document", () => {
   });
 });
 
+describe("delete", () => {
+  it("removes the file for good and keeps the history; a link only leaves the catalog", () => {
+    const a = unsorted("alpha/x/a.md");
+    expect(act("delete", { id: a.id })).toEqual({ ok: true, message: `Deleted ${a.title}` });
+    expect([fs.existsSync(a.location), item(a.id).status, last(a.id).type, last(a.id).by]).toEqual([false, "deleted", "deleted", "dashboard"]);
+    expect(act("delete", { id: a.id })).toMatchObject({ ok: false });
+    const link = addItem(w.ctx, "https://example.com/x", { project: "alpha" });
+    expect(act("delete", { id: link.id })).toEqual({ ok: true, message: "Link removed" });
+  });
+
+  it("refuses a folder that holds another document, and a file swapped for a link that leads elsewhere", () => {
+    const inner = unsorted("alpha/x/run/note.md"), folder = addItem(w.ctx, path.join(w.ws, "alpha/x/run"), { kind: "report" });
+    expect(act("delete", { id: folder.id })).toMatchObject({ ok: false, message: expect.stringContaining("1 other document") });
+    expect(fs.existsSync(inner.location)).toBe(true);
+    const a = unsorted("alpha/x/a.md"), other = unsorted("alpha/x/b.md");
+    fs.rmSync(a.location);
+    fs.symlinkSync(other.location, a.location);
+    expect(act("delete", { id: a.id })).toMatchObject({ ok: false });
+    expect([fs.existsSync(other.location), item(a.id).status]).toEqual([true, "current"]);
+  });
+});
+
+describe("delete in a module's folder", () => {
+  it("is refused: the module keeps those files", () => {
+    const a = unsorted("alpha/x/kept.md");
+    w.ctx.roots = [{ path: path.dirname(a.location), project: "alpha", listed: true, files: [{ match: "*", kind: "log" }] }];
+    expect(act("delete", { id: a.id })).toMatchObject({ ok: false, message: expect.stringContaining("module") });
+    expect(fs.existsSync(a.location)).toBe(true);
+  });
+});
+
 describe("outside places", () => {
   it("offers no folder rule where the place names the kind, because a rule would change nothing", () => {
     const out = path.join(w.ws, "..", path.basename(w.ws) + "-notes");
@@ -124,21 +155,21 @@ describe("sort", () => {
 });
 
 describe("new kind", () => {
-  const dataset = { name: "dataset", describe: 'Data files: "raw"', group: "records", retention: "keep" };
+  const dataset = { name: "dataset", describe: 'Data files: "raw"', group: "outside", retention: "keep" };
 
   it("adds one line before unsorted and sorts the documents waiting for it", () => {
     const a = addItem(w.ctx, w.put("alpha/x/a.csv"), { proposeKind: "dataset" });
     expect(act("newKind", dataset)).toEqual({ ok: true, message: "Kind dataset added. 1 waiting document sorted" });
     expect(item(a.id)).toMatchObject({ kind: "dataset", inbox: false });
     const text = yamlText();
-    expect(text).toMatch(/  dataset: \{ group: records, describe: "Data files: .*raw.*", retention: keep \}\n  unsorted:/);
+    expect(text).toMatch(/  dataset: \{ group: outside, describe: "Data files: .*raw.*", retention: keep \}\n  unsorted:/);
     expect(parseKinds(text, "k").kinds.dataset.describe).toBe(dataset.describe);
     expect(text.split("\n").length).toBe(DEFAULT_KINDS_YAML.split("\n").length + 1);
   });
 
   it("writes a retention with days, even when it puts waiting documents on the delete list", () => {
     addItem(w.ctx, w.put("alpha/x/a.csv", "a", 40), { proposeKind: "dump" });
-    expect(act("newKind", { name: "dump", describe: "Dumps", group: "short", retention: { fallback_days: 7, then: "delete" } }).ok).toBe(true);
+    expect(act("newKind", { name: "dump", describe: "Dumps", group: "throwaway", retention: { fallback_days: 7, then: "delete" } }).ok).toBe(true);
     expect(yamlText()).toContain("retention: { fallback_days: 7, then: delete } }");
   });
 

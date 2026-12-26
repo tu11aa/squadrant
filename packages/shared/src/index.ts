@@ -6,6 +6,7 @@ export * from "./effort.js";
 export * from "./knowledge.js";
 export * from "./workspace.js";
 export * from "./planner.js";
+export * from "./document-root.js";
 export * from "./router-model.js";
 export * from "./dashboard-panel.js";
 export * from "./types/runtime.js";

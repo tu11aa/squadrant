@@ -10,10 +10,11 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 
 | When | Action |
 |---|---|
-| Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
+| Your plan is ready and you want a yes | `report.plan-ready` with a short note, `path` if it is written down, `proto` if there is a prototype, and a short `handoff`: the decisions, the dead ends and the first step to build. Then ask in this tab and end your turn |
 | The operator said yes to the plan here | `task.accept-plan`. Then do what the reply says: build, or end your turn so that your context is compacted first |
 | You need a decision | `report.ask` with the question. Ask it here too, with options and your recommendation, and end your turn |
-| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` and a short `title`, right away. The operator looks for it on the card, not in this chat |
+| You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` (or the `path` of a local file or folder) and a short `title`, right away. The operator looks for it on the card, not in this chat |
+| Your task and another card of the project belong together | `task.attach` on your own card with the other one as `card`. Both sessions are told about each other. It orders nothing |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report) and `pr` (the URL) |
 | After that report the operator typed "done" here | `task.done` on your own card. Write your last line first: the session closes once the project's Done workflow is through |
 | It cannot be done | `report.gave-up` with the reason |
@@ -22,12 +23,17 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 
 - all work committed, and `squadrant verify` green for that commit (when the repo has `.squadrant/verify.json`);
 - a live check: pass the folder or report of the run as `liveCheck`. When one makes no sense (docs, a refactor), pass the reason as `noLiveCheck`; the operator sees it on the card;
-- a pull request that is open already has the newest commit and its checks passed. None is needed: Done opens it where the project is set up so. Then pass `prText`, a file outside the worktree with the title in the first line and the body below. Other people may read it, so nothing private;
+- no conflict with the base branch. When there is one, merge the base into your branch and solve it; never rebase, never force a push;
+- a text for the pull request: pass `prText`, a file outside the worktree with the title in the first line and the body below. Other people may read it, so nothing private. Do not push or open the pull request yourself where the project does that: its steps before review, or Done, do. Only in a project without steps before review a pull request that is open already must have the newest commit and passed checks;
 - work in another worktree than your session's folder: pass `worktree`.
 
 Work without commits (research, a plan) needs none of this.
 
-**A step of Done.** After the operator said done, squadrant may give you one step of the project's Done workflow. That message carries the operator's word for that step and nothing else. Do it, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
+**After "finished": the steps before review.** When the report is taken, the project's own steps may run before the operator is asked: push, a draft pull request, the checks, a review. You wait; there is nothing to report meanwhile. **If a step fails you are told**, with the step, the end of its output, the file with all of it, and the files that conflict when the base moved. That message is your work order: solve it in your worktree and report finished again, with the same fields. Everything then runs from the start. If nothing has to change on your side (an outage), just report again. If you cannot solve it, `report.ask` or `report.gave-up`. The same happens when a step of Done fails after the operator said done: their "done" stands, and Done goes on by itself once the work passed again, so do not ask for it a second time. At the third failure in a row the operator decides.
+
+**A step for you.** A project's step can be an instruction for your session, before review or at Done. The message says which. Do only that, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
+
+**A prototype with the plan.** When the task changes what the operator sees, show a prototype with the plan: build it at the path `squadrant workspace new --kind proto --project <project> --title "<title>"` prints (a page, or a folder with an `index.html`) and pass it as `proto`.
 
 Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
 

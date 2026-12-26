@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { createWorkspaceTick, maybeSpawnWorkspaceReconcile, RECONCILE_EVERY_MS } from "../workspace-tick.js";
+import { createWorkspaceTick, maybeSpawnWorkspaceReconcile, RECONCILE_EVERY_MS, runWorkspaceReconcile } from "../workspace-tick.js";
 
 const HOUR = 3_600_000, NOW = 1_800_000_000_000;
 const deps = (lastRun: () => number | null, exists = true) => ({ now: () => NOW, catalogExists: () => exists, lastRun: vi.fn(lastRun), spawn: vi.fn(), log: vi.fn() });
@@ -43,5 +43,18 @@ describe("maybeSpawnWorkspaceReconcile", () => {
   it("the daemon runs it on the 60 s tick", () => {
     const daemon = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "squadrantd.ts"), "utf-8");
     expect(daemon.slice(daemon.indexOf("knowledgeTick: async"))).toContain("workspaceTick()");
+  });
+});
+
+describe("runWorkspaceReconcile", () => {
+  it("runs the command in a child, recorded as the dashboard, and rejects with its last line when it fails", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sq-child-"));
+    const cli = join(root, "cli.cjs");
+    writeFileSync(cli, `const a = process.argv.slice(2).join(" ");
+      if (a !== "workspace reconcile --by dashboard") { console.error(a); process.exit(1); }`);
+    await expect(runWorkspaceReconcile(cli)).resolves.toBeUndefined();
+    writeFileSync(cli, `console.error("a warning\\ndatabase is locked"); process.exit(1);`);
+    await expect(runWorkspaceReconcile(cli)).rejects.toThrow(/^database is locked$/);
+    rmSync(root, { recursive: true, force: true }); // the directory this test made just above
   });
 });

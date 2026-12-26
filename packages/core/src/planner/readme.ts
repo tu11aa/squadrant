@@ -15,24 +15,32 @@ squadrant writes this file and keeps it current, so do not edit it. Everything e
 | A task's own copies: brief, result, messages, pull request text | \`<project>/tasks/<id>/\` |
 | Daily logs | \`<project>/daily/\` |
 
-## What Done does
+## Before review, and Done
 
-When you mark a task done, squadrant runs the steps in the project's \`done.yaml\`, one after the other. The card stands dashed in the Done column until the last one is through. Then the task is done and its session closes.
+A task passes three stages on its way out. The project's \`done.yaml\` says what the second and the third do.
+
+| | 1. Local gate | 2. Before review (\`pre-done:\`) | 3. Done (\`done:\`) |
+|---|---|---|---|
+| Starts when | the session reports its work finished | the local gate passed | you mark the task done |
+| Does | checks the work on this machine | your steps: push, open a draft pull request, wait for the checks, a review | your steps: merge |
+| The card | In progress | dashed in "Waiting for you", with the steps; it does not count there yet | dashed in the Done column, with the steps |
+| Passed | the steps before review start | the card turns solid: now you are asked to look at it | the task is done and its session closes |
 
 The easy way to set it up or change it: say "set up the done workflow" in a session of the project. It asks what you want and writes the file.
 
-No file, or a file that says \`workflow: ignore\`: Done only marks the task done.
+No file, or a file that says \`workflow: ignore\`: nothing runs before review, and Done only marks the task done. A list you leave out runs nothing.
 
-### Example: a project of your own, merge at once
+### Example: a project of your own, checks first, merge at Done
 
 \`\`\`yaml
-steps:
+base: develop
+pre-done:
   - name: Push the branch
     run: git push -u origin HEAD
-  - name: Open the pull request
+  - name: Open a draft pull request
     run: |
       test "$(gh pr view --json state --jq .state 2>/dev/null)" = OPEN ||
-        gh pr create --base "$SQUADRANT_BASE" --title "$SQUADRANT_PR_TITLE" --body-file "$SQUADRANT_PR_BODY"
+        gh pr create --draft --base "$SQUADRANT_BASE" --title "$SQUADRANT_PR_TITLE" --body-file "$SQUADRANT_PR_BODY"
   - name: Wait for CI
     # GitHub needs a moment after a push before it lists the checks.
     run: |
@@ -41,22 +49,37 @@ steps:
       done
       gh pr checks --required --watch --fail-fast
     timeout: 30m
+done:
   - name: Merge
     run: |
       test "$(gh pr view --json isDraft --jq .isDraft)" = false || gh pr ready
       gh pr merge --merge --match-head-commit "$SQUADRANT_SHA"
 \`\`\`
 
-### Example: a team project, ask for a review
+So the pull request and its checks are there before you look, a conflict shows early, and Done takes seconds.
+
+### Example: a review before you look
+
+A reviewer with fresh eyes fits as a step before review. As a command it exits with an error when it has findings, and what it printed goes to the task's session:
 
 \`\`\`yaml
-steps:
+pre-done:
+  - name: Review
+    run: ./scripts/review.sh "$SQUADRANT_BASE"
+    timeout: 20m
+\`\`\`
+
+### Example: a team project, ask for a review at Done
+
+\`\`\`yaml
+pre-done:
   - name: Push the branch
     run: git push -u origin HEAD
   - name: Open a draft pull request
     run: |
       test "$(gh pr view --json state --jq .state 2>/dev/null)" = OPEN ||
         gh pr create --draft --base "$SQUADRANT_BASE" --title "$SQUADRANT_PR_TITLE" --body-file "$SQUADRANT_PR_BODY"
+done:
   - name: Ready, and ask for a review
     session: |
       Mark this pull request ready, request the usual reviewer, and send them a short message.
@@ -66,7 +89,9 @@ steps:
 
 ### The file
 
-\`steps:\` is the list. \`base: <branch>\` beside it names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to. When two are equally near, it asks for \`base:\`.
+\`pre-done:\` and \`done:\` are the two lists. \`steps:\` is the old name of \`done:\` and still works. \`base: <branch>\` beside them names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to. When two are equally near, it asks for \`base:\`.
+
+The steps before review do not run for work without commits, nor for a crew of a captain: its work goes to its captain.
 
 ### A step
 
@@ -90,23 +115,31 @@ A command can use these variables. Always put them in double quotes.
 
 ### When a step fails
 
-The card goes to "Waiting for you" with the end of the output. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. Write each command so that it can run twice. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
+The same before review and at Done: the task's session is told, with the step, the end of its output, the file with all of it, and the files that conflict when the base moved. The card is In progress again and says what is being solved. The session solves it and reports finished again; then the local gate and the steps before review run from the start. Write each command so that it can run twice.
 
-No step runs when the branch is not as it was checked: other commits, files that are not committed, another branch. Send the work back then, and it is checked again. Only a \`session\` step may add commits. Nothing ever runs from develop, main, master, the remote's default branch or the base itself.
+After a failed Done your word stands: when the work passed again, Done goes on by itself. Send the work back, drop it or move the card, and you are asked again.
 
-When the pull request of the branch is merged already, with exactly the checked commit, there is nothing to run and the task is done.
+You decide only when the session cannot: it asks or gives up, a step it was given itself failed, or a step failed the third time in a row. Then the card is in "Waiting for you" with the end of the output. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
+
+No step runs when the branch is not as it was checked: other commits, files that are not committed, another branch. Only a \`session\` step may add commits. Nothing ever runs from develop, main, master, the remote's default branch or the base itself.
+
+When the pull request of the branch is merged already, with exactly the checked commit, there is nothing to run.
+
+### Conflicts with the base
+
+squadrant looks for a conflict when the work is reported finished, before the first step of each list, after a step failed, and while a card waits for you: every five minutes, and right after another task's Done went through. It asks git only and changes nothing in the worktree. On a conflict the session merges the base into its branch and reports again. It never rebases and never forces a push.
 
 ### Test your file
 
-\`squadrant task workflow --project <project>\` reads the file and shows the steps. It runs nothing.
+\`squadrant task workflow --project <project>\` reads the file and shows both lists. It runs nothing.
 
-## When a task may wait for your Done
+## The local gate
 
-A session can report its work finished only when it is committed, \`squadrant verify\` is green for that commit (in a project that uses it), it was checked on the running product or the session says why not, and the checks of its pull request passed, if there is one. Work without commits, such as research, is not checked and runs no steps.
+A session can report its work finished only when it is committed, \`squadrant verify\` is green for that commit (in a project that uses it), it was checked on the running product or the session says why not, and it does not conflict with the base. In a project without steps before review, the checks of its pull request must have passed too, if there is one; with them, those steps push and wait for the checks. What the gate misses is told to the session and stands on the card. Work without commits, such as research, is not checked and runs no steps.
 `;
 
 /** What the commander is told, once per project. */
-export const ASK_ABOUT_DONE = `This project has no Done workflow yet: marking a task done only marks it done. Ask the operator once, now or with your next answer: "What should happen when you mark a task done here?" Offer: merge it into the base branch; open a pull request; make the pull request ready and ask someone for a review; nothing. If they choose one, use the skill squadrant:done-workflow to write the project's done.yaml (this is the one file you may write). If they say nothing about it or "nothing", do nothing: the choice is recorded as "ignore" already, and they are not asked again.`;
+export const ASK_ABOUT_DONE = `This project has no Done workflow yet: nothing runs before the operator is asked to look at finished work, and marking a task done only marks it done. Ask the operator once, now or with your next answer: "What should run before you are asked to review a task here, and what when you mark it done?" Offer: before review, push it, open a draft pull request and wait for the checks, then merge at Done; only merge at Done; make the pull request ready and ask someone for a review; nothing. If they choose one, use the skill squadrant:done-workflow to write the project's done.yaml (this is the one file you may write). If they say nothing about it or "nothing", do nothing: the choice is recorded as "ignore" already, and they are not asked again.`;
 
 export function writeReadme(docsRoot: string): void {
   const file = join(docsRoot, "README.md");

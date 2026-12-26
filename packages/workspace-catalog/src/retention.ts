@@ -22,6 +22,16 @@ export function expiresAt(item: Item, kinds: Kinds): Date | null {
   return new Date(countsFrom(item) + r.fallback_days * DAY);
 }
 
+/** When an item gets on the delete list. null = never. */
+export function deletesAt(item: Item, kinds: Kinds): Date | null {
+  const r = retentionOf(kinds, item.kind);
+  if (r === "keep") return null;
+  if (r.then === "delete") return expiresAt(item, kinds);
+  if (r.delete_days === undefined) return null;
+  const from = item.closedAt && r.closed_days !== undefined ? Date.parse(item.closedAt) : countsFrom(item);
+  return new Date(from + r.delete_days * DAY);
+}
+
 /** The moment an item that was never closed counts its days from. */
 export const countsFrom = (item: Item) => Math.max(Date.parse(item.createdAt), Date.parse(item.updatedAt));
 
@@ -31,10 +41,14 @@ function isOver(ctx: Ctx, item: Item): boolean {
   return end !== null && end <= ctx.now() && Date.parse(item.updatedAt) <= end.getTime();
 }
 
+function isDue(ctx: Ctx, item: Item): boolean {
+  const at = deletesAt(item, ctx.kinds);
+  return at !== null && at <= ctx.now() && isOver(ctx, item);
+}
+
 /** On the delete list as far as the catalog knows; sweep looks at the disk again before it acts. */
 export function isDeletable(ctx: Ctx, i: Item): boolean {
-  const r = retentionOf(ctx.kinds, i.kind);
-  return i.status === "expired" && i.mode === "managed" && !i.missing && r !== "keep" && r.then === "delete" && isOver(ctx, i);
+  return i.status === "expired" && i.mode === "managed" && !i.missing && isDue(ctx, i);
 }
 
 export function formatSize(b: number): string {
@@ -109,7 +123,7 @@ export function reconcile(ctx: Ctx): { scan: ScanReport; expired: number; restor
   return { scan: report, expired, restored, summary };
 }
 
-/** Lists what may go; with apply, in a terminal, deletes it (only: just these ids, the ones the operator saw). The only code in the package that removes a catalogued file. */
+/** Lists what may go; with apply, in a terminal, deletes it (only: just these ids, the ones the operator saw). With deleteItem, the only code in the package that removes a catalogued file. */
 export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean; only?: ReadonlySet<string> }): { items: Item[]; bytes: number; deleted: number } {
   if (o.apply && !o.isTTY) throw new Error("sweep --apply must be run by the operator in a terminal");
   const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
@@ -127,10 +141,27 @@ export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean; only?: Read
   return { items, bytes: items.reduce((a, i) => a + (i.size ?? 0), 0), deleted };
 }
 
+/**
+ * The operator's Delete on one document, whatever its kind or age: what is on disk is removed for good, outside the
+ * workspace too. A link, or a document whose file is already gone, only leaves the catalog.
+ */
+export function deleteItem(ctx: Ctx, i: Item): void {
+  if (i.mode !== "url" && fs.lstatSync(i.location, { throwIfNoEntry: false })) {
+    const at = locate(ctx, i.location);
+    if (at?.location !== i.location || at.rel === at.root.project) throw new Error(`${i.location} is not a document inside a known folder; delete it by hand`);
+    if (at.root.files) throw new Error("A squadrant module keeps this file; it can only be read here");
+    const inside = ctx.store.list({ status: ["current", "superseded", "expired"] })
+      .filter((x) => x.id !== i.id && x.location.startsWith(i.location + path.sep)).length;
+    if (inside) throw new Error(`This folder holds ${inside} other document${inside === 1 ? "" : "s"}; delete ${inside === 1 ? "it" : "them"} first`);
+    fs.rmSync(i.location, { recursive: true });
+  }
+  ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { bytes: i.size ?? 0 });
+}
+
 /** The disk may know more than the catalog: still at its own place under a root, and not modified after it expired. */
 function untouchedOnDisk(ctx: Ctx, i: Item): boolean {
   const at = locate(ctx, i.location);
   if (!fs.existsSync(i.location) || at?.location !== i.location || at.mode !== "managed" || at.rel === at.root.project) return false;
   const mtime = fingerprint(i.location).mtime.toISOString();
-  return isOver(ctx, mtime > i.updatedAt ? { ...i, updatedAt: mtime } : i);
+  return isDue(ctx, mtime > i.updatedAt ? { ...i, updatedAt: mtime } : i);
 }

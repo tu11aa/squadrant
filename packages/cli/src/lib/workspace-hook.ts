@@ -10,6 +10,7 @@ import { detectTrailingQuestion } from "@squadrant/agents";
 import {
   actor, addItem, allRoots, catalogExists, folderOf, isSkipped, loadKinds, locate, newDocuments, openStore, requireSqlite, type Ctx, type Item, type Kinds, type Place,
 } from "@squadrant/workspace-catalog";
+import { documentRoots } from "./document-roots.js";
 import { thisHookIsChildClaude } from "./captain-own-session.js";
 
 export const WORKSPACE_HOOK_SUB = "workspace-record";
@@ -29,11 +30,12 @@ export function recordWrittenFile(payload: unknown, env: NodeJS.ProcessEnv): str
     const config = loadConfig();
     const quiet = config.defaults?.documentSuggestions === "off";
     const kinds = loadKinds(undefined, { create: false });
-    const roots = allRoots(kinds, Object.keys(config.projects));
+    const projects = Object.keys(config.projects);
+    const roots = allRoots(kinds, projects, documentRoots(projects));
     const session = typeof p?.session_id === "string" && p.session_id ? p.session_id : undefined;
     const at = locate({ roots }, file);
     if (!at) return quiet || !session ? undefined : tempHint(file, session);
-    if (isSkipped(at.rel, at.mode)) return;
+    if (isSkipped(at.rel, at.mode, at.root)) return;
     const store = openStore(undefined, { busyMs: BUSY_MS });
     try {
       let created = false;
@@ -117,10 +119,10 @@ export const TURN_END_HOOK_SUB = "workspace-turn-end";
 /** SessionStart hook, its own command, so its text has its own limit. */
 export const WORKSPACE_START_HOOK_SUB = "workspace-session-start";
 
-/** The project of a captain, crew or side session; undefined for every other session. */
+/** The project of the session: a crew's or side session's own, else the one whose folder the session runs in (#1339). */
 function squadrantProject(env: NodeJS.ProcessEnv, config: SquadrantConfig): string | undefined {
   const p = env.SQUADRANT_CREW_TASK_ID ? env.SQUADRANT_CREW_PROJECT : env.SQUADRANT_SIDE_NAME ? env.SQUADRANT_SIDE_PROJECT
-    : env.SQUADRANT_ROLE === "captain" ? resolveCurrentProject(config) : undefined;
+    : resolveCurrentProject(config);
   return p && Object.hasOwn(config.projects, p) ? p : undefined;
 }
 
@@ -195,15 +197,17 @@ function madeBy(calls: () => Call[], project: string, since: number) {
 const MAX_ASKED = 10;
 
 /**
- * The reason to keep a captain, crew or side session going once: documents it made or changed since its last turn end,
+ * The reason to keep a project's session going once: documents it made or changed since its last turn end,
  * in any project, that nobody could sort, or that lie outside artifacts/. undefined = let it stop, also on any error.
- * A document is asked about once per session; a turn that this check already prolonged always ends.
+ * A document is asked about once per session; a turn that this check already prolonged always ends. A turn that ends
+ * on a question only records.
  */
 export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild: () => boolean = thisHookIsChildClaude): string | undefined {
   try {
     const p = payload as { session_id?: unknown; transcript_path?: unknown; stop_hook_active?: unknown; agent_id?: unknown; last_assistant_message?: unknown } | null | undefined;
     if (typeof p?.session_id !== "string" || !p.session_id || typeof p.transcript_path !== "string" || p.stop_hook_active === true || p.agent_id !== undefined || !catalogExists()) return;
-    if (typeof p.last_assistant_message === "string" && detectTrailingQuestion(p.last_assistant_message)) return; // it waits for an answer: look at the next turn end
+    // It waits for an answer: record now, so the author is not lost to a scan, and ask at the next turn end.
+    const waiting = typeof p.last_assistant_message === "string" && Boolean(detectTrailingQuestion(p.last_assistant_message));
     const config = loadConfig();
     const project = squadrantProject(env, config);
     if (config.defaults?.documentTurnCheck === "off" || !project) return;
@@ -215,8 +219,9 @@ export function turnEndReason(payload: unknown, env: NodeJS.ProcessEnv, isChild:
       let calls: Call[] | undefined;
       const mine = madeBy(() => (calls ??= toolCalls(p.transcript_path as string)), project, since);
       const docs = store.transaction(() => {
-        const made = newDocuments(ctx, since, session, mine);
-        store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
+        const made = newDocuments(ctx, since, session, mine, { ask: !waiting });
+        // Not moved while waiting, so the next check looks at the same stretch again.
+        if (!waiting) store.setState(key, new Date().toISOString()); // after recording, so what was recorded now is not new next time
         return made;
       });
       return docs.length && !isChild() ? turnEndText(docs, kinds) : undefined;
@@ -241,7 +246,7 @@ function turnEndText(docs: (Item & { rel: string })[], kinds: Kinds): string {
 
 const START_MAX = 2500;
 
-/** What a captain, crew or side session should know about saving documents: how to ask for a place, the kinds, the project's features. */
+/** What a project's session should know about saving documents: how to ask for a place, the kinds, the project's features. */
 export function sessionStartText(payload: unknown, env: NodeJS.ProcessEnv): string | undefined {
   try {
     if ((payload as { source?: unknown } | null | undefined)?.source === "resume" || !catalogExists()) return; // a resumed session has it already
@@ -251,6 +256,7 @@ export function sessionStartText(payload: unknown, env: NodeJS.ProcessEnv): stri
     const kinds = loadKinds(undefined, { create: false }), features = Object.hasOwn(kinds.features, project) ? kinds.features[project] : [];
     const text = [
       `To save a document, ask for its place and write there: squadrant workspace new --kind <kind> --project ${project} --title "<title>"${features.length ? " [--feature <feature>]" : ""}. The workspace skill has the rest.`,
+      "Classify by the one question the document answers, never its topic or file format. Before the work (which option? what and how? in what order?), after it (what was found? what was chosen? does it pass?), from outside, or throwaway? Unsure: leave it unsorted; a wrong kind is worse.",
       `Kinds: ${Object.entries(kinds.kinds).filter(([k]) => k !== "unsorted").map(([k, d]) => `${k} (${d.describe.length > 80 ? d.describe.slice(0, 79) + "…" : d.describe})`).join("; ")}`,
       ...(features.length ? [`Features of ${project}: ${features.join(", ")}`] : []),
     ].join("\n");

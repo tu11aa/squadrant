@@ -32,12 +32,12 @@ layer.addEventListener("click",e=>{if(e.target===layer&&downOn===layer&&!started
 function consequence(kind,list){
  const r=K[kind].retention,linked=list.filter(i=>i.mode==="linked").length;
  if(r==="keep")return "<b>Kept.</b> It stays for good.";
- if(r.then==="hide")return "<b>Hidden after "+r.fallback_days+" days</b> without a change. The file stays on disk.";
- return "<b>On the delete list after "+r.fallback_days+" days</b> without a change"+(r.closed_days?", or "+r.closed_days+" days after its work closes":"")+". Nothing is deleted until you run sweep."+oldWarn(r,list)+(linked?" Files outside the workspace are never deleted.":"");
+ if(r.then==="hide")return "<b>Hidden after "+r.fallback_days+" days</b> without a change"+(r.closed_days?", or "+r.closed_days+" days after its work closes":"")+". "+(r.delete_days?"On the delete list at "+r.delete_days+" days. Nothing is deleted until you run sweep."+oldWarn(r.delete_days,list)+(linked?" Files outside the workspace are never deleted.":""):"The file stays on disk.");
+ return "<b>On the delete list after "+r.fallback_days+" days</b> without a change"+(r.closed_days?", or "+r.closed_days+" days after its work closes":"")+". Nothing is deleted until you run sweep."+oldWarn(r.fallback_days,list)+(linked?" Files outside the workspace are never deleted.":"");
 }
 /** Retention counts from the last change, so old files are due as soon as they get a delete kind. */
-function oldWarn(r,list){
- const over=list.filter(i=>i.quiet>r.fallback_days).length;
+function oldWarn(days,list){
+ const over=list.filter(i=>i.quiet>days).length;
  return over?' <span class="warnline">'+(list.length===1?"This one is already "+list[0].quiet+" days old":over+" of "+list.length+" are already older than that")+': on the list at the next daily check.</span>':"";
 }
 
@@ -47,14 +47,14 @@ function kindForm(el,done,cancel,preset){
  el.innerHTML='<h2>New kind</h2><form class="f" id="kf">'+
  '<label>Name<input id="kn" autocomplete="off" placeholder="dataset" value="'+esc(preset||"")+'"></label>'+
  '<label>What it is<input id="kd" autocomplete="off" placeholder="Data files you work from"></label>'+
- '<label>Group<select id="kg">'+G.concat(Object.keys(D.groups).filter(g=>!G.includes(g))).filter(g=>g!=="unsorted").map(g=>'<option value="'+g+'"'+(g==="records"?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
+ '<label>Group<select id="kg">'+G.concat(Object.keys(D.groups).filter(g=>!G.includes(g))).filter(g=>g!=="unsorted").map(g=>'<option value="'+g+'"'+(g==="records"||g==="outside"?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
  '<label>How long to keep<span class="row2"><select id="kr"><option value="keep">Keep for good</option><option value="hide">Hide from search after</option><option value="delete">Put on the delete list after</option></select><input id="ky" type="number" min="1" value="30" hidden><span id="kyl" hidden>days</span></span></label>'+
  '<p class="sub" id="kwt" hidden></p>'+
  '<div class="line">Adds this line to kinds.yaml:<code id="kp"></code></div>'+
  '<div class="err" id="ke" role="alert"></div><div class="foot"><button type="button" class="btn" id="kx">Cancel</button><button class="btn primary">Add kind</button></div></form>';
  const q=s=>el.querySelector(s);
  const value=()=>({name:q("#kn").value.trim(),describe:q("#kd").value.trim(),group:q("#kg").value,retention:q("#kr").value==="keep"?"keep":{fallback_days:Math.max(1,+q("#ky").value||1),then:q("#kr").value}});
- const sync=()=>{const v=value();q("#ky").hidden=q("#kyl").hidden=v.retention==="keep";q("#kp").textContent=yamlKind(v.name||"name",v);const w=v.name?waiting(v.name):[];q("#kwt").hidden=!w.length;q("#kwt").innerHTML=plural(w.length,"document")+" waiting for this kind will be sorted as it."+(v.retention.then==="delete"?oldWarn(v.retention,w):"")};
+ const sync=()=>{const v=value();q("#ky").hidden=q("#kyl").hidden=v.retention==="keep";q("#kp").textContent=yamlKind(v.name||"name",v);const w=v.name?waiting(v.name):[];q("#kwt").hidden=!w.length;q("#kwt").innerHTML=plural(w.length,"document")+" waiting for this kind will be sorted as it."+(v.retention.then==="delete"?oldWarn(v.retention.fallback_days,w):"")};
  el.querySelector("#kf").oninput=sync;sync();
  let busy=false;
  q("#kf").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const v=value(),r=await call("newKind",v);busy=false;if(!r.ok){q("#ke").textContent=r.message;return}
@@ -251,8 +251,12 @@ const newerOptions=i=>ITEMS.filter(x=>x!==i&&x.status==="current"&&!x.inbox&&!x.
 function moreHtml(i){
  const r=K[i.kind]&&K[i.kind].retention,edit=!i.missing&&i.status!=="deleted";
  const more=(!i.inbox&&i.status!=="superseded"&&i.status!=="deleted"?'<p class="lbl">Replaced by a newer one?</p><div class="row2"><input id="ro" list="rl" placeholder="Type to find the newer document" aria-label="Newer document" autocomplete="off"><datalist id="rl">'+newerOptions(i).map(x=>'<option value="'+esc(label(x))+'">').join("")+'</datalist><button class="btn" id="rb">Mark replaced</button></div>':"")+
-  (edit&&r&&r!=="keep"&&r.closed_days&&!i.closedAt?'<p class="lbl">Work finished? It goes on the delete list '+r.closed_days+' days after closing. No undo.</p><button class="btn" id="cl">Close it</button>':"");
+  (edit&&r&&r!=="keep"&&r.closed_days&&!i.closedAt?'<p class="lbl">Work finished? It '+(r.then==="hide"?"is hidden from search ":"goes on the delete list ")+r.closed_days+' days after closing'+(r.delete_days?" and goes on the delete list at "+r.delete_days:"")+'. No undo.</p><button class="btn" id="cl">Close it</button>':"");
  return more?'<details class="fold"><summary>More</summary>'+more+'<div class="err" id="xe" role="alert"></div></details>':""}
+/** Beside Open: show the file in its folder, and delete the document for good. */
+function fileButtons(i){
+ if(i.status==="deleted")return "";
+ return (i.unit!=="url"&&!i.missing?'<button class="btn" id="rv">Open in Finder</button>':"")+'<button class="btn danger" id="rm">Delete</button>'}
 /** An unsorted document: the likely kinds, one click each. */
 function sortingHtml(i){
  const chip=k=>'<button class="pick" data-pick="'+k+'" style="--c:'+color(K[k].group)+'">'+ico(D.groups[K[k].group].icon,13)+esc(k)+(k===i.proposed?' <small>guess</small>':"")+'</button>';
@@ -261,7 +265,7 @@ function sortingHtml(i){
 function short(k,i){
  const r=K[k].retention;
  if(r==="keep")return "Kept for good";
- if(r.then==="hide")return "Hidden after "+r.fallback_days+" days without a change";
+ if(r.then==="hide")return "Hidden after "+r.fallback_days+" days without a change"+(r.closed_days?", or "+r.closed_days+" after its work closes":"")+(r.delete_days&&i.mode!=="linked"?"; delete list at "+r.delete_days:"");
  if(i.mode==="linked")return "Never deleted, it is outside the workspace";
  return "Delete list after "+r.fallback_days+" days"+(r.closed_days?", or "+r.closed_days+" after its work closes":"");
 }
@@ -270,6 +274,15 @@ const likely=i=>{const l=i.unit==="url"?["link"]:LIKELY[(i.location.match(/\.(\w
 /** What the drawer can change. Called after it is drawn; edit is false for a missing or deleted document. */
 function wireDrawer(i,edit){
  const d=$("#drawer"),q=s=>d.querySelector(s),note=i.meta.note||"";
+ if(q("#rv"))q("#rv").onclick=async()=>{await call("reveal",{id:i.id});flash=null};
+ if(q("#rm"))q("#rm").onclick=()=>{
+  if(q("#rmyes"))return;
+  const what=i.unit==="url"?"Removes this link from the catalog.":i.missing?"The file is already gone; this removes it from the catalog.":"Deletes "+(i.unit==="folder"?"this folder and everything in it":"this file")+" from disk for good. It does not go to the Trash, and there is no undo.";
+  q(".acts2").insertAdjacentHTML("afterend",'<div class="confirm" role="alert"><p>'+what+(i.unit==="url"?"":" <code>"+esc(i.location)+"</code>")+'</p><div class="row2"><button class="btn danger" id="rmyes">Delete</button><button class="btn" id="rmno">Cancel</button></div><div class="err" id="rme"></div></div>');
+  const box=q("#rmyes").closest(".confirm");
+  q("#rmno").onclick=()=>{box.remove();q("#rm").focus()};
+  q("#rmyes").onclick=async()=>{q("#rmyes").disabled=true;const res=await call("delete",{id:i.id});if(res.ok)return reload();q("#rme").textContent=res.message;q("#rmyes").disabled=false};
+  q("#rmno").focus()};
  if(i.unit!=="url"&&!i.missing&&i.status!=="deleted")loadPreview(i.id).then(p=>{
   const at=q(".ov");if(!at||d.dataset.id!==i.id)return;
   const html=p.image?picture(i):p.rows?'<table>'+p.rows.map((r,n)=>'<tr>'+r.map(c=>(n?'<td>':'<th>')+esc(c)).join("")).join("")+'</table>':p.para?'<p>'+esc(p.para)+'</p>':"";
@@ -280,7 +293,7 @@ function wireDrawer(i,edit){
  const pick=(k,box)=>{
   const old=d.querySelector(".confirm");if(old)old.remove();
   const rk=K[k].retention;
-  if(rk==="keep"||rk.then!=="delete"||i.mode==="linked")return apply(k);
+  if(rk==="keep"||(rk.then!=="delete"&&!rk.delete_days)||i.mode==="linked")return apply(k);
   box.insertAdjacentHTML("afterend",'<div class="confirm" role="alert"><p>'+consequence(k,[i])+'</p><div class="row2"><button class="btn sure" id="yes">Set as '+esc(k)+'</button><button class="btn" id="no">Cancel</button></div></div>');
   q("#yes").onclick=()=>apply(k);q("#no").onclick=()=>{q(".confirm").remove();box.focus()};q("#yes").focus()};
  const menu=(open,from)=>{const m=q("#km"),b=q("#kb");if(!m)return;m.hidden=!open;b.setAttribute("aria-expanded",open);
@@ -400,5 +413,5 @@ function after(s){
  const b=document.createElement("button");b.id="undo";b.textContent="Undo";t.classList.add("act");t.appendChild(b);
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
  b.onclick=async()=>{off();const r=u.also?await call("also",{id:u.id,projects:u.also}):u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
-ACT={openSort,sortingHtml,moreHtml,wireDrawer,restore,after};
+ACT={openSort,sortingHtml,fileButtons,moreHtml,wireDrawer,restore,after};
 `;

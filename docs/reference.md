@@ -62,7 +62,7 @@ guided first run — come back here when you need the details.
 | `squadrant captain open [project] [--name <name>] [--brief <text>\|--brief-file <path>]` | Open a new tab with a captain without a task. |
 | `squadrant commander on\|off <project>` / `commander status` | Run the commander in the project's captain slot, or go back to one captain. Off by default. This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
 | `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
-| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `list` / … | Goals of the day, the week and the month. |
+| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
@@ -75,7 +75,7 @@ guided first run — come back here when you need the details.
 | `squadrant projects add <name> <path>` | Register a project (creates `~/squadrant/workspace/<name>/`; no Obsidian spoke scaffold since #983) |
 | `squadrant projects remove <name>` | Unregister a project |
 | `squadrant dashboard [--once]` | Print a one-shot status grid for all projects to the terminal. |
-| `squadrant dashboard --web [--port <n>] [--interval <s>]` | Serve the [web dashboard](#web-dashboard) on 127.0.0.1 (default port 7878). |
+| `squadrant dashboard --web [--port <n>] [--interval <s>]` | Serve the [web dashboard](#web-dashboard) on 127.0.0.1 (default port 7878). The daemon already [does this](#starts-with-the-daemon-1301). |
 | `squadrant dashboard --pane [--direction <dir>] [--interval <s>]` | Open a refreshing sidebar pane in the current cmux workspace. |
 | `squadrant dashboard sync-hub [--json]` | Mirror spoke `status.md` files into `{hubVault}/projects/` for Obsidian Dataview. |
 | `squadrant runtime status <project>` | Check if a project's workspace is open |
@@ -85,7 +85,7 @@ guided first run — come back here when you need the details.
 | `squadrant workspace add <path\|url> [--kind] [--project] [--title] [--meta k=v] [--feature <f>] [--also <project\|group>] [--supersedes <id>] [--propose-kind <name>]` | Register a file, folder or link, or update what the catalog says about it. Prints the id. |
 | `squadrant workspace find <words...> [--kind] [--project] [--feature] [--body] [--all] [--json]` | Find current documents, and the documents inside a folder that is one document; says how many replaced, expired or missing ones it left out. |
 | `squadrant workspace show <id> [--json]` | One document: details, versions, history. |
-| `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one. Moves no file. |
+| `squadrant workspace supersede <new> <old>` | Mark a document as replaced by a newer one; each is an id or a path. Moves no file. |
 | `squadrant workspace move <from> <to>` / `--list <file>` [`--apply`] [`--recent`] / `--undo <list>` | Move documents with their entries. Shows the plan; `--apply` moves and writes an undo list. |
 | `squadrant workspace close <id>` / `--pr <n>` / `--task <t>` | The work is done: start the retention clock. |
 | `squadrant workspace snapshot <id>` | Keep a copy of the current content before a large rewrite. |
@@ -93,7 +93,7 @@ guided first run — come back here when you need the details.
 | `squadrant workspace reconcile` | Scan, then expire what is past its time. The daemon runs it daily. |
 | `squadrant workspace sweep [--apply]` | List what may be deleted. `--apply` asks, then deletes; only in a terminal. |
 | `squadrant workspace kinds [--check <draft> \| --apply <draft> --checked <code>] [--replace <old=new>] [--allow-delete <n>] [--json]` | Documents per kind and per rule; check or apply a changed `kinds.yaml`. |
-| `squadrant workspace status [--json]` | Counts per kind, inbox, proposed kinds, size of the delete list. |
+| `squadrant workspace status [--json]` | Counts per kind, inbox, proposed kinds, size of the delete list, and what `kinds.yaml` lacks from the default kinds. |
 | `squadrant workspace open [--no-open]` | Write the Documents page to a file and open it. |
 | `squadrant notify <message>` | Send a message to the user via the configured notifier |
 | `squadrant projection emit [--scope user\|project] [--project <name>] [--target <name>] [--all]` | Emit squadrant rules + skills to Cursor/Codex/Gemini config files |
@@ -127,6 +127,22 @@ guided first run — come back here when you need the details.
 `squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have them; Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
+
+### Starts with the daemon (#1301)
+
+The daemon runs `squadrant dashboard --web` as a child process, so the page answers at <http://127.0.0.1:7878> after a daemon start with no other command, and stops with the daemon. A dashboard crash does not touch the daemon: it starts the child again, after 5 s and then up to 60 s apart while it keeps failing. `squadrant update` restarts the daemon, so the page runs the new version.
+
+| Setting (`~/.config/squadrant/config.json`) | Unset | Effect |
+|---|---|---|
+| `defaults.dashboard` | `"on"` | `"off"` stops the child. |
+| `defaults.dashboardPort` | `7878` | The port it serves on. |
+
+Both are read every 5 s, so no restart is needed: `squadrant config set defaults.dashboardPort 7979`.
+
+- **Port taken:** nothing else breaks. The daemon log gets one line, `squadrant doctor` warns, and the daemon keeps retrying, so the page comes up once the port is free. A dashboard you started by hand on the same port counts.
+- **Isolated daemon** ([`squadrant dev`](#dev-daemon-squadrant-dev-1046), any isolated `SQUADRANT_CONFIG`): it takes a free port, whatever `dashboardPort` says. `squadrant doctor` and the daemon log print the address.
+- **State:** `<stateRoot>/dashboard.json` holds what the running daemon last saw (serving, off, port taken, failing).
+- The [guards](#panel-actions) are the same as when it is started by hand: localhost only, origin and token checks on writes.
 
 ### Panels
 
@@ -796,12 +812,12 @@ KB spec K7 / §4 splits storage by lifecycle. Per-project exchange lives in **`~
 ```
 ~/squadrant/workspace/<project>/
   handoff.json            # live handoff (write-handoff.sh); read-handoff.sh archives it into handoffs/
-  captain-sessions.jsonl  # captain session registry (SessionStart hook, read by `handoff facts`)
   handoffs/               # archived handoffs, <date>[-N].json
   artifacts/              # documents, one folder per kind: see Workspace catalog below
 ```
 
 - `workspacePath(project)` in `@squadrant/shared` is the one helper. `SQUADRANT_WORKSPACE_DIR` overrides the root (`SQUADRANT_ARCHIVE_DIR` does the same for `~/squadrant/archive`).
+- The captain session registry (SessionStart hook; read by `handoff facts`, captain resume and the context meter) is system state: `<state root>/<project>/captain-sessions.jsonl` (#1338). One still in the workspace folder is read too, and the next captain session start or end moves it (never by a dev daemon that shares the real workspace).
 - `projects add` and `launch` create `handoffs/` and `artifacts/` only (#1292). Projects made earlier may still have `side-handoffs/` (older side-session records; new ones are reports in `artifacts/`, #1268) and an unused `inbox/` (the mailbox is in the state root); squadrant leaves both as they are. New projects get no Obsidian spoke scaffold (and no `status.md`, #538).
 - The scripts keep their argv: `write-handoff.sh`, `read-handoff.sh` and `record-side-handoff.sh` take a project name, a workspace path, or an old spoke path, and use only its basename as the project. (A custom `--spoke` path whose basename is not the project name maps to the wrong workspace dir.)
 - **`handoff facts` checkpoint and size.** The checkpoint is the newest of `workspace/<p>/handoffs/*.json` and the not-yet-archived `workspace/<p>/handoff.json` (by mtime), because facts runs before `read-handoff.sh` archives the live file. When the live file wins, the output reports `checkpoint.live: true` with `content: null` (the captain reads that file separately); an archived checkpoint is still printed in full (the fallback when no `handoff.json` exists). The captain startup contract reads the handoff with `squadrant handoff read` (below), not from `checkpoint.content` (#1155). The claude-mem section keeps `latestSessionSummary` and the 5 newest decisions, each text capped at 600 characters.
@@ -813,7 +829,8 @@ KB spec K7 / §4 splits storage by lifecycle. Per-project exchange lives in **`~
 
 | From | To |
 |---|---|
-| spoke `handoff.json`, `captain-sessions.jsonl`, `handoffs/`, `side-handoffs/` | `workspace/<p>/…` (a registry that already exists in the workspace gets the old lines appended; the old file is archived) |
+| spoke `handoff.json`, `handoffs/`, `side-handoffs/` | `workspace/<p>/…` |
+| spoke `captain-sessions.jsonl` | `<state root>/<p>/` (a registry that already exists there gets the old lines appended; the old file is archived) |
 | spoke `reports/ research/ findings/ recaps/ plans/ daily-logs/` | `workspace/<p>/artifacts/<kind>/` |
 | spoke `artifacts/` | `workspace/<p>/artifacts/` |
 | hub `CLAUDE.md`, `projects/*.md`, `daily-logs/`, `wiki/` + `learnings/` when they hold only scaffold files | `~/squadrant/archive/<date>/hub/…` |
@@ -866,7 +883,7 @@ The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadra
 | `.catalog/moves/` | The undo list of each `move --apply`. |
 | `.catalog/undone/` | Copies taken back with Undo after a drop on the page. |
 
-**Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). Older names and places keep working and are not renamed.
+**Where a document goes.** `<project>/artifacts/<kind folder>/<feature>-<title>-<YYYY-MM-DD>.<ext>`. `workspace new` prints that path, creates the folder and never answers a path that exists; `--no-date` is for a document that stays alive (a plan, a tracker, a tool). A title that already holds a date gets no second one. Older names and places keep working and are not renamed.
 
 **One document for more than one project.** A document keeps its one file and its home project (where the file is), and can also be for others: `add <path> --also <name>` (repeatable, adds to the list). `<name>` is a project, or a `group` from the config, which means every other project of that group; a project name wins over a group name. `find --project X` returns the documents at home in X and those also for X. `show` prints the list. Everything else (`scan`, `status`, retention, the Tree view's placing) goes by the home project. Stored as `also` in the document's metadata, names joined by a space.
 
@@ -874,13 +891,15 @@ The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadra
 
 | Part | Says |
 |---|---|
-| `groups` | how the dashboard groups kinds |
+| `groups` | how the dashboard groups kinds. The defaults group by time: before the work, after the work, from outside, throwaway, and tools |
 | `kinds` | the closed list: `describe`, `retention`, `group`, `folder` (its home inside `artifacts/`; the kind's name when left out) and `unit` (what one document is: `file`, `folder` or `file-or-folder`; read from the rules when left out) |
 | `features` | per project, the names a document may start with: `demo: [orders, order-list]`. The longest match wins; a date in front is skipped. `add --feature` adds one the name does not say. |
 | `rules` | ordered, first match wins: path pattern → kind. `unit: folder` makes a whole folder one document. |
-| `roots` | folders outside the workspace, shown where they are; nothing in them is ever on the delete list. `from` is the badge the page shows (and the project, when `project` is left out). With `kind`, every file in it is one document of that kind and the rules do not apply. |
+| `roots` | folders outside the workspace, shown where they are; nothing in them is ever on the delete list. `from` is the badge the page shows (and the project, when `project` is left out). With `kind`, every file in it is one document of that kind and the rules do not apply. With `skip` (a pattern from the root's `path` on, such as `**/drafts`), the folders and files it matches are left out; entries made before the line was added leave the catalog at the next scan, and the files stay. |
 
-A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rule for a place inside a home wins over the home. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. To take the documents along instead, use `kinds --replace` (below). A link is filed as `link`, or as `unsorted` when the file has no such kind.
+**Folders a module declares (#1336).** A module can export its own roots (`DocumentRootsExport` in `@squadrant/shared`: path, project, badge name, which file is which kind, optional `skip`); the CLI lists them in `packages/cli/src/lib/document-roots.ts`, and the catalog reads them next to `roots`. They are read-only like any root, and `kinds.yaml` is not changed for them. A `roots` line with the same path wins. Each document is titled by its first `# ` heading. The planner is the first: from `~/squadrant/planner/<project>/` it shows `tasks/<id>/result.md` as `report` and `daily/<day>.md` as `log`; briefs, messages and goals are left out.
+
+A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rule for a place inside a home wins over the home. What no rule knows goes to the inbox as `unsorted`, the one kind the file must have, always with `retention: keep`. The default `review` kind (does this pass? reviews and review guides) is apart from `report` (what was done or found, and handoffs). An existing `kinds.yaml` keeps its own groups and kinds until you change it. A mistake in the file stops every command with a message naming it. A changed rule sorts what is still in the inbox; documents that already have a kind keep it. If you rename or remove a kind, the next scan puts its documents in the inbox with the old name as the proposed kind; they return when a kind with that name is back. To take the documents along instead, use `kinds --replace` (below). A link is filed as `link`, or as `unsorted` when the file has no such kind.
 
 **How documents get in.**
 
@@ -890,9 +909,9 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 
 **Inside a folder.** For a folder that is one document, the catalog keeps the names of the documents in it (md, html, txt, pdf, Office files, csv; no pictures, code or `node_modules`), at most 300, those nearest the top first, as of the last scan. `find` and the page search them and say which one matched.
 
-`scan` follows a renamed or moved file by its content and marks one that vanished as missing. Squadrant's own state (`handoff.json`, `handoffs/`, `inbox/`, the session registry) is skipped.
+`scan` follows a renamed or moved file by its content and marks one that vanished as missing. An unsorted one with no proposed kind that vanished, or a folder of that sort with no file left in it, is marked deleted instead, so it leaves the inbox; its history stays. Squadrant's own state (`handoff.json`, `handoffs/`, a session registry not yet moved) is skipped.
 
-**At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for captain, crew and side sessions, catches what the `Write` hook cannot see: files made by a shell command or a script, and changes to documents that were there before. A session is asked about a document it **made or changed**, in any project. Reading, listing or mentioning it is never enough: the hook looks only at the inputs of the session's own tool calls (in the last 8 MB of its transcript), never at what a tool answered or what was said. A document is the session's when:
+**At the end of a turn.** A second Claude `Stop` hook (`squadrant hooks claude workspace-turn-end`), for every session of a project (a captain, crew or side session, and any plain session opened inside a project folder or its worktrees), catches what the `Write` hook cannot see: files made by a shell command or a script, and changes to documents that were there before. A session is asked about a document it **made or changed**, in any project. Reading, listing or mentioning it is never enough: the hook looks only at the inputs of the session's own tool calls (in the last 8 MB of its transcript), never at what a tool answered or what was said. A document is the session's when:
 
 1. a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call since the last turn end has its path (or a path inside it, for a folder document); or
 2. it changed while a shell command of the session ran, and the command names the file or the folder it is in (a project folder or `artifacts/` alone does not count); or
@@ -901,11 +920,11 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 A document recorded for the session by the `Write` hook is asked about too. Anything else is not asked about and not recorded for the session: the daily scan puts it in the inbox. A new document of the session that is unsorted, or lies outside `<project>/artifacts/`, gets the session asked once to sort or move it, and it may then stop. One that was there before and was only changed is asked about only when it has no kind: with a kind it is never asked about, wherever it lies.
 
 - It asks about a document once per session, however often it is changed again, and never twice in a row: a turn it prolonged always ends. An ignored document waits in the inbox.
-- It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong.
+- It lets the session stop when there is no catalog, the catalog is busy for 200 ms, `kinds.yaml` is broken, the last message ends with a question, or anything else goes wrong. On a question it still records the session's new documents and asks at the next turn end.
 - The lifecycle hook `squadrant hooks claude stop` is separate and unchanged: the captain gets the crew's own last message at once. While the crew sorts, its task shows as working again for a moment.
 - Off switch: `defaults.documentTurnCheck: "off"`. Agents other than Claude have no such hook; the daily scan covers them.
 
-**At session start** those sessions also get three lines (`workspace-session-start`): how to ask for a place, the kinds with one line each, and the features of the project; at most 2,500 characters, and not on resume.
+**At session start** those sessions also get four lines (`workspace-session-start`): how to ask for a place, how to pick a kind (the one question it answers: before the work, after it, from outside, or throwaway), the kinds with one line each, and the features of the project; at most 2,500 characters, and not on resume.
 
 **When a document cannot be sorted.** The file is saved and recorded first. Then the hook hands the session a note beside the result of its own `Write` (`additionalContext`): the full path, a guess when the file name has one, the kinds with their descriptions, and two commands: `add --kind`, or `add --propose-kind` with a group and a reason. The file stays where it is and nothing is refused. An ignored note leaves the document in the inbox. Crews and plain sessions get the same note.
 
@@ -926,9 +945,13 @@ A document recorded for the session by the `Write` hook is asked about too. Anyt
 
 | Kinds | Then |
 |---|---|
-| spec, plan, research, proto, source, meeting, link, decision, backlog, backup, tool, unsorted | kept |
-| brief, report, log, live-check | 90: hidden from `find`, the file stays |
+| spec, research, proto, source, meeting, link, decision, backlog, tool, unsorted | kept |
+| brief, report, review, log, live-check | 90: hidden from `find`, the file stays |
+| plan | hidden 30 days after `close`, 365 if never closed; the file stays |
+| backup | 90: hidden from `find`; 180: on the delete list |
 | draft, scratch | 90: on the delete list |
+
+Retention has one optional second stage: `retention: { fallback_days: 90, then: hide, delete_days: 180 }`. `delete_days` needs `then: hide`, must be above `fallback_days` and `closed_days`, and counts from the same start as the first stage (the last change, or the close when `closed_days` applies). A change to the file restarts a clock that runs from the last change. Nothing closes a plan by itself: ticking its last box does not, `workspace close` does.
 
 **A tool and its runs.** A tool is one document: its folder `<project>/artifacts/tools/<name>/` (or the older `<project>/tools/<name>/`), kind `tool`, kept. Each run of it is one document too, a folder, in a kind named after the tool. `live-check` is the first such kind; add the next one when a tool first needs it. There is no kind for evidence, because that is what a document is used for, not what it is. Proof for a PR or a task is any document with `--meta pr=<n>` or `--meta task=<id>`; loose screenshots go in the folder of the report or run they belong to. An existing `kinds.yaml` is never updated to new defaults: one that still has `evidence` keeps working.
 
@@ -937,6 +960,8 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 **Daily pass.** The daemon's 60-second tick starts `squadrant workspace reconcile` as its own process when the last run is over 24 hours old. A failed run is logged in the daemon log and tried again a day later, or after a daemon restart. Between passes the dashboard's Documents tab checks too ([below](#documents-tab-actions)).
 
 **Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
+
+**Behind the defaults.** squadrant never rewrites an existing `kinds.yaml`, so a new default does not reach it by itself. When the file lacks or differs from the default kinds (a kind, a kind's retention or group, a group or its label), the Documents page shows a folded note listing each difference and `status` prints one line. Both only tell: a change is made by a tidy you ask for. Kinds you added, colours and icons are not counted, nor are rules, features and roots. A difference you chose on purpose stays listed.
 
 #### Documents tab actions
 
@@ -952,11 +977,13 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 | Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
 | Feature badge in the drawer | sets the document's features from the project's list in `features:`; Undo puts the old ones back. A new name is added in `kinds.yaml` |
 | Project badge in the drawer | sets the other projects the document is also for, one a click, or "All of \<group\>" at once; Undo puts the old list back. The home project is fixed |
+| Open in Finder (drawer) | shows the file or folder in the file manager of the machine the dashboard runs on |
+| Delete (drawer) | asks first, then removes the file or folder **from disk for good** (no Trash, no undo), for any kind and also outside the workspace. A link, or a missing document, only leaves the catalog. A folder that holds other catalogued documents is refused. The history keeps the record |
 | Drop files on the page | one row per file with kind, project, feature and title guessed; Save copies each into its place and leaves the original. Nothing is overwritten (the next one gets `-2`). Undo takes back that one file to `.catalog/undone/`. Up to 25 MB a file; folders are not taken |
 
-**Keeping current.** Refresh runs `workspace reconcile` and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
+**Keeping current.** Refresh runs `workspace reconcile` in a process of its own, so the other tabs keep answering meanwhile, and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
 
-Nothing in the page deletes a file: the delete list shows the `sweep --apply` command to run yourself. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
+Only the drawer's Delete removes a file, one document at a time. The delete list is still cleared in one go by the `sweep --apply` command it shows. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
 
 The drawer shows a glance at the file: the first paragraph, the first rows of a table, or the picture (up to 8 MB). Only the first 32 KB of a text file are read. HTML files and prototype folders get none, since a picture of them would need a headless browser. The dates in the drawer are the catalog's own.
 
@@ -994,6 +1021,8 @@ Stored stage: `backlog`, `planning`, `progress`, `done`, `dropped`. That a task 
 
 A task is saved before anything is started. The steps from there are on the record: `saved`, `judge` (the commander, only when no difficulty was given; 10 minutes), `start` (the daemon), `pickup` (the session; 2 minutes). A step that fails, or that was running when the daemon stopped, keeps the task with the reason; `squadrant task retry <id>` goes on from it.
 
+**Which session a backlog task starts.** The role you name (`task start --captain`, `--crew`) wins. Otherwise a child task gets a crew, and any other task goes back to the captain or crew that held it last, with its conversation. Only a task that neither held goes by its difficulty: hard a captain, easy a crew; without a difficulty the commander judges first (on the board, a move to In progress starts a captain). Planning always means a captain, because a crew has no plan step: moving a crew's card to Planning starts a new captain, and the crew's conversation is not reopened.
+
 **A card whose session was closed ([#1325](https://github.com/tu11aa/squadrant/issues/1325)).** Starting it again reopens that session. The message to go on, and whatever the session missed while it was closed, stay on their way until the session reports that it is open; only when the pickup step fails are they "not delivered". A reopening that fails is tried again after 5, 10 and 20 seconds before the step fails. The first start of a session is not repeated by itself: that could open a second tab.
 
 A captain that starts a crew (`crew spawn --step 2.1 --title …`) gets a **child task**. Two levels only. The operator's "done" on a parent also closes its finished children, one event each, and names the open ones. A child that stays open keeps its session and asks the operator from then on.
@@ -1010,14 +1039,14 @@ The record, the conversation and the branch stay. The worktree squadrant made fo
 
 A captain plans and builds in one session, so all it read while planning would be sent again on every call of the build. When the plan of a task's captain is accepted (in its tab, on the board or through the commander) and its context is **100k tokens or more**, the daemon compacts that same session before it builds. Design: [spec](specs/2026-12-24-captain-rollover-after-plan-design.md).
 
-1. The captain reports `plan-ready` with a `handoff` (`--handoff`): decisions, dead ends, the first step to build. It is kept with the plan, and a new `plan-ready` replaces both. The handoff is in the brief, in `task show`, in what a session is told after a resume or compact, and in the card's drawer.
+1. The captain reports `plan-ready` with a `handoff` (`--handoff`) and, when there is one, a [prototype](#related-cards-files-and-a-prototype) (`--proto`): decisions, dead ends, the first step to build. It is kept with the plan, and a new `plan-ready` replaces both. The handoff is in the brief, in `task show`, in what a session is told after a resume or compact, and in the card's drawer.
 2. On accept the card goes to In progress and the record holds a compact under way (`op.what: compact`) and the message that starts the build. Accepted in the tab, the reply tells the captain to end its turn.
 3. The daemon asks the [module in the session](#claude-plugin-control-1243) to compact. Nothing is ever typed into the pane. The card shows **Compacting**. A closed session is reopened first, without a turn.
 4. Then the message goes out, with the plan file and the handoff. It says the context was compacted only if it was.
 
 A compact that fails (no answering module, plugin control off, refused, failed, the daemon stopped) stops nothing: the captain builds with its full context, and the card gives the reason, without "Try again", until the captain's next report. A session opened by an older version has no module that compacts: close and resume it once. A card pulled back to the backlog while its captain is compacted takes the build message with it: the captain is only told to stop. The size is read from the transcript under the folder's real path, so a project reached through a symlink is measured too; when it cannot be read the daemon writes one log line with the task id. Nothing changes under 100k or when the size cannot be read, for a plan accepted by moving a backlog card (that starts a new captain), for crews, for the commander and for `/squadrant:rollover`.
 
-#### What "finished" needs
+#### What "finished" needs: the local gate
 
 A finished report is not taken on trust. Before it is recorded the daemon looks at the session's worktree (`planner/finish-check.ts`) and refuses it with everything that is missing:
 
@@ -1026,24 +1055,39 @@ A finished report is not taken on trust. Before it is recorded the daemon looks 
 | Commits | files are not committed, or the work is on no branch or on a shared one | all |
 | Verify evidence | not green for exactly this commit ([Local verify](#local-verify-and-evidence-1136)); skipped in a repo that declares no steps, and with `verifyGate: off`. `warn` refuses here | all |
 | Live check | no path (`liveCheck`) that exists, and no reason (`noLiveCheck`) | not a captain's crew |
-| CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say | not a captain's crew |
-| Pull request text | Done runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
+| Conflict | merging the base into the branch would conflict (#1357); only in a project with steps of its own | not a captain's crew |
+| CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say. Not looked at in a project with steps before review: they push and wait for the checks | not a captain's crew |
+| Pull request text | the project runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
 
-A branch without commits of its own is work without code: nothing is checked and Done runs nothing. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
+A branch without commits of its own is work without code: nothing is checked and no step runs. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. What was refused is kept too (`gate`, event `report.refused`) and stands on the card until a report is taken. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
 
-#### What "done" does
+#### Before review, and what "done" does
 
-`~/squadrant/planner/<project>/done.yaml` lists the steps of a project. Each is a command (`run`) in the task's worktree, or an instruction for the task's session (`session`) with a `check`. The format, the variables and examples: `~/squadrant/planner/README.md`, which squadrant writes and keeps current. The skill `squadrant:done-workflow` sets the file up; `squadrant task workflow` shows it and runs nothing.
+`~/squadrant/planner/<project>/done.yaml` holds two lists of steps (#1357): `pre-done:` runs when the local gate passed, before the operator is asked; `done:` runs when the operator said done (`steps:` is its old name). Each step is a command (`run`) in the task's worktree, or an instruction for the task's session (`session`) with a `check`. The format, the variables and examples: `~/squadrant/planner/README.md`, which squadrant writes and keeps current. The skill `squadrant:done-workflow` sets the file up; `squadrant task workflow` shows both lists and runs nothing.
 
-- **No file, or `workflow: ignore`:** done marks the task done, and nothing else. The commander asks once per project what done should do; `workflow: ignore` is written when it asks, so it never asks again.
-- **The run** is on the record (`finishing`). The stage stays `progress`: goals and "done today" count the task when the last step is through. The card stands dashed in Done meanwhile.
-- **A failed step** puts the card under "Waiting for you" with the end of the output. `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run. The whole output is in `_planner/<project>/runs/<id>/` under the state root.
+| | 1. Local gate | 2. Before review | 3. Done |
+|---|---|---|---|
+| Starts when | the session reports finished | the local gate passed | the operator says done |
+| Record | `finished`, or `gate` when refused | `finishing` with `phase: "pre"` | `finishing` |
+| Card | In progress | dashed in "Waiting for you", not counted, no notice | dashed in Done, not counted |
+| Through | the next stage starts | the card is solid: `waiting` is `finished` now | the task is done |
+
+- **No file, or `workflow: ignore`:** nothing runs before review, and done only marks the task done. The commander asks once per project; `workflow: ignore` is written when it asks, so it never asks again.
+- **The run** is on the record (`finishing`). The stage stays `progress`: goals, phases and "done today" count the task only when the steps are through.
+- **Not before review:** a child task (its work goes to its captain) and work without code. Done runs no steps for them either.
+- **A failed step goes to the task's session**, in both lists: the run ends, the finished report is taken back, the card is In progress with what stopped (`fixing`: phase, step, reason, conflicting files, failures in a row), and the session gets the step, the end of its output, the path of the whole output (`_planner/<project>/runs/<id>/` under the state root) and the files that conflict. A closed session is reopened. It solves it and reports finished again; gate and steps run from the start. Event `workflow.sent-back`.
+- **After a failed Done the operator's word stays** (`doneWord`): when the steps before review are through again, Done starts by itself. A done said while those steps still run is kept the same way. `task.redo`, a drop, a move to the backlog and a session that gives up take it back.
+- **The operator decides** only when the session cannot: it asks or gives up; a `session` step was not reported or reported failed; the daemon stopped during a step of Done; or a step failed the third time in a row. Then the step stays failed on the record and the card is under "Waiting for you". `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run.
+- **Conflicts** (`conflictOf` in `finish-check.ts`: `git fetch`, then `git merge-tree`, nothing in the worktree changes) are looked for in the gate, before the first step of each list, after a failed step, and for work that waits for the operator: with the pull request poll every five minutes, and right after a Done went through. A waiting card that conflicts goes back to its session (`fixing.phase: "review"`). The session merges the base in; it never rebases.
 - **Held back:** done for a task whose work was not checked is refused. `noWorkflow` (`--no-workflow`) only marks it done.
 - **Only what was checked:** before every step the branch must be the checked one, with a clean tree and no other commits; only a `session` step may add commits. Nothing runs from a shared branch (develop, main, master, the remote's default, the base).
-- **The pull request** is asked from GitHub for the branch, not taken from the card. Merged already with exactly the checked commit: nothing is run. The base is `base` in `done.yaml`, else in the verify file, else the nearest shared branch.
-- **No workflow** for a child task or work without code.
-- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A session that gives up stops it too. A daemon that stops ends its command; one that was killed ends what it left behind at the next start, and marks the step failed. A session that ends its turn without reporting its step fails it after a minute.
+- **The pull request** is asked from GitHub for the branch, not taken from the card; a draft shows as one. Merged already with exactly the checked commit: nothing is run. The base is `base` in `done.yaml`, else in the verify file, else the nearest shared branch.
+- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A session that gives up stops it too. A daemon that stops ends its command; one that was killed ends what it left behind at the next start. A step before review is then run again; a step of Done is marked failed for the operator, as it may have merged.
 - Task text reaches a command only as an environment variable. The commands run with the operator's own rights, so whoever can write the file can run commands as the operator.
+
+**A card that is moving** follows one rule on the board and in the status text, whatever the move: its start (saved, judged, session started, picked up), the steps before review, and Done. It stands dashed in the column it moves to, shows every step with its state and who does it, and is not counted there until the last step is through. The status text says `starting: … (2 of 4)`, `before review: Wait for CI (3 of 3)`, `finishing: Merge (1 of 1)`.
+
+**A new worktree starts on the newest base.** `addWorktree` fetches the base and cuts the branch from `origin/<base>` when the local base is only behind it (never following it). With commits of its own on the local base, no remote or no network: the local one, as before. The main checkout is not touched.
 
 #### When a command fails
 
@@ -1069,7 +1113,7 @@ The daemon decides, not a prompt.
 | Done; plan accepted or sent back; goal carried over, let go, reached, deleted | yes | with the operator's words (`word`), kept in the event | no; a captain may pass on a plan's acceptance, or "done" for its own card after it reported finished, when the operator typed in its tab since | no |
 | Redo, drop | yes | with the operator's words | a captain: its own card and its children | no |
 | Start, retry, resume, move, put aside, reopen, close the session | yes | yes | a captain: its own card and its children, also one the operator dropped | no |
-| Create, link, due date, goals | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
+| Create, link, due date, goals, the plan of a goal and the start of its phases | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
 | Answer a question | yes | no | a captain answers its crews | no |
 | Report (plan ready, question, finished, gave up) | no | no | for its own task | no |
 
@@ -1104,6 +1148,27 @@ The session of a linked task is told one line: the goal, its last day and days l
 **Mark reached ([#1308](https://github.com/tu11aa/squadrant/issues/1308)).** One rule, decided in the daemon: an open goal can always be marked reached, also a late one and one without tasks. With open tasks, or open children of its tasks, the first `goal.reach` changes nothing and names them; it goes through with `withOpen: true` (`goal reach <id> --with-open`, the second button of the board's warning), and the history says what was still open. When the last task is done the operator gets one notice, and a line under "Waiting for you" (`task status`, the morning message, the board's header) until the goal is marked or gets new work. The question shows on open goals only. On the board "Mark reached" is on the goal when all is done or its period is over, and otherwise in its edit form.
 
 **Reopening a goal ([#1307](https://github.com/tu11aa/squadrant/issues/1307)).** `goal reopen <id>` opens a reached, let-go or deleted goal again: the operator's (the commander with their words), never a captain or crew. The notice that all tasks of a goal are done goes to the commander's tab (#1314), not to the tab of the last task, which is closing. On the board it is "Reopen" in the goal history, and "Undo" right after Mark reached, Let go or Delete. A goal whose period is over comes back late, with its old last day. A **reached** goal also reopens by itself when one of its tasks is reopened, by anyone, with a history line that names the task; a let-go or deleted one stays closed. A session at work gets one message per change: the goal was reached, let go, deleted (go on unless told otherwise) or is open again; "no longer has a goal" only when the task was taken off it. A task started under a reached goal is told so.
+
+#### The plan of a goal (#1342)
+
+A goal can say which of its tasks start first, which run side by side and which wait. `squadrant goal order g4 't30 t25 t31 > t32 t27 > t28'` (action `goal.order`) writes the whole plan in one line: tasks between two `>` are one **phase**. It links tasks that have no goal yet, takes tasks it does not name out of the plan (they stay linked), and is refused as a whole when one part of it cannot be: an unknown, dropped or child task, a task named twice, a task of another goal. `none` removes the plan. A task of another project of the group is written `beta/t4`. One task: `task edit <id> --step 2` (or `none`), or the Phase picker on its card.
+
+The phase is the task's own `step`, the field that is the step number on a child task. No list is kept: the phases are computed from the tasks on every read (`phases` of a goal), so dropping, linking or unlinking a task needs no repair. A task without a phase holds nothing up. Moving a task to another goal, or off its goal, clears its phase.
+
+| Phase | When |
+|---|---|
+| through | each of its tasks is finished (reported, waits for you) or done; dropped ones do not count |
+| can start | every phase before it is through, and tasks of it are in the backlog |
+| running | every phase before it is through, and nothing of it is left to start |
+| waits | a phase before it is not through |
+
+Finished is enough, not done: the next phase builds on the work, also while you still review it. Work that is sent back opens its phase again.
+
+**Nothing starts by itself.** When a phase is through and the next one has tasks to start, you get one notice and a line under "Waiting for you", and the commander one message (event `goal.phase-ready`). It comes again only when the phase before was opened again and is through once more. The first phase is no news. You start it with the button on the goal, a word to the commander, or `goal start <id>` (action `goal.start`): every task of it that is in the backlog starts, with a captain or a crew as judged. When there is nothing to start, the refusal names what is still open. Nothing is locked: a single task can be started ahead of its phase as always.
+
+A phase waits for all of the one before it, also when a task needs only one task of that. Start that one task by hand.
+
+The one line a session is told about its goal also has its phase and what the phase before left: each task with its pull request and if that is merged, else its branch, else its report. A change of the plan alone sends no message to a session at work.
 
 #### Your own session takes a task
 
@@ -1147,7 +1212,7 @@ For research, brainstorming, specs and documents, with the project's rules, wiki
 | state root, `_planner/_inbox/` | what session hooks saw and the daemon has not applied yet |
 | `~/squadrant/planner/goals/` | goals |
 | `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md`, and `pr.md` (the pull request text) |
-| `~/squadrant/planner/<project>/done.yaml` | what done does in the project |
+| `~/squadrant/planner/<project>/done.yaml` | what runs before review and at done in the project |
 | `~/squadrant/planner/README.md` | the guide, written by squadrant |
 | `~/squadrant/planner/<project>/daily/<day>.md` | daily logs |
 
@@ -1171,16 +1236,19 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 
 **Columns.** Backlog, Planning, In progress, Waiting for you, Done. The filter at the top (today, this week, this month, everything) goes by the due date in the open columns and by the day a card was done in Done; a card without a due date shows only under "Everything". A column can have its own filter, which stays until you clear it. "Waiting for you" does not follow the filter at the top. A card in Planning that asks something stays there, comes first (the oldest question on top) and is answered there; the filter at the top does not hide it either. With "Parents only" a parent in Planning stays there while a child asks, and moves when a child needs you for another reason. Dropped cards show from the filter of Done, and all of a board's dropped cards are listed behind "Dropped" in the top bar, each with "Back to backlog". A card you just moved or made, and one that is being started, stay visible whatever the filter says. When a filter, a project that is switched off or a chosen goal hides a card that waits for you, its column says how many, and "Show" brings them back. The browser remembers the filters.
 
+**Card number and search.** Every card shows its number (`t36`) before the title. The search box in the bar finds cards by number (`36`, `t36` or `#36`, that card only) or by words of the title. While something is typed all filters are paused, as for a chosen goal, so a done, dropped or child card is found too; a chosen goal still narrows the result. The search covers the board on the screen and says how many cards match on the other boards. Clearing it, or Escape, brings the filters back; the search is not remembered.
+
 **Moves.** Drag a card, or open it and use "Move to".
 
 | Move | What happens |
 |---|---|
-| Backlog to Planning or In progress | the daemon starts a captain (a crew for a child card) |
+| Backlog to Planning | the daemon starts a captain, or reopens the one that held the card (a crew for a child card) |
+| Backlog to In progress | the captain or crew that held the card comes back. A card nobody held starts a crew when it is easy or a child card, else a captain with no plan step |
 | Planning, or a waiting plan, to In progress | the plan is accepted; a large captain is [compacted first](#the-captain-rolls-over-when-its-plan-is-accepted-1320) |
 | Waiting (lost) to In progress | the session is resumed |
 | Waiting (finished, gave up) to In progress | sent back to redo |
 | A running card to Backlog | its session is asked to stop at a safe point; nothing is deleted |
-| Any column to Done | the project's [Done steps](#what-done-does) run, then done; open child cards and an open PR are named |
+| Any column to Done | the project's [Done steps](#before-review-and-what-done-does) run, then done; open child cards and an open PR are named |
 | Waiting (Done stopped) to Done | the Done steps go on from the one that failed |
 | A card whose Done steps run, to Backlog | the steps are stopped |
 | Done to Backlog | reopened |
@@ -1194,21 +1262,32 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **What a card shows of its work.** Hard or easy, once known. The ticket: the first GitHub issue, ClickUp, Linear or Jira link in the card's title or text, as a link (a bare `#12` is not one); when there is none, the first one attached to it. The pull request, as a link, once squadrant knows one; until then, the git worktree its session works or worked in, in every column, as long as the folder is on disk (so a done card shows a worktree kept for unpushed work; nothing for a session in the project's own checkout or a sub-folder of it). Each kind of badge has its own icon and colour: ticket blue, worktree teal, hard pink, easy grey, pull request green when open, purple when merged, red when closed. The drawer has the whole address, or the whole path with "Copy".
 
-**What a session makes for its card is put on the card.** `task.attach` (`squadrant task attach <id> <url> [--title <text>]`) adds a link: a captain does it for its own card and its crews' cards, a crew for its own. The brief and the role files ask for it. The first GitHub pull request becomes the card's PR; the rest are under "Links" in the drawer, and each is a line in the history. What a Claude session forgets is found at the end of its turn: the `Stop` hook reads its own transcript for tickets and pull requests it created since it took the task (`gh issue create`, `gh pr create`, or an MCP tool that creates a task, issue, ticket or pull request) and the daemon attaches the ones the card does not have. Not found this way: what a sub-agent or a script made, and anything of an agent without that hook; those rest on the instruction.
+**What a session makes for its card is put on the card.** `task.attach` (`squadrant task attach <id> <what> [--title <text>]`) takes a web address, a [related card](#related-cards-files-and-a-prototype) or a file. A web address adds a link: a captain does it for its own card and its crews' cards, a crew for its own. The brief and the role files ask for it. The first GitHub pull request becomes the card's PR; the rest are under "Links" in the drawer, and each is a line in the history. What a Claude session forgets is found at the end of its turn: the `Stop` hook reads its own transcript for tickets and pull requests it created since it took the task (`gh issue create`, `gh pr create`, or an MCP tool that creates a task, issue, ticket or pull request) and the daemon attaches the ones the card does not have. Not found this way: what a sub-agent or a script made, and anything of an agent without that hook; those rest on the instruction.
 
-**Done with steps.** When the project has a [Done workflow](#what-done-does), the dialog lists its steps first, every time, with "Just mark done" beside it; when they cannot run it says why. The card then stands dashed in Done with each step and its state. A step that failed moves it to "Waiting for you" with "Try again", "Redo" and "Just mark done" (which leaves the other steps out). A finished card shows what was checked: evidence, CI, the live check or the reason why there was none.
+**Done with steps.** When the project has a [Done workflow](#before-review-and-what-done-does), the dialog lists its steps first, every time, with "Just mark done" beside it; when they cannot run it says why. The card then stands dashed in Done with each step, its state and who does it; before review it stands the same way in "Waiting for you". A step that failed sends the card back to In progress with a box that says what stopped, who was told and which failure in a row it is; after a failed Done it also says that Done goes on by itself. Only a step that stays with the operator moves the card to "Waiting for you" with "Try again", "Redo" and "Just mark done" (which leaves the other steps out). A report the local gate refused shows as "Local gate: not yet" with what is missing. A finished card shows what was checked: evidence, CI, the live check or the reason why there was none.
 
 **On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". When there are no options to pick, the card says why in one line. Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
-**Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards.
+**Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards. A goal with [a plan](#the-plan-of-a-goal-1342) has a mark per phase (finished, in work, can start, waits) and a button that starts the phase that can start; its cards say "phase 2", and their drawer has a Phase picker under the goal.
 
 **The commander box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
-**A card's documents** are its own copies (brief, result, messages), the plan and the report its session named, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). Notifications are the events of all projects, with the dialogs and lost sessions of the moment. The page reads the newest 200 events of each project, for the notifications and the chat together; `squadrant task events` has all of them. The blue dots and the unread count are kept by the browser.
+**A card's documents** are its own copies (brief, result, messages), the plan, the prototype and the report its session named, the files put on it, and what that session wrote into the [workspace catalog](#workspace-catalog-1268). A document that is a folder with no page to read it by opens in Finder on the dashboard's machine (the same action as the Documents tab's Open in Finder), as does a folder from the catalog; any other opens in a new tab. Notifications are the events of all projects, with the dialogs and lost sessions of the moment. The page reads the newest 200 events of each project, for the notifications and the chat together; `squadrant task events` has all of them. The blue dots and the unread count are kept by the browser.
 
 **The drawer's width.** Drag the left edge of a drawer (or focus it and use the left and right arrows); double click sets the normal width again. It goes from 360 px to the window less 80 px, is remembered by the browser and is one width for every drawer, here and on the Documents page. In a window of 480 px or less the drawer takes the whole width.
 
-Home shows only how many cards wait. The dashboard is a process of its own: the board is there while `squadrant dashboard --web` runs.
+Home shows only how many cards wait. The dashboard is a process of its own, which the daemon [keeps running](#starts-with-the-daemon-1301): the board is there whenever the daemon is.
+
+#### Related cards, files and a prototype
+
+`task.attach` holds exactly one of `url`, `card` and `path`. The command line tells them apart: `http(s)://…` is a web address, `t34` is a card of the project, anything else is a path, made absolute against your folder (`./t34` for a file of that name). Through `planner_do` a path must be absolute.
+
+**Related cards.** `squadrant task attach t39 t34` writes the link on both records, as ids (`related`). The operator and the commander may link any two cards of a project, a captain its own card with another one; a crew links none. A link says "related" and nothing more: it orders no cards and blocks nothing, and there is no unlink yet. A card and its drawer show a chip with the other card's number, title and light; a click opens it. A session is told one line per related card (stage, pull request, plan, prototype, whatever there is): in its brief and after a resume or compact, and as a message when the link is made (to the sessions at work on both cards). It is told once more when a related card is done. A dropped card sends nothing.
+
+**Files.** A path to a file or folder that is there (`files` on the record, beside `links`). It is listed under Documents with the kind the [document catalog](#workspace-catalog-1268) knows for it, else "File"; a folder opens its `review.html`, `index.html`, `log.md` or `README.md`.
+
+**Prototype.** `report.plan-ready` takes `proto` beside `path` (`squadrant task plan-ready <id> <note> --proto <path>`): a page, or a folder with an `index.html`, resolved like `path`. "Plan ready" on the card has a **Plan** and a **Prototype** button, each when the file is there, and the drawer lists both under Documents. The dashboard serves the prototype's folder (for a single page, the folder it is in), so files beside the page load: `doc/<project>/<id>/proto/<file>`, never one outside the folder (links followed) or a hidden one. The page is sandboxed as every served page is, and may load scripts, styles, pictures and video from that folder only; a video is served in parts when asked (`Range`). Module scripts, `fetch` and web fonts do not work in the sandbox.
+
 
 ### Knowledge System (opt-in writes)
 
@@ -1703,7 +1782,7 @@ The captain templates add a second guard: the session-start list runs once per s
 
 ## Captain rollover (#1010)
 
-`/squadrant:rollover` (alias `/squadrant:roll`) is a captain skill for Claude captains whose context is filling. In order, the captain writes a consolidated handoff (`write-handoff.sh`: current handoff read first, verified-done items dropped, duplicates merged, open items and the decisions that still govern open work kept, settled decisions moved to `artifacts/decision-log.md` and non-actionable items to `artifacts/backlog.md`; see [Handoff size budget](#handoff-size-budget-1207)), writes the daily log, runs `squadrant captain compact <project>` as its last action and ends the turn. The operator types it once.
+`/squadrant:rollover` (alias `/squadrant:roll`) is a captain skill for Claude captains whose context is filling. In order, the captain writes a consolidated handoff (`write-handoff.sh`: current handoff read first, verified-done items dropped, duplicates merged, open items and the decisions that still govern open work kept, settled decisions moved to the decision log and non-actionable items to the backlog; see [Handoff size budget](#handoff-size-budget-1207)), writes the daily log, runs `squadrant captain compact <project>` as its last action and ends the turn. The operator types it once.
 
 - **`squadrant captain compact <project> [--focus <text>]`** sends `captain-compact` to the daemon and returns. The daemon polls (1 s) until the captain is idle on two consecutive polls (the idle check shared with [captain restart](#captain-restart-1137-1179): native session activity first, then no turn in flight in the pane), then types `/compact <focus>` + Enter through the runtime driver using the same send guard as every pane delivery (draft, open modal/prompt and no-box all defer). It never types into a busy pane or an open prompt. After 10 minutes without a chance it drops the request and logs `captain-compact <project>: timed out … not compacted`. The captain gets a `CAPTAIN COMPACT NOT RUN` line for a timeout, for a failed module run, and for a compact still queued when the daemon stops. Default focus: "Keep the active task, open PRs/crews and decisions; the full state is in the handoff". Needs the cmux runtime; Claude captains only (the peer socket can't run slash commands). With [Claude plugin control](#claude-plugin-control-1243) the in-session module runs the compact when it answers; otherwise `/compact` is typed as described here.
 - **Compact/delivery mutex (#1015).** A message is never in flight across a compact. In two phases: (1) *draining* — the request waits, on top of the idle check, until the project's mailbox has no entries waiting to be handed over (#1177: a handed-but-unacked entry does not count; #1266: nor does a backlog behind a held message; delivery keeps running, bounded by the 10-minute timeout above; last reason `undelivered-mail`). (2) *frozen* — the instant the idle check passes, the daemon sets a delivery hold for that project **before** typing `/compact` (no `await` between the final check and the hold). If a delivery pass for that project is already running, the compact keeps the hold and waits for it to end (up to 5 s, `DELIVERY_WAIT_MS`): the hold stops the pass before its next entry and no new pass starts. It then re-checks that the captain is still idle (the pass may have typed to it) and types `/compact`. If the pass is still running after 5 s it drops the hold, logs `captain-compact <project>: delivery pass still running after 5s — hold dropped, retrying` and tries again next tick. (#1216: this used to drop the hold and retry next tick at once. The delivery tick and the compact tick are both 1 s intervals started together, and a pass costs two cmux round trips while the compact check comes after three, so for the second project in config order the check landed inside its pass on every tick and the compact timed out after 10 minutes with `last: delivery-in-flight`.) Captain restart has no such wait: its hold is set when the restart is requested, so every pass for that project skips before its first `await`. While held, the delivery loop skips the project, including between entries of a pass: nothing is typed or sent over the peer socket, the cursor does not advance, and entries stay on the durable mailbox. The hold ends when the `SessionStart` hook with `source: "compact"` arrives (the hook sends `captain-compact-done` to the daemon after emitting its context), or after 3 minutes (`COMPACT_HOLD_MS`) if it never does. Held entries then deliver in order. (#1038) Right after squadrant types `/compact`, it also sends the captain one message over the captain peer channel ("Compact finished — continue from the handoff nextSteps."), bypassing the mailbox and its hold: `/compact` is a local command that starts no model turn, so without it the captain sits idle until the operator types. Claude Code queues the peer message until the compact ends. Only compacts squadrant queued send it; a compact the operator typed by hand never does. It is not written to the mailbox (a mailbox entry would be redelivered), and if no captain channel is available it is logged and skipped (never a pane fallback). If the send guard defers, the hold is released (nothing was typed). The same happens when the submit stays unconfirmed (#1087): the request stays pending, the hold is released, no resume message is sent, and `captain-compact <project>: /compact submit unconfirmed` is logged. Nothing compacts on its own — this only makes an operator- or captain-initiated compact safe. **Known limit:** the hold covers only daemon-initiated compacts (`squadrant captain compact` / rollover). A `/compact` the operator types by hand is not held, and delivery may type into the pane around it.
@@ -1723,11 +1802,11 @@ The captain templates add a second guard: the session-start list runs once per s
 
 ### Handoff size budget (#1207)
 
-The handoff carries only what is current and what governs the next run. Settled decisions are appended (dated, with source, text verbatim) to `~/squadrant/workspace/<project>/artifacts/decision-log.md`; follow-ups, watch items and unanswered asks go to `artifacts/backlog.md`, with one pointer line in `nextSteps`. The consolidation rule is in `plugin/skills/captain-ops/shutdown.md`.
+The handoff carries only what is current and what governs the next run. Settled decisions are appended (dated, with source, text verbatim) to the project's decision log; follow-ups, watch items and unanswered asks go to its backlog (both found through `workspace find`, or `workspace new`), with one pointer line in `nextSteps`. The consolidation rule is in `plugin/skills/captain-ops/shutdown.md`.
 
 - **Why a budget.** Claude Code replaces an `additionalContext` string over about 10k characters with a `<persisted-output>` element holding a ~2 KB preview and a saved file path. Measured on Claude Code 2.1.337 with a scratch `SessionStart` hook: 9,000 characters arrived whole; 11,000 and 20,000 were replaced. The handoff shares its string with the rules block and the crew ledger, so its budget is 6,000 characters.
 - **Re-injection over budget.** When the injected handoff would exceed 6,000 characters, `compactHandoffContext` (`packages/cli/src/lib/compact-handoff.ts`) injects `currentState` (clipped to 1,500 chars), as many `nextSteps` as fit (each clipped to 400), a count of the steps left out, and the handoff file path to read for the rest. Under budget the full JSON is injected unchanged.
-- **`write-handoff.sh` warnings** (stderr only; it always writes and exits 0): the written handoff is over 6,000 characters (names the largest section), or a `[thread <id>]` decision of the previous handoff is missing from both the new content and `artifacts/decision-log.md`.
+- **`write-handoff.sh` warnings** (stderr only; it always writes and exits 0): the written handoff is over 6,000 characters (names the largest section), or a `[thread <id>]` decision of the previous handoff is missing from both the new content and the decision log.
 
 ## Captain startup and the captain-ops split (#1142, #1109)
 
@@ -2000,7 +2079,7 @@ The captain coordinates crews; deep discussion with the operator happens in a **
   Actions: crew-a → add TTL cache in app-core; crew-b → no change
   Full record: squadrant thread show app auth-cache
   ```
-- **Handoff:** if no live `handoff.json` exists (startup archives it), the line is appended to a copy of the newest archived handoff, so a later compact still re-injects it. `write-handoff.sh` replaces the file; the captain carries over the `[thread …]` lines whose work is still open and moves the rest verbatim to `artifacts/decision-log.md` (#1207).
+- **Handoff:** if no live `handoff.json` exists (startup archives it), the line is appended to a copy of the newest archived handoff, so a later compact still re-injects it. `write-handoff.sh` replaces the file; the captain carries over the `[thread …]` lines whose work is still open and moves the rest verbatim to the decision log (#1207).
 - **Cap:** `defaults.maxThreads` (default 3) open threads; `open` and `resume` refuse past it. Parked threads run no process.
 - **Prompt cache.** The thread instructions go in the first turn, never in the system prompt: a fork keeps the captain's cache prefix only while system prompt, tools and model match. Measured on a throwaway 188k-token session: the fork's first call read 171,960 tokens from cache and wrote 15,790 (a plain `--resume` read 171,960 and wrote 18,651); with `--session-id` 187,726 read / 7,355 written. Wall time was about 6 s per call, the same as a resume.
 - **Environment:** the thread runs with `SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=<id>`, so it is not registered as the captain (`captain-sessions.jsonl`) and is gated like the captain by the U7 permission gate.

@@ -379,6 +379,10 @@ export interface SquadrantConfig {
     documentSuggestions?: "off" | "on";
     /** #1268: "off" stops the one question at a turn end about new documents that have no place. Unset ⇒ "on". Read per turn. */
     documentTurnCheck?: "off" | "on";
+    /** #1301: "off" stops the daemon from serving the web dashboard. Unset ⇒ "on". Read every few seconds. */
+    dashboard?: "off" | "on";
+    /** #1301: the port the daemon serves the dashboard on. Unset ⇒ 7878. */
+    dashboardPort?: number;
     /** #667 per-agent control-channel rollout. Absent ⇒ every agent "off".
      *  Read per send, so flipping a position needs no daemon restart.
      *    off     unchanged behaviour — the channel code path is not entered

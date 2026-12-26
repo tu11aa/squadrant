@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, freshItem, isSkipped, isWhole, rememberInner, rootMode, type Ctx } from "./catalog.js";
-import { fingerprint, type Fingerprint } from "./fingerprint.js";
+import { changedAt, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, type Ctx } from "./catalog.js";
+import { fingerprint, listFiles, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES, type Root } from "./kinds.js";
 import { openStore } from "./store.js";
 import type { Item } from "./types.js";
@@ -20,7 +20,7 @@ export interface ScanReport {
 /** State key: JSON of the last scan's time and change counts. */
 export const SCAN_STATE_KEY = "last_scan";
 
-interface Seen { location: string; project: string; mode: "managed" | "linked"; kind: string; inbox: boolean; fp: Fingerprint; }
+interface Seen { location: string; project: string; mode: "managed" | "linked"; root: Root; kind: string; inbox: boolean; fp: Fingerprint; }
 
 export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): ScanReport {
   if (o.dryRun) {
@@ -36,7 +36,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
   if (o.project !== undefined && !roots.length) throw new Error(`unknown project "${o.project}"`);
 
   // Read the disk first, without holding the write lock; compare and write in one transaction after.
-  const { seen, unreadable, opened } = look(ctx, roots);
+  const { seen, unreadable, opened, empty } = look(ctx, roots);
   const n = { created: 0, updated: 0, moved: 0, missing: 0, found: 0, reclassified: 0 };
   return ctx.store.transaction(() => {
     const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
@@ -54,16 +54,17 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     }
 
     const mine = (i: Item) => i.mode !== "url" && (o.project === undefined || i.project === o.project) && !seen.has(i.location);
-    const gone = live.filter((i) => mine(i) && !unreadable.some((u) => i.location === u || i.location.startsWith(u + path.sep)) && !fs.existsSync(i.location));
+    const gone = live.filter((i) => mine(i) && !unreadable.some((u) => i.location === u || i.location.startsWith(u + path.sep)) && (empty.has(i.location) || !fs.existsSync(i.location)));
     const moved = matchMoves(gone, fresh);
     for (const i of gone) {
       const to = moved.get(i);
       if (to) {
         ctx.store.update(i.id, { location: to.location, project: to.project, mode: to.mode, missing: false }, "moved", ctx.by, { from: i.location, to: to.location });
         n.moved++;
-      } else if (!i.missing) {
-        ctx.store.update(i.id, { missing: true }, "missing", ctx.by);
-        n.missing++;
+      } else {
+        if (!i.missing) { ctx.store.update(i.id, { missing: true }, "missing", ctx.by); n.missing++; }
+        // Nobody sorted it and nothing is left of it: kept, it would stay in the inbox for good.
+        if (i.inbox && !i.meta.proposed_kind) ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "gone from disk before it was sorted" });
       }
     }
     const taken = new Set(moved.values());
@@ -74,6 +75,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     }
     for (const s of seen.values()) if (s.fp.inner) rememberInner(ctx.store, ctx.store.byLocation(s.location)!.id, s.fp.inner);
 
+    dropLeftOut(ctx, live.filter((i) => mine(i) && !gone.includes(i)));
     n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
     // An unsorted item the current rules cover another way (its folder was opened, or a folder now holds it).
     for (const i of live) {
@@ -107,7 +109,7 @@ export function eachPlace(ctx: Ctx, roots: Root[], visit: (p: Place) => void): {
       for (const e of attempt(unreadable, dir, () => fs.readdirSync(dir, { withFileTypes: true })) ?? []) {
         const isDir = e.isDirectory();
         const location = path.join(dir, e.name), r = `${rel}/${e.name}`;
-        if ((!isDir && !e.isFile()) || isSkipped(r, mode) || rootSet.has(location) || seen.has(location)) continue;
+        if ((!isDir && !e.isFile()) || isSkipped(r, mode, root, isDir) || rootSet.has(location) || seen.has(location)) continue;
         const cls = (isDir && whole.get(location)) || classify(r, isDir, ctx.kinds, root);
         if (!cls) { walk(location, r); continue; }
         seen.add(location);
@@ -128,14 +130,28 @@ function attempt<T>(unreadable: string[], p: string, fn: () => T): T | undefined
   }
 }
 
-/** Every document under these roots with its fingerprint, plus the folders walked into. */
-function look(ctx: Ctx, roots: Root[]): { seen: Map<string, Seen>; opened: Set<string>; unreadable: string[] } {
-  const seen = new Map<string, Seen>(), unread: string[] = [];
+/** Every document under these roots with its fingerprint, plus the folders walked into and the unsorted ones with no file. */
+function look(ctx: Ctx, roots: Root[]): { seen: Map<string, Seen>; opened: Set<string>; empty: Set<string>; unreadable: string[] } {
+  const seen = new Map<string, Seen>(), empty = new Set<string>(), unread: string[] = [];
   const { opened, unreadable } = eachPlace(ctx, roots, ({ location, root, mode, kind, inbox }) => {
     const fp = attempt(unread, location, () => fingerprint(location));
-    if (fp) seen.set(location, { location, project: root.project, mode, kind, inbox, fp });
+    if (!fp) return;
+    // A folder tree with no file is no document to sort. One with a proposed kind waits for the operator.
+    const bare = inbox && fp.unit === "folder" && !fp.size && !listFiles(location).length && !ctx.store.byLocation(location)?.meta.proposed_kind;
+    if (bare) empty.add(location);
+    else seen.set(location, { location, project: root.project, mode, root, kind, inbox, fp });
   });
-  return { seen, opened, unreadable: [...unreadable, ...unread] };
+  return { seen, opened, empty, unreadable: [...unreadable, ...unread] };
+}
+
+/** Entries for files an outside root now leaves out (a `skip` line added later) go; the files stay. */
+function dropLeftOut(ctx: Ctx, unseen: Item[]): void {
+  const narrow = ctx.roots.filter((r) => r.skip || r.files);
+  for (const i of unseen.filter((i) => narrow.some((r) => i.location.startsWith(r.path + path.sep)))) {
+    const at = locate(ctx, i.location);
+    if (!at || !isSkipped(at.rel, at.mode, at.root, i.unit === "folder")) continue;
+    ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "its place leaves it out; nothing was removed from disk" });
+  }
 }
 
 /** Pairs a vanished item with a new path of the same content, only when there is exactly one of each. */

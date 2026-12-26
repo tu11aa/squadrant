@@ -12,8 +12,10 @@ function dayOf(ms){var d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth(
 function noon(day){var p=day.split('-');return new Date(+p[0],p[1]-1,+p[2],12);}
 function days(from,to){return Math.round((noon(to)-noon(from))/864e5);}
 function addDay(day,n){var d=noon(day);d.setDate(d.getDate()+n);return dayOf(d.getTime());}
-/** Marked done, with the project's Done steps still running: it stands in Done and is not done. */
+/** Steps of the project run for it, before review or of Done: it stands in the column it moves to and is not there yet. */
 function going(c){return !!c.finishing;}
+/** On its way to another column, with no step stopped: such a card does not count in the column yet. */
+function moving(c){var r=c.setup||c.finishing;return !!r&&!r.steps.some(function(s){return s.state==='failed';});}
 function ended(c){return (c.column==='done'&&!going(c))||c.column==='dropped';}
 
 /** The data of one read, with what the page looks up all the time. */
@@ -43,13 +45,17 @@ function goalById(m,scope,id){return m.board.goals.filter(function(g){return g.i
 /** The goal a card shows: a goal that was let go or deleted is not one. */
 function goalOf(m,c){var g=c.goalId&&goalById(m,m.scope[c.project],c.goalId);return g&&(g.state==='open'||g.state==='reached')?g:undefined;}
 function goalsIn(m,scope,horizon){return m.board.goals.filter(function(g){return g.scope===scope&&g.horizon===horizon&&(g.state==='open'||(g.state==='reached'&&g.daysLeft>=0));});}
+/** #1342: the phase that is the operator's to start; the first one of a plan is no news. */
+function nextPhase(g){return g.state==='open'?(g.phases||[]).filter(function(p){return p.state==='ready'&&p.n>1;})[0]:undefined;}
+/** The phase of a goal's own card. */
+function phaseOf(m,c){var g=!c.parent&&goalOf(m,c);return g?parseInt(c.step,10)||0:0;}
 function linkedTo(m,g){return m.board.tasks.filter(function(c){return !c.parent&&c.goalId===g.id&&m.scope[c.project]===g.scope;});}
 
 function waitingKids(m,c){return ended(c)?[]:kidsOf(m,c).filter(function(s){return s.waiting;});}
 /** With "Parents only" a parent stands for its children: what one of them waits for moves it as its own reason would. */
 function columnOf(m,c,v){return !v.kids&&!c.parent&&waitingKids(m,c).some(function(s){return (STAYS[c.stage]||[]).indexOf(s.waiting.kind)<0;})?'waiting':c.column;}
 /** Why a card on the screen needs the operator: its own reason, or the first one of the children it stands for. */
-function reasonOf(m,c,v,o){return c.waiting||(v.kids||o.goal?undefined:waitingKids(m,c).map(function(s){return s.waiting;}).sort(byWait)[0]);}
+function reasonOf(m,c,v,o){return c.waiting||(v.kids||o.goal||o.q?undefined:waitingKids(m,c).map(function(s){return s.waiting;}).sort(byWait)[0]);}
 function byWait(a,b){return WAIT[a.kind]-WAIT[b.kind]||a.since-b.since;}
 /** A child whose parent is over has nobody to stand for it. */
 function standsAlone(m,c){var p=parentOf(m,c);return c.waiting&&(!p||ended(p));}
@@ -62,10 +68,16 @@ function inWhen(m,c,w){
   if(ended(c)){var d=dayOf(c.endedAt||c.updatedAt);return d>=(w==='today'?m.board.today:m.starts[w]);}
   return !!c.due&&c.due<=(w==='today'?m.board.today:m.ends[w]);
 }
-/** The cards of a column. v: the view (group, off, when, colf, kids, dropped); o: {goal, fresh}. */
+/** Does a card match what was typed? "36", "t36" and "#36" are card 36; anything else is looked for in the title. */
+function matches(c,q){
+  q=q.trim().toLowerCase();var n=/^#?t?(\d+)$/.exec(q);
+  return n?c.id==='t'+n[1]:c.title.toLowerCase().indexOf(q)>=0;
+}
+/** The cards of a column. v: the view (group, off, when, colf, kids, dropped); o: {goal, fresh, q}. */
 function cardsIn(m,col,v,o){
   var list=m.board.tasks.filter(function(c){
     var drop=c.column==='dropped';
+    if(o.q)return (drop?'done':c.column)===col&&m.scope[c.project]===v.group&&matches(c,o.q);
     if(o.goal)return c.column===col&&c.goalId===o.goal.id&&m.scope[c.project]===o.goal.scope;
     if(m.scope[c.project]!==v.group||(v.off[c.project]&&!o.fresh[keyOf(c)]))return false;
     if(!v.kids&&c.parent&&!standsAlone(m,c))return false;
@@ -83,6 +95,8 @@ function cardsIn(m,col,v,o){
 function waitingIn(m,group){return m.board.tasks.filter(function(c){return c.waiting&&m.scope[c.project]===group;});}
 /** Cards that wait and belong in this column, and that no card on the screen shows. */
 function hiddenWaiting(m,v,o,col){
+  // A search is no filter that hides: what it leaves out was not asked for.
+  if(o.q)return 0;
   var on={};
   cardsIn(m,col,v,o).forEach(function(c){on[keyOf(c)]=1;});
   return waitingIn(m,v.group).filter(function(c){
@@ -104,9 +118,11 @@ function lamp(c){
   if(c.waiting){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
     if(c.waiting.kind==='question'||c.waiting.kind==='dialog')return ['Needs you','var(--warn)'];
-    if(c.waiting.kind==='workflow')return ['Done stopped','var(--crit)'];
+    if(c.waiting.kind==='workflow')return [c.finishing&&c.finishing.phase==='pre'?'Stopped':'Done stopped','var(--crit)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
+  if(c.finishing&&c.finishing.phase==='pre')return ['Before review','var(--f-plans)',1];
+  if(c.fixing&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];
   if(c.finished&&c.finished.for==='captain'&&c.light!=='working')return ['With its captain','var(--f-records)'];
   return {none:['No session','var(--f-unsorted)'],starting:['Starting','var(--f-plans)',1],working:['Working','var(--f-plans)',1],idle:['Idle','var(--f-unsorted)'],
@@ -137,10 +153,10 @@ function goalLeft(g){
 /** Where a card may be moved, as the door will answer. */
 function movesOf(c){
   if(c.setup&&!c.setup.steps.some(function(s){return s.state==='failed';}))return [];
-  return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
+  return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&c.waiting&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
-var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask',
+var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask',
   'setup.failed':'error','session.failed':'error','workflow.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){

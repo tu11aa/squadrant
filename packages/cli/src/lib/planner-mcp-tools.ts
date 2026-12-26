@@ -57,6 +57,7 @@ export function createPlannerTools(role: PlannerMcpRole, d: typeof plannerDeps =
       description: [
         "Change a task record or a goal. One action object per call; the reply says what happened. Actions and their fields ('?' = optional):",
         plannerActionHelp(SHOWN[role]),
+        ...(SHOWN[role]("task.attach") ? ["task.attach takes exactly one of url, card (the id of a related card) or path (an absolute file or folder)."] : []),
         ...(word ? ["Done, redo, drop, plans and closing a goal are the operator's decisions: pass the operator's own words as `word`. Without them the daemon refuses."] : []),
       ].join("\n"),
       fields: {

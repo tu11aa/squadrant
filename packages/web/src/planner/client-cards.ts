@@ -30,14 +30,16 @@ function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0
  return '<div class="band'+(long?' long':'')+'" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'" title="'+L[0]+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?(long?ago(at,S.now).replace('yesterday','1 d').replace(' days ago',' d').replace(' min',' m'):ago(at,S.now)):'')+'</span></div>';}
 function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal: '+esc(g.text)+'">'+ic('target',12)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
+ if(phaseOf(M,c))o+='<span class="stp" title="Its place in the plan of the goal">phase '+phaseOf(M,c)+'</span>';
  if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
  if(!ended(c)&&c.due)o+='<span class="b'+(c.due<=today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,today)+'</span>';
  if(c.rollovers&&!ended(c))o+='<span class="b warn" title="Its due date passed '+c.rollovers+(c.rollovers>1?' times':' time')+'">'+ic('roll',12)+c.rollovers+'</span>';
  if(c.ticket)o+='<a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'" class="b k ticket" title="Ticket: '+esc(c.ticket.url)+'">'+ic('ticket',12)+esc(c.ticket.key)+'</a>';
- if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+esc(c.pr.state)+(u?'</a>':'</span>');}
+ if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+(c.pr.draft?' draft':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+(c.pr.draft?'draft':esc(c.pr.state))+(u?'</a>':'</span>');}
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
+ (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
@@ -57,6 +59,10 @@ function formHtml(c,hint,label){var k=draftKey(S.form);
 function formHere(kind,c,where){return S.form&&S.form.kind===kind&&S.form.key===keyOf(c)&&S.form.where===where;}
 /** The form of a question that is not the open one any more. */
 function lateForm(c,where){return formHere('answer',c,where)&&(!c.question||c.question.askedAt!==S.form.asked);}
+/** The documents of a plan that waits, opened like a Documents row. */
+function planBtns(c){var d=c.planDocs,o='';if(!d)return '';
+ [['plan','Plan'],['proto','Prototype']].forEach(function(x){if(d[x[0]])o+='<a class="btn sm" target="_blank" href="'+esc(d[x[0]])+'">'+x[1]+'</a>';});
+ return '<div class="acts">'+o+'</div>';}
 /** What the session wants, or says. */
 function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(q){var mine=q.for==='operator';
@@ -68,8 +74,11 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[],why=c.holder&&c.holder.crewTaskId?on&&d.why:'Its options can be picked only in its tab.';
   o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
- if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p></div>';
+ if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
  if(c.finished&&!ended(c)&&!going(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
+ if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
+ var fx=c.fixing;
+ if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
  if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message',compact:'Compacting'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';
@@ -88,8 +97,25 @@ function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c
  if(c.parent||!c.holder||(k&&!k.code))return null;
  if(p.workflowError)return {why:p.workflowError};if(!p.workflow)return null;
  return k?{steps:p.workflow}:{why:c.finished?'Its work was reported finished without a check. Send it back, so that its session reports again.':'Its session has not reported the work finished.'};}
-/** The steps of Done, as far as they are. */
-function runHtml(c){return c.finishing?'<ul class="steps">'+c.finishing.steps.map(function(s){return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+esc(s.name)+'</b>'+(s.state==='failed'?' '+esc(s.reason||'failed'):s.state==='running'&&s.session&&!s.reported?' '+esc(holderName(c))+' does it':'')+'</span></li>';}).join('')+'</ul>':'';}
+var WHOS={operator:'you',commander:'commander',daemon:'daemon',captain:'captain',crew:'crew',session:'session'};
+function stepText(c,s){var as=c.setup.as;
+ if(s.key==='saved')return 'Card saved';
+ if(s.key==='judge')return 'Judge how hard it is';
+ if(s.key==='start')return as==='captain'?(c.stage==='planning'?'Start a captain to plan it':'Start a captain, no plan step'):as==='crew'?'Start a crew'+(c.parent?'':', no plan step'):'Start a captain or a crew';
+ return 'Pick up the card';}
+/** The steps of a card that is moving, whatever the move: its start, the steps before review, or Done. */
+function movingOf(c){
+ if(c.setup)return {head:'Start',steps:c.setup.steps.map(function(s){return {name:stepText(c,s),who:s.key==='pickup'&&!c.setup.as?'captain or crew':WHOS[s.who],state:s.state,reason:s.reason};})};
+ var r=c.finishing;if(!r)return null;
+ var pre=r.phase==='pre',who=c.holder?c.holder.role:'session';
+ // The local gate is what let these steps start.
+ return {head:pre?'Before review':'Done',steps:(pre?[{name:'Local gate',who:'daemon',state:'ok'}]:[]).concat(r.steps.map(function(s){return {name:s.name,who:s.session?who:'daemon',state:s.state,reason:s.reason};}))};}
+/** One piece for every such card: where it goes and how far it is, then each step with its state and who does it. */
+function movingHtml(c){var m=movingOf(c);if(!m)return '';
+ var n=m.steps.length,i=m.steps.filter(function(s){return s.state==='ok';}).length,f=m.steps.some(function(s){return s.state==='failed';});
+ return '<div class="runh">'+m.head+' · '+(f?'stopped at step '+(i+1):i===n?'all through':'step '+(i+1))+' of '+n+'</div><ul class="steps">'+m.steps.map(function(s){
+  return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+esc(s.name)+'</b><em class="who">'+esc(s.who)+'</em>'+(s.state==='failed'?' '+esc(s.reason||'failed'):'')+'</span></li>';}).join('')+'</ul>'+
+  (c.doneWord&&c.finishing?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when these are through.</p>':'');}
 function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="'+where+'"';
  function form(kind,label,pri){a.push(btn('form',label,{pri:pri,c:c,x:' data-kind="'+kind+'" data-i="'+kind+'"'+x}));}
  function b(act,label,pri){a.push(btn(act,label,{pri:pri,c:c}));}
@@ -112,32 +138,33 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
   if(to.length)a.push('<span class="mv">'+btn('mv','Move to',{x:' aria-haspopup="menu" aria-expanded="'+(S.menu==='mv')+'"'})+(S.menu==='mv'?'<div class="menu" role="menu">'+to.map(function(t){return '<button type="button" role="menuitem" data-moveto="'+t+'" data-id="'+esc(keyOf(c))+'">'+ic(COLS.filter(function(k){return k[0]===t;})[0][2],14)+names(t)+'</button>';}).join('')+(ended(c)?'':'<div class="sep"></div><button type="button" role="menuitem" data-act="drop" data-id="'+esc(keyOf(c))+'">'+ic('x',14)+'Drop the card</button>')+'</div>':'')+'</span>');
  }
  return a.length?'<div class="acts">'+a.join('')+'</div>':'';}
-var WHO={operator:'Board',commander:'Commander',daemon:'Daemon',captain:'Captain',crew:'Crew',session:'Session'};
-function stepText(c,s){var as=c.setup.as;
- if(s.key==='saved')return s.who==='operator'?'card saved, by you':'card saved';
- if(s.key==='judge')return 'reads the card to judge how hard it is';
- if(s.key==='start')return as==='captain'?(c.stage==='planning'?'starts a captain to plan it':'starts a captain, no plan step'):as==='crew'?'starts a crew'+(c.parent?'':', no plan step'):'starts a captain or a crew';
- return 'picks up the card';}
-function stepsHtml(c){return c.setup?'<ul class="steps">'+c.setup.steps.map(function(s){return '<li class="'+({ok:'ok',running:'run',failed:'fail',waiting:'wait'})[s.state]+'"><i></i><span><b>'+(s.key==='pickup'&&!c.setup.as?'Captain or crew':WHO[s.who])+'</b> '+esc(s.state==='failed'?s.reason||'failed':stepText(c,s))+'</span></li>';}).join('')+'</ul>':'';}
 function parentLine(c){var p=parentOf(M,c);return p?'<div class="par" data-openc="'+esc(keyOf(p))+'" title="Open the parent card">'+(c.step?'<span class="stp">step '+esc(c.step)+'</span>':'')+'<span>'+esc(p.title)+'</span></div>':'';}
+/** The number people use for a card: "t36". */
+function num(c){return '<span class="num">'+esc(c.id)+'</span> ';}
 function cardHtml(c){var k=keyOf(c),w=c.waiting&&c.waiting.kind,fail=c.setup&&c.setup.steps.some(function(s){return s.state==='failed';}),typing=S.form&&S.form.where==='board'&&S.form.key===k;
- var kids=!V.kids&&!S.goal?waitingKids(M,c).map(function(s){return '<div data-k="kid:'+esc(keyOf(s))+'"><div class="par" data-openc="'+esc(keyOf(s))+'" style="margin-top:9px" title="Open this child card">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span>':'')+'<span>'+esc(s.title)+'</span></div>'+askHtml(s,'board')+actsHtml(s,'board')+'</div>';}).join(''):'';
- return '<article class="card'+(going(c)?' going'+(w==='workflow'?' fail':''):'')+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+runHtml(c)+kids+kidsHtml(c)+stepsHtml(c)+actsHtml(c,'board')+'</div></article>';}
+ var kids=!V.kids&&!S.goal&&!S.q.trim()?waitingKids(M,c).map(function(s){return '<div data-k="kid:'+esc(keyOf(s))+'"><div class="par" data-openc="'+esc(keyOf(s))+'" style="margin-top:9px" title="Open this child card">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span>':'')+'<span>'+esc(s.title)+'</span></div>'+askHtml(s,'board')+actsHtml(s,'board')+'</div>';}).join(''):'';
+ return '<article class="card'+(going(c)?' going'+(w==='workflow'?' fail':''):'')+(c.setup?' pend'+(fail?' fail':''):'')+'" draggable="'+(c.setup||typing?'false':'true')+'" data-card="'+esc(k)+'" data-k="card:'+esc(k)+'" tabindex="0" aria-label="'+esc(c.title)+'">'+bandHtml(c)+'<div class="cb">'+parentLine(c)+'<h3 class="ct">'+num(c)+esc(c.title)+'</h3>'+badges(c)+askHtml(c,'board')+movingHtml(c)+kids+kidsHtml(c)+actsHtml(c,'board')+'</div></article>';}
 
-function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh},list=cardsIn(M,id,V,o),f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
+function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh,q:S.q.trim()},list=cardsIn(M,id,V,o),solid=list.filter(function(c){return !moving(c);}).length,f=V.colf[id],set=f&&f!=='follow',hid=hiddenWaiting(M,V,o,id);
  var m=S.menu===id?'<div class="menu" role="menu"><small>'+(id==='done'?'Finished':'Due')+'</small>'+WHEN.map(function(w){return '<button type="button" role="menuitem" class="'+((f||'follow')===w[0]?'on':'')+'" data-colf="'+id+'" data-w="'+w[0]+'">'+w[1]+'</button>';}).join('')+(id==='done'?'<div class="sep"></div><button type="button" role="menuitemcheckbox" aria-checked="'+!!V.dropped+'" class="'+(V.dropped?'on':'')+'" data-dropped="1">Dropped cards too</button>'+(typeof remember.done==='boolean'||typeof remember.drop==='boolean'?'<button type="button" role="menuitem" data-act="askagain">Ask about sessions again</button>':''):'')+'</div>':'';
- return '<section class="col'+(id==='waiting'?' w':'')+'" data-col="'+id+'" data-k="col:'+id+'"><div class="col-h">'+ic(k[2],17)+k[1]+'<span class="n">'+list.length+'</span><button type="button" class="fb'+(set||(id==='done'&&V.dropped)?' set':'')+'" data-menu="'+id+'" title="Filter this column" aria-label="Filter '+k[1]+'" aria-haspopup="menu" aria-expanded="'+(S.menu===id)+'">'+ic('funnel',15)+'</button>'+m+'</div>'+
- (set?'<div class="col-f"'+(S.goal?' style="opacity:.55">'+whenName(f)+', paused':'>'+whenName(f)+', kept<button type="button" title="This column keeps its own filter until you clear it" data-colf="'+id+'" data-w="follow" aria-label="Clear the filter of '+k[1]+'">×</button>')+'</div>':'')+
+ return '<section class="col'+(id==='waiting'?' w':'')+'" data-col="'+id+'" data-k="col:'+id+'"><div class="col-h">'+ic(k[2],17)+k[1]+'<span class="n">'+solid+'</span><button type="button" class="fb'+(set||(id==='done'&&V.dropped)?' set':'')+'" data-menu="'+id+'" title="Filter this column" aria-label="Filter '+k[1]+'" aria-haspopup="menu" aria-expanded="'+(S.menu===id)+'">'+ic('funnel',15)+'</button>'+m+'</div>'+
+ (set?'<div class="col-f"'+(o.goal||o.q?' style="opacity:.55">'+whenName(f)+', paused':'>'+whenName(f)+', kept<button type="button" title="This column keeps its own filter until you clear it" data-colf="'+id+'" data-w="follow" aria-label="Clear the filter of '+k[1]+'">×</button>')+'</div>':'')+
  (hid?'<button type="button" class="hid" data-act="unhide">'+hid+' more '+(hid===1?'waits':'wait')+', hidden by a filter. Show</button>':'')+
- '<div class="col-b" data-k="body:'+id+'">'+(list.map(cardHtml).join('')||'<div class="empty">'+(id==='waiting'?'Nothing waits for you'+(hid?' here':'')+'.':!S.goal&&filterOf(id,V)!=='any'?'Nothing here with this filter.':'No cards.')+'</div>')+'</div></section>';}
+ '<div class="col-b" data-k="body:'+id+'">'+(list.map(cardHtml).join('')||'<div class="empty">'+(id==='waiting'?'Nothing waits for you'+(hid?' here':'')+'.':!o.q&&!S.goal&&filterOf(id,V)!=='any'?'Nothing here with this filter.':'No cards.')+'</div>')+'</div></section>';}
 
+var PHASE={through:'finished',running:'in work',ready:'can start',waits:'waits for the phase before it'};
+/** The plan of a goal: a mark per phase, and the button that starts the one that is ready. */
+function phasesHtml(g){if(g.state!=='open'||!g.phases)return '';var go=g.phases.filter(function(p){return p.state==='ready';})[0],n=go?go.cards.filter(function(c){return c.startable;}).length:0;
+ return '<div class="phs">'+g.phases.map(function(p){var d=p.cards.filter(function(c){return c.through;}).length;
+  return '<span class="ph '+p.state+'" title="Phase '+p.n+', '+PHASE[p.state]+': '+esc(p.cards.map(function(c){return c.title+(c.through?' ✓':'');}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>'+
+  (go?'<div class="ga"><button type="button" class="btn sm pri" data-gact="start" data-g="'+esc(goalKey(g))+'">'+ic('play',12)+'Start phase '+go.n+' · '+n+(n===1?' card':' cards')+'</button></div>':'');}
 function goalChip(g){var col=hz(g)[2],k=goalKey(g);
  if(S.editg===k)return '<form class="goal" id="gedit" data-k="gedit:'+esc(k)+'" style="--c:'+col+';padding-right:10px"><input id="gein" aria-label="Goal" autocomplete="off" value="'+esc(g.text)+'" style="width:100%;box-sizing:border-box;border:0;border-bottom:1px solid var(--line);background:none;outline:0;font:650 13.5px var(--round);padding-bottom:3px"><div class="gm"><span>For</span><select id="geh" aria-label="Period">'+HZ.map(function(h){return '<option value="'+h[0]+'"'+(g.horizon===h[0]?' selected':'')+'>'+h[1].toLowerCase()+'</option>';}).join('')+'</select></div><div class="ga"><button class="btn sm pri">Save</button><button type="button" class="btn sm" data-gact="del" data-g="'+esc(k)+'">Delete</button><button type="button" class="btn sm" data-gact="reach" data-g="'+esc(k)+'">Mark reached</button><button type="button" class="btn sm ghost" data-gact="noedit">Cancel</button></div></form>';
  var n=g.linked,d=g.done,done=g.state==='reached',late=g.leftOver,on=S.goal&&goalKey(S.goal)===k,all=!done&&g.allDone;
  function ga(act,label,pri){return '<button type="button" class="btn sm'+(pri?' pri':'')+'" data-gact="'+act+'" data-g="'+esc(k)+'">'+label+'</button>';}
  var acts=late?(all?ga('reach','Mark reached',1):'')+ga('carry','Carry over',!all)+ga('letgo','Let go')+(all?'':ga('reach','Mark reached')):all?ga('reach','Mark reached',1):'';
  return '<div class="goal'+(on?' on':'')+(late?' late':'')+(done?' done':'')+'" style="--c:'+col+'" data-goal="'+esc(k)+'" data-k="goal:'+esc(k)+'" draggable="'+!done+'" tabindex="0" role="button" aria-pressed="'+!!on+'" title="Click to show only its cards. Drag a card here, or drag this goal onto a card or another period."><b>'+(done?ic('check',13):'')+'<span>'+esc(g.text)+'</span></b>'+(done?'':'<button type="button" class="gx" data-gact="edit" data-g="'+esc(k)+'" aria-label="Edit or delete this goal" title="Edit or delete">'+ic('pen',13)+'</button>')+'<div class="gm"><span class="gbar"><i style="width:'+(n?Math.round(d/n*100):0)+'%"></i></span><span>'+(n?d+'/'+n+' cards':'no cards yet')+'</span><span>'+(done?'reached':goalLeft(g))+'</span>'+(g.carried?'<span class="b warn">'+ic('roll',11)+g.carried+'</span>':'')+'</div>'+
- (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+
+ (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+phasesHtml(g)+
  (acts?'<div class="ga">'+acts+'</div>':'')+'</div>';}
 function goalsHtml(){
  if(V.fold)return '<aside class="goals fold" data-k="goals:fold" aria-label="Goals"><button type="button" class="btn sm ghost" data-gact="fold" title="Show goals" aria-label="Show goals">»</button>'+HZ.map(function(h){var n=goalsIn(M,V.group,h[0]).length;return '<button type="button" class="rail" style="--c:'+h[2]+'" data-gact="fold" title="'+h[1]+': '+n+(n===1?' goal':' goals')+'"><i></i>'+n+'</button>';}).join('')+'<button type="button" class="btn sm ghost" data-gact="back" title="Goal history" aria-label="Goal history">'+ic('clock',15)+'</button></aside>';
@@ -147,6 +174,11 @@ function goalSel(c){var g=goalOf(M,c);
  if(c.stage==='done')return g?'<span class="b p" style="--c:'+hz(g)[2]+'">'+ic('target',12)+esc(g.text)+'</span>':'<span class="lbl">No goal</span>';
  if(c.parent)return g?'<span class="b p" style="--c:'+hz(g)[2]+'">'+ic('target',12)+esc(g.text)+'</span> <span class="lbl">from its parent</span>':'<span class="lbl">none, its parent has no goal</span>';
  return '<select id="d-goal" data-goalsel="'+esc(keyOf(c))+'" data-v="'+(g?esc(g.id):'')+'" aria-label="Goal of this card">'+goalOpts(M.scope[c.project],g)+'</select>';}
+/** The place of the card in the plan of its goal: every phase there is, and one more. */
+function phaseRow(c){var g=goalOf(M,c),at=phaseOf(M,c),L=g&&g.phases||[],o='',i;
+ if(!g||g.state!=='open'||c.parent||ended(c))return '';
+ for(i=1;i<=Math.max(L.length?L[L.length-1].n+1:1,at);i++)o+='<option value="'+i+'"'+(i===at?' selected':'')+'>Phase '+i+'</option>';
+ return '<dt>Phase</dt><dd><select id="d-phase" data-phasesel="'+esc(keyOf(c))+'" data-v="'+(at||'')+'" aria-label="Phase of this card in the plan of its goal"><option value="">Not in the plan</option>'+o+'</select></dd>';}
 /** "No goal", then the open goals by period; g is the picked one, listed even when it is reached. */
 function goalOpts(scope,g){return '<option value="">No goal</option>'+HZ.map(function(h){var L=goalsIn(M,scope,h[0]).filter(function(x){return x.state==='open'||g===x;});return L.length?'<optgroup label="'+h[1]+'">'+L.map(function(x){return '<option value="'+esc(x.id)+'"'+(g===x?' selected':'')+'>'+esc(x.text)+'</option>';}).join('')+'</optgroup>':'';}).join('');}
 /** The goal picked in the form, while it is open and in the group of the chosen project. m.g is its goal key: ids are numbered per group. */
@@ -161,24 +193,24 @@ function linksRow(c){var L=(c.links||[]).filter(function(l){return safeUrl(l.url
 function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),gone=goneOf(M,c),subs=kids.length+gone.length,docs=full?full.docs:[],tab=S.tab==='subs'&&!subs?'docs':S.tab,back=S.stack[S.stack.length-1],up=back&&M.by[back.key];
  var text=full?full.task.text.trim():'';if(text.indexOf(c.title)===0&&/^(\n|$)/.test(text.slice(c.title.length)))text=text.slice(c.title.length).trim();var long=text.length>700&&!S.whole;
  var tabs=(subs?[['subs','Sub-cards '+subs]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
- var body=tab==='subs'?kidsBody(kids,gone):!full?'':tab==='docs'?docsBody(docs):tab==='msgs'?msgsBody(full):histBody(full);
+ var body=tab==='subs'?kidsBody(kids,gone):!full?'':tab==='docs'?docsBody(docs,c):tab==='msgs'?msgsBody(full):histBody(full);
  return side(c.title,(up?'<a class="crumb" href="#" data-close="1">‹ Back to '+esc(up.title)+'</a>':'')+'<h2>'+esc(c.title)+'</h2>'+badges(c),
-  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+stepsHtml(c)+runHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
+  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+movingHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
   '<dl class="rows"><dt>Session</dt><dd><span class="b p" style="--c:'+L[1]+'">'+L[0]+'</span> '+(c.holder?esc(holderName(c)+', '+(c.holder.model||c.holder.agent)):'nobody holds this card')+'</dd>'+
   (c.holder&&c.holder.sessionId?'<dt>Session id</dt><dd><span class="mono">'+esc(c.holder.sessionId)+'</span> '+btn('copy','Copy',{c:c})+'</dd>':'')+
   (c.holder?'<dt>Open it</dt><dd>'+btn('tab','Go to its tab',{c:c})+(c.light==='closed'&&!c.setup&&!ended(c)&&!(c.waiting&&c.waiting.kind==='lost')?' '+btn('resume','Resume session',{pri:1,c:c}):'')+'</dd>':'')+
   (parentOf(M,c)?'<dt>Part of</dt><dd><a href="#" data-openc="'+esc(keyOf(parentOf(M,c)))+'">'+esc(parentOf(M,c).title)+'</a>'+(c.step?', step '+esc(c.step):'')+'</dd>':'')+
   (c.ticket?'<dt>Ticket</dt><dd><a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'">'+esc(c.ticket.url)+'</a></dd>':'')+
   (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
-  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
+  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+phaseRow(c)+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
-function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}
+function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+num(s)+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+movingHtml(s)+actsHtml(s,'sub')+'</div></div>';}
 function kidsBody(kids,gone){var ph={},order=[];kids.forEach(function(s){var k=s.step?s.step.split('.')[0]:'';if(!ph[k]){ph[k]=[];order.push(k);}ph[k].push(s);});
  return order.map(function(k){var L=ph[k],d=L.filter(function(s){return s.column==='done';}).length;return '<div class="gsec">'+(k?'Phase '+esc(k):'Without a step')+' · '+d+'/'+L.length+' done'+(k&&L.length>1?' · in parallel':'')+'</div>'+L.map(subRow).join('');}).join('')+(gone.length?'<div class="gsec">Dropped · '+gone.length+'</div>'+gone.map(subRow).join(''):'');}
 var DOCK={brief:['Brief','var(--f-work)','brief'],plan:['Plan','var(--f-plans)','plan'],spec:['Spec','var(--f-plans)','plan'],report:['Report','var(--f-work)','report'],proto:['Prototype','var(--f-plans)','proto'],'live-check':['Live check','var(--f-short)','live'],result:['Result','var(--f-records)','result'],log:['Session log','var(--f-unsorted)','log']};
-function docsBody(docs){return docs.map(function(d){var k=DOCK[d.kind]||[d.kind.charAt(0).toUpperCase()+d.kind.slice(1),'var(--f-unsorted)','doc'],t=d.href?'a':'div';
- return '<'+t+' class="item"'+(d.href?' target="_blank" href="'+esc(d.href)+'"':'')+'><span class="ic" style="--c:'+k[1]+'">'+ic(k[2],17)+'</span><div><b>'+esc(d.title)+'</b><span>'+esc(k[0])+'</span></div><time>'+(d.at?ago(d.at,S.now):'')+'</time></'+t+'>';}).join('')||'<p class="lbl">Nothing attached yet.</p>';}
+function docsBody(docs,c){return docs.map(function(d){var k=DOCK[d.kind]||[d.kind.charAt(0).toUpperCase()+d.kind.slice(1),'var(--f-unsorted)','doc'],t=d.folder?'button':d.href?'a':'div';
+ return '<'+t+' class="item"'+(d.folder?' type="button" title="Open in Finder" data-act="reveal" data-id="'+esc(keyOf(c))+'" data-href="'+esc(d.href)+'"':d.href?' target="_blank" rel="noreferrer" href="'+esc(d.href)+'"':'')+'><span class="ic" style="--c:'+k[1]+'">'+ic(k[2],17)+'</span><div><b>'+esc(d.title)+'</b><span>'+esc(k[0])+'</span></div><time>'+(d.at?ago(d.at,S.now):'')+'</time></'+t+'>';}).join('')||'<p class="lbl">Nothing attached yet.</p>';}
 function who(by){return {operator:'you',commander:'the commander',daemon:'squadrant',captain:'the captain',crew:'the crew',session:'a session'}[by.role]||by.role;}
 function msgsBody(full){var t=full.task,h=t.holder?holderName(t):'the session';
  var L=t.messages.map(function(m){return {at:m.at,who:m.from==='operator'?'you':m.from==='daemon'?'squadrant':m.from,text:m.text,state:m.state,reason:m.reason};});
@@ -204,7 +236,7 @@ function histHtml(){var lim=S.hf==='all'?0:S.now-Number(S.hf)*864e5,G=M.board.go
   :sec('Open',G.filter(function(g){return g.state==='open';}))+sec('Reached',G.filter(function(g){return g.state==='reached';}))+sec('Let go or deleted',G.filter(function(g){return g.state==='let-go'||g.state==='deleted';}));
  return side('Goal history','<h2>Goal history</h2>','<div class="tabs" role="tablist"><button type="button" role="tab" class="'+(S.btab!=='cards'?'on':'')+'" data-btab="goals">Goals '+G.length+'</button><button type="button" role="tab" class="'+(S.btab==='cards'?'on':'')+'" data-btab="cards">Done cards '+D.length+'</button></div><div class="dh"><span class="lbl">Changed</span>'+seg([['all','Any time'],['7','Last 7 days'],['30','Last 30 days']],S.hf,'hf')+'</div>'+(body||'<p class="lbl">Nothing in this period.</p>'),'history');}
 function droppedIn(){return M.board.tasks.filter(function(c){return c.column==='dropped'&&M.scope[c.project]===V.group;}).sort(function(a,b){return (b.endedAt||0)-(a.endedAt||0);});}
-function droppedHtml(){return side('Dropped cards','<h2>Dropped cards</h2>',droppedIn().map(function(c){var k=keyOf(c),p=parentOf(M,c);return '<div class="item" tabindex="0" data-openc="'+esc(k)+'" data-k="dropped:'+esc(k)+'"><span class="ic" style="--c:var(--f-unsorted)">'+ic('x',17)+'</span><div><b>'+esc(c.title)+'</b><span><span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span> '+(p?'part of '+esc(p.title)+', ':'')+'dropped '+dayAgo(c.endedAt||c.updatedAt,S.now)+'</span></div>'+btn('reopen','Back to backlog',{c:c})+'</div>';}).join('')||'<p class="lbl">No card is dropped.</p>','dropped');}
+function droppedHtml(){return side('Dropped cards','<h2>Dropped cards</h2>',droppedIn().map(function(c){var k=keyOf(c),p=parentOf(M,c);return '<div class="item" tabindex="0" data-openc="'+esc(k)+'" data-k="dropped:'+esc(k)+'"><span class="ic" style="--c:var(--f-unsorted)">'+ic('x',17)+'</span><div><b>'+num(c)+esc(c.title)+'</b><span><span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span> '+(p?'part of '+esc(p.title)+', ':'')+'dropped '+dayAgo(c.endedAt||c.updatedAt,S.now)+'</span></div>'+btn('reopen','Back to backlog',{c:c})+'</div>';}).join('')||'<p class="lbl">No card is dropped.</p>','dropped');}
 function looseIn(){return M.board.loose.filter(function(x){return M.scope[x.project]===V.group;});}
 function looseHtml(){return side('Sessions without a card','<h2>Sessions without a card</h2>','<p class="desc">These sessions run in your projects but hold no card. Nothing is created until you say so.</p>'+
  (looseIn().map(function(x){var L=lamp({light:x.light});return '<div class="sub" style="cursor:default" data-k="loose:'+esc(x.sessionId)+'"><div class="band" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'"><i></i>'+L[0]+'</span><span class="ago">'+(x.since?'since '+ago(x.since,S.now):'')+'</span></div><div class="cb"><h3 class="ct">'+esc(x.name)+'</h3><div class="bd"><span class="b p" style="--c:'+colour(x.project)+'">'+esc(x.project)+'</span><span class="b">'+esc(x.agent)+'</span></div><p style="margin:8px 0 0;color:var(--ink2);font-size:13px;overflow-wrap:anywhere">'+esc(x.cwd)+'</p><p class="mono" style="margin:6px 0 0;color:var(--ink3)">'+esc(x.sessionId)+'</p><div class="acts"><button type="button" class="btn sm pri" data-act="mkcard" data-p="'+esc(x.project)+'" data-s="'+esc(x.sessionId)+'">Make a card</button><button type="button" class="btn sm" data-act="dismiss" data-p="'+esc(x.project)+'" data-s="'+esc(x.sessionId)+'">Dismiss</button></div></div></div>';}).join('')||'<p class="lbl">Every session holds a card.</p>'),'loose');}

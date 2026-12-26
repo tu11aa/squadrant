@@ -7,7 +7,7 @@ import chalk from "chalk";
 import { cachedMinSafeWarning } from "@squadrant/shared";
 import { installedVersion } from "./update.js";
 import { loadConfig, kbConfigs, workspacePath, stateRoot, legacyStateDir, stateSeedMarkerPath, daemonLogPath, resolveHome, USER_KB, type SquadrantConfig } from "@squadrant/shared";
-import { styleReport, formatStyleRow, kbDir, legacyIndexHint, findLegacyKbs, findLegacyOverlays, loadedDaemonLogPath, LABEL } from "@squadrant/core";
+import { styleReport, formatStyleRow, kbDir, legacyIndexHint, findLegacyKbs, findLegacyOverlays, loadedDaemonLogPath, LABEL, defaultIsPidAlive } from "@squadrant/core";
 import { compatManifest, type ToolEntry } from "@squadrant/shared";
 import { checkToolCompat } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, createCmuxNotifier, NotifierRegistry, createObsidianDriver, WorkspaceRegistry } from "@squadrant/workspaces";
@@ -15,6 +15,7 @@ import { queryHealth, printServiceHealth } from "./health-view.js";
 import { ensureIndexCache } from "./knowledge-doctor.js";
 import { claudeMemDoctorLines, defaultProbe, fixClaudeMem, type ClaudeMemProbe } from "./claude-mem-doctor.js";
 import { migrateKb } from "../lib/migrate-kb.js";
+import { dashboardDoctorLine, readDashboardState } from "../lib/dashboard-child.js";
 import { danglingRefs, refSites, type DanglingRef } from "../lib/ref-sweep.js";
 import {
   createCursorEmitter,
@@ -465,6 +466,9 @@ export const doctorCommand = new Command("doctor")
       }
       for (const l of knowledgeHomeDoctorLines(cfgForKb)) console.log(`  ${chalk.yellow("! WARN")}  ${l.label}${chalk.dim(` → ${l.hint}`)}`);
     } catch { /* no config yet — the config check below reports it */ }
+
+    const dash = dashboardDoctorLine(readDashboardState(stateRoot()), defaultIsPidAlive);
+    if (dash) console.log(`  ${dash.ok ? chalk.green("✔ OK  ") : chalk.yellow("! WARN")}  ${dash.label}${dash.hint ? chalk.dim(` → ${dash.hint}`) : ""}`);
 
     const stateLines = stateDoctorLines({
       root: stateRoot(), legacy: legacyStateDir(),

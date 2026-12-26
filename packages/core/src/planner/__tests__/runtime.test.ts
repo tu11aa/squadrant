@@ -83,6 +83,22 @@ describe("a crew of an ended card (#1304)", () => {
   });
 });
 
+describe("related cards (t37)", () => {
+  it("are in the brief and in what a session is told after a resume", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Login", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    await x.act({ type: "task.create", title: "Logout" });
+    await x.act({ type: "task.attach", id: "t1", card: "t2" });
+    const line = 'Related card t2 "Logout": in the backlog';
+    expect(x.planner.brief("alpha", "t1").brief).toContain(line);
+    expect(x.planner.remind("alpha", { task: "t1" })).toContain(line);
+    expect(x.s.calls.some((c) => c.startsWith("deliver t1:") && c.includes(line))).toBe(false);
+    await x.tick();
+    expect(x.s.calls).toContain(`deliver t1: ${line}`);
+    expect(taskText(x.task("t1"), x.planner.board(), [])).toContain("Related: t2 Logout");
+  });
+});
+
 describe("starting", () => {
   it("is on disk before the session is opened, survives a daemon stop midway, and is retried", async () => {
     const a = setup();
@@ -725,6 +741,23 @@ describe("small gaps (#1313, #1314)", () => {
     await x.tick();
     const at = x.s.operator.findIndex((t) => t.includes("Mark it reached?"));
     expect([at >= 0, x.s.operatorTab[at]]).toEqual([true, undefined]);
+  });
+  it("#1342: a phase that can start is one notice to the operator and one message to the commander, and starts nothing", async () => {
+    const x = setup();
+    await x.act({ type: "goal.create", text: "Ship", horizon: "week" });
+    for (const title of ["A", "B"]) await x.act({ type: "task.create", title, difficulty: "easy" });
+    await x.act({ type: "goal.order", id: "g1", order: "t1 > t2" });
+    await x.act({ type: "goal.start", id: "g1" }); x.crewUp("t1");
+    await x.tick();
+    expect(x.s.commander).toEqual([]);
+    x.crewSays("t1", "done", { type: "task.done", id: "crew-t1", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
+    await x.tick(); await x.tick();
+    const says = 'Goal "Ship" [g1]: phase 2 can start: t2 "B".';
+    expect(x.s.operator.filter((t) => t.includes("can start"))).toEqual([`${says} Start it on the board, or tell the commander.`]);
+    expect(x.s.commander).toEqual([expect.stringContaining(says)]);
+    expect(x.s.calls.filter((c) => c.startsWith("start"))).toEqual(["start t1"]);
+    await x.act({ type: "goal.start", id: "g1" });
+    expect(x.s.calls.filter((c) => c.startsWith("start"))).toEqual(["start t1", "start t2"]);
   });
   it("a finished child says so in its parent's record", async () => {
     const x = await family();

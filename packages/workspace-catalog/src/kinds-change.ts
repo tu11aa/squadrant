@@ -4,9 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
-import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, kindsFile, parseKinds, type Kinds, type Retention, type Rule } from "./kinds.js";
-import { keptText } from "./page.js";
-import { expiresAt } from "./retention.js";
+import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, keptText, kindsFile, parseKinds, type Kinds, type Retention, type Rule } from "./kinds.js";
+import { deletesAt } from "./retention.js";
 import { scan } from "./scan.js";
 import { catalogDir, openStore } from "./store.js";
 import type { Item } from "./types.js";
@@ -50,7 +49,7 @@ function readDraft(ctx: Ctx, file: string, replace: Replace) {
 /** The two homes of a kind counted without a rule. Where such a folder exists, the draft must still say the same of it. */
 function checkOldFolder(ctx: Ctx, kinds: Kinds, from: string, to: string): void {
   const folders = isFolderKind(ctx.kinds, from);
-  for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && fs.existsSync(path.join(x.path, home)))) {
+  for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && !x.files && fs.existsSync(path.join(x.path, home)))) {
     const at = `${r.project}/${home}`;
     const ok = classify(`${at}/a.md`, false, kinds)?.kind === to && (folders ? classify(`${at}/a`, true, kinds)?.kind === to
       : classify(`${at}/a/b.md`, false, kinds)?.kind === to && !classify(`${at}/a/b`, true, kinds)?.inbox);
@@ -95,8 +94,7 @@ export function tally(ctx: Ctx): Tally {
 
 /** When an item may be deleted; Infinity = never. */
 function deleteDate(i: Item, kinds: Kinds): number {
-  const r = kinds.kinds[i.kind].retention;
-  return r === "keep" || r.then !== "delete" || i.mode !== "managed" || i.missing || i.status === "superseded" ? Infinity : expiresAt(i, kinds)!.getTime();
+  return i.mode !== "managed" || i.missing || i.status === "superseded" ? Infinity : deletesAt(i, kinds)?.getTime() ?? Infinity;
 }
 
 /** Writes nothing. Both sides are scanned, so files the catalog has not seen yet do not look like an effect of the draft. */
@@ -196,7 +194,7 @@ export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name:
   let byFolder = 0;
   for (const i of items) {
     const root = i.mode === "url" ? undefined : roots.find((r) => i.location.startsWith(r.path + path.sep));
-    if (root?.kind) { byFolder++; continue; }
+    if (root?.kind || root?.files) { byFolder++; continue; }
     const d = root && decide(`${root.project}/${path.relative(root.path, i.location).split(path.sep).join("/")}`, i.unit === "folder", ctx.kinds);
     if (d?.rule !== undefined) hits[d.rule]++;
     else if (d && d.kind !== "unsorted") byFolder++;

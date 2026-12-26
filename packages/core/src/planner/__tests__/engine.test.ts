@@ -327,6 +327,72 @@ describe("moves", () => {
     expect(x.get("t1")).toMatchObject({ stage: "progress", setup: { as: "captain" } });
   });
 
+  describe("which session a backlog card starts", () => {
+    /** A card of this difficulty; `held` = done by such a session before, then reopened. */
+    function backlog(difficulty?: "hard" | "easy", held?: "captain" | "crew") {
+      const x = world();
+      x.act({ type: "task.create", title: "A", ...(difficulty ? { difficulty } : {}) });
+      if (!held) return x;
+      x.act({ type: "task.start", id: "t1", as: held }); x.run("t1", held);
+      if (held === "captain") x.act({ type: "task.accept-plan", id: "t1" });
+      x.w.lights.t1 = "closed";
+      x.act({ type: "task.done", id: "t1" });
+      x.act({ type: "task.reopen", id: "t1" });
+      expect(x.get("t1").stage).toBe("backlog");
+      return x;
+    }
+    const ROWS = [
+      // difficulty, held by, to In progress, to Planning
+      ["easy", "crew", "crew", "captain"],
+      ["hard", "crew", "crew", "captain"],
+      ["easy", "captain", "captain", "captain"],
+      ["easy", undefined, "crew", "captain"],
+      ["hard", undefined, "captain", "captain"],
+      [undefined, undefined, "captain", "captain"],
+    ] as const;
+    for (const [difficulty, held, progress, planning] of ROWS) {
+      const card = `${difficulty ?? "not judged"}, ${held ? `held by a ${held}` : "never held"}`;
+      for (const [to, as] of [["progress", progress], ["planning", planning]] as const) it(`${card}: to ${to} starts a ${as}`, () => {
+        const x = backlog(difficulty, held);
+        x.act({ type: "task.move", id: "t1", to });
+        expect(x.get("t1").setup?.as).toBe(as);
+        // The same role keeps its session, so the conversation is reopened; another one is a new session.
+        expect(x.get("t1").holder?.sessionId).toBe(held === as ? "sess-t1" : undefined);
+      });
+    }
+
+    it("task start follows the same rule, and a named role still wins", () => {
+      for (const [difficulty, held] of [["hard", "crew"], ["easy", "captain"]] as const) {
+        const x = backlog(difficulty, held);
+        x.act({ type: "task.start", id: "t1" });
+        expect(x.get("t1")).toMatchObject({ setup: { as: held }, holder: { sessionId: "sess-t1" } });
+        const y = backlog(difficulty, held);
+        const other = held === "crew" ? "captain" : "crew";
+        y.act({ type: "task.start", id: "t1", as: other });
+        expect(y.get("t1").setup?.as).toBe(other);
+        expect(y.get("t1").holder).toBeUndefined();
+      }
+    });
+
+    it("a child card goes to a crew from either column", () => {
+      for (const to of ["planning", "progress"] as const) {
+        const x = at("progress");
+        x.act({ type: "task.create", title: "Child", parent: "t1", difficulty: "hard" });
+        x.act({ type: "task.move", id: "t2", to });
+        expect(x.get("t2")).toMatchObject({ stage: "progress", setup: { as: "crew" } });
+      }
+    });
+
+    it("a crew started this way leaves no accepted plan, so a later captain still plans first", () => {
+      const x = backlog("easy");
+      x.act({ type: "task.move", id: "t1", to: "progress" }); x.run("t1", "crew");
+      expect(x.get("t1").plan).toBeUndefined();
+      x.act({ type: "task.move", id: "t1", to: "backlog" });
+      x.act({ type: "task.move", id: "t1", to: "planning" });
+      expect(x.get("t1")).toMatchObject({ stage: "planning", setup: { as: "captain" } });
+    });
+  });
+
   it("an open question is answered, not moved away", () => {
     const x = at("progress");
     x.act({ type: "report.ask", id: "t1", question: "A or B?" }, captain("t1"));

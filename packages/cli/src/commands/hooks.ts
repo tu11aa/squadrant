@@ -16,7 +16,7 @@ import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, d
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "../lib/handoff-facts.js";
-import { appendCaptainSession, appendCaptainSessionEnd } from "../lib/captain-session-registry.js";
+import { adoptWorkspaceRegistry, appendCaptainSession, appendCaptainSessionEnd, captainSessionDir } from "../lib/captain-session-registry.js";
 import { compactHandoffContext, compactCoreContext, appendAdditionalContext, isCaptainCompactStart } from "../lib/compact-handoff.js";
 import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
@@ -126,7 +126,8 @@ function recordCaptainSessionStart(payload: unknown): void {
     const record = buildCaptainSessionRecord(payload, project, process.cwd(), new Date().toISOString());
     if (!record) return;
 
-    appendCaptainSession(workspacePath(project), record);
+    adoptWorkspaceRegistry(project);
+    appendCaptainSession(captainSessionDir(project), record);
   } catch {
     // Best-effort — a registry-write failure must never block the session.
   }
@@ -140,7 +141,8 @@ function recordCaptainSessionEnd(payload: unknown): void {
     const config = loadConfig();
     const project = resolveCurrentProject(config);
     if (!project || !config.projects[project]) return;
-    appendCaptainSessionEnd(workspacePath(project), sessionId, new Date().toISOString());
+    adoptWorkspaceRegistry(project);
+    appendCaptainSessionEnd(captainSessionDir(project), sessionId, new Date().toISOString());
   } catch { /* best-effort */ }
 }
 

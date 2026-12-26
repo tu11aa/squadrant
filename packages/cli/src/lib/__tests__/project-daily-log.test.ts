@@ -37,6 +37,15 @@ describe("readProjectDailyLog (#983)", () => {
     expect((await readProjectDailyLog("p", config, "2026-10-15"))?.blockers).toEqual(["newest"]);
   });
 
+  it("follows the folder kinds.yaml gives logs", async () => {
+    const file = path.join(process.env.SQUADRANT_WORKSPACE_DIR!, "kinds.yaml");
+    fs.mkdirSync(path.join(ws(), "journal"), { recursive: true });
+    fs.writeFileSync(file, "kinds: { log: { describe: x, folder: journal, retention: keep }, unsorted: { describe: y, retention: keep } }\n");
+    fs.writeFileSync(path.join(ws(), "journal", "daily-log-2026-10-15.md"), "## Blocked\n- moved\n");
+    expect((await readProjectDailyLog("p", config, "2026-10-15"))?.blockers).toEqual(["moved"]);
+    fs.rmSync(file);
+  });
+
   it("falls back to the spoke's daily-logs/", async () => {
     put(path.join(tmp, "spoke"), "## Blocked\n- old\n");
     expect((await readProjectDailyLog("p", config, "2026-10-15"))?.blockers).toEqual(["old"]);

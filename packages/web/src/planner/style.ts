@@ -22,6 +22,7 @@ svg{flex:none}
 .btn.sm{padding:4px 9px;border-radius:8px;font-size:12.5px}
 .btn.ghost{border-color:transparent;background:none;color:var(--ink2)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .pl-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 14px}
 .seg{display:flex;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
 .seg button{border:0;background:none;border-radius:8px;padding:5px 11px;color:var(--ink2);display:flex;gap:6px;align-items:center}
@@ -73,6 +74,12 @@ svg{flex:none}
 .steps .run i{border-top-color:var(--accent)}
 .steps .fail{color:var(--ink)}.steps .fail i{border-color:var(--crit);background:var(--crit)}
 .steps .wait{opacity:.5}
+.steps em.who{font-style:normal;font-size:11px;color:var(--ink3);border:1px solid var(--line);border-radius:999px;padding:0 6px;margin-left:6px;white-space:nowrap}
+.steps .fail em.who{border-color:var(--crit);color:var(--crit)}
+.runh{margin:9px 0 -3px;font-size:11.5px;font-weight:650;color:var(--ink2)}
+.b.k.pr.draft{border-style:dashed}
+.q .told{font-size:11.5px;color:var(--ink2);margin:0}
+.keep{font-size:12px;font-weight:650;margin:6px 0 0;color:var(--good-text)}
 .kbar i.review{background:var(--f-records)}
 .sub{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:10px;cursor:pointer}
 .sub:hover{border-color:var(--ink3)}
@@ -120,6 +127,10 @@ svg{flex:none}
 .gm{display:flex;gap:8px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--ink2);flex-wrap:wrap}
 .gbar{flex:none;width:54px;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.gbar i{display:block;height:100%;background:var(--c)}
 .ga{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.phs{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.ph{--p:var(--f-unsorted);display:inline-flex;gap:4px;align-items:center;font:650 11.5px/1 var(--round);border-radius:7px;padding:3px 6px 3px 3px;background:color-mix(in srgb,var(--p) 14%,transparent);color:color-mix(in srgb,var(--p) 60%,var(--ink))}
+.ph b{display:grid;place-items:center;min-width:15px;height:15px;border-radius:5px;background:var(--p);color:var(--s1);font-size:10.5px}
+.ph.through{--p:var(--good)}.ph.running{--p:var(--f-plans)}.ph.ready{--p:var(--warn)}.ph.ready b{color:#1a2230}
 .drawer select{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:4px 8px;max-width:100%}
 .goals .gl{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
 .goals .goal{flex:none;position:relative;padding-right:30px}
@@ -134,6 +145,8 @@ svg{flex:none}
 .band .dot{width:9px;height:9px;border-radius:50%;background:var(--accent)}
 .cb{padding:9px 11px 10px}
 .ct{font:650 14.5px/1.3 var(--round);margin:0 0 7px;overflow-wrap:anywhere}
+.num{font:600 12px var(--mono);color:var(--ink3);margin-right:2px}
+.search{border:1px solid var(--line);background:var(--s1);border-radius:10px;padding:6px 10px;width:230px;max-width:100%}
 .bd{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .b{font-size:11.5px;line-height:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;color:var(--ink2);display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
 .b.p{border-color:color-mix(in srgb,var(--c) 55%,var(--line));background:color-mix(in srgb,var(--c) 10%,transparent);color:var(--ink);font-weight:600}
@@ -218,7 +231,7 @@ svg{flex:none}
 .q.bad{background:color-mix(in srgb,var(--crit) 10%,var(--s1))}.q.bad .who{color:var(--crit)}
 .q.fin{background:color-mix(in srgb,var(--f-records) 12%,var(--s1))}.q.fin .who{color:var(--good-text)}
 a.b{text-decoration:none;cursor:pointer}a.b:hover{text-decoration:underline;border-color:currentColor}.drawer a.b{color:var(--ink2)}.drawer a.b:not(:hover){text-decoration:none}.drawer a.b.k{color:color-mix(in srgb,var(--c) 65%,var(--ink))}
-.drawer a.item{color:inherit;text-decoration:none}.drawer a.item:hover b{text-decoration:underline}
+.drawer a.item{color:inherit;text-decoration:none}.drawer button.item{width:100%;border-width:1px 0 0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.drawer button.item:first-child{border-top:0}.drawer a.item:hover b,.drawer button.item:hover b{text-decoration:underline}
 .drawer input[type=date]{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:2px 8px;margin-left:6px}
 .drawer:focus{outline:0}
 .hid{border:0;font-size:12px;color:var(--warn-text);background:color-mix(in srgb,var(--warn) 24%,transparent);border-radius:8px;padding:4px 9px;margin:0 12px 8px;align-self:flex-start;text-align:left;font-weight:650}
