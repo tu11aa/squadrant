@@ -239,7 +239,7 @@ describe("formatPingResult (#667 slice 4)", () => {
   });
 
   it("says held, and says a human must act", () => {
-    expect(formatPingResult("demo", { status: "held", via: "claude-peer", reason: "parity" }))
+    expect(formatPingResult("demo", { status: "held", via: "claude-peer", reason: "parity", msgId: "m" }))
       .toBe("⏸ Held for 'demo' — awaiting approval in that session: parity");
   });
 

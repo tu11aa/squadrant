@@ -9,6 +9,25 @@ description: Find, save, move and replace documents in the squadrant workspace. 
 
 If a command answers "no catalog yet", the operator has not started one. Do not start it: `scan` and `reconcile` create it, and that is the operator's choice. Write your file to the path you were given and carry on.
 
+## Which kind
+
+**A document is an act, not a thing: ask what it does for the work, and when.**
+
+1. **Describe it, don't hunt for its place.** Project, kind, feature, where it came from: answer each and the path follows.
+2. **The kind is the one question it answers**, never its topic or file format.
+3. **Place it in time:** before the work, after it, from outside, or throwaway.
+4. **Evidence or working copy.** What proves something was done or decided is kept; a step on the way can go.
+5. **Unsorted is honest, a wrong kind is a lie.** Replace, never delete.
+
+| When | Question → kind |
+|---|---|
+| Before | which option? `research` · what and how? `spec` · how will it look? `proto` · in what order? `plan` · who starts now? `brief` · what is not started? `backlog` |
+| After | what was done or found? `report` · does it pass? `review` · what happened, in order? `log` · did this run pass? `live-check` · what was chosen? `decision` · what do I restore from? `backup` |
+| From outside | someone's file `source` · what was said? `meeting` · no file, a URL `link` |
+| Throwaway | to paste elsewhere `draft` · no use later `scratch` |
+
+Something you run is a `tool`. Often confused: research ends in "I recommend B", a spec starts after B is chosen; a spec stays true after the work, a plan ends with its last box; a report says what was found, a decision what was chosen, a review whether it passes; a log has only time order.
+
 ## 1. Find before you write
 
 ```bash
@@ -33,9 +52,9 @@ squadrant workspace new --kind plan --project demo --title "import order of work
 ```
 
 - **Never make up a folder.** Every document lives in `<project>/artifacts/<folder of its kind>/`; the command knows the folder and makes it. It never answers a path that exists, so nothing is overwritten.
-- **Kind:** what the document is. `squadrant workspace status` lists them with one line each. Handoffs, reviews and review guides are reports.
+- **Kind:** what the document is. `squadrant workspace status` lists them with one line each. Reviews and review guides are `review` (does this pass?); handoffs are reports (what was done or found). A `kinds.yaml` without `review` files reviews as reports.
 - **`--feature`:** the part of the product it is about, from the project's list; leave it out when none fits. It becomes the start of the file name.
-- **`--no-date`:** only for a document that stays alive: a plan, a tracker, a decision log, a tool.
+- **`--no-date`:** only for a document that stays alive: a plan, a tracker, a decision log, a tool. A title that holds a date gets no second one.
 - **One document is one file**, except where the path comes without an extension: then make that folder and put everything of it inside. A report or research note with pictures or pages of its own is a folder too: use the path without `.md`.
 
 In Claude Code a file written with the Write tool is recorded by itself. From another agent, or for a file made by a script, register it: `squadrant workspace add <path>`. The daily scan picks up what nobody registered.
@@ -83,7 +102,7 @@ Never edit `kinds.yaml` yourself. Changing kinds and rules is the `workspace-tid
 Write the new document or prototype to its own path from `new`, then link them. Never delete the old one.
 
 ```bash
-squadrant workspace supersede <new id> <old id>
+squadrant workspace supersede <new id or path> <old id or path>
 ```
 
 **Moving.** Use the command, never `mv`: it keeps the entry, and the old path still finds the document. Move your own documents; others only when the operator asks. Without `--apply` it only shows what it would do. It refuses to overwrite, and a file changed in the last 10 minutes needs `--recent`.
@@ -104,7 +123,7 @@ squadrant workspace snapshot <id>   # keeps a copy of the current content
 squadrant workspace close --pr 12      # or --task t1, or an id
 ```
 
-This marks the documents that belong to it as finished; a kind with its own time after closing starts it now. They are found by the `--meta pr=` / `task=` you gave them.
+This marks the documents that belong to it as finished; a kind with its own time after closing starts it now. They are found by the `--meta pr=` / `task=` you gave them. A plan is finished when its last box is ticked: close it then (`close <id>`), and it leaves search later.
 
 ## 7. A meeting or an outside document
 

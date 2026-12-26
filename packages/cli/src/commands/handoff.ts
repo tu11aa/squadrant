@@ -30,7 +30,7 @@ import type { CommandRunner } from "../lib/handoff-live-repo.js";
 import { queryClaudeMem } from "../lib/handoff-claude-mem.js";
 import { extractTranscriptTail } from "../lib/handoff-transcript.js";
 import { readNewestArchivedHandoff } from "../lib/handoff-archive.js";
-import { readCaptainSessionRegistry, selectGapSessions } from "../lib/captain-session-registry.js";
+import { captainSessionDirs, readCaptainSessionRegistry, selectGapSessions } from "../lib/captain-session-registry.js";
 import { captainContext } from "../lib/captain-context.js";
 import { findHandoff, computeFreshness, describeSession, archiveLiveHandoff, toSessionToRead } from "../lib/handoff-read.js";
 import type { FoundHandoff, SessionToRead } from "../lib/handoff-read.js";
@@ -110,7 +110,7 @@ export async function runHandoffFacts(project: string, deps: HandoffFactsDeps = 
     // exact self-read #650 originally hit. Skip the gap rather than risk it.
     registryNote = "current session id unknown (CLAUDE_CODE_SESSION_ID unset) — cannot safely exclude the running session, so the gap was skipped";
   } else {
-    const allRecords = vaults.flatMap((v) => readCaptainSessionRegistry(v));
+    const allRecords = readCaptainSessionRegistry(...captainSessionDirs(project, proj.spokeVault));
     if (allRecords.length === 0) {
       registryNote = "no session registry found yet for this project (#651's SessionStart hook may not have fired before now)";
     }
@@ -171,8 +171,7 @@ export function runHandoffRead(project: string, deps: HandoffReadDeps = {}): Han
     unknownSelf = true; // can't tell which registered session is us — listing it would make the captain read itself
   } else {
     const seen = new Set<string>();
-    sessions = vaults
-      .flatMap((v) => readCaptainSessionRegistry(v))
+    sessions = readCaptainSessionRegistry(...captainSessionDirs(project, proj.spokeVault), path.join(os.homedir(), "squadrant-hub", "spokes", project))
       .filter((r) => r.sessionId !== currentSessionId && !seen.has(r.sessionId) && seen.add(r.sessionId))
       .map(describeSession);
   }

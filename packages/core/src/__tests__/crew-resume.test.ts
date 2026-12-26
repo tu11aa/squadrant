@@ -122,6 +122,20 @@ afterEach(() => {
 });
 
 describe("crew resume = crew spawn, except the session flag and the first turn (#1064)", () => {
+  it("waits for a closing to be over before it touches anything", async () => {
+    const spawned = await spawnCrew();
+    const { runtime, lines } = fakeRuntime();
+    const { deps, events } = resumeDeps(runtime, fakeAgent().agent, [spawned.task]);
+    let over!: () => void;
+    deps.waitForClosing = vi.fn(() => new Promise<void>((r) => { over = r; }));
+    const p = runCrewResume({ project: PROJECT, target: "c1" }, config(), deps);
+    await vi.waitFor(() => expect(deps.waitForClosing).toHaveBeenCalledWith(spawned.task.id));
+    expect([events, lines]).toEqual([[], []]);
+    over();
+    await p;
+    expect(events.map((e) => e.type)).toEqual(["task.reopened"]);
+  });
+
   it("launch argv and env equal spawn's except --resume <id> for --session-id <id> and no init prompt", async () => {
     const spawned = await spawnCrew();
     const { runtime, lines } = fakeRuntime();

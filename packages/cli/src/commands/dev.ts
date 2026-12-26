@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getDefaultConfig, isolatedConfigDir, workspaceTitles } from "@squadrant/shared";
+import { getDefaultConfig, isolatedConfigDir, workspaceTitles, type SquadrantConfig } from "@squadrant/shared";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { ensureClaudeTrust, pruneClaudeProjects, trustSpellings } from "../lib/claude-trust.js";
@@ -38,6 +38,21 @@ function defaultRoot(): string {
 export function devCaptainName(project: string, root: string): string {
   const tag = createHash("sha1").update(resolve(root)).digest("hex").slice(0, 6);
   return `⚓ ${project}-workspace·${tag}`;
+}
+
+/** The config of a dev root: a fresh one, or the one that is there with everything switched on in it kept. */
+export function devConfig(root: string, project: string): SquadrantConfig {
+  const file = join(root, "config.json");
+  const config = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as SquadrantConfig) : getDefaultConfig();
+  config.hubVault = join(root, "hub");
+  config.metrics = { ...config.metrics, path: join(root, "metrics.json") };
+  config.projects[project] ??= {
+    path: join(root, project),
+    captainName: devCaptainName(project, root),
+    spokeVault: join(root, "hub", "spokes", project),
+    host: "local",
+  };
+  return config;
 }
 
 /** The package root of the running CLI (`<root>/dist/index.js`). */
@@ -81,7 +96,7 @@ async function up(opts: { from?: string; project: string; root?: string; build?:
   mkdirSync(join(root, "bin"), { recursive: true });
   writeFileSync(join(root, MARKER), `${from}\n`);
 
-  // Throwaway project: an empty git repo, registered in a fresh default config.
+  // Throwaway project: an empty git repo, registered in the dev root's own config.
   // Nothing is copied from the operator's config (no telegram, router or projects).
   const projectDir = join(root, opts.project);
   if (!existsSync(join(projectDir, ".git"))) {
@@ -90,15 +105,7 @@ async function up(opts: { from?: string; project: string; root?: string; build?:
     execFileSync("git", ["-c", "user.name=squadrant-dev", "-c", "user.email=dev@squadrant.invalid",
       "commit", "-q", "--allow-empty", "-m", "init"], { cwd: projectDir });
   }
-  const config = getDefaultConfig();
-  config.hubVault = join(root, "hub");
-  config.projects[opts.project] = {
-    path: projectDir,
-    captainName: devCaptainName(opts.project, root),
-    spokeVault: join(root, "hub", "spokes", opts.project),
-    host: "local",
-  };
-  writeFileSync(join(root, "config.json"), JSON.stringify(config, null, 2) + "\n");
+  writeFileSync(join(root, "config.json"), JSON.stringify(devConfig(root, opts.project), null, 2) + "\n");
   try { ensureClaudeTrust(trustSpellings(projectDir)); } catch (e) { err(`dev up: could not pre-trust ${projectDir}: ${(e as Error).message}`); }
 
   // `squadrant` on the dev shell's PATH, and on every dev session's PATH

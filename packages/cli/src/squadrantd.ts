@@ -2,6 +2,7 @@
 // All daemon logic lives in daemon/start.ts; this file owns only the
 // concrete class instantiation and the launchd entry guard.
 import "./lib/suppress-sqlite-warning.js";
+import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, statSync, existsSync } from "node:fs";
@@ -31,7 +32,7 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
@@ -39,6 +40,7 @@ import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
+import { createDashboardSupervisor, dashboardSetting, spawnDashboard, DASHBOARD_TICK_MS } from "./lib/dashboard-child.js";
 import { saveDecisionDocument } from "./lib/thread-decision-doc.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
@@ -538,6 +540,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     if (!isolatedConfigDir()) {
       try { syncShippedOpencodeSkills({ pkgRoot: join(dirname(SELF_PATH), "..") }); }
       catch (e) { log(`opencode skills sync failed: ${(e as Error).message}`); }
+      // #1317: the entry skills for every Claude session.
+      try { linkEntrySkills({ runtimeRoot: runtimeDir(), skillsRoot: join(homedir(), ".claude", "skills") }); }
+      catch (e) { log(`entry skills not linked: ${(e as Error).message}`); }
     }
     const hookPrevSnaps = new Map<string, LifecycleSnapshot>();
     const hookDeps: LifecycleSourceDeps = {
@@ -869,11 +874,20 @@ if (process.argv[1] && process.argv[1].endsWith("squadrantd.js")) {
     try {
       void bootProfileBridge({ cfg: loadConfig(), stateRoot: defaultStateRoot(), log: (m) => process.stderr.write(`[squadrantd] ${m}\n`) });
     } catch (e) { process.stderr.write(`[squadrantd] profile bridge skipped at boot: ${(e as Error).message}\n`); }
+    // #1301: the web dashboard runs with the daemon. The setting is read each tick, so no restart is needed.
+    const dashboard = createDashboardSupervisor({
+      stateRoot: defaultStateRoot(),
+      log: (m) => process.stderr.write(`[squadrantd] ${new Date().toISOString()} ${m}\n`),
+      setting: () => dashboardSetting(loadConfigOrLastGood().defaults, isolatedConfigDir() !== null),
+      spawn: (port) => spawnDashboard(CLI_BIN, port),
+    });
+    dashboard.tick();
+    setInterval(() => dashboard.tick(), DASHBOARD_TICK_MS).unref();
     // #535: await stop() before exiting — it writes the exit marker and runs
     // teardown (bridges, in-flight headless kills) synchronously-then-async;
     // exiting immediately after firing it (not awaiting) raced process.exit()
     // against that work and silently dropped it every time.
-    const shutdown = (signal: "SIGTERM" | "SIGINT") => { void h.stop(signal).finally(() => process.exit(0)); };
+    const shutdown = (signal: "SIGTERM" | "SIGINT") => { dashboard.stop(); void h.stop(signal).finally(() => process.exit(0)); };
     process.on("SIGTERM", () => shutdown("SIGTERM"));
     process.on("SIGINT", () => shutdown("SIGINT"));
   })();

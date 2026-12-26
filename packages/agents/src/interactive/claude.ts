@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { InteractiveHookAdapter } from "./types.js";
@@ -172,6 +172,19 @@ export function deriveTranscriptPath(sessionId: string, cwd: string): string | n
   if (!sessionId || !cwd) return null;
   const escaped = cwd.replace(/[^a-zA-Z0-9]/g, "-");
   return join(homedir(), ".claude", "projects", escaped, `${sessionId}.jsonl`);
+}
+
+/**
+ * The conversation file of a session, or null when it has none. Claude keeps it under the folder in which the
+ * conversation began, also after a resume in another worktree of the repo (#1317), so the id decides, not the folder.
+ */
+export function findTranscript(sessionId: string, cwd: string, root = join(homedir(), ".claude", "projects")): string | null {
+  const derived = deriveTranscriptPath(sessionId, cwd);
+  if (derived && existsSync(derived)) return derived;
+  if (!/^[\w-]+$/.test(sessionId)) return null;
+  let dirs: string[];
+  try { dirs = readdirSync(root); } catch { return null; }
+  return dirs.map((d) => join(root, d, `${sessionId}.jsonl`)).find((f) => existsSync(f)) ?? null;
 }
 
 /**
@@ -507,7 +520,7 @@ export function classifyNotification(
 // tool_input — only this one field, truncated — so a PermissionRequest
 // question can never leak large file contents (hard rule, #760).
 const TOOL_INPUT_HINT_LEN = 80;
-function summarizeToolInput(toolName: unknown, toolInput: unknown): string {
+export function summarizeToolInput(toolName: unknown, toolInput: unknown): string {
   if (typeof toolName !== "string" || !toolName) return "a tool call";
   const input = toolInput as Record<string, unknown> | null | undefined;
   if (!input || typeof input !== "object") return toolName;

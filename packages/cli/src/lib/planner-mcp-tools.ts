@@ -3,13 +3,14 @@
 import { eventsText, plannerActionHelp, statusText, taskText } from "@squadrant/core";
 import { plannerActor, plannerBoard, plannerDo, plannerEvents } from "./planner-client.js";
 
-export type PlannerMcpRole = "commander" | "task-captain" | "task-crew";
+export type PlannerMcpRole = "commander" | "task-captain" | "task-crew" | "open-captain";
 
 /** What each role is shown; the daemon refuses the rest anyway. */
 const SHOWN: Record<PlannerMcpRole, (type: string) => boolean> = {
   commander: (t) => !t.startsWith("report.") && !["session.take", "task.answer", "task.pick", "chat.ask"].includes(t),
-  "task-captain": (t) => t.startsWith("report.") || ["task.create", "task.edit", "task.due", "task.accept-plan", "task.done", "task.start", "task.retry", "task.resume", "task.move", "task.redo", "task.drop", "task.reopen", "task.close-session"].includes(t),
-  "task-crew": (t) => ["report.ask", "report.finished", "report.gave-up", "task.create"].includes(t),
+  "task-captain": (t) => t.startsWith("report.") || ["task.create", "task.edit", "task.attach", "task.due", "task.accept-plan", "task.done", "task.start", "task.retry", "task.resume", "task.move", "task.redo", "task.drop", "task.reopen", "task.close-session"].includes(t),
+  "task-crew": (t) => ["report.ask", "report.finished", "report.gave-up", "report.step-done", "report.step-failed", "task.create", "task.attach"].includes(t),
+  "open-captain": (t) => t === "task.create",
 };
 
 const PROJECT = { type: "string" as const, description: "Project name. Omit for the session's own project." };
@@ -56,6 +57,7 @@ export function createPlannerTools(role: PlannerMcpRole, d: typeof plannerDeps =
       description: [
         "Change a task record or a goal. One action object per call; the reply says what happened. Actions and their fields ('?' = optional):",
         plannerActionHelp(SHOWN[role]),
+        ...(SHOWN[role]("task.attach") ? ["task.attach takes exactly one of url, card (the id of a related card) or path (an absolute file or folder)."] : []),
         ...(word ? ["Done, redo, drop, plans and closing a goal are the operator's decisions: pass the operator's own words as `word`. Without them the daemon refuses."] : []),
       ].join("\n"),
       fields: {

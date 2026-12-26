@@ -88,6 +88,7 @@ const claudeDriver = vi.hoisted(() => ({
 }));
 
 vi.mock("@squadrant/agents", () => ({
+  movedSession: () => undefined,
   createClaudeDriver: () => claudeDriver,
   createCodexDriver: () => ({ ...claudeDriver, name: "codex", templateSuffix: "generic" }),
   createGeminiDriver: () => ({ ...claudeDriver, name: "gemini", templateSuffix: "generic" }),

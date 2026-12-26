@@ -224,7 +224,9 @@ export interface DaemonContext {
   /** #1298: restart the operator's own session into the role of the task it took (set by start.ts with a cmux driver). */
   plannerIntoRole?: (project: string, task: string) => void;
   /** #1298: how the planner opens, reopens and messages sessions; set by the host. */
-  plannerHost?: import("../planner/runtime.js").PlannerHost & { roleLaunchLine(project: string, task: string): Promise<string>; roleSocket(project: string, task: string): string | undefined };
+  plannerHost?: import("../planner/runtime.js").PlannerHost & { roleLaunchLine(project: string, task: string): Promise<string>; roleSocket(project: string, task: string): string | undefined; joinLaunchLine(join: import("./planner.js").SessionJoin): Promise<string> };
+  /** #1317: restart an ordinary session, in its tab, into a captain without a task (set by start.ts with a cmux driver). */
+  joinSession?: (project: string, o: { sessionId: string; name?: string; pane: { workspaceId: string; surfaceId: string } }) => { name: string };
   /** #1196: pane threads that run as agents inside the captain's session (set by start.ts); absent ⇒ no module can answer. */
   pluginThread?: import("../plugin-control/thread-rpc.js").PluginThread;
   /** #1015/#1034: true while the delivery loop is mid-pass for THIS project (set by createDelivery). */

@@ -1002,6 +1002,8 @@ export interface CrewResumeInput {
 export interface CrewResumeDeps extends Pick<CrewSpawnDeps, "runtime" | "resolveAgent" | "writeSettingsLocal" | "writeRouterSettings" | "routerCredentials" | "watchClaudeBoot"> {
   /** #1306: does an agent process run this session id right now? */
   agentRuns?(sessionId: string): boolean;
+  /** Resolves once nothing is closing this crew: a closing that runs now removes the worktree it would open in. */
+  waitForClosing?(taskId: string): Promise<void>;
   listTasks(project: string): Promise<TaskRecord[]>;
   emitEvent(project: string, event: ControlEvent): Promise<void>;
 }
@@ -1060,6 +1062,7 @@ async function resumeCrew(
     throw new Error(`Crew '${name}' has no recorded ${task.sessionId ? "messaging socket" : "session id"} (spawned before v0.32), so it cannot be resumed. Spawn a new crew instead.`);
   }
   claims.push(claimResume(task.sessionId, `Crew '${name}'`));
+  await deps.waitForClosing?.(task.id);
   const tab = await findCrewPane(deps.runtime, captain.id, input.project, name);
   await clearForReopen(deps, { what: `Crew '${name}'`, sessionId: task.sessionId, tab: tab ?? undefined });
   // maxCrew counts live crew tabs; operator-held crews are not counted (same rule as `crew list`).
@@ -1146,7 +1149,7 @@ function pickMostRecentTask(tasks: TaskRecord[]): TaskRecord {
 export type SpawnedPane = PaneRef & { warning?: string };
 
 /** The success reply of `crew spawn` / `side spawn` and their MCP tools. */
-export const spawnedText = (what: "Crew" | "Side session", p: { title?: string; surfaceId: string; warning?: string }): string =>
+export const spawnedText = (what: "Crew" | "Side session" | "Captain", p: { title?: string; surfaceId: string; warning?: string }): string =>
   [`✔ ${what} '${p.title}' spawned (${p.surfaceId})`, ...(p.warning ? [`⚠️  ${p.warning}`] : [])].join("\n");
 
 const crewNotDelivered = (project: string, name: string, why?: string): string =>

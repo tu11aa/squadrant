@@ -79,7 +79,7 @@ If the operator left something out, change the draft and check it again first.
 ```bash
 squadrant workspace kinds --apply <draft> ...          # exactly as the last check printed it
 squadrant workspace add <path> --kind <kind>           # documents sorted one by one
-squadrant workspace supersede <new id> <old id>
+squadrant workspace supersede <new id or path> <old id or path>
 squadrant workspace move --list <file> --apply          # moves last; keep the undo command it prints
 ```
 

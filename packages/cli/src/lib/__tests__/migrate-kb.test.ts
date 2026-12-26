@@ -72,8 +72,8 @@ describe("migrateKb (#983)", () => {
     put(path.join(spoke, "artifacts", "2026-10-12-x.md"));
     put(path.join(spoke, "learnings", "l1.md"));
 
-    // a captain already ran on the new version: workspace has a registry and a same-name archive
-    put(path.join(ws, "alpha", "captain-sessions.jsonl"), '{"sessionId":"new"}\n');
+    // a captain already ran on the new version: a registry in the state root and a same-name archive
+    put(path.join(localState, "alpha", "captain-sessions.jsonl"), '{"sessionId":"new"}\n');
     put(path.join(ws, "alpha", "handoffs", "2026-10-01.json"), "new-1");
 
     // legacy ~/.config state (#983 6a): the daemon already seeded it into the new root, so it is archived
@@ -140,7 +140,7 @@ describe("migrateKb (#983)", () => {
     expect(fs.readFileSync(path.join(ws, "alpha", "handoffs", "2026-10-01.json"), "utf8")).toBe("new-1"); // never overwritten
     expect(fs.readFileSync(path.join(spoke, "handoffs", "2026-10-01.json"), "utf8")).toBe("old-1"); // conflict left in place
     expect(fs.readFileSync(path.join(ws, "alpha", "handoffs", "2026-10-02.json"), "utf8")).toBe("old-2");
-    expect(fs.readFileSync(path.join(ws, "alpha", "captain-sessions.jsonl"), "utf8").split("\n").filter(Boolean).sort())
+    expect(fs.readFileSync(path.join(localState, "alpha", "captain-sessions.jsonl"), "utf8").split("\n").filter(Boolean).sort())
       .toEqual(['{"sessionId":"new"}', '{"sessionId":"old"}']);
     expect(fs.existsSync(path.join(archive, "2026-10-15", "spokes", "alpha", "captain-sessions.jsonl"))).toBe(true);
     expect(fs.existsSync(path.join(ws, "alpha", "artifacts", "reports", "r1.md"))).toBe(true);

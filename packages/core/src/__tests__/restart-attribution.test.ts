@@ -89,7 +89,7 @@ describe("ensureDaemon attribution", () => {
     plistOnDisk = desiredPlist();
     ensureDaemon(NODE);
     expect(logRestartTrigger).not.toHaveBeenCalled();
-    expect(order.some((l) => l.includes("-k") || l.startsWith("launchctl bootout"))).toBe(false);
+    expect(order.some((l) => / -k( |$)/.test(l) || l.startsWith("launchctl bootout"))).toBe(false);
   });
 
   it("restart storm: a second captain process with the same drift finds the plist already reconciled — one bootout total", () => {

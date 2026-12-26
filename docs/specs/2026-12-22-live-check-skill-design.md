@@ -115,12 +115,13 @@ One self-contained file; the tool replaces only its data block. Shape kept from 
 | Part | What it does |
 |---|---|
 | Verdict line | one coloured line: open FAILs, how many to look at, how many unchanged, how many worse than the last take |
-| "Needs your eyes" (default view) | FAIL, UNSURE, FIXED, new checks and checks that got worse; unchanged passes hidden behind one button |
+| "Needs your eyes" (default view) | FAIL, UNSURE, FIXED, FOR YOU, new checks, checks that got worse and checks the tool keeps there; unchanged passes hidden behind one button |
 | Change badge | NEW, WORSE, BETTER or same, against the previous take |
 | Measured / judged | each card says which; a judged check may be UNSURE, meaning the person decides |
 | "Proven able to fail" | the check caught a planted fault |
 | Variant chips | width and theme per card, each with a status dot |
 | FAIL box | expected, found, where, repeat command; one button copies it for the agent |
+| **FOR YOU** (template 2) | a check of kind `person`, status `ask`: a question only a person can answer, with more than one picture. A take says which page commit it ran on, and the deferred list and count are that take's |
 | Pairs in the lightbox | numbered boxes drawn by the page (can be switched off), "slide over" of built across prototype, the gap list under the picture |
 | Marks | OK or Concern per card with a note, progress at the bottom, "Copy my feedback" as plain text |
 | Does not cover / handed to you | always visible beside the findings |

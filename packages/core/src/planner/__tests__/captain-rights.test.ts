@@ -73,7 +73,7 @@ describe("a captain and its own cards (#1304)", () => {
     const x = plan("1", "2");
     const [id, actor] = who(x);
     for (const a of moves(id)) expect(() => x.act(a, actor)).toThrow(refused);
-    expect(() => x.act({ type: "task.drop", id }, actor)).toThrow(/button on the board, or the commander/);
+    expect(() => x.act({ type: "task.drop", id }, actor)).toThrow(/use the board or the commander/);
   });
 
   it("reopens its own dropped card and children and goes on, though the operator dropped them", () => {

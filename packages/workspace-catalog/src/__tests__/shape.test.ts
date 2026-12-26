@@ -30,7 +30,7 @@ describe("the home of a kind", () => {
   });
 
   it.each([
-    ["crew-reports/a.md", "report"], ["review-guides/a.html", "report"], ["side-handoffs/a.md", "report"], ["daily-logs/a.md", "log"], ["standups/a.md", "log"],
+    ["crew-reports/a.md", "report"], ["review-guides/a.html", "review"], ["side-handoffs/a.md", "report"], ["daily-logs/a.md", "log"], ["standups/a.md", "log"],
     ["refs/a.pdf", "source"], ["teams/a.md", "source"], ["refs/meetings/a.md", "meeting"], ["architecture/a.md", "research"],
     ["follow-ups/a.md", "backlog"], ["squadrant-issues/a.md", "backlog"], ["archive/a.md", "backup"], ["decision-log.md", "decision"],
   ])("the older name artifacts/%s is still a %s", (rel, kind) => { expect(as(`alpha/artifacts/${rel}`)).toBe(kind); });
@@ -114,8 +114,8 @@ describe("outside roots", () => {
     w.put(path.join(out, "a.md"), "x", 200); w.put(path.join(out, "deep/er/b.html"), "y", 200); w.put("alpha/artifacts/tmp/c.md", "z", 200);
     reconcile(w.ctx);
     const items = w.ctx.store.list(), there = items.filter((i) => i.location.startsWith(out));
-    expect(there.map((i) => [i.kind, i.project, i.mode, i.unit, fromOf(w.ctx.kinds, i)])).toEqual(Array(2).fill(["scratch", "helper", "linked", "file", "helper"]));
-    expect(fromOf(w.ctx.kinds, at("alpha/artifacts/tmp/c.md"))).toBeNull();
+    expect(there.map((i) => [i.kind, i.project, i.mode, i.unit, fromOf(w.ctx.roots, i)])).toEqual(Array(2).fill(["scratch", "helper", "linked", "file", "helper"]));
+    expect(fromOf(w.ctx.roots, at("alpha/artifacts/tmp/c.md"))).toBeNull();
     expect(status(w.ctx).deletable.count).toBe(1);
     expect(sweep(w.ctx, { apply: false, isTTY: true }).items.map((i) => i.location)).toEqual([path.join(w.ws, "alpha/artifacts/tmp/c.md")]);
   }));

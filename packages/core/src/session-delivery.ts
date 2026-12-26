@@ -59,11 +59,12 @@ export interface SessionDelivery {
   detail: string;
 }
 
+const MOVED = " (the session was moved to the background; the message went there)";
+
 function peerDetail(o: DeliveryOutcome): string {
   switch (o.status) {
-    case "accepted": return o.confirmed === false ? "peer channel, accepted, no turn observed yet" : "peer channel, accepted";
-    case "queued": return "peer channel, queued behind the running turn";
-    case "held": return `peer channel, held: ${o.reason}`;
+    case "accepted": return `peer channel, accepted${o.confirmed === false ? ", no turn observed yet" : ""}${o.moved ? MOVED : ""}`;
+    case "queued": return `peer channel, queued behind the running turn${o.moved ? MOVED : ""}`;
     default: return "peer channel";
   }
 }
@@ -92,7 +93,9 @@ export async function deliverToSession(
     }
     const outcome: DeliveryOutcome = await deps.channel.send(socketPath, text);
     deps.log?.(`session-delivery ${pane.surfaceId}: ${fallsBackToPane(outcome) ? outcome.status : describeOutcome(outcome)}`);
-    // accepted / queued / held all reached the session (or a human gate in front of it).
+    // #1266: held is not delivered. Not tried another way: a person decides in that session (or it must be opened again).
+    if (outcome.status === "held") throw new Error(`not delivered: the message is held: ${outcome.reason}. ${outcome.msgId ? "Approve it in the session's tab and it arrives by itself; do not send it again." : "Open the session in its tab, or restart it."}`);
+    // accepted / queued reached the session.
     if (!fallsBackToPane(outcome)) return { via: "peer", detail: peerDetail(outcome) };
     const p = await viaPlugin();
     if (p) return p;

@@ -89,6 +89,7 @@ await check("try again", async () => { const r = await act({ type: "task.retry",
 await check("back to backlog from a failed start", async () => { const r = await act({ type: "task.move", id: stuck, to: "backlog" }); expect((await card(stuck)).column === "backlog" && !(await card(stuck)).setup, "a clean backlog card"); return r.message; });
 await check("Plan (Backlog to Planning)", async () => { const { task } = await act({ type: "task.create", title: "Plan me" }); const r = await act({ type: "task.move", id: task.id, to: "planning" }); expect(r.task.setup.as === "captain" && r.task.stage === "planning", "a captain being started"); return r.message; });
 await check("Do it now (Backlog to In progress)", async () => { const { task } = await act({ type: "task.create", title: "Do me" }); const r = await act({ type: "task.move", id: task.id, to: "progress" }); expect(r.task.setup.as === "captain" && r.task.stage === "progress", "a captain without a plan step"); return r.message; });
+await check("Do it now on a card a crew held: that crew comes back", async () => { const { id } = await running("crew"); const { holder } = await card(id); await act({ type: "task.move", id, to: "backlog" }); const r = await act({ type: "task.move", id, to: "progress" }); expect(r.task.setup.as === "crew" && r.task.holder?.sessionId === holder.sessionId, "the same crew session"); return r.message; });
 await check("Approve plan", async () => { const { id, me } = await running(); await act({ type: "report.plan-ready", id, note: "three steps", path: "/plan.md" }, me); expect((await card(id)).waiting?.kind === "plan", "the card to wait"); const r = await act({ type: "task.accept-plan", id }); expect((await card(id)).stage === "progress", "In progress"); return r.message; });
 await check("Revise plan", async () => { const { id, me } = await running(); await act({ type: "report.plan-ready", id, note: "three steps" }, me); const r = await act({ type: "task.revise-plan", id, comment: "two steps are enough" }); const t = await card(id); expect(t.stage === "planning" && !t.plan && t.messages.at(-1).text.includes("two steps"), "Planning, with the comment on its way"); return r.message; });
 await check("Answer on the card", async () => { const { id, me } = await running(); await act({ type: "report.ask", id, question: "A or B?" }, me); const q = await card(id); expect(q.waiting?.kind === "question" && q.column === "planning", "the question on the card, still in Planning"); const r = await act({ type: "task.answer", id, text: "B" }); expect(!(await card(id)).question, "no open question"); return r.message; });
@@ -135,6 +136,34 @@ await check("let a goal go", async () => { const g = (await act({ type: "goal.cr
 await check("mark a goal reached", async () => { const g = (await act({ type: "goal.create", text: "Won", horizon: "day" })).goal; return (await act({ type: "goal.reach", id: g.id })).message; });
 await check("delete a goal; it stays in the history", async () => { const g = (await act({ type: "goal.create", text: "Oops", horizon: "day" })).goal; await act({ type: "goal.delete", id: g.id }); const v = (await board()).goals.find((x) => x.id === g.id); expect(v.state === "deleted" && v.history.length === 2, "a deleted goal with two events"); });
 await check("plan this goal", async () => { const r = await act({ type: "task.create", title: "Three screens", difficulty: "hard", goal, start: true }); expect(r.task.setup.as === "captain" && r.task.goal === goal, "a captain, linked"); return r.message; });
+await check("the plan of a goal: three phases, started one after the other", async () => {
+  const g = (await act({ type: "goal.create", text: "In phases", horizon: "week" })).goal.id;
+  const ids = [];
+  for (let i = 0; i < 6; i++) ids.push((await act({ type: "task.create", title: `Phased ${i + 1}`, difficulty: "easy" })).task.id);
+  const [a, b, c, d, e, f] = ids;
+  await act({ type: "goal.order", id: g, order: `${a} ${b} ${c} > ${d} ${e} > ${f}` });
+  const states = async () => (await board()).goals.find((x) => x.id === g).phases.map((p) => p.state).join(" ");
+  const ready = async () => (await ask({ kind: "planner-events", project, goal: g })).filter((x) => x.kind === "goal.phase-ready").length;
+  const announced = async (count) => { for (let i = 0; i < 100 && await ready() < count; i++) await new Promise((r) => setTimeout(r, 200)); expect(await ready() === count, `${count} announced phases`); };
+  let news = 0;
+  expect(await states() === "ready waits waits", "only the first phase to be ready");
+  for (const [phase, next] of [[[a, b, c], "through ready waits"], [[d, e], "through through ready"], [[f], "through through through"]]) {
+    await act({ type: "goal.start", id: g });
+    await refused(act({ type: "goal.start", id: g }), /not through yet/);
+    for (const id of phase) {
+      await wait(id, stepFailed, "the start to stop (no captain runs)");
+      await ask({ kind: "planner-holder", project, task: id, holder: { role: "crew", name: id, agent: "claude", sessionId: `gate-${Date.now()}-${id}` } });
+      await ask({ kind: "planner-prompted", project, task: id, text: "📨 brief" });
+      await act({ type: "report.finished", id, note: "ok" }, { role: "crew", via: "mcp", task: id });
+    }
+    expect(await states() === next, next);
+    // The daemon looks on its own clock; a phase that is started before it looked is no news.
+    if (next.includes("ready")) await announced(++news);
+  }
+  await new Promise((r) => setTimeout(r, 6_000));
+  expect(await ready() === 2, "one event for each phase after the first, and no more");
+  return refused(act({ type: "goal.start", id: g }), /every phase/);
+});
 // These two need an ordinary Claude session running in the project's folder; open two to prove both.
 const loose = async () => { const s = (await board()).loose[0]; if (!s) throw new NotProven(`no ordinary session runs in ${join(root, project)}; open one there and run this again`); return s; };
 await check("a session nobody knows is refused", async () => { await refused(act({ type: "session.adopt", sessionId: "none-such" }), /without a task/); return refused(act({ type: "session.dismiss", sessionId: "none-such" }), /without a task/); });

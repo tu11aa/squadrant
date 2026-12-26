@@ -26,7 +26,7 @@ export { ensureClaudeApiKeyApproved } from "./claude/api-key-approval.js";
 export type { EnsureApprovedResult } from "./claude/api-key-approval.js";
 export { buildUserEnvelope, writeLine } from "./claude/peer-wire.js";
 export type { PeerUserEnvelope, WireResult } from "./claude/peer-wire.js";
-export { parseRegistryDir, toLifecycleSnapshot, CLAUDE_SESSIONS_DIR, readClaudeStatus, readClaudeStatusByCwd, readClaudeStatusBySocketPath } from "./claude/registry.js";
+export { parseRegistryDir, toLifecycleSnapshot, CLAUDE_SESSIONS_DIR, readClaudeStatus, readClaudeStatusByCwd, readClaudeStatusBySocketPath, movedSession } from "./claude/registry.js";
 export type { ClaudeStatusInfo } from "./claude/registry.js";
 export type { ClaudeRegistryEntry } from "./claude/registry.js";
 export { OpencodeHttpChannel } from "./opencode/http-channel.js";

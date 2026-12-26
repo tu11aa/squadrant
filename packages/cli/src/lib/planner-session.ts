@@ -1,20 +1,23 @@
 // #1298: opening, reopening, messaging and closing the session that holds a task. Runs as `squadrant task _…`,
 // started by the daemon (planner-host.ts): the drivers live at the CLI edge.
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { basename } from "node:path";
 import {
-  loadConfig, removeGeneratedWorktreeFiles, removeWorktree, stateRoot, worktreeBranch, worktreeUnsaved, type PlannerHolder, type PlannerTask,
+  addWorktree, crewBranch, isLinkedWorktree, loadConfig, removeGeneratedWorktreeFiles, removeWorktree, resolveWorktreeBase, restoreWorktree, stateRoot,
+  worktreeBranch, worktreePath, worktreeUnsaved, type PlannerHolder, type PlannerTask,
 } from "@squadrant/shared";
 import {
-  deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, pinSideSocket, readSideRecord, runSideResume as coreRunSideResume,
+  createStore, deliverToSession, findCrewPane, frameMessage, LAUNCH_LINE_MARKER, leaveOpenCaptain, listSideRecords, pinSideSocket, readCrewResumeInfo, readSideRecord, runSideResume as coreRunSideResume,
   runSideSpawn as coreRunSideSpawn, sessionName, sideLaunchLine, sideRecordTitle, sideSocketPath, writeCrewResumeInfo, writeSideInitPrompt, writeSideRecord,
   type SideRecord,
 } from "@squadrant/core";
-import { deriveTranscriptPath, listClaudeSessions } from "@squadrant/agents";
+import { findTranscript, listClaudeSessions } from "@squadrant/agents";
 import { cmuxLocal, createCmuxDriver, readModalOptions, resolveCaptainWorkspace, RuntimeRegistry } from "@squadrant/workspaces";
 import { buildCrewSpawnInput, runCrewAnswer, runCrewClose, runCrewResume, runCrewSend, runCrewSpawn } from "../commands/crew.js";
 import { squadrantdCall } from "../commands/crew-control.js";
 import { sideDeps } from "../commands/side.js";
-import { plannerBrief } from "./planner-client.js";
+import { plannerBoard, plannerBrief } from "./planner-client.js";
 import { withSessionDelivery } from "./session-delivery-factory.js";
 
 const setHolder = (t: PlannerTask, holder: Partial<PlannerHolder>, inPlace = false) =>
@@ -22,8 +25,7 @@ const setHolder = (t: PlannerTask, holder: Partial<PlannerHolder>, inPlace = fal
 
 /** A session that never wrote a line has nothing to reopen. */
 const hasConversation = (h: PlannerHolder | undefined): boolean => {
-  const file = h?.sessionId && h.cwd ? deriveTranscriptPath(h.sessionId, h.cwd) : null;
-  return !!file && existsSync(file);
+  return !!(h?.sessionId && h.cwd && findTranscript(h.sessionId, h.cwd));
 };
 
 /** The side record of a task's session; made now for a session the operator opened. */
@@ -87,6 +89,80 @@ export async function resumeTaskSession(project: string, id: string, message?: s
   await coreRunSideResume({ project, name: rec.name, ...(message ? { message } : {}) }, config, deps);
 }
 
+const git = (cwd: string, ...args: string[]): string => execFileSync("git", ["-C", cwd, ...args], { stdio: ["ignore", "pipe", "ignore"] }).toString().trimEnd();
+
+/** What git said, not the command line it was given. */
+const reason = (e: unknown): string => {
+  const said = String((e as { stderr?: unknown }).stderr ?? "").trim().split("\n").at(-1);
+  return (said || (e as Error).message.trim().split("\n")[0]).replace(/^fatal: /, "");
+};
+
+/**
+ * The worktree a task already has: of an earlier captain or crew of it, whatever that was called, brought back when it
+ * was tidied away. A branch with work that cannot be checked out is an error: starting anew would hide that work.
+ */
+function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string | undefined {
+  const named = sessionName(t.id, t.title);
+  const made: { at: string; cwd: string; branch: string }[] = [
+    ...listSideRecords(stateRoot(), t.project).flatMap((r) => (r.plannerTask === t.id && r.branch ? [{ at: r.createdAt, cwd: r.cwd, branch: r.branch }] : [])),
+    ...createStore(stateRoot()).list(t.project).flatMap((r) => (r.plannerTask === t.id && r.cwd
+      ? [{ at: new Date(r.createdAt).toISOString(), cwd: r.cwd, branch: readCrewResumeInfo(t.project, r.id)?.branch ?? crewBranch(basename(r.cwd).slice(t.project.length + 1)) }] : [])),
+  ].filter((w) => w.cwd !== root).sort((a, b) => b.at.localeCompare(a.at));
+  made.push({ at: "", cwd: worktreePath(root, worktreeDir, t.project, named), branch: crewBranch(named) }); // when no record is left
+
+  const here = made.find((w) => isLinkedWorktree(w.cwd));
+  if (here) return here.cwd;
+  const base = resolveWorktreeBase(root);
+  for (const w of made) {
+    let work = "";
+    try { work = git(root, "log", "--oneline", "-1", `${base}..${w.branch}`); } catch { /* no such branch */ }
+    if (!work) continue;
+    if (existsSync(w.cwd)) throw new Error(`the work of this task is on the branch ${w.branch}, but ${w.cwd} is in the way and is no worktree`);
+    try { return restoreWorktree(root, w.cwd, w.branch); } catch (e) { throw new Error(`the work of this task is on the branch ${w.branch}, which could not be checked out: ${reason(e)}`); }
+  }
+  return undefined;
+}
+
+/**
+ * #1317: where the operator's own session works once it has a task: in the worktree of that task when there is one,
+ * else in a new one. A session that sits in another worktree of its own stays there. Never fails: a session that
+ * cannot be moved keeps its folder, and is told why.
+ */
+export async function placeTaskSession(project: string, id: string): Promise<void> {
+  const { task: t } = await plannerBrief(project, id);
+  const rec = sideRecordOf(t);
+  const cfg = loadConfig();
+  const root = cfg.projects[project].path;
+  const worktreeDir = cfg.defaults.worktreeDir ?? ".worktrees";
+  try {
+    const top = git(rec.cwd, "rev-parse", "--show-toplevel");
+    const known = worktreeOf(t, root, worktreeDir);
+    if (known && realpathSync(known) === realpathSync(top)) return;
+    if (!known && isLinkedWorktree(top) && realpathSync(top) !== realpathSync(root)) return;
+    const cwd = known ?? addWorktree({ repoRoot: root, worktreeDir, project, name: sessionName(t.id, t.title), base: resolveWorktreeBase(root) });
+    const branch = worktreeBranch(cwd);
+    writeSideRecord(stateRoot(), { ...rec, cwd, ...(branch ? { branch } : {}), left: { from: rec.cwd } });
+  } catch (e) {
+    writeSideRecord(stateRoot(), { ...rec, left: { from: rec.cwd, problem: reason(e) } });
+  }
+}
+
+/** What a session is told about the folder it is in now. */
+export function folderNote(rec: Pick<SideRecord, "cwd" | "left">): string {
+  if (!rec.left) return "";
+  if (rec.left.problem) return `\n\nYou could not be moved to a worktree of this task (${rec.left.problem}), so you are still in ${rec.cwd}. Tell the operator. Before you change code, go to the branch named here, or make a worktree yourself when none is named.`;
+  const lines = [`\n\nYou now work in the task's own worktree, ${rec.cwd}. Before, you were in ${rec.left.from}: file paths from the conversation so far point there.`];
+  let files: string[] = [];
+  // A project may not ignore the folder squadrant keeps its worktrees in; that is no work of anybody.
+  const ours = `?? ${loadConfig().defaults.worktreeDir ?? ".worktrees"}/`;
+  try { files = git(rec.left.from, "status", "--porcelain").split("\n").filter((l) => l && l !== ours); } catch { /* not a repository any more */ }
+  if (files.length) {
+    lines.push(`These files are not committed there and were not moved. Name them to the operator, and bring over only what belongs to this task:`, ...files.slice(0, 20));
+    if (files.length > 20) lines.push(`… and ${files.length - 20} more`);
+  }
+  return lines.join("\n");
+}
+
 /** The line that restarts the operator's own session, in the tab it runs in, into the role of its task. */
 export async function roleLaunchLine(project: string, id: string): Promise<string> {
   const { task: t, brief } = await plannerBrief(project, id);
@@ -95,9 +171,11 @@ export async function roleLaunchLine(project: string, id: string): Promise<strin
   const socket = pinSideSocket(rec);
   const { initPath } = writeSideInitPrompt({
     stateRoot: stateRoot(), project, name: rec.name,
-    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.\n\n${brief}`),
+    text: frameMessage({ from: "daemon", project, kind: "task.role" }, `This session is now the ${rec.role} of its task; your role is in your system prompt. The conversation so far still counts. Go on with the task.${folderNote(rec)}\n\n${brief}`),
   });
   await setHolder(t, { role: t.holder!.role, name: rec.name, side: rec.name, agent: rec.agent, sessionId: rec.sessionId, cwd: rec.cwd }, true);
+  // A captain without a task (#1317) has one now: the task's record goes on with the conversation.
+  if (rec.sessionId) leaveOpenCaptain(stateRoot(), project, rec.sessionId, "task");
   if (t.holder?.pane) {
     // Its tab was named by the operator's shell; from now on it is found by its task.
     try { await cmuxLocal(["rename-tab", "--workspace", t.holder.pane.workspaceId, "--surface", t.holder.pane.surfaceId, "--title", sideRecordTitle(rec)]); } catch { /* the name is only for people */ }
@@ -110,15 +188,9 @@ export async function deliverToTask(project: string, id: string, from: string, t
   const h = t.holder;
   if (!h) throw new Error(`${id} has no session`);
   if (h.crewTaskId) {
-    try {
-      // A state warning says the crew's record lags behind; the message itself has arrived.
-      const r = await runCrewSend(project, h.name, text);
-      if (r.stateWarning) console.error(r.stateWarning);
-    } catch (e) {
-      // Held at a prompt in the crew's session: a person decides there. Sending it again would only stack prompts.
-      if (!/^Message to crew '.*' is held: /.test((e as Error).message)) throw e;
-      console.error((e as Error).message);
-    }
+    // A state warning says the crew's record lags behind; the message itself has arrived.
+    const r = await runCrewSend(project, h.name, text);
+    if (r.stateWarning) console.error(r.stateWarning);
     return;
   }
   const socket = h.side ? sideSocketPath(project, h.side) : h.socket;
@@ -215,9 +287,16 @@ export function rowOf(options: { index: number; label: string }[], option: strin
   return row;
 }
 
-export async function pickForTask(project: string, id: string, option: string): Promise<void> {
+/** `prompt`: the words of the dialog the option was picked for. Another one that opened since must not get it. */
+export async function pickForTask(project: string, id: string, option: string, prompt?: string): Promise<void> {
   const { task: t } = await plannerBrief(project, id);
   if (!t.holder?.crewTaskId) throw new Error(`${id} is not held by a crew`);
+  const confirm = async () => {
+    if (!prompt) return;
+    const w = (await plannerBoard([project])).tasks.find((x) => x.id === id)?.waiting;
+    if (w?.kind !== "dialog" || w.text !== prompt) throw new Error(`the dialog it was picked for is no longer the open one${w?.kind === "dialog" ? `; open now: "${w.text}"` : ""}. Nothing was typed`);
+  };
+  await confirm(); // before the record hears of an answer
   const row = rowOf(await openDialog(project, t.holder.name), option);
-  await runCrewAnswer(project, t.holder.name, String(row.index), { expect: row.label });
+  await runCrewAnswer(project, t.holder.name, String(row.index), { expect: row.label, confirm });
 }

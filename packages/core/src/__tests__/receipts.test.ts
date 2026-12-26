@@ -394,3 +394,14 @@ describe("captain hooks drive the busy mark and acks (R4/R5)", () => {
     expect(await readGeneration(stateRoot, P)).not.toHaveProperty("promptAt");
   });
 });
+
+describe("held (#1266)", () => {
+  it("is kept through later stages and compaction, and can be acked", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rcpt-held-"));
+    await recordReceipt({ stateRoot: root, project: "p", seq: 3, stage: "held" });
+    expect((await foldReceipts(root, "p")).get(3)).toMatchObject({ stage: "held", held: true, handoffs: 0 });
+    expect(await ackReceipt({ stateRoot: root, project: "p", seq: 3, gen: "g" })).toBe(true);
+    await compactReceipts(root, "p", 2);
+    expect((await foldReceipts(root, "p")).get(3)).toMatchObject({ stage: "acked", held: true });
+  });
+});

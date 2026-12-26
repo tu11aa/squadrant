@@ -19,7 +19,7 @@ export function world() {
   const root = mkdtempSync(join(tmpdir(), "planner-"));
   const store = createPlannerStore({ stateRoot: join(root, "state"), docsRoot: join(root, "docs") });
   const GROUP: Record<string, string> = { alpha: "group:shop", beta: "group:shop", solo: "project:solo" };
-  const w = { group: GROUP, now: WED, lights: {} as Record<string, SessionLight>, crews: {} as Record<string, TaskRecord>, loose: [] as PlannerLooseSession[], copies: [] as string[] };
+  const w = { group: GROUP, now: WED, lights: {} as Record<string, SessionLight>, crews: {} as Record<string, TaskRecord>, loose: [] as PlannerLooseSession[], copies: [] as string[], worktrees: [] as string[] };
   const activity = (t: PlannerTask): SessionActivity | undefined => {
     const l = w.lights[t.id];
     const a = l && ({ starting: "starting", working: "busy", idle: "idle", needs: "waiting", closed: "ended" } as const)[l as "idle"];
@@ -37,7 +37,7 @@ export function world() {
   const get = (id: string, project = "alpha") => store.get(project, id)!;
   const board = (projects = ["alpha"]) => buildBoard({
     now: w.now, projects: projects.map((name) => ({ name, scope: GROUP[name] })), tasks: projects.flatMap((p) => store.list(p)),
-    goals: [...new Set(projects.map((p) => GROUP[p]))].flatMap((s) => store.goals(s)), factsOf, loose: w.loose,
+    goals: [...new Set(projects.map((p) => GROUP[p]))].flatMap((s) => store.goals(s)), factsOf, loose: w.loose, isWorktree: (dir) => w.worktrees.includes(dir),
   });
   const card = (id: string) => board().tasks.find((t) => t.id === id)!;
   /** What the runtime does after a start effect: holder known, session up, task picked up. */

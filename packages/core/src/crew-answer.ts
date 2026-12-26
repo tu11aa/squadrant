@@ -15,6 +15,10 @@ const FORCE = { force: true } as const;
 // claude's AskUserQuestion free-text row ("Type something.").
 const FREE_TEXT_ROW = /^type something/i;
 
+/** The agent redraws a moment after Enter: until then the answered dialog is still on the screen. */
+const REDRAW_MS = 2000;
+const REDRAW_STEP_MS = 200;
+
 export interface CrewAnswerDeps {
   /** Read the crew pane's screen and parse its open modal (null = none visible).
    *  `axis` is the arrow direction that moves the selection: "vertical" for
@@ -26,6 +30,9 @@ export interface CrewAnswerDeps {
    *  keystroke path below is then used unchanged. */
   dialogMatch?(): Promise<DialogMatch | undefined>;
   log?(msg: string): void;
+  /** Asked right before anything reaches the dialog; throws when it is no longer the one the answer was meant for. */
+  confirm?(): Promise<void>;
+  sleep?(ms: number): Promise<void>;
 }
 
 export interface CrewAnswerOpts {
@@ -101,6 +108,7 @@ export async function runCrewAnswer(
         target = undefined;
       }
       if (target) {
+        await deps.confirm?.();
         log(`→ answering ${target.index}. "${target.label}" via the runtime (no keystrokes)`);
         const ok = await runtime.answerDialog!(dialog, opts?.text ? { text: opts.text } : { label: target.label }).catch(() => false);
         if (ok) return { selected: target, closed: true };
@@ -127,6 +135,7 @@ export async function runCrewAnswer(
     );
   }
 
+  await deps.confirm?.();
   const log = deps.log ?? (() => {});
   log(`→ selecting ${target.index}. "${target.label}"`);
 
@@ -159,6 +168,11 @@ export async function runCrewAnswer(
     }
   }
 
-  const after = await deps.readModalOptions(crew);
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let after = await deps.readModalOptions(crew);
+  for (let waited = 0; after !== null && waited < REDRAW_MS; waited += REDRAW_STEP_MS) {
+    await sleep(REDRAW_STEP_MS);
+    after = await deps.readModalOptions(crew);
+  }
   return { selected: target, closed: after === null };
 }

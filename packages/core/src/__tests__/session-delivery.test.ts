@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import type { PaneRef, RuntimeDriver } from "@squadrant/shared";
-import type { ControlChannel, DeliveryOutcome } from "../control-channel.js";
+import { isHeldError, type ControlChannel, type DeliveryOutcome } from "../control-channel.js";
 import { deliverToSession, markSidePinned, sideSocketPath, threadSocketPath, type SessionDeliveryDeps } from "../session-delivery.js";
 import { runSideSend } from "../side-session.js";
 import { sideStateDir } from "../first-turn-init.js";
@@ -72,6 +72,15 @@ describe("deliverToSession — in-session module (#1246)", () => {
     expect((await deliverToSession(pane, "/s", true, "hi", d)).via).toBe("peer");
     expect(pluginSubmit).not.toHaveBeenCalled();
   });
+
+  it("held is not delivered: throws, and never tries the module or the pane (#1266)", async () => {
+    const { d, pluginSubmit } = withPlugin({ status: "held", via: "claude-peer", reason: "approval", msgId: "m" }, true);
+    const err = await deliverToSession(pane, "/s", true, "hi", d).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/not delivered: the message is held: approval/);
+    expect(isHeldError(err)).toBe(true);
+    expect(pluginSubmit).not.toHaveBeenCalled();
+    expect(d.sendToPane).not.toHaveBeenCalled();
+  });
 });
 
 describe("deliverToSession (#1096)", () => {
@@ -79,7 +88,6 @@ describe("deliverToSession (#1096)", () => {
     { status: "accepted", via: "claude-peer", confirmed: true },
     { status: "accepted", via: "claude-peer", confirmed: false },
     { status: "queued", via: "claude-peer" },
-    { status: "held", via: "claude-peer", reason: "approval" },
   ])("pinned: a peer %j never touches the pane", async (outcome) => {
     const { d, send, sendToPane } = deps(outcome);
     const r = await deliverToSession(pane, "/tmp/cc-socks/x.sock", true, "hi", d);
@@ -117,9 +125,12 @@ describe("deliverToSession (#1096)", () => {
     await expect(deliverToSession(pane, "/s", false, "hi", d)).rejects.toThrow(/no agent input box is visible/);
   });
 
-  it("reports an unconfirmed accept and a held message honestly", async () => {
+  it("says when the message went to a session in the background (#1266)", async () => {
+    expect((await deliverToSession(pane, "/s", true, "hi", deps({ status: "queued", via: "claude-peer", moved: "new" }).d)).detail).toMatch(/moved to the background/);
+  });
+
+  it("reports an unconfirmed accept honestly", async () => {
     expect((await deliverToSession(pane, "/s", true, "hi", deps({ status: "accepted", via: "claude-peer", confirmed: false }).d)).detail).toMatch(/no turn observed/);
-    expect((await deliverToSession(pane, "/s", true, "hi", deps({ status: "held", via: "claude-peer", reason: "approval" }).d)).detail).toMatch(/held: approval/);
   });
 });
 

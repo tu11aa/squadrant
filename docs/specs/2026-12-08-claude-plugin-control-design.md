@@ -48,7 +48,7 @@ The thread-pane spike (`artifacts/research/2026-12-07-thread-pane-spike.md`, loc
 - An action runs twice (module and typed path both act on one request).
 - Something other than the daemon can make a session act through the module (peer message, file another tool drops).
 - A permission prompt hangs where nobody can see it.
-- Auto-compaction of any kind (decision 6): the module compacts only on an explicit `crew compact` / `captain compact`.
+- Auto-compaction of any kind (decision 6): the module compacts only on an explicit `crew compact` / `captain compact`. One later exception (#1320): a task's captain is compacted when the operator accepts its plan ([design](2026-12-24-captain-rollover-after-plan-design.md)).
 
 ## Operator decisions (settled)
 

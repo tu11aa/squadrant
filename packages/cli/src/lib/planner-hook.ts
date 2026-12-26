@@ -3,6 +3,7 @@
 import { keepHookEntry, withBudget, type PlannerHookEntry } from "@squadrant/core";
 import { stateRoot } from "@squadrant/shared";
 import { commanderOn } from "./planner-client.js";
+import { toolCalls } from "./workspace-hook.js";
 
 const BUDGET_MS = 1500;
 /** The starts after which the model may no longer know its task. */
@@ -30,12 +31,32 @@ function dialogWords(response: unknown): string | undefined {
   return answers.map(([q, a]) => `${q} ${a}`).join("\n");
 }
 
+/** `gh issue create` or `gh pr create` as a command of its own, not as text inside another one. */
+const GH_CREATES = /(?:^|[\n;&|(])\s*(?:\w+=\S*\s+)*gh\s+(issue|pr)\s+create\b/;
+const MCP_CREATES = /^mcp__.*create_?(task|issue|ticket|pull_?request)$/i;
+const MADE_URL = /https:\/\/(?:[\w.-]+\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+|app\.clickup\.com\/t\/[\w/-]+|linear\.app\/[\w-]+\/issue\/[\w-]+|[\w-]+\.atlassian\.net\/browse\/[\w-]+)/;
+
+/** The tickets and pull requests the session created. The daemon knows which of them the card has already. */
+function madeLinks(transcript: unknown): { url: string; at: number }[] {
+  if (typeof transcript !== "string") return [];
+  try {
+    return toolCalls(transcript).flatMap((c) => {
+      const gh = c.name === "Bash" && typeof c.input.command === "string" ? GH_CREATES.exec(c.input.command)?.[1] : undefined;
+      if (c.failed || !(gh || MCP_CREATES.test(c.name))) return [];
+      const out = Array.isArray(c.out) ? c.out.map((b: { text?: unknown }) => b?.text ?? "").join("\n") : String(c.out ?? "");
+      // gh prints the address alone on a line; other lines may name other pull requests.
+      const url = gh ? new RegExp(`^https://\\S+/${gh === "pr" ? "pull" : "issues"}/\\d+$`, "m").exec(out)?.[0] : MADE_URL.exec(out)?.[0];
+      return url ? [{ url, at: c.start }] : [];
+    });
+  } catch { return []; }
+}
+
 /** Returns text for the session's context, "" when there is none. */
 export async function plannerHook(
   sub: string, payload: unknown, env: NodeJS.ProcessEnv, call: (req: unknown) => Promise<unknown>, on: (project: string) => boolean = commanderOn,
   root: string = stateRoot(),
 ): Promise<string> {
-  const p = (payload ?? {}) as { prompt?: unknown; source?: unknown; reason?: unknown; agent_id?: unknown; tool_name?: unknown; tool_input?: { prompt?: unknown }; tool_response?: unknown; background_tasks?: unknown; session_crons?: unknown };
+  const p = (payload ?? {}) as { prompt?: unknown; source?: unknown; reason?: unknown; agent_id?: unknown; tool_name?: unknown; tool_input?: { prompt?: unknown }; tool_response?: unknown; transcript_path?: unknown; background_tasks?: unknown; session_crons?: unknown };
   // A prompt the session schedules for itself comes back later looking like a typed one.
   const schedules = sub === "pre-tool-use" && SCHEDULERS.has(String(p.tool_name)) && typeof p.tool_input?.prompt === "string" && !!p.tool_input.prompt.trim();
   const answer = sub === "dialog-answered" && p.tool_name === "AskUserQuestion" ? dialogWords(p.tool_response) : undefined;
@@ -43,8 +64,6 @@ export async function plannerHook(
   if (p.agent_id !== undefined && !schedules) return "";
   try {
     const mine = held(env);
-    // Only a captain is asked about a turn it ended; a crew has its own signals.
-    if (sub === "stop" && !(mine?.task && env.SQUADRANT_PLANNER_ROLE === "captain")) return "";
     if (mine && on(mine.project)) {
       /** Kept on disk first, so that a daemon that is down or slow gets it later; then the daemon is told to look. */
       const report = async (e: Partial<PlannerHookEntry>) => {
@@ -57,6 +76,10 @@ export async function plannerHook(
       if (sub === "session-end") return await report({ kind: "ended", text: typeof p.reason === "string" ? p.reason : "" });
       if (sub === "prompt-submit") return await report({ kind: "prompted", text: typeof p.prompt === "string" ? p.prompt : "" });
       if (sub === "stop") {
+        const links = madeLinks(p.transcript_path);
+        if (links.length) await report({ kind: "made", links });
+        // Only a captain is asked about a turn it ended; a crew has its own signals.
+        if (!(mine.task && env.SQUADRANT_PLANNER_ROLE === "captain")) return "";
         const running = (x: unknown) => Array.isArray(x) && x.length > 0;
         return await report({ kind: "stopped", waits: running(p.background_tasks) || running(p.session_crons) });
       }

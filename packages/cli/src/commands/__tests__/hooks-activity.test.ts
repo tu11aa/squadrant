@@ -52,6 +52,8 @@ describe("buildActivityHookSignal — hook hygiene (#1178)", () => {
     expect(buildActivityHookSignal("session-end", payload({ reason: "logout" }), CAPTAIN_ENV, "p", 5)?.detail).toBe("logout");
     expect(buildActivityHookSignal("stop-failure", payload({ error: "overloaded" }), CAPTAIN_ENV, "p", 5)?.detail).toBe("overloaded");
     expect(buildActivityHookSignal("permission-request", payload({ tool_name: "Bash" }), CAPTAIN_ENV, "p", 5)?.detail).toBe("Bash");
+    expect(buildActivityHookSignal("permission-request", payload({ tool_name: "Bash", tool_input: { command: `echo a\n${"b".repeat(200)}` } }), CAPTAIN_ENV, "p", 5)?.detail).toBe(`Bash(echo a ${"b".repeat(73)}…)`);
+    expect(buildActivityHookSignal("permission-request", payload({ tool_name: "Write", tool_input: { file_path: "/a", content: "secret" } }), CAPTAIN_ENV, "p", 5)?.detail).toBe("Write(/a)");
   });
 });
 

@@ -4,29 +4,33 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DRAWER_RESIZE_CSS, PANEL_CSS, workspaceRoot } from "@squadrant/shared";
 import { alsoOf, featuresOf, fromOf, innerDocuments, projectGroups, type Ctx } from "./catalog.js";
-import { groupOf, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
+import { behindDefaults, groupOf, keptText, kindsFile, type GroupDef, type Kinds, type Retention } from "./kinds.js";
 import { folderRule, MAX_FILE_BYTES } from "./actions.js";
 import { ACTIONS_SCRIPT } from "./page-actions.js";
 import { PAGE_STYLE, pageScript } from "./page-client.js";
-import { countsFrom, expiresAt, isDeletable, status } from "./retention.js";
+import { countsFrom, deletesAt, expiresAt, isDeletable, status } from "./retention.js";
 import { SCAN_STATE_KEY } from "./scan.js";
 import { catalogDir } from "./store.js";
 import type { CatalogEvent, Item } from "./types.js";
 
 const DAY = 86_400_000;
 
-export function keptText(r: Retention): string {
-  if (r === "keep") return "Kept; a new version can replace it";
-  const what = r.then === "hide" ? "Hidden from search" : "Goes on the delete list";
-  return r.closed_days === undefined ? `${what} after ${r.fallback_days} days` : `${what} ${r.closed_days} days after the work closes (${r.fallback_days} if it never closes)`;
-}
-
 function deleteReason(i: Item, kinds: Kinds, now: Date): string {
   const r = kinds.kinds[i.kind].retention as Exclude<Retention, "keep">;
   const closed = i.closedAt !== null && r.closed_days !== undefined;
-  const rule = closed ? r.closed_days! : r.fallback_days;
-  const n = rule + Math.floor((now.getTime() - expiresAt(i, kinds)!.getTime()) / DAY);
+  const rule = r.delete_days ?? (closed ? r.closed_days! : r.fallback_days);
+  const n = rule + Math.floor((now.getTime() - deletesAt(i, kinds)!.getTime()) / DAY);
   return closed ? `closed ${n} days ago (rule: ${rule})` : `unchanged for ${n} days (rule: ${rule})`;
+}
+
+const text = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function behindNote(kinds: Kinds): string {
+  const all = behindDefaults(kinds);
+  if (!all.length) return "";
+  const n = all.reduce((a, d) => a + d.entries.length, 0);
+  const lines = all.flatMap((d) => d.entries.map((e) => `<li>${d.label}: <b>${text(e.name)}</b> (${text(e.detail)})</li>`));
+  return `<details class="note"><summary>kinds.yaml is behind the default kinds: ${n} difference${n === 1 ? "" : "s"}</summary><ul>${lines.join("")}</ul>Nothing has changed. To take any of them over, ask a session to use the workspace-tidy skill.</details>\n`;
 }
 
 /** Safe inside a <script> element: with every "<" escaped, no "</script>" can appear. */
@@ -69,9 +73,10 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
     items: items.map(({ hash: _hash, ...i }, n) => {
       const inner = innerDocuments(ctx!, items[n]);
       return {
-        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(kinds, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
+        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
         del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
         ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
+        deletes: deletesAt(items[n], kinds)?.toISOString() ?? null,
         // Whole days it has counted so far, and the folder a rule could name: for what the sort dialog says before saving.
         quiet: Math.floor((now.getTime() - countsFrom(items[n])) / DAY),
         rule: actions && ctx && i.inbox ? folderRule(ctx, items[n])?.match ?? null : null,
@@ -85,7 +90,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
 <div class="head"><div><h1>Documents</h1><p class="sub" id="totals"></p></div>
 <div class="recon"><span class="ok" id="okic"></span><span id="recon"></span><button class="btn" id="refresh"${links === "file" ? " hidden" : ""}>Refresh</button></div>${actions && ctx ? '<span class="adds"><button class="btn" id="al">+ Add link</button><button class="btn" id="ak">+ New kind</button></span>' : ""}</div>
 <div class="needs" id="needs"></div>
-${tidy ? `<p class="note">${tidy}</p>\n` : ""}<div id="main"></div>
+${tidy ? `<p class="note">${tidy}</p>\n` : ""}${behindNote(kinds)}<div id="main"></div>
 </div>
 <div class="drawer" id="drawer" role="dialog" aria-label="Document details"></div><div class="toast" id="toast" role="status"></div><div class="tip" id="tip"></div>
 <script type="application/json" id="data">${embed(data)}</script>

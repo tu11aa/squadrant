@@ -1,11 +1,11 @@
 ---
 name: take-task
-description: Give this running session a task of a squadrant project and make it that task's captain or crew. Use when the operator opened an ordinary session and says "take this task", "make this a task", "become the captain of …", "/take-task", or names a task id to work on here.
+description: Give this running session a task of a squadrant project and make it that task's captain or crew. Use when an ordinary session, or a captain without a task, is told "take this task", "make this a task", "become the captain of t12", "/take-task", or a task id to work on here. To become a captain without any task, use the join skill.
 ---
 
 # Take a task in this session
 
-The project must run the commander (`squadrant commander status`). If it does not, say so and stop.
+The project must run the commander (`squadrant commander status`). If it does not, there are no tasks to take: say so and stop.
 
 1. **Which task?** Run `squadrant task status`.
    - The operator named one, or one in the list is clearly what this conversation is about: use its id.
@@ -19,7 +19,7 @@ The project must run the commander (`squadrant commander status`). If it does no
    squadrant task take <id> --captain --why "<one line>"
    squadrant task take --title "<title>" --text "<the whole task>" --crew --why "<one line>"
    ```
-4. Tell the operator in one line what you took and as what, then **end your turn at once**. The session restarts by itself in this tab, with the same conversation, and comes back in its role. Do not start on the task before that.
+4. Tell the operator in one line what you took and as what, then **end your turn at once**. The session restarts by itself in this tab, with the same conversation, and comes back in its role. Do not start on the task before that. It comes back in the task's own worktree (a new one when the task has none yet; that can take a few minutes when dependencies are installed). Files that are not committed here are not moved; you are told their names afterwards.
 
 If the command is refused, tell the operator the reason as it is printed. Do not try another way to take the task.
 

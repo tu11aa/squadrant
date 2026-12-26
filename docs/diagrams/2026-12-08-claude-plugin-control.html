@@ -40,7 +40,7 @@
   <div class="arrow">◀ long-poll<br>GET /v1/next<br>━━━━━▶<br>ack · result<br>event</div>
   <div class="box"><b>module</b> in each Claude session<br>captain · crew · side · tab thread<br>loaded by the existing <code>--plugin-dir</code><br><span class="dim">ignores peer messages for control</span></div>
 </div>
-<p class="dim">Verbs: <code>compact</code> (stage 1) · <code>submit</code> + input/idle state events (stage 2) · <code>thread.open/send/close</code> + <code>thread.park</code> event (stage 3). Switch: <code>defaults.pluginControl: off | on</code> (default on).</p>
+<p class="dim">Verbs: <code>compact</code> (stage 1) · <code>submit</code> + input/idle state events (stage 2) · <code>thread.open/send/close</code> + <code>thread.park</code> event (stage 3). Switch: <code>defaults.pluginControl: off | on</code> (default on). <code>compact</code> also runs for a task's captain when its plan is accepted (#1320).</p>
 
 <h2>Flow player: <code>squadrant crew compact … --keep &lt;1500+ chars&gt;</code></h2>
 <div class="card">

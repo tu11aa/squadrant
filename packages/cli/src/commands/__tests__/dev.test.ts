@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { devCaptainName } from "../dev.js";
+import { devCaptainName, devConfig } from "../dev.js";
 import { ensureClaudeTrust, ensureStateRootTrust, pruneClaudeProjects } from "../../lib/claude-trust.js";
 
 describe("devCaptainName (dev root workspace collision)", () => {
@@ -12,6 +12,19 @@ describe("devCaptainName (dev root workspace collision)", () => {
   it("is stable per root and never equals the production title", () => {
     expect(devCaptainName("devtest", "/tmp/sqdev-a")).toBe(devCaptainName("devtest", "/tmp/sqdev-a/"));
     expect(devCaptainName("devtest", "/tmp/sqdev-a")).not.toBe("⚓ devtest-captain");
+  });
+});
+
+describe("devConfig (#1314)", () => {
+  it("points nothing at the real files, and keeps what was switched on when `dev up` runs again", () => {
+    const root = mkdtempSync(join(tmpdir(), "devcfg-"));
+    const first = devConfig(root, "shop");
+    expect(first.metrics.path).toBe(join(root, "metrics.json"));
+    first.projects.shop.commander = true;
+    writeFileSync(join(root, "config.json"), JSON.stringify(first));
+    const again = devConfig(root, "other");
+    expect(again.projects.shop).toEqual(first.projects.shop);
+    expect(Object.keys(again.projects)).toEqual(["shop", "other"]);
   });
 });
 

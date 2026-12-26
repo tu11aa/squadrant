@@ -90,12 +90,12 @@ describe("suggestion", () => {
     const p = put("alpha/artifacts/pricing-review.md"), text = say(p)!;
     expect(read().items.find((i) => i.location === p)).toMatchObject({ kind: "unsorted", inbox: true });
     expect(text).toContain("not sorted: alpha/artifacts/pricing-review.md");
-    expect(text).toContain('Likely: report ("review" in the name)');
-    expect(text).toContain(`squadrant workspace add ${p} --kind report`);
+    expect(text).toContain('Likely: review ("review" in the name)');
+    expect(text).toContain(`squadrant workspace add ${p} --kind review`);
     expect(text).toContain("spec (What will be built and how)");
     expect(text).not.toContain("unsorted (");
     expect(text).toContain(`squadrant workspace add ${p} --propose-kind <name> --meta proposed_group=<group> --meta why="<one line>"`);
-    expect(text).toMatch(/groups: plans, work, records, short, tools\b/i);
+    expect(text).toMatch(/groups: before, after, outside, throwaway, tools\b/i);
   });
 
   it("leaves the hint out when no word, or words of two kinds, match", () => {

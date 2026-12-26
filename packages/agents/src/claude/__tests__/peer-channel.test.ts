@@ -46,7 +46,7 @@ describe("ClaudePeerChannel.send", () => {
       },
       statusFor: vi.fn().mockReturnValue({ status: "busy", statusUpdatedAt: 2 }),
     });
-    expect(await ch.send("t1", "hi")).toEqual({ status: "held", via: "claude-peer", reason: "parity" });
+    expect(await ch.send("t1", "hi")).toEqual({ status: "held", via: "claude-peer", reason: "parity", msgId: "m-1" });
   });
 
   it("confirms via the T1 idle->busy flip when no receipt arrives", async () => {
@@ -129,5 +129,44 @@ describe("ClaudePeerChannel.probe", () => {
     const ch = mk({ wire });
     await ch.probe("t1");
     expect(wire).not.toHaveBeenCalled();
+  });
+});
+
+describe("a session that was moved to the background (#1266)", () => {
+  const moved = (over: object = {}) => ({ jobId: "j1", socketPath: "/tmp/cc-socks/99.sock", sessionId: "ses_new", status: "idle" as const, statusUpdatedAt: 1, ...over });
+
+  it("sends to the session the conversation continues in, under its id, and says so", async () => {
+    const wire = vi.fn().mockResolvedValue({ ok: true });
+    const movedTo = vi.fn().mockReturnValueOnce(moved()).mockReturnValue(moved({ status: "busy", statusUpdatedAt: 2 }));
+    const statusFor = vi.fn();
+    const out = await mk({ wire, movedTo, statusFor }).send("t1", "hi");
+    expect(movedTo).toHaveBeenCalledWith("/tmp/cc-socks/crew.sock");
+    expect(wire.mock.calls[0][0]).toBe("/tmp/cc-socks/99.sock");
+    expect(wire.mock.calls[0][1].session_id).toBe("ses_new");
+    expect(statusFor).not.toHaveBeenCalled(); // the process left behind has a frozen status
+    expect(out).toEqual({ status: "accepted", via: "claude-peer", confirmed: true, moved: "ses_new" });
+  });
+
+  it("queued behind the moved session's running turn", async () => {
+    expect(await mk({ movedTo: () => moved({ status: "busy" }) }).send("t1", "hi")).toEqual({ status: "queued", via: "claude-peer", moved: "ses_new" });
+  });
+
+  it.each([["no live process", moved({ socketPath: undefined })], ["a dead socket", moved()]])("%s: held without a msgId, never gone (the tab shows another screen, so nothing may be typed there)", async (_n, to) => {
+    const wire = vi.fn().mockResolvedValue({ ok: false, reason: "gone", error: "ENOENT" });
+    const out = await mk({ wire, movedTo: () => to }).send("t1", "hi");
+    expect(out).toMatchObject({ status: "held", reason: expect.stringContaining("background") });
+    expect(out).not.toHaveProperty("msgId");
+    expect(wire).not.toHaveBeenCalledWith("/tmp/cc-socks/crew.sock", expect.anything());
+  });
+});
+
+describe("late receipts (#1266)", () => {
+  it("passes a receipt that arrives after the send on, by msgId", () => {
+    let fire: (r: any) => void = () => {};
+    const ch = mk({ receipts: { address: "uds:/x.sock", waitFor: vi.fn(), onLate: (cb: any) => { fire = cb; } } });
+    const got: unknown[] = [];
+    ch.onLateReceipt((r) => got.push(r));
+    fire({ status: "delivered", reason: "ok", origMsgId: "m-1" });
+    expect(got).toEqual([{ msgId: "m-1", status: "delivered" }]);
   });
 });

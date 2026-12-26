@@ -2,14 +2,14 @@
 import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
-  type PlannerColumn, type PlannerHolder, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerPhase, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
   PLANNER_STAYS,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
-import { toldLine } from "./told.js";
+import { phaseSays, toldLine } from "./told.js";
 
 export interface SessionFacts { crew?: TaskRecord; activity?: SessionActivity }
 
@@ -64,6 +64,12 @@ export const inOwnTab = (h: PlannerHolder): boolean => !!h.crewTaskId || (!!h.si
 /** How long a session may take to end its turn after its task ended before the card says that it is still open. */
 const CLOSING_MS = 60_000;
 
+/** The step of the Done workflow that its session works on now. */
+export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
+
+/** A step of a Done that is not carried out any more: nobody may get it now. */
+export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && m.at < (sessionStep(t)?.at ?? Infinity);
+
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
 export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {
   if (t.stage !== "planning" && t.stage !== "progress") return undefined;
@@ -77,12 +83,18 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
     return captain ? { ...w, where: `${captain} or ${where}` } : w;
   }
   if (t.gaveUp?.for === "operator") return at("gave-up", t.gaveUp.reason, t.gaveUp.at);
-  if (t.finished?.for === "operator") return at("finished", t.finished.note, t.finished.at);
+  const stuck = t.finishing?.steps.find((s) => s.state === "failed");
+  if (stuck) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
+  // While Done is being carried out only a step that was given to the session can need its session, or the operator.
+  if (t.finishing && !sessionStep(t)) return undefined;
+  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.finished.note, t.finished.at);
   if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
   if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
   if (t.nudge?.silentAt && light === "idle" && !t.question && !t.finished && !t.gaveUp) return at("silent", "ended its turn without a report", t.nudge.silentAt);
+  // squadrant is reopening it for a step, or to solve one that failed.
+  if ((t.finishing || t.fixing) && t.op?.what === "reopen" && !t.op.failed) return undefined;
   // A child's lost session is its captain's business.
   if (!parent && t.holder && !t.stopping && (light === "closed" || light === "failed") && !t.setup) {
     return at("lost", light === "closed" ? "its session is closed and can be resumed" : (f.crew?.error ?? "its session failed"), f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
@@ -92,16 +104,27 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
 
 /** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
 export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
-  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.stage;
+  // A card that is moving stands in the column it moves to: before review that is "Waiting for you", though it does not wait yet.
+  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.finishing ? (t.finishing.phase === "pre" ? "waiting" : "done") : t.stage;
 }
 
 export interface BoardInput {
   now: number;
-  projects: { name: string; scope: string; commander?: SessionActivity }[];
+  projects: { name: string; scope: string; commander?: SessionActivity; workflow?: string[]; pre?: string[]; workflowError?: string }[];
   tasks: PlannerTask[];
   goals: PlannerGoal[];
   factsOf(t: PlannerTask): SessionFacts;
   loose: PlannerLooseSession[];
+  isWorktree(dir: string): boolean;
+}
+
+// The key of each is its last captured group.
+const TICKET = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+)|app\.clickup\.com\/t\/(?:\d+\/)?([\w-]+)|linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)|[\w-]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9]+-\d+))/;
+function ticketOf(t: PlannerTask): PlannerCard["ticket"] {
+  const m = TICKET.exec([t.title, t.text, ...(t.links ?? []).map((l) => l.url)].join("\n"));
+  if (!m) return undefined;
+  const key = m.slice(1).find(Boolean)!;
+  return { url: m[0], key: m[1] ? `#${key}` : key };
 }
 
 const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
@@ -112,10 +135,31 @@ export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
   return tasks.filter((t) => !hasEnded(t) && linked.some((l) => l.project === t.project && (l.id === t.id || l.id === t.parent)));
 }
 
+/** Its setup runs: somebody is starting it. */
+export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
+/** Finished is enough: the next phase builds on the work, not on the operator's "done". */
+const isThrough = (t: PlannerTask) => t.stage === "done" || (!!t.finished && t.finishing?.phase !== "pre");
+/** The phase of a goal's own card: the first number of its step. */
+export const phaseOf = (t: PlannerTask): number | undefined => (t.goal && !t.parent && parseInt(t.step ?? "", 10)) || undefined;
+
+/** #1342: the plan of a goal, from the steps of its own cards. */
+export function phasesOf(g: PlannerGoal, tasks: PlannerTask[]): PlannerPhase[] {
+  const by = new Map<number, PlannerTask[]>();
+  for (const t of linkedTo(g, tasks)) { const n = phaseOf(t); if (n) by.set(n, [...(by.get(n) ?? []), t]); }
+  let open = false; // a phase before this one is not through
+  return [...by].sort(([a], [b]) => a - b).map(([n, list]) => {
+    const cards = list.map((t) => ({ project: t.project, id: t.id, title: t.title, through: isThrough(t), startable: t.stage === "backlog" && !inSetup(t) }));
+    const state = cards.every((c) => c.through) ? "through" : open ? "waits" : cards.some((c) => c.startable) ? "ready" : "running";
+    open ||= state !== "through";
+    return { n, state, cards };
+  });
+}
+
 export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
   const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0 };
+  const phases = phasesOf(g, tasks);
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}) };
 }
 
 export function buildBoard(i: BoardInput): PlannerBoard {
@@ -132,7 +176,10 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const open = t.stage === "planning" || t.stage === "progress";
     const goalId = (parent ?? t).goal;
     const goal = goals.find((g) => g.id === goalId && g.scope === scopeOf.get(t.project));
-    const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today) : undefined;
+    const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today, goal && phaseSays(t, goal, inScope(goal.scope))) : undefined;
+    const cwd = t.holder?.cwd;
+    const worktree = !t.pr && cwd && i.isWorktree(cwd) ? cwd : undefined;
+    const ticket = ticketOf(t);
     const facts: PlannerFact[] = [];
     if (t.setup?.steps.some((s) => s.state === "failed")) facts.push("setup-failed");
     else if (open && light === "stalled") facts.push("stalled");
@@ -155,12 +202,23 @@ export function buildBoard(i: BoardInput): PlannerBoard {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,
         finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,
       } } : {}),
-      ...(last ? { lastActivityAt: last } : {}),
+      ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}), ...(ticket ? { ticket } : {}),
     };
   });
+  // What a card shows of a related one is known only when every card is.
+  const made = new Map(cards.map((c) => [`${c.project}/${c.id}`, c]));
+  for (const c of cards) {
+    const related = (c.related ?? []).flatMap((id) => {
+      const o = made.get(`${c.project}/${id}`);
+      if (!o) return [];
+      const { title, stage, column, light, waiting, setup, finishing, op } = o;
+      return [{ id, title, stage, column, light, ...(waiting ? { waiting } : {}), ...(setup ? { setup } : {}), ...(finishing ? { finishing } : {}), ...(op ? { op } : {}) }];
+    });
+    if (related.length) c.relatedCards = related;
+  }
   return {
     at: i.now, today,
-    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander) })),
+    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}) })),
     tasks: cards, goals, loose: i.loose,
   };
 }

@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCrewResumeInfo, readSideRecord, runSideSpawn, writeSideRecord } from "@squadrant/core";
+import { readCrewResumeInfo, readHookEntries, readSideRecord, runSideSpawn, writeSideRecord } from "@squadrant/core";
 import { addWorktree, getDefaultConfig, restoreWorktree, saveConfig, stateRoot, type PlannerTask } from "@squadrant/shared";
-import { crewNameFor } from "../../commands/crew.js";
+import { crewNameFor, noteCaptainSent } from "../../commands/crew.js";
 import { rowOf, sideRecordOf, tidyWorktree } from "../planner-session.js";
 
 const task = (sessionId: string, side?: string) => ({ id: "t1", project: "shop", title: "Returns flow", holder: { role: "captain", name: "t1-returns-flow", agent: "claude", sessionId, cwd: `/w/${sessionId}`, ...(side ? { side } : {}) } }) as unknown as PlannerTask;
@@ -32,6 +32,17 @@ it("an option is found by its whole label, then by its row, and never guessed", 
 it("a task's crew always has the task id in its name, also when a captain named it", () => {
   const t = { id: "t2", title: "Returns list" };
   expect([crewNameFor(t), crewNameFor(t, "api"), crewNameFor(t, "t2-api"), crewNameFor(t, "t20-api")]).toEqual(["t2-returns-list", "t2-api", "t2-api", "t2-t20-api"]);
+});
+
+it("a message to a crew is kept for its card, also when the daemon is down (#1314)", async () => {
+  const cfg = getDefaultConfig();
+  cfg.projects.shop = { path: "/w/shop", captainName: "c", spokeVault: "/v", host: "local", commander: true };
+  saveConfig(cfg);
+  const kept = () => readHookEntries(stateRoot()).map(({ entry }) => entry).filter((e) => e.kind === "sent");
+  await noteCaptainSent("shop", "t2-api", "Once more", 7, async () => { throw new Error("down"); });
+  await noteCaptainSent("shop", "t2-api", "And again", 8, async (r) => ((r as { kind: string }).kind === "list" ? [{ id: "c-2", name: "t2-api", createdAt: 1 }] : undefined));
+  await noteCaptainSent("shop", "nobody", "x", 9, async () => []);
+  expect(kept()).toMatchObject([{ project: "shop", crew: "t2-api", text: "Once more", at: 7 }, { project: "shop", crewTaskId: "c-2", text: "And again", at: 8 }]);
 });
 
 it("a task's captain is never opened by hand", async () => {

@@ -17,14 +17,14 @@
 // dedup would silently swallow it and manufacture a false negative). A transport
 // failure surfaces as `gone` so the caller falls back to the pane exactly once.
 
-import { wrapClaudeEnvelope, type ControlChannel, type DeliveryOutcome, type ProbeResult, type ChannelName } from "@squadrant/core";
+import { wrapClaudeEnvelope, type ControlChannel, type DeliveryOutcome, type LateReceipt, type ProbeResult, type ChannelName } from "@squadrant/core";
 import { buildUserEnvelope, type WireResult } from "./peer-wire.js";
 import type { PeerReceipt } from "./receipt-listener.js";
 
 /** Claude's registry `status` values (slice 1's registry.ts maps these). */
 export type ClaudeStatus = "idle" | "busy" | "shell" | "waiting" | undefined;
 
-import type { ClaudeStatusInfo } from "./registry.js";
+import type { ClaudeStatusInfo, MovedSession } from "./registry.js";
 
 export interface ClaudePeerChannelDeps {
   /** Where this task's session listens. undefined ⇒ this crew was not launched with the flag. */
@@ -33,8 +33,10 @@ export interface ClaudePeerChannelDeps {
   sessionIdFor: (taskId: string) => string | undefined;
   /** Current registry status, from slice 1's ClaudePeerRegistrySource view. */
   statusFor: (taskId: string) => ClaudeStatusInfo | undefined;
+  /** #1266: where the conversation of the session at this socket continues, when it was moved to the background. */
+  movedTo?: (socketPath: string) => MovedSession | undefined;
   wire: (socketPath: string, envelope: object) => Promise<WireResult>;
-  receipts: { address: string; waitFor: (msgId: string, timeoutMs: number) => Promise<PeerReceipt | undefined> };
+  receipts: { address: string; waitFor: (msgId: string, timeoutMs: number) => Promise<PeerReceipt | undefined>; onLate?: (cb: (r: PeerReceipt) => void) => void };
   newMsgId: () => string;
   sleep: (ms: number) => Promise<void>;
   /** How long to watch for a receipt and a status flip. */
@@ -51,10 +53,19 @@ export class ClaudePeerChannel implements ControlChannel {
   constructor(private readonly deps: ClaudePeerChannelDeps) {}
 
   async send(taskId: string, message: string): Promise<DeliveryOutcome> {
-    const socketPath = this.deps.socketPathFor(taskId);
-    if (!socketPath) return { status: "unsupported" };
+    const launched = this.deps.socketPathFor(taskId);
+    if (!launched) return { status: "unsupported" };
 
-    const statusBeforeInfo = this.deps.statusFor(taskId);
+    // #1266: the process left behind still listens, but it holds every message and its status is frozen.
+    const to = this.deps.movedTo?.(launched);
+    const unreachable = (): DeliveryOutcome => ({ status: "held", via: this.name, reason: `the session was moved to the background (job ${to!.jobId}) and has no running process there` });
+    if (to && !to.socketPath) return unreachable();
+    const socketPath = to?.socketPath ?? launched;
+    const statusNow = () => (to ? this.deps.movedTo!(launched) : this.deps.statusFor(taskId));
+    const sessionId = to ? to.sessionId : this.deps.sessionIdFor(taskId);
+    const moved = to ? { moved: to.sessionId ?? to.jobId } : {};
+
+    const statusBeforeInfo = to ?? this.deps.statusFor(taskId);
     const statusBefore = statusBeforeInfo?.status;
     const updatedAtBefore = statusBeforeInfo?.statusUpdatedAt;
     
@@ -64,7 +75,7 @@ export class ClaudePeerChannel implements ControlChannel {
       content: wrapClaudeEnvelope(message),
       msgId,
       from: this.deps.receipts.address,
-      ...(this.deps.sessionIdFor(taskId) ? { sessionId: this.deps.sessionIdFor(taskId) } : {}),
+      ...(sessionId ? { sessionId } : {}),
     });
 
     const window = this.deps.confirmWindowMs ?? DEFAULT_CONFIRM_WINDOW_MS;
@@ -76,13 +87,14 @@ export class ClaudePeerChannel implements ControlChannel {
       // Both "gone" and "transport" surface as gone: the caller falls back to the
       // pane once. Retrying here is what the 30 s dedup punishes.
       this.deps.log?.(`claude-peer: write failed (${w.reason}): ${w.error}`);
-      return { status: "gone" };
+      // Never "gone" for a moved session: its tab may show Claude Code's session list, where typed text starts a new one.
+      return to ? unreachable() : { status: "gone" };
     }
 
     const receipt = await receiptP;
     if (receipt) {
       if (receipt.status === "held") {
-        return { status: "held", via: this.name, reason: receipt.reason };
+        return { status: "held", via: this.name, reason: receipt.reason, msgId };
       }
       if (receipt.status === "denied" || receipt.status === "expired") {
         // The user refused it or it aged out. It did NOT reach the session, but
@@ -92,7 +104,7 @@ export class ClaudePeerChannel implements ControlChannel {
         return { status: "gone" };
       }
       if (receipt.status === "delivered") {
-        return { status: "accepted", via: this.name, confirmed: true };
+        return { status: "accepted", via: this.name, confirmed: true, ...moved };
       }
     }
 
@@ -104,23 +116,27 @@ export class ClaudePeerChannel implements ControlChannel {
     // that honestly as `queued` instead of the alarming `accepted + unconfirmed`,
     // which callers render as "no turn was observed yet" (#769).
     if (statusBefore === "busy" || statusBefore === "shell") {
-      return { status: "queued", via: this.name };
+      return { status: "queued", via: this.name, ...moved };
     }
 
     // We capture statusUpdatedAt before writing. After the window, if it advanced,
     // a transition definitively occurred (even if status is back to idle now).
     if (statusBefore === "idle") {
       await this.deps.sleep(window);
-      const afterInfo = this.deps.statusFor(taskId);
+      const afterInfo = statusNow();
       const after = afterInfo?.status;
       const updatedAtAfter = afterInfo?.statusUpdatedAt;
       
       const advanced = (updatedAtBefore !== undefined && updatedAtAfter !== undefined && updatedAtAfter > updatedAtBefore);
       if (advanced || after === "busy" || after === "shell") {
-        return { status: "accepted", via: this.name, confirmed: true };
+        return { status: "accepted", via: this.name, confirmed: true, ...moved };
       }
     }
-    return { status: "accepted", via: this.name, confirmed: false };
+    return { status: "accepted", via: this.name, confirmed: false, ...moved };
+  }
+
+  onLateReceipt(cb: (r: LateReceipt) => void): void {
+    this.deps.receipts.onLate?.((r) => cb({ msgId: r.origMsgId, status: r.status }));
   }
 
   /** Non-mutating. Registry presence only — never writes a byte. */

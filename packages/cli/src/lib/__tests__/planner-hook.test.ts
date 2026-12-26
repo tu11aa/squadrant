@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readHookEntries } from "@squadrant/core";
@@ -49,6 +49,31 @@ describe("the planner hook", () => {
     expect((await run("stop", { session_crons: [{ id: "c" }] }, captain)).kept).toMatchObject([{ waits: true }]);
     expect((await run("stop", {}, crew)).kept).toEqual([]);
     expect((await run("stop", { agent_id: "a" }, captain)).kept).toEqual([]);
+  });
+  it("reports at a turn end the tickets and pull requests the session created, and nothing it only mentioned", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "made-")), "t.jsonl");
+    let n = 0;
+    const at = (s: number) => new Date(Date.UTC(2026, 11, 24, 9, 0, s)).toISOString();
+    const ran = (name: string, input: object, out: unknown, is_error = false) => {
+      const id = `c${++n}`;
+      return [{ type: "assistant", timestamp: at(n), message: { content: [{ type: "tool_use", id, name, input }] } },
+        { type: "user", timestamp: at(n), message: { content: [{ type: "tool_result", tool_use_id: id, content: out, is_error }] } }];
+    };
+    const gh = (k: string, i: number) => `https://github.com/o/r/${k}/${i}`;
+    writeFileSync(file, [
+      ...ran("Bash", { command: "cd /x && gh issue create --title a --body-file b.md" }, `Creating issue in o/r\n\n${gh("issues", 1)}\n`),
+      ...ran("Bash", { command: "git push\ngh pr create --draft --body x" }, `remote: Create a pull request at ${gh("pull", 98)}/new\n${gh("pull", 2)}`),
+      ...ran("mcp__claude_ai_ClickUP_MCP__clickup_create_task", { name: "a" }, [{ type: "text", text: '{"id":"86abc","url":"https://app.clickup.com/t/86abc"}' }]),
+      ...ran("Bash", { command: "grep -rn 'gh issue create' ." }, gh("issues", 90)),
+      ...ran("Bash", { command: "gh issue view 91" }, gh("issues", 91)),
+      ...ran("Bash", { command: "gh issue create --title b" }, gh("issues", 92), true),
+      ...ran("mcp__claude_ai_ClickUP_MCP__clickup_create_task_comment", {}, "https://app.clickup.com/t/86zzz"),
+    ].map((l) => JSON.stringify(l)).join("\n"));
+    const links = [[gh("issues", 1), 1], [gh("pull", 2), 2], ["https://app.clickup.com/t/86abc", 3]].map(([url, s]) => ({ url, at: Date.parse(at(s as number)) }));
+    expect((await run("stop", { transcript_path: file }, crew)).kept).toEqual([{ kind: "made", project: "alpha", crewTaskId: "c1", links }]);
+    expect((await run("stop", { transcript_path: file }, captain)).kept).toMatchObject([{ kind: "made", links }, { kind: "stopped" }]);
+    expect((await run("stop", { transcript_path: "/not/there" }, captain)).kept).toMatchObject([{ kind: "stopped" }]);
+    expect((await run("stop", { transcript_path: file }, crew, false)).kept).toEqual([]);
   });
   it("reports the end of its session", async () => {
     expect((await run("session-end", { reason: "prompt_input_exit" }, captain)).kept).toEqual([{ kind: "ended", project: "alpha", task: "t1", text: "prompt_input_exit" }]);
@@ -101,7 +126,7 @@ describe("tools per role", () => {
   });
   it("the commander has the records and no way to run a crew itself; a task's captain has both", () => {
     const c = names({ SQUADRANT_ROLE: "captain", SQUADRANT_COMMANDER: "1" });
-    expect(c).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "captain_compact", "status", "rules_search", "check_inbox"]);
+    expect(c).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "captain_open", "captain_compact", "status", "rules_search", "check_inbox"]);
     expect(names(captain)).toEqual(expect.arrayContaining(["planner_do", "crew_spawn", "crew_send"]));
     const spawn = mcpToolList(captain as never).find((t) => t.name === "crew_spawn")!;
     expect(Object.keys(spawn.inputSchema.properties)).toEqual(expect.arrayContaining(["step", "task_id"]));

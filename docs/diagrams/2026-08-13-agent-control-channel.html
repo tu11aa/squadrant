@@ -186,7 +186,9 @@ POST /session/<span class="c6">ses_doesnotexist</span>/prompt_async             
     <span class="pill p-dim">unsupported</span>
   </p>
   <p class="sub" style="font-size:14px">Only the last two may fall back to the pane —
-  and both must log why. A silent fallback rebuilds the ambiguity being removed.</p>
+  and both must log why. A silent fallback rebuilds the ambiguity being removed.
+  <code>held</code> is not a delivery (#1266): the captain mailbox keeps the message until it is approved or denied,
+  and offers it again after 5 minutes and more. It never goes to the pane.</p>
 
   <h3>Capabilities are tiered, not intersected</h3>
   <table>

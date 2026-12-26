@@ -12,12 +12,13 @@ import { reloadDaemonConfig } from "./config-reload.js";
 import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 import { parseThreadRef } from "../plugin-control/thread-rpc.js";
 import { plannerRequest } from "../planner/requests.js";
+import { captainTabTitle } from "@squadrant/shared";
 import { tabOf } from "../planner/board.js";
 import { slotRoleOf } from "../daemon-config.js";
 
 export interface ServerHandlers {
   /** Build per-component health list (optionally filtered to one project). */
-  buildHealth: (project?: string) => ComponentHealth[];
+  buildHealth: (project?: string) => ComponentHealth[] | Promise<ComponentHealth[]>;
   /** Gather full snapshot inputs (all I/O). */
   gatherSnapshotInputs: (now: number) => Promise<DaemonSnapshotInputs>;
   /** Cancel pending gate-promotion timers when a client attaches. */
@@ -41,7 +42,10 @@ export function createServer(
   const { store, log, attachConns } = ctx;
   const { buildHealth, gatherSnapshotInputs, cancelPromotionsFor, broadcast } = handlers;
   /** A session that holds a task (`<project>/<task>`) is called what its tab is called. */
-  const taskLabel = (project: string, key: string): string => {
+  const taskLabel = (project: string, paneKey: string): string => {
+    // A captain without a task (#1317) has no record to ask for, also where the commander is off.
+    if (paneKey.startsWith("side:")) return captainTabTitle(project, paneKey.slice(`side:${project}/`.length));
+    const key = paneKey.replace(/^task:/, "");
     const t = ctx.planner?.task(project, key.slice(project.length + 1));
     return (t && tabOf(t)) ?? key;
   };
@@ -79,7 +83,7 @@ export function createServer(
             const restart = a.role === "captain" ? ctx.captainRestartState?.(a.project) : undefined;
             return {
               ...a,
-              label: a.role === "captain" ? slotRoleOf(a.project) : a.role === "task" ? taskLabel(a.project, a.paneKey.replace(/^task:/, "")) : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
+              label: a.role === "captain" ? slotRoleOf(a.project) : a.role === "task" ? taskLabel(a.project, a.paneKey) : (store.get(a.project, a.paneKey.replace(/^crew:/, ""))?.name ?? a.paneKey.replace(/^crew:/, "").slice(0, 8)),
               ...(restart ? { restart } : {}),
             };
           });
@@ -94,6 +98,12 @@ export function createServer(
       if (msg.kind === "captain-restart") {
         if (!ctx.requestCaptainRestart) throw new Error("captain restart needs the cmux runtime — the daemon has no pane driver");
         return ctx.requestCaptainRestart(msg.project as string, { fresh: !!msg.fresh, timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : undefined });
+      }
+      // #1317: an ordinary session becomes a captain without a task, in its own tab once its turn ends.
+      if (msg.kind === "session-join") {
+        if (!ctx.joinSession) throw new Error("joining needs the cmux runtime — the daemon has no pane driver");
+        const text = (k: string): string => { const v = msg[k]; if (typeof v !== "string" || !v) throw new Error(`session-join: '${k}' must be a non-empty text`); return v; };
+        return ctx.joinSession(text("project"), { sessionId: text("sessionId"), ...(msg.name === undefined ? {} : { name: text("name") }), pane: { workspaceId: text("workspaceId"), surfaceId: text("surfaceId") } });
       }
       // #44 dashboard: read-only full system snapshot (Tier 0/1/2).
       if (msg.kind === "snapshot") {

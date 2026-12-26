@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
-import { removeGeneratedWorktreeFiles, removeWorktree, worktreeUnsaved } from "../git-worktree.js";
+import { removeGeneratedWorktreeFiles, removeWorktree, worktreeUnsaved, isLinkedWorktree } from "../git-worktree.js";
 
 /** A real repo with a remote, and a worktree on its own branch. */
 function setup() {
@@ -50,4 +50,10 @@ it("commits on no branch, and a folder git cannot read, are kept", () => {
   git(wt, "checkout", "-q", "--detach"); git(wt, "commit", "-q", "--allow-empty", "-m", "loose");
   expect(worktreeUnsaved(wt)).toBe("1 commit is on no remote");
   expect(worktreeUnsaved(mkdtempSync(join(tmpdir(), "no-git-")))).toBe("git could not read it");
+});
+
+it("a linked worktree is told from the repo's own checkout, a sub-folder and a folder that is gone", () => {
+  const { repo, wt } = setup();
+  mkdirSync(join(wt, "sub"));
+  expect([wt, repo, join(wt, "sub"), join(wt, "gone")].map(isLinkedWorktree)).toEqual([true, false, false, false]);
 });

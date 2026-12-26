@@ -20,8 +20,10 @@ export type SendFn = (text: string, opts?: { probe?: boolean }) => Promise<void>
  *  "stable" — CaptainDelivery's own byte-identical-across-polls signal (#302)
  *  that upgrades a "draft" into the more precise "content stopped changing,
  *  likely a paused human or a ghost, about to be probed" classification.
- *  "unknown" covers a non-DeferDelivery throw, which carries no classification. */
-export type DeliverDeferReason = DeferReason | "stable" | "unknown";
+ *  "unknown" covers a non-DeferDelivery throw, which carries no classification.
+ *  "held" and "down" are the delivery loop's own (#1266): messages wait at the recipient's approval prompt,
+ *  and the captain is stopped or gone. */
+export type DeliverDeferReason = DeferReason | "stable" | "unknown" | "held" | "down";
 export type DeliverResult = { delivered: true } | { deferred: true; reason: DeliverDeferReason };
 
 /** Read-only deferral snapshot (B1 — dashboard visibility into #484/#466-class stalls). */

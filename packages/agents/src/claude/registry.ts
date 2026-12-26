@@ -33,6 +33,10 @@ export interface ClaudeRegistryEntry {
   messagingSocketPath?: string;
   /** Pins the entry to a process INSTANCE — guards against pid reuse. */
   procStart?: string;
+  /** #1266: set on the process left behind when its session moves to the background (`←`, `/bg`): the job it continues in. */
+  parkedJobId?: string;
+  /** The job of a background session; the target of a `parkedJobId`. */
+  jobId?: string;
 }
 
 /** Only `<pid>.json`; Claude Code applies the same filter to its own reads. */
@@ -182,4 +186,36 @@ export function readClaudeStatusBySocketPath(socketPath: string): ClaudeStatusIn
   const entry = entries.find((e) => e.messagingSocketPath === socketPath);
   if (!entry) return undefined;
   return { status: entry.status, statusUpdatedAt: entry.statusUpdatedAt, sessionId: entry.sessionId };
+}
+
+
+/** Where a session moved to the background continues. No `socketPath`: its job has no running process now. */
+export interface MovedSession extends ClaudeStatusInfo {
+  jobId: string;
+  socketPath?: string;
+}
+
+const pidExists = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+};
+const readRegistry = (): ClaudeRegistryEntry[] => {
+  try { return parseRegistryDir(fs.readdirSync(CLAUDE_SESSIONS_DIR), (n) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8")); } catch { return []; }
+};
+
+/**
+ * #1266: one `←` on an empty prompt moves a session to the background. The conversation goes on in a new process with
+ * its own id and socket; the old process stays in the tab, still listens on the socket squadrant launched it with, and
+ * holds every message for an approval nobody sees. Claude Code links the two: the old entry's `parkedJobId` is the
+ * new entry's `jobId`. #675 boundary: only the owner of a socket squadrant chose can name another one.
+ */
+export function movedSession(
+  socketPath: string,
+  deps: { sessions?: () => ClaudeRegistryEntry[]; pidAlive?: (pid: number) => boolean } = {},
+): MovedSession | undefined {
+  const alive = deps.pidAlive ?? pidExists;
+  const sessions = (deps.sessions ?? readRegistry)();
+  const jobId = sessions.find((s) => s.messagingSocketPath === socketPath && alive(s.pid))?.parkedJobId;
+  if (!jobId) return undefined;
+  const to = sessions.find((s) => s.jobId === jobId && s.messagingSocketPath && alive(s.pid));
+  return { jobId, status: to?.status, statusUpdatedAt: to?.statusUpdatedAt, sessionId: to?.sessionId, ...(to ? { socketPath: to.messagingSocketPath } : {}) };
 }

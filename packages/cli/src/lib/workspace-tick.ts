@@ -1,8 +1,16 @@
-// The daemon's daily `squadrant workspace reconcile`, in a process of its own (#1268).
-import { spawn } from "node:child_process";
+// `squadrant workspace reconcile` in a process of its own: the daemon's daily run (#1268) and the dashboard's check (#1337).
+import { execFile, spawn } from "node:child_process";
 import { catalogExists, openStore, RECONCILE_STATE_KEY } from "@squadrant/workspace-catalog";
 
 export const RECONCILE_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** The dashboard's check: waits for the result, and rejects with the line the command printed. */
+export function runWorkspaceReconcile(cli: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [cli, "workspace", "reconcile", "--by", "dashboard"], { timeout: 60_000, env: { ...process.env, FORCE_COLOR: "0", SQUADRANT_DAEMON_SKIP: "1" } },
+      (e, _out, stderr) => (e ? reject(new Error(stderr.trim().split("\n").pop() || e.message)) : resolve()));
+  });
+}
 
 /** Starts a reconcile when there is a catalog and the last run is over a day old. Never creates a catalog, never throws. */
 export function maybeSpawnWorkspaceReconcile(d: {

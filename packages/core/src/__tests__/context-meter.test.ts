@@ -135,6 +135,41 @@ describe("crew transcript lookup", () => {
   });
 });
 
+describe("a session folder behind a symlink (#1320)", () => {
+  const link = () => {
+    const real = path.join(fs.realpathSync(dir), "real");
+    fs.mkdirSync(path.join(real, "wt"), { recursive: true });
+    fs.symlinkSync(real, path.join(dir, "link"));
+    return { written: path.join(dir, "link", "wt"), real: path.join(real, "wt") };
+  };
+  const transcript = (projects: string, cwd: string, input: number) => {
+    const d = path.join(projects, escapeClaudeProjectPath(cwd));
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, "S1.jsonl"), asst("m1", input, 0, 0) + "\n");
+  };
+
+  it.each([["with", "S1"], ["without", undefined]])("is measured where Claude files it, under the real path, %s a session id", (_n, sessionId) => {
+    const { written, real } = link();
+    transcript(path.join(dir, "projects"), real, 5);
+    expect(meterTask({ provider: "claude", cwd: written, sessionId }, path.join(dir, "projects"))).toMatchObject({ tokens: 5 });
+  });
+
+  it("finds a session that moved to another folder by its id (#1317)", () => {
+    const { real } = link();
+    transcript(path.join(dir, "projects"), "/where/it/began", 9);
+    expect(meterTask({ provider: "claude", cwd: real, sessionId: "S1" }, path.join(dir, "projects"))).toMatchObject({ tokens: 9 });
+    expect(meterTask({ provider: "claude", cwd: real, sessionId: "S2" }, path.join(dir, "projects"))).toBe("unknown");
+  });
+
+  it("keeps the written path when the real one has no transcript, or the folder is gone", () => {
+    const { written, real } = link();
+    transcript(path.join(dir, "projects"), written, 7);
+    expect(meterTask({ provider: "claude", cwd: written, sessionId: "S1" }, path.join(dir, "projects"))).toMatchObject({ tokens: 7 });
+    fs.rmSync(real, { recursive: true });
+    expect(meterTask({ provider: "claude", cwd: written }, path.join(dir, "projects"))).toMatchObject({ tokens: 7 });
+  });
+});
+
 describe("formatContext", () => {
   it("renders k/M and unknown", () => {
     expect(formatContext(182_400)).toBe("182k");

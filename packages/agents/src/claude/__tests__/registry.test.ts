@@ -1,7 +1,7 @@
 // Tests for the Claude session-registry reader (#667 slice 1).
 // Pure functions only — no real filesystem, no real ~/.claude/sessions.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { parseRegistryDir, toLifecycleSnapshot } from "../registry.js";
+import { movedSession, parseRegistryDir, toLifecycleSnapshot } from "../registry.js";
 import type { ClaudeRegistryEntry } from "../registry.js";
 
 import fs from "node:fs";
@@ -213,5 +213,24 @@ describe("readClaudeStatus", () => {
       throw new Error("ENOENT");
     });
     expect(readClaudeStatus({ id: "t1", pid: 1, sessionId: "sess-1" } as any)).toEqual({ status: "waiting", statusUpdatedAt: undefined });
+  });
+});
+
+describe("movedSession (#1266)", () => {
+  const S = "/tmp/cc-socks/squadrant-captain-p.sock";
+  const old = { pid: 1, sessionId: "old", messagingSocketPath: S, status: "idle" as const, parkedJobId: "j1" };
+  const bg = { pid: 2, sessionId: "new", messagingSocketPath: "/tmp/cc-socks/2.sock", status: "busy" as const, statusUpdatedAt: 5, jobId: "j1" };
+  const find = (sessions: any[], alive = (_: number) => true) => movedSession(S, { sessions: () => sessions, pidAlive: alive });
+
+  it("follows the link from the process left behind to the live background session", () => {
+    expect(find([{ ...bg, pid: 3, jobId: "other", sessionId: "x" }, old, bg])).toEqual({ jobId: "j1", socketPath: "/tmp/cc-socks/2.sock", sessionId: "new", status: "busy", statusUpdatedAt: 5 });
+  });
+  it("is undefined for a session that was not moved, or whose old process is dead", () => {
+    expect(find([{ ...old, parkedJobId: undefined }, bg])).toBeUndefined();
+    expect(find([old, bg], (pid) => pid !== 1)).toBeUndefined();
+  });
+  it("has no socket when the background job has no running process", () => {
+    expect(find([old, bg], (pid) => pid !== 2)).toMatchObject({ jobId: "j1" });
+    expect(find([old, bg], (pid) => pid !== 2)).not.toHaveProperty("socketPath");
   });
 });

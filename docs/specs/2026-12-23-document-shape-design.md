@@ -36,12 +36,14 @@ All kinds are defaults in the code; `kinds.yaml` stays the operator's file. A ki
 | | live-check | hidden after 90 days |
 | Short-lived | scratch | on the delete list after 90 days |
 
+Since #1338 the default groups go by time (before the work, after the work, from outside, throwaway, tools), and reviews and review guides are their own kind, `review`.
+
 Why briefs are no longer deleted: a record is read again later, to look up why something was done. Only text that was pasted elsewhere (draft) and throwaway files (scratch) go.
 
 ## Who makes sure
 
 1. **One place to ask.** `workspace new` answers the path. Skills, templates and scripts name no folder; they ask. A module of squadrant that saves a document asks too, and a new kind is one line in the default kinds.
-2. **Told once.** At session start a captain, crew or side session gets the command, the kinds and the project's features in three lines. The `workspace` skill has the rest.
+2. **Told once.** At session start a captain, crew or side session, or a plain session inside a project folder (#1339), gets the command, the kinds and the project's features in three lines. The `workspace` skill has the rest.
 3. **Checked twice.** The `Write` hook records what a session writes. At the end of a turn a second hook looks for documents that came another way; if one has no place, the session is asked once.
 4. **Never in the way.** A save is never refused, a session can always stop, every error lets it go on.
 5. **Repairable.** `workspace move` moves a document with its entry and writes an undo list; the old path keeps working. The filing log says what went where.

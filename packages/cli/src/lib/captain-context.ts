@@ -2,19 +2,17 @@
 // and how big is its context. Ground truth from the session registry (#651,
 // written by the captain's SessionStart hook), never an mtime guess.
 import fs from "node:fs";
-import { workspacePath, loadConfig } from "@squadrant/shared";
+import { loadConfig } from "@squadrant/shared";
 import { readClaudeContext } from "@squadrant/core";
 import type { ContextMeter } from "@squadrant/core";
-import { readCaptainSessionRegistry } from "./captain-session-registry.js";
+import { captainSessionDirs, readCaptainSessionRegistry } from "./captain-session-registry.js";
 import type { CaptainSessionRecord } from "./handoff-facts.js";
 
 /** Newest registered claude captain session for `project` whose transcript exists, else null. */
 export function captainSession(project: string): CaptainSessionRecord | null {
   try {
     const proj = loadConfig().projects[project];
-    const vaults = [workspacePath(project), ...(proj?.spokeVault ? [proj.spokeVault] : [])];
-    const newest = vaults
-      .flatMap((v) => readCaptainSessionRegistry(v))
+    const newest = readCaptainSessionRegistry(...captainSessionDirs(project, proj?.spokeVault))
       .filter((r) => r.agent === "claude" && r.transcriptPath && fs.existsSync(r.transcriptPath))
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
     return newest ?? null;
@@ -32,9 +30,7 @@ export function captainSession(project: string): CaptainSessionRecord | null {
 export function captainResumeSessionId(project: string, sideSessionIds: ReadonlySet<string>): string | undefined {
   try {
     const proj = loadConfig().projects[project];
-    const vaults = [workspacePath(project), ...(proj?.spokeVault ? [proj.spokeVault] : [])];
-    return vaults
-      .flatMap((v) => readCaptainSessionRegistry(v))
+    return readCaptainSessionRegistry(...captainSessionDirs(project, proj?.spokeVault))
       .filter((r) => r.agent === "claude" && !sideSessionIds.has(r.sessionId) && r.transcriptPath && fs.existsSync(r.transcriptPath))
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0]?.sessionId;
   } catch {

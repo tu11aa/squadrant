@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { ensureRuntimeSynced, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
+import { ensureRuntimeSynced, linkEntrySkills, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
 import { ensureDaemon, isOperatorInitiatedCommand, isReadOnlyCrewCommand, isReadOnlyTopLevelCommand, isHookInvocation } from "@squadrant/core";
 import { syncShippedOpencodeSkills } from "@squadrant/agents";
 import { doctorCommand } from "./commands/doctor.js";
@@ -96,6 +96,12 @@ if (!process.env.VITEST && !isolated && !hook) {
     process.stderr.write(
       `squadrant: opencode skills sync skipped: ${(err as Error).message}\n`,
     );
+  }
+  // #1317: the entry skills for every Claude session, under the same rules.
+  try {
+    linkEntrySkills({ runtimeRoot: runtimeDir(), skillsRoot: join(homedir(), ".claude", "skills") });
+  } catch (err) {
+    process.stderr.write(`squadrant: entry skills not linked: ${(err as Error).message}\n`);
   }
 }
 
