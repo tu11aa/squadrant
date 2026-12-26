@@ -1044,7 +1044,7 @@ A captain plans and builds in one session, so all it read while planning would b
 
 A compact that fails (no answering module, plugin control off, refused, failed, the daemon stopped) stops nothing: the captain builds with its full context, and the card gives the reason, without "Try again", until the captain's next report. A session opened by an older version has no module that compacts: close and resume it once. A card pulled back to the backlog while its captain is compacted takes the build message with it: the captain is only told to stop. The size is read from the transcript under the folder's real path, so a project reached through a symlink is measured too; when it cannot be read the daemon writes one log line with the task id. Nothing changes under 100k or when the size cannot be read, for a plan accepted by moving a backlog card (that starts a new captain), for crews, for the commander and for `/squadrant:rollover`.
 
-#### What "finished" needs
+#### What "finished" needs: the local gate
 
 A finished report is not taken on trust. Before it is recorded the daemon looks at the session's worktree (`planner/finish-check.ts`) and refuses it with everything that is missing:
 
@@ -1053,24 +1053,39 @@ A finished report is not taken on trust. Before it is recorded the daemon looks 
 | Commits | files are not committed, or the work is on no branch or on a shared one | all |
 | Verify evidence | not green for exactly this commit ([Local verify](#local-verify-and-evidence-1136)); skipped in a repo that declares no steps, and with `verifyGate: off`. `warn` refuses here | all |
 | Live check | no path (`liveCheck`) that exists, and no reason (`noLiveCheck`) | not a captain's crew |
-| CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say | not a captain's crew |
-| Pull request text | Done runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
+| Conflict | merging the base into the branch would conflict (#1357); only in a project with steps of its own | not a captain's crew |
+| CI | the open pull request lacks the newest commit, its required checks (all, when none is required) failed or still run, or GitHub could not say. Not looked at in a project with steps before review: they push and wait for the checks | not a captain's crew |
+| Pull request text | the project runs steps, there is no pull request, and `prText` names no file with a title | not a captain's crew |
 
-A branch without commits of its own is work without code: nothing is checked and Done runs nothing. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
+A branch without commits of its own is work without code: nothing is checked and no step runs. What was found is kept with the report (`finished.check`) and shown on the card: the reason for no live check, and a live check older than the last commit. What was refused is kept too (`gate`, event `report.refused`) and stands on the card until a report is taken. A captain reports with `report.finished`. A crew's `crew signal done|review` first asks the daemon (`planner-check`); with the daemon down, the signal is kept as before and counts as not checked. A session that runs in another folder than its work passes `worktree`.
 
-#### What "done" does
+#### Before review, and what "done" does
 
-`~/squadrant/planner/<project>/done.yaml` lists the steps of a project. Each is a command (`run`) in the task's worktree, or an instruction for the task's session (`session`) with a `check`. The format, the variables and examples: `~/squadrant/planner/README.md`, which squadrant writes and keeps current. The skill `squadrant:done-workflow` sets the file up; `squadrant task workflow` shows it and runs nothing.
+`~/squadrant/planner/<project>/done.yaml` holds two lists of steps (#1357): `pre-done:` runs when the local gate passed, before the operator is asked; `done:` runs when the operator said done (`steps:` is its old name). Each step is a command (`run`) in the task's worktree, or an instruction for the task's session (`session`) with a `check`. The format, the variables and examples: `~/squadrant/planner/README.md`, which squadrant writes and keeps current. The skill `squadrant:done-workflow` sets the file up; `squadrant task workflow` shows both lists and runs nothing.
 
-- **No file, or `workflow: ignore`:** done marks the task done, and nothing else. The commander asks once per project what done should do; `workflow: ignore` is written when it asks, so it never asks again.
-- **The run** is on the record (`finishing`). The stage stays `progress`: goals and "done today" count the task when the last step is through. The card stands dashed in Done meanwhile.
-- **A failed step** puts the card under "Waiting for you" with the end of the output. `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run. The whole output is in `_planner/<project>/runs/<id>/` under the state root.
+| | 1. Local gate | 2. Before review | 3. Done |
+|---|---|---|---|
+| Starts when | the session reports finished | the local gate passed | the operator says done |
+| Record | `finished`, or `gate` when refused | `finishing` with `phase: "pre"` | `finishing` |
+| Card | In progress | dashed in "Waiting for you", not counted, no notice | dashed in Done, not counted |
+| Through | the next stage starts | the card is solid: `waiting` is `finished` now | the task is done |
+
+- **No file, or `workflow: ignore`:** nothing runs before review, and done only marks the task done. The commander asks once per project; `workflow: ignore` is written when it asks, so it never asks again.
+- **The run** is on the record (`finishing`). The stage stays `progress`: goals, phases and "done today" count the task only when the steps are through.
+- **Not before review:** a child task (its work goes to its captain) and work without code. Done runs no steps for them either.
+- **A failed step goes to the task's session**, in both lists: the run ends, the finished report is taken back, the card is In progress with what stopped (`fixing`: phase, step, reason, conflicting files, failures in a row), and the session gets the step, the end of its output, the path of the whole output (`_planner/<project>/runs/<id>/` under the state root) and the files that conflict. A closed session is reopened. It solves it and reports finished again; gate and steps run from the start. Event `workflow.sent-back`.
+- **After a failed Done the operator's word stays** (`doneWord`): when the steps before review are through again, Done starts by itself. A done said while those steps still run is kept the same way. `task.redo`, a drop, a move to the backlog and a session that gives up take it back.
+- **The operator decides** only when the session cannot: it asks or gives up; a `session` step was not reported or reported failed; the daemon stopped during a step of Done; or a step failed the third time in a row. Then the step stays failed on the record and the card is under "Waiting for you". `task.retry` goes on from it, with the steps that are not done read from the file again, and is the operator's word like done itself; `task.redo` sends the work back; a new finished report replaces the run.
+- **Conflicts** (`conflictOf` in `finish-check.ts`: `git fetch`, then `git merge-tree`, nothing in the worktree changes) are looked for in the gate, before the first step of each list, after a failed step, and for work that waits for the operator: with the pull request poll every five minutes, and right after a Done went through. A waiting card that conflicts goes back to its session (`fixing.phase: "review"`). The session merges the base in; it never rebases.
 - **Held back:** done for a task whose work was not checked is refused. `noWorkflow` (`--no-workflow`) only marks it done.
 - **Only what was checked:** before every step the branch must be the checked one, with a clean tree and no other commits; only a `session` step may add commits. Nothing runs from a shared branch (develop, main, master, the remote's default, the base).
-- **The pull request** is asked from GitHub for the branch, not taken from the card. Merged already with exactly the checked commit: nothing is run. The base is `base` in `done.yaml`, else in the verify file, else the nearest shared branch.
-- **No workflow** for a child task or work without code.
-- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A session that gives up stops it too. A daemon that stops ends its command; one that was killed ends what it left behind at the next start, and marks the step failed. A session that ends its turn without reporting its step fails it after a minute.
+- **The pull request** is asked from GitHub for the branch, not taken from the card; a draft shows as one. Merged already with exactly the checked commit: nothing is run. The base is `base` in `done.yaml`, else in the verify file, else the nearest shared branch.
+- **Stopped** by redo, drop, or back to the backlog: the running command and everything it started is ended. A session that gives up stops it too. A daemon that stops ends its command; one that was killed ends what it left behind at the next start. A step before review is then run again; a step of Done is marked failed for the operator, as it may have merged.
 - Task text reaches a command only as an environment variable. The commands run with the operator's own rights, so whoever can write the file can run commands as the operator.
+
+**A card that is moving** follows one rule on the board and in the status text, whatever the move: its start (saved, judged, session started, picked up), the steps before review, and Done. It stands dashed in the column it moves to, shows every step with its state and who does it, and is not counted there until the last step is through. The status text says `starting: … (2 of 4)`, `before review: Wait for CI (3 of 3)`, `finishing: Merge (1 of 1)`.
+
+**A new worktree starts on the newest base.** `addWorktree` fetches the base and cuts the branch from `origin/<base>` when the local base is only behind it (never following it). With commits of its own on the local base, no remote or no network: the local one, as before. The main checkout is not touched.
 
 #### When a command fails
 
@@ -1195,7 +1210,7 @@ For research, brainstorming, specs and documents, with the project's rules, wiki
 | state root, `_planner/_inbox/` | what session hooks saw and the daemon has not applied yet |
 | `~/squadrant/planner/goals/` | goals |
 | `~/squadrant/planner/<project>/tasks/<id>/` | the task's own `brief.md`, `result.md`, `messages.md`, and `pr.md` (the pull request text) |
-| `~/squadrant/planner/<project>/done.yaml` | what done does in the project |
+| `~/squadrant/planner/<project>/done.yaml` | what runs before review and at done in the project |
 | `~/squadrant/planner/README.md` | the guide, written by squadrant |
 | `~/squadrant/planner/<project>/daily/<day>.md` | daily logs |
 
@@ -1231,7 +1246,7 @@ The **Planner** tab of `squadrant dashboard --web` draws the task records and go
 | Waiting (lost) to In progress | the session is resumed |
 | Waiting (finished, gave up) to In progress | sent back to redo |
 | A running card to Backlog | its session is asked to stop at a safe point; nothing is deleted |
-| Any column to Done | the project's [Done steps](#what-done-does) run, then done; open child cards and an open PR are named |
+| Any column to Done | the project's [Done steps](#before-review-and-what-done-does) run, then done; open child cards and an open PR are named |
 | Waiting (Done stopped) to Done | the Done steps go on from the one that failed |
 | A card whose Done steps run, to Backlog | the steps are stopped |
 | Done to Backlog | reopened |
@@ -1247,7 +1262,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **What a session makes for its card is put on the card.** `task.attach` (`squadrant task attach <id> <what> [--title <text>]`) takes a web address, a [related card](#related-cards-files-and-a-prototype) or a file. A web address adds a link: a captain does it for its own card and its crews' cards, a crew for its own. The brief and the role files ask for it. The first GitHub pull request becomes the card's PR; the rest are under "Links" in the drawer, and each is a line in the history. What a Claude session forgets is found at the end of its turn: the `Stop` hook reads its own transcript for tickets and pull requests it created since it took the task (`gh issue create`, `gh pr create`, or an MCP tool that creates a task, issue, ticket or pull request) and the daemon attaches the ones the card does not have. Not found this way: what a sub-agent or a script made, and anything of an agent without that hook; those rest on the instruction.
 
-**Done with steps.** When the project has a [Done workflow](#what-done-does), the dialog lists its steps first, every time, with "Just mark done" beside it; when they cannot run it says why. The card then stands dashed in Done with each step and its state. A step that failed moves it to "Waiting for you" with "Try again", "Redo" and "Just mark done" (which leaves the other steps out). A finished card shows what was checked: evidence, CI, the live check or the reason why there was none.
+**Done with steps.** When the project has a [Done workflow](#before-review-and-what-done-does), the dialog lists its steps first, every time, with "Just mark done" beside it; when they cannot run it says why. The card then stands dashed in Done with each step, its state and who does it; before review it stands the same way in "Waiting for you". A step that failed sends the card back to In progress with a box that says what stopped, who was told and which failure in a row it is; after a failed Done it also says that Done goes on by itself. Only a step that stays with the operator moves the card to "Waiting for you" with "Try again", "Redo" and "Just mark done" (which leaves the other steps out). A report the local gate refused shows as "Local gate: not yet" with what is missing. A finished card shows what was checked: evidence, CI, the live check or the reason why there was none.
 
 **On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". When there are no options to pick, the card says why in one line. Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 

@@ -695,7 +695,7 @@ describe("asking about Done", () => {
     await x.tick(61_000); await x.tick(61_000);
     expect(x.s.commander.filter((m) => m.includes("What should happen when you mark a task done"))).toHaveLength(1);
     expect(readFileSync(x.file, "utf-8")).toContain("workflow: ignore");
-    expect(readFileSync(join(x.dir, "docs/README.md"), "utf-8")).toContain("## What Done does");
+    expect(readFileSync(join(x.dir, "docs/README.md"), "utf-8")).toContain("## Before review, and Done");
   });
   it("leaves the guide beside the files, also when nobody is asked, and keeps it current", async () => {
     const x = setup(HANG), guide = join(x.dir, "docs/README.md");
