@@ -171,6 +171,10 @@ describe("a step that failed and went back to the session", () => {
     expect(p.P.lamp(p.c())[0]).toBe("Fixing");
     expect(h).toContain('<span class="n">1</span>');
   });
+  it("does not say that the session was told while the message has not reached it", () => {
+    expect(page(card({ ...fixing, last: { from: "daemon", state: "not-delivered", at: 1 } })).column("progress")).toContain("could not be told yet · failure 2 of 3");
+    expect(page(card({ ...fixing, last: { from: "daemon", state: "pending", at: 1 } })).column("progress")).toContain("is being told · failure 2 of 3");
+  });
   it("after a failed Done says that Done goes on, and after a conflict what moved", () => {
     expect(page(card({ ...fixing, fixing: { ...fixing.fixing, phase: "done", step: "Merge" }, doneWord: { at: 1, by: {} } })).column("progress")).toMatch(/Done stopped: Merge[^]*You said done\. Done goes on when this is fixed\./);
     expect(page(card({ ...fixing, fixing: { ...fixing.fixing, phase: "review", step: "it conflicts with develop now" } })).column("progress")).toContain("While it waited for you: it conflicts with develop now");
