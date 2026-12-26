@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-25
+
+The planner after its first days of use: "finished" is now checked, "done" can run your project's own steps, and any Claude session can become a captain. Outside the planner, a held message is no longer counted as delivered.
+
+**Upgrade:** run `squadrant update`. squadrant also adds a link at `~/.claude/skills/squadrant` so that every Claude session has the `join` and `take-task` skills; a folder or link there that is not squadrant's is left alone. Restart captains that are already open (close and resume once) so that they get the new plugin module and instructions.
+
+**If a project runs the commander:** a finished report is now refused when `squadrant verify` evidence is missing or red. `verifyGate: off` turns that off.
+
+### Added
+
+- **Finished work is checked.** Before a finished report counts, the daemon wants the work committed on its own branch, `squadrant verify` green for that commit, a live check or a written reason for none, and a passed CI when there is a pull request. A captain's crews need the first two only. Work without commits is not checked (#1321).
+- **Done runs your project's steps.** `~/squadrant/planner/<project>/done.yaml` lists commands for the daemon and instructions for the task's session. A failed step goes to "Waiting for you" with "Try again". The `squadrant:done-workflow` skill writes the file; without one, done only marks the task done (#1321).
+- **A captain without a task.** `/squadrant:join` turns an ordinary Claude session into one, with its conversation; `squadrant captain open --brief-file <file>` opens one in a new tab. A session that takes a task now moves into the task's worktree (#1317, #1322).
+- **A captain is compacted when its plan is accepted**, if its context is at 100k tokens or more, and then goes on with the plan and its handoff (#1320, #1323).
+- **Cards show difficulty, pull request or worktree, and ticket.** Sessions put what they create on their card with `squadrant task attach` (#1319).
+
+### Changed
+
+- **A week goal ends on Sunday** (it ended on Friday). Saved deadlines are not rewritten (#1324).
+
+### Fixed
+
+- **A message that Claude Code holds for approval is no longer counted as delivered**, so captains do not silently lose `task.done` and other events. It stays queued, is offered again and raises an alert. A captain moved to the background is followed to its new process. A `ping` or Telegram message that is held is still lost if nobody answers (#1266, #1333).
+- **Text typed during a restart in place** no longer ends up in the launch command; it is discarded (#1332).
+- **`crew resume` waits for a card that is closing**, so the worktree is not removed from under the resumed crew (#1331).
+- **A card started again from the backlog goes on** where it stopped (#1325, #1326).
+- **Small planner gaps from the first operator test:** what a captain sends while the daemon is down is kept and applied later, a finished crew can report again, notices and dialog picks reach the right place (#1313, #1314, #1329).
+
 ## [0.46.0] - 2026-12-24
 
 A planner. A project can now run a **commander** instead of its single captain: you give it tasks, it starts a captain for each hard one and a crew for each easy one, and every state is on a record the daemon keeps. The dashboard has a **Planner** tab that shows those records as a board with goals. Off by default. PRs #1296, #1299, #1300.
