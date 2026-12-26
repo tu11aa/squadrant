@@ -47,7 +47,7 @@ function waitingKids(m,c){return ended(c)?[]:kidsOf(m,c).filter(function(s){retu
 /** With "Parents only" a parent stands for its children: what one of them waits for moves it as its own reason would. */
 function columnOf(m,c,v){return !v.kids&&!c.parent&&waitingKids(m,c).some(function(s){return (STAYS[c.stage]||[]).indexOf(s.waiting.kind)<0;})?'waiting':c.column;}
 /** Why a card on the screen needs the operator: its own reason, or the first one of the children it stands for. */
-function reasonOf(m,c,v,o){return c.waiting||(v.kids||o.goal?undefined:waitingKids(m,c).map(function(s){return s.waiting;}).sort(byWait)[0]);}
+function reasonOf(m,c,v,o){return c.waiting||(v.kids||o.goal||o.q?undefined:waitingKids(m,c).map(function(s){return s.waiting;}).sort(byWait)[0]);}
 function byWait(a,b){return WAIT[a.kind]-WAIT[b.kind]||a.since-b.since;}
 /** A child whose parent is over has nobody to stand for it. */
 function standsAlone(m,c){var p=parentOf(m,c);return c.waiting&&(!p||ended(p));}
@@ -60,10 +60,16 @@ function inWhen(m,c,w){
   if(ended(c)){var d=dayOf(c.endedAt||c.updatedAt);return d>=(w==='today'?m.board.today:m.starts[w]);}
   return !!c.due&&c.due<=(w==='today'?m.board.today:m.ends[w]);
 }
-/** The cards of a column. v: the view (group, off, when, colf, kids, dropped); o: {goal, fresh}. */
+/** Does a card match what was typed? "36", "t36" and "#36" are card 36; anything else is looked for in the title. */
+function matches(c,q){
+  q=q.trim().toLowerCase();var n=/^#?t?(\d+)$/.exec(q);
+  return n?c.id==='t'+n[1]:c.title.toLowerCase().indexOf(q)>=0;
+}
+/** The cards of a column. v: the view (group, off, when, colf, kids, dropped); o: {goal, fresh, q}. */
 function cardsIn(m,col,v,o){
   var list=m.board.tasks.filter(function(c){
     var drop=c.column==='dropped';
+    if(o.q)return (drop?'done':c.column)===col&&m.scope[c.project]===v.group&&matches(c,o.q);
     if(o.goal)return c.column===col&&c.goalId===o.goal.id&&m.scope[c.project]===o.goal.scope;
     if(m.scope[c.project]!==v.group||(v.off[c.project]&&!o.fresh[keyOf(c)]))return false;
     if(!v.kids&&c.parent&&!standsAlone(m,c))return false;
@@ -81,6 +87,8 @@ function cardsIn(m,col,v,o){
 function waitingIn(m,group){return m.board.tasks.filter(function(c){return c.waiting&&m.scope[c.project]===group;});}
 /** Cards that wait and belong in this column, and that no card on the screen shows. */
 function hiddenWaiting(m,v,o,col){
+  // A search is no filter that hides: what it leaves out was not asked for.
+  if(o.q)return 0;
   var on={};
   cardsIn(m,col,v,o).forEach(function(c){on[keyOf(c)]=1;});
   return waitingIn(m,v.group).filter(function(c){
