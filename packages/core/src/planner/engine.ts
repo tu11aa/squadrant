@@ -860,7 +860,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       `Solve it in your worktree, then report finished again: the work is checked again and the steps run from the start. If nothing has to change on your side (an outage, for example), just report again. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${t.doneWord ? " The operator's \"done\" stands: when the steps passed, Done goes on by itself. Do not ask for it again." : ""}`,
       `This is failure ${n} in a row; at ${FIX_TRIES} the operator decides.`,
     ].join("\n\n"));
-    save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
+    save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
   }
   const waitingSteps = (steps: PlannerWorkflowStep[]) => steps.map((s) => ({ ...s, state: "waiting" as const }));
   /** The work passed the local gate: the project's steps before review start. False: there are none for this work. */
