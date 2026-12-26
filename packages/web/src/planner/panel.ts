@@ -18,6 +18,8 @@ export interface PlannerPanelDeps {
   /** Catalogued documents made by these writers, when there is a catalog. */
   documentsBy?(by: string[]): { id: string; title: string; kind: string; location: string; at: number }[];
   docsRoot?: string;
+  /** Shows a file in the file manager of this machine. */
+  reveal(path: string): void;
 }
 
 /** The only actor this page has. The server lets nothing in that did not come from the dashboard's own page. */
@@ -133,14 +135,15 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     return worktreeUnsaved(cwd);
   }
 
-  function documents(t: PlannerCard): CardDocument[] {
+  /** `path` is what a row opens in Finder; a web link has none. */
+  function documents(t: PlannerCard): (CardDocument & { path?: string })[] {
     const files = filesOf(t, docsRoot());
-    const out: CardDocument[] = [];
+    const out: (CardDocument & { path?: string })[] = [];
     const seen = new Set<string>();
     for (const [name, f] of Object.entries(files)) {
       const st = fileInfo(f.path);
       seen.add(f.path);
-      if (st) out.push({ kind: name === "messages" ? "log" : name, title: f.title, href: `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`, at: st.mtimeMs });
+      if (st) out.push({ kind: name === "messages" ? "log" : name, title: f.title, href: `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`, at: st.mtimeMs, path: f.path });
       // A plan or report the session named and that is gone is worth knowing; our own copies come with time.
       else if (name === "plan" || name === "report") out.push({ kind: name, title: `${f.title}: ${f.path} is not there` });
     }
@@ -148,7 +151,9 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     let more: ReturnType<NonNullable<typeof deps.documentsBy>> = [];
     // No catalog, or one that cannot be read, costs only these rows.
     try { more = by.length ? deps.documentsBy?.(by) ?? [] : []; } catch { /* the Documents tab says why */ }
-    for (const d of more) if (!seen.has(d.location)) out.push({ kind: d.kind, title: d.title, href: `../workspace/item/${d.id}`, at: d.at });
+    for (const d of more) if (!seen.has(d.location)) out.push(/^https?:/i.test(d.location)
+      ? { kind: d.kind, title: d.title, href: d.location, at: d.at }
+      : { kind: d.kind, title: d.title, href: `../workspace/item/${d.id}`, at: d.at, path: d.location });
     return out;
   }
 
@@ -207,6 +212,14 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
           if (typeof i.id !== "string") return { ok: false, message: "Say which card." };
           await deps.call({ kind: "planner-tab", project: i.project, task: i.id, show: true });
           return { ok: true, message: "Its tab is in front." };
+        }
+        if (action === "reveal") {
+          const t = typeof i.id === "string" ? await card(i.project, i.id) : undefined;
+          // Only a path the card itself lists; the page never names one.
+          const file = t && documents(t).find((d) => d.href === i.href)?.path;
+          if (!file || !fileInfo(file)) return { ok: false, message: "There is no file to show." };
+          deps.reveal(file);
+          return { ok: true, message: "Shown in its folder." };
         }
         if (action !== "do") return { ok: false, message: "There is no such action." };
         const r = (await deps.call({ kind: "planner-do", project: i.project, action: parseAction(i.action), by: OPERATOR })) as PlannerReply;

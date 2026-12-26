@@ -15,6 +15,12 @@ export interface ActResult { ok: boolean; message: string; id?: string; }
 /** The largest dropped file the page files. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
+/** Shows a file or folder in the file manager of this machine. */
+export function revealFile(file: string): void {
+  if (process.platform === "darwin") execFileSync("open", ["-R", file]);
+  else execFileSync("xdg-open", [path.dirname(file)]);
+}
+
 /** The pattern "everything directly in this folder" for a file, or null when a pattern cannot say it. */
 export function folderRule(ctx: Pick<Ctx, "roots">, item: Item): { match: string; rel: string } | null {
   if (item.unit !== "file") return null;
@@ -154,8 +160,7 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResul
   reveal(ctx, input) {
     const item = itemOf(ctx, need(input, "id"));
     if (item.mode === "url" || !fs.existsSync(item.location)) refuse("There is no file to show");
-    if (process.platform === "darwin") execFileSync("open", ["-R", item.location]);
-    else execFileSync("xdg-open", [path.dirname(item.location)]);
+    revealFile(item.location);
     return "Shown in its folder";
   },
 

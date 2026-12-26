@@ -195,6 +195,7 @@ var ACTS={
   butler:function(){S.butler=!S.butler;render();focus('bui');},
   log:function(){openLayer();S.logOpen=true;S.logSeen={base:seen.base,log:seen.log,cards:Object.assign({},seen.cards)};render();},
   loose:function(){openLayer();S.looseOpen=true;render();},
+  reveal:function(c,el){post('reveal',{project:c.project,id:c.id,href:el.getAttribute('data-href')}).then(function(r){toast(r.message,!r.ok);});},
   dropped:function(){openLayer();S.dropOpen=true;render();},
   unhide:function(c,el){delete V.colf[el.closest('[data-col]').getAttribute('data-col')];S.goal=null;grp().projects.forEach(function(p){delete V.off[p];});saveView();render();},
   form:function(c,el){S.form={kind:el.getAttribute('data-kind'),key:keyOf(c),where:el.getAttribute('data-where')};if(S.form.kind==='answer')S.form.asked=c.question.askedAt;render();focus('f-text');},
