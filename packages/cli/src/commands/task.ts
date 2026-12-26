@@ -7,7 +7,7 @@ import {
   loadConfig, plannerRoot, saveConfig, resolveTextInput,
   type PlannerAction, type PlannerActor, type PlannerDifficulty, type PlannerHorizon, type PlannerReply,
 } from "@squadrant/shared";
-import { addDays, dayOf, eventsText, goalLine, loadWorkflow, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
+import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
@@ -59,8 +59,8 @@ verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a se
   ["--text <text>", "the whole task, when the title is not enough"], ["--text-file <path>", "read it from a file ('-' for stdin)"], ["--due <day>", "today, tomorrow or YYYY-MM-DD"], ...HARD_OPTIONS,
   ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1"],
 ]);
-verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") }),
-  [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "step number"]]);
+verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") === "none" ? null : s(o, "step") }),
+  [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "its step in the parent's plan, or its phase in the plan of its goal; 'none' takes it out"]]);
 verb(taskCommand, "attach <id> <url>", "Put something made for the task on its card: a ticket, a pull request, a page", (a, o) => given({ type: "task.attach" as const, id: a[0], url: a[1], title: s(o, "title") }), [["--title <text>", "what it is"]]);
 verb(taskCommand, "judge <id>", "Say if a task is hard or easy, and why", (a, o) => { const h = HARD(o); if (!h.difficulty || !h.why) throw new Error("pass --hard or --easy, and --why"); return { type: "task.judge", id: a[0], difficulty: h.difficulty, why: h.why }; }, [...HARD_OPTIONS]);
 verb(taskCommand, "start <id>", "Start a backlog task: a captain when it is hard, a crew when it is easy", (a, o) => given({ type: "task.start" as const, id: a[0], as: o.captain ? "captain" as const : o.crew ? "crew" as const : undefined }), [["--captain", "with a captain"], ["--crew", "with a crew"]]);
@@ -184,18 +184,21 @@ verb(goalCommand, "let-go <id>", "Let a goal go; its tasks stay", (a) => ({ type
 verb(goalCommand, "reach <id>", "The goal is reached", (a, o) => given({ type: "goal.reach" as const, id: a[0], withOpen: o.withOpen ? true : undefined }), [["--with-open", "also when it still has open tasks"]]);
 verb(goalCommand, "reopen <id>", "Open a reached, let-go or deleted goal again", (a) => ({ type: "goal.reopen", id: a[0] }));
 verb(goalCommand, "delete <id>", "Delete a goal; it stays in the history", (a) => ({ type: "goal.delete", id: a[0] }));
+verb(goalCommand, "order <id> <plan...>", "The plan of a goal: 't1 t2 > t3' starts t1 and t2 side by side, t3 after them; 'none' removes it (quote it: '>' means something to the shell)", (a) => ({ type: "goal.order", id: a[0], order: a.slice(1).join(" ") }));
+verb(goalCommand, "start <id>", "Start the phase of a goal's plan that is ready", (a) => ({ type: "goal.start", id: a[0] }));
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
   if (!g) throw new Error(`no goal '${a[0]}'`);
   return { type: "task.create", title: a[1] ?? g.text, text: `Plan this goal with the operator, then build it: ${g.text}`, difficulty: "hard", why: "a goal is planned first", start: true, goal: g.id };
 });
-goalCommand.command("list").description("Goals with their progress; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
+goalCommand.command("list").description("Goals with their progress and their plan; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
   .action(async (o: Opts) => {
     const b = await plannerBoard([plannerProject(s(o, "project"))]);
     const goals = b.goals.filter((g) => o.all || g.state === "open");
     if (o.json) { console.log(JSON.stringify(goals, null, 2)); return; }
     for (const g of goals) {
       console.log(`${goalLine(g, b.today)} [${g.horizon}]${g.leftOver ? (g.allDone ? ": left over, or carry it over, or let it go" : ": left over, carry over or let go?") : g.state === "open" ? "" : `: ${g.state}`}`);
+      for (const l of phaseLines(g, plannerProject(s(o, "project")))) console.log(`    ${l}`);
       if (o.all) for (const h of g.history) console.log(chalk.dim(`    ${dayOf(h.at)} ${h.text} (${h.by.role})`));
     }
     if (!goals.length) console.log("No open goals.");

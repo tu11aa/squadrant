@@ -861,6 +861,11 @@ export function createPlanner(deps: PlannerDeps) {
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
     for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
+    for (const p of projects()) for (const { goal, phase, project } of internal.phasesReady(p)) {
+      const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
+      deps.toOperator(project, undefined, `${says} Start it on the board, or tell the commander.`);
+      forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
+    }
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); }
   }

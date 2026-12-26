@@ -2,14 +2,14 @@
 import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
-  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerPhase, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
   PLANNER_STAYS,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
-import { toldLine } from "./told.js";
+import { phaseSays, toldLine } from "./told.js";
 
 export interface SessionFacts { crew?: TaskRecord; activity?: SessionActivity }
 
@@ -134,10 +134,31 @@ export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
   return tasks.filter((t) => !hasEnded(t) && linked.some((l) => l.project === t.project && (l.id === t.id || l.id === t.parent)));
 }
 
+/** Its setup runs: somebody is starting it. */
+export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
+/** Finished is enough: the next phase builds on the work, not on the operator's "done". */
+const isThrough = (t: PlannerTask) => t.stage === "done" || !!t.finished;
+/** The phase of a goal's own card: the first number of its step. */
+export const phaseOf = (t: PlannerTask): number | undefined => (t.goal && !t.parent && parseInt(t.step ?? "", 10)) || undefined;
+
+/** #1342: the plan of a goal, from the steps of its own cards. */
+export function phasesOf(g: PlannerGoal, tasks: PlannerTask[]): PlannerPhase[] {
+  const by = new Map<number, PlannerTask[]>();
+  for (const t of linkedTo(g, tasks)) { const n = phaseOf(t); if (n) by.set(n, [...(by.get(n) ?? []), t]); }
+  let open = false; // a phase before this one is not through
+  return [...by].sort(([a], [b]) => a - b).map(([n, list]) => {
+    const cards = list.map((t) => ({ project: t.project, id: t.id, title: t.title, through: isThrough(t), startable: t.stage === "backlog" && !inSetup(t) }));
+    const state = cards.every((c) => c.through) ? "through" : open ? "waits" : cards.some((c) => c.startable) ? "ready" : "running";
+    open ||= state !== "through";
+    return { n, state, cards };
+  });
+}
+
 export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
   const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0 };
+  const phases = phasesOf(g, tasks);
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}) };
 }
 
 export function buildBoard(i: BoardInput): PlannerBoard {
@@ -154,7 +175,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const open = t.stage === "planning" || t.stage === "progress";
     const goalId = (parent ?? t).goal;
     const goal = goals.find((g) => g.id === goalId && g.scope === scopeOf.get(t.project));
-    const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today) : undefined;
+    const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today, goal && phaseSays(t, goal, inScope(goal.scope))) : undefined;
     const cwd = t.holder?.cwd;
     const worktree = !t.pr && cwd && i.isWorktree(cwd) ? cwd : undefined;
     const ticket = ticketOf(t);
