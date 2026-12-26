@@ -57,7 +57,7 @@ verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a se
   due: s(o, "due") && dayArg(s(o, "due")!), ...HARD(o), start: o.start ? true : undefined, goal: s(o, "goal"), parent: s(o, "parent"), step: s(o, "step"),
 }) as PlannerAction, [
   ["--text <text>", "the whole task, when the title is not enough"], ["--text-file <path>", "read it from a file ('-' for stdin)"], ["--due <day>", "today, tomorrow or YYYY-MM-DD"], ...HARD_OPTIONS,
-  ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1"],
+  ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1, or its phase in the plan of its goal, e.g. 2"],
 ]);
 verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") === "none" ? null : s(o, "step") }),
   [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "its step in the parent's plan, or its phase in the plan of its goal; 'none' takes it out"]]);

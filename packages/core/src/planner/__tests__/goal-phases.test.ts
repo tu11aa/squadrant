@@ -142,8 +142,11 @@ describe("the phase of one card", () => {
     x.act({ type: "task.edit", id: "t6", step: null });
     expect(phases(x)).toEqual(["1 ready: t1 t2 t3", "2 waits: t4 t5"]);
     expect(() => x.act({ type: "task.edit", id: "t6", step: "later" })).toThrow("whole number");
+    expect(() => x.act({ type: "task.create", title: "x", goal: "g1", step: "later" })).toThrow("whole number");
+    expect(x.act({ type: "task.create", title: "seven", goal: "g1", step: "2" }).task!.step).toBe("2");
+    x.act({ type: "task.drop", id: "t7" });
     x.act({ type: "task.create", title: "no goal" });
-    expect(() => x.act({ type: "task.edit", id: "t7", step: "1" })).toThrow("no goal");
+    expect(() => x.act({ type: "task.edit", id: "t8", step: "1" })).toThrow("no goal");
   });
 
   it("goes when the card changes its goal", () => {

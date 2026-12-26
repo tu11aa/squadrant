@@ -62,7 +62,7 @@ function render(){
   S.changed=changedCards(M,seen);
   var active=document.activeElement,fid=active&&active!==document.body?active.id:'',sel=null;
   try{if(fid&&active.selectionStart!==undefined&&active.selectionStart!==null)sel=[active.selectionStart,active.selectionEnd];}catch(e){}
-  var g=grp(),n=waitingIn(M,V.group).length,news=notes(M).filter(function(x){return isNews(x,seen);}).length,loose=looseIn().length,gone=droppedIn().length,G=S.goal,gw=M.board.goals.filter(function(x){return x.scope===V.group&&x.state==='open'&&x.allDone;}).length;
+  var g=grp(),n=waitingIn(M,V.group).length,news=notes(M).filter(function(x){return isNews(x,seen);}).length,loose=looseIn().length,gone=droppedIn().length,G=S.goal,gw=M.board.goals.filter(function(x){return x.scope===V.group&&x.state==='open'&&(x.allDone||nextPhase(x));}).length;
   var waits=[n?n+' card'+(n>1?'s':''):'',gw?gw+' goal'+(gw>1?'s':''):''].filter(Boolean).join(' and ');
   draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
     (loose?'<button type="button" class="btn" data-act="loose" title="Sessions that hold no card">'+ic('crew',15)+'Without a card<span class="h-count">'+loose+'</span></button>':'')+
@@ -110,7 +110,7 @@ function see(k){var at=Date.now();if(seen.cards[k]&&at-seen.cards[k]<1000)return
 var running={},UNDO={'task.drop':'task.undo-drop','goal.reach':'goal.reopen','goal.let-go':'goal.reopen','goal.delete':'goal.reopen'};
 function post(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input})}).then(function(r){return r.json();}).catch(function(){return {ok:false,message:'The dashboard does not answer. Nothing was changed as far as this page knows.'};});}
 /** The daemon names a task by its id; a person knows it by its title. */
-function named(text,p,made){return text.replace(/ and in 'squadrant task show [^']*', and you are told\./,'.').split(/('squadrant [^']*')/).map(function(x,i){return i%2?x:titled(x,p,made);}).join('');}
+function named(text,p,made){return text.replace(/ and in 'squadrant task (?:show|status) [^']*', and you are told\./,'.').split(/('squadrant [^']*')/).map(function(x,i){return i%2?x:titled(x,p,made);}).join('');}
 /** Not inside a command: that needs the id. */
 function titled(text,p,made){return text.replace(/^g\d+: /,'').replace(/(^|[\s(])t\d+ (?=")/g,'$1').replace(/(^|[\s(])(t\d+)(?=[\s:.,;)]|$)/g,function(all,pre,id){var c=M.by[p+'/'+id],t=c?c.title:made&&made.id===p+'/'+id?made.title:'';return t?pre+'"'+t+'"':all;});}
 /** One action through the door; the daemon's own sentence is shown. A second click on the same thing waits for the first. */
@@ -232,6 +232,7 @@ var GACTS={
   noedit:function(){S.editg=null;render();},
   plan:function(g){newCard({t:g.text,p:grp().projects.filter(function(p){return !V.off[p];})[0]||anyProject(),d:g.horizon==='day'?'today':g.horizon,h:'hard',s:true,goal:g.id,g:goalKey(g)});},
   del:function(g){S.editg=null;doGoal({type:'goal.delete',id:g.id});},
+  start:function(g){doGoal({type:'goal.start',id:g.id});},
   carry:function(g){doGoal({type:'goal.carry',id:g.id});},
   letgo:function(g){doGoal({type:'goal.let-go',id:g.id});},
   reach:function(g){S.editg=null;doGoal({type:'goal.reach',id:g.id}).then(function(r){if(r.open){opener=document.activeElement;S.reaching={g:goalKey(g),open:r.open};render();focus('reachgo');}});},
@@ -273,6 +274,7 @@ var dueT={};
 function setDue(k,t){clearTimeout(dueT[k]);var c=M.by[k];if(!c||(t.validity&&t.validity.badInput)||t.value===(c.due||'')||(t.value&&t.value<'2000'))return;doCard(c,{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});}
 document.addEventListener('change',function(e){var t=e.target,k;
   if(k=t.getAttribute('data-goalsel')){doCard(M.by[k],{type:'task.link',goal:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
+  if(k=t.getAttribute('data-phasesel')){doCard(M.by[k],{type:'task.edit',step:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
   // A date typed by hand passes through other valid dates, and through none, on the way: no date counts when the field is left.
   if(k=t.getAttribute('data-due')){clearTimeout(dueT[k]);if(t.value)dueT[k]=setTimeout(function(){setDue(k,t);},700);return;}
   if(t.id==='endclose'&&S.ending){S.ending.box=t.checked;render();return;}

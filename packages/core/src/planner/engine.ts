@@ -375,6 +375,12 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { id: store.newTaskId(project), project, title: title.trim(), text, stage: "backlog", createdAt: at, createdBy: by, updatedAt: at, rollovers: 0, messages: [] };
   }
 
+  /** The step of a card without a parent is its phase (#1342). */
+  function checkPhase(step: string, goal: string | undefined): void {
+    if (!goal) throw new Error("a step belongs to a child card, or is a phase in the plan of a goal; this card has no parent and no goal");
+    if (!/^[1-9]\d?$/.test(step)) throw new Error("the phase ('step') of a card in its goal is a whole number: 1, 2, 3");
+  }
+
   function checkParent(project: string, id: string): PlannerTask {
     const p = need(project, id);
     if (p.parent) throw new Error(`${id} is a child task itself; two levels only`);
@@ -385,6 +391,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (a.parent) checkParent(project, a.parent);
     if (a.goal && a.parent) throw new Error("only a parent task has a goal; its child tasks take it");
     const goal = a.goal ? openGoal(project, a.goal) : undefined;
+    if (a.step && !a.parent) checkPhase(a.step, a.goal);
     if (by.role === "commander" && a.start && !(a.difficulty && a.why)) throw new Error("say if it is hard or easy, and why in one line");
     const t = blank(project, a.title, a.text ?? a.title, by);
     if (a.due) t.due = a.due;
@@ -474,10 +481,7 @@ export function createPlannerEngine(deps: EngineDeps) {
 
     switch (a.type) {
       case "task.edit": {
-        if (a.step && !t.parent) {
-          if (!/^[1-9]\d?$/.test(a.step)) throw new Error("task.edit: the phase ('step') of a card without a parent is a whole number: 1, 2, 3");
-          if (!t.goal) throw new Error(`${t.id} has no goal; a phase is its place in the plan of one`);
-        }
+        if (a.step && !t.parent) checkPhase(a.step, t.goal);
         if (a.title) t.title = a.title;
         if (a.text) t.text = a.text;
         if (a.difficulty) t.difficulty = a.difficulty;
