@@ -142,6 +142,9 @@ await check("the plan of a goal: three phases, started one after the other", asy
   const [a, b, c, d, e, f] = ids;
   await act({ type: "goal.order", id: g, order: `${a} ${b} ${c} > ${d} ${e} > ${f}` });
   const states = async () => (await board()).goals.find((x) => x.id === g).phases.map((p) => p.state).join(" ");
+  const ready = async () => (await ask({ kind: "planner-events", project, goal: g })).filter((x) => x.kind === "goal.phase-ready").length;
+  const announced = async (count) => { for (let i = 0; i < 100 && await ready() < count; i++) await new Promise((r) => setTimeout(r, 200)); expect(await ready() === count, `${count} announced phases`); };
+  let news = 0;
   expect(await states() === "ready waits waits", "only the first phase to be ready");
   for (const [phase, next] of [[[a, b, c], "through ready waits"], [[d, e], "through through ready"], [[f], "through through through"]]) {
     await act({ type: "goal.start", id: g });
@@ -153,10 +156,11 @@ await check("the plan of a goal: three phases, started one after the other", asy
       await act({ type: "report.finished", id, note: "ok" }, { role: "crew", via: "mcp", task: id });
     }
     expect(await states() === next, next);
+    // The daemon looks on its own clock; a phase that is started before it looked is no news.
+    if (next.includes("ready")) await announced(++news);
   }
-  const ready = async () => (await ask({ kind: "planner-events", project, goal: g })).filter((x) => x.kind === "goal.phase-ready").length;
-  for (let i = 0; i < 50 && await ready() < 2; i++) await new Promise((r) => setTimeout(r, 200));
-  expect(await ready() === 2, "one event for each phase after the first");
+  await new Promise((r) => setTimeout(r, 6_000));
+  expect(await ready() === 2, "one event for each phase after the first, and no more");
   return refused(act({ type: "goal.start", id: g }), /every phase/);
 });
 // These two need an ordinary Claude session running in the project's folder; open two to prove both.

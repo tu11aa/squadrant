@@ -104,7 +104,7 @@ describe("the plan of a goal (#1342)", () => {
     expect(page([goal({ phases: [{ n: 1, state: "ready", cards: cards(2) }] })]).pl()).toContain("Nothing waits for you in shop.");
   });
 
-  it("is on the card, and picked in its drawer beside the goal", () => {
+  it("is on the card, and picked in its drawer under the goal", () => {
     const x = page([goal({ phases: plan })], [card({ step: "2" })]);
     x.P.V.when = "any"; x.P.render();
     expect(x.pl()).toContain(">phase 2</span>");

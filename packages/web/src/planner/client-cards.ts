@@ -155,10 +155,10 @@ function goalSel(c){var g=goalOf(M,c);
  if(c.parent)return g?'<span class="b p" style="--c:'+hz(g)[2]+'">'+ic('target',12)+esc(g.text)+'</span> <span class="lbl">from its parent</span>':'<span class="lbl">none, its parent has no goal</span>';
  return '<select id="d-goal" data-goalsel="'+esc(keyOf(c))+'" data-v="'+(g?esc(g.id):'')+'" aria-label="Goal of this card">'+goalOpts(M.scope[c.project],g)+'</select>';}
 /** The place of the card in the plan of its goal: every phase there is, and one more. */
-function phaseSel(c){var g=goalOf(M,c),at=phaseOf(M,c),L=g&&g.phases||[],o='',i;
+function phaseRow(c){var g=goalOf(M,c),at=phaseOf(M,c),L=g&&g.phases||[],o='',i;
  if(!g||g.state!=='open'||c.parent||ended(c))return '';
  for(i=1;i<=Math.max(L.length?L[L.length-1].n+1:1,at);i++)o+='<option value="'+i+'"'+(i===at?' selected':'')+'>Phase '+i+'</option>';
- return ' <select id="d-phase" data-phasesel="'+esc(keyOf(c))+'" data-v="'+(at||'')+'" aria-label="Phase of this card in the plan of its goal"><option value="">Not in the plan</option>'+o+'</select>';}
+ return '<dt>Phase</dt><dd><select id="d-phase" data-phasesel="'+esc(keyOf(c))+'" data-v="'+(at||'')+'" aria-label="Phase of this card in the plan of its goal"><option value="">Not in the plan</option>'+o+'</select></dd>';}
 /** "No goal", then the open goals by period; g is the picked one, listed even when it is reached. */
 function goalOpts(scope,g){return '<option value="">No goal</option>'+HZ.map(function(h){var L=goalsIn(M,scope,h[0]).filter(function(x){return x.state==='open'||g===x;});return L.length?'<optgroup label="'+h[1]+'">'+L.map(function(x){return '<option value="'+esc(x.id)+'"'+(g===x?' selected':'')+'>'+esc(x.text)+'</option>';}).join('')+'</optgroup>':'';}).join('');}
 /** The goal picked in the form, while it is open and in the group of the chosen project. m.g is its goal key: ids are numbered per group. */
@@ -182,7 +182,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
   (parentOf(M,c)?'<dt>Part of</dt><dd><a href="#" data-openc="'+esc(keyOf(parentOf(M,c)))+'">'+esc(parentOf(M,c).title)+'</a>'+(c.step?', step '+esc(c.step):'')+'</dd>':'')+
   (c.ticket?'<dt>Ticket</dt><dd><a target="_blank" rel="noreferrer" href="'+esc(c.ticket.url)+'">'+esc(c.ticket.url)+'</a></dd>':'')+
   (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
-  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+phaseSel(c)+'</dd>'+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
+  linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+phaseRow(c)+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}
 function subRow(s){return '<div class="sub" data-openc="'+esc(keyOf(s))+'" data-k="sub:'+esc(keyOf(s))+'" tabindex="0">'+bandHtml(s)+'<div class="cb"><h3 class="ct">'+(s.step?'<span class="stp">step '+esc(s.step)+'</span> ':'')+esc(s.title)+'</h3>'+badges(s)+askHtml(s,'sub')+stepsHtml(s)+actsHtml(s,'sub')+'</div></div>';}
