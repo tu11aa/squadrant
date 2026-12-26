@@ -34,7 +34,7 @@ function setup(o: { tasks?: object[]; projects?: object[]; fail?: string } = {})
     },
   });
   const get = async (path: string, q = "") => { const r = await panel.get!(path, new URLSearchParams(q)); return r && (r.contentType === "application/json" ? JSON.parse(String(r.body)) : { ...r, body: String(r.body) }); };
-  return { panel, calls, shown, get, docsRoot, s, last: () => calls.at(-1)! };
+  return { panel, calls, shown, tasks: board.tasks as any[], get, docsRoot, s, last: () => calls.at(-1)! };
 }
 
 describe("reading", () => {
@@ -59,14 +59,19 @@ describe("reading", () => {
     expect(r.docs).toMatchObject([{ kind: "brief", href: "doc/alpha/t1/brief" }, { kind: "plan", title: "Plan: /w/gone.md is not there" }, { kind: "proto", href: "../workspace/item/wabc" }]);
     expect(await x.get("doc/alpha/t1/brief")).toEqual({ contentType: "text/plain; charset=utf-8", body: "# <b>brief</b>" });
   });
-  it("shows a card's document in its folder, only one the card lists", async () => {
-    const x = setup();
+  it("shows only a folder document in Finder, and only one the card lists", async () => {
+    const x = setup({ tasks: [{ ...TASK, plan: { note: "", path: "run", at: 1 }, holder: { role: "crew", name: "one", agent: "claude", cwd: "" } }] });
+    const run = join(x.docsRoot, "run");
     mkdirSync(join(x.docsRoot, "alpha/tasks/t1"), { recursive: true });
     writeFileSync(join(x.docsRoot, "alpha/tasks/t1/brief.md"), "b");
+    mkdirSync(run);
+    x.tasks[0].plan.path = run;
+    const { docs } = await x.get("task/alpha/t1");
+    expect(docs.map((d: { folder?: boolean }) => d.folder)).toEqual([undefined, true]);
     const reveal = (href: string) => x.panel.act!("reveal", { project: "alpha", id: "t1", href });
-    expect(await reveal("doc/alpha/t1/brief")).toEqual({ ok: true, message: "Shown in its folder." });
-    expect(await reveal("/etc/passwd")).toMatchObject({ ok: false });
-    expect(x.shown).toEqual([join(x.docsRoot, "alpha/tasks/t1/brief.md")]);
+    expect(await reveal("doc/alpha/t1/plan")).toEqual({ ok: true, message: "Shown in its folder." });
+    for (const href of ["doc/alpha/t1/brief", "/etc"]) expect(await reveal(href)).toMatchObject({ ok: false });
+    expect(x.shown).toEqual([run]);
   });
   it("serves only the files of a record, by name", async () => {
     const x = setup();

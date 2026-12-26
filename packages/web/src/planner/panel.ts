@@ -48,7 +48,8 @@ function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w
   return { ...t, ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
 }
 
-export interface CardDocument { kind: string; title: string; href?: string; at?: number }
+/** A folder is shown in Finder; anything else with an href opens in the browser. */
+export interface CardDocument { kind: string; title: string; href?: string; at?: number; folder?: true }
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".svg": "image/svg+xml", ".pdf": "application/pdf",
@@ -66,6 +67,10 @@ function filesOf(t: PlannerCard, docsRoot: string): Record<string, { title: stri
     result: { title: "Result", path: own("result.md") },
     messages: { title: "Every message", path: own("messages.md") },
   };
+}
+
+function isFolder(path: string) {
+  try { return statSync(path).isDirectory(); } catch { return false; }
 }
 
 function fileInfo(path: string) {
@@ -135,7 +140,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     return worktreeUnsaved(cwd);
   }
 
-  /** `path` is what a row opens in Finder; a web link has none. */
+  /** `path` is what a folder row shows in Finder. */
   function documents(t: PlannerCard): (CardDocument & { path?: string })[] {
     const files = filesOf(t, docsRoot());
     const out: (CardDocument & { path?: string })[] = [];
@@ -143,7 +148,8 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     for (const [name, f] of Object.entries(files)) {
       const st = fileInfo(f.path);
       seen.add(f.path);
-      if (st) out.push({ kind: name === "messages" ? "log" : name, title: f.title, href: `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`, at: st.mtimeMs, path: f.path });
+      if (st) out.push({ kind: name === "messages" ? "log" : name, title: f.title, href: `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`, at: st.mtimeMs });
+      else if (isFolder(f.path)) out.push({ kind: name, title: f.title, href: `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`, folder: true, path: f.path });
       // A plan or report the session named and that is gone is worth knowing; our own copies come with time.
       else if (name === "plan" || name === "report") out.push({ kind: name, title: `${f.title}: ${f.path} is not there` });
     }
@@ -151,9 +157,11 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     let more: ReturnType<NonNullable<typeof deps.documentsBy>> = [];
     // No catalog, or one that cannot be read, costs only these rows.
     try { more = by.length ? deps.documentsBy?.(by) ?? [] : []; } catch { /* the Documents tab says why */ }
-    for (const d of more) if (!seen.has(d.location)) out.push(/^https?:/i.test(d.location)
-      ? { kind: d.kind, title: d.title, href: d.location, at: d.at }
-      : { kind: d.kind, title: d.title, href: `../workspace/item/${d.id}`, at: d.at, path: d.location });
+    for (const d of more) {
+      if (seen.has(d.location)) continue;
+      const row = { kind: d.kind, title: d.title, href: /^https?:/i.test(d.location) ? d.location : `../workspace/item/${d.id}`, at: d.at };
+      out.push(isFolder(d.location) ? { ...row, folder: true, path: d.location } : row);
+    }
     return out;
   }
 
@@ -217,7 +225,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
           const t = typeof i.id === "string" ? await card(i.project, i.id) : undefined;
           // Only a path the card itself lists; the page never names one.
           const file = t && documents(t).find((d) => d.href === i.href)?.path;
-          if (!file || !fileInfo(file)) return { ok: false, message: "There is no file to show." };
+          if (!file || !isFolder(file)) return { ok: false, message: "There is no folder to show." };
           deps.reveal(file);
           return { ok: true, message: "Shown in its folder." };
         }
