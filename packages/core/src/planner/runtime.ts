@@ -18,7 +18,8 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
-import { createPlannerEngine, DEFAULT_CAP, type PlannerEffect } from "./engine.js";
+import { addReviewStep } from "./review-step.js";
+import { createPlannerEngine, DEFAULT_CAP, DEFAULT_WAIT_MINUTES, type PlannerEffect } from "./engine.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
@@ -220,6 +221,8 @@ export function createPlanner(deps: PlannerDeps) {
     },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
     cap: () => sessionCap(),
+    waitMinutes: () => waitMinutes(),
+    addReview: (project) => addReviewStep(deps.docsRoot, project),
     rolls(t) {
       const h = t.holder;
       if (!deps.plugin?.() || !h?.side) return false;
@@ -230,11 +233,13 @@ export function createPlanner(deps: PlannerDeps) {
   });
   const { internal } = engine;
   const sessionCap = () => Math.max(1, deps.config().defaults.planner?.automatic?.sessions ?? DEFAULT_CAP);
+  const waitMinutes = () => Math.max(0, deps.config().defaults.planner?.automatic?.waitMinutes ?? DEFAULT_WAIT_MINUTES);
   const auto = createAutoRun({
+    saferRuns: internal.saferRuns, noPlan: internal.noPlan,
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
-    settings: () => ({ sessions: sessionCap(), keepAwake: deps.config().defaults.planner?.automatic?.keepAwake ?? true }),
+    settings: () => ({ waitMs: waitMinutes() * 60_000, sessions: sessionCap(), keepAwake: deps.config().defaults.planner?.automatic?.keepAwake ?? true }),
   });
 
   /** The card and the history have it already. The operator gets a notice; a commander or a captain who asked, a message. */
@@ -406,6 +411,8 @@ export function createPlanner(deps: PlannerDeps) {
         .catch((err: unknown) => internal.chatFailed(e.project, (err as Error).message));
       return;
     }
+    if (e.kind === "notice") { deps.toOperator(e.project, undefined, e.text); return; }
+    if (e.kind === "report") { auto.rewrite(e.project); return; }
     const { project, task: id } = e;
     const host = deps.host();
     switch (e.kind) {
@@ -813,7 +820,7 @@ export function createPlanner(deps: PlannerDeps) {
       now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
       tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
-    return { ...b, ...(runs.length ? { runs } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+    return { ...b, goals: b.goals.map((g) => auto.waitsUntil(g)), ...(runs.length ? { runs } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
 
   function writeLog(project: string, day: Day): string {
@@ -1021,7 +1028,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
+      return { task: t, brief: taskBrief(t, { local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),

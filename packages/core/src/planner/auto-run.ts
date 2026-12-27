@@ -1,8 +1,8 @@
 // t35: carries out what automatic.ts decides, keeps the record of the run, and holds starts back when the machine or
 // the model API cannot take more. Everything it changes goes through the door, as the daemon and marked automatic.
-import type { PlannerAction, PlannerGoal, PlannerRunView, PlannerTask, SessionLight } from "@squadrant/shared";
+import type { PlannerAction, PlannerGoal, PlannerGoalView, PlannerRunView, PlannerTask, SessionLight } from "@squadrant/shared";
 import { AUTO_ANSWER, autoPlan, type AutoStep } from "./automatic.js";
-import { hasEnded, inSetup } from "./board.js";
+import { hasEnded, inSetup, phaseOf } from "./board.js";
 import type { TaskView } from "./engine.js";
 import type { Power, PowerState } from "./power.js";
 import { writeRunReport, type ReportInput } from "./report.js";
@@ -20,7 +20,10 @@ export interface AutoRunDeps {
   act(project: string, action: PlannerAction): void;
   /** Does the project's done.yaml still have its review step? */
   reviewed(project: string): boolean;
-  settings(): { sessions: number; keepAwake: boolean };
+  settings(): { sessions: number; keepAwake: boolean; waitMs: number };
+  /** Nobody said go in time (engine.internal). */
+  saferRuns(project: string, goalId: string): PlannerGoal | undefined;
+  noPlan(project: string, goalId: string): void;
   power?: Power;
   toOperator(project: string, task: string | undefined, text: string): void;
 }
@@ -80,8 +83,9 @@ export function createAutoRun(deps: AutoRunDeps) {
   let power: PowerState | undefined;
   let powerAt = 0;
   let toldBattery = false;
-  function machine(active: PlannerRunView | undefined, now: number): void {
-    deps.power?.keep(!!active && deps.settings().keepAwake);
+  function machine(active: PlannerRunView | undefined, counting: boolean, now: number): void {
+    // Also while a plan waits for its yes: a machine that sleeps would not see the time pass.
+    deps.power?.keep((!!active || counting) && deps.settings().keepAwake);
     if (!active || !deps.power || now - powerAt < POWER_EVERY_MS) return;
     powerAt = now;
     deps.power.read().then((p) => {
@@ -120,12 +124,44 @@ export function createAutoRun(deps: AutoRunDeps) {
     }
   }
 
+  // ── the wait for the operator's go (D12) ───────────────────────────────────
+
+  const planned = (g: PlannerGoal) => inScope(g.scope).some((p) => store.list(p).some((t) => t.goal === g.id && !t.parent && t.stage !== "dropped" && phaseOf(t)));
+  /** When the wait for this goal is over. Nothing counts down unless a project of its cards is on Automatic. */
+  function waitsFor(g: PlannerGoal): { until: number; project: string } | undefined {
+    if (g.state !== "open" || !g.run || g.run.goAt || g.run.noPlanAt) return undefined;
+    const projects = inScope(g.scope);
+    const theirs = projects.filter((p) => store.list(p).some((t) => t.goal === g.id));
+    const on = (theirs.length ? theirs : projects).filter(automatic);
+    if (!on.length) return undefined;
+    const since = Math.min(...on.map((p) => store.meta(p).mode!.at));
+    return { until: Math.max(g.run.safer?.at ?? g.run.at, since) + deps.settings().waitMs, project: on[0] };
+  }
+  /** Apply what is due; true while a goal still counts down. */
+  function waits(scope: string, now: number): boolean {
+    let counting = false;
+    for (const g of store.goals(scope)) {
+      const w = waitsFor(g);
+      if (!w) continue;
+      if (now < w.until) { counting = true; continue; }
+      if (!planned(g)) {
+        deps.noPlan(w.project, g.id);
+        deps.toOperator(w.project, undefined, `Goal "${g.text}" [${g.id}]: no plan was made, so it waits. The goals behind it go on.`);
+        continue;
+      }
+      if (deps.saferRuns(w.project, g.id)) deps.toOperator(w.project, undefined, `Goal "${g.text}" [${g.id}]: no go from you, so it runs by the ${g.run!.safer ? "safer plan" : "plan it has"}, one card at a time. Say go to run it like the others: squadrant goal go ${g.id}.`);
+    }
+    return counting;
+  }
+
   const goalsThatGo = (scope: string): PlannerGoal[] => store.goals(scope).filter((g) => g.state === "open" && g.run?.goAt).sort((a, b) => a.run!.place - b.run!.place);
 
   function tick(): void {
     const now = deps.now();
     let active: PlannerRunView | undefined;
+    let counting = false;
     for (const scope of scopes()) {
+      if (waits(scope, now)) counting = true;
       const on = inScope(scope).filter(automatic);
       const was = store.run(scope);
       if (!on.length && (!was || was.endedAt)) continue;
@@ -137,7 +173,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       if (!starts.length || now < pausedUntil || low()) continue;
       for (const s of starts.slice(0, Math.max(0, deps.settings().sessions - atWork()))) carry(s);
     }
-    machine(active, now);
+    machine(active, counting, now);
   }
 
   /** The record of the run follows what the rules see: it begins with an active goal and ends when nothing can move. */
@@ -182,6 +218,15 @@ export function createAutoRun(deps: AutoRunDeps) {
 
   return {
     tick, turnFailed,
+    waitsUntil(g: PlannerGoalView): PlannerGoalView {
+      const w = waitsFor(g);
+      return w && g.run ? { ...g, run: { ...g.run, waitsUntil: w.until } } : g;
+    },
+    /** A goal check came in: the report of the scope's last run says it too. */
+    rewrite(project: string): void {
+      const r = store.run(deps.scopeOf(project));
+      if (r) report(r);
+    },
     /** For the morning message: the run since the last morning, once. */
     morning(project: string): string | undefined {
       const r = store.run(deps.scopeOf(project));

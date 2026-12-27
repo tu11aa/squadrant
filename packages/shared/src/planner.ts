@@ -77,6 +77,9 @@ export interface PlannerQuestion {
 /** A choice that is normally the operator's, made by the task's session while automatic mode was on. */
 export interface PlannerDecision { at: number; choice: string; picked: string; why: string; undo?: string }
 
+/** t35: the planner could not tell what is wanted: why, and the reading it would build. The operator's go clears it. */
+export interface PlannerUnsure { why: string; reading: string }
+
 export type SetupStepKey = "saved" | "judge" | "start" | "pickup";
 export interface PlannerSetupStep {
   key: SetupStepKey;
@@ -236,6 +239,9 @@ export interface PlannerTask {
   parked?: { at: number; reason: string; by: PlannerActor };
   /** Questions automatic mode answered since the operator, an accepted plan or a finished report. */
   autoAnswers?: number;
+  /** t35: when the work is finished, in the operator's words. */
+  doneWhen?: string;
+  unsure?: PlannerUnsure;
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
   /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
@@ -273,6 +279,26 @@ export interface PlannerTask {
   sessionKept?: boolean;
 }
 
+/** t35: a goal's place in the run of automatic mode. */
+export interface PlannerGoalRun {
+  at: number;
+  place: number;
+  /** It may go: the operator said so, or the wait for them was over. */
+  goAt?: number;
+  by: PlannerActor;
+  /** The planner's safer plan, in the form of goal.order; applied when nobody says go in time. */
+  safer?: { order: string; at: number };
+  /** Nobody said go: one card at a time. */
+  saferSince?: number;
+  /** The wait was over and there was no plan to run. */
+  noPlanAt?: number;
+  checkAsked?: number;
+  check?: { verdict: PlannerVerdict; text: string; at: number };
+  /** Only on the board: when the safer plan starts. */
+  waitsUntil?: number;
+}
+export type PlannerVerdict = "met" | "partly" | "not met";
+
 export interface PlannerGoal {
   /** `g<n>`, unique in its scope. */
   id: string;
@@ -286,8 +312,8 @@ export interface PlannerGoal {
   carried: number;
   /** Since when all its tasks are done; kept so that the operator is told once. */
   allDoneAt?: number;
-  /** t35: it is in the run of automatic mode. `place`: its order there; `goAt`: the operator said go. */
-  run?: { at: number; place: number; goAt?: number; by: PlannerActor };
+  /** t35: it is in the run of automatic mode. `place`: its order there; `goAt`: it may go. */
+  run?: PlannerGoalRun;
   /** #1342: the phase its plan had come to at the last look; kept so that the operator is told once when the next one can start. */
   phaseAt?: number;
   history: { at: number; by: PlannerActor; text: string }[];
@@ -320,6 +346,7 @@ export type PlannerEventKind =
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed"
+  | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
   | "run.started" | "run.paused" | "run.ended";
 
@@ -330,8 +357,8 @@ export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText
 
 export type PlannerAction =
   // anyone may file a task; `start` runs the setup steps
-  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
-  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null }
+  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string; doneWhen?: string | null; unsure?: PlannerUnsure | null }
+  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null; doneWhen?: string | null; unsure?: PlannerUnsure | null }
   /**
    * Put something on the card: exactly one of `url` (made for the task; the first pull request becomes the card's PR),
    * `card` (a related card of the project) or `path` (an absolute file or folder on this machine).
@@ -397,6 +424,12 @@ export type PlannerAction =
   | { type: "goal.include"; id: string; go?: boolean; before?: string }
   | { type: "goal.go"; id: string }
   | { type: "goal.exclude"; id: string }
+  /** The planning agent's plan and its safer plan, both as in goal.order. Decides nothing: the go is the operator's. */
+  | { type: "goal.propose"; id: string; order: string; safer: string }
+  /** What a check of the combined result of a goal found. */
+  | { type: "goal.check"; id: string; verdict: PlannerVerdict; text: string }
+  /** Put the standard review step under 'pre-done:' of the project's done.yaml. */
+  | { type: "workflow.add-review" }
   // the chat box of the board (#1269): both sides are only events, there is no other copy
   | { type: "chat.ask"; text: string }
   | { type: "chat.reply"; text: string };
