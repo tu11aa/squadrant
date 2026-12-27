@@ -10,6 +10,7 @@ import {
 import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
+import { taskReview } from "../lib/task-review.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -162,6 +163,12 @@ taskCommand.command("workflow").description("What runs before review and at Done
     };
     list("Before review (pre-done), when the work passed the local gate", w.pre ?? []);
     list("Done, when the operator said done", w.steps);
+  });
+taskCommand.command("review").description("For a step under 'pre-done:' of done.yaml: a fresh agent without a tab reviews the task's diff; exit 1 when it does not pass")
+  .action(async () => {
+    const r = await taskReview();
+    console.log(r.out);
+    process.exitCode = r.code;
   });
 taskCommand.command("actions").description("Every action the daemon accepts, with its fields").action(() => console.log(plannerActionHelp()));
 

@@ -6,9 +6,12 @@ import { HEADLESS_ERROR_TAIL } from "./types.js";
 // Process-exit is the done-signal here (foundational scope).
 export const opencodeHeadless: HeadlessAdapter = {
   provider: "opencode",
-  buildCommand(task, sessionId) {
+  buildCommand(task, sessionId, o) {
     const argv = ["opencode", "run", "--format", "json"];
     if (sessionId) argv.push("--session", sessionId);
+    if (o?.model) argv.push("--model", o.model);
+    // Its built-in "plan" agent edits nothing.
+    if (o?.readOnly) argv.push("--agent", "plan");
     argv.push(task);
     return argv;
   },

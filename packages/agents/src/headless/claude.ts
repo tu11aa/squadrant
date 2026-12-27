@@ -4,9 +4,13 @@ import { HEADLESS_ERROR_TAIL } from "./types.js";
 
 export const claudeHeadless: HeadlessAdapter = {
   provider: "claude",
-  buildCommand(task, sessionId) {
+  buildCommand(task, sessionId, o) {
     const argv = ["claude", "-p", "--output-format", "json"];
     if (sessionId) argv.push("--resume", sessionId);
+    if (o?.model) argv.push("--model", o.model);
+    // The file tools that read, and nothing else; no hooks and no MCP server of the machine. `=` keeps a list from
+    // taking the prompt as one of its own.
+    if (o?.readOnly) argv.push("--tools=Read,Grep,Glob", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}', "--no-session-persistence");
     argv.push(task);
     return argv;
   },

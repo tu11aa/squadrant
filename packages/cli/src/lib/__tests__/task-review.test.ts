@@ -1,0 +1,42 @@
+// t35: `squadrant task review` on a small repo, with an agent that is a script.
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { PlannerCard } from "@squadrant/shared";
+import { taskReview } from "../task-review.js";
+
+function setup(script: string) {
+  const dir = mkdtempSync(join(tmpdir(), "review-cli-"));
+  const git = (...a: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { encoding: "utf-8" }).trim();
+  git("init", "-q", "-b", "develop"); git("commit", "-q", "--allow-empty", "-m", "init"); git("checkout", "-qb", "work");
+  writeFileSync(join(dir, "rows.js"), "export const rows = (all) => all;\n"); git("add", "rows.js"); git("commit", "-qm", "rows");
+  const bin = mkdtempSync(join(tmpdir(), "review-bin-"));
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\n${script}\n`); chmodSync(join(bin, "claude"), 0o755);
+  const env = { PATH: `${bin}:${process.env.PATH}`, OUT: bin, SQUADRANT_PROJECT: "alpha", SQUADRANT_TASK: "t1", SQUADRANT_BASE: "develop", SQUADRANT_SHA: git("rev-parse", "HEAD") };
+  const card = async () => ({ id: "t1", title: "Rows", text: "Show rows", doneWhen: "At most 10 rows", messages: [] }) as unknown as PlannerCard;
+  return { bin, run: (o: object = {}) => taskReview({ env, cwd: dir, card, ...o }) };
+}
+const answers = (text: string) => `printf '%s\\n' "$@" > "$OUT/args"; env > "$OUT/env"; printf '%s' '${JSON.stringify({ result: text })}'`;
+
+describe("squadrant task review", () => {
+  it("asks a read-only agent with the diff and the done-when, outside squadrant's own variables", async () => {
+    const x = setup(answers("VERDICT: PASS"));
+    expect(await x.run()).toMatchObject({ code: 0 });
+    const args = readFileSync(join(x.bin, "args"), "utf-8");
+    expect(args).toContain("--tools=Read,Grep,Glob");
+    expect(args).toContain("Done when: At most 10 rows");
+    expect(args).toContain("+export const rows");
+    expect(readFileSync(join(x.bin, "env"), "utf-8")).not.toContain("SQUADRANT_TASK");
+  });
+  it("fails with the agent's findings", async () => {
+    const r = await setup(answers("VERDICT: FAIL\n- rows.js:1: returns every row")).run();
+    expect(r).toMatchObject({ code: 1 });
+    expect(r.out).toContain("rows.js:1: returns every row");
+  });
+  it("says that it is not about the work when the agent fails or takes too long", async () => {
+    expect((await setup("echo 'API Error: overloaded' >&2; exit 1").run()).out).toMatch(/not made: claude did not answer: .*overloaded.*nothing about the work/);
+    expect((await setup("exec sleep 30").run({ timeoutMs: 200 })).out).toMatch(/not made: .*did not answer in/);
+  });
+});

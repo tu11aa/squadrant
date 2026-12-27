@@ -226,7 +226,7 @@ export function resolveRoleEnv(env: Record<string, unknown> | undefined): Record
   return out;
 }
 
-export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
+export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side" | "reviewer", RoleAssignment>>;
 
 export type ControlChannelConfig = Partial<Record<string, ControlChannelMode>>;
 
