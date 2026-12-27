@@ -188,6 +188,22 @@ export interface PlannerRun {
 /** The session of an open task that ended: `told` once the history has it, or squadrant's own closing explains it. */
 export interface PlannerSessionEnd { at: number; told?: boolean }
 
+/** t35: why a patrol looked at a card. */
+export const PATROL_CAUSES = ["no-report", "silent", "session-gone", "action-failed", "not-delivered", "merged-unreported", "dialog", "no-life"] as const;
+export type PlannerPatrolCause = (typeof PATROL_CAUSES)[number];
+/** How often a patrol repaired a cause since the card last made progress; `told`: the commander got it. */
+export interface PlannerRepair { n: number; at: number; told?: number }
+
+/** One finding of the last patrol that the scripts could not solve. */
+export interface PlannerPatrolLeft { task: string; cause: PlannerPatrolCause; says: string }
+/** t35: the patrol of one project. `failed`: why the last one gave no findings. */
+export interface PlannerPatrolView {
+  at?: number;
+  next?: number;
+  running?: true;
+  last?: { found: number; repaired: number; left: PlannerPatrolLeft[]; failed?: string };
+}
+
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
   id: string;
@@ -236,6 +252,8 @@ export interface PlannerTask {
   parked?: { at: number; reason: string; by: PlannerActor };
   /** Questions automatic mode answered since the operator, an accepted plan or a finished report. */
   autoAnswers?: number;
+  /** t35: what patrols tried; gone when the card makes progress. */
+  repairs?: Partial<Record<PlannerPatrolCause, PlannerRepair>>;
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
   /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
@@ -321,7 +339,8 @@ export type PlannerEventKind =
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
-  | "run.started" | "run.paused" | "run.ended";
+  | "run.started" | "run.paused" | "run.ended"
+  | "patrol.ran" | "patrol.repaired" | "patrol.failed";
 
 /** What a session says about its own work when it reports finished. */
 export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
@@ -361,6 +380,10 @@ export type PlannerAction =
   | { type: "task.due"; id: string; due: Day | null }
   /** Automatic mode leaves the card alone until the operator does something with it. */
   | { type: "task.park"; id: string; reason: string }
+  /** t35: a message to the card's live session, from the commander or the operator. */
+  | { type: "task.tell"; id: string; text: string }
+  /** t35: "Run now". Refused on Manual. */
+  | { type: "patrol.run" }
   // reports of the session that holds the task
   | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string }
   /** `mustWait`: only the operator may answer it, also in automatic mode. */
@@ -518,6 +541,8 @@ export interface PlannerBoard {
   loose: PlannerLooseSession[];
   /** The last run of each scope that had one. */
   runs?: PlannerRunView[];
+  /** t35: per project; absent on Manual. */
+  patrol?: Record<string, PlannerPatrolView>;
 }
 /** Only for a project that is not on manual. */
 export interface PlannerModeView { is: PlannerMode; at: number; by: PlannerActor }
