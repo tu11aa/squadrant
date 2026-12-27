@@ -94,8 +94,8 @@ function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: num
   if (t.setup && inSetup(t)) return undefined;
   if (t.op?.failed) {
     if (t.op.what === "message") return seen("not-delivered", `a message was not delivered: ${t.op.failed}`, t.op.at);
-    // A compact that failed is not tried again: the captain builds with its full context.
-    if (t.op.what !== "compact") return seen("action-failed", `${t.op.what} failed: ${t.op.failed}`, t.op.at);
+    // A compact that failed is not tried again: the captain builds with its full context. A failed pick shows as its dialog.
+    if (t.op.what !== "compact" && t.op.what !== "answer") return seen("action-failed", `${t.op.what} failed: ${t.op.failed}`, t.op.at);
   } else if (t.op) return undefined;
   if (!t.holder) return undefined;
   const last = t.lastActivityAt ?? t.holder.startedAt;
@@ -112,6 +112,8 @@ function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: num
     return !f.working && now - sign >= LIFE_MS ? seen("no-life", "at work, with no sign of life for an hour", sign) : undefined;
   }
   if (t.light !== "idle" || t.messages.some((m) => m.state === "pending") || waitsForCrews(t, board)) return undefined;
+  // A session the operator opened and only gave a card: idle means they have not typed.
+  if (t.holder.role === "session") return undefined;
   if (t.nudge?.silentAt) return seen("silent", "ended its turn without a report, also after it was asked", t.nudge.silentAt);
   const since = Math.max(last, t.turn?.at ?? 0, ...t.messages.map((m) => m.settledAt ?? 0));
   if (now - since < IDLE_MS || (t.nudge && now - t.nudge.at < ASKED_MS)) return undefined;

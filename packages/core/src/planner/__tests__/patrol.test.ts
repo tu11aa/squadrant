@@ -46,6 +46,13 @@ describe("what a patrol finds", () => {
     expect(causes([captain({ op: { what: "compact", at: ago(5), by: { role: "daemon", via: "daemon" }, failed: "no" }, nudge: { at: ago(1) } })])).toEqual([]);
   });
 
+  it("not a failed pick, which no script can repeat, and not the idle session the operator adopted", () => {
+    const op = { what: "answer" as const, at: ago(5), by: { role: "operator" as const, via: "cli" as const }, failed: "no such row" };
+    expect(causes([card({ op, light: "needs" })])).toEqual([]);
+    const own = { role: "session" as const, name: "mine", agent: "claude", startedBy: { role: "operator" as const, via: "cli" as const }, startedAt: 0 };
+    expect(causes([card({ holder: own })])).toEqual([]);
+  });
+
   it("a message that was not delivered", () => {
     const op = { what: "message" as const, at: ago(5), by: { role: "daemon" as const, via: "daemon" as const }, failed: "no socket" };
     expect(causes([card({ op })])).toEqual(["t1 not-delivered"]);

@@ -1152,7 +1152,7 @@ Not a finding: a parked card (and its children), a card in the backlog, done or 
 
 **Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing.
 
-**The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a dialog `task.pick` an option that declines, only for a card of its last patrol message. When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Patrol. The daemon starts no commander.
+**The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Patrol. The daemon starts no commander.
 
 On Automatic the daemon also keeps GitHub updates about the pull requests of cards in the run off the commander's mailbox. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
 

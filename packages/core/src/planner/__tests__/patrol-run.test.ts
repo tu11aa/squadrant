@@ -137,6 +137,33 @@ describe("GitHub updates and the commander", () => {
   });
 });
 
+describe("a wake and a dialog", () => {
+  it("patrols at once when the machine slept past one", async () => {
+    const x = setup();
+    await on(x);
+    await x.tick();
+    await x.run();
+    await x.tick(8 * 60 * MIN);
+    expect(x.s.commands).toHaveLength(2);
+    await until(() => !x.patrol()?.running);
+  });
+
+  it("times a dialog from when the daemon first saw it", async () => {
+    const x = setup();
+    await x.card();
+    await on(x);
+    x.s.command = prints([f("dialog")]);
+    x.s.activity[taskPaneKey("alpha", "t1")] = "waiting";
+    await x.tick();
+    await x.run();
+    expect(x.told()).toEqual([]);
+    await x.tick(4 * MIN); await x.tick(4 * MIN); await x.tick(4 * MIN);
+    await x.run();
+    expect(x.told()).toHaveLength(1);
+    expect(x.patrol()!.last!.left).toMatchObject([{ task: "t1", cause: "dialog" }]);
+  });
+});
+
 describe("the report of a run", () => {
   it("says under Patrol what was repaired and what the commander did", () => {
     const by = (role: "daemon" | "commander", via: "patrol" | "mcp") => ({ role, via }) as const;
