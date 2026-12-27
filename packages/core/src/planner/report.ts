@@ -78,6 +78,8 @@ export function reportText(i: ReportInput): string {
     out.push(...section("Waiting for you", waits.map(({ t, says, w }) => `${ref(t)}: ${stop(says)}${w?.where ? ` Answer in ${w.where}` : ""}`)));
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", rest.map((t) => `${ref(t)}: ${t.stage === "backlog" ? `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}` : t.finishing ? "its steps run" : "at work"}`)));
     out.push(...section("Not checked", seen.flatMap((t) => { const why = unchecked(t); return why ? [`${ref(t)}: ${why}`] : []; })));
+    const check = goal.run?.check;
+    if (check || goal.run?.checkAsked) out.push(...section("Goal check", [check ? `${check.verdict}: ${line(check.text)}` : "Not made: the commander has not answered."]));
     out.push(goal.state === "open" ? "The goal is not marked reached: that is yours to say." : `The goal is ${goal.state}.`, "");
   }
   return out.join("\n");

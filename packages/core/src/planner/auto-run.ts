@@ -24,6 +24,8 @@ export interface AutoRunDeps {
   /** Nobody said go in time (engine.internal). */
   saferRuns(project: string, goalId: string): PlannerGoal | undefined;
   noPlan(project: string, goalId: string): void;
+  checkAsked(project: string, goalId: string): void;
+  askCommander(project: string, text: string): void;
   power?: Power;
   toOperator(project: string, task: string | undefined, text: string): void;
 }
@@ -35,6 +37,23 @@ const LOW_BATTERY = 20;
 /** Of the session itself, not of the API: a longer pause changes nothing about these. */
 const ITS_OWN = /invalid_request|max_output_tokens/i;
 const AT_WORK: readonly SessionLight[] = ["starting", "working"];
+
+/** What the commander is asked: the goal, the "done when" lines, and where the work is. */
+function checkAsk(g: PlannerGoal, cards: PlannerTask[], project: string): string {
+  const line = (t: PlannerTask) => {
+    const branch = t.finished?.check?.branch;
+    const where = t.pr?.state === "merged" ? `merged (${t.pr.url})` : branch ? `on branch ${branch}${t.pr ? `, ${t.pr.url}` : ""}, not known to be merged` : "without code of its own";
+    const state = t.stage === "done" ? "done" : t.finished ? "built, waits for the operator" : "not finished";
+    return `- ${t.project === project ? "" : `${t.project}/`}${t.id} "${t.title}": ${state}, ${where}.${t.doneWhen ? ` Done when: ${t.doneWhen}` : ""}`;
+  };
+  const bases = [...new Set(cards.flatMap((t) => t.finished?.check?.base ?? []))];
+  return [
+    `Goal check for "${g.text}" [${g.id}]: nothing in it can move any more. Start a subagent that checks the combined result against the goal and the "done when" lines. It reads; it changes nothing.`,
+    ...cards.map(line),
+    `Base branch: ${bases.join(", ") || "the project's default branch"}. Where a card is not merged, read its branch.`,
+    `Report what it found with planner_do, action {"type":"goal.check","id":"${g.id}","verdict":"met" or "partly" or "not met","text":"what is missing, or why it is met"}. Do not mark the goal reached: that is the operator's.`,
+  ].join("\n");
+}
 
 export function createAutoRun(deps: AutoRunDeps) {
   const { store } = deps;
@@ -154,6 +173,21 @@ export function createAutoRun(deps: AutoRunDeps) {
     return counting;
   }
 
+  /** Once per goal of the run, when nothing in it that ran can move any more (spec: goal check). */
+  function goalChecks(goals: PlannerGoal[], tasks: PlannerTask[], on: string[]): void {
+    for (const g of goals) {
+      if (g.run!.checkAsked) continue;
+      const cards = tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
+      if (!cards.some((t) => t.stage === "done" || t.finished)) continue;
+      const own = autoPlan({ goals: [g], tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      if (own.active || own.steps.length) continue;
+      const project = cards.find((t) => on.includes(t.project))?.project;
+      if (!project) continue;
+      deps.checkAsked(project, g.id);
+      deps.askCommander(project, checkAsk(g, cards, project));
+    }
+  }
+
   const goalsThatGo = (scope: string): PlannerGoal[] => store.goals(scope).filter((g) => g.state === "open" && g.run?.goAt).sort((a, b) => a.run!.place - b.run!.place);
 
   function tick(): void {
@@ -165,7 +199,10 @@ export function createAutoRun(deps: AutoRunDeps) {
       const on = inScope(scope).filter(automatic);
       const was = store.run(scope);
       if (!on.length && (!was || was.endedAt)) continue;
-      const plan = autoPlan({ goals: goalsThatGo(scope), tasks: inScope(scope).flatMap((p) => store.list(p)), view: deps.view, automatic: (p) => on.includes(p) });
+      const goals = goalsThatGo(scope), tasks = inScope(scope).flatMap((p) => store.list(p));
+      const plan = autoPlan({ goals, tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      // Before the run is recorded as over: its report says that the check is out.
+      goalChecks(goals, tasks, on);
       const run = keep(scope, on, was, plan.active, plan.steps.length > 0, now);
       if (run && !run.endedAt) active ??= run;
       const starts = plan.steps.filter((s) => s.do === "start");

@@ -103,6 +103,33 @@ describe("the safer run", () => {
   });
 });
 
+describe("the goal check", () => {
+  it("is asked once when nothing can move, with the done-when lines, and lands in the report", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Card 1", difficulty: "hard", why: "x", doneWhen: "It says hello" });
+    await x.act({ type: "goal.create", text: "Goal 1", horizon: "week" });
+    await x.act({ type: "goal.order", id: "g1", order: "t1" });
+    await x.act({ type: "goal.include", id: "g1", go: true });
+    await x.on();
+    await x.up("t1");
+    await x.tick();
+    expect(x.s.commander.filter((t) => t.startsWith("Goal check"))).toHaveLength(0);
+    await x.report("t1");
+    await x.until(() => !!x.run()?.endedAt, "the end of the run");
+    await x.tick(); await x.tick();
+    const asked = x.s.commander.filter((t) => t.startsWith("Goal check"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(/t1 "Card 1": done[^\n]*crew\/t1[^]*Done when: It says hello[^]*develop[^]*goal\.check/);
+    const report = () => readFileSync(x.run()!.report!, "utf-8");
+    expect(report()).toMatch(/### Goal check[^]*Not made/);
+    await expect(x.act({ type: "goal.check", id: "g1", verdict: "met", text: "all there" })).rejects.toThrow("refused");
+    await x.act({ type: "goal.check", id: "g1", verdict: "partly", text: "hello is missing a name" }, { role: "commander", via: "mcp" });
+    expect(report()).toMatch(/### Goal check[^]*partly: hello is missing a name/);
+    expect(x.events().some((e) => e.kind === "goal.checked")).toBe(true);
+    expect(x.w.planner.board().goals[0].state).toBe("open");
+  });
+});
+
 describe("the wait for the yes", () => {
   it("counts down only on Automatic, shows until when, and then runs the safer plan", async () => {
     const x = await proposed();

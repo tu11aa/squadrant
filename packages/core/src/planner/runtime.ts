@@ -235,7 +235,8 @@ export function createPlanner(deps: PlannerDeps) {
   const sessionCap = () => Math.max(1, deps.config().defaults.planner?.automatic?.sessions ?? DEFAULT_CAP);
   const waitMinutes = () => Math.max(0, deps.config().defaults.planner?.automatic?.waitMinutes ?? DEFAULT_WAIT_MINUTES);
   const auto = createAutoRun({
-    saferRuns: internal.saferRuns, noPlan: internal.noPlan,
+    saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked,
+    askCommander: (project, text) => forget(deps.toCommander(project, text), `asking the commander for a goal check in ${project}`),
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
