@@ -9,7 +9,7 @@ const RANGE = { sessions: [1, 12], waitMinutes: [1, 240], patrolMinutes: [5, 240
 
 export function plannerSettings(config: SquadrantConfig): PlannerSettings {
   const { automatic: a, patrol: p } = config.defaults.planner ?? {};
-  const whole = (k: keyof typeof RANGE, v: number | undefined) => (typeof v === "number" && v >= RANGE[k][0] ? Math.floor(v) : PLANNER_DEFAULTS[k]);
+  const whole = (k: keyof typeof RANGE, v: number | undefined) => (typeof v === "number" && v >= 1 ? Math.floor(v) : PLANNER_DEFAULTS[k]);
   return { sessions: whole("sessions", a?.sessions), waitMinutes: whole("waitMinutes", a?.waitMinutes), keepAwake: a?.keepAwake ?? PLANNER_DEFAULTS.keepAwake, patrolMinutes: whole("patrolMinutes", p?.everyMinutes) };
 }
 

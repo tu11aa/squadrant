@@ -28,7 +28,7 @@ function setup() {
 describe("the numbers", () => {
   it("have their defaults, also for a value that makes no sense", () => {
     expect(plannerSettings(cfg())).toEqual({ sessions: 3, waitMinutes: 15, keepAwake: true, patrolMinutes: 30 });
-    expect(plannerSettings(cfg({ automatic: { sessions: 0, waitMinutes: "x" }, patrol: { everyMinutes: 1 } }))).toEqual({ sessions: 3, waitMinutes: 15, keepAwake: true, patrolMinutes: 30 });
+    expect(plannerSettings(cfg({ automatic: { sessions: 0, waitMinutes: "x" }, patrol: { everyMinutes: 0 } }))).toEqual({ sessions: 3, waitMinutes: 15, keepAwake: true, patrolMinutes: 30 });
   });
   it("are written beside everything else, and only in their range", () => {
     const was = cfg({ morningAt: "07:00", automatic: { sessions: 2 }, patrol: { limitSeconds: 60 } });

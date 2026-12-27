@@ -18,6 +18,7 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
+import { createPatrol } from "./patrol-run.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
@@ -72,6 +73,8 @@ export interface PlannerHost {
   showTab(project: string, task: string): Promise<void>;
   /** Show the operator a notice on the task's tab; without a task, on the commander's. */
   notice(project: string, task: string | undefined, text: string): Promise<void>;
+  /** t35: the shell line that runs one patrol of these projects and prints its findings. */
+  patrolCommand?(projects: string[]): string;
 }
 
 export interface PlannerDeps {
@@ -109,6 +112,8 @@ export interface PlannerDeps {
   power?: Power;
   /** Write the operator's config. */
   saveConfig?(config: SquadrantConfig): void;
+  /** t35: has the commander been handed the mailbox entry with this number? */
+  commanderTook?(project: string, seq: number): Promise<boolean>;
 }
 
 const JUDGE_TIMEOUT_MS = 10 * 60_000;
@@ -239,6 +244,25 @@ export function createPlanner(deps: PlannerDeps) {
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
     settings: () => plannerSettings(deps.config()),
+  });
+
+  const patrol = createPatrol({
+    store, stateRoot: deps.stateRoot, now: deps.now, log: deps.log, projects, board: (names) => board(names), toOperator: deps.toOperator,
+    settings: () => {
+      const c = deps.config();
+      return { everyMs: plannerSettings(c).patrolMinutes * 60_000, limitMs: Math.max(1, c.defaults.planner?.patrol?.limitSeconds ?? 120) * 1000 };
+    },
+    look: (project) => store.list(project).filter((t) => t.stage === "planning" || t.stage === "progress").map((t) => {
+      const f = factsOf(t), w = view(t).waiting;
+      return { id: t.id, ...(w?.kind === "dialog" ? { dialog: w.text } : {}), ...(f.activity?.backgroundWork ? { background: true } : {}), ...(f.activity?.pid ? { pid: f.activity.pid } : {}) };
+    }),
+    command: (names) => deps.host()?.patrolCommand?.(names),
+    park: (project, id, reason) => { take(project, { type: "task.park", id, reason }, { role: "daemon", via: "patrol" }); },
+    repair: (project, id, cause) => { for (const e of internal.repair(project, id, cause)) carryOut(e); },
+    told: (project, id, cause) => internal.patrolTold(project, id, cause),
+    commanderUp: (project) => { const a = deps.activity(`captain:${project}`)?.activity; return !!a && a !== "ended" && a !== "gone"; },
+    toCommander: (project, text) => deps.toCommander(project, text, "patrol"),
+    commanderTook: async (project, seq) => (await deps.commanderTook?.(project, seq)) ?? true,
   });
 
   /** The card and the history have it already. The operator gets a notice; a commander or a captain who asked, a message. */
@@ -410,6 +434,7 @@ export function createPlanner(deps: PlannerDeps) {
         .catch((err: unknown) => internal.chatFailed(e.project, (err as Error).message));
       return;
     }
+    if (e.kind === "patrol") { patrol.now(e.project); return; }
     const { project, task: id } = e;
     const host = deps.host();
     switch (e.kind) {
@@ -817,7 +842,8 @@ export function createPlanner(deps: PlannerDeps) {
       now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
       tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
-    return { ...b, ...(runs.length ? { runs } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+    const patrols = patrol.view(names);
+    return { ...b, ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
 
   function writeLog(project: string, day: Day): string {
@@ -945,6 +971,7 @@ export function createPlanner(deps: PlannerDeps) {
     stopSteps();
     // Before the notices: what it decides is not asked of the operator.
     auto.tick();
+    patrol.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
     for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
@@ -1005,8 +1032,15 @@ export function createPlanner(deps: PlannerDeps) {
     return { checked: true };
   }
 
+  /** t35: the pull requests the daemon acts on itself: the commander gets no GitHub updates about them. */
+  function quietPrs(project: string): string[] {
+    if (!enabled(project) || store.meta(project).mode?.is !== "automatic") return [];
+    const inRun = new Set(store.goals(scopeOf(project)).filter((g) => g.state === "open" && g.run?.goAt).map((g) => g.id));
+    return store.list(project).flatMap((t) => (t.pr && inRun.has((parentOf(t) ?? t).goal ?? "") ? [t.pr.url] : []));
+  }
+
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog,
+    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog, quietPrs,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     /** t35: what the Settings tab shows of a project besides the board. */
     async settings(project: unknown): Promise<PlannerSettingsView> {
@@ -1092,7 +1126,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (error) internal.stepFailed(project, id, "start", error); else internal.stepOk(project, id, "pickup");
     },
     /** The daemon goes: nothing it runs for a task may go on without it. */
-    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); auto.stop(); },
+    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); auto.stop(); patrol.stop(); },
     boot(): void {
       for (const p of projects()) {
         // A daemon that was killed could not end its commands; they must not go on beside a card that says they stopped.
@@ -1101,6 +1135,7 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
+      patrol.boot();
       // What a captain sent its crew waits for the next tick: a report the crew kept before it is applied right after this.
       drain("sent");
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.

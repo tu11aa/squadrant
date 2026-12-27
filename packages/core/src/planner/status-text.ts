@@ -105,7 +105,9 @@ function modeLines(b: PlannerBoard, p: PlannerBoard["projects"][number]): string
     ...(rest.length ? [`Also in the run: ${rest.map(named).join(", ")}.`] : []), ...(waits.length ? [`Waits for your go: ${waits.map(named).join(", ")}.`] : []),
     ...(r?.pausedUntil && r.pausedUntil > b.at ? [`Starts nothing new for ${sayAge(r.pausedUntil - b.at)}: ${r.pausedWhy}.`] : []),
   ];
-  return [`Mode: ${MODE[p.mode.is]}.${says.length ? ` ${says.join(" ")}` : ""}`, ...(r?.report ? [`Report of the last run: ${r.report}`] : [])];
+  const patrol = b.patrol?.[p.name]?.last;
+  const left = patrol?.left.length ? [`The last patrol could not solve: ${patrol.left.map((l) => `${l.task} (${l.says})`).join("; ")}.`] : [];
+  return [`Mode: ${MODE[p.mode.is]}.${says.length ? ` ${says.join(" ")}` : ""}`, ...left, ...(r?.report ? [`Report of the last run: ${r.report}`] : [])];
 }
 
 export function statusText(b: PlannerBoard): string {
@@ -152,7 +154,7 @@ export function eventsText(events: PlannerEvent[]): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return events.map((e) => {
     const d = new Date(e.at);
-    const who = e.by.role === "operator" && e.by.via === "commander" ? `operator, through the commander: "${oneLine(e.by.word ?? "", 80)}"` : e.by.via === "automatic" ? "automatic mode" : e.by.role;
+    const who = e.by.role === "operator" && e.by.via === "commander" ? `operator, through the commander: "${oneLine(e.by.word ?? "", 80)}"` : e.by.via === "automatic" ? "automatic mode" : e.by.via === "patrol" ? "patrol" : e.by.role;
     return `${dayOf(e.at)} ${two(d.getHours())}:${two(d.getMinutes())} ${e.task ?? e.goal ?? ""} ${oneLine(e.text, 200)} (${who})`;
   }).join("\n");
 }

@@ -9,8 +9,9 @@ import {
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
-  PLANNER_MODES,
+  PLANNER_MODES, type PlannerPatrolCause,
 } from "@squadrant/shared";
+import { declinesOnly } from "./patrol.js";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines } from "./brief.js";
@@ -22,7 +23,8 @@ export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind" | "compact"; project: string; task: string }
   | { kind: "pick"; project: string; task: string; option: string; prompt?: string }
   | { kind: "into-role"; project: string; task: string }
-  | { kind: "chat"; project: string; text: string };
+  | { kind: "chat"; project: string; text: string }
+  | { kind: "patrol"; project: string };
 
 export interface TaskView { light: SessionLight; column: PlannerColumn; waiting?: PlannerWaiting }
 
@@ -113,6 +115,11 @@ const tabFor = (t: PlannerTask, as: "captain" | "crew") => {
 };
 const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.holder?.name ?? t.id}"`;
 const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
+const PATROL: PlannerActor = { role: "daemon", via: "patrol" };
+/** These say that the card moved on: what patrols tried before is forgotten. */
+const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up"]);
+const ASK_AGAIN = (id: string) => `A patrol found your turn ended with nothing reported on ${id}. Report now: report.ask (you need the operator), report.plan-ready (a plan waits for a yes), report.finished or report.gave-up, with planner_do or your crew signal. If you are not done, go on with the task.`;
+const MERGED = "The pull request of your task is merged and nothing was reported. Check the work and report now with report.finished, or say what is left with report.ask or report.gave-up.";
 /** A step that failed goes back to the task's session; at this many failures in a row the operator decides. */
 const FIX_TRIES = 3;
 const compacting = (t: PlannerTask) => t.op?.what === "compact" && !t.op.failed;
@@ -143,6 +150,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     store.append({ at, project: t.project, task: t.id, kind, text, by });
   function save(t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at?: number): void {
     t.updatedAt = deps.now();
+    if (PROGRESS.has(kind)) delete t.repairs;
     store.put(t);
     log(t, kind, text, by, at);
   }
@@ -296,7 +304,10 @@ export function createPlannerEngine(deps: EngineDeps) {
       return who;
     }
     if (who.role === "commander") {
-      if (a.type === "task.answer" || a.type === "task.pick") no("the commander does not carry answers; the operator answers in the session's tab");
+      // t35: a dialog that a patrol sent it may be turned down, never granted.
+      const patrolled = a.type === "task.pick" && !!store.meta(project).patrol?.sent?.cards.some((c) => c.task === a.id && c.cause === "dialog");
+      if (a.type === "task.pick" && patrolled && !declinesOnly(a.option)) no("the commander picks only an option that declines, written out in words; anything that grants is the operator's");
+      if (a.type === "task.answer" || (a.type === "task.pick" && !patrolled)) no("the commander does not carry answers; the operator answers in the session's tab");
       if (a.type.startsWith("report.") || a.type === "session.take") no("the commander holds no task");
       if (a.type === "chat.ask") no("only the operator asks in the chat");
       // Going on with a Done that stopped pushes or merges: as much the operator's as the Done itself.
@@ -443,6 +454,10 @@ export function createPlannerEngine(deps: EngineDeps) {
         setMode(project, "patrol", by);
         return { message: `Saved. ${says}. No review step is left, so the mode went back to Patrol.` };
       }
+      case "patrol.run":
+        if (modeOf(project) === "manual") throw new Error(`${project} is on Manual, where nothing is patrolled. Turn it to Patrol or Automatic first`);
+        effects.push({ kind: "patrol", project });
+        return { message: "A patrol starts. What it finds shows on the board." };
       case "chat.ask":
         store.append({ at: deps.now(), project, kind: "chat.asked", text: a.text, by });
         effects.push({ kind: "chat", project, text: a.text });
@@ -556,7 +571,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `You hold ${t.id} as its ${a.as}. End your turn now: this session restarts in place, with the same conversation, into the ${a.as} role.`, task: t };
   }
 
-  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" | "settings.set" | "workflow.save" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" | "settings.set" | "workflow.save" | "patrol.run" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     const ended = t.stage === "done" || t.stage === "dropped";
     /** Queue the background work; for one outside setup and closing, the record says it is on. */
     const reopening = () => t.op?.what === "reopen" && !t.op.failed;
@@ -822,6 +837,12 @@ export function createPlannerEngine(deps: EngineDeps) {
         t.parked = { at: deps.now(), reason: a.reason, by };
         save(t, "task.parked", `Parked: ${a.reason}`, by);
         return { message: `${t.id} is parked: automatic mode leaves it alone until the operator does something with it.`, task: t };
+      }
+      case "task.tell": {
+        if (!t.holder || !live(t)) throw new Error(`the session of ${t.id} is not open; resume it with the message instead (task.resume)`);
+        message(t, "note", by.role === "commander" ? "commander" : "operator", a.text, by);
+        save(t, "session.asked", `Told ${holderSays(t)}: ${a.text}`, by);
+        return { message: `${t.id}: the message is on its way to ${holderSays(t)}.`, task: t };
       }
       case "report.decided": {
         (t.decided ??= []).push({ at: deps.now(), choice: a.choice, picked: a.picked, why: a.why, ...(a.undo ? { undo: a.undo } : {}) });
@@ -1370,6 +1391,41 @@ export function createPlannerEngine(deps: EngineDeps) {
   };
 
   const internal = {
+    /** t35: a patrol's own try at a finding. Counted before it is made, so a refusal counts too. */
+    repair(project: string, id: string, cause: PlannerPatrolCause): PlannerEffect[] {
+      const t = need(project, id);
+      const effects: PlannerEffect[] = [];
+      (t.repairs ??= {})[cause] = { ...t.repairs[cause], n: (t.repairs[cause]?.n ?? 0) + 1, at: deps.now() };
+      const closed = !!t.holder && ["closed", "failed", "stalled"].includes(deps.view(t).light);
+      const resume = (message: string) => { taskAction(t, { type: "task.resume", id, message }, PATROL, effects); };
+      const did = (what: string) => save(t, "patrol.repaired", `Patrol: ${what}`, PATROL);
+      if (cause === "no-report" || cause === "silent") {
+        message(t, "nudge", "patrol", ASK_AGAIN(id));
+        t.nudge = { at: deps.now() };
+        did("asked its session for the missing report");
+      } else if (cause === "session-gone") {
+        did(`reopens ${holderSays(t)}`);
+        resume("Your session had stopped. Go on from where you were, and report when you are done or need something.");
+      } else if (cause === "merged-unreported") {
+        did("told its session to report the merged pull request");
+        if (closed) resume(MERGED); else { message(t, "note", "patrol", MERGED); store.put(t); }
+      } else if (cause === "not-delivered" && closed) {
+        did(`reopens ${holderSays(t)} to send what did not arrive`);
+        delete t.op;
+        resume("A message to you did not arrive. It is above; go on.");
+      } else {
+        did(cause === "not-delivered" ? "sends the message again" : "tries the failed action again");
+        taskAction(t, { type: "task.retry", id }, PATROL, effects);
+      }
+      return effects;
+    },
+    /** The commander got this one: it is not sent again until the card makes progress. */
+    patrolTold(project: string, id: string, cause: PlannerPatrolCause): void {
+      change(project, id, (t) => {
+        (t.repairs ??= {})[cause] = { n: 0, at: deps.now(), ...t.repairs[cause], told: deps.now() };
+        store.put(t);
+      });
+    },
     /** A crew is being started by a session or the CLI: its task exists before it does. */
     crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: PlannerActor; internal?: boolean }): PlannerTask {
       let t: PlannerTask;
@@ -1498,6 +1554,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (last && (last.at > at || (last.at === at && last.text === word))) return; // recorded already
         t.operatorPrompt = { at, text: word };
         delete t.nudge;
+        delete t.repairs;
         if (t.gaveUp && t.gaveUp.at < at) delete t.gaveUp;
         if (t.question && t.question.askedAt < at) answered(t, text, { role: "operator", via: "tab", word }, at);
         else store.put(t);

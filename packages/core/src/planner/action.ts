@@ -35,6 +35,8 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.due": { id: "string", due: "nullable-day" },
   "report.plan-ready": { id: "string", note: "text", "path?": "string", "proto?": "string", "handoff?": "text" },
   "task.park": { id: "string", reason: "text" },
+  "task.tell": { id: "string", text: "text" },
+  "patrol.run": {},
   "report.ask": { id: "string", question: "text", "mustWait?": "bool" },
   "report.decided": { id: "string", choice: "text", picked: "text", why: "text", "undo?": "text" },
   "report.pass-up": { id: "string", "note?": "text" },

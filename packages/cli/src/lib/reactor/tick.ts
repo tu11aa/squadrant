@@ -17,6 +17,8 @@ export interface ReactorTickOpts {
   isOpen: (project: string) => Promise<boolean>;
   appendCaptainMessage: (project: string, text: string) => Promise<number>;
   isDelivered: (project: string, seq: number) => Promise<boolean>;
+  /** t35: the pull requests of a project whose updates the daemon acts on itself. */
+  quiet?: (project: string) => string[];
   sources: ReactorSource[];
   /** Own-topic lookup; default realGh.repoOf. */
   repoOf?: (cwd: string) => Promise<string>;
@@ -226,6 +228,7 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
         labels,
         isDelivered: o.isDelivered,
         appendCaptainMessage: o.appendCaptainMessage,
+        ...(o.quiet ? { quiet: o.quiet(p.name) } : {}),
       });
       for (const [source, n] of Object.entries(expired)) {
         if (n > 0) log(`${p.name}: up to ${n} ${labels[source] ?? source} events expired before delivery`);

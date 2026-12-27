@@ -77,13 +77,13 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.done`
   - packages/agents/src/headless-launcher.ts:92
   - packages/cli/src/commands/crew-control.ts:340
-  - packages/cli/src/commands/task.ts:77
+  - packages/cli/src/commands/task.ts:78
   - packages/core/src/crew-signal.ts:64
   - packages/core/src/planner/auto-run.ts:108
-  - packages/core/src/planner/engine.ts:1124
+  - packages/core/src/planner/engine.ts:1165
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:352
-  - packages/web/src/planner/client.ts:141
+  - packages/shared/src/planner.ts:371
+  - packages/web/src/planner/client.ts:145
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122
   - packages/agents/src/codex/normalize.ts:78
@@ -130,7 +130,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1103
   - packages/core/src/crew-spawn.ts:1275
-  - packages/core/src/daemon/planner.ts:36
+  - packages/core/src/daemon/planner.ts:38
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:856
   - packages/core/src/daemon/reduce.ts:858
@@ -161,7 +161,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:732
   - packages/cli/src/squadrantd.ts:564
   - packages/cli/src/squadrantd.ts:595
-  - packages/cli/src/squadrantd.ts:770
+  - packages/cli/src/squadrantd.ts:771
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
   - packages/cli/src/commands/crew-control.ts:130

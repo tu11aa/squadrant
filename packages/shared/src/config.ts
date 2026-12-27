@@ -333,6 +333,7 @@ export interface SquadrantConfig {
       morningAt?: string; eveningAt?: string;
       /** t35: at most this many sessions at work on this machine before automatic mode starts another (3), and whether it keeps the machine awake (true). */
       automatic?: { sessions?: number; keepAwake?: boolean; waitMinutes?: number };
+      /** t35: how often a patrol looks for hanging work (30), and how long one may take before it is killed (120). */
       patrol?: { everyMinutes?: number; limitSeconds?: number };
     };
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */

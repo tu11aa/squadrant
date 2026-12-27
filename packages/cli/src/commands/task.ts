@@ -9,6 +9,7 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
+import { lookForHanging } from "../lib/planner-patrol.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
 
@@ -90,6 +91,8 @@ verb(taskCommand, "decided <id> <choice>", "(captain, crew) A choice you made fo
   return given({ type: "report.decided" as const, id: a[0], choice: a[1], picked: s(o, "picked")!, why: s(o, "why")!, undo: s(o, "undo") });
 }, [["--picked <text>", "what you picked"], ["--why <text>", "why"], ["--undo <text>", "how the operator takes it back"]]);
 verb(taskCommand, "park <id> <reason>", "Automatic mode leaves this card alone until you do something with it", (a) => ({ type: "task.park", id: a[0], reason: a[1] }));
+verb(taskCommand, "tell <id> <text>", "A message to the card's live session, from the commander or you (a closed one: resume it with the message)", (a) => ({ type: "task.tell", id: a[0], text: a[1] }));
+verb(taskCommand, "patrol", "Run a patrol now: hanging work is looked for and repaired (not on Manual)", () => ({ type: "patrol.run" }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
   ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder or report of the live check"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
@@ -175,6 +178,13 @@ const hidden = (usage: string, run: (project: string, id: string, extra: string)
     if (typeof out === "string") await new Promise<void>((r) => process.stdout.write(`${out}\n`, () => r()));
     process.exit(0);
   });
+// t35: one patrol's looking. It prints one line the daemon reads.
+taskCommand.command("_patrol <projects...>", { hidden: true }).action(async (projects: string[]) => {
+  if (!process.env[PLANNER_INTERNAL_ENV]) throw new Error("only the daemon runs this; use 'squadrant task patrol'");
+  const line = JSON.stringify(await lookForHanging(projects));
+  await new Promise<void>((r) => process.stdout.write(`${line}\n`, () => r()));
+  process.exit(0);
+});
 hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));

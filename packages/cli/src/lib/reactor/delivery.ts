@@ -107,6 +107,8 @@ export async function deliverProject(o: {
   labels: Record<string, string>;
   isDelivered(project: string, seq: number): Promise<boolean>;
   appendCaptainMessage(project: string, text: string): Promise<number>;
+  /** t35: pull requests somebody else takes care of; what is about them is read and not sent. */
+  quiet?: string[];
 }): Promise<{ sent: boolean; expired: Record<string, number> }> {
   const existing = await readCursorFile(o.stateRoot, o.project);
   if (existing?.pending && !(await o.isDelivered(o.project, existing.pending.mailboxSeq))) {
@@ -125,7 +127,9 @@ export async function deliverProject(o: {
   if (cursor.pending) {
     cursor = { acked: { ...cursor.acked, ...cursor.pending.upTo }, since: cursor.since };
   }
-  const { events, expired } = collect(cursor, o.topicsBySource, pools);
+  const { events: all, expired } = collect(cursor, o.topicsBySource, pools);
+  const about = (url: string, pr: string) => url === pr || (url.startsWith(pr) && /^[/#?]/.test(url.slice(pr.length)));
+  const events = all.filter((e) => !o.quiet?.some((pr) => !!e.url && about(e.url, pr)));
   if (events.length === 0) {
     await writeCursorFile(o.stateRoot, o.project, { acked: { ...cursor.acked, ...heads }, since: cursor.since });
     return { sent: false, expired };

@@ -58,6 +58,9 @@ function unchecked(t: PlannerTask): string | undefined {
   return c.liveCheckOlder ? "its live check is older than its last commit" : undefined;
 }
 
+/** What the commander may do after a patrol, as the history names it. */
+const PATROL_ACTS: ReadonlySet<PlannerEvent["kind"]> = new Set(["session.asked", "setup.retried", "task.parked"]);
+
 export function reportText(i: ReportInput): string {
   const { run } = i;
   const section = (head: string, lines: string[]) => (lines.length ? [`### ${head}`, "", ...lines.map((l) => `- ${l}`), ""] : []);
@@ -76,6 +79,10 @@ export function reportText(i: ReportInput): string {
     out.push(...section("Waiting for you", waits.map(({ t, says, w }) => `${ref(t)}: ${stop(says)}${w?.where ? ` Answer in ${w.where}` : ""}`)));
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", rest.map((t) => `${ref(t)}: ${t.stage === "backlog" ? `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}` : t.finishing ? "its steps run" : "at work"}`)));
     out.push(...section("Not checked", seen.flatMap((t) => { const why = unchecked(t); return why ? [`${ref(t)}: ${why}`] : []; })));
+    out.push(...section("Patrol", [...done, ...waits.map((x) => x.t), ...rest].flatMap((t) => [t, ...i.tasks.filter((c) => c.project === t.project && c.parent === t.id)]).flatMap((t) => of(t).flatMap((e) => {
+      if (e.by.via === "patrol") return [`${ref(t)}: ${stop(e.text.replace(/^Patrol: /, ""))}`];
+      return e.by.role === "commander" && PATROL_ACTS.has(e.kind) ? [`${ref(t)}: the commander: ${stop(e.text)}`] : [];
+    }))));
     out.push(goal.state === "open" ? "The goal is not marked reached: that is yours to say." : `The goal is ${goal.state}.`, "");
   }
   return out.join("\n");

@@ -94,6 +94,10 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
   });
   let running: { at: number; ids: Set<string> } | undefined;
   return {
+    patrolCommand(projects) {
+      const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+      return `${PLANNER_INTERNAL_ENV}=1 exec ${[process.execPath, o.cliBin, "task", "_patrol", ...projects].map(q).join(" ")}`;
+    },
     runs(sessionId) {
       if (!running || Date.now() - running.at >= SESSIONS_FRESH_MS) running = { at: Date.now(), ids: new Set(runningClaudeSessions(alive).map((s) => s.sessionId)) };
       return running.ids.has(sessionId);

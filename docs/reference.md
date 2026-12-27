@@ -1130,6 +1130,31 @@ Only starting is limited to the active goal; cards that are at work are decided 
 |---|---|
 | `defaults.planner.automatic.sessions` | 3 |
 | `defaults.planner.automatic.keepAwake` | `true` |
+| `defaults.planner.patrol.everyMinutes` | 30 |
+| `defaults.planner.patrol.limitSeconds` | 120 |
+
+##### The patrol
+
+In **Patrol** and **Automatic** hanging work is looked for and repaired. A patrol runs every `everyMinutes`, at once after a wake when one is overdue, and on "Run now" (`squadrant task patrol`, action `patrol.run`: the operator and the commander; refused on Manual). The daemon starts a sub-process (`task _patrol`, `planner/patrol.ts` for the rules) that reads the board, the process list, when each session last wrote its transcript (Claude) and GitHub, prints what hangs and changes nothing. It is killed with its whole process group after `limitSeconds`, never runs twice at once, and the daemon goes on meanwhile. Each finding is checked against the records again before anything is done. When it was last run is kept in the project's `meta.json`; none runs in the first minute after a daemon start. Three failed patrols in a row give one notice.
+
+| Finding | What a script does first, at most twice per card and cause | Then |
+|---|---|---|
+| `no-report`: a turn ended with nothing reported and nothing pending (crews too; also after an API error) | asks for the report | commander |
+| `silent`: a captain is still silent after it was asked | asks once more (once) | commander |
+| `session-gone`: the session is closed, failed or stalled | reopens it with what it missed | commander |
+| `action-failed`: a start or another action failed | tries it again | commander |
+| `not-delivered`: a message did not arrive | sends it again, reopening the session if needed | commander |
+| `merged-unreported`: the pull request is merged and nobody reported | tells the session to report | commander |
+| `dialog`: a dialog is open for more than 10 minutes | nothing | commander |
+| `no-life`: at work, and no sign of life for an hour | nothing | commander |
+
+Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
+
+**Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing.
+
+**The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Patrol. A card that still hangs at a later patrol after the commander looked is parked on Automatic too: it would hold its goal and the goals behind it. The daemon starts no commander.
+
+On Automatic the daemon also keeps GitHub updates about the pull requests of cards in the run off the commander's mailbox. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
 
 #### When a command fails
 
