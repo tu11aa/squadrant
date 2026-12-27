@@ -27,7 +27,8 @@ export const AUTO_STYLE = String.raw`
 .rrow .phs{margin-top:6px}
 .rrow .rb{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:300px}
 #addrun{border:1px solid var(--line);border-radius:8px;background:var(--s1);color:inherit;padding:4px 8px;max-width:100%}
-.kv{display:grid;grid-template-columns:260px 110px minmax(0,1fr);gap:10px 14px;align-items:center;font-size:13.5px}
+.kv{display:grid;grid-template-columns:260px 110px minmax(0,1fr);gap:10px 14px;align-items:center;font-size:13.5px;margin-top:8px}
+.kv>span:not(.h){white-space:nowrap}
 .kv .h{color:var(--ink2);font-size:12.5px}
 .in{width:74px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:var(--s1);color:inherit}
 .sw{position:relative;width:38px;height:22px;border-radius:999px;border:0;background:var(--ink3);padding:0}
@@ -56,5 +57,5 @@ export const AUTO_STYLE = String.raw`
 .ri dt{color:var(--ink3)}.ri dd{margin:0;overflow-wrap:anywhere}
 .ri p{margin:4px 0 0;color:var(--ink2);font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
 .yours{font:650 13.5px var(--round);margin:14px 0 0;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--s1));color:var(--warn-text)}
-@media (max-width:860px){.modes,.two2,.tiles{grid-template-columns:minmax(0,1fr)}.tiles{grid-template-columns:1fr 1fr}.kv{grid-template-columns:minmax(0,1fr) 90px}.kv .h{grid-column:1/-1}.rrow{grid-template-columns:26px minmax(0,1fr)}.rrow .rb{grid-column:2;justify-content:flex-start}.views{margin-left:0}}
+@media (max-width:860px){.modes,.two2,.tiles{grid-template-columns:minmax(0,1fr)}.tiles{grid-template-columns:1fr 1fr}.kv{grid-template-columns:minmax(0,1fr) 112px}.kv>span:not(.h){white-space:normal}.kv>label+span{white-space:nowrap!important}.kv .h{grid-column:1/-1}.rrow{grid-template-columns:26px minmax(0,1fr)}.rrow .rb{grid-column:2;justify-content:flex-start}.views{margin-left:0}}
 `;
