@@ -13,7 +13,7 @@ The planner can now work while you are away. A project has a mode: Manual, Patro
 
 **Upgrade:** run `squadrant update`. A commander and captains that are already open keep their old instructions until you restart them.
 
-**To use Automatic:** the project's `done.yaml` needs a review step before review (`squadrant commander add-review --project <project>`), a goal needs a plan in phases, and the goal has to be in the run (`squadrant goal include <id>`). Then `squadrant commander mode automatic <project>`. Under Automatic the daemon says "done" for you, so your project's Done steps run without asking you, a merge included if that is what they do.
+**To use Automatic:** the project's `done.yaml` needs a review step before review (`squadrant commander add-review --project <project>`), a goal needs a plan in phases, and the goal has to be in the run (`squadrant goal include <id>`). Then `squadrant commander mode automatic --project <project>`. Under Automatic the daemon says "done" for you, so your project's Done steps run without asking you, a merge included if that is what they do.
 
 ### Added
 
