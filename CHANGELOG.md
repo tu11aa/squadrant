@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-26
+
+The dashboard now runs with the daemon, a task gets steps before you review it, a goal can hold a plan in phases, and the Documents tab and workspace catalog got a round of fixes.
+
+**Upgrade:** run `squadrant update`. The daemon restarts and serves the dashboard at http://127.0.0.1:7878. If you start `squadrant dashboard --web` by hand on that port, stop it, or set `defaults.dashboardPort` to another port. `defaults.dashboard: "off"` turns it off.
+
+**To use the new steps:** add a `pre-done:` list to your project's `done.yaml` (the `squadrant:done-workflow` skill writes it). Without one the steps stay as they are; `steps:` still works as the old name of `done:`.
+
+**Workspace kinds:** an existing `kinds.yaml` is never rewritten, so the new `review` kind, the new groups and the new retention reach it only through a workspace tidy. `squadrant workspace status` names what differs.
+
+### Added
+
+- **The daemon serves the web dashboard** on port 7878 (`defaults.dashboard`, `defaults.dashboardPort`). A crashed dashboard is started again; a taken port shows in `squadrant doctor` (#1301, #1351).
+- **Three stages for a finished task:** the local gate, your project's steps before review (`pre-done`), then the steps of Done. A failed step goes back to the task's session, with the step, its output and the conflicting files. Conflicts with the base branch are found early, and new worktrees start on the newest base (#1357, #1358).
+- **A card can hold a related card, a local file or folder, and a prototype** (#1358).
+- **A goal holds a plan in phases.** `squadrant goal order` says which tasks start first, run side by side or wait; `squadrant goal start` starts the next phase (#1342, #1356).
+- **Card numbers and a board search** on the Planner tab (#1354).
+- **Open in Finder and Delete** in the Documents tab. Delete asks first and then removes the file from disk for good, without the Trash (#1359).
+- **A module can declare its own document folder.** The planner's task results and daily logs now show in the Documents tab; a root takes an optional `skip` pattern (#1336, #1349).
+- **A plain Claude session inside a project folder** gets the workspace hooks too: the session-start lines and the one question about an unsorted document. `defaults.documentTurnCheck: "off"` turns the question off (#1339, #1346).
+- **A notice when `kinds.yaml` is behind the default kinds** (#1340, #1352).
+- **A short guide for picking a document kind** in the workspace skill (#1348).
+
+### Changed
+
+- **Retention can have two stages: hide, then delete list.** With the default kinds, `backup` is hidden after 90 days and listed for deletion after 180, and `plan` is hidden 30 days after it is closed or a year after its last change. Nothing is deleted by itself (#1334, #1347).
+- **Kinds are grouped by time, and `review` is its own kind.** The captain session registry moved to the state folder (#1338, #1345).
+
+### Fixed
+
+- **A reopened card goes back to the captain or crew that held it,** with its conversation, instead of always getting a new captain (#1355).
+- **The Documents tab no longer freezes the dashboard** while it checks the disk (#1337, #1343).
+- **Four workspace catalog defects:** a document lost its author when a turn ended on a question, `workspace new` added a date twice, a deleted unsorted file stayed in the inbox, and `supersede` took only ids (#1330, #1344).
+
 ## [0.47.0] - 2026-12-25
 
 The planner after its first days of use: "finished" is now checked, "done" can run your project's own steps, and any Claude session can become a captain. Outside the planner, a held message is no longer counted as delivered.
