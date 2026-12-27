@@ -9,6 +9,7 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
+import { lookForHanging } from "../lib/planner-patrol.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { squadrantdCall } from "./crew-control.js";
 
@@ -177,6 +178,13 @@ const hidden = (usage: string, run: (project: string, id: string, extra: string)
     if (typeof out === "string") await new Promise<void>((r) => process.stdout.write(`${out}\n`, () => r()));
     process.exit(0);
   });
+// t35: one patrol's looking. It prints one line the daemon reads.
+taskCommand.command("_patrol <projects...>", { hidden: true }).action(async (projects: string[]) => {
+  if (!process.env[PLANNER_INTERNAL_ENV]) throw new Error("only the daemon runs this; use 'squadrant task patrol'");
+  const line = JSON.stringify(await lookForHanging(projects));
+  await new Promise<void>((r) => process.stdout.write(`${line}\n`, () => r()));
+  process.exit(0);
+});
 hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));

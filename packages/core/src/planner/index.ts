@@ -16,3 +16,5 @@ export * from "./readme.js";
 export * from "./power.js";
 export * from "./report.js";
 export * from "./auto-run.js";
+export * from "./patrol.js";
+export * from "./patrol-run.js";
