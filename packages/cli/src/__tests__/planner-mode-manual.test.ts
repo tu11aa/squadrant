@@ -23,7 +23,7 @@ async function life(before: object[]) {
     stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), config: () => config, now: () => now, log: () => {}, crew: () => undefined, bind: () => {}, host: () => host, intoRole: () => {},
     activity: (k) => (up.has(k) ? { paneKey: k, agent: "claude", project: "shop", role: "task", sessionId: "x", pid: 1, procStart: null, activity: "busy", source: "hook", at: now } : undefined),
     toCommander: async (_p, t) => { out.push(`commander: ${t}`); }, toOperator: (_p, _t, t) => { out.push(`operator: ${t}`); }, morning: () => {}, crewTier: () => "alert_only",
-    power: { keep: (on) => { if (on) out.push("kept awake"); }, read: async () => { out.push("battery read"); return undefined; } },
+    power: { can: true, keep: (on) => { if (on) out.push("kept awake"); }, read: async () => { out.push("battery read"); return undefined; } },
   });
   const act = (a: object, by: object = OP) => { now += 1000; planner.act("shop", a, by); };
   const tick = async () => { for (let i = 0; i < 3; i++) { now += 11_000; planner.tick(); await new Promise((r) => setTimeout(r, 1)); } };

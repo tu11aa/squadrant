@@ -3,6 +3,8 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 
 export interface PowerState { onBattery: boolean; percent: number }
 export interface Power {
+  /** Can this machine be kept awake? */
+  can: boolean;
   /** Keep the machine awake, or let it sleep again. Asked often. macOS only; elsewhere nothing happens. */
   keep(on: boolean): void;
   /** Undefined where it cannot be told. */
@@ -21,6 +23,7 @@ export function createPower(o: { platform?: string; pid?: number; start?: (cmd: 
   const start = o.start ?? ((cmd, args) => spawn(cmd, args, { stdio: "ignore" }));
   let child: ChildProcess | undefined;
   return {
+    can: mac,
     keep(on) {
       if (!mac || on === !!child) return;
       if (!on) { const c = child; child = undefined; c?.kill(); return; }

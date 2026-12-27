@@ -55,6 +55,11 @@ export function loadWorkflow(docsRoot: string, project: string): Workflow | unde
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new Error(`${file} cannot be read: ${(e as Error).message}`);
   }
+  return parseWorkflow(text, file);
+}
+
+/** The same for a text that is not saved yet; `file` is what a refusal calls it. */
+export function parseWorkflow(text: string, file: string): Workflow {
   try {
     const y = yaml.load(text) as Record<string, unknown> | null | undefined;
     if (!y || typeof y !== "object" || Array.isArray(y)) throw new Error("it must say 'pre-done:', 'done:' or 'workflow: ignore'");

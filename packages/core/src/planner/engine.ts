@@ -8,7 +8,7 @@ import {
   captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
-  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode,
+  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES,
 } from "@squadrant/shared";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
@@ -39,6 +39,10 @@ export interface EngineDeps {
   /** What Done runs in this project; throws a sentence when the operator's file cannot be used. */
   /** The project's own steps: `pre` before the operator is asked, `steps` when they said done. Throws for a file that cannot be used. */
   workflow?(project: string): { pre?: PlannerWorkflowStep[]; steps: PlannerWorkflowStep[] } | undefined;
+  /** Write the settings of the machine; throws for one that is out of range. */
+  saveSettings?(patch: Partial<PlannerSettings>): void;
+  /** Check and write the project's done.yaml; `review`: it has a review step. */
+  saveWorkflow?(project: string, text: string, was: string): { says: string; review: boolean };
   /** At most this many sessions at work before automatic mode starts another; its captains are told. */
   cap?(): number;
   /** Keep the text for the pull request with the task; gives the path of the copy. */
@@ -63,10 +67,11 @@ const CARRIED_FOR_MS = 5 * 60_000;
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.done", "task.redo", "task.drop", "task.undo-drop", "task.accept-plan", "task.revise-plan",
-  "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go",
+  "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go", "settings.set", "workflow.save",
 ]);
 
 const MODE_NAME: Record<PlannerMode, string> = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" };
+const SETTING_NAME: Record<keyof PlannerSettings, string> = { sessions: "sessions at work at once", waitMinutes: "minutes to wait for a go", keepAwake: "keep the machine awake", patrolMinutes: "minutes between patrols" };
 const isUp = (to: PlannerMode, from: PlannerMode) => PLANNER_MODES.indexOf(to) > PLANNER_MODES.indexOf(from);
 /** What takes a parked card up again, done by the operator or the commander: it moves the work, where the others only change a field. */
 const TAKES_UP: ReadonlySet<PlannerAction["type"]> = new Set([
@@ -423,6 +428,21 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete": case "goal.reopen": case "goal.order": case "goal.start": case "goal.include": case "goal.go": case "goal.exclude":
         return goalAction(project, a, by, effects);
       case "mode.set": return setMode(project, a.mode, by);
+      case "settings.set": {
+        const { type: _t, ...patch } = a;
+        const says = Object.entries(patch).map(([k, v]) => `${SETTING_NAME[k as keyof PlannerSettings]}: ${v === true ? "on" : v === false ? "off" : String(v)}`).join(", ");
+        if (!says) throw new Error("say which setting to change");
+        deps.saveSettings!(patch);
+        store.append({ at: deps.now(), project, kind: "settings.changed", text: `Settings changed: ${says}`, by });
+        return { message: `Saved. ${says}.` };
+      }
+      case "workflow.save": {
+        const { says, review } = deps.saveWorkflow!(project, a.text, a.was);
+        store.append({ at: deps.now(), project, kind: "workflow.saved", text: `done.yaml changed: ${says}`, by });
+        if (review || modeOf(project) !== "automatic") return { message: `Saved. ${says}.` };
+        setMode(project, "patrol", by);
+        return { message: `Saved. ${says}. No review step is left, so the mode went back to Patrol.` };
+      }
       case "chat.ask":
         store.append({ at: deps.now(), project, kind: "chat.asked", text: a.text, by });
         effects.push({ kind: "chat", project, text: a.text });
@@ -536,7 +556,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `You hold ${t.id} as its ${a.as}. End your turn now: this session restarts in place, with the same conversation, into the ${a.as} role.`, task: t };
   }
 
-  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" | "settings.set" | "workflow.save" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     const ended = t.stage === "done" || t.stage === "dropped";
     /** Queue the background work; for one outside setup and closing, the record says it is on. */
     const reopening = () => t.op?.what === "reopen" && !t.op.failed;

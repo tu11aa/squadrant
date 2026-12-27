@@ -1,7 +1,10 @@
 // #1269: the markup of the Planner page: cards, drawers, the goals sidebar, dialogs. Every function returns a string
 // from the state S and the model M (client.ts, view.ts). Plain text to the build.
+import { AUTO_SCRIPT } from "./client-auto.js";
+
 export const CARD_SCRIPT = String.raw`
 var ICONS={
+ up:'<path d="M6 14l6-6 6 6"/>',down:'<path d="M6 10l6 6 6-6"/>',
  flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
  funnel:'<path d="M4 6h16M7 12h10M10 18h4"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
  inbox:'<path d="M4 13l2-8h12l2 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',play:'<path d="M7 5l12 7-12 7z"/>',hand:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/>',check:'<path d="M5 12l5 5 9-10"/>',
@@ -40,6 +43,7 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
  (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
+ o+=autoMarks(c);
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
  if(c.facts.indexOf('session-open')>=0)o+='<span class="b warn">session still open</span>';
@@ -74,7 +78,7 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[],why=c.holder&&c.holder.crewTaskId?on&&d.why:'Its options can be picked only in its tab.';
   o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
- if(c.parked&&!ended(c))o+='<div class="q"><div class="who">'+ic('hand',13)+'Parked</div><p>'+esc(c.parked.reason)+'</p><p class="told">Automatic mode leaves it alone until you do something with it.</p></div>';
+ o+=parkedHtml(c);
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
  if(c.finished&&!ended(c)&&!going(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
@@ -156,7 +160,7 @@ function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh,q:S.q.trim()},list=
 
 var PHASE={through:'finished',running:'in work',ready:'can start',waits:'waits for the phase before it'};
 /** The plan of a goal: a mark per phase, and the button that starts the one that is ready. */
-function phasesHtml(g){if(g.state!=='open'||!g.phases)return '';var go=g.phases.filter(function(p){return p.state==='ready';})[0],n=go?go.cards.filter(function(c){return c.startable;}).length:0;
+function phasesHtml(g){if(g.state!=='open'||!g.phases)return '';var go=runsItself(g)?undefined:g.phases.filter(function(p){return p.state==='ready';})[0],n=go?go.cards.filter(function(c){return c.startable;}).length:0;
  return '<div class="phs">'+g.phases.map(function(p){var d=p.cards.filter(function(c){return c.through;}).length;
   return '<span class="ph '+p.state+'" title="Phase '+p.n+', '+PHASE[p.state]+': '+esc(p.cards.map(function(c){return c.title+(c.through?' ✓':'');}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>'+
   (go?'<div class="ga"><button type="button" class="btn sm pri" data-gact="start" data-g="'+esc(goalKey(g))+'">'+ic('play',12)+'Start phase '+go.n+' · '+n+(n===1?' card':' cards')+'</button></div>':'');}
@@ -165,7 +169,7 @@ function goalChip(g){var col=hz(g)[2],k=goalKey(g);
  var n=g.linked,d=g.done,done=g.state==='reached',late=g.leftOver,on=S.goal&&goalKey(S.goal)===k,all=!done&&g.allDone;
  function ga(act,label,pri){return '<button type="button" class="btn sm'+(pri?' pri':'')+'" data-gact="'+act+'" data-g="'+esc(k)+'">'+label+'</button>';}
  var acts=late?(all?ga('reach','Mark reached',1):'')+ga('carry','Carry over',!all)+ga('letgo','Let go')+(all?'':ga('reach','Mark reached')):all?ga('reach','Mark reached',1):'';
- return '<div class="goal'+(on?' on':'')+(late?' late':'')+(done?' done':'')+'" style="--c:'+col+'" data-goal="'+esc(k)+'" data-k="goal:'+esc(k)+'" draggable="'+!done+'" tabindex="0" role="button" aria-pressed="'+!!on+'" title="Click to show only its cards. Drag a card here, or drag this goal onto a card or another period."><b>'+(done?ic('check',13):'')+'<span>'+esc(g.text)+'</span></b>'+(done?'':'<button type="button" class="gx" data-gact="edit" data-g="'+esc(k)+'" aria-label="Edit or delete this goal" title="Edit or delete">'+ic('pen',13)+'</button>')+'<div class="gm"><span class="gbar"><i style="width:'+(n?Math.round(d/n*100):0)+'%"></i></span><span>'+(n?d+'/'+n+' cards':'no cards yet')+'</span><span>'+(done?'reached':goalLeft(g))+'</span>'+(g.carried?'<span class="b warn">'+ic('roll',11)+g.carried+'</span>':'')+'</div>'+
+ return '<div class="goal'+(on?' on':'')+(late?' late':'')+(done?' done':'')+'" style="--c:'+col+'" data-goal="'+esc(k)+'" data-k="goal:'+esc(k)+'" draggable="'+!done+'" tabindex="0" role="button" aria-pressed="'+!!on+'" title="Click to show only its cards. Drag a card here, or drag this goal onto a card or another period."><b>'+(done?ic('check',13):'')+'<span>'+esc(g.text)+'</span></b>'+(done?'':'<button type="button" class="gx" data-gact="edit" data-g="'+esc(k)+'" aria-label="Edit or delete this goal" title="Edit or delete">'+ic('pen',13)+'</button>')+'<div class="gm">'+goalMark(g)+'<span class="gbar"><i style="width:'+(n?Math.round(d/n*100):0)+'%"></i></span><span>'+(n?d+'/'+n+' cards':'no cards yet')+'</span><span>'+(done?'reached':goalLeft(g))+'</span>'+(g.carried?'<span class="b warn">'+ic('roll',11)+g.carried+'</span>':'')+'</div>'+
  (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+phasesHtml(g)+
  (acts?'<div class="ga">'+acts+'</div>':'')+'</div>';}
 function goalsHtml(){
@@ -197,7 +201,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
  var tabs=(subs?[['subs','Sub-cards '+subs]]:[]).concat([['docs','Documents '+docs.length],['msgs','Messages'],['hist','History']]);
  var body=tab==='subs'?kidsBody(kids,gone):!full?'':tab==='docs'?docsBody(docs,c):tab==='msgs'?msgsBody(full):histBody(full);
  return side(c.title,(up?'<a class="crumb" href="#" data-close="1">‹ Back to '+esc(up.title)+'</a>':'')+'<h2>'+esc(c.title)+'</h2>'+badges(c),
-  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+movingHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+
+  (text?'<p class="desc">'+esc(long?text.slice(0,600)+'…':text)+(long?' <a href="#" data-act="whole">Show all</a>':'')+'</p>':'')+movingHtml(c)+askHtml(c,'drawer')+actsHtml(c,'drawer')+decidedHtml(c)+
   '<dl class="rows"><dt>Session</dt><dd><span class="b p" style="--c:'+L[1]+'">'+L[0]+'</span> '+(c.holder?esc(holderName(c)+', '+(c.holder.model||c.holder.agent)):'nobody holds this card')+'</dd>'+
   (c.holder&&c.holder.sessionId?'<dt>Session id</dt><dd><span class="mono">'+esc(c.holder.sessionId)+'</span> '+btn('copy','Copy',{c:c})+'</dd>':'')+
   (c.holder?'<dt>Open it</dt><dd>'+btn('tab','Go to its tab',{c:c})+(c.light==='closed'&&!c.setup&&!ended(c)&&!(c.waiting&&c.waiting.kind==='lost')?' '+btn('resume','Resume session',{pri:1,c:c}):'')+'</dd>':'')+
@@ -282,4 +286,4 @@ function butlerHtml(){var g=grp(),p=S.bp;
  (L.length?L.map(function(m){return m.kind==='chat.asked'?'<div class="say me">'+esc(m.text)+'</div>':'<div class="say it">'+linked(m.text,p)+'</div>';}).join(''):'<div class="say it">I keep the cards of '+esc(p)+'. Ask me where you are, or tell me what to start.</div>')+
  (!butlerUp(p)?'<div class="lbl">The commander of '+esc(p)+' is not running'+(open?'; it reads this when it starts':'')+'. Start it: squadrant launch '+esc(p)+'</div>':open?'<div class="lbl">The commander is reading.</div>':'')+
  '</div><div class="bu-q">'+['Where am I?','What waits for me?','What did I finish today?'].map(function(q){return '<button type="button" class="btn sm" data-ask="'+q+'">'+q+'</button>';}).join('')+'</div><form class="bu-in" id="buf"><input id="bui" data-k="bui:'+esc(p)+'" data-draft="chat:'+esc(p)+'" value="'+esc(S.drafts['chat:'+p]||'')+'" aria-label="Message to the commander" placeholder="Ask, or say what to start" autocomplete="off"><button class="btn pri" aria-label="Send">'+ic('send',15)+'</button></form></section>';}
-`;
+` + AUTO_SCRIPT;

@@ -34,7 +34,7 @@ function setup(o: { sessions?: number; keepAwake?: boolean } = {}) {
     stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), config: () => config, now: () => s.now, log: () => {}, crew: (_p, id) => s.crews[id],
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
     bind: () => {}, host: () => host, intoRole: () => {}, toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); }, crewTier: () => "alert_only",
-    power: { keep: (on) => { s.awake = on; }, read: async () => s.battery },
+    power: { can: true, keep: (on) => { s.awake = on; }, read: async () => s.battery },
   });
   const w = { planner: make() };
   const act = (a: object, by: object = OP) => { s.now += 1000; return w.planner.door("alpha", a, by); };

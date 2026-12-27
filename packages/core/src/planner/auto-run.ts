@@ -1,6 +1,6 @@
 // t35: carries out what automatic.ts decides, keeps the record of the run, and holds starts back when the machine or
 // the model API cannot take more. Everything it changes goes through the door, as the daemon and marked automatic.
-import type { PlannerAction, PlannerGoal, PlannerRunView, PlannerTask, SessionLight } from "@squadrant/shared";
+import type { PlannerAction, PlannerGoal, PlannerRunView, PlannerSettings, PlannerTask, SessionLight } from "@squadrant/shared";
 import { AUTO_ANSWER, autoPlan, type AutoStep } from "./automatic.js";
 import { hasEnded, inSetup } from "./board.js";
 import type { TaskView } from "./engine.js";
@@ -20,7 +20,7 @@ export interface AutoRunDeps {
   act(project: string, action: PlannerAction): void;
   /** Does the project's done.yaml still have its review step? */
   reviewed(project: string): boolean;
-  settings(): { sessions: number; keepAwake: boolean };
+  settings(): Pick<PlannerSettings, "sessions" | "keepAwake">;
   power?: Power;
   toOperator(project: string, task: string | undefined, text: string): void;
 }

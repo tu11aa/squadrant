@@ -1,6 +1,6 @@
 // #1298: the planner wired to the daemon's own parts.
 import { statSync } from "node:fs";
-import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
+import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage } from "../mailbox.js";
@@ -32,6 +32,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     config: configByMtime(),
     now: () => Date.now(),
     power: createPower(),
+    saveConfig: (config) => { saveConfig(config); },
     crew: (project, id) => ctx.store.get(project, id),
     reopenCrew: (project, id) => { void ctx.d.handle({ kind: "event", project, event: { type: "task.reopened", id, awaitingInput: true } }).catch((e: Error) => log(`planner: the record of crew ${id} was not reopened: ${e.message}`)); },
     activity: (key) => ctx.activity.get(key),

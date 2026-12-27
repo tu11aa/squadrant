@@ -6,7 +6,7 @@ import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
+  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView,
 } from "@squadrant/shared";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
@@ -18,12 +18,13 @@ import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
-import { createPlannerEngine, DEFAULT_CAP, type PlannerEffect } from "./engine.js";
+import { createPlannerEngine, type PlannerEffect } from "./engine.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
 import type { Power } from "./power.js";
+import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, withSettings, workflowView } from "./settings.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
@@ -106,6 +107,8 @@ export interface PlannerDeps {
   verifyGate?(project: string): VerifyGatePolicy;
   /** t35: keeps the machine awake while automatic mode has something to do. */
   power?: Power;
+  /** Write the operator's config. */
+  saveConfig?(config: SquadrantConfig): void;
 }
 
 const JUDGE_TIMEOUT_MS = 10 * 60_000;
@@ -219,7 +222,9 @@ export function createPlanner(deps: PlannerDeps) {
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
     },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
-    cap: () => sessionCap(),
+    cap: () => plannerSettings(deps.config()).sessions,
+    saveSettings: (patch) => { if (!deps.saveConfig) throw new Error("this daemon cannot change the config"); deps.saveConfig(withSettings(deps.config(), patch)); },
+    saveWorkflow: (project, text, was) => { const w = saveWorkflowText(deps.docsRoot, project, text, was); return { says: saysWorkflow(w), review: !!w.pre?.some((s) => s.review) }; },
     rolls(t) {
       const h = t.holder;
       if (!deps.plugin?.() || !h?.side) return false;
@@ -229,12 +234,11 @@ export function createPlanner(deps: PlannerDeps) {
     },
   });
   const { internal } = engine;
-  const sessionCap = () => Math.max(1, deps.config().defaults.planner?.automatic?.sessions ?? DEFAULT_CAP);
   const auto = createAutoRun({
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
-    settings: () => ({ sessions: sessionCap(), keepAwake: deps.config().defaults.planner?.automatic?.keepAwake ?? true }),
+    settings: () => plannerSettings(deps.config()),
   });
 
   /** The card and the history have it already. The operator gets a notice; a commander or a captain who asked, a message. */
@@ -1004,6 +1008,12 @@ export function createPlanner(deps: PlannerDeps) {
   return {
     enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
+    /** t35: what the Settings tab shows of a project besides the board. */
+    async settings(project: unknown): Promise<PlannerSettingsView> {
+      const p = need(project), power = await deps.power?.read();
+      return { settings: plannerSettings(deps.config()), mac: !!deps.power?.can, ...(power ? { power } : {}), file: workflowView(deps.docsRoot, p) };
+    },
+    checkWorkflow: (project: unknown, text: string) => { need(project); return { message: checkWorkflowText(text) }; },
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */
     async tab(project: unknown, id: string, what: "options" | "show"): Promise<{ options: string[] }> {

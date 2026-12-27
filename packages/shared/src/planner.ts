@@ -321,7 +321,7 @@ export type PlannerEventKind =
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
-  | "run.started" | "run.paused" | "run.ended";
+  | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved";
 
 /** What a session says about its own work when it reports finished. */
 export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
@@ -393,6 +393,9 @@ export type PlannerAction =
   | { type: "goal.reopen"; id: string }
   // automatic mode
   | { type: "mode.set"; mode: PlannerMode }
+  | ({ type: "settings.set" } & Partial<PlannerSettings>)
+  /** The whole done.yaml of the project. `was`: the text it was edited from. */
+  | { type: "workflow.save"; text: string; was: string }
   /** Put a goal in the run, or move it there: before another one, or last. */
   | { type: "goal.include"; id: string; go?: boolean; before?: string }
   | { type: "goal.go"; id: string }
@@ -519,6 +522,19 @@ export interface PlannerBoard {
   /** The last run of each scope that had one. */
   runs?: PlannerRunView[];
 }
+/** t35: the numbers of automatic mode and the patrol; one set for the machine. */
+export interface PlannerSettings { sessions: number; waitMinutes: number; keepAwake: boolean; patrolMinutes: number }
+/** What the Settings tab shows of one project besides the board. */
+export interface PlannerSettingsView {
+  settings: PlannerSettings;
+  /** Can this machine be kept awake? */
+  mac: boolean;
+  power?: { onBattery: boolean; percent: number };
+  /** Its done.yaml. `error`: why it cannot be used. */
+  file: { path: string; text: string; pre: PlannerStepView[]; done: PlannerStepView[]; error?: string };
+}
+export interface PlannerStepView { name: string; session?: true; review?: true }
+
 /** Only for a project that is not on manual. */
 export interface PlannerModeView { is: PlannerMode; at: number; by: PlannerActor }
 

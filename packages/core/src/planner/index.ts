@@ -14,5 +14,6 @@ export * from "./runtime.js";
 export * from "./workflow.js";
 export * from "./readme.js";
 export * from "./power.js";
+export * from "./settings.js";
 export * from "./report.js";
 export * from "./auto-run.js";
