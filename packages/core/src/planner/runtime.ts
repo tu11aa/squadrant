@@ -6,7 +6,7 @@ import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView,
+  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunReport,
 } from "@squadrant/shared";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
@@ -20,6 +20,7 @@ import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
 import { createPatrol } from "./patrol-run.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { addReviewStep } from "./review-step.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
@@ -230,6 +231,8 @@ export function createPlanner(deps: PlannerDeps) {
     cap: () => plannerSettings(deps.config()).sessions,
     saveSettings: (patch) => { if (!deps.saveConfig) throw new Error("this daemon cannot change the config"); deps.saveConfig(withSettings(deps.config(), patch)); },
     saveWorkflow: (project, text, was) => { const w = saveWorkflowText(deps.docsRoot, project, text, was); return { says: saysWorkflow(w), review: !!w.pre?.some((s) => s.review) }; },
+    waitMinutes: () => plannerSettings(deps.config()).waitMinutes,
+    addReview: (project) => addReviewStep(deps.docsRoot, project),
     rolls(t) {
       const h = t.holder;
       if (!deps.plugin?.() || !h?.side) return false;
@@ -240,6 +243,8 @@ export function createPlanner(deps: PlannerDeps) {
   });
   const { internal } = engine;
   const auto = createAutoRun({
+    saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked,
+    askCommander: (project, text) => forget(deps.toCommander(project, text), `asking the commander for a goal check in ${project}`),
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
@@ -435,6 +440,8 @@ export function createPlanner(deps: PlannerDeps) {
       return;
     }
     if (e.kind === "patrol") { patrol.now(e.project); return; }
+    if (e.kind === "notice") { deps.toOperator(e.project, undefined, e.text); return; }
+    if (e.kind === "report") { auto.rewrite(e.project); return; }
     const { project, task: id } = e;
     const host = deps.host();
     switch (e.kind) {
@@ -843,7 +850,7 @@ export function createPlanner(deps: PlannerDeps) {
       tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
     const patrols = patrol.view(names);
-    return { ...b, ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+    return { ...b, goals: b.goals.map((g) => auto.waitsUntil(g)), ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
 
   function writeLog(project: string, day: Day): string {
@@ -1047,6 +1054,8 @@ export function createPlanner(deps: PlannerDeps) {
       const p = need(project), power = await deps.power?.read();
       return { settings: plannerSettings(deps.config()), mac: !!deps.power?.can, ...(power ? { power } : {}), file: workflowView(deps.docsRoot, p) };
     },
+    /** The last run of a goal scope, for the Report view. */
+    runReport: (scope: string): PlannerRunReport | { run: null } => (projects().some((p) => scopeOf(p) === scope) ? auto.reportOf(scope) : undefined) ?? { run: null },
     checkWorkflow: (project: unknown, text: string) => { need(project); return { message: checkWorkflowText(text) }; },
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */
@@ -1065,7 +1074,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
+      return { task: t, brief: taskBrief(t, { local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),

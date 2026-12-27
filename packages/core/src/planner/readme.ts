@@ -70,6 +70,20 @@ pre-done:
     timeout: 20m
 \`\`\`
 
+### The standard review step
+
+\`squadrant commander add-review --project <project>\` puts it first under \`pre-done:\` and keeps the file as it was in \`done.yaml.bak\`:
+
+\`\`\`yaml
+pre-done:
+  - name: Review by a fresh agent
+    run: "\"\${SQUADRANT_CLI:-squadrant}\" task review"
+    timeout: 20m
+    review: true
+\`\`\`
+
+A fresh agent without a tab reads the diff against the base, the card, its "done when", its plan and the recorded decisions. It fails the step only for a requirement that is not met or a real defect. It is \`defaults.roles.reviewer\` in the config, else the crew's agent and model (Claude, Codex or OpenCode).
+
 ### Example: a team project, ask for a review at Done
 
 \`\`\`yaml

@@ -30,6 +30,8 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 
 Work without commits (research, a plan) needs none of this.
 
+**Done when.** A card can carry a "Done when:" line. The work is finished when that is true; check it before you report. A step before review may be a review by a fresh agent, which holds the diff against that line.
+
 **After "finished": the steps before review.** When the report is taken, the project's own steps may run before the operator is asked: push, a draft pull request, the checks, a review. You wait; there is nothing to report meanwhile. **If a step fails you are told**, with the step, the end of its output, the file with all of it, and the files that conflict when the base moved. That message is your work order: solve it in your worktree and report finished again, with the same fields. Everything then runs from the start. If nothing has to change on your side (an outage), just report again. If you cannot solve it, `report.ask` or `report.gave-up`. The same happens when a step of Done fails after the operator said done: their "done" stands, and Done goes on by itself once the work passed again, so do not ask for it a second time. At the third failure in a row the operator decides.
 
 **A step for you.** A project's step can be an instruction for your session, before review or at Done. The message says which. Do only that, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
@@ -42,6 +44,7 @@ Work without commits (research, a plan) needs none of this.
 - Answer your crews yourself. Pass a question up only when it must wait in the same sense.
 - Open no question dialog and no other prompt: nobody answers it.
 - "Finished" needs the same as ever. You still never say "done": automatic mode does, after the project's review.
+- **A card built on a reading** (your brief says the planner was not sure): build that reading, say in your report that it is one, and push nothing and open no pull request. The operator looks at it first.
 - What the operator types in this tab comes before all of this.
 
 **A prototype with the plan.** When the task changes what the operator sees, show a prototype with the plan: build it at the path `squadrant workspace new --kind proto --project <project> --title "<title>"` prints (a page, or a folder with an `index.html`) and pass it as `proto`.

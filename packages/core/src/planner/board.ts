@@ -87,7 +87,7 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   if (stuck) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
   // While Done is being carried out only a step that was given to the session can need its session, or the operator.
   if (t.finishing && !sessionStep(t)) return undefined;
-  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.finished.note, t.finished.at);
+  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.unsure ? `${t.finished.note}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : t.finished.note, t.finished.at);
   if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
   if (t.parked) return at("parked", t.parked.reason, t.parked.at);
   // A dialog in the tab. A question a crew asked its captain is not one.

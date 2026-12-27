@@ -1103,6 +1103,21 @@ Turning it up is the operator's word; the commander may turn it down. Automatic 
 
 **The run** is a list of goals in order: `goal include <id> [--go] [--before <id>]`, `goal go <id>`, `goal exclude <id>`. A goal needs a [plan in phases](#the-plan-of-a-goal-1342) before it may go. Goals belong to a group, so does the list; each card follows the mode of its own project.
 
+**"Done when"** (`doneWhen`) and **unsure** (`unsure: { why, reading }`) are fields of a card, set at `task.create` or `task.edit` by the operator or the commander (`task add|edit --done-when … --unsure … --reading …`, `none` removes). The session gets them with its brief, and a message when they change.
+
+**Planning a goal.** The commander includes the goal, starts a planning agent with the skill [`goal-planning`](../plugin/skills/goal-planning/SKILL.md), writes its answer into the records and sends `goal.propose { id, order, safer }`: the plan, and a safer plan over the same cards. It needs no word, it decides nothing, and it is refused for a goal that is not in the run or may go already. The operator gets one notice with the phases, the unsure cards and how to say go. "Go" (`goal go`, or `goal include --go`) also clears the unsure marks.
+
+**No answer.** In Automatic, `waitMinutes` after the proposal (counted from when the mode went up, if that is later) the daemon writes the safer plan and lets the goal go, marked `run.saferSince`; the board shows `run.waitsUntil` until then, and the machine is kept awake. A goal that had phases and got no proposal runs with those. A goal with neither waits, is listed as "no plan was made" and holds nobody. Under the safer plan:
+
+- one card of the goal at a time, whatever the cap says, sure cards before unsure ones;
+- a parked card holds only the phases after it;
+- an **unsure** card is built with the planner's reading, runs only the `review: true` step before review, pushes nothing and waits for the operator. The next unsure card starts when this one is finished. When the operator says done on it, the steps that were left out run first, then Done;
+- a go that comes later lifts all of this; the plan stays the safer one.
+
+**Goal check.** When nothing in a goal that ran can move any more, the daemon asks the commander once to have a subagent check the combined result against the "done when" lines. `goal.check { id, verdict, text }` (commander; `met`, `partly`, `not met`) is kept on the goal's run and written into the report. The goal is never marked reached by this.
+
+**The review step.** `squadrant commander add-review` (`workflow.add-review`, the operator's word) puts it first under `pre-done:`. It runs `squadrant task review`: a fresh agent without a tab, read-only as far as its CLI allows (Claude: only Read, Grep and Glob, no hooks, no MCP servers; Codex: a read-only sandbox; OpenCode: its plan agent; Gemini has no headless adapter and cannot review), with the diff, the card, its "done when", plan and recorded decisions. It exits 1 with the findings, or with a sentence that says it is not about the work when the agent did not answer. A step can name the CLI of the daemon that runs it with `$SQUADRANT_CLI`. Agent and model: `defaults.roles.reviewer`, else `defaults.roles.crew`.
+
 **What is decided**, on the daemon's tick, by rule (`planner/automatic.ts`) and through the same door as everything else, as `{ role: "daemon", via: "automatic" }`, never as the operator's word:
 
 | When | It does |
@@ -1111,7 +1126,7 @@ Turning it up is the operator's word; the commander may turn it down. Automatic 
 | a plan is ready | accepts it |
 | a session asks the operator | tells it to take its own recommended option and to record it (`report.decided`); the fourth time it asks, the card is parked |
 | the question is marked `mustWait` (a crew: it starts with `MUST WAIT:`), or a captain passed a crew's question up | parks the card |
-| the work is finished and the steps before review are through | says done; the project's Done steps run. Work without code is done with no steps, and listed |
+| the work is finished and the steps before review are through (never an unsure card) | says done; the project's Done steps run. Work without code is done with no steps, and listed |
 | a session gave up, a step stopped for the operator, or the door refused the decision | parks the card with the reason |
 
 Only starting is limited to the active goal; cards that are at work are decided for in every goal that may go. The next phase starts when the phase is **done**, not finished: its worktrees are cut from a base that has the work.
@@ -1155,6 +1170,8 @@ Not a finding: a parked card (and its children), a card in the backlog, done or 
 **The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Patrol. A card that still hangs at a later patrol after the commander looked is parked on Automatic too: it would hold its goal and the goals behind it. The daemon starts no commander.
 
 On Automatic the daemon also keeps GitHub updates about the pull requests of cards in the run off the commander's mailbox. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
+| `defaults.planner.automatic.waitMinutes` | 15 |
+| `defaults.roles.reviewer` | the crew's |
 
 #### When a command fails
 

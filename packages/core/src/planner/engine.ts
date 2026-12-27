@@ -8,13 +8,13 @@ import {
   captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
-  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
+  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause,
 } from "@squadrant/shared";
 import { declinesOnly } from "./patrol.js";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
-import { planLines } from "./brief.js";
+import { planLines, unsureSays } from "./brief.js";
 import type { PlannerStore } from "./store.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
 import { goalView, hasEnded, inOwnTab, inSetup, oldStep, openWork, phaseOf, phasesOf, sessionStep } from "./board.js";
@@ -24,7 +24,10 @@ export type PlannerEffect =
   | { kind: "pick"; project: string; task: string; option: string; prompt?: string }
   | { kind: "into-role"; project: string; task: string }
   | { kind: "chat"; project: string; text: string }
-  | { kind: "patrol"; project: string };
+  | { kind: "patrol"; project: string }
+  /** t35: a notice for the operator; the report of the run is to be written again. */
+  | { kind: "notice"; project: string; text: string }
+  | { kind: "report"; project: string };
 
 export interface TaskView { light: SessionLight; column: PlannerColumn; waiting?: PlannerWaiting }
 
@@ -47,6 +50,10 @@ export interface EngineDeps {
   saveWorkflow?(project: string, text: string, was: string): { says: string; review: boolean };
   /** At most this many sessions at work before automatic mode starts another; its captains are told. */
   cap?(): number;
+  /** t35: how long a proposed plan waits for the operator's go before the safer one runs. */
+  waitMinutes?(): number;
+  /** t35: put the standard review step into the project's done.yaml; says what it did. */
+  addReview?(project: string): string;
   /** Keep the text for the pull request with the task; gives the path of the copy. */
   keepText?(t: PlannerTask, path: string): string;
   /** Keep the task's own copy of what concerns it. Best effort. */
@@ -69,7 +76,7 @@ const CARRIED_FOR_MS = 5 * 60_000;
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.done", "task.redo", "task.drop", "task.undo-drop", "task.accept-plan", "task.revise-plan",
-  "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go", "settings.set", "workflow.save",
+  "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go", "settings.set", "workflow.save", "workflow.add-review",
 ]);
 
 const MODE_NAME: Record<PlannerMode, string> = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" };
@@ -120,6 +127,8 @@ const PATROL: PlannerActor = { role: "daemon", via: "patrol" };
 const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up"]);
 const ASK_AGAIN = (id: string) => `A patrol found your turn ended with nothing reported on ${id}. Report now: report.ask (you need the operator), report.plan-ready (a plan waits for a yes), report.finished or report.gave-up, with planner_do or your crew signal. If you are not done, go on with the task.`;
 const MERGED = "The pull request of your task is merged and nothing was reported. Check the work and report now with report.finished, or say what is left with report.ask or report.gave-up.";
+const AUTOMATIC: PlannerActor = { role: "daemon", via: "automatic" };
+export const DEFAULT_WAIT_MINUTES = 15;
 /** A step that failed goes back to the task's session; at this many failures in a row the operator decides. */
 const FIX_TRIES = 3;
 const compacting = (t: PlannerTask) => t.op?.what === "compact" && !t.op.failed;
@@ -247,7 +256,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
   const failedStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "failed");
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
-  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; }
+  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; delete t.preLeft; }
   const step = (t: PlannerTask, key: SetupStepKey) => t.setup?.steps.find((s) => s.key === key);
   const live = (t: PlannerTask) => !!t.holder && !["none", "closed", "failed"].includes(deps.view(t).light);
 
@@ -296,6 +305,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (by.role === "daemon") return by;
     const { who, held } = identify(project, by);
     const no = (why: string): never => { throw new Error(`refused: ${why}`); };
+    if (a.type === "goal.check" && who.role !== "commander") no("the goal check is the commander's to report");
+    if ((a.type === "task.create" || a.type === "task.edit") && (a.doneWhen !== undefined || a.unsure !== undefined) && who.role !== "operator" && who.role !== "commander") no("'done when' and 'unsure' are set by the operator or the commander");
 
     if (who.role === "operator") {
       if (a.type.startsWith("report.")) no("a report comes from the session that holds the task");
@@ -403,7 +414,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (to === "automatic") {
       let pre: PlannerWorkflowStep[] | undefined;
       try { pre = deps.workflow?.(project)?.pre; } catch (e) { throw new Error(`Automatic needs the project's done.yaml, and it cannot be used: ${(e as Error).message}`); }
-      if (!pre?.some((s) => s.review)) throw new Error(`Automatic says "done" for the operator, so the work has to be reviewed first, and the done.yaml of ${project} has no review step. Add one under 'pre-done:' and mark it with 'review: true'`);
+      if (!pre?.some((s) => s.review)) throw new Error(`Automatic says "done" for the operator, so the work has to be reviewed first, and the done.yaml of ${project} has no review step. Add the standard one with 'squadrant commander add-review --project ${project}' (action workflow.add-review, the operator's word), or write your own under 'pre-done:' and mark it with 'review: true'`);
     }
     store.patchMeta(project, { mode: to === "manual" ? undefined : { is: to, at: deps.now(), by } });
     store.append({ at: deps.now(), project, kind: "mode.changed", text: `Mode: ${MODE_NAME[to]} (it was ${MODE_NAME[from]})`, by });
@@ -436,6 +447,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         store.append({ at: deps.now(), project, kind: "session.dismissed", text: `Ignored the session ${s.name} (${s.sessionId.slice(0, 8)})`, by });
         return { message: "Ignored. The session keeps running without a task." };
       }
+      case "goal.propose": case "goal.check":
       case "goal.create": case "goal.edit": case "goal.carry": case "goal.let-go": case "goal.reach": case "goal.delete": case "goal.reopen": case "goal.order": case "goal.start": case "goal.include": case "goal.go": case "goal.exclude":
         return goalAction(project, a, by, effects);
       case "mode.set": return setMode(project, a.mode, by);
@@ -458,6 +470,12 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (modeOf(project) === "manual") throw new Error(`${project} is on Manual, where nothing is patrolled. Turn it to Patrol or Automatic first`);
         effects.push({ kind: "patrol", project });
         return { message: "A patrol starts. What it finds shows on the board." };
+      case "workflow.add-review": {
+        if (!deps.addReview) throw new Error("this daemon cannot change done.yaml");
+        const message = deps.addReview(project);
+        store.append({ at: deps.now(), project, kind: "workflow.review-added", text: message, by });
+        return { message };
+      }
       case "chat.ask":
         store.append({ at: deps.now(), project, kind: "chat.asked", text: a.text, by });
         effects.push({ kind: "chat", project, text: a.text });
@@ -506,6 +524,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (a.goal) t.goal = a.goal;
     if (a.parent) t.parent = a.parent;
     if (a.step) t.step = a.step;
+    if (a.doneWhen) t.doneWhen = a.doneWhen;
+    if (a.unsure) t.unsure = a.unsure;
     save(t, "task.created", `Created: ${t.title}`, by);
     if (goal) saveGoal(project, goal, "goal.edited", `Task created with it (${t.id} ${t.title})`, by);
     deps.copy?.(t, "brief");
@@ -571,7 +591,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `You hold ${t.id} as its ${a.as}. End your turn now: this session restarts in place, with the same conversation, into the ${a.as} role.`, task: t };
   }
 
-  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" | "settings.set" | "workflow.save" | "patrol.run" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+  function taskAction(t: PlannerTask, a: Exclude<PlannerAction, { type: "task.create" | "session.take" | "session.adopt" | "session.dismiss" | "mode.set" | "settings.set" | "workflow.save" | "patrol.run" | "workflow.add-review" } | { type: `goal.${string}` } | { type: `chat.${string}` }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     const ended = t.stage === "done" || t.stage === "dropped";
     /** Queue the background work; for one outside setup and closing, the record says it is on. */
     const reopening = () => t.op?.what === "reopen" && !t.op.failed;
@@ -601,8 +621,16 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (a.difficulty) t.difficulty = a.difficulty;
         if (a.step) t.step = a.step; else if (a.step === null) delete t.step;
         if (a.text && live(t) && by.task !== t.id) message(t, "note", by.role, `The task text changed. It now reads:\n\n${a.text}`);
+        if (a.doneWhen !== undefined && a.doneWhen !== (t.doneWhen ?? null)) {
+          if (a.doneWhen) t.doneWhen = a.doneWhen; else delete t.doneWhen;
+          if (live(t)) message(t, "note", by.role, a.doneWhen ? `When this task is done changed. It now reads:\n\nDone when: ${a.doneWhen}` : "This task has no 'done when' line any more.");
+        }
+        if (a.unsure !== undefined) {
+          if (a.unsure) t.unsure = a.unsure; else delete t.unsure;
+          if (live(t)) message(t, "note", by.role, a.unsure ? unsureSays(a.unsure, isAuto(t)) : "What the planner was not sure about is settled: go on as the task says.");
+        }
         save(t, "task.edited", "Edited", by);
-        if (a.text) deps.copy?.(t, "brief");
+        if (a.text || a.doneWhen !== undefined || a.unsure !== undefined) deps.copy?.(t, "brief");
         return { message: `${t.id} changed.`, task: t };
       }
       case "task.attach": {
@@ -714,6 +742,16 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.done": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
+        // t35: the operator has seen it: what was not sure is settled, and what was left out before review runs now.
+        if (!byMode(by)) delete t.unsure;
+        if (t.preLeft && t.finished && !t.finishing && !a.noWorkflow) {
+          t.doneWord = { at: deps.now(), by, ...(a.keepSessions ? { keepSessions: true } : {}) };
+          through(t);
+          store.put(t);
+          const now = store.get(t.project, t.id)!;
+          if (now.stage === "done") return { message: `${t.id} is done.`, task: now };
+          return { message: `Not done yet: ${now.finishing?.only === "left" ? `the steps before review that were left out run first (${now.finishing.steps.map((s) => s.name).join(", ")})` : "the Done workflow runs"}, then Done goes on by itself. It is done when that is through; a step that fails shows on the card.`, task: now };
+        }
         // Done once more on a card whose workflow stopped: go on with it.
         if (t.finishing?.phase === "pre" && !a.noWorkflow) {
           const stuck = failedStep(t);
@@ -923,7 +961,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     // The operator may have corrected the file: what is not done yet is read again, when what is done is still its beginning.
     // Never a step the file does not have any more.
     const pre = run.phase === "pre";
-    const now = (pre ? deps.workflow?.(t.project)?.pre : deps.workflow?.(t.project)?.steps) ?? [];
+    const now = (pre ? preSteps(t.project, run.only) : deps.workflow?.(t.project)?.steps) ?? [];
     const plain = "mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow), or send it back";
     if (!now.length) throw new Error(`the project has no ${pre ? "steps before review" : "Done steps"} any more. To end this one, ${plain}`);
     if (!run.steps.slice(0, i).every((x, n) => x.name === now[n]?.name)) throw new Error(`the steps that are done (${run.steps.slice(0, i).map((x) => x.name).join(", ")}) are not the first ones in done.yaml any more, so it is not clear where to go on. Put them back, ${plain}`);
@@ -975,22 +1013,38 @@ export function createPlannerEngine(deps: EngineDeps) {
     save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
   }
   const waitingSteps = (steps: PlannerWorkflowStep[]) => steps.map((s) => ({ ...s, state: "waiting" as const }));
+  /** t35: all steps before review; for an unsure card only the review, and later the ones that were left out. */
+  const preSteps = (project: string, only?: PlannerRun["only"]) => deps.workflow?.(project)?.pre?.filter((s) => !only || !!s.review === (only === "review"));
+  /** The operator said done on an unsure card: what was left out runs before Done. False: nothing was. */
+  function startLeft(t: PlannerTask): boolean {
+    delete t.preLeft;
+    let pre: PlannerWorkflowStep[] | undefined;
+    try { pre = preSteps(t.project, "left"); } catch { return false; }
+    if (!pre?.length || !t.holder) return false;
+    t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", only: "left", steps: waitingSteps(pre) };
+    save(t, "workflow.started", `Before Done, what was left out before review: ${pre.map((s) => s.name).join(", ")}`, DAEMON);
+    return true;
+  }
   /** The work passed the local gate: the project's steps before review start. False: there are none for this work. */
   function startPre(t: PlannerTask): boolean {
     const f = t.finished!;
     // Not for a captain's crew, whose work goes to its captain, and not for work without code.
     if (f.for !== "operator" || !f.check?.code || !t.holder) return false;
-    let pre: PlannerWorkflowStep[] | undefined;
+    let pre: PlannerWorkflowStep[] | undefined, all: PlannerWorkflowStep[] | undefined;
+    const only = localOnly(t) ? "review" as const : undefined;
     // A file that cannot be read stops Done, not the report; the board says why.
-    try { pre = deps.workflow?.(t.project)?.pre; } catch { return false; }
+    try { all = deps.workflow?.(t.project)?.pre; pre = preSteps(t.project, only); } catch { return false; }
+    // t35: an unsure card stays on the machine; the other steps wait for the operator's word.
+    if (only && (all?.length ?? 0) > (pre?.length ?? 0)) t.preLeft = true; else delete t.preLeft;
     if (!pre?.length) return false;
-    t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", steps: waitingSteps(pre) };
+    t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", ...(only ? { only } : {}), steps: waitingSteps(pre) };
     save(t, "workflow.started", `Before review: ${pre.map((s) => s.name).join(", ")}`, DAEMON);
     return true;
   }
   /** Nothing is left to run before review: the operator is asked now, or the "done" they already said goes on. */
   function through(t: PlannerTask): void {
     const word = t.doneWord;
+    if (word && t.preLeft && startLeft(t)) return;
     delete t.doneWord;
     if (!word) { delete t.fixing; return; }
     let steps: PlannerWorkflowStep[] = [];
@@ -1283,6 +1337,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (a.go) mayGo(g);
         const news = !g.run;
         g.run = { at: deps.now(), by, ...g.run, place: i, ...(a.go && !g.run?.goAt ? { goAt: deps.now() } : {}) };
+        if (a.go) seen(g, by);
         others.splice(i, 0, g);
         others.forEach((x, n) => { if (x.run!.place !== n && x !== g) { x.run!.place = n; store.putGoal(x); } });
         saveGoal(project, g, a.go ? "goal.go" : "goal.included", `${news ? "In" : "Moved in"} the run, place ${i + 1} of ${others.length}${a.go ? "; it may go" : ""}`, by);
@@ -1290,9 +1345,15 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "goal.go": {
         if (!g.run) throw new Error(`goal ${g.id} is not in the run; include it first (goal.include)`);
-        if (g.run.goAt) return { message: `${g.id} may go already.${offLine(project)}`, goal: g };
+        if (g.run.goAt && !g.run.saferSince) return { message: `${g.id} may go already.${offLine(project)}`, goal: g };
+        if (g.run.goAt) {
+          seen(g, by);
+          saveGoal(project, g, "goal.go", "The operator said go: the unsure cards run like the others", by);
+          return { message: `${g.id} "${g.text}" goes on like any goal of the run. Its plan stays the safer one; change it with goal.order.${offLine(project)}`, goal: g };
+        }
         mayGo(g);
         g.run.goAt = deps.now();
+        seen(g, by);
         saveGoal(project, g, "goal.go", "The run may go on with it", by);
         return { message: `${g.id} "${g.text}" may go.${offLine(project)}`, goal: g };
       }
@@ -1303,6 +1364,14 @@ export function createPlannerEngine(deps: EngineDeps) {
         return { message: `${g.id} "${g.text}" is out of the run. What is at work goes on, and the operator decides about it.`, goal: g };
       }
       case "goal.order": return order(project, g, a.order, by);
+      case "goal.propose": return propose(project, g, a, by, effects);
+      case "goal.check": {
+        if (!g.run) throw new Error(`goal ${g.id} is not in the run`);
+        g.run.check = { verdict: a.verdict, text: a.text, at: deps.now() };
+        saveGoal(project, g, "goal.checked", `Goal check: ${a.verdict}. ${a.text}`, by);
+        effects.push({ kind: "report", project });
+        return { message: "Recorded. It is in the report of the run. The goal is not marked reached: that is the operator's.", goal: g };
+      }
       case "goal.start": {
         const phases = phasesOf(g, scopeTasks(g.scope));
         if (!phases.length) throw new Error(`goal ${g.id} has no plan; write one with goal.order`);
@@ -1334,11 +1403,11 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** Where the plan is: the first phase that is not through, or one past the last. */
   const phaseNow = (phases: PlannerPhase[]) => phases.find((p) => p.state !== "through")?.n ?? phases.at(-1)!.n + 1;
 
-  /** The whole plan at once. Everything is checked before the first card changes. */
-  function order(project: string, g: PlannerGoal, text: string, by: PlannerActor): PlannerReply {
+  /** The cards of a plan in the form of goal.order, checked; nothing is changed. */
+  function planOf(project: string, g: PlannerGoal, text: string): PlannerTask[][] {
     const plan = text.trim() === "none" ? [] : text.split(">").map((p) => p.split(/[\s,]+/).filter(Boolean));
     const to = new Map<string, number>();
-    const cards = plan.map((refs, i) => {
+    return plan.map((refs, i) => {
       if (!refs.length) throw new Error(`phase ${i + 1} is empty; write the plan like 't1 t2 > t3'`);
       return refs.map((ref) => {
         const [id, p = project] = ref.split("/").reverse();
@@ -1355,6 +1424,14 @@ export function createPlannerEngine(deps: EngineDeps) {
         return t;
       });
     });
+  }
+
+  /** The whole plan at once. Everything is checked before the first card changes. */
+  function order(project: string, g: PlannerGoal, text: string, by: PlannerActor): PlannerReply {
+    return writePlan(project, g, planOf(project, g, text), by);
+  }
+  function writePlan(project: string, g: PlannerGoal, cards: PlannerTask[][], by: PlannerActor): PlannerReply {
+    const to = new Map(cards.flatMap((phase, i) => phase.map((t) => [`${t.project}/${t.id}`, i + 1] as const)));
     for (const t of cards.flat()) {
       if (t.goal === g.id) continue;
       t.goal = g.id;
@@ -1379,7 +1456,55 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: [
       `${g.id} has a plan of ${phases.length} phase${phases.length === 1 ? "" : "s"}: ${phases.map((p) => p.cards.map(ref).join(" ")).join(" > ")}.`,
       ...(aside.length ? [`Not in the plan: ${aside.map(ref).join(", ")}.`] : []), ...(ready ? [`Phase ${ready.n} can start.`] : []),
+      ...(g.run?.safer && !g.run.goAt ? ["It waits for the operator's go; without one, the safer plan proposed earlier runs."] : []),
     ].join(" "), goal: g };
+  }
+
+  // ── the plan the planning agent proposed (t35) ─────────────────────────────
+
+  function propose(project: string, g: PlannerGoal, a: Extract<PlannerAction, { type: "goal.propose" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
+    if (!g.run) throw new Error(`goal ${g.id} is not in the run; include it first (goal.include)`);
+    if (g.run.goAt) throw new Error(`goal ${g.id} may go already; change its plan with goal.order`);
+    const plan = planOf(project, g, a.order);
+    const names = (p: PlannerTask[][]) => p.flat().map((t) => `${t.project}/${t.id}`).sort().join(" ");
+    if (!plan.length) throw new Error("a proposal needs a plan");
+    if (names(planOf(project, g, a.safer)) !== names(plan)) throw new Error("the safer plan names the same cards as the plan");
+    writePlan(project, g, plan, by);
+    g.run.safer = { order: a.safer.trim(), at: deps.now() };
+    delete g.run.noPlanAt;
+    saveGoal(project, g, "goal.proposed", `Proposed, with the safer plan ${g.run.safer.order}`, by);
+    const ref = refIn(project);
+    const unsure = plan.flat().filter((t) => t.unsure);
+    const auto = modeOf(project) === "automatic";
+    effects.push({ kind: "notice", project, text: [
+      `Goal "${g.text}" [${g.id}] is planned and waits for your go.`,
+      ...plan.map((p, i) => `phase ${i + 1}: ${p.map((t) => `${ref(t)} "${t.title}"`).join(", ")}`),
+      ...unsure.map((t) => `Not sure: ${ref(t)} "${t.title}": ${t.unsure!.why.replace(/\.+$/, "")}. It would build: ${t.unsure!.reading}`),
+      `Say go to the commander, or type: squadrant goal go ${g.id}.`,
+      auto ? `Without an answer a safer plan runs in ${deps.waitMinutes?.() ?? DEFAULT_WAIT_MINUTES} minutes.` : `Nothing starts by itself: the mode is ${MODE_NAME[modeOf(project)]}.`,
+    ].join("\n") });
+    return { message: `${g.id} is proposed and waits for the operator's go. Show it in a few lines and end your turn; do not decide for them.`, goal: g };
+  }
+
+  /** "Go": the operator saw the unsure cards too, so they run like the others. */
+  function seen(g: PlannerGoal, by: PlannerActor): void {
+    delete g.run!.saferSince;
+    for (const t of scopeTasks(g.scope)) {
+      if (t.goal !== g.id || !t.unsure || hasEnded(t)) continue;
+      delete t.unsure;
+      if (live(t) && !itself(t, by)) message(t, "note", "operator", "The operator has seen what was not sure and said go: the reading stands. Work and report as usual.");
+      save(t, "task.edited", "The go settles what was not sure", by);
+      deps.copy?.(t, "brief");
+    }
+  }
+
+  /** The safer plan as it applies now: cards that left the plan are not in it, cards added since come last. */
+  function saferCards(project: string, g: PlannerGoal): PlannerTask[][] {
+    const inPlan = new Map(scopeTasks(g.scope).filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped" && phaseOf(t)).map((t) => [`${t.project}/${t.id}`, t]));
+    const take = (key: string) => { const t = inPlan.get(key); inPlan.delete(key); return t ? [t] : []; };
+    const planned = g.run!.safer!.order.split(">").map((p) => p.split(/[\s,]+/).filter(Boolean).flatMap((r) => { const [id, p2 = project] = r.split("/").reverse(); return take(`${p2}/${id}`); }));
+    const added = [...new Set([...inPlan.values()].map((t) => phaseOf(t)!))].sort((a, b) => a - b).map((n) => [...inPlan.values()].filter((t) => phaseOf(t) === n));
+    return [...planned, ...added].filter((p) => p.length);
   }
 
   // ── what the daemon itself records (never reachable from the door) ─────────
@@ -1425,6 +1550,29 @@ export function createPlannerEngine(deps: EngineDeps) {
         (t.repairs ??= {})[cause] = { n: 0, at: deps.now(), ...t.repairs[cause], told: deps.now() };
         store.put(t);
       });
+    },
+    /** t35: nobody said go in time. The goal runs by the safer plan, or by the plan it has, one card at a time. */
+    saferRuns(project: string, goalId: string): PlannerGoal | undefined {
+      const g = goalsFor(project).find((x) => x.id === goalId);
+      if (g?.state !== "open" || !g.run || g.run.goAt) return undefined;
+      if (g.run.safer) writePlan(project, g, saferCards(project, g), AUTOMATIC);
+      g.run.goAt = g.run.saferSince = deps.now();
+      saveGoal(project, g, "goal.safer", `No go in time: it runs by the ${g.run.safer ? "safer plan" : "plan it has"}, one card at a time`, AUTOMATIC);
+      refreshTold(project);
+      return g;
+    },
+    /** The wait is over and there is nothing to run: said once. */
+    noPlan(project: string, goalId: string): void {
+      const g = goalsFor(project).find((x) => x.id === goalId);
+      if (!g?.run || g.run.goAt || g.run.noPlanAt) return;
+      g.run.noPlanAt = deps.now();
+      saveGoal(project, g, "goal.no-plan", "No plan was made: it waits", AUTOMATIC);
+    },
+    checkAsked(project: string, goalId: string): void {
+      const g = goalsFor(project).find((x) => x.id === goalId);
+      if (!g?.run) return;
+      g.run.checkAsked = deps.now();
+      saveGoal(project, g, "goal.check-asked", "Asked the commander for a goal check", AUTOMATIC);
     },
     /** A crew is being started by a session or the CLI: its task exists before it does. */
     crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: PlannerActor; internal?: boolean }): PlannerTask {
@@ -1953,7 +2101,10 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
   };
 
-  return { apply, mayReport, tells, relatedLines, internal };
+  /** t35: is this card built on a reading that the operator has not seen yet? */
+  const localOnly = (t: PlannerTask) => !!t.unsure && isAuto(t);
+
+  return { apply, mayReport, tells, relatedLines, localOnly, internal };
 }
 
 const STEP_NAME: Record<SetupStepKey, string> = { saved: "saving", judge: "judging how hard it is", start: "starting the session", pickup: "picking the task up" };

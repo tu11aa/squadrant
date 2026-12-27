@@ -1,11 +1,11 @@
 // t35: carries out what automatic.ts decides, keeps the record of the run, and holds starts back when the machine or
 // the model API cannot take more. Everything it changes goes through the door, as the daemon and marked automatic.
-import type { PlannerAction, PlannerGoal, PlannerRunView, PlannerSettings, PlannerTask, SessionLight } from "@squadrant/shared";
+import type { PlannerAction, PlannerGoal, PlannerGoalView, PlannerRunReport, PlannerRunView, PlannerSettings, PlannerTask, SessionLight } from "@squadrant/shared";
 import { AUTO_ANSWER, autoPlan, type AutoStep } from "./automatic.js";
-import { hasEnded, inSetup } from "./board.js";
+import { hasEnded, inSetup, phaseOf } from "./board.js";
 import type { TaskView } from "./engine.js";
 import type { Power, PowerState } from "./power.js";
-import { writeRunReport, type ReportInput } from "./report.js";
+import { reportData, writeRunReport, type ReportInput } from "./report.js";
 import type { PlannerRunRecord, PlannerStore } from "./store.js";
 
 export interface AutoRunDeps {
@@ -20,7 +20,12 @@ export interface AutoRunDeps {
   act(project: string, action: PlannerAction): void;
   /** Does the project's done.yaml still have its review step? */
   reviewed(project: string): boolean;
-  settings(): Pick<PlannerSettings, "sessions" | "keepAwake">;
+  settings(): Pick<PlannerSettings, "sessions" | "keepAwake" | "waitMinutes">;
+  /** Nobody said go in time (engine.internal). */
+  saferRuns(project: string, goalId: string): PlannerGoal | undefined;
+  noPlan(project: string, goalId: string): void;
+  checkAsked(project: string, goalId: string): void;
+  askCommander(project: string, text: string): void;
   power?: Power;
   toOperator(project: string, task: string | undefined, text: string): void;
 }
@@ -32,6 +37,23 @@ const LOW_BATTERY = 20;
 /** Of the session itself, not of the API: a longer pause changes nothing about these. */
 const ITS_OWN = /invalid_request|max_output_tokens/i;
 const AT_WORK: readonly SessionLight[] = ["starting", "working"];
+
+/** What the commander is asked: the goal, the "done when" lines, and where the work is. */
+function checkAsk(g: PlannerGoal, cards: PlannerTask[], project: string): string {
+  const line = (t: PlannerTask) => {
+    const branch = t.finished?.check?.branch;
+    const where = t.pr?.state === "merged" ? `merged (${t.pr.url})` : branch ? `on branch ${branch}${t.pr ? `, ${t.pr.url}` : ""}, not known to be merged` : "without code of its own";
+    const state = t.stage === "done" ? "done" : t.finished ? "built, waits for the operator" : "not finished";
+    return `- ${t.project === project ? "" : `${t.project}/`}${t.id} "${t.title}": ${state}, ${where}.${t.doneWhen ? ` Done when: ${t.doneWhen}` : ""}`;
+  };
+  const bases = [...new Set(cards.flatMap((t) => t.finished?.check?.base ?? []))];
+  return [
+    `Goal check for "${g.text}" [${g.id}]: nothing in it can move any more. Start a subagent that checks the combined result against the goal and the "done when" lines. It reads; it changes nothing.`,
+    ...cards.map(line),
+    `Base branch: ${bases.join(", ") || "the project's default branch"}. Where a card is not merged, read its branch.`,
+    `Report what it found with planner_do, action {"type":"goal.check","id":"${g.id}","verdict":"met" or "partly" or "not met","text":"what is missing, or why it is met"}. Do not mark the goal reached: that is the operator's.`,
+  ].join("\n");
+}
 
 export function createAutoRun(deps: AutoRunDeps) {
   const { store } = deps;
@@ -80,8 +102,9 @@ export function createAutoRun(deps: AutoRunDeps) {
   let power: PowerState | undefined;
   let powerAt = 0;
   let toldBattery = false;
-  function machine(active: PlannerRunView | undefined, now: number): void {
-    deps.power?.keep(!!active && deps.settings().keepAwake);
+  function machine(active: PlannerRunView | undefined, counting: boolean, now: number): void {
+    // Also while a plan waits for its yes: a machine that sleeps would not see the time pass.
+    deps.power?.keep((!!active || counting) && deps.settings().keepAwake);
     if (!active || !deps.power || now - powerAt < POWER_EVERY_MS) return;
     powerAt = now;
     deps.power.read().then((p) => {
@@ -120,16 +143,66 @@ export function createAutoRun(deps: AutoRunDeps) {
     }
   }
 
+  // ── the wait for the operator's go (D12) ───────────────────────────────────
+
+  const planned = (g: PlannerGoal) => inScope(g.scope).some((p) => store.list(p).some((t) => t.goal === g.id && !t.parent && t.stage !== "dropped" && phaseOf(t)));
+  /** When the wait for this goal is over. Nothing counts down unless a project of its cards is on Automatic. */
+  function waitsFor(g: PlannerGoal): { until: number; project: string } | undefined {
+    if (g.state !== "open" || !g.run || g.run.goAt || g.run.noPlanAt) return undefined;
+    const projects = inScope(g.scope);
+    const theirs = projects.filter((p) => store.list(p).some((t) => t.goal === g.id));
+    const on = (theirs.length ? theirs : projects).filter(automatic);
+    if (!on.length) return undefined;
+    const since = Math.min(...on.map((p) => store.meta(p).mode!.at));
+    return { until: Math.max(g.run.safer?.at ?? g.run.at, since) + deps.settings().waitMinutes * 60_000, project: on[0] };
+  }
+  /** Apply what is due; true while a goal still counts down. */
+  function waits(scope: string, now: number): boolean {
+    let counting = false;
+    for (const g of store.goals(scope)) {
+      const w = waitsFor(g);
+      if (!w) continue;
+      if (now < w.until) { counting = true; continue; }
+      if (!planned(g)) {
+        deps.noPlan(w.project, g.id);
+        deps.toOperator(w.project, undefined, `Goal "${g.text}" [${g.id}]: no plan was made, so it waits. The goals behind it go on.`);
+        continue;
+      }
+      if (deps.saferRuns(w.project, g.id)) deps.toOperator(w.project, undefined, `Goal "${g.text}" [${g.id}]: no go from you, so it runs by the ${g.run!.safer ? "safer plan" : "plan it has"}, one card at a time. Say go to run it like the others: squadrant goal go ${g.id}.`);
+    }
+    return counting;
+  }
+
+  /** Once per goal of the run, when nothing in it that ran can move any more (spec: goal check). */
+  function goalChecks(goals: PlannerGoal[], tasks: PlannerTask[], on: string[]): void {
+    for (const g of goals) {
+      if (g.run!.checkAsked) continue;
+      const cards = tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
+      if (!cards.some((t) => t.stage === "done" || t.finished)) continue;
+      const own = autoPlan({ goals: [g], tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      if (own.active || own.steps.length) continue;
+      const project = cards.find((t) => on.includes(t.project))?.project;
+      if (!project) continue;
+      deps.checkAsked(project, g.id);
+      deps.askCommander(project, checkAsk(g, cards, project));
+    }
+  }
+
   const goalsThatGo = (scope: string): PlannerGoal[] => store.goals(scope).filter((g) => g.state === "open" && g.run?.goAt).sort((a, b) => a.run!.place - b.run!.place);
 
   function tick(): void {
     const now = deps.now();
     let active: PlannerRunView | undefined;
+    let counting = false;
     for (const scope of scopes()) {
+      if (waits(scope, now)) counting = true;
       const on = inScope(scope).filter(automatic);
       const was = store.run(scope);
       if (!on.length && (!was || was.endedAt)) continue;
-      const plan = autoPlan({ goals: goalsThatGo(scope), tasks: inScope(scope).flatMap((p) => store.list(p)), view: deps.view, automatic: (p) => on.includes(p) });
+      const goals = goalsThatGo(scope), tasks = inScope(scope).flatMap((p) => store.list(p));
+      const plan = autoPlan({ goals, tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      // Before the run is recorded as over: its report says that the check is out.
+      goalChecks(goals, tasks, on);
       const run = keep(scope, on, was, plan.active, plan.steps.length > 0, now);
       if (run && !run.endedAt) active ??= run;
       const starts = plan.steps.filter((s) => s.do === "start");
@@ -137,7 +210,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       if (!starts.length || now < pausedUntil || low()) continue;
       for (const s of starts.slice(0, Math.max(0, deps.settings().sessions - atWork()))) carry(s);
     }
-    machine(active, now);
+    machine(active, counting, now);
   }
 
   /** The record of the run follows what the rules see: it begins with an active goal and ends when nothing can move. */
@@ -166,15 +239,17 @@ export function createAutoRun(deps: AutoRunDeps) {
     return store.run(scope);
   }
 
-  /** Write the report; gives its short form. A report that cannot be written must not stop the tick. */
-  function report(r: PlannerRunRecord): string | undefined {
+  function reportOn(r: PlannerRunView): ReportInput {
     const projects = inScope(r.scope);
-    const input: ReportInput = {
+    return {
       run: r, now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)),
       events: projects.flatMap((p) => store.events(p, { since: r.startedAt })), waiting: (t) => deps.view(t).waiting,
     };
+  }
+  /** Write the report; gives its short form. A report that cannot be written must not stop the tick. */
+  function report(r: PlannerRunRecord): string | undefined {
     try {
-      const { path, short } = writeRunReport(deps.docsRoot, input);
+      const { path, short } = writeRunReport(deps.docsRoot, reportOn(r));
       store.putRun({ ...r, report: path });
       return short;
     } catch (e) { deps.log(`planner: the report of the run was not written: ${(e as Error).message}`); return undefined; }
@@ -182,6 +257,22 @@ export function createAutoRun(deps: AutoRunDeps) {
 
   return {
     tick, turnFailed,
+    waitsUntil(g: PlannerGoalView): PlannerGoalView {
+      const w = waitsFor(g);
+      return w && g.run ? { ...g, run: { ...g.run, waitsUntil: w.until } } : g;
+    },
+    /** A goal check came in: the report of the scope's last run says it too. */
+    rewrite(project: string): void {
+      const r = store.run(deps.scopeOf(project));
+      if (r) report(r);
+    },
+    /** The last run of a scope as it stands now, for the page. */
+    reportOf(scope: string): PlannerRunReport | undefined {
+      const r = store.run(scope);
+      if (!r) return undefined;
+      const { toldAt: _t, ...view } = r;
+      return reportData(reportOn(view));
+    },
     /** For the morning message: the run since the last morning, once. */
     morning(project: string): string | undefined {
       const r = store.run(deps.scopeOf(project));

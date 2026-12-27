@@ -98,7 +98,7 @@ describe("a run", () => {
     expect(readFileSync(join(x.dir, "p/../shipped"), "utf-8").trim()).toBe("t1");
 
     const text = readFileSync(x.run()!.report!, "utf-8");
-    expect(text.match(/^#{2,3} .*$/gm)).toEqual(["## Goal: Goal 1 [g1]", "### Done", "### Decided for you", "### Waiting for you", "### Not started, or still at work", "### Not checked", "## Goal: Goal 2 [g2]", "### Done", "### Not checked"]);
+    expect(text.match(/^#{2,3} .*$/gm)).toEqual(["## Goal: Goal 1 [g1]", "### Done", "### Decided for you", "### Waiting for you", "### Not started, or still at work", "### Not checked", "### Goal check", "## Goal: Goal 2 [g2]", "### Done", "### Not checked", "### Goal check"]);
     expect(text).toContain('- t1 "Card 1". Done did: Ship');
     expect(text).toContain('- t1 "Card 1": its plan was accepted: this way (/plan.md)');
     expect(text).toContain('- t1 "Card 1": The colour. Picked: blue. Why: it is the brand\'s. To undo: change one line.');

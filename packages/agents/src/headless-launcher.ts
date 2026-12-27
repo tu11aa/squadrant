@@ -2,12 +2,14 @@
 import type { spawn as nodeSpawn } from "node:child_process";
 import type { ControlEvent } from "@squadrant/shared";
 import { getHeadlessAdapter } from "./headless/registry.js";
+import type { HeadlessOptions } from "./headless/types.js";
 
 export interface RunHeadlessOpts {
   provider: string;
   task: string;
   id: string;
   sessionId?: string;
+  options?: HeadlessOptions;
   /**
    * Working dir for the spawned child. Headless previously inherited the
    * daemon's launchd cwd (`/`) — wrong for every provider, and the reason
@@ -34,7 +36,7 @@ const PROGRESS_CHUNK_BATCH = 50;
 
 export function runHeadless(opts: RunHeadlessOpts): HeadlessHandle {
   const adapter = getHeadlessAdapter(opts.provider);
-  const argv = adapter.buildCommand(opts.task, opts.sessionId);
+  const argv = adapter.buildCommand(opts.task, opts.sessionId, opts.options);
   const child = opts.spawn(argv[0], argv.slice(1), {
     stdio: ["ignore", "pipe", "pipe"],
     cwd: opts.cwd, // undefined → inherit daemon cwd (back-compat)

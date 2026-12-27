@@ -226,7 +226,7 @@ export function resolveRoleEnv(env: Record<string, unknown> | undefined): Record
   return out;
 }
 
-export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
+export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side" | "reviewer", RoleAssignment>>;
 
 export type ControlChannelConfig = Partial<Record<string, ControlChannelMode>>;
 
@@ -332,6 +332,7 @@ export interface SquadrantConfig {
     planner?: {
       morningAt?: string; eveningAt?: string;
       /** t35: at most this many sessions at work on this machine before automatic mode starts another (3), and whether it keeps the machine awake (true). */
+      /** `waitMinutes`: how long a proposed plan of a goal waits for the operator's go before the safer one runs (15). */
       automatic?: { sessions?: number; keepAwake?: boolean; waitMinutes?: number };
       /** t35: how often a patrol looks for hanging work (30), and how long one may take before it is killed (120). */
       patrol?: { everyMinutes?: number; limitSeconds?: number };

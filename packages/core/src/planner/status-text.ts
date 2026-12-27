@@ -102,7 +102,7 @@ function modeLines(b: PlannerBoard, p: PlannerBoard["projects"][number]): string
   const rest = run.filter((g) => g !== now && g.run!.goAt), waits = run.filter((g) => !g.run!.goAt);
   const says = p.mode.is !== "automatic" ? [] : [
     now ? `Works on ${named(now)}.` : run.length ? "Nothing in the run can move without you." : "No goal is in the run.",
-    ...(rest.length ? [`Also in the run: ${rest.map(named).join(", ")}.`] : []), ...(waits.length ? [`Waits for your go: ${waits.map(named).join(", ")}.`] : []),
+    ...(rest.length ? [`Also in the run: ${rest.map(named).join(", ")}.`] : []), ...(waits.length ? [`Waits for your go: ${waits.map((g) => `${named(g)}${g.run!.waitsUntil ? ` (the safer plan runs ${g.run!.waitsUntil > b.at ? `in ${sayAge(g.run!.waitsUntil - b.at)}` : "now"} without it)` : ""}`).join(", ")}.`] : []),
     ...(r?.pausedUntil && r.pausedUntil > b.at ? [`Starts nothing new for ${sayAge(r.pausedUntil - b.at)}: ${r.pausedWhy}.`] : []),
   ];
   const patrol = b.patrol?.[p.name]?.last;
@@ -168,6 +168,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     `Stage: ${t.column}${t.waiting ? ` (${waitSays(t)}: ${t.waiting.text})` : ""}. Session: ${LIGHT[t.light]}${tabOf(t) ? `, ${tabOf(t)}` : ""}${t.holder?.sessionId ? `, session id ${t.holder.sessionId}` : ""}`,
     ...(t.difficulty ? [`Judged ${t.difficulty}${t.difficultyWhy ? `: ${t.difficultyWhy}` : ""}`] : []),
     ...(goal ? [`Goal: ${goalLine(goal, b.today)}`] : []), ...(t.due ? [`Due: ${t.due}${t.rollovers ? ` (moved past its date ${t.rollovers}×)` : ""}`] : []),
+    ...(t.doneWhen ? [`Done when: ${t.doneWhen}`] : []), ...(t.unsure ? [`Not sure: ${t.unsure.why}. Reading: ${t.unsure.reading}`] : []),
     ...(t.tells ? [`Its session is told: ${t.tells}`] : []),
     ...(t.ticket ? [`Ticket: ${t.ticket.url}`] : []), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
     ...(t.links?.length ? ["Attached:", ...t.links.map((l) => `  ${l.title ? `${l.title}: ` : ""}${l.url}`)] : []),

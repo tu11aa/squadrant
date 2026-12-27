@@ -38,6 +38,7 @@ The file decides what reaches other people. Write it only after a clear yes to t
 - `run` for everything a command can do. `session` only for what needs a skill or judgement, with a `check` that proves the result.
 - Every command must be safe to run twice: after a failure all steps before review run again from the start, and "Try again" repeats the step that failed. Open a pull request only if none is open.
 - Nobody can answer a command. No prompts, no editors.
+- The review by a fresh agent is one standard step, `squadrant commander add-review --project <project>` (the operator's word). It runs `squadrant task review`, first under `pre-done:`, marked `review: true`; Automatic mode does not switch on without such a step. Its agent and model: `defaults.roles.reviewer` in the config, else the crew's.
 - A step that reviews exits with an error when it has findings and prints them: the end of what it printed is what the session gets.
 - Variables in double quotes, always: `"$SQUADRANT_PR_TITLE"`. They hold text other people and agents wrote.
 - Merge with `--match-head-commit "$SQUADRANT_SHA"`, so that only the checked commit can go in. A draft must be marked ready first: `test "$(gh pr view --json isDraft --jq .isDraft)" = false || gh pr ready`.

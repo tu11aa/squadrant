@@ -9,8 +9,9 @@ const RANGE = { sessions: [1, 12], waitMinutes: [1, 240], patrolMinutes: [5, 240
 
 export function plannerSettings(config: SquadrantConfig): PlannerSettings {
   const { automatic: a, patrol: p } = config.defaults.planner ?? {};
-  const whole = (k: keyof typeof RANGE, v: number | undefined) => (typeof v === "number" && v >= 1 ? Math.floor(v) : PLANNER_DEFAULTS[k]);
-  return { sessions: whole("sessions", a?.sessions), waitMinutes: whole("waitMinutes", a?.waitMinutes), keepAwake: a?.keepAwake ?? PLANNER_DEFAULTS.keepAwake, patrolMinutes: whole("patrolMinutes", p?.everyMinutes) };
+  // Written by hand it may be anything, also a part of a minute; what makes no sense counts as not written.
+  const given = (k: keyof typeof RANGE, v: unknown) => (typeof v === "number" && v > 0 ? v : PLANNER_DEFAULTS[k]);
+  return { sessions: Math.max(1, Math.floor(given("sessions", a?.sessions))), waitMinutes: given("waitMinutes", a?.waitMinutes), keepAwake: a?.keepAwake ?? PLANNER_DEFAULTS.keepAwake, patrolMinutes: given("patrolMinutes", p?.everyMinutes) };
 }
 
 /** The config with these settings in it; every other field stays as it is. Throws for a number out of range. */

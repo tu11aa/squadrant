@@ -161,13 +161,13 @@ function reportHtml(){var R=S.reports[V.group];
  var G=R.goals,sum=function(k){return G.reduce(function(n,g){return n+g[k].length;},0);},r=R.run;
  return '<div class="rep"><section class="sec" data-k="rep:head"><h2>'+ic('report',17)+'The run of '+whenAt(r.startedAt)+'<span class="r"><span class="lbl">'+(r.endedAt?'to '+whenAt(r.endedAt):'it goes on')+'</span></span></h2><p class="hint" style="margin-bottom:0">'+plural(G.length,'goal')+'.'+(r.report?' File: <span class="mono">'+esc(r.report)+'</span>':'')+'</p>'+(R.pauses||[]).map(p).join('')+'</section>'+
   '<div class="tiles" data-k="rep:tiles">'+[['done','var(--good)','card done','cards done'],['decided','var(--f-records)','choice made for you','choices made for you'],['waits','var(--warn)','card waits for you','cards wait for you'],['unchecked','var(--f-unsorted)','card not fully checked','cards not fully checked']].map(function(t){var n=sum(t[0]);return '<div class="tile" style="--c:'+t[1]+'"><b>'+n+'</b><span>'+(n===1?t[2]:t[3])+'</span></div>';}).join('')+'</div>'+
-  G.map(function(g){return '<section class="sec" data-k="rep:'+esc(g.id)+'"><h2><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+'</h2>'+
+  G.map(function(g){return '<section class="sec" data-k="rep:'+esc(g.id)+'"><h2><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+'</h2>'+(g.note?'<p class="hint">'+esc(g.note)+'</p>':'')+
    part('Done','var(--good)',g.done.map(function(x){return row(x,p(x.did));}))+
    part('Decided for you','var(--f-records)',g.decided.map(function(x){return row(x,x.plan?p('Its plan was accepted: '+x.plan):'<dl><dt>The choice</dt><dd>'+esc(x.choice)+'</dd><dt>Picked</dt><dd>'+esc(x.picked)+'</dd><dt>Why</dt><dd>'+esc(x.why)+'</dd>'+(x.undo?'<dt>Undo</dt><dd>'+esc(x.undo)+'</dd>':'')+'</dl>');}))+
    part('Waiting for you','var(--warn)',g.waits.map(function(x){return row(x,p(x.says)+(x.where?'<p>Answer in '+esc(x.where)+'</p>':''));}))+
    (g.rest.length?part(r.endedAt?'Not started, or still at work':'At work, or still to come','var(--f-plans)',g.rest.map(function(x){return row(x,p(x.says));})):'')+
    part('Not checked','var(--f-unsorted)',g.unchecked.map(function(x){return row(x,p(x.says));}))+
    part('Patrol','var(--f-short)',(g.patrol||[]).map(function(x){return row(x,p(x.says));}))+
-   part('Goal check','var(--f-plans)',g.check?['<div class="ri"><div class="hd"><b>'+esc(g.check.verdict)+'</b></div>'+p(g.check.text)+'</div>']:['<div class="ri"><p>It was not made.</p></div>'])+
+   part('Goal check','var(--f-plans)',g.check?['<div class="ri">'+(g.check.verdict?'<div class="hd"><b>'+esc(g.check.verdict)+'</b></div>':'')+p(g.check.text)+'</div>']:['<div class="ri"><p>It was not made.</p></div>'])+
    (g.state==='open'?'<p class="yours">The goal is not marked reached: that is yours.</p>':'')+'</section>';}).join('')+'</div>';}
 `;

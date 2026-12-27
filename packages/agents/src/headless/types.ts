@@ -11,8 +11,14 @@ export interface HeadlessResult {
   parseWarning?: boolean;
 }
 
+export interface HeadlessOptions {
+  model?: string;
+  /** The agent reads and answers; it changes nothing, as far as its CLI can hold it to that. */
+  readOnly?: boolean;
+}
+
 export interface HeadlessAdapter {
   provider: string;
-  buildCommand(task: string, sessionId?: string): string[];
+  buildCommand(task: string, sessionId?: string, options?: HeadlessOptions): string[];
   parseResult(stdout: string, exitCode: number): HeadlessResult;
 }

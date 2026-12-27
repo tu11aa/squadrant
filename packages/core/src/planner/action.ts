@@ -2,19 +2,20 @@
 import type { PlannerAction, PlannerActor, PlannerRole, PlannerVia } from "@squadrant/shared";
 import { parseDay } from "./days.js";
 
-type Kind = "string" | "text" | "any-text" | "bool" | "number" | "time" | "day" | "nullable" | "nullable-line" | "nullable-day" | readonly string[];
+type Kind = "string" | "text" | "any-text" | "nullable-text" | "unsure" | "bool" | "number" | "time" | "day" | "nullable" | "nullable-line" | "nullable-day" | readonly string[];
 type Fields = Record<string, Kind>;
 
 const HARDNESS = ["hard", "easy"] as const;
 const SESSION = ["captain", "crew"] as const;
 const HORIZON = ["day", "week", "month"] as const;
 const MODE = ["manual", "patrol", "automatic"] as const;
+const VERDICT = ["met", "partly", "not met"] as const;
 const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"] as const;
 
 /** Every action and its fields; a name ending in `?` is optional. */
 const SHAPES: Record<PlannerAction["type"], Fields> = {
-  "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string" },
-  "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "nullable-line" },
+  "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string", "doneWhen?": "nullable-text", "unsure?": "unsure" },
+  "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "nullable-line", "doneWhen?": "nullable-text", "unsure?": "unsure" },
   "task.attach": { id: "string", "url?": "string", "card?": "string", "path?": "string", "title?": "string" },
   "task.judge": { id: "string", difficulty: HARDNESS, why: "string" },
   "task.start": { id: "string", "as?": SESSION },
@@ -62,11 +63,14 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "goal.include": { id: "string", "go?": "bool", "before?": "string" },
   "goal.go": { id: "string" },
   "goal.exclude": { id: "string" },
+  "goal.propose": { id: "string", order: "string", safer: "string" },
+  "goal.check": { id: "string", verdict: VERDICT, text: "text" },
+  "workflow.add-review": {},
   "chat.ask": { text: "text" },
   "chat.reply": { text: "text" },
 };
 
-const KIND_NAME: Record<string, string> = { string: "one line", text: "text", "any-text": "text", number: "number", bool: "true|false", time: "ms", day: "YYYY-MM-DD", nullable: "id or null", "nullable-line": "one line or null", "nullable-day": "YYYY-MM-DD or null" };
+const KIND_NAME: Record<string, string> = { string: "one line", text: "text", "any-text": "text", number: "number", bool: "true|false", time: "ms", day: "YYYY-MM-DD", nullable: "id or null", "nullable-line": "one line or null", "nullable-day": "YYYY-MM-DD or null", "nullable-text": "text or null", unsure: "{why, reading} or null" };
 
 /** One line per action with its fields, for a tool description or a refusal. */
 export function plannerActionHelp(only: (type: PlannerAction["type"]) => boolean = () => true): string {
@@ -83,6 +87,11 @@ function check(type: string, name: string, kind: Kind, v: unknown): void {
   if (kind === "number") { if (typeof v !== "number" || !Number.isFinite(v)) throw bad("a number"); return; }
   if (kind === "any-text") { if (typeof v !== "string") throw bad("a text"); return; }
   if (kind === "time") { if (typeof v !== "number" || !Number.isFinite(v)) throw bad("a time in ms"); return; }
+  if (kind === "unsure") {
+    const u = v as { why?: unknown; reading?: unknown } | null;
+    if (u !== null && ![u?.why, u?.reading].every((x) => typeof x === "string" && x.trim())) throw bad("{why, reading}, two texts, or null");
+    return;
+  }
   if (kind.startsWith("nullable") && v === null) return;
   if (typeof v !== "string" || !v.trim()) throw bad("a non-empty text");
   if ((kind === "string" || kind === "nullable-line") && /[\n\r]/.test(v)) throw bad("one line");
