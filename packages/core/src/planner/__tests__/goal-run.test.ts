@@ -51,6 +51,7 @@ describe("the safer run", () => {
     await x.until(() => x.card("t2").waiting?.kind === "finished", "t2 waits");
     expect(x.ran().slice(before)).toEqual(["review"]);
     expect(x.card("t2").waiting!.text).toMatch(/at most 10 rows/);
+    expect(x.card("t2").waiting!.text).not.toContain("..");
     // The next unsure card starts when this one is finished, not done; its phase does not wait for that.
     await x.up("t3");
     expect(x.card("t2").stage).not.toBe("done");
