@@ -52,7 +52,7 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     w.planner.prompted("alpha", { task: id, text: "📨 daemon → side.open" });
   };
   const prText = join(dir, "pr.md"); writeFileSync(prText, "feat: it\n\nWhy.\n");
-  const report = (id: string) => act({ type: "report.finished", id, note: `built ${id}`, noLiveCheck: "a test", prText }, cap(id));
+  const report = (id: string) => act({ type: "report.finished", id, note: `built ${id}.`, noLiveCheck: "a test", prText }, cap(id));
   const events = () => w.planner.events("alpha");
   /** Goals of cards, by title, each in the run with its go. */
   const goals = async (...plans: string[]) => {
