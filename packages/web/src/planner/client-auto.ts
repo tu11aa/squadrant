@@ -91,7 +91,7 @@ function patrolHtml(p){var P=(M.board.patrol||{})[p];if(!P||(!P.at&&!P.running))
  var L=P.last||{},fixed=M.events.filter(function(e){return e.kind==='patrol.repaired'&&e.project===p&&P.at&&e.at>=P.at-3e5&&e.at<=P.at+3e5;}),rest=L.left||[];
  function li(id,text){return '<li><code>'+esc(id)+'</code><span>'+esc(text)+'</span></li>';}
  return '<div class="pt"><h3>'+(P.running?'A patrol is out now':'Last patrol: '+whenAt(P.at)+' · '+(L.failed?'it failed: '+esc(L.failed):plural(L.found||0,'finding')))+(P.next?' · next at '+hhmm(P.next):'')+'</h3>'+
-  (fixed.length||rest.length?'<div class="two2"><div><h3>Repaired by script</h3><ul>'+(fixed.map(function(e){return li(e.task||'',e.text);}).join('')||'<li>Nothing.</li>')+'</ul></div><div><h3>Handed to the commander</h3><ul>'+(rest.map(function(x){return li(x.task,x.says);}).join('')||'<li>Nothing.</li>')+'</ul></div></div>':'')+'</div>';}
+  (fixed.length||rest.length?'<div class="two2"><div><h3>Repaired by script</h3><ul>'+(fixed.map(function(e){return li(e.task||'',e.text.replace(/^Patrol: /,''));}).join('')||'<li>Nothing.</li>')+'</ul></div><div><h3>Handed to the commander</h3><ul>'+(rest.map(function(x){return li(x.task,x.says);}).join('')||'<li>Nothing.</li>')+'</ul></div></div>':'')+'</div>';}
 /** What was typed for a project's file, until it is saved. was: the text of the file when the typing began, whatever is on disk by now. */
 function yamlOf(p){return S.yaml[p]||(S.yaml[p]={text:null,was:null,msg:null,ok:false,v:0});}
 function yamlHtml(p,F){var Y=yamlOf(p),lists=[['pre','Before review','runs when the work passed the local gate'],['done','Done','runs when done is said: by you, or by Automatic']];
