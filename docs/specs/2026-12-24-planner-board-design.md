@@ -45,6 +45,9 @@ No front-end framework and no build step: the page is one HTML document with its
 | The phases of a goal come with the read, with the titles of their cards (#1342); the page draws a mark per phase and one button | working them out in the page, which does not have the cards of projects that were not asked for |
 | Seen marks and filters live in the browser | the record: they are about this screen, not about the task |
 | A panel page cannot be framed by another site | relying on the origin check alone, which a click guided by a frame passes |
+| Settings and Report are views beside the board, on the same page: the mode, the run, the limits, the patrol and `done.yaml` | a tab of its own in the dashboard: the mode belongs to the cards it moves |
+| The settings and the report are read when they are looked at, not with every read of the board | a board that carries a file and a report nobody looks at |
+| An edited `done.yaml` is checked before it can be saved, and saved only over the text it was edited from | writing over a change made by hand or by a session meanwhile |
 | A search pauses every filter and looks at number and title only (t36) | filtering inside the filters: a card asked for by number would stay hidden |
 
 ## Not here
