@@ -6,6 +6,8 @@ import type { TaskView } from "./engine.js";
 /** How often it answers one card before the operator has to look: a session that goes on asking does not get further. */
 export const MAX_ANSWERS = 3;
 export const AUTO_ANSWER = "Take the option you recommend, and go on.";
+/** t35: built on the planner's reading and finished: only the operator says if that is what they meant. */
+export const waitsForThem = (t: PlannerTask) => !!t.unsure && !!t.finished && !t.finishing;
 
 export interface AutoInput {
   /** The goals of one scope that may go, in the order of the run. */
@@ -35,12 +37,19 @@ export function autoPlan(i: AutoInput): AutoPlan {
       if (step?.do === "park") parks.add(t);
     }
     if (active) continue;
-    // Done, not finished, lets the next phase start: its worktrees are cut from a base that has the work.
-    const now = Math.min(...cards.filter((t) => !hasEnded(t)).map((t) => phaseOf(t) ?? Infinity));
-    const moves = free.filter((t) => phaseOf(t) === now && !parks.has(t));
+    // Done, not finished, lets the next phase start: its worktrees are cut from a base that has the work. An unsure
+    // card waits for the operator, so for the unsure cards after it "finished" is enough (t35, D13).
+    const ready = (t: PlannerTask) => cards.every((c) => hasEnded(c) || (phaseOf(c) ?? Infinity) >= phaseOf(t)! || (!!t.unsure && waitsForThem(c)));
+    const moves = free.filter((t) => phaseOf(t) && !parks.has(t) && !waitsForThem(t) && ready(t));
     if (!moves.length) continue;
     active = g;
-    for (const t of moves) if (t.stage === "backlog" && !t.setup && !t.stopping) steps.push({ project: t.project, task: t.id, do: "start" });
+    let starts = moves.filter((t) => t.stage === "backlog" && !t.setup && !t.stopping);
+    // Nobody said go: one card of the goal at a time, the sure ones first.
+    if (g.run?.saferSince) {
+      const atWork = free.some((t) => !parks.has(t) && !waitsForThem(t) && (t.setup ? !t.setup.steps.some((s) => s.state === "failed") : t.stage !== "backlog"));
+      starts = atWork ? [] : starts.sort((a, b) => Number(!!a.unsure) - Number(!!b.unsure) || phaseOf(a)! - phaseOf(b)!).slice(0, 1);
+    }
+    for (const t of starts) steps.push({ project: t.project, task: t.id, do: "start" });
   }
   return { ...(active ? { active } : {}), steps };
 }
@@ -63,5 +72,5 @@ function decide(t: PlannerTask, i: AutoInput): Decision | undefined {
     "gave-up": () => park(`its session gave up: ${w!.text}`),
     workflow: () => park(w!.text),
   };
-  return w && rules[w.kind]?.();
+  return w && !(w.kind === "finished" && t.unsure) ? rules[w.kind]?.() : undefined;
 }

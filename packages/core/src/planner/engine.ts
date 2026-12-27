@@ -8,7 +8,7 @@ import {
   captainTabTitle, PLANNER_MOVES,
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
-  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode,
+  type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode,
   PLANNER_MODES,
 } from "@squadrant/shared";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
@@ -243,7 +243,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
   const failedStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "failed");
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
-  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; }
+  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; delete t.preLeft; }
   const step = (t: PlannerTask, key: SetupStepKey) => t.setup?.steps.find((s) => s.key === key);
   const live = (t: PlannerTask) => !!t.holder && !["none", "closed", "failed"].includes(deps.view(t).light);
 
@@ -707,6 +707,16 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.done": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
+        // t35: the operator has seen it: what was not sure is settled, and what was left out before review runs now.
+        if (!byMode(by)) delete t.unsure;
+        if (t.preLeft && t.finished && !t.finishing && !a.noWorkflow) {
+          t.doneWord = { at: deps.now(), by, ...(a.keepSessions ? { keepSessions: true } : {}) };
+          through(t);
+          store.put(t);
+          const now = store.get(t.project, t.id)!;
+          if (now.stage === "done") return { message: `${t.id} is done.`, task: now };
+          return { message: `Not done yet: ${now.finishing?.only === "left" ? `the steps before review that were left out run first (${now.finishing.steps.map((s) => s.name).join(", ")})` : "the Done workflow runs"}, then Done goes on by itself. It is done when that is through; a step that fails shows on the card.`, task: now };
+        }
         // Done once more on a card whose workflow stopped: go on with it.
         if (t.finishing?.phase === "pre" && !a.noWorkflow) {
           const stuck = failedStep(t);
@@ -910,7 +920,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     // The operator may have corrected the file: what is not done yet is read again, when what is done is still its beginning.
     // Never a step the file does not have any more.
     const pre = run.phase === "pre";
-    const now = (pre ? deps.workflow?.(t.project)?.pre : deps.workflow?.(t.project)?.steps) ?? [];
+    const now = (pre ? preSteps(t.project, run.only) : deps.workflow?.(t.project)?.steps) ?? [];
     const plain = "mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow), or send it back";
     if (!now.length) throw new Error(`the project has no ${pre ? "steps before review" : "Done steps"} any more. To end this one, ${plain}`);
     if (!run.steps.slice(0, i).every((x, n) => x.name === now[n]?.name)) throw new Error(`the steps that are done (${run.steps.slice(0, i).map((x) => x.name).join(", ")}) are not the first ones in done.yaml any more, so it is not clear where to go on. Put them back, ${plain}`);
@@ -962,22 +972,38 @@ export function createPlannerEngine(deps: EngineDeps) {
     save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
   }
   const waitingSteps = (steps: PlannerWorkflowStep[]) => steps.map((s) => ({ ...s, state: "waiting" as const }));
+  /** t35: all steps before review; for an unsure card only the review, and later the ones that were left out. */
+  const preSteps = (project: string, only?: PlannerRun["only"]) => deps.workflow?.(project)?.pre?.filter((s) => !only || !!s.review === (only === "review"));
+  /** The operator said done on an unsure card: what was left out runs before Done. False: nothing was. */
+  function startLeft(t: PlannerTask): boolean {
+    delete t.preLeft;
+    let pre: PlannerWorkflowStep[] | undefined;
+    try { pre = preSteps(t.project, "left"); } catch { return false; }
+    if (!pre?.length || !t.holder) return false;
+    t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", only: "left", steps: waitingSteps(pre) };
+    save(t, "workflow.started", `Before Done, what was left out before review: ${pre.map((s) => s.name).join(", ")}`, DAEMON);
+    return true;
+  }
   /** The work passed the local gate: the project's steps before review start. False: there are none for this work. */
   function startPre(t: PlannerTask): boolean {
     const f = t.finished!;
     // Not for a captain's crew, whose work goes to its captain, and not for work without code.
     if (f.for !== "operator" || !f.check?.code || !t.holder) return false;
-    let pre: PlannerWorkflowStep[] | undefined;
+    let pre: PlannerWorkflowStep[] | undefined, all: PlannerWorkflowStep[] | undefined;
+    const only = localOnly(t) ? "review" as const : undefined;
     // A file that cannot be read stops Done, not the report; the board says why.
-    try { pre = deps.workflow?.(t.project)?.pre; } catch { return false; }
+    try { all = deps.workflow?.(t.project)?.pre; pre = preSteps(t.project, only); } catch { return false; }
+    // t35: an unsure card stays on the machine; the other steps wait for the operator's word.
+    if (only && (all?.length ?? 0) > (pre?.length ?? 0)) t.preLeft = true; else delete t.preLeft;
     if (!pre?.length) return false;
-    t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", steps: waitingSteps(pre) };
+    t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", ...(only ? { only } : {}), steps: waitingSteps(pre) };
     save(t, "workflow.started", `Before review: ${pre.map((s) => s.name).join(", ")}`, DAEMON);
     return true;
   }
   /** Nothing is left to run before review: the operator is asked now, or the "done" they already said goes on. */
   function through(t: PlannerTask): void {
     const word = t.doneWord;
+    if (word && t.preLeft && startLeft(t)) return;
     delete t.doneWord;
     if (!word) { delete t.fixing; return; }
     let steps: PlannerWorkflowStep[] = [];

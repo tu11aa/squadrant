@@ -182,6 +182,8 @@ export interface PlannerRun {
   at: number;
   by: PlannerActor;
   phase?: "pre";
+  /** t35: of the steps before review only the review (an unsure card), or the ones that were left out then. */
+  only?: "review" | "left";
   keepSessions?: boolean;
   /** Its first step was started: from here on a merged pull request may be its own doing. */
   begun?: true;
@@ -242,6 +244,8 @@ export interface PlannerTask {
   /** t35: when the work is finished, in the operator's words. */
   doneWhen?: string;
   unsure?: PlannerUnsure;
+  /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
+  preLeft?: true;
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
   /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */

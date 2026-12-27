@@ -32,7 +32,7 @@ function parts(i: ReportInput) {
   const of = (t: PlannerTask) => i.events.filter((e) => e.project === t.project && e.task === t.id);
   const goalOf = (t: PlannerTask) => (t.parent ? i.tasks.find((p) => p.project === t.project && p.id === t.parent) : t)?.goal;
   const touched = new Set(i.tasks.filter((t) => of(t).some((e) => e.by.via === "automatic")).map(goalOf));
-  const goals = i.goals.filter((g) => g.run?.goAt || touched.has(g.id)).sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
+  const goals = i.goals.filter((g) => g.run?.goAt || g.run?.noPlanAt || touched.has(g.id)).sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
   return goals.map((goal) => {
     const all = i.tasks.filter((t) => goalOf(t) === goal.id && t.stage !== "dropped"), cards = all.filter((t) => !t.parent);
     const done = cards.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
@@ -68,6 +68,8 @@ export function reportText(i: ReportInput): string {
   if (!goals.length) out.push("No goal of the run had anything to do.", "");
   for (const { goal, ref, of, done, waits, rest, decided, seen } of goals) {
     out.push(`## Goal: ${goal.text} [${goal.id}]`, "");
+    if (goal.run?.noPlanAt && !goal.run.goAt) out.push("No plan was made, so nothing of it was started.", "");
+    if (goal.run?.saferSince) out.push("No go in time: it ran by the safer plan, one card at a time.", "");
     out.push(...section("Done", done.map((t) => {
       const steps = of(t).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []);
       return `${ref(t)}${t.pr ? `: ${t.pr.url}, ${t.pr.state === "open" ? "open" : t.pr.state}` : ""}${steps.length ? `. Done did: ${steps.join(", ")}` : ""}${t.pr?.state === "merged" ? ". To undo: revert that pull request" : ""}`;
