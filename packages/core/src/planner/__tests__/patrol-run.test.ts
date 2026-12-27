@@ -116,6 +116,26 @@ describe("the sub-process", () => {
   });
 });
 
+describe("GitHub updates and the commander", () => {
+  it("are kept back for the pull requests of cards in the run, in Automatic only", async () => {
+    const x = setup();
+    await x.card(); await x.card("Logout");
+    const url = "https://github.com/x/y/pull/1";
+    await x.act({ type: "task.attach", id: "t1", url });
+    await x.act({ type: "task.attach", id: "t2", url: "https://github.com/x/y/pull/2" });
+    expect(x.planner.quietPrs("alpha")).toEqual([]);
+    const goal = (await x.act({ type: "goal.create", text: "Ship", horizon: "week" })).goal!.id;
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(join(x.root, "docs", "alpha"), { recursive: true });
+    writeFileSync(join(x.root, "docs", "alpha", "done.yaml"), "pre-done:\n  - run: 'true'\n    review: true\n");
+    await x.act({ type: "task.link", id: "t1", goal });
+    await x.act({ type: "goal.order", id: goal, order: "t1" });
+    await x.act({ type: "goal.include", id: goal, go: true });
+    await on(x, "automatic");
+    expect(x.planner.quietPrs("alpha")).toEqual([url]);
+  });
+});
+
 describe("what a patrol does with its findings", () => {
   it("repairs by script, checks the record again, and says so", async () => {
     const x = setup();

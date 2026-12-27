@@ -1028,8 +1028,15 @@ export function createPlanner(deps: PlannerDeps) {
     return { checked: true };
   }
 
+  /** t35: the pull requests the daemon acts on itself: the commander gets no GitHub updates about them. */
+  function quietPrs(project: string): string[] {
+    if (!enabled(project) || store.meta(project).mode?.is !== "automatic") return [];
+    const inRun = new Set(store.goals(scopeOf(project)).filter((g) => g.state === "open" && g.run?.goAt).map((g) => g.id));
+    return store.list(project).flatMap((t) => (t.pr && inRun.has((parentOf(t) ?? t).goal ?? "") ? [t.pr.url] : []));
+  }
+
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog,
+    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog, quietPrs,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */

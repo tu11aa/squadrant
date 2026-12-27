@@ -700,6 +700,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
             isOpen: async (p) => !!(await registry.global(cfg).status(workspaceTitles(p, cfg.projects[p]))),
             appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", from: "reactor" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
+            quiet: (project) => ctx.planner?.quietPrs(project) ?? [],
           });
         } catch (e) { log(`reactor tick failed: ${(e as Error).message}`); }
         if (!reactorStopped) { reactorTimer = setTimeout(() => void reactorTick(), next); reactorTimer.unref(); }
