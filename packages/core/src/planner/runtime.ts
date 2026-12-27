@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
-  type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
+  type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
 } from "@squadrant/shared";
@@ -17,11 +17,13 @@ import { parseAction, parseActor } from "./action.js";
 import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
-import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { createAutoRun } from "./auto-run.js";
+import { createPlannerEngine, DEFAULT_CAP, type PlannerEffect } from "./engine.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
+import type { Power } from "./power.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
@@ -102,6 +104,8 @@ export interface PlannerDeps {
   reopenAgainMs?: number;
   /** How strict the evidence gate is; only `off` differs here. */
   verifyGate?(project: string): VerifyGatePolicy;
+  /** t35: keeps the machine awake while automatic mode has something to do. */
+  power?: Power;
 }
 
 const JUDGE_TIMEOUT_MS = 10 * 60_000;
@@ -215,6 +219,7 @@ export function createPlanner(deps: PlannerDeps) {
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
     },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
+    cap: () => sessionCap(),
     rolls(t) {
       const h = t.holder;
       if (!deps.plugin?.() || !h?.side) return false;
@@ -224,6 +229,13 @@ export function createPlanner(deps: PlannerDeps) {
     },
   });
   const { internal } = engine;
+  const sessionCap = () => Math.max(1, deps.config().defaults.planner?.automatic?.sessions ?? DEFAULT_CAP);
+  const auto = createAutoRun({
+    store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
+    act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
+    reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
+    settings: () => ({ sessions: sessionCap(), keepAwake: deps.config().defaults.planner?.automatic?.keepAwake ?? true }),
+  });
 
   /** The card and the history have it already. The operator gets a notice; a commander or a captain who asked, a message. */
   function tellFailure(t: PlannerTask, what: string, reason: string, by?: PlannerActor): void {
@@ -595,7 +607,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (first) continue; // after a daemon restart nothing here is new
       // cmux keeps one notice per tab: "stopped" must not replace the one that says why resuming failed.
       if (w.kind === "lost" && t.op?.failed) continue;
-      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: t.finishing?.phase === "pre" ? "did not pass the steps before review" : "could not finish Done" }[w.kind];
+      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: t.finishing?.phase === "pre" ? "did not pass the steps before review" : "could not finish Done", parked: "is parked" }[w.kind];
       deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }
   }
@@ -792,15 +804,16 @@ export function createPlanner(deps: PlannerDeps) {
 
   function board(only?: string[]): PlannerBoard {
     const names = only?.length ? only.map(need) : projects();
-    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`), ...workflowOf(name) }));
+    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`), ...workflowOf(name), ...(store.meta(name).mode ? { mode: store.meta(name).mode } : {}) }));
     const scopes = [...new Set(list.map((p) => p.scope))];
     // A goal counts the tasks of its whole group, also when one project of it is asked for.
     const all = [...new Set([...names, ...projects().filter((p) => scopes.includes(scopeOf(p)))])];
+    const runs = auto.runs(scopes);
     const b = buildBoard({
       now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
       tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
-    return { ...b, projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+    return { ...b, ...(runs.length ? { runs } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
 
   function writeLog(project: string, day: Day): string {
@@ -827,7 +840,8 @@ export function createPlanner(deps: PlannerDeps) {
       if (hm >= (times?.morningAt ?? DEFAULT_TIMES.morning) && meta.lastMorning !== today) {
         store.patchMeta(p, { lastMorning: today });
         // The day the project was switched on has had its morning.
-        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${statusText(board([p]))}`);
+        const ran = auto.morning(p);
+        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${statusText(board([p]))}`);
       }
     }
   }
@@ -925,10 +939,13 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) internal.syncScope(p);
     for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
+    // Before the notices: what it decides is not asked of the operator.
+    auto.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
     for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
     for (const p of projects()) for (const { goal, phase, project } of internal.phasesReady(p)) {
+      if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
       deps.toOperator(project, undefined, `${says} Start it on the board, or tell the commander.`);
       forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
@@ -956,7 +973,11 @@ export function createPlanner(deps: PlannerDeps) {
       a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
     }
     if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
-    const { effects, ...reply } = engine.apply(p, a, parseActor(by), check);
+    return take(p, a, parseActor(by), check);
+  }
+  /** Apply it and carry out what follows. */
+  function take(p: string, a: PlannerAction, by: PlannerActor, check?: PlannerCheck): PlannerReply {
+    const { effects, ...reply } = engine.apply(p, a, by, check);
     for (const e of effects) carryOut(e);
     stopSteps();
     if ("id" in a && a.id) drive(p, a.id, deps.now());
@@ -1027,6 +1048,13 @@ export function createPlanner(deps: PlannerDeps) {
       // Only a resume: a message sent to a crew reopens its record too, the stop message of this card included.
       if (t && resuming.delete(key(rec.project, t.id))) internal.resumed(rec.project, t.id);
       internal.crewEvent(rec, ev, at);
+      if (ev.type === "task.turn.failed") { const held = heldBy(rec.project, { crewTaskId: rec.id }); if (held) auto.turnFailed(held, ev.error); }
+    },
+    /** t35: a turn in this pane died on an API error. A crew's comes through its own events too. */
+    turnFailed(paneKey: string, error: string): void {
+      const m = /^task:(.+)\/([^/]+)$/.exec(paneKey);
+      const t = m && enabled(m[1]) ? store.get(m[1], m[2]) : undefined;
+      if (t) auto.turnFailed(t, error);
     },
     resumeWait,
     /**
@@ -1054,7 +1082,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (error) internal.stepFailed(project, id, "start", error); else internal.stepOk(project, id, "pickup");
     },
     /** The daemon goes: nothing it runs for a task may go on without it. */
-    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); },
+    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); auto.stop(); },
     boot(): void {
       for (const p of projects()) {
         // A daemon that was killed could not end its commands; they must not go on beside a card that says they stopped.

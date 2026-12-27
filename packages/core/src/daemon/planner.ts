@@ -4,6 +4,7 @@ import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCr
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage } from "../mailbox.js";
+import { createPower } from "../planner/power.js";
 import { createPlanner, taskPaneKey, type Planner } from "../planner/runtime.js";
 import { sideSocketPath } from "../session-delivery.js";
 import { leaveOpenCaptain, openCaptainName, openCaptainPaneKey } from "../side-session.js";
@@ -30,6 +31,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     docsRoot: plannerRoot(),
     config: configByMtime(),
     now: () => Date.now(),
+    power: createPower(),
     crew: (project, id) => ctx.store.get(project, id),
     reopenCrew: (project, id) => { void ctx.d.handle({ kind: "event", project, event: { type: "task.reopened", id, awaitingInput: true } }).catch((e: Error) => log(`planner: the record of crew ${id} was not reopened: ${e.message}`)); },
     activity: (key) => ctx.activity.get(key),

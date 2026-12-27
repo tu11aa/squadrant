@@ -329,7 +329,11 @@ export interface SquadrantConfig {
     models?: ModelRoutingConfig;
     roles?: RoleConfig;
     /** #1298: local times ("HH:MM") of the commander's morning message and daily log. Default 08:30 and 21:00. */
-    planner?: { morningAt?: string; eveningAt?: string };
+    planner?: {
+      morningAt?: string; eveningAt?: string;
+      /** t35: at most this many sessions at work on this machine before automatic mode starts another (3), and whether it keeps the machine awake (true). */
+      automatic?: { sessions?: number; keepAwake?: boolean };
+    };
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */

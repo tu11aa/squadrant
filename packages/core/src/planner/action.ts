@@ -8,6 +8,7 @@ type Fields = Record<string, Kind>;
 const HARDNESS = ["hard", "easy"] as const;
 const SESSION = ["captain", "crew"] as const;
 const HORIZON = ["day", "week", "month"] as const;
+const MODE = ["manual", "patrol", "automatic"] as const;
 const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"] as const;
 
 /** Every action and its fields; a name ending in `?` is optional. */
@@ -33,7 +34,9 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.link": { id: "string", goal: "nullable" },
   "task.due": { id: "string", due: "nullable-day" },
   "report.plan-ready": { id: "string", note: "text", "path?": "string", "proto?": "string", "handoff?": "text" },
-  "report.ask": { id: "string", question: "text" },
+  "task.park": { id: "string", reason: "text" },
+  "report.ask": { id: "string", question: "text", "mustWait?": "bool" },
+  "report.decided": { id: "string", choice: "text", picked: "text", why: "text", "undo?": "text" },
   "report.pass-up": { id: "string", "note?": "text" },
   "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "prText?": "string", "worktree?": "string" },
   "report.step-done": { id: "string", note: "text" },
@@ -51,6 +54,10 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "goal.reopen": { id: "string" },
   "goal.order": { id: "string", order: "string" },
   "goal.start": { id: "string" },
+  "mode.set": { mode: MODE },
+  "goal.include": { id: "string", "go?": "bool", "before?": "string" },
+  "goal.go": { id: "string" },
+  "goal.exclude": { id: "string" },
   "chat.ask": { text: "text" },
   "chat.reply": { text: "text" },
 };
