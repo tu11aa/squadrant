@@ -95,6 +95,8 @@ export interface PlannerDeps {
   intoRole(project: string, task: string): void;
   /** Queue a message for the commander (the project's captain slot). */
   toCommander(project: string, text: string, from?: string): Promise<unknown>;
+  /** t35: the same for a message that wakes an idle commander: a large one is compacted first. */
+  wakeCommander?(project: string, text: string, from: string): Promise<unknown>;
   /** A notice on the task's tab (without a task: the commander's), and Telegram where linked. */
   toOperator(project: string, task: string | undefined, text: string): void;
   /** Telegram only. */
@@ -127,7 +129,7 @@ class Conflicted extends Error {
   constructor(base: string, readonly conflict: Conflict) { super(conflictSays(base, conflict)); }
 }
 /** #1320: a smaller context is not worth a compact. */
-const ROLL_FROM_TOKENS = 100_000;
+export const ROLL_FROM_TOKENS = 100_000;
 const MODULE_WAIT_MS = 60_000;
 /** #1325: a reopening that fails is tried again after 5, 10 and 20 s. */
 const REOPEN_AGAIN_MS = 5_000;
@@ -266,7 +268,7 @@ export function createPlanner(deps: PlannerDeps) {
     repair: (project, id, cause) => { for (const e of internal.repair(project, id, cause)) carryOut(e); },
     told: (project, id, cause) => internal.patrolTold(project, id, cause),
     commanderUp: (project) => { const a = deps.activity(`captain:${project}`)?.activity; return !!a && a !== "ended" && a !== "gone"; },
-    toCommander: (project, text) => deps.toCommander(project, text, "patrol"),
+    toCommander: (project, text) => (deps.wakeCommander ?? deps.toCommander)(project, text, "patrol"),
     commanderTook: async (project, seq) => (await deps.commanderTook?.(project, seq)) ?? true,
   });
 

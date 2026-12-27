@@ -1,13 +1,15 @@
 // #1298: the planner wired to the daemon's own parts.
 import { statSync } from "node:fs";
 import { DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
+import { contextTokens, readClaudeContext } from "../context-meter.js";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { appendCaptainMessage, readCursor } from "../mailbox.js";
 import { createPower } from "../planner/power.js";
-import { createPlanner, taskPaneKey, type Planner } from "../planner/runtime.js";
+import { createPlanner, ROLL_FROM_TOKENS, taskPaneKey, type Planner } from "../planner/runtime.js";
 import { sideSocketPath } from "../session-delivery.js";
 import { leaveOpenCaptain, openCaptainName, openCaptainPaneKey } from "../side-session.js";
+import { COMMANDER_COMPACT_FOCUS } from "./captain-compact.js";
 import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import type { DaemonContext } from "./context.js";
@@ -23,17 +25,35 @@ function configByMtime(): () => SquadrantConfig {
   };
 }
 
+/** A commander that is not idle by then gets the message as it is. */
+const COMPACT_FIRST_MS = 2 * 60_000;
+
+/**
+ * t35: a message that wakes the commander. Every call sends its whole context again, so a large one is compacted
+ * first, and the message follows. Without a compact it goes at once: at work, small, not Claude, no way to compact.
+ */
+export function wakeCommander(ctx: Pick<DaemonContext, "opts" | "activity" | "requestCaptainCompact" | "log">, project: string, send: () => Promise<unknown>): Promise<unknown> {
+  const activity = ctx.activity.get(`captain:${project}`)?.activity;
+  const file = activity === "idle" || activity === "unknown" ? ctx.opts.captainTranscript?.(project) : undefined;
+  const tokens = file ? contextTokens(readClaudeContext(file)) : null;
+  if (!ctx.requestCaptainCompact || tokens === null || tokens < ROLL_FROM_TOKENS) return send();
+  ctx.log(`planner: the commander of ${project} is at ${Math.round(tokens / 1000)}k; compacted before it is woken`);
+  return new Promise((ok, no) => { ctx.requestCaptainCompact!(project, COMMANDER_COMPACT_FOCUS, { after: () => send().then(ok, no), timeoutMs: COMPACT_FIRST_MS }); });
+}
+
 export function createDaemonPlanner(ctx: DaemonContext): Planner {
   const { stateRoot, log } = ctx;
   const toCommander = (project: string, text: string, from?: string) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", ...(from ? { from } : {}) });
   return createPlanner({
     stateRoot, log, toCommander,
+    wakeCommander: (project, text, from) => wakeCommander(ctx, project, () => toCommander(project, text, from)),
     docsRoot: plannerRoot(),
     config: configByMtime(),
     now: () => Date.now(),
     power: createPower(),
     saveConfig: (config) => { saveConfig(config); },
-    commanderTook: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
+    // One that is being compacted has not failed to look.
+    commanderTook: async (project, seq) => ctx.captainHoldReason?.(project) === "compact" || ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
     crew: (project, id) => ctx.store.get(project, id),
     reopenCrew: (project, id) => { void ctx.d.handle({ kind: "event", project, event: { type: "task.reopened", id, awaitingInput: true } }).catch((e: Error) => log(`planner: the record of crew ${id} was not reopened: ${e.message}`)); },
     activity: (key) => ctx.activity.get(key),

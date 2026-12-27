@@ -130,7 +130,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1103
   - packages/core/src/crew-spawn.ts:1275
-  - packages/core/src/daemon/planner.ts:38
+  - packages/core/src/daemon/planner.ts:58
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:856
   - packages/core/src/daemon/reduce.ts:858

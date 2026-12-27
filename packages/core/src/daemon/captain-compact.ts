@@ -37,7 +37,18 @@ export async function compactBacklogCount(stateRoot: string, project: string): P
   return (await readNewForReader(stateRoot, project, "captain")).length;
 }
 
-interface Pending { focus: string; deadline: number; idlePolls: number; draft: DraftStability; lastReason?: string }
+/** The commander keeps nothing in its context: the records hold it. */
+export const COMMANDER_COMPACT_FOCUS = "Keep only what the operator asked in the last exchange. The task records hold everything else.";
+
+/** `quiet`: asked by the daemon for a message that follows; no notice and no resume turn, that message is the turn. */
+interface Pending { focus: string; deadline: number; idlePolls: number; draft: DraftStability; lastReason?: string; quiet: boolean }
+
+export interface CompactFirst {
+  /** Called once, however the compact goes: it runs now (what is put in the mailbox waits for its end), or it will not run. */
+  after: () => unknown;
+  /** How long to wait for an idle captain. */
+  timeoutMs: number;
+}
 
 export interface CaptainCompactDeps {
   cmux: DaemonSurfaceDriver;
@@ -101,6 +112,13 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
   const timeoutMs = deps.timeoutMs ?? COMPACT_TIMEOUT_MS;
   const holdMs = deps.holdMs ?? COMPACT_HOLD_MS;
   const pending = new Map<string, Pending>();
+  /** t35: what waits for the compact of a project. By project, so that a request that replaces another loses none. */
+  const waiting = new Map<string, (() => unknown)[]>();
+  function flush(project: string): Promise<unknown> {
+    const all = waiting.get(project) ?? [];
+    waiting.delete(project);
+    return Promise.allSettled(all.map(async (f) => f()));
+  }
   /** #1015: delivery is frozen from the moment the idle check passes until the post-compact
    *  SessionStart hook (or the lapse) ends the window. #1179: one hold, shared with restart. */
   const holds = deps.hold ?? createCaptainHold({ now });
@@ -114,10 +132,17 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
   }
 
   /** Queue (or re-arm) a compact for the project's captain; returns immediately. */
-  function request(project: string, focus?: string): { queued: true } {
+  function request(project: string, focus?: string, first?: CompactFirst): { queued: true } {
     const trimmed = focus?.trim();
     if (trimmed && trimmed.length > MAX_COMPACT_INSTRUCTIONS) throw new Error(`focus text too long (max ${MAX_COMPACT_INSTRUCTIONS} chars)`);
-    pending.set(project, { focus: trimmed || DEFAULT_COMPACT_FOCUS, deadline: now() + timeoutMs, idlePolls: 0, draft: new DraftStability() });
+    if (first) {
+      waiting.set(project, [...(waiting.get(project) ?? []), first.after]);
+      // It is being compacted or restarted right now: the mailbox waits for that already.
+      if (holds.held(project)) { void flush(project); return { queued: true }; }
+      // Somebody asked for a compact before: that one is enough, with its own focus.
+      if (pending.has(project)) return { queued: true };
+    }
+    pending.set(project, { focus: trimmed || DEFAULT_COMPACT_FOCUS, deadline: now() + (first?.timeoutMs ?? timeoutMs), idlePolls: 0, draft: new DraftStability(), quiet: !!first });
     log(`captain-compact ${project}: queued, waiting for idle captain`);
     return { queued: true };
   }
@@ -127,10 +152,10 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     return holds.held(project);
   }
   /** #1225: false when a restart owns the captain — its hold stays, and the compact yields. */
-  const holdCompact = (project: string, onLapse?: () => void): boolean => holds.set(project, "compact", now() + holdMs, () => {
+  const holdCompact = (project: string, quiet: boolean, onLapse?: () => void): boolean => holds.set(project, "compact", now() + holdMs, () => {
     onLapse?.();
     log(`captain-compact ${project}: hold lapsed (no SessionStart(compact) within ${Math.round(holdMs / 1000)}s) — delivery resumed`);
-    tell(project, `CAPTAIN COMPACT UNCONFIRMED — no finish signal within ${Math.round(holdMs / 60_000)}min; delivery resumes now.`);
+    if (!quiet) tell(project, `CAPTAIN COMPACT UNCONFIRMED — no finish signal within ${Math.round(holdMs / 60_000)}min; delivery resumes now.`);
   });
   /** #1245: one captain mailbox line (best effort; absent notify ⇒ log only). */
   function tell(project: string, text: string): Promise<unknown> {
@@ -157,8 +182,9 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
   async function tryOne(project: string, p: Pending): Promise<void> {
     if (now() > p.deadline) {
       pending.delete(project);
-      log(`captain-compact ${project}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for an idle captain (last: ${p.lastReason ?? "busy"}) — not compacted`);
-      tell(project, `CAPTAIN COMPACT NOT RUN — timed out after ${Math.round(timeoutMs / 60_000)}min waiting for an idle captain (last: ${p.lastReason ?? "busy"}). Nothing was compacted.`);
+      log(`captain-compact ${project}: timed out waiting for an idle captain (last: ${p.lastReason ?? "busy"}) — not compacted`);
+      void flush(project);
+      if (!p.quiet) tell(project, `CAPTAIN COMPACT NOT RUN — timed out after ${Math.round(timeoutMs / 60_000)}min waiting for an idle captain (last: ${p.lastReason ?? "busy"}). Nothing was compacted.`);
       return;
     }
     // #1179: a restart owns the captain — never type /compact into it (or into the shell it leaves behind).
@@ -181,7 +207,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
       return;
     }
     // #1225: a restart requested during the awaits above keeps its hold.
-    if (!holdCompact(project)) { yieldToRestart(p); return; }
+    if (!holdCompact(project, p.quiet)) { yieldToRestart(p); return; }
     if (deps.deliveryBusy?.(project)) {
       // #1216: keep the hold and wait for the pass to end. The hold already blocks a new pass and stops this one
       // before its next entry. Dropping it and retrying next tick never worked when the check always lands at the
@@ -216,8 +242,9 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
         finished.delete(project);
         // The hold stays until the result; a restart that took it meanwhile keeps it.
         let lapsed = false;
-        if (!holdCompact(project, () => { lapsed = true; })) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
+        if (!holdCompact(project, p.quiet, () => { lapsed = true; })) log(`captain-compact ${project}: compact picked up, but a restart now owns the captain`);
         else log(`captain-compact ${project}: sent via plugin`);
+        void flush(project);
         // Settles after this tick: never awaited here. The module waits 2 min < hold 3 min < result timeout 10 min.
         void offer.result.then(
           (r) => r,
@@ -229,10 +256,10 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
             // SessionStart(compact) already released the hold with DONE: nothing more to say.
             if (lapsed) {
               log(`captain-compact ${project}: plugin finished after the hold lapsed`);
-              tell(project, "CAPTAIN COMPACT DONE (late) — the module finished after the hold lapsed.");
+              if (!p.quiet) tell(project, "CAPTAIN COMPACT DONE (late) — the module finished after the hold lapsed.");
             }
             // A restart owns the captain now: it stops this session, so no resume turn.
-            if (holds.reason(project) !== "restart") {
+            if (!p.quiet && holds.reason(project) !== "restart") {
               deps.resume?.(project).catch((e: unknown) => log(`captain-compact ${project}: resume message failed: ${(e as Error).message}`));
             }
             return;
@@ -242,7 +269,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
           if (!holds.release(project, "compact") && !lapsed && finished.has(project)) { log(`captain-compact ${project}: plugin ${r.status} after the hold ended — no notice`); return; }
           const why = (r.reason ?? r.status).replace(/\.$/, "");
           log(`captain-compact ${project}: plugin ${r.status} (${why}) — not compacted`);
-          tell(project, `CAPTAIN COMPACT NOT RUN — ${why}. Nothing was compacted.`);
+          if (!p.quiet) tell(project, `CAPTAIN COMPACT NOT RUN — ${why}. Nothing was compacted.`);
         });
         return;
       }
@@ -283,14 +310,16 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
     }
     // Restart the window from the actual send; the hold persists until compactDone.
     pending.delete(project);
-    if (!holdCompact(project)) {
+    const held = holdCompact(project, p.quiet);
+    void flush(project);
+    if (!held) {
       // #1225: a restart was requested while /compact was being typed. Its hold stays; no resume turn — the restart stops this session.
       log(`captain-compact ${project}: /compact sent, but a restart now owns the captain — no resume message`);
       return;
     }
     log(`captain-compact ${project}: /compact sent`);
     // Only compacts squadrant queued reach here; a hand-typed /compact never does.
-    deps.resume?.(project).catch((e: unknown) => log(`captain-compact ${project}: resume message failed: ${(e as Error).message}`));
+    if (!p.quiet) deps.resume?.(project).catch((e: unknown) => log(`captain-compact ${project}: resume message failed: ${(e as Error).message}`));
   }
 
   // The daemon fires tick() every 1s without awaiting it, and cmux.send can take longer than
@@ -309,8 +338,9 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
 
   /** #1306: the queue is in memory; a daemon that stops says what it will never run. */
   async function abandon(): Promise<void> {
-    const lost = [...pending.keys()];
+    const lost = [...pending].filter(([, p]) => !p.quiet).map(([project]) => project);
     pending.clear();
+    await Promise.all([...waiting.keys()].map(flush));
     await Promise.all(lost.map((project) => tell(project, "CAPTAIN COMPACT NOT RUN — the daemon stopped before it ran. Nothing was compacted.")));
   }
 

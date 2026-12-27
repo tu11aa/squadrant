@@ -38,6 +38,7 @@ It has failed when one of these is true, even if it works: an automatic decision
 | The planning agent writes both plans | the daemon guessing which card builds on which |
 | The patrol looks in a sub-process with a time limit, and each finding is checked against the records again before anything is done | looking inside the daemon |
 | Scripts repair first, at most twice per card and cause; the commander hears of the rest once; what still hangs after that is parked | waking an agent for each finding; leaving a card that holds the run for good |
+| A large, idle commander is compacted before a patrol wakes it, and gets the message either way | paying for its whole context at each wake; losing the message to a compact that fails |
 | The commander may turn a dialog down, never grant one | an agent approving what another agent asks |
 | One session cap for the machine, over all projects | one per project: the overload is the machine's |
 | Trouble with the model API pauses new starts for 30 minutes | using up every retry on a usage limit |
