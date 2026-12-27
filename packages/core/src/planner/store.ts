@@ -7,7 +7,7 @@
 //   <plannerRoot>/goals/<scope>.json                 goals (the operator's documents)
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
+import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerPatrolCause, type PlannerPatrolView, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
 
 export interface PlannerMeta {
   nextTask: number;
@@ -21,6 +21,17 @@ export interface PlannerMeta {
   scope?: string;
   /** t35: absent on manual. */
   mode?: PlannerModeView;
+  patrol?: PlannerPatrolRecord;
+}
+
+/** t35: the patrol of one project, over a daemon restart. */
+export interface PlannerPatrolRecord {
+  at?: number;
+  last?: PlannerPatrolView["last"];
+  /** The last message to the commander. `seq`: its place in the mailbox, until it was seen whether it was taken. */
+  sent?: { seq?: number; cards: { task: string; cause: PlannerPatrolCause }[] };
+  /** The sub-process that runs now, so that a daemon that comes back can end it. */
+  proc?: { pid: number; start: string };
 }
 
 /** A run as it is kept: what the board shows, and which mornings it was told on. */

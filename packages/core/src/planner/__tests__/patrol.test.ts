@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PlannerBoard, PlannerCard, PlannerMode } from "@squadrant/shared";
+import type { PlannerBoard, PlannerCard, PlannerGoalView, PlannerMode } from "@squadrant/shared";
 import { findings, repairOf, type Finding, type PatrolFacts } from "../patrol.js";
 
 const NOW = 100 * 3_600_000;
@@ -107,7 +107,7 @@ describe("what is not a finding", () => {
   });
 
   it("in Automatic, a card whose goal is not in the run; children of one that is are looked at", () => {
-    const goal = { id: "g1", scope: "project:alpha", text: "g", horizon: "week", deadline: "2026-12-31", state: "open", createdAt: 0, carried: 0, history: [], allDone: false, linked: 1, done: 0, daysLeft: 4, leftOver: false, run: { at: 1, place: 1, goAt: 2, by: { role: "operator", via: "cli" } } } as const;
+    const goal = { id: "g1", scope: "project:alpha", text: "g", horizon: "week", deadline: "2026-12-31", state: "open", createdAt: 0, carried: 0, history: [] as [], allDone: false, linked: 1, done: 0, daysLeft: 4, leftOver: false, run: { at: 1, place: 1, goAt: 2, by: { role: "operator", via: "cli" } } } as unknown as PlannerGoalView;
     expect(causes([card()], "automatic")).toEqual([]);
     expect(causes([card({ goalId: "g1" })], "automatic", { cards: {} }, { goals: [goal] })).toEqual(["t1 no-report"]);
     expect(causes([captain({ goalId: "g1" }), card({ id: "t2", parent: "t1", goalId: "g1" })], "automatic", { cards: {} }, { goals: [goal] })).toEqual(["t1 no-report", "t2 no-report"]);

@@ -53,6 +53,12 @@ export function repairOf(f: Finding, tries: number): Repair | "commander" {
   return repair && tries < TRIES[f.cause] ? repair : "commander";
 }
 
+/**
+ * May the commander pick this row of a dialog? Only one that turns it down, said in words: a number alone says
+ * nothing, and whatever grants is the operator's.
+ */
+export const declinesOnly = (option: string): boolean => /^\s*(\d+[.)]\s*)?(no\b|deny\b|reject\b|decline\b|cancel\b|skip\b|not now\b|keep planning\b|don['’]t allow\b)/i.test(option);
+
 const WAITS_FOR_OPERATOR = new Set(["question", "plan", "finished", "gave-up", "workflow", "parked"]);
 const GONE = new Set(["closed", "failed", "stalled"]);
 const AT_WORK = new Set(["starting", "working", "needs"]);
