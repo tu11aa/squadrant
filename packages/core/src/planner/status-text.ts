@@ -91,12 +91,29 @@ export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
 
 const section = (name: string, lines: string[], n = lines.length) => (lines.length ? [`${name} (${n})`, ...lines, ""] : []);
 
+const MODE = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" } as const;
+/** t35: the mode and where its run is; nothing for a project on manual. */
+function modeLines(b: PlannerBoard, p: PlannerBoard["projects"][number]): string[] {
+  if (!p.mode) return [];
+  const named = (g: PlannerGoalView) => `${g.id} "${oneLine(g.text, 80)}"`;
+  const run = b.goals.filter((g) => g.scope === p.scope && g.state === "open" && g.run).sort((x, y) => x.run!.place - y.run!.place);
+  const r = b.runs?.find((x) => x.scope === p.scope);
+  const now = r && !r.endedAt ? run.find((g) => g.id === r.active) : undefined;
+  const rest = run.filter((g) => g !== now && g.run!.goAt), waits = run.filter((g) => !g.run!.goAt);
+  const says = p.mode.is !== "automatic" ? [] : [
+    now ? `Works on ${named(now)}.` : run.length ? "Nothing in the run can move without you." : "No goal is in the run.",
+    ...(rest.length ? [`Also in the run: ${rest.map(named).join(", ")}.`] : []), ...(waits.length ? [`Waits for your go: ${waits.map(named).join(", ")}.`] : []),
+    ...(r?.pausedUntil && r.pausedUntil > b.at ? [`Starts nothing new for ${sayAge(r.pausedUntil - b.at)}: ${r.pausedWhy}.`] : []),
+  ];
+  return [`Mode: ${MODE[p.mode.is]}.${says.length ? ` ${says.join(" ")}` : ""}`, ...(r?.report ? [`Report of the last run: ${r.report}`] : [])];
+}
+
 export function statusText(b: PlannerBoard): string {
   const out: string[] = [];
   for (const p of b.projects) {
     const mine = b.tasks.filter((t) => t.project === p.name);
     const open = mine.filter((t) => t.stage !== "done" && t.stage !== "dropped");
-    out.push(`${p.name}: ${open.length} open task${open.length === 1 ? "" : "s"}`, "");
+    out.push(`${p.name}: ${open.length} open task${open.length === 1 ? "" : "s"}`, ...modeLines(b, p), "");
 
     const wait = open.filter((t) => t.waiting).sort((x, y) => ORDER.indexOf(x.waiting!.kind) - ORDER.indexOf(y.waiting!.kind) || x.waiting!.since - y.waiting!.since);
     const goals = b.goals.filter((g) => g.scope === p.scope && g.state === "open");
@@ -135,7 +152,7 @@ export function eventsText(events: PlannerEvent[]): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return events.map((e) => {
     const d = new Date(e.at);
-    const who = e.by.role === "operator" && e.by.via === "commander" ? `operator, through the commander: "${oneLine(e.by.word ?? "", 80)}"` : e.by.role;
+    const who = e.by.role === "operator" && e.by.via === "commander" ? `operator, through the commander: "${oneLine(e.by.word ?? "", 80)}"` : e.by.via === "automatic" ? "automatic mode" : e.by.role;
     return `${dayOf(e.at)} ${two(d.getHours())}:${two(d.getMinutes())} ${e.task ?? e.goal ?? ""} ${oneLine(e.text, 200)} (${who})`;
   }).join("\n");
 }
@@ -162,7 +179,9 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
-    ...(t.doneWord ? ["The operator said done: Done goes on by itself when the steps before review are through."] : []),
+    ...(t.parked ? [`Parked: ${t.parked.reason}. Automatic mode leaves it alone until the operator does something with it`] : []),
+    ...(t.decided?.length ? ["Decided for the operator:", ...t.decided.map((d) => `  ${oneLine(d.choice)} Picked: ${oneLine(d.picked)}. Why: ${oneLine(d.why)}${d.undo ? ` To undo: ${oneLine(d.undo)}` : ""}`)] : []),
+    ...(t.doneWord ? [`${t.doneWord.by.via === "automatic" ? "Automatic mode" : "The operator"} said done: Done goes on by itself when the steps before review are through.`] : []),
     ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.stage === "planning" || k.stage === "progress" ? notes(k) : k.stage}`)] : []),
     ...(t.messages.at(-1) ? [`Last message to the session: ${t.messages.at(-1)!.kind}, ${t.messages.at(-1)!.state}${t.messages.at(-1)!.reason ? ` (${t.messages.at(-1)!.reason})` : ""}`] : []),
     "", t.text, "", "History:", eventsText(events),

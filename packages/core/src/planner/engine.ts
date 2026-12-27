@@ -363,7 +363,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const task = reply.task && store.get(project, reply.task.id);
     // Someone else changed the record; a captain's own changes must not have the daemon ask it again.
     if (task?.nudge && !(by.role === "captain" && by.task === task.id)) { delete task.nudge; store.put(task); }
-    if (task && TAKES_UP.has(action.type) && task.stage !== "backlog" && (by.role === "operator" || by.role === "commander")) takeUp(task, by);
+    if (task && TAKES_UP.has(action.type) && (task.stage !== "backlog" || action.type === "task.retry") && (by.role === "operator" || by.role === "commander")) takeUp(task, by);
     const waits = effects.find((e) => e.kind !== "chat" && BACKGROUND.has(e.kind));
     const message = waits && "task" in waits
       ? `Requested, not done yet: ${reply.message} A failure shows on the card and in 'squadrant task ${reply.goal ? "status" : `show ${waits.task}`} --project ${project}', and you are told.`
@@ -600,6 +600,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       case "task.retry": {
         const failed = t.setup?.steps.find((s) => s.state === "failed");
+        if (t.parked && !failed && !t.op?.failed && !failedStep(t)) return { message: `${t.id} is not parked any more: automatic mode goes on with it.`, task: t };
         if (!failed && !t.op?.failed && t.finishing) return again(t, by);
         if (!failed && t.op?.failed) {
           const { what } = t.op;

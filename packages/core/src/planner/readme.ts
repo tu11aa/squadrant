@@ -14,6 +14,7 @@ squadrant writes this file and keeps it current, so do not edit it. Everything e
 | What Done does in a project | \`<project>/done.yaml\` |
 | A task's own copies: brief, result, messages, pull request text | \`<project>/tasks/<id>/\` |
 | Daily logs | \`<project>/daily/\` |
+| Reports of automatic mode, one per run | \`<project>/runs/\` |
 
 ## Before review, and Done
 
@@ -102,6 +103,7 @@ The steps before review do not run for work without commits, nor for a crew of a
 | \`session\` | Instead of \`run\`: an instruction for the task's session, for work that needs a skill or judgement. The session reports when it is done, and can ask you |
 | \`check\` | Only with \`session\`: a command that proves the result |
 | \`timeout\` | \`90s\`, \`30m\`, \`2h\`. Without it a command has 10 minutes |
+| \`review\` | \`true\` on the step under \`pre-done:\` that is the review by a fresh agent. Automatic mode says "done" in your place and does not switch on without one |
 
 A command can use these variables. Always put them in double quotes.
 

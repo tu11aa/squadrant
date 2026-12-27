@@ -12,6 +12,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` (or the `path` of a local file or folder) and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report, if there is one) and `pr` (the URL, if there is one) |
 | It cannot be done | `report.gave-up` with the reason |
+| You are told that the operator is away and automatic mode decides | Take the option you recommend for a choice that is theirs, record it with `report.decided` (`choice`, `picked`, `why`, `undo`) and go on. Ask only for what cannot be undone or lies outside your task: `report.ask` with `mustWait: true`. Open no question dialog |
 
 **What "finished" needs.** squadrant looks at the work itself and refuses the report until it is there, naming everything that is missing:
 

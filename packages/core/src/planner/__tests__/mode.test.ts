@@ -143,6 +143,15 @@ describe("a parked card", () => {
     x.act({ type: "task.answer", id: "t4", text: "A" });
     expect(x.get("t1").parked).toBeUndefined();
   });
+  it("is taken up again by Try again, also when nothing failed and when it stands in the backlog", () => {
+    const x = parked();
+    expect(x.act({ type: "task.retry", id: "t1" }, CMD).message).toMatch(/not parked any more/);
+    expect(x.get("t1").parked).toBeUndefined();
+    x.act({ type: "task.park", id: "t2", reason: "not yet" });
+    x.act({ type: "task.retry", id: "t2" });
+    expect(x.get("t2")).toMatchObject({ stage: "backlog" }); expect(x.get("t2").parked).toBeUndefined();
+    expect(() => x.act({ type: "task.retry", id: "t2" })).toThrow(/no step of t2 failed/);
+  });
   it("leaves nothing on a card that ended", () => {
     const x = parked();
     x.act({ type: "task.drop", id: "t1" });

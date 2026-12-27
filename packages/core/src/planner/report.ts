@@ -9,6 +9,8 @@ const two = (n: number) => String(n).padStart(2, "0");
 const clock = (at: number) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 const when = (at: number) => `${dayOf(at)} ${clock(at)}`;
 const line = (s: string) => s.replace(/\s+/g, " ").trim();
+/** One line that ends like a sentence. */
+const stop = (s: string) => { const l = line(s); return /[.?!…]$/.test(l) ? l : `${l}.`; };
 
 export interface ReportInput {
   run: PlannerRunView;
@@ -41,7 +43,7 @@ function parts(i: ReportInput) {
     const decided = [
       ...cards.filter((t) => of(t).some((e) => e.kind === "plan.accepted" && e.by.via === "automatic") && t.plan)
         .map((t) => ({ t, at: t.plan!.acceptedAt ?? 0, text: `its plan was accepted: ${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}` })),
-      ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ t, at: d.at, text: `${line(d.choice)} Picked: ${line(d.picked)}. Why: ${line(d.why)}${d.undo ? ` To undo: ${line(d.undo)}` : ""}` }))),
+      ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ t, at: d.at, text: `${stop(d.choice)} Picked: ${stop(d.picked)} Why: ${stop(d.why)}${d.undo ? ` To undo: ${stop(d.undo)}` : ""}` }))),
     ].sort((a, b) => a.at - b.at);
     return { goal, ref, of, done, waits, rest, decided, seen: [...done, ...waits.map((x) => x.t).filter((t) => t.finished)] };
   });
@@ -71,7 +73,7 @@ export function reportText(i: ReportInput): string {
       return `${ref(t)}${t.pr ? `: ${t.pr.url}, ${t.pr.state === "open" ? "open" : t.pr.state}` : ""}${steps.length ? `. Done did: ${steps.join(", ")}` : ""}${t.pr?.state === "merged" ? ". To undo: revert that pull request" : ""}`;
     })));
     out.push(...section("Decided for you", decided.map((d) => `${ref(d.t)}: ${d.text}`)));
-    out.push(...section("Waiting for you", waits.map(({ t, says, w }) => `${ref(t)}: ${line(says)}${w?.where ? ` Answer in ${w.where}` : ""}`)));
+    out.push(...section("Waiting for you", waits.map(({ t, says, w }) => `${ref(t)}: ${stop(says)}${w?.where ? ` Answer in ${w.where}` : ""}`)));
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", rest.map((t) => `${ref(t)}: ${t.stage === "backlog" ? `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}` : t.finishing ? "its steps run" : "at work"}`)));
     out.push(...section("Not checked", seen.flatMap((t) => { const why = unchecked(t); return why ? [`${ref(t)}: ${why}`] : []; })));
     out.push(goal.state === "open" ? "The goal is not marked reached: that is yours to say." : `The goal is ${goal.state}.`, "");

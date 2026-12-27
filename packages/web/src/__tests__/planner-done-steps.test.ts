@@ -39,6 +39,15 @@ describe("a finished card", () => {
   });
 });
 
+describe("a card automatic mode parked (t35)", () => {
+  it("says so in its light, gives the reason, and offers to go on", () => {
+    const x = page(card({ light: "idle", finished: undefined, parked: { at: 1, reason: "the merge <failed>", by: {} }, waiting: { kind: "parked", text: "the merge <failed>", since: 1 } }));
+    expect(x.P.lamp(x.c())[0]).toBe("Parked");
+    const h = x.column("waiting");
+    expect(h).toContain("the merge &lt;failed&gt;"); expect(h).toMatch(/data-act="retry"[^>]*>[^]*?Go on with it/);
+  });
+});
+
 describe("what a card holds (t37)", () => {
   const plan = { column: "waiting", light: "idle", stage: "planning", finished: undefined, waiting: { kind: "plan", text: "two steps", since: 1 }, plan: { note: "two steps", at: 1 } };
   it("shows a chip per related card with its number, title and light, which opens it", () => {

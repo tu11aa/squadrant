@@ -101,7 +101,7 @@ describe("a run", () => {
     expect(text.match(/^#{2,3} .*$/gm)).toEqual(["## Goal: Goal 1 [g1]", "### Done", "### Decided for you", "### Waiting for you", "### Not started, or still at work", "### Not checked", "## Goal: Goal 2 [g2]", "### Done", "### Not checked"]);
     expect(text).toContain('- t1 "Card 1". Done did: Ship');
     expect(text).toContain('- t1 "Card 1": its plan was accepted: this way (/plan.md)');
-    expect(text).toContain('- t1 "Card 1": The colour. Picked: blue. Why: it is the brand\'s To undo: change one line');
+    expect(text).toContain('- t1 "Card 1": The colour. Picked: blue. Why: it is the brand\'s. To undo: change one line.');
     expect(text).toMatch(/- t2 "Card 2": Delete the old table\? Answer in/);
     expect(text).toContain('- t3 "Card 3": in the backlog, phase 2');
     expect(text).toContain('- t1 "Card 1": no live check: a test');

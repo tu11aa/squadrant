@@ -60,9 +60,9 @@ guided first run — come back here when you need the details.
 | `squadrant captain restart <project> [--fresh]` | Restart the project's captain into a new session once its turn ends. Quick (default) relaunches only the agent inside its own tab, so crews and side tabs keep running; `--fresh` relaunches the whole workspace. Daemon-run, safe from the captain's own pane; returns immediately. See [Captain restart](#captain-restart-1137-1179). |
 | `squadrant captain join [--name <name>]` | Run inside an ordinary Claude session (the `/squadrant:join` skill does): it becomes a captain without a task, in the same tab and with the same conversation. See [A captain without a task](#a-captain-without-a-task-1317). |
 | `squadrant captain open [project] [--name <name>] [--brief <text>\|--brief-file <path>]` | Open a new tab with a captain without a task. |
-| `squadrant commander on\|off <project>` / `commander status` | Run the commander in the project's captain slot, or go back to one captain. Off by default. This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
+| `squadrant commander on\|off <project>` / `commander status` / `commander mode manual\|patrol\|automatic` | Run the commander in the project's captain slot, or go back to one captain. Off by default. `mode`: [who decides](#the-mode-who-decides). This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
 | `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
-| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
+| `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `include` / `go` / `exclude <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
@@ -1089,6 +1089,48 @@ A branch without commits of its own is work without code: nothing is checked and
 
 **A new worktree starts on the newest base.** `addWorktree` fetches the base and cuts the branch from `origin/<base>` when the local base is only behind it (never following it). With commits of its own on the local base, no remote or no network: the local one, as before. The main checkout is not touched.
 
+#### The mode: who decides
+
+Per project, `squadrant commander mode <mode>` (action `mode.set`), kept in the project's planner `meta.json`; every change is an event.
+
+| Mode | What it means |
+|---|---|
+| Manual (default) | the operator decides everything, as described above. Nothing differs from a project that never had a mode |
+| Patrol | hanging work is looked for and repaired; every decision stays the operator's |
+| Automatic | Patrol, and the daemon decides for the goals of the **run** |
+
+Turning it up is the operator's word; the commander may turn it down. Automatic is refused while the project's `done.yaml` has no step with `review: true` under `pre-done:`, because it says "done" in the operator's place.
+
+**The run** is a list of goals in order: `goal include <id> [--go] [--before <id>]`, `goal go <id>`, `goal exclude <id>`. A goal needs a [plan in phases](#the-plan-of-a-goal-1342) before it may go. Goals belong to a group, so does the list; each card follows the mode of its own project.
+
+**What is decided**, on the daemon's tick, by rule (`planner/automatic.ts`) and through the same door as everything else, as `{ role: "daemon", via: "automatic" }`, never as the operator's word:
+
+| When | It does |
+|---|---|
+| a goal is active: the first one in which something can move without the operator | starts the cards of its first phase that is not done |
+| a plan is ready | accepts it |
+| a session asks the operator | tells it to take its own recommended option and to record it (`report.decided`); the fourth time it asks, the card is parked |
+| the question is marked `mustWait` (a crew: it starts with `MUST WAIT:`), or a captain passed a crew's question up | parks the card |
+| the work is finished and the steps before review are through | says done; the project's Done steps run. Work without code is done with no steps, and listed |
+| a session gave up, a step stopped for the operator, or the door refused the decision | parks the card with the reason |
+
+Only starting is limited to the active goal; cards that are at work are decided for in every goal that may go. The next phase starts when the phase is **done**, not finished: its worktrees are cut from a base that has the work.
+
+**A parked card** (`parked`, action `task.park`) stands in "Waiting for you" and is left alone. It holds the later phases of its goal, not the cards beside it; when nothing in a goal can move, the next goal becomes active. It is taken up again by what the operator does with it (answer, redo, try again, …) or types in its tab, also when that concerns a crew of it. A card put in the backlog by hand while its goal runs is parked too.
+
+**Never decided:** drop, sending work back, sending a plan back, done without the workflow, and closing a goal.
+
+**What sessions are told.** The mode is part of the line about the goal. A session at work gets one message when automatic mode begins to decide for its card and one when it ends. Child cards stay their captain's.
+
+**Holding back.** At most `sessions` sessions at work before another is started, over all projects; the operator's own starts are never held. Two sessions whose turn died on an API error within ten minutes stop new starts for 30 minutes (`runs[].pausedUntil`). While a goal is active the machine is kept awake (`caffeinate`, macOS only; the lid has to stay open); on battery there is one notice, and under 20 % nothing new starts.
+
+**The report** is written when nothing in the run can move without the operator, and again with the morning message: `~/squadrant/planner/<project>/runs/<day>-<time>.md`, with what is done, what was decided, what waits and why, and what was not checked. Its short form goes to the tab and to Telegram. The record of the run is in `_planner/_runs/` under the state root and on the board as `runs`.
+
+| Setting | Default |
+|---|---|
+| `defaults.planner.automatic.sessions` | 3 |
+| `defaults.planner.automatic.keepAwake` | `true` |
+
 #### When a command fails
 
 No command is reported as done before it is. A start, reopen, close, dialog pick or judging goes on after the reply, which says `Requested, not done yet: …`. What can be known at once (no host, a session that is open, a reopen already under way) is refused at once.
@@ -1111,6 +1153,7 @@ The daemon decides, not a prompt.
 | | Operator | Commander | Captain, crew | Any other agent session |
 |---|---|---|---|---|
 | Done; plan accepted or sent back; goal carried over, let go, reached, deleted | yes | with the operator's words (`word`), kept in the event | no; a captain may pass on a plan's acceptance, or "done" for its own card after it reported finished, when the operator typed in its tab since | no |
+| Turn the mode up; put a goal in the run or let it go | yes | with the operator's words; turning it down and taking a goal out also without | no | no |
 | Redo, drop | yes | with the operator's words | a captain: its own card and its children | no |
 | Start, retry, resume, move, put aside, reopen, close the session | yes | yes | a captain: its own card and its children, also one the operator dropped | no |
 | Create, link, due date, goals, the plan of a goal and the start of its phases | yes | yes | file a task in the backlog; a captain also adds, edits and dates its own children | file a task in the backlog |
@@ -2179,7 +2222,7 @@ The `telegram` block is **optional** — omit it and the Telegram bridge is neve
 
 `projects.<name>.captainName` is the title of the project's workspace, see [names](#workspace-tab-and-session-names).
 
-`projects.<name>.commander` (`true`) and `defaults.planner` (`{ "morningAt": "08:30", "eveningAt": "21:00" }`, local times) belong to the [commander](#commander-task-records-and-goals-1298); `defaults.roles.commander` sets its model.
+`projects.<name>.commander` (`true`) and `defaults.planner` (`{ "morningAt": "08:30", "eveningAt": "21:00" }`, local times; `automatic`: [the mode](#the-mode-who-decides)) belong to the [commander](#commander-task-records-and-goals-1298); `defaults.roles.commander` sets its model.
 
 The `defaults.router` block is also **optional** — omit it and every role/rule stays on the `native` backend, so behavior is unchanged. When present, roles and routing rules select `backend: "direct"` or `"proxy"` to route the `claude` harness through an Anthropic-Messages upstream. Full schema, the OpenRouter walkthrough, CCR/LiteLLM alternatives, and the backward-compat guarantee are in [Router Backend (Harness/Provider Decoupling)](#router-backend-harnessprovider-decoupling).
 

@@ -84,7 +84,12 @@ verb(taskCommand, "link <id> <goal>", "Link a task to a goal ('none' takes it of
 verb(taskCommand, "due <id> <day>", "Set the due date: today, tomorrow, YYYY-MM-DD, or none", (a) => ({ type: "task.due", id: a[0], due: a[1] === "none" ? null : dayArg(a[1]) }));
 // what the session that holds a task reports
 verb(taskCommand, "plan-ready <id> <note>", "(captain) The plan waits for the operator", (a, o) => given({ type: "report.plan-ready" as const, id: a[0], note: a[1], path: s(o, "path"), proto: s(o, "proto"), handoff: s(o, "handoff") }), [["--path <file>", "where the plan is written"], ["--proto <path>", "a prototype: a page, or a folder with an index.html"], ["--handoff <text>", "what to build from: decisions, dead ends, the first step"]]);
-verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a) => ({ type: "report.ask", id: a[0], question: a[1] }));
+verb(taskCommand, "ask <id> <question>", "(captain, crew) A question for the operator", (a, o) => given({ type: "report.ask" as const, id: a[0], question: a[1], mustWait: o.mustWait ? true : undefined }), [["--must-wait", "only the operator may answer it, also in automatic mode: it cannot be undone, or lies outside the task"]]);
+verb(taskCommand, "decided <id> <choice>", "(captain, crew) A choice you made for the operator while automatic mode is on", (a, o) => {
+  if (!s(o, "picked") || !s(o, "why")) throw new Error("pass --picked and --why");
+  return given({ type: "report.decided" as const, id: a[0], choice: a[1], picked: s(o, "picked")!, why: s(o, "why")!, undo: s(o, "undo") });
+}, [["--picked <text>", "what you picked"], ["--why <text>", "why"], ["--undo <text>", "how the operator takes it back"]]);
+verb(taskCommand, "park <id> <reason>", "Automatic mode leaves this card alone until you do something with it", (a) => ({ type: "task.park", id: a[0], reason: a[1] }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
   ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder or report of the live check"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
@@ -194,6 +199,9 @@ verb(goalCommand, "reopen <id>", "Open a reached, let-go or deleted goal again",
 verb(goalCommand, "delete <id>", "Delete a goal; it stays in the history", (a) => ({ type: "goal.delete", id: a[0] }));
 verb(goalCommand, "order <id> <plan...>", "The plan of a goal: 't1 t2 > t3' starts t1 and t2 side by side, t3 after them; 'none' removes it (quote it: '>' means something to the shell)", (a) => ({ type: "goal.order", id: a[0], order: a.slice(1).join(" ") }));
 verb(goalCommand, "start <id>", "Start the phase of a goal's plan that is ready", (a) => ({ type: "goal.start", id: a[0] }));
+verb(goalCommand, "include <id>", "Put a goal in the run of automatic mode, or move it there", (a, o) => given({ type: "goal.include" as const, id: a[0], go: o.go ? true : undefined, before: s(o, "before") }), [["--go", "it may go at once"], ["--before <id>", "ahead of this goal; without it, last"]]);
+verb(goalCommand, "go <id>", "A goal of the run may go", (a) => ({ type: "goal.go", id: a[0] }));
+verb(goalCommand, "exclude <id>", "Take a goal out of the run; what is at work goes on", (a) => ({ type: "goal.exclude", id: a[0] }));
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
   if (!g) throw new Error(`no goal '${a[0]}'`);
@@ -231,6 +239,7 @@ for (const on of [true, false]) {
       if (on) console.log("  The old captain's open work does not move by itself: finish it or write it down as tasks first (squadrant task add).");
     });
 }
+verb(commanderCommand, "mode <mode>", "Who decides in this project: manual (you), patrol (you; hanging work is repaired) or automatic (squadrant, for the goals of the run)", (a) => ({ type: "mode.set", mode: a[0] as never }));
 commanderCommand.command("status").description("Which projects run the commander").action(() => {
   for (const [name, p] of Object.entries(loadConfig().projects)) console.log(`${name}: ${p.commander ? "on" : "off"}`);
 });

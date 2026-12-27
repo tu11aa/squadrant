@@ -74,6 +74,7 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(w&&w.kind==='dialog'){var d=S.dialogs[keyOf(c)],on=d&&d.since===w.since,opts=on?d.options:[],why=c.holder&&c.holder.crewTaskId?on&&d.why:'Its options can be picked only in its tab.';
   o+='<div class="q"><div class="who">'+ic('q',13)+esc(holderName(c))+' has a dialog open</div><p>'+esc(w.text)+'</p>'+(opts.length&&!d.picked?'<p class="typed">Your pick is typed into the dialog in its tab.</p>':'')+(!opts.length&&why?'<p class="typed">'+esc(why)+'</p>':'')+
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
+ if(c.parked&&!ended(c))o+='<div class="q"><div class="who">'+ic('hand',13)+'Parked</div><p>'+esc(c.parked.reason)+'</p><p class="told">Automatic mode leaves it alone until you do something with it.</p></div>';
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
  if(c.finished&&!ended(c)&&!going(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
@@ -126,6 +127,7 @@ function actsHtml(c,where){var a=[],w=c.waiting&&c.waiting.kind,x=' data-where="
  else if(w==='plan'){b('approve','Approve plan',1);form('revise','Revise');}
  else if(w==='finished'){b('done','Done',1);form('redo','Redo');b('drop','Drop');}
  else if(w==='workflow'){b('retry','Try again',1);form('redo','Redo');b('plain','Just mark done');}
+ else if(w==='parked'){b('retry','Go on with it',1);b('back','Back to backlog');}
  else if(w==='gave-up'){form('redo','Redo',1);b('drop','Drop');}
  else if(w==='lost'){if(!again)b('resume','Resume session',1);}
  else if(going(c)){if(where==='drawer')form('redo','Stop and send back');}
@@ -211,7 +213,7 @@ function kidsBody(kids,gone){var ph={},order=[];kids.forEach(function(s){var k=s
 var DOCK={brief:['Brief','var(--f-work)','brief'],plan:['Plan','var(--f-plans)','plan'],spec:['Spec','var(--f-plans)','plan'],report:['Report','var(--f-work)','report'],proto:['Prototype','var(--f-plans)','proto'],'live-check':['Live check','var(--f-short)','live'],result:['Result','var(--f-records)','result'],log:['Session log','var(--f-unsorted)','log']};
 function docsBody(docs,c){return docs.map(function(d){var k=DOCK[d.kind]||[d.kind.charAt(0).toUpperCase()+d.kind.slice(1),'var(--f-unsorted)','doc'],t=d.folder?'button':d.href?'a':'div';
  return '<'+t+' class="item"'+(d.folder?' type="button" title="Open in Finder" data-act="reveal" data-id="'+esc(keyOf(c))+'" data-href="'+esc(d.href)+'"':d.href?' target="_blank" rel="noreferrer" href="'+esc(d.href)+'"':'')+'><span class="ic" style="--c:'+k[1]+'">'+ic(k[2],17)+'</span><div><b>'+esc(d.title)+'</b><span>'+esc(k[0])+'</span></div><time>'+(d.at?ago(d.at,S.now):'')+'</time></'+t+'>';}).join('')||'<p class="lbl">Nothing attached yet.</p>';}
-function who(by){return {operator:'you',commander:'the commander',daemon:'squadrant',captain:'the captain',crew:'the crew',session:'a session'}[by.role]||by.role;}
+function who(by){return by.via==='automatic'?'automatic mode':{operator:'you',commander:'the commander',daemon:'squadrant',captain:'the captain',crew:'the crew',session:'a session'}[by.role]||by.role;}
 function msgsBody(full){var t=full.task,h=t.holder?holderName(t):'the session';
  var L=t.messages.map(function(m){return {at:m.at,who:m.from==='operator'?'you':m.from==='daemon'?'squadrant':m.from,text:m.text,state:m.state,reason:m.reason};});
  full.events.forEach(function(e){
