@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SquadrantConfig } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
+import { reportText } from "../report.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { OP, WED } from "./helpers.js";
 
@@ -133,6 +134,20 @@ describe("GitHub updates and the commander", () => {
     await x.act({ type: "goal.include", id: goal, go: true });
     await on(x, "automatic");
     expect(x.planner.quietPrs("alpha")).toEqual([url]);
+  });
+});
+
+describe("the report of a run", () => {
+  it("says under Patrol what was repaired and what the commander did", () => {
+    const by = (role: "daemon" | "commander", via: "patrol" | "mcp") => ({ role, via }) as const;
+    const e = (seq: number, kind: "patrol.repaired" | "session.asked", text: string, who: ReturnType<typeof by>) => ({ seq, at: WED + seq, project: "alpha", task: "t1", kind, text, by: who });
+    const goal = { id: "g1", scope: "project:alpha", text: "Ship", horizon: "week" as const, deadline: "2026-12-31", state: "open" as const, createdAt: 0, carried: 0, history: [], run: { at: 1, place: 1, goAt: 2, by: { role: "operator" as const, via: "cli" as const } } };
+    const task = { id: "t1", project: "alpha", title: "Login", text: "x", stage: "progress" as const, goal: "g1", createdAt: 0, updatedAt: 0, createdBy: { role: "operator" as const, via: "cli" as const }, rollovers: 0, messages: [] };
+    const text = reportText({
+      run: { scope: "project:alpha", project: "alpha", startedAt: WED }, now: WED + 1000, goals: [goal], tasks: [task], waiting: () => undefined,
+      events: [e(1, "patrol.repaired", "Patrol: asked its session for the missing report", by("daemon", "patrol")), e(2, "session.asked", "Told captain \"t1\": where are you?", by("commander", "mcp"))],
+    });
+    expect(text).toMatch(/### Patrol\n\n- t1 "Login": asked its session for the missing report\.\n- t1 "Login": the commander: Told captain "t1": where are you\?/);
   });
 });
 
