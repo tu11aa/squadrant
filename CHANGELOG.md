@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-27
+
+The planner can now work while you are away. A project has a mode: Manual, Patrol or Automatic. Manual is the default and changes nothing.
+
+**Upgrade:** run `squadrant update`. A commander and captains that are already open keep their old instructions until you restart them.
+
+**To use Automatic:** the project's `done.yaml` needs a review step before review (`squadrant commander add-review --project <project>`), a goal needs a plan in phases, and the goal has to be in the run (`squadrant goal include <id>`). Then `squadrant commander mode automatic --project <project>`. Under Automatic the daemon says "done" for you, so your project's Done steps run without asking you, a merge included if that is what they do.
+
+### Added
+
+- **A mode per project**, set with `squadrant commander mode` or in the Planner tab. In Automatic the daemon starts the cards of the goals you put in the run, one goal after another, accepts plans, tells sessions to take their own recommended option and record it, says done after the review and starts the next phase. A question about something that cannot be undone parks the card, and the run goes on with the next goal. It never drops a card, sends work back or closes a goal (#1363).
+- **Goal planning.** The commander has a planning agent propose cards, phases, a "done when" line per card and a safer plan (skill `goal-planning`). Without a go from you within 15 minutes the safer plan runs: one card at a time, and a card the planner was not sure about is built and reviewed but not pushed (#1363).
+- **Patrol.** Every 30 minutes hanging work is looked for: squadrant repairs what it can, the commander gets one message about the rest, and in Automatic what still hangs is parked. Also a mode of its own, where every decision stays yours (#1363).
+- **A review by a fresh agent.** `squadrant task review` checks the diff against the card and its "done when" line, read-only (#1363).
+- **A report per run**: what is done, what was decided for you, what waits and what was not checked, as a file, in the morning message and in the dashboard's Report view (#1363).
+- **Settings view** in the Planner tab: mode, run, limits, patrol, and `done.yaml` to read and edit (#1363).
+- **Limits for unattended work:** 3 sessions at work at once, a pause when the model API fails, the machine kept awake (macOS, lid open), no new starts under 20 % battery (#1363).
+
+### Known limits
+
+- The commander and its helpers are Claude sessions (#1362). Codex and OpenCode as reviewers were not run live; Gemini cannot review.
+
 ## [0.48.0] - 2026-12-26
 
 The dashboard now runs with the daemon, a task gets steps before you review it, a goal can hold a plan in phases, and the Documents tab and workspace catalog got a round of fixes.
