@@ -58,7 +58,7 @@ export function createPlannerTools(role: PlannerMcpRole, d: typeof plannerDeps =
         "Change a task record or a goal. One action object per call; the reply says what happened. Actions and their fields ('?' = optional):",
         plannerActionHelp(SHOWN[role]),
         ...(SHOWN[role]("task.attach") ? ["task.attach takes exactly one of url, card (the id of a related card) or path (an absolute file or folder)."] : []),
-        ...(word ? ["Done, redo, drop, plans, closing a goal, turning the mode up, and putting a goal in the run or letting it go are the operator's decisions: pass the operator's own words as `word`. Without them the daemon refuses."] : []),
+        ...(word ? ["Done, redo, drop, plans, closing a goal, turning the mode up, adding the review step, and putting a goal in the run or letting it go are the operator's decisions: pass the operator's own words as `word`. Without them the daemon refuses."] : []),
       ].join("\n"),
       fields: {
         project: PROJECT, action: { type: "object" as const, description: 'E.g. {"type":"task.create","title":"…","difficulty":"easy","why":"…","start":true}' },

@@ -47,6 +47,13 @@ const HARD = (o: Opts): { difficulty?: PlannerDifficulty; why?: string } => ({
   ...(o.hard ? { difficulty: "hard" as const } : o.easy ? { difficulty: "easy" as const } : {}), ...(s(o, "why") ? { why: s(o, "why")! } : {}),
 });
 const HARD_OPTIONS = [["--hard", "a captain plans it with the operator first"], ["--easy", "straight to a crew"], ["--why <text>", "one line: why it is hard or easy"]] as const;
+/** t35: "done when" and what the planner is not sure of; 'none' takes either away. */
+const planned = (o: Opts): { doneWhen?: string | null; unsure?: { why: string; reading: string } | null } => {
+  const doneWhen = s(o, "doneWhen"), why = s(o, "unsure"), reading = s(o, "reading");
+  if (why !== "none" && !why !== !reading) throw new Error("pass --unsure and --reading together");
+  return { ...(doneWhen ? { doneWhen: doneWhen === "none" ? null : doneWhen } : {}), ...(why ? { unsure: why === "none" ? null : { why, reading: reading! } } : {}) };
+};
+const PLANNED_OPTIONS = [["--done-when <text>", "when it is finished, in the operator's words"], ["--unsure <why>", "the requirement is not clear; with --reading"], ["--reading <text>", "what would be built then"]] as const;
 const here = (p: string | undefined) => (p === undefined ? undefined : resolve(p));
 const given = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
@@ -55,13 +62,13 @@ export const taskCommand = new Command("task").description("Task records of a pr
 verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a session for it", async (a, o) => given({
   type: "task.create" as const, title: a[0],
   text: o.text || o.textFile ? await resolveTextInput({ positional: s(o, "text"), filePath: s(o, "textFile"), label: "text" }) : undefined,
-  due: s(o, "due") && dayArg(s(o, "due")!), ...HARD(o), start: o.start ? true : undefined, goal: s(o, "goal"), parent: s(o, "parent"), step: s(o, "step"),
+  due: s(o, "due") && dayArg(s(o, "due")!), ...HARD(o), ...planned(o), start: o.start ? true : undefined, goal: s(o, "goal"), parent: s(o, "parent"), step: s(o, "step"),
 }) as PlannerAction, [
   ["--text <text>", "the whole task, when the title is not enough"], ["--text-file <path>", "read it from a file ('-' for stdin)"], ["--due <day>", "today, tomorrow or YYYY-MM-DD"], ...HARD_OPTIONS,
-  ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1, or its phase in the plan of its goal, e.g. 2"],
+  ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1, or its phase in the plan of its goal, e.g. 2"], ...PLANNED_OPTIONS,
 ]);
-verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") === "none" ? null : s(o, "step") }),
-  [["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "its step in the parent's plan, or its phase in the plan of its goal; 'none' takes it out"]]);
+verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") === "none" ? null : s(o, "step"), ...planned(o) }),
+  [...PLANNED_OPTIONS, ["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "its step in the parent's plan, or its phase in the plan of its goal; 'none' takes it out"]]);
 /** What was named for `task attach`: a web address, a card of the project, or a file or folder (`./t3` for a file called t3). */
 export const attached = (what: string): { url: string } | { card: string } | { path: string } =>
   (/^https?:\/\/\S+$/.test(what) ? { url: what } : /^t\d+$/.test(what) ? { card: what } : { path: resolve(what) });
@@ -208,6 +215,11 @@ verb(goalCommand, "order <id> <plan...>", "The plan of a goal: 't1 t2 > t3' star
 verb(goalCommand, "start <id>", "Start the phase of a goal's plan that is ready", (a) => ({ type: "goal.start", id: a[0] }));
 verb(goalCommand, "include <id>", "Put a goal in the run of automatic mode, or move it there", (a, o) => given({ type: "goal.include" as const, id: a[0], go: o.go ? true : undefined, before: s(o, "before") }), [["--go", "it may go at once"], ["--before <id>", "ahead of this goal; without it, last"]]);
 verb(goalCommand, "go <id>", "A goal of the run may go", (a) => ({ type: "goal.go", id: a[0] }));
+verb(goalCommand, "propose <id>", "A planned goal waits for the operator's go; without one, in Automatic, the safer plan runs", (a, o) => {
+  if (!s(o, "order") || !s(o, "safer")) throw new Error("pass --order and --safer, both like 'goal order'");
+  return { type: "goal.propose", id: a[0], order: s(o, "order")!, safer: s(o, "safer")! };
+}, [["--order <plan>", "the plan, e.g. 't1 t2 > t3'"], ["--safer <plan>", "the safer plan, the same cards: sure ones first"]]);
+verb(goalCommand, "check <id> <verdict> <text>", "(commander) What the check of the combined result of a goal found: met, partly or 'not met'", (a) => ({ type: "goal.check", id: a[0], verdict: a[1] as never, text: a[2] }));
 verb(goalCommand, "exclude <id>", "Take a goal out of the run; what is at work goes on", (a) => ({ type: "goal.exclude", id: a[0] }));
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
@@ -247,6 +259,7 @@ for (const on of [true, false]) {
     });
 }
 verb(commanderCommand, "mode <mode>", "Who decides in this project: manual (you), patrol (you; hanging work is repaired) or automatic (squadrant, for the goals of the run)", (a) => ({ type: "mode.set", mode: a[0] as never }));
+verb(commanderCommand, "add-review", "Put the standard review step under 'pre-done:' of the project's done.yaml (Automatic needs one)", () => ({ type: "workflow.add-review" }));
 commanderCommand.command("status").description("Which projects run the commander").action(() => {
   for (const [name, p] of Object.entries(loadConfig().projects)) console.log(`${name}: ${p.commander ? "on" : "off"}`);
 });

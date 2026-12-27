@@ -120,6 +120,14 @@ describe("the plan of a goal (#1342)", () => {
   });
 });
 
+describe("a goal that waits for its go (t35)", () => {
+  it("says until when", () => {
+    const at = new Date(2026, 11, 23, 9, 15).getTime();
+    expect(page([goal({ run: { at: 1, place: 0, waitsUntil: at } })]).chip()).toContain("Safer plan at 09:15 without your go");
+    expect(page([goal({ run: { at: 1, place: 0 } })]).chip()).not.toContain("Safer plan");
+  });
+});
+
 describe("a late goal on the board", () => {
   it.each([["day", -1, "from yesterday"], ["day", -22, "from 22 days ago"], ["month", -3, "from 3 days ago"]])("says how late it really is (%s, %i)", (horizon, daysLeft, text) => {
     expect(page([goal({ horizon, daysLeft, leftOver: true })]).chip()).toContain(`<span>${text}</span>`);
