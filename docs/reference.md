@@ -1156,7 +1156,7 @@ In **Patrol** and **Automatic** hanging work is looked for and repaired. A patro
 |---|---|---|
 | `no-report`: a turn ended with nothing reported and nothing pending (crews too; also after an API error) | asks for the report | commander |
 | `silent`: a captain is still silent after it was asked | asks once more (once) | commander |
-| `session-gone`: the session is closed, failed or stalled | reopens it with what it missed | commander |
+| `session-gone`: the session is closed or failed, or stalled with no process left (a crew in one long command is called stalled too, and is at work) | reopens it with what it missed | commander |
 | `action-failed`: a start or another action failed | tries it again | commander |
 | `not-delivered`: a message did not arrive | sends it again, reopening the session if needed | commander |
 | `merged-unreported`: the pull request is merged and nobody reported | tells the session to report | commander |

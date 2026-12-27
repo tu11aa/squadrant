@@ -61,7 +61,8 @@ export const declinesOnly = (option: string): boolean => /^\s*(\d+[.)]\s*)?(no\b
 
 const WAITS_FOR_OPERATOR = new Set(["question", "plan", "finished", "gave-up", "workflow", "parked"]);
 const GONE = new Set(["closed", "failed", "stalled"]);
-const AT_WORK = new Set(["starting", "working", "needs"]);
+/** For a captain that waits: a crew that is "stalled" gets a finding of its own. */
+const AT_WORK = new Set(["starting", "working", "needs", "stalled"]);
 
 export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): Finding[] {
   const projects = new Map(board.projects.map((p) => [p.name, p]));
@@ -99,7 +100,9 @@ function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: num
   } else if (t.op) return undefined;
   if (!t.holder) return undefined;
   const last = t.lastActivityAt ?? t.holder.startedAt;
-  if (GONE.has(t.light)) return seen("session-gone", `its session is ${t.light}`, last);
+  // A crew is called stalled after some minutes in one command. While its process is there it may well be at work.
+  const busy = t.light === "working" || (t.light === "stalled" && f.pid !== undefined);
+  if (GONE.has(t.light) && !busy) return seen("session-gone", `its session is ${t.light}`, last);
   if (t.finishing) return undefined;
   if ((f.merged || t.pr?.state === "merged") && t.light === "idle") return seen("merged-unreported", `${t.pr?.url ?? "its pull request"} is merged and nothing was reported`, t.pr?.at ?? last);
   if (t.light === "needs") {
@@ -107,7 +110,7 @@ function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: num
       ? seen("dialog", `a dialog is open: ${t.waiting?.text ?? "unknown"}`, f.dialogSince) : undefined;
   }
   if (f.background || t.turn?.waits) return undefined;
-  if (t.light === "working") {
+  if (busy) {
     const sign = Math.max(t.lastActivityAt ?? 0, f.transcriptAt ?? 0, t.holder.startedAt, awakeSince);
     return !f.working && now - sign >= LIFE_MS ? seen("no-life", "at work, with no sign of life for an hour", sign) : undefined;
   }

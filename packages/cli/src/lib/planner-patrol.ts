@@ -60,7 +60,7 @@ export async function lookForHanging(projects: string[], o: PatrolLooks = real):
     if (t.stage !== "planning" && t.stage !== "progress") continue;
     const key = `${t.project}/${t.id}`;
     const f: CardFacts = { ...cards[key] };
-    if (t.light === "working") {
+    if (t.light === "working" || t.light === "stalled") {
       if (f.pid && busyUnder(ps, f.pid)) f.working = true;
       const at = o.transcriptAt(t);
       if (at) f.transcriptAt = at;

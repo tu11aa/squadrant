@@ -40,6 +40,13 @@ describe("what a patrol finds", () => {
     expect(causes([card({ light: "closed", finished: { note: "n", at: ago(9), for: "captain" } })])).toEqual([]);
   });
 
+  it("not a crew that is called stalled while its process is there: one long command, until it shows no sign of life for an hour", () => {
+    const long = card({ light: "stalled", lastActivityAt: ago(11) });
+    expect(causes([long], "patrol", facts({ pid: 42 }))).toEqual([]);
+    expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "patrol", facts({ pid: 42, working: true }))).toEqual([]);
+    expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "patrol", facts({ pid: 42 }))).toEqual(["t1 no-life"]);
+  });
+
   it("a start or another action of the daemon that failed", () => {
     expect(causes([card({ light: "failed", setup: { steps: [{ key: "start", who: "daemon", state: "failed", reason: "no tab", at: ago(5) }] } })])).toEqual(["t1 action-failed"]);
     expect(causes([card({ op: { what: "reopen", at: ago(5), by: { role: "daemon", via: "daemon" }, failed: "no" } })])).toEqual(["t1 action-failed"]);
