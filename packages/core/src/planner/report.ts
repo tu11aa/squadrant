@@ -1,0 +1,136 @@
+// t35: what the operator reads after a run of automatic mode, built from the events and the records.
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeFileAtomicSync, type PlannerEvent, type PlannerGoal, type PlannerReportRow, type PlannerRunReport, type PlannerRunView, type PlannerTask, type PlannerWaiting } from "@squadrant/shared";
+import { hasEnded, phaseOf } from "./board.js";
+import { dayOf } from "./days.js";
+
+const two = (n: number) => String(n).padStart(2, "0");
+const clock = (at: number) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+const when = (at: number) => `${dayOf(at)} ${clock(at)}`;
+const line = (s: string) => s.replace(/\s+/g, " ").trim();
+/** One line that ends like a sentence. */
+const stop = (s: string) => { const l = line(s); return /[.?!…]$/.test(l) ? l : `${l}.`; };
+
+export interface ReportInput {
+  run: PlannerRunView;
+  now: number;
+  /** The goals of the scope, whatever their state. */
+  goals: PlannerGoal[];
+  tasks: PlannerTask[];
+  /** Of every project of the scope, since the run began. */
+  events: PlannerEvent[];
+  waiting(t: PlannerTask): PlannerWaiting | undefined;
+}
+
+export const runReportPath = (docsRoot: string, r: PlannerRunView) => join(docsRoot, r.project, "runs", `${dayOf(r.startedAt)}-${clock(r.startedAt).replace(":", "")}.md`);
+
+type Row = PlannerReportRow;
+/** Everything the report says, for the file and for the page. */
+export function reportData(i: ReportInput): PlannerRunReport {
+  const { run } = i;
+  const row = (t: PlannerTask): Row => ({ project: t.project, id: t.id, title: t.title });
+  const of = (t: PlannerTask) => i.events.filter((e) => e.project === t.project && e.task === t.id);
+  const goalOf = (t: PlannerTask) => (t.parent ? i.tasks.find((p) => p.project === t.project && p.id === t.parent) : t)?.goal;
+  const touched = new Set(i.tasks.filter((t) => of(t).some((e) => e.by.via === "automatic")).map(goalOf));
+  const goals = i.goals.filter((g) => g.run?.goAt || g.run?.noPlanAt || touched.has(g.id)).sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
+  return {
+    run, at: i.now, pauses: i.events.filter((e) => e.kind === "run.paused").map((e) => `${clock(e.at)} ${line(e.text)}`),
+    goals: goals.map((goal) => {
+      const all = i.tasks.filter((t) => goalOf(t) === goal.id && t.stage !== "dropped"), cards = all.filter((t) => !t.parent);
+      const done = cards.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
+      const open = cards.filter((t) => !hasEnded(t));
+      const waits = open.flatMap((t): { t: PlannerTask; says: string; where?: string }[] => {
+        const w = i.waiting(t);
+        if (!w) return t.parked ? [{ t, says: t.parked.reason }] : [];
+        return [{ t, says: t.parked && t.parked.reason !== w.text ? `${t.parked.reason}. ${w.text}` : w.text, ...(w.where ? { where: w.where } : {}) }];
+      });
+      const held = new Set(waits.map((x) => x.t));
+      const rest = open.filter((t) => !held.has(t));
+      const { check, checkAsked, noPlanAt, saferSince, goAt } = goal.run ?? {};
+      return {
+        id: goal.id, text: goal.text, state: goal.state,
+        ...(noPlanAt && !goAt ? { note: "No plan was made, so nothing of it was started." } : saferSince ? { note: "No go in time: it ran by the safer plan, one card at a time." } : {}),
+        done: done.map((t) => {
+          const steps = of(t).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []);
+          const did = [steps.length ? `Done did: ${steps.join(", ")}` : "", t.pr?.state === "merged" ? "To undo: revert that pull request" : ""].filter(Boolean).join(". ");
+          return { ...row(t), ...(t.pr ? { pr: { url: t.pr.url, state: t.pr.state, ...(t.pr.number ? { number: t.pr.number } : {}) } } : {}), ...(did ? { did } : {}) };
+        }),
+        decided: [
+          ...cards.filter((t) => of(t).some((e) => e.kind === "plan.accepted" && e.by.via === "automatic") && t.plan)
+            .map((t) => ({ ...row(t), at: t.plan!.acceptedAt ?? 0, plan: `${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}` })),
+          ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ ...row(t), ...d }))),
+        ].sort((a, b) => a.at - b.at),
+        waits: waits.map(({ t, says, where }) => ({ ...row(t), says: line(says), ...(where ? { where } : {}) })),
+        rest: rest.map((t) => ({ ...row(t), says: left(t) })),
+        unchecked: [...done, ...waits.map((x) => x.t).filter((t) => t.finished)].flatMap((t) => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; }),
+        patrol: [...cards, ...all.filter((t) => t.parent)].flatMap((t) => of(t).flatMap((e) => {
+          // Its repair is one line; what the repair set off is in the history.
+          if (e.by.via === "patrol") return e.kind !== "patrol.repaired" && e.kind !== "task.parked" ? [] : [{ ...row(t), says: line(e.text.replace(/^Patrol: /, "")) }];
+          return e.by.role === "commander" && PATROL_ACTS.has(e.kind) ? [{ ...row(t), says: `the commander: ${line(e.text)}` }] : [];
+        })),
+        ...(check ? { check: { verdict: check.verdict, text: line(check.text) } } : checkAsked ? { check: { text: "Not made: the commander has not answered." } } : {}),
+      };
+    }),
+  };
+}
+
+/** Where a card is that is neither done nor waiting. */
+function left(t: PlannerTask): string {
+  const stuck = t.setup?.steps.find((s) => s.state === "failed");
+  if (stuck) return `it could not start: ${line(stuck.reason ?? "no reason is known")}`;
+  if (t.stage === "backlog") return `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}`;
+  return t.finishing ? "its steps run" : t.op?.failed ? `a step of squadrant failed: ${line(t.op.failed)}` : "at work";
+}
+
+/** What squadrant could not vouch for, in words; undefined when there is nothing to say. */
+function unchecked(t: PlannerTask): string | undefined {
+  const c = t.finished?.check;
+  if (!c) return "its work was not looked at by squadrant";
+  if (!c.code) return "work without code: nothing was reviewed or merged";
+  if (c.noLiveCheck) return `no live check: ${line(c.noLiveCheck)}`;
+  return c.liveCheckOlder ? "its live check is older than its last commit" : undefined;
+}
+
+/** What the commander may do after a patrol, as the history names it. */
+const PATROL_ACTS: ReadonlySet<PlannerEvent["kind"]> = new Set(["session.asked", "setup.retried", "task.parked"]);
+
+export function reportText(i: ReportInput): string {
+  const { run, goals, pauses } = reportData(i);
+  const ref = (t: Row) => `${t.project === run.project ? "" : `${t.project}/`}${t.id} "${t.title}"`;
+  const section = (head: string, lines: string[]) => (lines.length ? [`### ${head}`, "", ...lines.map((l) => `- ${l}`), ""] : []);
+  const out = [`# Automatic mode, ${run.project}`, "", `${when(run.startedAt)} to ${run.endedAt ? when(run.endedAt) : `now (${when(i.now)}); it goes on`}. Written by squadrant from the task records.`, ""];
+  if (pauses.length) out.push(...pauses.map((p) => `- ${p}`), "");
+  if (!goals.length) out.push("No goal of the run had anything to do.", "");
+  for (const g of goals) {
+    out.push(`## Goal: ${g.text} [${g.id}]`, "");
+    if (g.note) out.push(g.note, "");
+    out.push(...section("Done", g.done.map((x) => `${ref(x)}${x.pr ? `: ${x.pr.url}, ${x.pr.state}` : ""}${x.did ? `. ${x.did}` : ""}`)));
+    out.push(...section("Decided for you", g.decided.map((x) => `${ref(x)}: ${x.plan !== undefined ? `its plan was accepted: ${x.plan}` : `${stop(x.choice!)} Picked: ${stop(x.picked!)} Why: ${stop(x.why!)}${x.undo ? ` To undo: ${stop(x.undo)}` : ""}`}`)));
+    out.push(...section("Waiting for you", g.waits.map((x) => `${ref(x)}: ${stop(x.says)}${x.where ? ` Answer in ${x.where}` : ""}`)));
+    out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", g.rest.map((x) => `${ref(x)}: ${x.says}`)));
+    out.push(...section("Not checked", g.unchecked.map((x) => `${ref(x)}: ${x.says}`)));
+    out.push(...section("Patrol", g.patrol.map((x) => `${ref(x)}: ${stop(x.says)}`)));
+    out.push(...section("Goal check", g.check ? [`${g.check.verdict ? `${g.check.verdict}: ` : ""}${g.check.text}`] : []));
+    out.push(g.state === "open" ? "The goal is not marked reached: that is yours to say." : `The goal is ${g.state}.`, "");
+  }
+  return out.join("\n");
+}
+
+/** For the tab and Telegram. */
+export function reportShort(i: ReportInput, path: string): string {
+  const { run, goals } = reportData(i);
+  const n = (k: "done" | "decided") => goals.reduce((s, g) => s + g[k].length, 0);
+  const waits = goals.flatMap((g) => g.waits.map((x) => `- ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}": ${x.says.slice(0, 200)}`));
+  return [
+    `Automatic mode, ${when(run.startedAt)} to ${run.endedAt ? clock(run.endedAt) : "now"}: ${n("done")} done, ${n("decided")} decided for you, ${waits.length} waiting for you.`,
+    ...waits, `Report: ${path}`,
+  ].join("\n");
+}
+
+export function writeRunReport(docsRoot: string, i: ReportInput): { path: string; short: string } {
+  const path = runReportPath(docsRoot, i.run);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileAtomicSync(path, `${reportText(i).trimEnd()}\n`);
+  return { path, short: reportShort(i, path) };
+}

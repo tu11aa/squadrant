@@ -62,6 +62,8 @@ If you need the captain's input or a decision and you will wait for it, do NOT j
 squadrant crew signal blocked --question "<the question>"
 ```
 
+If you are told that the operator is away and automatic mode decides: take the option you recommend for a choice that is theirs, record it with `squadrant task decided <task id> "<choice>" --picked "…" --why "…" --undo "…"`, and go on. Ask only for what cannot be undone or lies outside your task, and start that question with `MUST WAIT:`. Open no question dialog: nobody answers it.
+
 Asking conversationally alone does not notify the captain; the explicit signal is what surfaces your question as CREW BLOCKED. If you hit an unrecoverable error, use `mcp__squadrant__crew_signal_failed` (same fallback order; or run `squadrant crew signal failed --error "<reason>"`).
 
 Verify your signal landed with `squadrant crew status <project> $SQUADRANT_CREW_TASK_ID`. The env vars `SQUADRANT_CREW_TASK_ID` and `SQUADRANT_CREW_PROJECT` are set automatically by your spawn — the signal verb reads them.

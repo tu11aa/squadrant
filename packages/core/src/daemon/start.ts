@@ -10,7 +10,7 @@ import { createProbes, buildSurfaceProbe } from "./probes.js";
 import { createDelivery } from "./delivery-loop.js";
 import { deliverToCaptain } from "../captain-channel.js";
 import { frameMessage } from "../squadrant-message.js";
-import { createCaptainCompact, compactBacklogCount, deliverCompactResume, COMPACT_RESUME_TEXT } from "./captain-compact.js";
+import { createCaptainCompact, COMMANDER_COMPACT_FOCUS, compactBacklogCount, deliverCompactResume, COMPACT_RESUME_TEXT } from "./captain-compact.js";
 import { createCaptainHold } from "./captain-hold.js";
 import { createCaptainRestart } from "./captain-restart.js";
 import { readCaptainAddress } from "../captain-record.js";
@@ -172,7 +172,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
         },
         // #1298: the commander keeps nothing in its context, so a full one is simply compacted.
         enqueue: async (project, text) => (planner.enabled(project)
-          ? ctx.requestCaptainCompact?.(project, "Keep only what the operator asked in the last exchange. The task records hold everything else.")
+          ? ctx.requestCaptainCompact?.(project, COMMANDER_COMPACT_FOCUS)
           : appendCaptainMessage({ stateRoot, project, text, source: "daemon" })),
         log,
       })

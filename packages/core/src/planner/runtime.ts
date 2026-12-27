@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
-  type ControlEvent, type CrewTier, type Day, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
+  type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy,
+  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunReport,
 } from "@squadrant/shared";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
@@ -17,11 +17,16 @@ import { parseAction, parseActor } from "./action.js";
 import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
+import { createAutoRun } from "./auto-run.js";
+import { createPatrol } from "./patrol-run.js";
 import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { addReviewStep } from "./review-step.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
+import type { Power } from "./power.js";
+import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, withSettings, workflowView } from "./settings.js";
 import { statusText } from "./status-text.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
@@ -69,6 +74,8 @@ export interface PlannerHost {
   showTab(project: string, task: string): Promise<void>;
   /** Show the operator a notice on the task's tab; without a task, on the commander's. */
   notice(project: string, task: string | undefined, text: string): Promise<void>;
+  /** t35: the shell line that runs one patrol of these projects and prints its findings. */
+  patrolCommand?(projects: string[]): string;
 }
 
 export interface PlannerDeps {
@@ -88,6 +95,8 @@ export interface PlannerDeps {
   intoRole(project: string, task: string): void;
   /** Queue a message for the commander (the project's captain slot). */
   toCommander(project: string, text: string, from?: string): Promise<unknown>;
+  /** t35: the same for a message that wakes an idle commander: a large one is compacted first. */
+  wakeCommander?(project: string, text: string, from: string): Promise<unknown>;
   /** A notice on the task's tab (without a task: the commander's), and Telegram where linked. */
   toOperator(project: string, task: string | undefined, text: string): void;
   /** Telegram only. */
@@ -102,6 +111,12 @@ export interface PlannerDeps {
   reopenAgainMs?: number;
   /** How strict the evidence gate is; only `off` differs here. */
   verifyGate?(project: string): VerifyGatePolicy;
+  /** t35: keeps the machine awake while automatic mode has something to do. */
+  power?: Power;
+  /** Write the operator's config. */
+  saveConfig?(config: SquadrantConfig): void;
+  /** t35: has the commander been handed the mailbox entry with this number? */
+  commanderTook?(project: string, seq: number): Promise<boolean>;
 }
 
 const JUDGE_TIMEOUT_MS = 10 * 60_000;
@@ -114,7 +129,7 @@ class Conflicted extends Error {
   constructor(base: string, readonly conflict: Conflict) { super(conflictSays(base, conflict)); }
 }
 /** #1320: a smaller context is not worth a compact. */
-const ROLL_FROM_TOKENS = 100_000;
+export const ROLL_FROM_TOKENS = 100_000;
 const MODULE_WAIT_MS = 60_000;
 /** #1325: a reopening that fails is tried again after 5, 10 and 20 s. */
 const REOPEN_AGAIN_MS = 5_000;
@@ -215,6 +230,11 @@ export function createPlanner(deps: PlannerDeps) {
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
     },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
+    cap: () => plannerSettings(deps.config()).sessions,
+    saveSettings: (patch) => { if (!deps.saveConfig) throw new Error("this daemon cannot change the config"); deps.saveConfig(withSettings(deps.config(), patch)); },
+    saveWorkflow: (project, text, was) => { const w = saveWorkflowText(deps.docsRoot, project, text, was); return { says: saysWorkflow(w), review: !!w.pre?.some((s) => s.review) }; },
+    waitMinutes: () => plannerSettings(deps.config()).waitMinutes,
+    addReview: (project) => addReviewStep(deps.docsRoot, project),
     rolls(t) {
       const h = t.holder;
       if (!deps.plugin?.() || !h?.side) return false;
@@ -224,6 +244,33 @@ export function createPlanner(deps: PlannerDeps) {
     },
   });
   const { internal } = engine;
+  const auto = createAutoRun({
+    saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked,
+    askCommander: (project, text) => forget(deps.toCommander(project, text), `asking the commander for a goal check in ${project}`),
+    store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
+    act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
+    reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
+    settings: () => plannerSettings(deps.config()),
+  });
+
+  const patrol = createPatrol({
+    store, stateRoot: deps.stateRoot, now: deps.now, log: deps.log, projects, board: (names) => board(names), toOperator: deps.toOperator,
+    settings: () => {
+      const c = deps.config();
+      return { everyMs: plannerSettings(c).patrolMinutes * 60_000, limitMs: Math.max(1, c.defaults.planner?.patrol?.limitSeconds ?? 120) * 1000 };
+    },
+    look: (project) => store.list(project).filter((t) => t.stage === "planning" || t.stage === "progress").map((t) => {
+      const f = factsOf(t), w = view(t).waiting;
+      return { id: t.id, ...(w?.kind === "dialog" ? { dialog: w.text } : {}), ...(f.activity?.backgroundWork ? { background: true } : {}), ...(f.activity?.pid ? { pid: f.activity.pid } : {}) };
+    }),
+    command: (names) => deps.host()?.patrolCommand?.(names),
+    park: (project, id, reason) => { take(project, { type: "task.park", id, reason }, { role: "daemon", via: "patrol" }); },
+    repair: (project, id, cause) => { for (const e of internal.repair(project, id, cause)) carryOut(e); },
+    told: (project, id, cause) => internal.patrolTold(project, id, cause),
+    commanderUp: (project) => { const a = deps.activity(`captain:${project}`)?.activity; return !!a && a !== "ended" && a !== "gone"; },
+    toCommander: (project, text) => (deps.wakeCommander ?? deps.toCommander)(project, text, "patrol"),
+    commanderTook: async (project, seq) => (await deps.commanderTook?.(project, seq)) ?? true,
+  });
 
   /** The card and the history have it already. The operator gets a notice; a commander or a captain who asked, a message. */
   function tellFailure(t: PlannerTask, what: string, reason: string, by?: PlannerActor): void {
@@ -394,6 +441,9 @@ export function createPlanner(deps: PlannerDeps) {
         .catch((err: unknown) => internal.chatFailed(e.project, (err as Error).message));
       return;
     }
+    if (e.kind === "patrol") { patrol.now(e.project); return; }
+    if (e.kind === "notice") { deps.toOperator(e.project, undefined, e.text); return; }
+    if (e.kind === "report") { auto.rewrite(e.project); return; }
     const { project, task: id } = e;
     const host = deps.host();
     switch (e.kind) {
@@ -595,7 +645,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (first) continue; // after a daemon restart nothing here is new
       // cmux keeps one notice per tab: "stopped" must not replace the one that says why resuming failed.
       if (w.kind === "lost" && t.op?.failed) continue;
-      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: t.finishing?.phase === "pre" ? "did not pass the steps before review" : "could not finish Done" }[w.kind];
+      const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: t.finishing?.phase === "pre" ? "did not pass the steps before review" : "could not finish Done", parked: "is parked" }[w.kind];
       deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
     }
   }
@@ -792,15 +842,17 @@ export function createPlanner(deps: PlannerDeps) {
 
   function board(only?: string[]): PlannerBoard {
     const names = only?.length ? only.map(need) : projects();
-    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`), ...workflowOf(name) }));
+    const list = names.map((name) => ({ name, scope: scopeOf(name), commander: deps.activity(`captain:${name}`), ...workflowOf(name), ...(store.meta(name).mode ? { mode: store.meta(name).mode } : {}) }));
     const scopes = [...new Set(list.map((p) => p.scope))];
     // A goal counts the tasks of its whole group, also when one project of it is asked for.
     const all = [...new Set([...names, ...projects().filter((p) => scopes.includes(scopeOf(p)))])];
+    const runs = auto.runs(scopes);
     const b = buildBoard({
       now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
       tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
-    return { ...b, projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+    const patrols = patrol.view(names);
+    return { ...b, goals: b.goals.map((g) => auto.waitsUntil(g)), ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
 
   function writeLog(project: string, day: Day): string {
@@ -827,7 +879,8 @@ export function createPlanner(deps: PlannerDeps) {
       if (hm >= (times?.morningAt ?? DEFAULT_TIMES.morning) && meta.lastMorning !== today) {
         store.patchMeta(p, { lastMorning: today });
         // The day the project was switched on has had its morning.
-        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${statusText(board([p]))}`);
+        const ran = auto.morning(p);
+        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${statusText(board([p]))}`);
       }
     }
   }
@@ -925,10 +978,14 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) internal.syncScope(p);
     for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
+    // Before the notices: what it decides is not asked of the operator.
+    auto.tick();
+    patrol.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
     for (const p of projects()) for (const { goal, task } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?`);
     for (const p of projects()) for (const { goal, phase, project } of internal.phasesReady(p)) {
+      if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
       deps.toOperator(project, undefined, `${says} Start it on the board, or tell the commander.`);
       forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
@@ -956,7 +1013,11 @@ export function createPlanner(deps: PlannerDeps) {
       a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
     }
     if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
-    const { effects, ...reply } = engine.apply(p, a, parseActor(by), check);
+    return take(p, a, parseActor(by), check);
+  }
+  /** Apply it and carry out what follows. */
+  function take(p: string, a: PlannerAction, by: PlannerActor, check?: PlannerCheck): PlannerReply {
+    const { effects, ...reply } = engine.apply(p, a, by, check);
     for (const e of effects) carryOut(e);
     stopSteps();
     if ("id" in a && a.id) drive(p, a.id, deps.now());
@@ -980,9 +1041,24 @@ export function createPlanner(deps: PlannerDeps) {
     return { checked: true };
   }
 
+  /** t35: the pull requests whose state the daemon follows itself (merged, closed, in conflict). */
+  function quietPrs(project: string): string[] {
+    if (!enabled(project) || store.meta(project).mode?.is !== "automatic") return [];
+    const inRun = new Set(store.goals(scopeOf(project)).filter((g) => g.state === "open" && g.run?.goAt).map((g) => g.id));
+    return store.list(project).flatMap((t) => (t.pr && inRun.has((parentOf(t) ?? t).goal ?? "") ? [t.pr.url] : []));
+  }
+
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog,
+    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog, quietPrs,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
+    /** t35: what the Settings tab shows of a project besides the board. */
+    async settings(project: unknown): Promise<PlannerSettingsView> {
+      const p = need(project), power = await deps.power?.read();
+      return { settings: plannerSettings(deps.config()), mac: !!deps.power?.can, ...(power ? { power } : {}), file: workflowView(deps.docsRoot, p) };
+    },
+    /** The last run of a goal scope, for the Report view. */
+    runReport: (scope: string): PlannerRunReport | { run: null } => (projects().some((p) => scopeOf(p) === scope) ? auto.reportOf(scope) : undefined) ?? { run: null },
+    checkWorkflow: (project: unknown, text: string) => { need(project); return { message: checkWorkflowText(text) }; },
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */
     async tab(project: unknown, id: string, what: "options" | "show"): Promise<{ options: string[] }> {
@@ -1000,7 +1076,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
+      return { task: t, brief: taskBrief(t, { local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
@@ -1027,6 +1103,13 @@ export function createPlanner(deps: PlannerDeps) {
       // Only a resume: a message sent to a crew reopens its record too, the stop message of this card included.
       if (t && resuming.delete(key(rec.project, t.id))) internal.resumed(rec.project, t.id);
       internal.crewEvent(rec, ev, at);
+      if (ev.type === "task.turn.failed") { const held = heldBy(rec.project, { crewTaskId: rec.id }); if (held) auto.turnFailed(held, ev.error); }
+    },
+    /** t35: a turn in this pane died on an API error. A crew's comes through its own events too. */
+    turnFailed(paneKey: string, error: string): void {
+      const m = /^task:(.+)\/([^/]+)$/.exec(paneKey);
+      const t = m && enabled(m[1]) ? store.get(m[1], m[2]) : undefined;
+      if (t) auto.turnFailed(t, error);
     },
     resumeWait,
     /**
@@ -1054,7 +1137,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (error) internal.stepFailed(project, id, "start", error); else internal.stepOk(project, id, "pickup");
     },
     /** The daemon goes: nothing it runs for a task may go on without it. */
-    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); },
+    stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); auto.stop(); patrol.stop(); },
     boot(): void {
       for (const p of projects()) {
         // A daemon that was killed could not end its commands; they must not go on beside a card that says they stopped.
@@ -1063,6 +1146,7 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
+      patrol.boot();
       // What a captain sent its crew waits for the next tick: a report the crew kept before it is applied right after this.
       drain("sent");
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.

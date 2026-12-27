@@ -193,7 +193,7 @@ export interface DaemonContext {
    *  (they are built asynchronously at boot); delivery waits instead of falling back to the pane. */
   captainChannelBuilding?: boolean;
   /** #1010: queue a /compact for a project's captain (set by start.ts; absent without a cmux surface driver). */
-  requestCaptainCompact?: (project: string, focus?: string) => { queued: true };
+  requestCaptainCompact?: (project: string, focus?: string, first?: import("./captain-compact.js").CompactFirst) => { queued: true };
   /** #1015/#1179: true while the captain's delivery is held (a compact armed/running, or a restart) — the
    *  delivery loop must not type or send, and must not advance the cursor (set by start.ts). */
   captainDeliveryHeld?: (project: string) => boolean;

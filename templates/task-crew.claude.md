@@ -12,6 +12,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 | You made something for the task: a ticket, a pull request, a page | `task.attach` with the `url` (or the `path` of a local file or folder) and a short `title`, right away. The operator looks for it on the card, not in this chat |
 | The work is finished | `report.finished` with a short result, `report` (the file with the full report, if there is one) and `pr` (the URL, if there is one) |
 | It cannot be done | `report.gave-up` with the reason |
+| You are told that the operator is away and automatic mode decides | Take the option you recommend for a choice that is theirs, record it with `report.decided` (`choice`, `picked`, `why`, `undo`) and go on. Ask only for what cannot be undone or lies outside your task: `report.ask` with `mustWait: true`. Open no question dialog |
 
 **What "finished" needs.** squadrant looks at the work itself and refuses the report until it is there, naming everything that is missing:
 
@@ -22,6 +23,8 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 - work in another worktree than your session's folder: pass `worktree`.
 
 Work without commits (research, a plan) needs none of this.
+
+**Done when.** A card can carry a "Done when:" line. The work is finished when that is true; check it before you report. A step before review may be a review by a fresh agent, which holds the diff against that line.
 
 **After "finished": the steps before review.** When the report is taken, the project's own steps may run before the operator is asked: push, a draft pull request, the checks, a review. You wait; there is nothing to report meanwhile. **If a step fails you are told**, with the step, the end of its output, the file with all of it, and the files that conflict when the base moved. That message is your work order: solve it in your worktree and report finished again, with the same fields. Everything then runs from the start. If nothing has to change on your side (an outage), just report again. If you cannot solve it, `report.ask` or `report.gave-up`. The same happens when a step of Done fails after the operator said done: their "done" stands, and Done goes on by itself once the work passed again, so do not ask for it a second time. At the third failure in a row the operator decides.
 

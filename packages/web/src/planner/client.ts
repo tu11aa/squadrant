@@ -11,7 +11,8 @@ var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
-  q:'',butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,reaching:null,addg:null,editg:null,anim:0,drag:null};
+  q:'',butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,reaching:null,addg:null,editg:null,anim:0,drag:null,
+  view:'board',setp:null,sets:{},setErr:'',refused:null,addrun:false,planOf:null,yaml:{},reports:{}};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
 function goalAt(k){return M.board.goals.filter(function(g){return goalKey(g)===k;})[0];}
@@ -47,6 +48,7 @@ function patch(m,n){
 }
 function draw(el,html){if(el.__html===html)return;el.__html=html;var t=document.createElement('template');t.innerHTML=html;sync(el,t.content);}
 
+function groupSeg(){return '<div class="seg" role="group" aria-label="Project group">'+M.groups.map(function(x){var w=x.id===V.group?0:waitingIn(M,x.id).length;return '<button type="button" class="'+(x.id===V.group?'on':'')+'" aria-pressed="'+(x.id===V.group)+'" data-group="'+esc(x.id)+'">'+esc(x.name)+(w?'<span class="sh-cnt" title="'+w+' waiting for you">'+w+'</span>':'')+'</button>';}).join('')+'</div>';}
 function render(){
   // The browser cancels a drag whose card is redrawn.
   if(S.drag)return;
@@ -58,6 +60,7 @@ function render(){
   if(!S.bp||grp().projects.indexOf(S.bp)<0)S.bp=grp().projects[0];
   if(S.open){if(!M.by[S.open]){S.open=null;S.stack=[];}else see(S.open);}
   if(S.ending&&(!M.by[S.ending.key]||ended(M.by[S.ending.key])))S.ending=null;
+  if(S.planOf&&(goalAt(S.planOf)||{}).state!=='open')S.planOf=null;
   if(S.reaching&&(goalAt(S.reaching.g)||{}).state!=='open')S.reaching=null;
   S.changed=changedCards(M,seen);
   var active=document.activeElement,fid=active&&active!==document.body?active.id:'',sel=null;
@@ -66,18 +69,19 @@ function render(){
   var q=S.q.trim(),found=q?M.groups.map(function(x){return [x,M.board.tasks.filter(function(c){return M.scope[c.project]===x.id&&matches(c,q);}).length];}):[];
   var here=found.filter(function(f){return f[0].id===V.group;}).map(function(f){return f[1];})[0],other=found.filter(function(f){return f[0].id!==V.group&&f[1];}).map(function(f){return f[0].name+': '+f[1];}).join(', ');
   var waits=[n?n+' card'+(n>1?'s':''):'',gw?gw+' goal'+(gw>1?'s':''):''].filter(Boolean).join(' and ');
-  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div><span class="sp"></span>'+
+  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div>'+viewNav()+'<span class="sp"></span>'+
     (loose?'<button type="button" class="btn" data-act="loose" title="Sessions that hold no card">'+ic('crew',15)+'Without a card<span class="h-count">'+loose+'</span></button>':'')+
     (gone?'<button type="button" class="btn" data-act="dropped" title="Dropped cards">'+ic('x',15)+'Dropped<span class="h-count">'+gone+'</span></button>':'')+
     '<button type="button" class="btn" data-act="log">'+ic('bell',15)+'Notifications'+(news?'<span class="sh-cnt">'+(news>99?'99+':news)+'</span>':'')+'</button><button type="button" class="btn pri" data-act="new">'+ic('plus',15)+'New card</button></div>'+
-    '<div class="pl-bar"><div class="seg" role="group" aria-label="Project group">'+M.groups.map(function(x){var w=x.id===V.group?0:waitingIn(M,x.id).length;return '<button type="button" class="'+(x.id===V.group?'on':'')+'" aria-pressed="'+(x.id===V.group)+'" data-group="'+esc(x.id)+'">'+esc(x.name)+(w?'<span class="sh-cnt" title="'+w+' waiting for you">'+w+'</span>':'')+'</button>';}).join('')+'</div>'+
+    (S.view!=='board'?(M.groups.length>1?'<div class="pl-bar">'+groupSeg()+'</div>':'')+'<div class="scroll" data-k="view:'+S.view+'">'+(S.view==='settings'?settingsHtml():reportHtml())+'</div>':
+    '<div class="pl-bar">'+groupSeg()+
     g.projects.map(function(p){var on=!V.off[p];return '<button type="button" class="chip'+(on?' on':'')+'" style="--c:'+colour(p)+'" data-proj="'+esc(p)+'" aria-pressed="'+on+'"><i></i>'+esc(p)+'</button>';}).join('')+
     '<div class="seg" role="group" aria-label="Child cards"><button type="button" class="'+(V.kids?'on':'')+'" aria-pressed="'+V.kids+'" data-kids="1">All cards</button><button type="button" class="'+(V.kids?'':'on')+'" aria-pressed="'+!V.kids+'" data-kids="0">Parents only</button></div>'+
     '<input id="pl-q" type="search" class="search" data-v="'+esc(S.q)+'" value="'+esc(S.q)+'" placeholder="Search by number or title" aria-label="Search cards" autocomplete="off">'+
     '<span class="sp" style="margin-left:auto"></span><span class="lbl">Board shows</span><div class="seg" role="group" aria-label="Board filter">'+[['today','Today'],['week','This week'],['month','This month'],['any','Everything']].map(function(w){return '<button type="button" class="'+(V.when===w[0]?'on':'')+'" aria-pressed="'+(V.when===w[0])+'" data-when="'+w[0]+'">'+w[1]+'</button>';}).join('')+'</div></div>'+
-    '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(q?'<div class="gnote" data-k="qnote" style="--c:var(--accent)"><span>'+(here?here+(here>1?' cards match':' card matches'):'No card matches')+' <b>'+esc(q)+'</b>. All filters are paused.'+(other?' Also on '+esc(other)+'.':'')+'</span><button type="button" class="btn sm" data-qclear="1">Clear the search</button></div>':'')+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>');
+    '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(q?'<div class="gnote" data-k="qnote" style="--c:var(--accent)"><span>'+(here?here+(here>1?' cards match':' card matches'):'No card matches')+' <b>'+esc(q)+'</b>. All filters are paused.'+(other?' Also on '+esc(other)+'.':'')+'</span><button type="button" class="btn sm" data-qclear="1">Clear the search</button></div>':'')+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>'));
   var log=document.getElementById('bulog'),was=log&&log.getAttribute('data-n');
-  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+(S.reaching?reachHtml():'')+butlerHtml());
+  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():S.planOf?planHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+(S.reaching?reachHtml():'')+butlerHtml());
   log=document.getElementById('bulog');if(log&&log.getAttribute('data-n')!==was)log.scrollTop=log.scrollHeight;
   if(fid&&document.activeElement!==active){var f=document.getElementById(fid);if(f){f.focus({preventScroll:true});if(sel)try{f.setSelectionRange(sel[0],sel[1]);}catch(e){}}}
   dialogs();
@@ -167,7 +171,7 @@ function openCard(k,stacked){
     if(up&&up.key===k){closeOne();return;}
     if(S.open!==k)S.stack.push({key:S.open,tab:S.tab,at:scrollTop()});
   }else{S.stack=[];if(!S.open)openLayer();}
-  S.anim=Date.now()+200;S.open=k;S.logOpen=S.back=S.looseOpen=S.dropOpen=S.whole=false;S.menu=null;S.tab=kidsOf(M,c).length||goneOf(M,c).length?'subs':'docs';
+  S.anim=Date.now()+200;S.open=k;S.planOf=null;S.logOpen=S.back=S.looseOpen=S.dropOpen=S.whole=false;S.menu=null;S.tab=kidsOf(M,c).length||goneOf(M,c).length?'subs':'docs';
   render();details(k);var d=document.querySelector('.drawer');if(d)d.focus({preventScroll:true});
 }
 /** Close the top one: a child goes back to its parent, a form keeps what was typed. */
@@ -178,7 +182,7 @@ function closeOne(){
   else if(S.open&&S.stack.length){var b=S.stack.pop();S.open=b.key;S.tab=b.tab;S.whole=false;S.menu=null;render();details(b.key);var d=document.querySelector('.drawer');if(d){d.scrollTop=b.at;d.focus({preventScroll:true});}return;}
   else{
     if(S.logOpen){seen.log=Date.now();store('sq-planner-seen',seen);}
-    S.open=null;S.logOpen=S.back=S.looseOpen=S.dropOpen=false;S.stack=[];S.menu=null;
+    S.open=S.planOf=null;S.logOpen=S.back=S.looseOpen=S.dropOpen=false;S.stack=[];S.menu=null;
     if(S.form&&S.form.where!=='board')S.form=null;
   }
   render();
@@ -265,7 +269,12 @@ document.addEventListener('click',function(e){
   if(el=t.closest('[data-btab]')){S.btab=el.getAttribute('data-btab');render();return;}
   if(el=t.closest('[data-logf]')){S.logf=el.getAttribute('data-logf');render();return;}
   if(el=t.closest('[data-kids]')){V.kids=el.getAttribute('data-kids')==='1';saveView();render();return;}
-  if(el=t.closest('[data-group]')){V.group=el.getAttribute('data-group');S.goal=S.addg=S.editg=null;saveView();render();return;}
+  if(el=t.closest('[data-group]')){V.group=el.getAttribute('data-group');S.goal=S.addg=S.editg=S.refused=null;S.addrun=false;saveView();render();readSets();readReport();return;}
+  if(el=t.closest('[data-view]')){setView(el.getAttribute('data-view'));return;}
+  if(el=t.closest('[data-setp]')){S.setp=el.getAttribute('data-setp');S.refused=null;render();readSets();return;}
+  if(el=t.closest('[data-mode]')){setMode(el.getAttribute('data-mode'));return;}
+  if(el=t.closest('[data-xact]')){var xg=el.getAttribute('data-g');XACTS[el.getAttribute('data-xact')](xg&&goalAt(xg),el);return;}
+  if(el=t.closest('[data-showc]')){openCard(el.getAttribute('data-showc'));return;}
   if(el=t.closest('[data-proj]')){var p=el.getAttribute('data-proj');if(V.off[p])delete V.off[p];else V.off[p]=1;saveView();render();return;}
   if(el=t.closest('[data-when]')){V.when=el.getAttribute('data-when');saveView();render();return;}
   if(el=t.closest('[data-tab]')){S.tab=el.getAttribute('data-tab');render();return;}
@@ -274,10 +283,11 @@ document.addEventListener('click',function(e){
   if(el=t.closest('[data-close]')){if(t.closest('button[data-close],a[data-close]')||(t===el&&pressed===el))closeOne();return;}
   if((el=t.closest('[data-card]'))&&!t.closest('textarea,button,a')){if(!String(window.getSelection()))openCard(el.getAttribute('data-card'));}
 });
-document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;else if(e.target.id==='pl-q'){S.q=e.target.value;render();}});
+document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;else if(k=e.target.getAttribute&&e.target.getAttribute('data-yaml')){var Y=yamlOf(k);if(Y.text===null)Y.was=(setOf(k).file||{}).text||'';Y.text=e.target.value;Y.msg=null;Y.ok=false;render();}else if(e.target.id==='pl-q'){S.q=e.target.value;render();}});
 var dueT={};
 function setDue(k,t){clearTimeout(dueT[k]);var c=M.by[k];if(!c||(t.validity&&t.validity.badInput)||t.value===(c.due||'')||(t.value&&t.value<'2000'))return;doCard(c,{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});}
 document.addEventListener('change',function(e){var t=e.target,k;
+  if(t.getAttribute('data-num')){setNum(t);return;}
   if(k=t.getAttribute('data-goalsel')){doCard(M.by[k],{type:'task.link',goal:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
   if(k=t.getAttribute('data-phasesel')){doCard(M.by[k],{type:'task.edit',step:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
   // A date typed by hand passes through other valid dates, and through none, on the way: no date counts when the field is left.
@@ -312,7 +322,7 @@ document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest
     else if(S.modal||S.ending||S.reaching)closeOne();
     else if(t.id==='f-text'){S.form=null;render();}
     else if(t.id==='pl-q'&&S.q){e.preventDefault();S.q=t.value='';render();}
-    else if(S.open||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();
+    else if(S.open||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();
     else if(S.addg||S.editg){S.addg=S.editg=null;render();}
     else if(S.butler&&t.closest('.butler')){S.butler=false;render();}
     return;}

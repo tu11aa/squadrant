@@ -262,6 +262,8 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       const json = (v: unknown) => ({ contentType: JSON_TYPE, body: typeof v === "string" ? v : JSON.stringify(v) });
       if (path === "data") return json(await read(query.get("have")));
       const [what, project, id, name, ...rest] = path.split("/");
+      if (what === "settings" && project && id === undefined) return json(await deps.call({ kind: "planner-settings", project }));
+      if (what === "report" && project && id === undefined) return json(await deps.call({ kind: "planner-run-report", scope: decodeURIComponent(project) }));
       if (!project || !id || (rest.length && !(what === "doc" && name === "proto"))) return null;
       if (what !== "task" && what !== "doc" && what !== "dialog" && what !== "unsaved") return null;
       const t = await card(project, id);
@@ -278,6 +280,10 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       const i = (input ?? {}) as Record<string, unknown>;
       if (typeof i.project !== "string" || !i.project) return { ok: false, message: "Say which project." };
       try {
+        if (action === "check-workflow") {
+          const r = (await deps.call({ kind: "planner-check-workflow", project: i.project, text: i.text })) as { message: string };
+          return { ok: true, message: r.message };
+        }
         if (action === "tab") {
           if (typeof i.id !== "string") return { ok: false, message: "Say which card." };
           await deps.call({ kind: "planner-tab", project: i.project, task: i.id, show: true });

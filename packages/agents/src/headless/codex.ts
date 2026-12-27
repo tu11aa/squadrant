@@ -4,7 +4,7 @@ import { HEADLESS_ERROR_TAIL } from "./types.js";
 
 export const codexHeadless: HeadlessAdapter = {
   provider: "codex",
-  buildCommand(task, sessionId) {
+  buildCommand(task, sessionId, o) {
     // Verified against codex-cli 0.130.0 `codex exec [OPTIONS] [PROMPT]`:
     //  --json: JSONL events to stdout (valid).
     //  --skip-git-repo-check: REQUIRED — the daemon spawns codex with a
@@ -20,7 +20,7 @@ export const codexHeadless: HeadlessAdapter = {
     // codex bailed "workspace is mounted read-only"). workspace-write lets it
     // edit within its cwd (set by the launcher per-task) — NOT full-disk
     // (danger-full-access) which would be reckless for an autonomous agent.
-    const opts = ["--json", "--skip-git-repo-check", "--sandbox", "workspace-write"];
+    const opts = ["--json", "--skip-git-repo-check", "--sandbox", o?.readOnly ? "read-only" : "workspace-write", ...(o?.model ? ["--model", o.model] : [])];
     if (sessionId) return ["codex", "exec", "resume", sessionId, ...opts, task];
     return ["codex", "exec", ...opts, task];
   },

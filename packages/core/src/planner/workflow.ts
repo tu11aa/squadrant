@@ -27,11 +27,13 @@ function step(raw: unknown, n: number, list = ""): PlannerWorkflowStep {
   const bad = (why: string): never => { throw new Error(`${list}step ${n}: ${why}`); };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad("must be a list item with 'run' or 'session'");
   const s = raw as Record<string, unknown>;
-  const unknown = Object.keys(s).filter((k) => !["name", "run", "session", "check", "timeout"].includes(k));
-  if (unknown.length) bad(`does not know '${unknown[0]}'. Known: name, run, session, check, timeout`);
+  const unknown = Object.keys(s).filter((k) => !["name", "run", "session", "check", "timeout", "review"].includes(k));
+  if (unknown.length) bad(`does not know '${unknown[0]}'. Known: name, run, session, check, timeout, review`);
   for (const k of ["name", "run", "session", "check"]) if (s[k] !== undefined && (typeof s[k] !== "string" || !(s[k] as string).trim())) bad(`'${k}' must be a text`);
   if ((s.run === undefined) === (s.session === undefined)) bad("needs one of 'run' (a command) and 'session' (an instruction for the task's session)");
   if (s.check !== undefined && s.session === undefined) bad("'check' belongs to a 'session' step; a 'run' step is checked by its exit code");
+  if (s.review !== undefined && s.review !== true) bad("'review' can only be true: this step is the review by a fresh agent");
+  if (s.review && !list) bad("'review' belongs to a step of 'pre-done:', which runs before the work counts as finished");
   let timeoutMs = DEFAULT_STEP_MS;
   if (s.timeout !== undefined) {
     const m = /^(\d+)\s*([smh])$/.exec(String(s.timeout));
@@ -41,7 +43,7 @@ function step(raw: unknown, n: number, list = ""): PlannerWorkflowStep {
   const first = String(s.run ?? s.session).trim().split("\n")[0];
   return {
     name: ((s.name as string | undefined) ?? (first.length > 60 ? `${first.slice(0, 59)}…` : first)).trim(),
-    ...(s.run ? { run: s.run as string } : {}), ...(s.session ? { session: (s.session as string).trim() } : {}), ...(s.check ? { check: s.check as string } : {}), timeoutMs,
+    ...(s.run ? { run: s.run as string } : {}), ...(s.session ? { session: (s.session as string).trim() } : {}), ...(s.check ? { check: s.check as string } : {}), timeoutMs, ...(s.review ? { review: true as const } : {}),
   };
 }
 
@@ -53,6 +55,11 @@ export function loadWorkflow(docsRoot: string, project: string): Workflow | unde
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new Error(`${file} cannot be read: ${(e as Error).message}`);
   }
+  return parseWorkflow(text, file);
+}
+
+/** The same for a text that is not saved yet; `file` is what a refusal calls it. */
+export function parseWorkflow(text: string, file: string): Workflow {
   try {
     const y = yaml.load(text) as Record<string, unknown> | null | undefined;
     if (!y || typeof y !== "object" || Array.isArray(y)) throw new Error("it must say 'pre-done:', 'done:' or 'workflow: ignore'");

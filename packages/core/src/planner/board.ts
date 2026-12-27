@@ -2,7 +2,7 @@
 import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
-  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerPhase, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
+  type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerModeView, type PlannerPhase, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
   PLANNER_STAYS,
 } from "@squadrant/shared";
 import { titleFor } from "../crew-protocol.js";
@@ -87,8 +87,9 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   if (stuck) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
   // While Done is being carried out only a step that was given to the session can need its session, or the operator.
   if (t.finishing && !sessionStep(t)) return undefined;
-  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.finished.note, t.finished.at);
+  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.unsure ? `${t.finished.note.replace(/\.+$/, "")}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : t.finished.note, t.finished.at);
   if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
+  if (t.parked) return at("parked", t.parked.reason, t.parked.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
   if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
@@ -105,12 +106,12 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
 /** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
 export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
   // A card that is moving stands in the column it moves to: before review that is "Waiting for you", though it does not wait yet.
-  return waiting && !PLANNER_STAYS[t.stage]?.includes(waiting.kind) ? "waiting" : t.finishing ? (t.finishing.phase === "pre" ? "waiting" : "done") : t.stage;
+  return waiting && (t.parked || !PLANNER_STAYS[t.stage]?.includes(waiting.kind)) ? "waiting" : t.finishing ? (t.finishing.phase === "pre" ? "waiting" : "done") : t.stage;
 }
 
 export interface BoardInput {
   now: number;
-  projects: { name: string; scope: string; commander?: SessionActivity; workflow?: string[]; pre?: string[]; workflowError?: string }[];
+  projects: { name: string; scope: string; commander?: SessionActivity; workflow?: string[]; pre?: string[]; workflowError?: string; mode?: PlannerModeView }[];
   tasks: PlannerTask[];
   goals: PlannerGoal[];
   factsOf(t: PlannerTask): SessionFacts;
@@ -218,7 +219,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
   }
   return {
     at: i.now, today,
-    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}) })),
+    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}), ...(p.mode ? { mode: p.mode } : {}) })),
     tasks: cards, goals, loose: i.loose,
   };
 }

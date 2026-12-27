@@ -2,18 +2,20 @@
 import type { PlannerAction, PlannerActor, PlannerRole, PlannerVia } from "@squadrant/shared";
 import { parseDay } from "./days.js";
 
-type Kind = "string" | "text" | "bool" | "time" | "day" | "nullable" | "nullable-line" | "nullable-day" | readonly string[];
+type Kind = "string" | "text" | "any-text" | "nullable-text" | "unsure" | "bool" | "number" | "time" | "day" | "nullable" | "nullable-line" | "nullable-day" | readonly string[];
 type Fields = Record<string, Kind>;
 
 const HARDNESS = ["hard", "easy"] as const;
 const SESSION = ["captain", "crew"] as const;
 const HORIZON = ["day", "week", "month"] as const;
+const MODE = ["manual", "patrol", "automatic"] as const;
+const VERDICT = ["met", "partly", "not met"] as const;
 const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"] as const;
 
 /** Every action and its fields; a name ending in `?` is optional. */
 const SHAPES: Record<PlannerAction["type"], Fields> = {
-  "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string" },
-  "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "nullable-line" },
+  "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string", "doneWhen?": "nullable-text", "unsure?": "unsure" },
+  "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "nullable-line", "doneWhen?": "nullable-text", "unsure?": "unsure" },
   "task.attach": { id: "string", "url?": "string", "card?": "string", "path?": "string", "title?": "string" },
   "task.judge": { id: "string", difficulty: HARDNESS, why: "string" },
   "task.start": { id: "string", "as?": SESSION },
@@ -33,7 +35,11 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "task.link": { id: "string", goal: "nullable" },
   "task.due": { id: "string", due: "nullable-day" },
   "report.plan-ready": { id: "string", note: "text", "path?": "string", "proto?": "string", "handoff?": "text" },
-  "report.ask": { id: "string", question: "text" },
+  "task.park": { id: "string", reason: "text" },
+  "task.tell": { id: "string", text: "text" },
+  "patrol.run": {},
+  "report.ask": { id: "string", question: "text", "mustWait?": "bool" },
+  "report.decided": { id: "string", choice: "text", picked: "text", why: "text", "undo?": "text" },
   "report.pass-up": { id: "string", "note?": "text" },
   "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "prText?": "string", "worktree?": "string" },
   "report.step-done": { id: "string", note: "text" },
@@ -51,11 +57,20 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "goal.reopen": { id: "string" },
   "goal.order": { id: "string", order: "string" },
   "goal.start": { id: "string" },
+  "mode.set": { mode: MODE },
+  "settings.set": { "sessions?": "number", "waitMinutes?": "number", "keepAwake?": "bool", "patrolMinutes?": "number" },
+  "workflow.save": { text: "text", was: "any-text" },
+  "goal.include": { id: "string", "go?": "bool", "before?": "string" },
+  "goal.go": { id: "string" },
+  "goal.exclude": { id: "string" },
+  "goal.propose": { id: "string", order: "string", safer: "string" },
+  "goal.check": { id: "string", verdict: VERDICT, text: "text" },
+  "workflow.add-review": {},
   "chat.ask": { text: "text" },
   "chat.reply": { text: "text" },
 };
 
-const KIND_NAME: Record<string, string> = { string: "one line", text: "text", bool: "true|false", time: "ms", day: "YYYY-MM-DD", nullable: "id or null", "nullable-line": "one line or null", "nullable-day": "YYYY-MM-DD or null" };
+const KIND_NAME: Record<string, string> = { string: "one line", text: "text", "any-text": "text", number: "number", bool: "true|false", time: "ms", day: "YYYY-MM-DD", nullable: "id or null", "nullable-line": "one line or null", "nullable-day": "YYYY-MM-DD or null", "nullable-text": "text or null", unsure: "{why, reading} or null" };
 
 /** One line per action with its fields, for a tool description or a refusal. */
 export function plannerActionHelp(only: (type: PlannerAction["type"]) => boolean = () => true): string {
@@ -69,7 +84,14 @@ function check(type: string, name: string, kind: Kind, v: unknown): void {
   const bad = (want: string) => new Error(`${type}: '${name}' must be ${want}`);
   if (typeof kind === "object") { if (!kind.includes(v as string)) throw bad(`one of ${kind.join(", ")}`); return; }
   if (kind === "bool") { if (typeof v !== "boolean") throw bad("true or false"); return; }
+  if (kind === "number") { if (typeof v !== "number" || !Number.isFinite(v)) throw bad("a number"); return; }
+  if (kind === "any-text") { if (typeof v !== "string") throw bad("a text"); return; }
   if (kind === "time") { if (typeof v !== "number" || !Number.isFinite(v)) throw bad("a time in ms"); return; }
+  if (kind === "unsure") {
+    const u = v as { why?: unknown; reading?: unknown } | null;
+    if (u !== null && ![u?.why, u?.reading].every((x) => typeof x === "string" && x.trim())) throw bad("{why, reading}, two texts, or null");
+    return;
+  }
   if (kind.startsWith("nullable") && v === null) return;
   if (typeof v !== "string" || !v.trim()) throw bad("a non-empty text");
   if ((kind === "string" || kind === "nullable-line") && /[\n\r]/.test(v)) throw bad("one line");

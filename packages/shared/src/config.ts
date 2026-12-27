@@ -226,7 +226,7 @@ export function resolveRoleEnv(env: Record<string, unknown> | undefined): Record
   return out;
 }
 
-export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side", RoleAssignment>>;
+export type RoleConfig = Partial<Record<"command" | "commander" | "captain" | "crew" | "exploration" | "side" | "reviewer", RoleAssignment>>;
 
 export type ControlChannelConfig = Partial<Record<string, ControlChannelMode>>;
 
@@ -329,7 +329,14 @@ export interface SquadrantConfig {
     models?: ModelRoutingConfig;
     roles?: RoleConfig;
     /** #1298: local times ("HH:MM") of the commander's morning message and daily log. Default 08:30 and 21:00. */
-    planner?: { morningAt?: string; eveningAt?: string };
+    planner?: {
+      morningAt?: string; eveningAt?: string;
+      /** t35: at most this many sessions at work on this machine before automatic mode starts another (3), and whether it keeps the machine awake (true). */
+      /** `waitMinutes`: how long a proposed plan of a goal waits for the operator's go before the safer one runs (15). */
+      automatic?: { sessions?: number; keepAwake?: boolean; waitMinutes?: number };
+      /** t35: how often a patrol looks for hanging work (30), and how long one may take before it is killed (120). */
+      patrol?: { everyMinutes?: number; limitSeconds?: number };
+    };
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */

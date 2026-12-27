@@ -119,6 +119,7 @@ function lamp(c){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
     if(c.waiting.kind==='question'||c.waiting.kind==='dialog')return ['Needs you','var(--warn)'];
     if(c.waiting.kind==='workflow')return [c.finishing&&c.finishing.phase==='pre'?'Stopped':'Done stopped','var(--crit)'];
+    if(c.waiting.kind==='parked')return ['Parked','var(--warn)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
   if(c.finishing&&c.finishing.phase==='pre')return ['Before review','var(--f-plans)',1];
@@ -156,7 +157,7 @@ function movesOf(c){
   return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&c.waiting&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
-var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask',
+var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask','task.parked':'ask',
   'setup.failed':'error','session.failed':'error','workflow.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
 function sentence(e,c){
