@@ -1,0 +1,52 @@
+# Planner: Manual, Patrol, Automatic
+
+Date: 2026-12-27. Status: built, Manual by default. Builds on the [commander](2026-12-24-commander-design.md), the [board](2026-12-24-planner-board-design.md), goals in phases (#1342) and the steps before review and at Done (#1357).
+How it works: [reference](../reference.md#the-mode-who-decides). Picture: the scenes "a night without you" and "a patrol" of the [commander diagram](../diagrams/2026-12-24-commander.html).
+
+## Why
+
+Three things wait for the operator's word: a ready plan, the next phase of a goal, and "done". While they are away, finished work waits for hours. Work also hangs without anybody noticing: a session that stopped, a message that never arrived. The operator wants to name what should be finished, walk away, and read later what was done and decided.
+
+It has failed when one of these is true, even if it works: an automatic decision is recorded as the operator's word; a quiet run costs tokens or ends with somebody's session; looking for hanging work makes the daemon hang; a plan nobody looked at overloads the machine; anything differs on Manual.
+
+## Shape
+
+| Part | Where |
+|---|---|
+| What is decided: rules without a side effect | `planner/automatic.ts` |
+| Carrying it out: the run, the cap, pauses, the wait for a go, goal check | `planner/auto-run.ts` |
+| Hanging work: what is a finding, what a script does first | `planner/patrol.ts`; when it runs and what follows: `patrol-run.ts`; the looking, a process of its own: `cli/src/lib/planner-patrol.ts` |
+| The review by a fresh agent | `planner/review.ts`, `cli/src/lib/task-review.ts` (`squadrant task review`) |
+| The report, as a file and as data | `planner/report.ts` |
+| Settings and `done.yaml` from the board | `planner/settings.ts`, `review-step.ts`, `web/src/planner/client-auto.ts` |
+| Keeping the machine awake | `planner/power.ts` |
+
+## Decisions
+
+| Decision | Instead of |
+|---|---|
+| The daemon decides, by rule, through the same door, as `via: "automatic"` | the commander driving on every event: it pays its whole context each time, the run dies with its session, and a relayed approval can be refused. A captain per goal: its context fills, and hard cards lose a captain of their own |
+| Agents only at the edges: the card's own session, the planning agent, the reviewer, the commander for what a patrol could not solve | an agent that watches |
+| "Done" is what the project's `done.yaml` says. No setting beside it | a second switch "automatic may say done", which could disagree with the file |
+| Automatic needs a step marked `review: true` before review, and goes back to Patrol when the file loses it | trusting that somebody added one |
+| A session takes its own recommended option and records it (`report.decided`). Only what cannot be undone, or lies outside the task, waits (`mustWait`) | waiting for every choice; deciding without a trace |
+| In Automatic the next phase starts when the phase is **done**; on Manual finished is enough (#1342) | one rule for both: nobody is there to merge in the order the plan wants |
+| Only starting is limited to the active goal; cards at work are decided for in every goal that may go | deciding only for the active goal: answering a parked card in the morning would stop the cards of the next goal halfway |
+| A card that needs a person is parked and holds the later phases of its goal, not the cards beside it or the next goal | a run that stops at the first question |
+| What the operator does with a parked card, or types in its tab, takes it up again | a second switch per card |
+| A planned goal waits 15 minutes for the go. Then a **safer plan** runs: one card at a time, sure cards first and to done, unsure ones last, built and reviewed but not pushed | hanging until morning, or running a plan nobody saw at full width |
+| The planning agent writes both plans | the daemon guessing which card builds on which |
+| The patrol looks in a sub-process with a time limit, and each finding is checked against the records again before anything is done | looking inside the daemon |
+| Scripts repair first, at most twice per card and cause; the commander hears of the rest once; what still hangs after that is parked | waking an agent for each finding; leaving a card that holds the run for good |
+| A large, idle commander is compacted before a patrol wakes it, and gets the message either way | paying for its whole context at each wake; losing the message to a compact that fails |
+| The commander may turn a dialog down, never grant one | an agent approving what another agent asks |
+| One session cap for the machine, over all projects | one per project: the overload is the machine's |
+| Trouble with the model API pauses new starts for 30 minutes | using up every retry on a usage limit |
+| The goal is never marked reached by the daemon | closing the place where the operator reads the report |
+
+## Not here
+
+- A closed lid, and any system but macOS for keeping the machine awake.
+- Keeping tickets and cards in step.
+- A project without the commander.
+- The commander and its subagents are Claude sessions, as before. The rules, the patrol and the review work for every agent.

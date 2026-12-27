@@ -1,13 +1,19 @@
 // #1298: what a new session is told about its task. How to report is in its role file; this is only the task.
-import type { PlannerTask } from "@squadrant/shared";
+import type { PlannerTask, PlannerUnsure } from "@squadrant/shared";
 
-export function taskBrief(t: PlannerTask, o: { tells?: string; parent?: PlannerTask; related?: string[] } = {}): string {
+/** t35: `local`: automatic mode builds it on a reading, so the work must not leave the machine. */
+export const unsureSays = (u: PlannerUnsure, local = false): string =>
+  `The planner was not sure what is wanted here: ${u.why.replace(/\.+$/, "")}. Build this reading of it, and say in your report that it is a reading and not the operator's words: ${u.reading}${local ? "\nKeep the work local: do not push and open no pull request. The operator looks at it first." : ""}`;
+
+export function taskBrief(t: PlannerTask, o: { tells?: string; parent?: PlannerTask; related?: string[]; local?: boolean } = {}): string {
   return [
     `Task ${t.id}: ${t.title}`,
     ...(o.parent ? [`${t.step ? `Step ${t.step} of` : "Part of"} ${o.parent.id}: ${o.parent.title}`] : []),
     ...(o.tells ? [o.tells] : []),
     ...(o.related ?? []),
     ...(t.text.trim() !== t.title ? ["", t.text.trim()] : []),
+    ...(t.doneWhen ? ["", `Done when: ${t.doneWhen}`] : []),
+    ...(t.unsure ? ["", unsureSays(t.unsure, o.local)] : []),
     "", `Made something for this task (a ticket, a pull request, a page)? Put it on its card: squadrant task attach ${t.id} <url, card or path>`,
     ...(planLines(t).length ? ["", ...planLines(t)] : []),
   ].join("\n");

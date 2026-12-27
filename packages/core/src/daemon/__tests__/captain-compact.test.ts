@@ -681,6 +681,83 @@ describe("captain compact typed path with the module's input state", () => {
   });
 });
 
+// t35: a message that wakes the commander goes out after the compact, and is never lost to it.
+describe("captain compact before a message", () => {
+  const first = (order: string[], timeoutMs = 120_000) => ({ after: () => { order.push("message"); }, timeoutMs });
+
+  it("puts the message out once /compact is sent, while delivery is held, and asks for no resume turn", async () => {
+    const order: string[] = [], hold = createCaptainHold({ now: () => 1000 }), resume = vi.fn(async () => {});
+    const h = harness({ screens: [IDLE], hold, resume, onSend: () => order.push("compact") });
+    h.c.request("demo", "keep", { after: () => { order.push(`message, held: ${hold.held("demo")}`); }, timeoutMs: 120_000 });
+    expect(order).toEqual([]);
+    await h.c.tick(); await h.c.tick();
+    expect(order).toEqual(["compact", "message, held: true"]);
+    expect(resume).not.toHaveBeenCalled();
+    h.c.compactDone("demo");
+    expect(hold.held("demo")).toBe(false);
+  });
+
+  it("the same through the module, also when the compact then fails; nobody gets a notice", async () => {
+    const order: string[] = [], hold = createCaptainHold({ now: () => 1000 }), resume = vi.fn(async () => {}), notify = vi.fn();
+    let end!: (r: PluginResult) => void;
+    const plugin = { offer: async () => ({ picked: true, result: new Promise<PluginResult>((r) => { end = r; }) }) } as unknown as PluginRoute;
+    const h = harness({ screens: [IDLE], hold, resume, notify, plugin });
+    h.c.request("demo", "keep", first(order));
+    await h.c.tick(); await h.c.tick();
+    expect(order).toEqual(["message"]);
+    expect(hold.held("demo")).toBe(true);
+    end({ status: "failed", reason: "no" } as PluginResult);
+    await new Promise((r) => setImmediate(r));
+    expect(hold.held("demo")).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it("a captain that stays busy gets the message as it is when the time is up, without a notice", async () => {
+    const order: string[] = [], notify = vi.fn();
+    const h = harness({ screens: [BUSY], notify });
+    h.c.request("demo", "keep", first(order));
+    await h.c.tick(); h.advance(119_000); await h.c.tick();
+    expect(order).toEqual([]);
+    h.advance(2_000); await h.c.tick(); await h.c.tick();
+    expect(order).toEqual(["message"]);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("goes at once while a compact or a restart already holds delivery", () => {
+    const order: string[] = [], hold = createCaptainHold({ now: () => 1000 });
+    hold.set("demo", "restart");
+    const h = harness({ screens: [IDLE], hold });
+    h.c.request("demo", "keep", first(order));
+    expect(order).toEqual(["message"]);
+    expect(h.c.pendingCount()).toBe(0);
+  });
+
+  it("a compact somebody asked for keeps its focus and its resume turn, in either order", async () => {
+    for (const askedFirst of [true, false]) {
+      const order: string[] = [], resume = vi.fn(async () => {});
+      const h = harness({ screens: [IDLE], resume });
+      if (askedFirst) h.c.request("demo", "mine");
+      h.c.request("demo", "keep", first(order));
+      if (!askedFirst) h.c.request("demo", "mine");
+      await h.c.tick(); await h.c.tick(); await h.c.tick();
+      expect(h.send.mock.calls).toEqual([[SURFACE, "/compact mine", { agent: "claude" }]]);
+      expect(order).toEqual(["message"]);
+      expect(resume).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("a daemon that stops puts the message out, and says nothing of the compact", async () => {
+    const order: string[] = [], notify = vi.fn();
+    const h = harness({ screens: [BUSY], notify });
+    h.c.request("demo", "keep", first(order));
+    await h.c.abandon();
+    expect(order).toEqual(["message"]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
+
 describe("deliverCompactResume (#1100)", () => {
   const mk = (sendOverChannel: Parameters<typeof deliverCompactResume>[2]["sendOverChannel"]) => ({ sendOverChannel, enqueue: vi.fn(async () => 1), log: vi.fn() });
 

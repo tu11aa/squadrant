@@ -7,9 +7,9 @@ export type PlannerMcpRole = "commander" | "task-captain" | "task-crew" | "open-
 
 /** What each role is shown; the daemon refuses the rest anyway. */
 const SHOWN: Record<PlannerMcpRole, (type: string) => boolean> = {
-  commander: (t) => !t.startsWith("report.") && !["session.take", "task.answer", "task.pick", "chat.ask"].includes(t),
+  commander: (t) => !t.startsWith("report.") && !["session.take", "task.answer", "chat.ask"].includes(t),
   "task-captain": (t) => t.startsWith("report.") || ["task.create", "task.edit", "task.attach", "task.due", "task.accept-plan", "task.done", "task.start", "task.retry", "task.resume", "task.move", "task.redo", "task.drop", "task.reopen", "task.close-session"].includes(t),
-  "task-crew": (t) => ["report.ask", "report.finished", "report.gave-up", "report.step-done", "report.step-failed", "task.create", "task.attach"].includes(t),
+  "task-crew": (t) => ["report.ask", "report.decided", "report.finished", "report.gave-up", "report.step-done", "report.step-failed", "task.create", "task.attach"].includes(t),
   "open-captain": (t) => t === "task.create",
 };
 
@@ -58,7 +58,7 @@ export function createPlannerTools(role: PlannerMcpRole, d: typeof plannerDeps =
         "Change a task record or a goal. One action object per call; the reply says what happened. Actions and their fields ('?' = optional):",
         plannerActionHelp(SHOWN[role]),
         ...(SHOWN[role]("task.attach") ? ["task.attach takes exactly one of url, card (the id of a related card) or path (an absolute file or folder)."] : []),
-        ...(word ? ["Done, redo, drop, plans and closing a goal are the operator's decisions: pass the operator's own words as `word`. Without them the daemon refuses."] : []),
+        ...(word ? ["Done, redo, drop, plans, closing a goal, turning the mode up, adding the review step, and putting a goal in the run or letting it go are the operator's decisions: pass the operator's own words as `word`. Without them the daemon refuses."] : []),
       ].join("\n"),
       fields: {
         project: PROJECT, action: { type: "object" as const, description: 'E.g. {"type":"task.create","title":"…","difficulty":"easy","why":"…","start":true}' },

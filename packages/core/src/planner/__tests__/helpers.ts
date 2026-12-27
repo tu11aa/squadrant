@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PlannerAction, PlannerActor, PlannerLooseSession, PlannerTask, SessionLight, TaskRecord } from "@squadrant/shared";
+import type { PlannerAction, PlannerActor, PlannerLooseSession, PlannerTask, PlannerWorkflowStep, SessionLight, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import { buildBoard, columnOf, lightOf, waitingOf, type SessionFacts } from "../board.js";
 import { createPlannerEngine } from "../engine.js";
@@ -14,12 +14,15 @@ export const captain = (task: string): PlannerActor => ({ role: "captain", via: 
 /** Wednesday 23 December 2026, 09:00 local. */
 export const WED = new Date(2026, 11, 23, 9).getTime();
 
+/** Steps before review with the review automatic mode asks for. */
+export const REVIEWED = { pre: [{ name: "Review", run: "true", timeoutMs: 1000, review: true as const }], steps: [{ name: "Merge", run: "true", timeoutMs: 1000 }] };
+
 /** A real store and engine; only the clock and what sessions do are set by the test. */
 export function world() {
   const root = mkdtempSync(join(tmpdir(), "planner-"));
   const store = createPlannerStore({ stateRoot: join(root, "state"), docsRoot: join(root, "docs") });
   const GROUP: Record<string, string> = { alpha: "group:shop", beta: "group:shop", solo: "project:solo" };
-  const w = { group: GROUP, now: WED, lights: {} as Record<string, SessionLight>, crews: {} as Record<string, TaskRecord>, loose: [] as PlannerLooseSession[], copies: [] as string[], worktrees: [] as string[] };
+  const w = { group: GROUP, now: WED, lights: {} as Record<string, SessionLight>, crews: {} as Record<string, TaskRecord>, loose: [] as PlannerLooseSession[], copies: [] as string[], worktrees: [] as string[], workflow: undefined as { pre?: PlannerWorkflowStep[]; steps: PlannerWorkflowStep[] } | undefined };
   const activity = (t: PlannerTask): SessionActivity | undefined => {
     const l = w.lights[t.id];
     const a = l && ({ starting: "starting", working: "busy", idle: "idle", needs: "waiting", closed: "ended" } as const)[l as "idle"];
@@ -30,7 +33,7 @@ export function world() {
     store, now: () => w.now,
     scopeOf: (p) => GROUP[p], projectsOf: (s) => Object.keys(GROUP).filter((p) => GROUP[p] === s),
     view: (t) => { const f = factsOf(t); const light = lightOf(t, f); const waiting = waitingOf(t, light, f, t.parent ? store.get(t.project, t.parent) : undefined); return { light, column: columnOf(t, waiting), waiting }; },
-    loose: () => w.loose,
+    loose: () => w.loose, workflow: () => w.workflow,
     copy: (t, what, e) => { w.copies.push(`${t.id} ${what}${e ? ` ${e.from}: ${e.text}` : ""}`); },
   });
   const act = (a: PlannerAction, by: PlannerActor = OP, project = "alpha") => { w.now += 1000; return engine.apply(project, a, by); };

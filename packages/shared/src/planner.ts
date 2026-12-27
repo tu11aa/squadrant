@@ -19,8 +19,18 @@ export type PlannerGoalState = "open" | "reached" | "let-go" | "deleted";
 
 /** Who made a change. `session` is an agent session squadrant knows nothing about. */
 export type PlannerRole = "operator" | "commander" | "captain" | "crew" | "session" | "daemon";
-/** Through what. `commander` = the commander passed on the operator's word. */
-export type PlannerVia = "cli" | "mcp" | "commander" | "tab" | "board" | "daemon";
+/**
+ * Through what. `commander` = the commander passed on the operator's word. `automatic` and `patrol` are the daemon's
+ * own decisions and repairs while the project's mode says so (t35): never the operator's word.
+ */
+export type PlannerVia = "cli" | "mcp" | "commander" | "tab" | "board" | "daemon" | "automatic" | "patrol";
+
+/**
+ * t35, per project. `manual`: the operator decides everything. `patrol`: hanging work is looked for and repaired too.
+ * `automatic`: patrol, and the daemon decides for the goals of the run. Absent on the record means manual.
+ */
+export type PlannerMode = "manual" | "patrol" | "automatic";
+export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "patrol", "automatic"];
 
 export interface PlannerActor {
   role: PlannerRole;
@@ -60,7 +70,15 @@ export interface PlannerQuestion {
   passedUpAt?: number;
   /** What the captain added when it passed the question up. */
   note?: string;
+  /** Automatic mode must not answer it: it cannot be undone, or lies outside the task. */
+  mustWait?: true;
 }
+
+/** A choice that is normally the operator's, made by the task's session while automatic mode was on. */
+export interface PlannerDecision { at: number; choice: string; picked: string; why: string; undo?: string }
+
+/** t35: the planner could not tell what is wanted: why, and the reading it would build. The operator's go clears it. */
+export interface PlannerUnsure { why: string; reading: string }
 
 export type SetupStepKey = "saved" | "judge" | "start" | "pickup";
 export interface PlannerSetupStep {
@@ -143,6 +161,8 @@ export interface PlannerWorkflowStep {
   /** session: the command that proves the result. */
   check?: string;
   timeoutMs: number;
+  /** The review by a fresh agent, without which automatic mode does not switch on. */
+  review?: true;
 }
 export interface PlannerRunStep extends PlannerWorkflowStep {
   state: "waiting" | "running" | "ok" | "failed";
@@ -162,6 +182,8 @@ export interface PlannerRun {
   at: number;
   by: PlannerActor;
   phase?: "pre";
+  /** t35: of the steps before review only the review (an unsure card), or the ones that were left out then. */
+  only?: "review" | "left";
   keepSessions?: boolean;
   /** Its first step was started: from here on a merged pull request may be its own doing. */
   begun?: true;
@@ -170,6 +192,22 @@ export interface PlannerRun {
 
 /** The session of an open task that ended: `told` once the history has it, or squadrant's own closing explains it. */
 export interface PlannerSessionEnd { at: number; told?: boolean }
+
+/** t35: why a patrol looked at a card. */
+export const PATROL_CAUSES = ["no-report", "silent", "session-gone", "action-failed", "not-delivered", "merged-unreported", "dialog", "no-life"] as const;
+export type PlannerPatrolCause = (typeof PATROL_CAUSES)[number];
+/** How often a patrol repaired a cause since the card last made progress; `told`: the commander got it. */
+export interface PlannerRepair { n: number; at: number; told?: number }
+
+/** One finding of the last patrol that the scripts could not solve. */
+export interface PlannerPatrolLeft { task: string; cause: PlannerPatrolCause; says: string }
+/** t35: the patrol of one project. `failed`: why the last one gave no findings. */
+export interface PlannerPatrolView {
+  at?: number;
+  next?: number;
+  running?: true;
+  last?: { found: number; repaired: number; left: PlannerPatrolLeft[]; failed?: string };
+}
 
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
@@ -199,7 +237,7 @@ export interface PlannerTask {
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
   plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
-  finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck };
+  finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
   finishing?: PlannerRun;
@@ -214,6 +252,18 @@ export interface PlannerTask {
   /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
   doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
+  decided?: PlannerDecision[];
+  /** Automatic mode leaves the card alone until the operator does something with it. */
+  parked?: { at: number; reason: string; by: PlannerActor };
+  /** Questions automatic mode answered since the operator, an accepted plan or a finished report. */
+  autoAnswers?: number;
+  /** t35: what patrols tried; gone when the card makes progress. */
+  repairs?: Partial<Record<PlannerPatrolCause, PlannerRepair>>;
+  /** t35: when the work is finished, in the operator's words. */
+  doneWhen?: string;
+  unsure?: PlannerUnsure;
+  /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
+  preLeft?: true;
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
   /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
@@ -246,10 +296,30 @@ export interface PlannerTask {
   /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
   droppedWith?: string;
   /** What a drop ended, kept so that "Undo" can put the card back (#1303). `withdrawn`: ids of the messages it stopped. */
-  beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op"> & { withdrawn: string[] };
+  beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op" | "preLeft"> & { withdrawn: string[] };
   /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
   sessionKept?: boolean;
 }
+
+/** t35: a goal's place in the run of automatic mode. */
+export interface PlannerGoalRun {
+  at: number;
+  place: number;
+  /** It may go: the operator said so, or the wait for them was over. */
+  goAt?: number;
+  by: PlannerActor;
+  /** The planner's safer plan, in the form of goal.order; applied when nobody says go in time. */
+  safer?: { order: string; at: number };
+  /** Nobody said go: one card at a time. */
+  saferSince?: number;
+  /** The wait was over and there was no plan to run. */
+  noPlanAt?: number;
+  checkAsked?: number;
+  check?: { verdict: PlannerVerdict; text: string; at: number };
+  /** Only on the board: when the safer plan starts. */
+  waitsUntil?: number;
+}
+export type PlannerVerdict = "met" | "partly" | "not met";
 
 export interface PlannerGoal {
   /** `g<n>`, unique in its scope. */
@@ -264,6 +334,8 @@ export interface PlannerGoal {
   carried: number;
   /** Since when all its tasks are done; kept so that the operator is told once. */
   allDoneAt?: number;
+  /** t35: it is in the run of automatic mode. `place`: its order there; `goAt`: it may go. */
+  run?: PlannerGoalRun;
   /** #1342: the phase its plan had come to at the last look; kept so that the operator is told once when the next one can start. */
   phaseAt?: number;
   history: { at: number; by: PlannerActor; text: string }[];
@@ -295,7 +367,11 @@ export type PlannerEventKind =
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
-  | "chat.asked" | "chat.answered" | "chat.failed";
+  | "chat.asked" | "chat.answered" | "chat.failed"
+  | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
+  | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
+  | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved"
+  | "patrol.ran" | "patrol.repaired" | "patrol.failed";
 
 /** What a session says about its own work when it reports finished. */
 export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
@@ -304,8 +380,8 @@ export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText
 
 export type PlannerAction =
   // anyone may file a task; `start` runs the setup steps
-  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string }
-  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null }
+  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string; doneWhen?: string | null; unsure?: PlannerUnsure | null }
+  | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null; doneWhen?: string | null; unsure?: PlannerUnsure | null }
   /**
    * Put something on the card: exactly one of `url` (made for the task; the first pull request becomes the card's PR),
    * `card` (a related card of the project) or `path` (an absolute file or folder on this machine).
@@ -333,9 +409,18 @@ export type PlannerAction =
   | { type: "task.close-session"; id: string }
   | { type: "task.link"; id: string; goal: string | null }
   | { type: "task.due"; id: string; due: Day | null }
+  /** Automatic mode leaves the card alone until the operator does something with it. */
+  | { type: "task.park"; id: string; reason: string }
+  /** t35: a message to the card's live session, from the commander or the operator. */
+  | { type: "task.tell"; id: string; text: string }
+  /** t35: "Run now". Refused on Manual. */
+  | { type: "patrol.run" }
   // reports of the session that holds the task
   | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string }
-  | { type: "report.ask"; id: string; question: string }
+  /** `mustWait`: only the operator may answer it, also in automatic mode. */
+  | { type: "report.ask"; id: string; question: string; mustWait?: boolean }
+  /** A choice made for the operator while they are away. */
+  | { type: "report.decided"; id: string; choice: string; picked: string; why: string; undo?: string }
   | { type: "report.pass-up"; id: string; note?: string }
   /** Refused until the work is checked (`PlannerCheck`). `worktree`: where the work is, when the session itself runs elsewhere. */
   | ({ type: "report.finished"; id: string; note: string; report?: string; pr?: string } & PlannerClaim)
@@ -360,6 +445,21 @@ export type PlannerAction =
   /** Start what is still in the backlog of the phase that is ready. */
   | { type: "goal.start"; id: string }
   | { type: "goal.reopen"; id: string }
+  // automatic mode
+  | { type: "mode.set"; mode: PlannerMode }
+  | ({ type: "settings.set" } & Partial<PlannerSettings>)
+  /** The whole done.yaml of the project. `was`: the text it was edited from. */
+  | { type: "workflow.save"; text: string; was: string }
+  /** Put a goal in the run, or move it there: before another one, or last. */
+  | { type: "goal.include"; id: string; go?: boolean; before?: string }
+  | { type: "goal.go"; id: string }
+  | { type: "goal.exclude"; id: string }
+  /** The planning agent's plan and its safer plan, both as in goal.order. Decides nothing: the go is the operator's. */
+  | { type: "goal.propose"; id: string; order: string; safer: string }
+  /** What a check of the combined result of a goal found. */
+  | { type: "goal.check"; id: string; verdict: PlannerVerdict; text: string }
+  /** Put the standard review step under 'pre-done:' of the project's done.yaml. */
+  | { type: "workflow.add-review" }
   // the chat box of the board (#1269): both sides are only events, there is no other copy
   | { type: "chat.ask"; text: string }
   | { type: "chat.reply"; text: string };
@@ -389,7 +489,7 @@ export interface PlannerReply {
 export type SessionLight = "none" | "starting" | "working" | "idle" | "needs" | "stalled" | "failed" | "closed";
 
 export interface PlannerWaiting {
-  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost" | "silent" | "workflow";
+  kind: "question" | "dialog" | "plan" | "finished" | "gave-up" | "lost" | "silent" | "workflow" | "parked";
   text: string;
   since: number;
   /** The tab where the operator answers. */
@@ -455,15 +555,69 @@ export interface PlannerLooseSession {
   since?: number;
 }
 
+/** One run of automatic mode in a goal scope: from its first active goal until nothing can move without the operator. */
+export interface PlannerRunView {
+  scope: string;
+  /** Whose folder holds the report. */
+  project: string;
+  startedAt: number;
+  endedAt?: number;
+  /** The goal whose cards are being started. */
+  active?: string;
+  /** The written report. */
+  report?: string;
+  /** Nothing new starts until then, and why. */
+  pausedUntil?: number;
+  pausedWhy?: string;
+}
+
 export interface PlannerBoard {
   at: number;
   today: Day;
   /** `workflow`: the names of the steps that Done runs; `pre`: of those before review. `workflowError`: why its file cannot be used. */
-  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; pre?: string[]; workflowError?: string }[];
+  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; pre?: string[]; workflowError?: string; mode?: PlannerModeView }[];
   tasks: PlannerCard[];
   goals: PlannerGoalView[];
   loose: PlannerLooseSession[];
+  /** The last run of each scope that had one. */
+  runs?: PlannerRunView[];
+  /** t35: per project; absent on Manual. */
+  patrol?: Record<string, PlannerPatrolView>;
 }
+export interface PlannerReportRow { project: string; id: string; title: string }
+type Says = PlannerReportRow & { says: string };
+/** t35: what one run did, decided and left, goal by goal: the report file and the Report view are made from it. */
+export interface PlannerRunReport {
+  run: PlannerRunView;
+  at: number;
+  pauses: string[];
+  goals: {
+    id: string; text: string; state: PlannerGoalState; note?: string;
+    done: (PlannerReportRow & { pr?: { url: string; state: string; number?: number }; did?: string })[];
+    /** `plan`: an accepted plan; else a choice its session recorded. */
+    decided: (PlannerReportRow & { at: number; plan?: string } & Partial<Omit<PlannerDecision, "at">>)[];
+    waits: (Says & { where?: string })[];
+    rest: Says[]; unchecked: Says[]; patrol: Says[];
+    /** Without a verdict it was asked for and is not there yet. */
+    check?: { verdict?: PlannerVerdict; text: string };
+  }[];
+}
+
+/** t35: the numbers of automatic mode and the patrol; one set for the machine. */
+export interface PlannerSettings { sessions: number; waitMinutes: number; keepAwake: boolean; patrolMinutes: number }
+/** What the Settings tab shows of one project besides the board. */
+export interface PlannerSettingsView {
+  settings: PlannerSettings;
+  /** Can this machine be kept awake? */
+  mac: boolean;
+  power?: { onBattery: boolean; percent: number };
+  /** Its done.yaml. `error`: why it cannot be used. */
+  file: { path: string; text: string; pre: PlannerStepView[]; done: PlannerStepView[]; error?: string };
+}
+export interface PlannerStepView { name: string; session?: true; review?: true }
+
+/** Only for a project that is not on manual. */
+export interface PlannerModeView { is: PlannerMode; at: number; by: PlannerActor }
 
 export const PLANNER_MOVES: Record<PlannerColumn, readonly PlannerColumn[]> = {
   backlog: ["planning", "progress", "done"],

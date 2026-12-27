@@ -109,6 +109,24 @@ describe("deliverProject", () => {
     return { sent, go: () => deliverProject(o as Parameters<typeof deliverProject>[0]) };
   };
 
+  it("leaves out what became of a quiet pull request, for good, but never what a person wrote there", async () => {
+    await run().go();
+    const url = "https://github.com/acme/app/pull/1";
+    await appendEvents(root, "github", [
+      { id: "m", topic: "acme/app", kind: "merged", summary: "merged", url },
+      { id: "c", topic: "acme/app", kind: "comment", summary: "comment", url: `${url}#issuecomment-5` },
+      { id: "o", topic: "acme/app", kind: "merged", summary: "other", url: `${url}0` },
+    ], new Date());
+    const r = run({ quiet: [url] });
+    await r.go();
+    expect(r.sent[0]).toContain("other");
+    expect(r.sent[0]).toContain("comment"); expect(r.sent[0]).not.toMatch(/\nmerged/);
+    await add("acme/app", "later");
+    const r2 = run();
+    await r2.go();
+    expect(r2.sent[0]).not.toMatch(/\nmerged/);
+  });
+
   it("starts at head on first run (no backlog)", async () => {
     await add("acme/app", "old");
     const r = run();

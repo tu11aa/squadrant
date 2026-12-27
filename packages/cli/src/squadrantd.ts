@@ -406,6 +406,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   // activity tracker holds for this captain (a captain not started by `squadrant launch`).
   const captainSocketFor = (project: string) => resolveCaptainSocket(project, { tracked: (p) => ctx.activity.get(`captain:${p}`) });
   if (!process.env.VITEST) {
+    // t35: a step of done.yaml runs this CLI, not whichever 'squadrant' is on the PATH (a dev daemon's least of all).
+    process.env.SQUADRANT_CLI = CLI_BIN;
     ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
@@ -700,6 +702,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
             isOpen: async (p) => !!(await registry.global(cfg).status(workspaceTitles(p, cfg.projects[p]))),
             appendCaptainMessage: (project, text) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", from: "reactor" }),
             isDelivered: async (project, seq) => ((await readCursor({ stateRoot, project, subscriber: "captain" }))?.lastAckedSeq ?? 0) >= seq,
+            quiet: (project) => ctx.planner?.quietPrs(project) ?? [],
           });
         } catch (e) { log(`reactor tick failed: ${(e as Error).message}`); }
         if (!reactorStopped) { reactorTimer = setTimeout(() => void reactorTick(), next); reactorTimer.unref(); }

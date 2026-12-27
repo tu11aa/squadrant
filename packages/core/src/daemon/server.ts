@@ -70,7 +70,9 @@ export function createServer(
       }
       // #1178: a squadrant hook reports a session's lifecycle (captains too) into the activity tracker.
       if (msg.kind === "session-activity") {
-        ctx.activity.applyHook({ ...(msg.signal as object), kind: "hook" } as import("../session-activity.js").HookSignal);
+        const signal = { ...(msg.signal as object), kind: "hook" } as import("../session-activity.js").HookSignal;
+        ctx.activity.applyHook(signal);
+        if (signal.event === "StopFailure") ctx.planner?.turnFailed(signal.paneKey, signal.detail ?? "");
         return { ok: true };
       }
       // #1178: `squadrant status` — per-session activity + source (crew labels resolved from the store).

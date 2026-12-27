@@ -43,6 +43,9 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-do": return p.door(text(m, "project"), m.action, m.by);
     case "planner-check": return p.checkCrew(text(m, "project"), text(m, "crewTaskId"), { liveCheck: optional(m, "liveCheck"), noLiveCheck: optional(m, "noLiveCheck"), prText: optional(m, "prText"), worktree: optional(m, "worktree") });
     case "planner-events": return p.events(text(m, "project"), { since: number(m, "since"), until: number(m, "until"), task: optional(m, "task"), goal: optional(m, "goal"), limit: number(m, "limit") });
+    case "planner-settings": return p.settings(text(m, "project"));
+    case "planner-run-report": return p.runReport(text(m, "scope"));
+    case "planner-check-workflow": return p.checkWorkflow(text(m, "project"), typeof m.text === "string" ? m.text : "");
     case "planner-tab": return p.tab(text(m, "project"), text(m, "task"), m.show === true ? "show" : "options");
     case "planner-log": return { path: p.writeLog(text(m, "project"), parseDay(text(m, "day"))) };
     // ── sessions squadrant opens ──

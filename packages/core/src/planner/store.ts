@@ -3,10 +3,11 @@
 //   <stateRoot>/_planner/<project>/tasks/<id>.json   task records (system state)
 //   <stateRoot>/_planner/<project>/events.jsonl      append-only log
 //   <stateRoot>/_planner/<project>/meta.json         counter, dismissed sessions, last daily runs
+//   <stateRoot>/_planner/_runs/<scope>.json          the last run of automatic mode
 //   <plannerRoot>/goals/<scope>.json                 goals (the operator's documents)
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerTask } from "@squadrant/shared";
+import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerPatrolCause, type PlannerPatrolView, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
 
 export interface PlannerMeta {
   nextTask: number;
@@ -18,7 +19,23 @@ export interface PlannerMeta {
   closedUpTo?: Day;
   /** The goal scope the project was in when it was last looked at. */
   scope?: string;
+  /** t35: absent on manual. */
+  mode?: PlannerModeView;
+  patrol?: PlannerPatrolRecord;
 }
+
+/** t35: the patrol of one project, over a daemon restart. */
+export interface PlannerPatrolRecord {
+  at?: number;
+  last?: PlannerPatrolView["last"];
+  /** The last message to the commander. `seq`: its place in the mailbox, until it was seen whether it was taken. */
+  sent?: { seq?: number; cards: { task: string; cause: PlannerPatrolCause }[] };
+  /** The sub-process that runs now, so that a daemon that comes back can end it. */
+  proc?: { pid: number; start: string };
+}
+
+/** A run as it is kept: what the board shows, and which mornings it was told on. */
+export interface PlannerRunRecord extends PlannerRunView { toldAt?: number }
 
 export interface EventQuery { since?: number; until?: number; task?: string; goal?: string; limit?: number }
 
@@ -42,6 +59,8 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
   const metaFile = (project: string) => join(dir(project), "meta.json");
   const eventsFile = (project: string) => join(dir(project), "events.jsonl");
   const goalsFile = (scope: string) => join(roots.docsRoot, "goals", `${segment("scope", scope).replace(":", "-")}.json`);
+
+  const runFile = (scope: string) => join(roots.stateRoot, "_planner", "_runs", `${segment("scope", scope).replace(":", "-")}.json`);
 
   const cache = new Map<string, Map<string, PlannerTask>>();
   const lastSeq = new Map<string, number>();
@@ -91,6 +110,8 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
     },
     meta,
     patchMeta(project: string, patch: Partial<PlannerMeta>): void { writeJson(metaFile(project), { ...meta(project), ...patch }); },
+    run: (scope: string): PlannerRunRecord | undefined => readJson<PlannerRunRecord>(runFile(scope)),
+    putRun(r: PlannerRunRecord): void { writeJson(runFile(r.scope), r); },
     append(e: Omit<PlannerEvent, "seq">): PlannerEvent {
       const file = eventsFile(e.project);
       let seq = lastSeq.get(e.project);

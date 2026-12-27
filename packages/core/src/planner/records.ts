@@ -13,10 +13,10 @@ const MAX_REPORT = 512 * 1024;
 export const taskDocsDir = (docsRoot: string, t: Pick<PlannerTask, "project" | "id">) => join(docsRoot, t.project, "tasks", t.id);
 export const dailyLogPath = (docsRoot: string, project: string, day: Day) => join(docsRoot, project, "daily", `${day}.md`);
 
-/** What of these documents the workspace catalog shows (#1336): results and daily logs, not briefs or messages. */
+/** What of these documents the workspace catalog shows (#1336): results, daily logs and the reports of automatic mode, not briefs or messages. */
 export const plannerDocumentRoots: DocumentRootsExport = (projects) => projects.map((project) => ({
   path: join(plannerRoot(), project), project, from: "planner",
-  files: [{ match: "tasks/*/result.md", kind: "report" }, { match: "daily/*.md", kind: "log" }],
+  files: [{ match: "tasks/*/result.md", kind: "report" }, { match: "daily/*.md", kind: "log" }, { match: "runs/*.md", kind: "report" }],
 }));
 
 function write(file: string, text: string): void {
