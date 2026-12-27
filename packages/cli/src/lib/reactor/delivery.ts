@@ -99,6 +99,8 @@ export function renderMessage(
   return notes.length ? `${notes.join("\n")}\n${body}` : body;
 }
 
+const FOLLOWED = new Set(["merged", "closed", "conflict"]);
+
 export async function deliverProject(o: {
   stateRoot: string;
   project: string;
@@ -107,7 +109,7 @@ export async function deliverProject(o: {
   labels: Record<string, string>;
   isDelivered(project: string, seq: number): Promise<boolean>;
   appendCaptainMessage(project: string, text: string): Promise<number>;
-  /** t35: pull requests somebody else takes care of; what is about them is read and not sent. */
+  /** t35: pull requests whose state the daemon follows itself: merged, closed and in conflict are not sent. What a person wrote there is. */
   quiet?: string[];
 }): Promise<{ sent: boolean; expired: Record<string, number> }> {
   const existing = await readCursorFile(o.stateRoot, o.project);
@@ -129,7 +131,7 @@ export async function deliverProject(o: {
   }
   const { events: all, expired } = collect(cursor, o.topicsBySource, pools);
   const about = (url: string, pr: string) => url === pr || (url.startsWith(pr) && /^[/#?]/.test(url.slice(pr.length)));
-  const events = all.filter((e) => !o.quiet?.some((pr) => !!e.url && about(e.url, pr)));
+  const events = all.filter((e) => !FOLLOWED.has(e.kind) || !o.quiet?.some((pr) => !!e.url && about(e.url, pr)));
   if (events.length === 0) {
     await writeCursorFile(o.stateRoot, o.project, { acked: { ...cursor.acked, ...heads }, since: cursor.since });
     return { sent: false, expired };

@@ -9,7 +9,7 @@ import type { SessionActivity } from "../../session-activity.js";
 import type { PowerState } from "../power.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { statusText } from "../status-text.js";
-import { OP, WED } from "./helpers.js";
+import { crewRecord, OP, WED } from "./helpers.js";
 
 const YAML = "base: develop\npre-done:\n  - name: Review\n    run: \"true\"\n    review: true\ndone:\n  - name: Ship\n    run: echo $SQUADRANT_TASK >> ../shipped\n";
 
@@ -179,6 +179,23 @@ describe("holding back", () => {
     expect(x.s.starts).toHaveLength(3); // t2 and t4 are at work
     await x.up("t2"); await x.act({ type: "report.ask", id: "t2", question: "May I?", mustWait: true }, x.cap("t2"));
     await x.until(() => x.s.starts.includes("t3"), "the place of the parked card");
+  });
+  it("a crew that is long in one command counts as at work", async () => {
+    const x = setup({ sessions: 1 });
+    await x.goals("t1 t2"); await x.on(); await x.until(() => x.s.starts.includes("t1"));
+    x.w.planner.holder("alpha", "t1", { role: "crew", name: "t1", crewTaskId: "c1", agent: "claude" });
+    x.s.crews.c1 = crewRecord("c1", "stalled"); x.s.activity["crew:c1"] = "busy"; x.w.planner.prompted("alpha", { crewTaskId: "c1", text: "📨 brief" });
+    await x.tick(); await x.tick();
+    expect(x.card("t1").light).toBe("stalled"); expect(x.s.starts).toEqual(["t1"]);
+  });
+  it("work that was reported finished before there was a review gets it before it is done", async () => {
+    const x = setup();
+    x.yaml("base: develop\npre-done:\n  - name: Push\n    run: \"true\"\ndone:\n  - name: Ship\n    run: echo $SQUADRANT_TASK >> ../shipped\n");
+    await x.goals("t1"); await x.act({ type: "task.start", id: "t1" }); await x.up("t1"); await x.report("t1");
+    await x.until(() => x.card("t1").waiting?.kind === "finished", "the steps without a review");
+    x.yaml(YAML.replace("run: \"true\"", "run: \"echo $SQUADRANT_TASK >> ../reviewed\"")); await x.on();
+    await x.until(() => x.card("t1").stage === "done", "done");
+    expect(readFileSync(join(x.dir, "reviewed"), "utf-8").trim()).toBe("t1"); expect(readFileSync(join(x.dir, "shipped"), "utf-8").trim()).toBe("t1");
   });
   it("a refusal of the door parks the card with the reason, once", async () => {
     const x = setup();

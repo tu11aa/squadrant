@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlannerBoard, PlannerCard, PlannerGoalView, PlannerMode } from "@squadrant/shared";
-import { findings, repairOf, type Finding, type PatrolFacts } from "../patrol.js";
+import { declinesOnly, findings, repairOf, type Finding, type PatrolFacts } from "../patrol.js";
 
 const NOW = 100 * 3_600_000;
 const MIN = 60_000;
@@ -47,6 +47,19 @@ describe("what a patrol finds", () => {
     expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "patrol", facts({ pid: 42 }))).toEqual(["t1 no-life"]);
   });
 
+  it("not a session that was closed through squadrant, on Patrol; one that ended later by itself is", () => {
+    expect(causes([card({ light: "closed", closedAt: ago(30), end: { at: ago(30) } })])).toEqual([]);
+    expect(causes([card({ light: "closed", closedAt: ago(300), end: { at: ago(30) } })])).toEqual(["t1 session-gone"]);
+    expect(causes([card({ light: "closed", closedAt: ago(30), end: { at: ago(30) }, goalId: "g1" })], "automatic", undefined, { goals: [{ id: "g1", state: "open", run: { goAt: 1 } } as unknown as PlannerGoalView] })).toEqual(["t1 session-gone"]);
+  });
+
+  it("a session that stops, or opens a dialog, in the middle of a step it was given", () => {
+    const step = { finished: { note: "n", at: ago(50), for: "operator" as const }, finishing: { at: ago(40), by: { role: "operator" as const, via: "cli" as const }, steps: [{ name: "Ask", session: "ask", timeoutMs: 1, state: "running" as const }] } };
+    expect(causes([card({ ...step, light: "closed" })])).toEqual(["t1 session-gone"]);
+    expect(causes([card({ ...step, light: "needs" })], "patrol", facts({ dialogSince: ago(11) }))).toEqual(["t1 dialog"]);
+    expect(causes([card({ ...step })])).toEqual([]); // idle: the daemon watches that itself
+  });
+
   it("a start or another action of the daemon that failed", () => {
     expect(causes([card({ light: "failed", setup: { steps: [{ key: "start", who: "daemon", state: "failed", reason: "no tab", at: ago(5) }] } })])).toEqual(["t1 action-failed"]);
     expect(causes([card({ op: { what: "reopen", at: ago(5), by: { role: "daemon", via: "daemon" }, failed: "no" } })])).toEqual(["t1 action-failed"]);
@@ -71,6 +84,9 @@ describe("what a patrol finds", () => {
     expect(causes([card({ pr: { ...pr, state: "merged" } })])).toEqual(["t1 merged-unreported"]);
     expect(causes([card({ pr })], "patrol", facts({ merged: true }))).toEqual(["t1 merged-unreported"]);
     expect(causes([card({ pr, light: "working" })], "patrol", facts({ merged: true }))).toEqual([]);
+    // One of several pull requests is in, and the captain waits for the crew that builds the next.
+    expect(causes([card({ pr: { ...pr, state: "merged" } }), card({ id: "t2", parent: "t1", light: "working", lastActivityAt: ago(1) })])).toEqual([]);
+    expect(causes([card({ pr: { ...pr, state: "merged" } })], "patrol", facts({ background: true }))).toEqual([]);
   });
 
   it("a dialog that has been open for longer than 10 minutes", () => {
@@ -136,5 +152,12 @@ describe("what the script does first", () => {
     }
     expect([0, 1].map((n) => repairOf(f("silent"), n) !== "commander")).toEqual([true, false]);
     for (const c of ["dialog", "no-life"] as const) expect(repairOf(f(c), 0)).toBe("commander");
+  });
+});
+
+describe("an option the commander may pick", () => {
+  it("only turns the dialog down", () => {
+    for (const no of ["No", "2. No", "3) Deny", "No, keep planning", "No, and tell Claude what to do differently (esc)", "Don't allow", "Cancel", "Skip.", "Not now"]) expect(declinesOnly(no)).toBe(true);
+    for (const yes of ["Yes", "2", "", "Skip the tests and merge now", "Cancel the old release and deploy again", "No review needed, merge", "No, delete them all", "Reject the change and force push", "Allow"]) expect(declinesOnly(yes)).toBe(false);
   });
 });

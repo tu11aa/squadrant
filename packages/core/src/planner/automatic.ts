@@ -43,7 +43,7 @@ export function autoPlan(i: AutoInput): AutoPlan {
     const moves = free.filter((t) => phaseOf(t) && !parks.has(t) && !waitsForThem(t) && ready(t));
     if (!moves.length) continue;
     active = g;
-    let starts = moves.filter((t) => t.stage === "backlog" && !t.setup && !t.stopping);
+    let starts = moves.filter((t) => t.stage === "backlog" && !inSetup(t) && !t.stopping); // also when nobody judged it in time
     // Nobody said go: one card of the goal at a time, the sure ones first.
     if (g.run?.saferSince) {
       const atWork = free.some((t) => !parks.has(t) && !waitsForThem(t) && (t.setup ? !t.setup.steps.some((s) => s.state === "failed") : t.stage !== "backlog"));

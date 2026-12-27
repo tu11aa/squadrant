@@ -24,7 +24,7 @@ function running(beta = false) {
   /** Started, its session up. */
   const up = (id: string) => { x.engine.apply("alpha", { type: "task.start", id }, AUTO); x.run(id); };
   const finish = (id: string) => x.act({ type: "report.finished", id, note: "built" }, captain(id));
-  const done = (id: string) => x.engine.apply("alpha", { type: "task.done", id, noWorkflow: true }, AUTO);
+  const done = (id: string) => x.act({ type: "task.done", id, noWorkflow: true });
   const park = (id: string) => x.engine.apply("alpha", { type: "task.park", id, reason: "stuck" }, AUTO);
   return { ...x, plan, steps, up, finish, done, park };
 }
@@ -58,6 +58,15 @@ describe("starting", () => {
     x.up("t2");
     x.act({ type: "task.move", id: "t2", to: "backlog" });
     expect(x.steps()).toEqual(["g1"]);
+  });
+  it("starts a card that nobody judged in time, so that it does not hold its goal", () => {
+    const x = running();
+    x.act({ type: "goal.exclude", id: "g1" });
+    const t = x.get("t4"); delete t.difficulty; x.store.put(t);
+    x.act({ type: "task.start", id: "t4" });
+    expect(x.steps()).toEqual(["g2"]);
+    x.engine.internal.stepFailed("alpha", "t4", "judge", "the commander did not answer");
+    expect(x.steps()).toEqual(["g2", "start t4"]);
   });
   it("does not start a goal that has no go", () => {
     const x = running();

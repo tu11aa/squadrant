@@ -287,7 +287,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     }
     endRun(t, "the task was started again");
     settled(t);
-    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.parked; delete t.droppedWith; delete t.sessionKept;
+    delete t.finished; delete t.gaveUp; delete t.question; delete t.stopping; delete t.closing; delete t.endedAt; delete t.parked; delete t.repairs; delete t.droppedWith; delete t.sessionKept;
   }
 
   const goOn = (t: PlannerTask, from: string) => message(t, "note", from, "The drop was undone: the task goes on. Go on from where you stopped.");
@@ -323,7 +323,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       if (a.type === "chat.ask") no("only the operator asks in the chat");
       // Going on with a Done that stopped pushes or merges: as much the operator's as the Done itself.
       const more = a.type === "mode.set" && isUp(a.mode, modeOf(project));
-      if (!OPERATOR_WORD.has(a.type) && !more && !(a.type === "task.retry" && failedStep(need(project, a.id)))) return who;
+      // Without the mark automatic mode takes the reading for what the operator wants.
+      const sure = a.type === "task.edit" && a.unsure === null && !!need(project, a.id).unsure;
+      if (!OPERATOR_WORD.has(a.type) && !more && !sure && !(a.type === "task.retry" && failedStep(need(project, a.id)))) return who;
       if (!who.word?.trim()) no(`${a.type} is the operator's decision; pass the operator's own words as 'word'`);
       return { role: "operator", via: "commander", word: who.word!.trim() };
     }
@@ -401,9 +403,9 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** The operator did something with the card, or with a child of it: automatic mode goes on with it. */
   function takeUp(t: PlannerTask, by: PlannerActor): void {
     for (const c of [t, captainOf(t)]) {
-      if (!c || (!c.parked && !c.autoAnswers)) continue;
+      if (!c || (!c.parked && !c.autoAnswers && !c.repairs)) continue;
       const was = c.parked;
-      delete c.parked; delete c.autoAnswers;
+      delete c.parked; delete c.autoAnswers; delete c.repairs; // a patrol tries again from the start
       if (was) save(c, "task.unparked", "Not parked any more", by); else store.put(c);
     }
   }
@@ -424,7 +426,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       patrol: "Hanging work is looked for and repaired; the operator decides everything.",
       automatic: goals ? `It decides for ${goals} goal${goals === 1 ? "" : "s"} of the run.` : "No goal of the run may go yet: include one (goal.include with go: true).",
     }[to];
-    return { message: `${project} is on ${MODE_NAME[to]}. ${says}` };
+    const none = to === "automatic" && !deps.workflow?.(project)?.steps.length;
+    return { message: `${project} is on ${MODE_NAME[to]}. ${says}${none ? " Done runs no steps in this project, so finished work is merged nowhere: it stays on its branch, and the next phase is told to build on that." : ""}` };
   }
 
   function run(project: string, a: PlannerAction, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
@@ -752,6 +755,13 @@ export function createPlannerEngine(deps: EngineDeps) {
           if (now.stage === "done") return { message: `${t.id} is done.`, task: now };
           return { message: `Not done yet: ${now.finishing?.only === "left" ? `the steps before review that were left out run first (${now.finishing.steps.map((s) => s.name).join(", ")})` : "the Done workflow runs"}, then Done goes on by itself. It is done when that is through; a step that fails shows on the card.`, task: now };
         }
+        // Automatic mode says done only for work that was looked at: one reported before the project had a review gets it now.
+        if (byMode(by) && !t.finishing && t.finished?.check?.code !== false && !t.finished?.reviewed) {
+          if (!t.finished?.check) throw new Error("its work was reported finished without a check by squadrant");
+          t.doneWord = { at: deps.now(), by };
+          if (!startPre(t)) { delete t.doneWord; throw new Error("the project's steps before review could not be started"); }
+          return { message: `Not done yet: the steps before review of ${t.id} run first, with the review.`, task: t };
+        }
         // Done once more on a card whose workflow stopped: go on with it.
         if (t.finishing?.phase === "pre" && !a.noWorkflow) {
           const stuck = failedStep(t);
@@ -846,6 +856,8 @@ export function createPlannerEngine(deps: EngineDeps) {
           return { message: `Closing ${holderSays(t)}. It can be reopened.`, task: t };
         }
         effect("close");
+        // Its session would be missed, and opened again.
+        if (isAuto(t)) t.parked = { at: deps.now(), reason: "its session was closed by hand", by };
         save(t, "session.asked", `Asked to close ${holderSays(t)}`, by);
         return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
       }
@@ -1114,13 +1126,14 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
   function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, keep?: boolean, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
     endRun(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
+    const { preLeft } = t;
     settled(t);
     // A captain hears it also when idle: its crews and its plan hang on it (#1305). A crew only while at work.
     const hears = t.holder?.role === "captain" ? live(t) : ["working", "needs", "starting"].includes(deps.view(t).light);
     if (stage === "dropped") {
       const { stage: was, finished, gaveUp, question, setup, stopping, op, messages } = t;
       // Work on the session that is still running ends by itself; only a failure stays to be shown.
-      t.beforeDrop = structuredClone({ stage: was, finished, gaveUp, question, setup, stopping, op: op?.failed ? op : undefined, withdrawn: messages.filter((m) => m.state === "pending").map((m) => m.id) });
+      t.beforeDrop = structuredClone({ stage: was, finished, gaveUp, question, setup, stopping, op: op?.failed ? op : undefined, ...(preLeft ? { preLeft } : {}), withdrawn: messages.filter((m) => m.state === "pending").map((m) => m.id) });
     } else delete t.beforeDrop;
     t.stage = stage;
     t.endedAt = deps.now();
@@ -1243,6 +1256,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "plan": return go({ type: "task.accept-plan", id: t.id });
       case "lost": return go({ type: "task.resume", id: t.id });
       case "finished": case "gave-up": case "workflow": return go({ type: "task.redo", id: t.id });
+      case "parked":
+        if (itself(t, by)) throw new Error(`${t.id} is parked: it waits for the operator`);
+        return { message: `${t.id} is not parked any more: automatic mode goes on with it.`, task: t };
       default: throw new Error("answer the question first, or the session stays stopped");
     }
   }
@@ -1887,6 +1903,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         Object.assign(s, { state, at: deps.now() });
         delete s.reason; delete s.proc;
         if (state === "running" && s.session) message(t, "step", "daemon", `${t.finishing!.phase === "pre" ? `Your work on ${t.id} passed the local gate. Before the operator is asked, there is` : `${whoDid(t.finishing!.by)} marked ${t.id} done. Its Done workflow has`} a step for you, "${name}":\n\n${s.session}${before ? `\n\nIt was tried before and failed: ${before}` : ""}\n\nDo only this. When it is done, report it with planner_do: report.step-done with a short note. If it cannot be done: report.step-failed with the reason. If you need the operator: report.ask, and ask in this tab too.`);
+        if (state === "ok" && s.review && t.finished) t.finished.reviewed = true;
         if (state === "ok") save(t, "workflow.step", `${t.finishing!.phase === "pre" ? "Before review" : "Done workflow"}: ${name}, ok`, DAEMON); else store.put(t);
       });
     },

@@ -1039,7 +1039,7 @@ export function createPlanner(deps: PlannerDeps) {
     return { checked: true };
   }
 
-  /** t35: the pull requests the daemon acts on itself: the commander gets no GitHub updates about them. */
+  /** t35: the pull requests whose state the daemon follows itself (merged, closed, in conflict). */
   function quietPrs(project: string): string[] {
     if (!enabled(project) || store.meta(project).mode?.is !== "automatic") return [];
     const inRun = new Set(store.goals(scopeOf(project)).filter((g) => g.state === "open" && g.run?.goAt).map((g) => g.id));

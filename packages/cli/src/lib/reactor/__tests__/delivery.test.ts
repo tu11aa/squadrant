@@ -109,7 +109,7 @@ describe("deliverProject", () => {
     return { sent, go: () => deliverProject(o as Parameters<typeof deliverProject>[0]) };
   };
 
-  it("leaves out what is about a quiet pull request, and does not send it later", async () => {
+  it("leaves out what became of a quiet pull request, for good, but never what a person wrote there", async () => {
     await run().go();
     const url = "https://github.com/acme/app/pull/1";
     await appendEvents(root, "github", [
@@ -120,11 +120,11 @@ describe("deliverProject", () => {
     const r = run({ quiet: [url] });
     await r.go();
     expect(r.sent[0]).toContain("other");
-    expect(r.sent[0]).not.toMatch(/\nmerged|comment/);
+    expect(r.sent[0]).toContain("comment"); expect(r.sent[0]).not.toMatch(/\nmerged/);
     await add("acme/app", "later");
     const r2 = run();
     await r2.go();
-    expect(r2.sent[0]).not.toContain("comment");
+    expect(r2.sent[0]).not.toMatch(/\nmerged/);
   });
 
   it("starts at head on first run (no backlog)", async () => {

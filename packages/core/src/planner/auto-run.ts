@@ -36,7 +36,8 @@ const POWER_EVERY_MS = 60_000;
 const LOW_BATTERY = 20;
 /** Of the session itself, not of the API: a longer pause changes nothing about these. */
 const ITS_OWN = /invalid_request|max_output_tokens/i;
-const AT_WORK: readonly SessionLight[] = ["starting", "working"];
+/** "stalled": a crew that is some minutes in one command, a test run for example. */
+const AT_WORK: readonly SessionLight[] = ["starting", "working", "stalled"];
 
 /** What the commander is asked: the goal, the "done when" lines, and where the work is. */
 function checkAsk(g: PlannerGoal, cards: PlannerTask[], project: string): string {
@@ -127,7 +128,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       case "answer": return { type: "task.answer", id: t.id, text: AUTO_ANSWER, ...(t.question ? { askedAt: t.question.askedAt } : {}) };
       case "park": return { type: "task.park", id: t.id, reason: s.reason };
       case "done":
-        if (t.finished?.check?.code && !deps.reviewed(t.project)) throw new Error(`the done.yaml of ${t.project} has no review step any more`);
+        if (t.finished?.check?.code !== false && !deps.reviewed(t.project)) throw new Error(`the done.yaml of ${t.project} has no review step any more`);
         return { type: "task.done", id: t.id };
       // Nobody judged it: a captain finds out how hard it is, and the run does not depend on a commander that may not be there.
       case "start": return { type: "task.start", id: t.id, ...(t.difficulty || (t.holder && t.holder.role !== "session") ? {} : { as: "captain" as const }) };

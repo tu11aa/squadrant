@@ -237,7 +237,7 @@ export interface PlannerTask {
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
   plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
-  finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck };
+  finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
   finishing?: PlannerRun;
@@ -296,7 +296,7 @@ export interface PlannerTask {
   /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
   droppedWith?: string;
   /** What a drop ended, kept so that "Undo" can put the card back (#1303). `withdrawn`: ids of the messages it stopped. */
-  beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op"> & { withdrawn: string[] };
+  beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op" | "preLeft"> & { withdrawn: string[] };
   /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
   sessionKept?: boolean;
 }

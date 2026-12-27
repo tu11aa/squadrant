@@ -1,7 +1,7 @@
 // t35: what a patrol finds hanging, and what a script does about it first. Pure: the sub-process and the daemon both
 // ask it, so that a finding is checked against the record again before anything is done.
-import type { PlannerBoard, PlannerCard, PlannerPatrolCause } from "@squadrant/shared";
-import { hasEnded, inSetup } from "./board.js";
+import type { PlannerBoard, PlannerCard, PlannerMode, PlannerPatrolCause } from "@squadrant/shared";
+import { hasEnded, inSetup, sessionStep } from "./board.js";
 
 /** How long a dialog waits before the commander is asked to look. */
 const DIALOG_MS = 10 * 60_000;
@@ -54,10 +54,11 @@ export function repairOf(f: Finding, tries: number): Repair | "commander" {
 }
 
 /**
- * May the commander pick this row of a dialog? Only one that turns it down, said in words: a number alone says
- * nothing, and whatever grants is the operator's.
+ * May the commander pick this row of a dialog? Only one that turns it down and says nothing else: a number alone says
+ * nothing, "Skip the tests and merge" is no refusal, and whatever grants is the operator's.
  */
-export const declinesOnly = (option: string): boolean => /^\s*(\d+[.)]\s*)?(no\b|deny\b|reject\b|decline\b|cancel\b|skip\b|not now\b|keep planning\b|don['’]t allow\b)/i.test(option);
+export const declinesOnly = (option: string): boolean =>
+  /^\s*(\d+[.)]\s*)?(no|deny|reject|decline|cancel|skip|not now|(no, )?keep planning|don['’]t allow|no, and tell claude what to do differently( \(esc\))?)\s*\.?\s*$/i.test(option);
 
 const WAITS_FOR_OPERATOR = new Set(["question", "plan", "finished", "gave-up", "workflow", "parked"]);
 const GONE = new Set(["closed", "failed", "stalled"]);
@@ -77,7 +78,7 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
     const parent = t.parent ? board.tasks.find((c) => c.project === t.project && c.id === t.parent) : undefined;
     // A backlog card has no session that could hang; a parked one is left alone, with its crews.
     if ((t.stage !== "planning" && t.stage !== "progress") || t.parked || (parent?.parked && !hasEnded(parent))) continue;
-    const found = look(t, board, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
+    const found = look(t, board, mode, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
     if (found) out.push({ project: t.project, task: t.id, ...found });
   }
   return out;
@@ -85,10 +86,17 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
 
 type Seen = Pick<Finding, "cause" | "says" | "since">;
 
-function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: number, now: number): Seen | undefined {
+/** How close to the end of a session a closing of squadrant's own explains it. */
+const OURS_MS = 5 * 60_000;
+/** On Patrol the operator decides: a session that was closed through squadrant stays closed. On Automatic closing one by hand parks the card. */
+const byHand = (t: PlannerCard, mode: PlannerMode) => mode === "patrol" && t.light === "closed" && t.closedAt !== undefined && (!t.end || Math.abs(t.end.at - t.closedAt) < OURS_MS);
+
+function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFacts, awakeSince: number, now: number): Seen | undefined {
   if (t.waiting && WAITS_FOR_OPERATOR.has(t.waiting.kind)) return undefined;
   // Its captain checks it, or it is on its way out.
-  if (t.finished || t.gaveUp || t.question || t.stopping || t.closing) return undefined;
+  // While its session does a step of Done it can stop or open a dialog like at any other work.
+  const onStep = !!sessionStep(t);
+  if ((t.finished && !onStep) || t.gaveUp || t.question || t.stopping || t.closing) return undefined;
   const seen = (cause: PlannerPatrolCause, says: string, since: number): Seen => ({ cause, says, since });
   const step = t.setup?.steps.find((s) => s.state === "failed");
   if (step) return seen("action-failed", `the "${step.key}" step failed: ${step.reason ?? "no reason"}`, step.at ?? t.updatedAt);
@@ -102,9 +110,8 @@ function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: num
   const last = t.lastActivityAt ?? t.holder.startedAt;
   // A crew is called stalled after some minutes in one command. While its process is there it may well be at work.
   const busy = t.light === "working" || (t.light === "stalled" && f.pid !== undefined);
-  if (GONE.has(t.light) && !busy) return seen("session-gone", `its session is ${t.light}`, last);
-  if (t.finishing) return undefined;
-  if ((f.merged || t.pr?.state === "merged") && t.light === "idle") return seen("merged-unreported", `${t.pr?.url ?? "its pull request"} is merged and nothing was reported`, t.pr?.at ?? last);
+  if (GONE.has(t.light) && !busy) return byHand(t, mode) ? undefined : seen("session-gone", `its session is ${t.light}`, last);
+  if (t.finishing && !onStep) return undefined;
   if (t.light === "needs") {
     return f.dialogSince !== undefined && now - Math.max(f.dialogSince, awakeSince) >= DIALOG_MS
       ? seen("dialog", `a dialog is open: ${t.waiting?.text ?? "unknown"}`, f.dialogSince) : undefined;
@@ -116,7 +123,8 @@ function look(t: PlannerCard, board: PlannerBoard, f: CardFacts, awakeSince: num
   }
   if (t.light !== "idle" || t.messages.some((m) => m.state === "pending") || waitsForCrews(t, board)) return undefined;
   // A session the operator opened and only gave a card: idle means they have not typed.
-  if (t.holder.role === "session") return undefined;
+  if (t.holder.role === "session" || onStep) return undefined; // an idle session with a step is watched by the daemon itself
+  if (f.merged || t.pr?.state === "merged") return seen("merged-unreported", `${t.pr?.url ?? "its pull request"} is merged and nothing was reported`, t.pr?.at ?? last);
   if (t.nudge?.silentAt) return seen("silent", "ended its turn without a report, also after it was asked", t.nudge.silentAt);
   const since = Math.max(last, t.turn?.at ?? 0, ...t.messages.map((m) => m.settledAt ?? 0));
   if (now - since < IDLE_MS || (t.nudge && now - t.nudge.at < ASKED_MS)) return undefined;

@@ -152,6 +152,19 @@ describe("a parked card", () => {
     expect(x.get("t2")).toMatchObject({ stage: "backlog" }); expect(x.get("t2").parked).toBeUndefined();
     expect(() => x.act({ type: "task.retry", id: "t2" })).toThrow(/no step of t2 failed/);
   });
+  it("is taken up again by a move back to In progress, not by its own session's", () => {
+    const x = parked();
+    const t = x.get("t1"); t.stage = "progress"; x.store.put(t);
+    expect(() => x.act({ type: "task.move", id: "t1", to: "progress" }, captain("t1"))).toThrow(/waits for the operator/);
+    x.act({ type: "task.move", id: "t1", to: "progress" });
+    expect(x.get("t1").parked).toBeUndefined();
+  });
+  it("starts afresh with what a patrol may try", () => {
+    const x = parked();
+    const t = x.get("t1"); t.repairs = { "session-gone": { n: 2, at: 1, told: 2 } }; x.store.put(t);
+    x.act({ type: "task.retry", id: "t1" });
+    expect(x.get("t1").repairs).toBeUndefined();
+  });
   it("leaves nothing on a card that ended", () => {
     const x = parked();
     x.act({ type: "task.drop", id: "t1" });
@@ -187,6 +200,44 @@ describe("put in the backlog by hand", () => {
     x.act({ type: "task.start", id: "t3" }); x.run("t3");
     x.act({ type: "task.move", id: "t3", to: "backlog" });
     expect(x.get("t3").parked).toBeUndefined();
+  });
+});
+
+describe("a session closed by hand", () => {
+  it("parks its card while the goal runs by itself, and only then", () => {
+    const x = planned();
+    x.act({ type: "task.start", id: "t1" }); x.run("t1"); x.act({ type: "task.close-session", id: "t1" });
+    expect(x.get("t1").parked).toBeUndefined();
+    x.act({ type: "mode.set", mode: "automatic" }); x.act({ type: "goal.include", id: "g2", go: true });
+    x.act({ type: "task.start", id: "t3" }); x.run("t3"); x.act({ type: "task.close-session", id: "t3" });
+    expect(x.get("t3").parked).toMatchObject({ reason: "its session was closed by hand" });
+  });
+});
+
+describe("a card that is not sure", () => {
+  it("loses the mark only on the operator's word", () => {
+    const x = planned();
+    x.act({ type: "task.edit", id: "t1", unsure: { why: "w", reading: "r" } }, CMD);
+    expect(() => x.act({ type: "task.edit", id: "t1", unsure: null }, CMD)).toThrow(/operator's decision/);
+    x.act({ type: "task.edit", id: "t1", unsure: null }, said("yes, that is what I meant"));
+    expect(x.get("t1").unsure).toBeUndefined();
+    x.act({ type: "task.edit", id: "t2", unsure: null }, CMD); // nothing there to take away
+  });
+  it("still knows after a drop and its undo what was left out before review", () => {
+    const x = planned();
+    x.act({ type: "task.start", id: "t1" }); x.run("t1");
+    const t = x.get("t1"); t.preLeft = true; t.finished = { note: "n", at: 1, for: "operator" }; x.store.put(t);
+    x.act({ type: "task.drop", id: "t1" }); expect(x.get("t1").preLeft).toBeUndefined();
+    x.act({ type: "task.undo-drop", id: "t1" }); expect(x.get("t1").preLeft).toBe(true);
+  });
+});
+
+describe("Automatic where Done runs nothing", () => {
+  it("says that the work is merged nowhere", () => {
+    const x = planned();
+    expect(x.act({ type: "mode.set", mode: "automatic" }).message).not.toMatch(/merged nowhere/);
+    x.act({ type: "mode.set", mode: "manual" }); x.w.workflow = { ...REVIEWED, steps: [] };
+    expect(x.act({ type: "mode.set", mode: "automatic" }).message).toMatch(/merged nowhere: it stays on its branch/);
   });
 });
 

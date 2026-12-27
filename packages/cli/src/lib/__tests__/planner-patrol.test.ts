@@ -36,4 +36,15 @@ describe("the sub-process", () => {
     expect(out.facts.cards["alpha/t2"].working).toBe(true);
     expect(out.facts.cards["alpha/t3"].merged).toBe(true);
   });
+  it("asks GitHub for every pull request at once: one slow answer does not add up", async () => {
+    let open = 0, most = 0;
+    const board: PlannerBoard = {
+      at: NOW, today: "2026-12-27", goals: [], loose: [],
+      projects: [{ name: "alpha", scope: "project:alpha", commander: "idle", mode: { is: "patrol", at: 0, by: { role: "operator", via: "cli" } } }],
+      tasks: ["t1", "t2", "t3"].map((id) => card(id, { light: "idle", pr: { url: `https://github.com/x/y/pull/${id.slice(1)}`, state: "open", at: 0 } })),
+    };
+    const out = await lookForHanging(["alpha"], { env: {}, now: () => NOW, board: async () => board, ps: async () => "", transcriptAt: () => undefined,
+      prState: async () => { most = Math.max(most, ++open); await new Promise((r) => setTimeout(r, 5)); open--; return undefined; } });
+    expect(most).toBe(3); expect(out.findings).toHaveLength(3);
+  });
 });

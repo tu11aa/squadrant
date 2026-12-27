@@ -56,8 +56,9 @@ export async function lookForHanging(projects: string[], o: PatrolLooks = real):
   const board = await o.board(projects);
   const ps = await o.ps();
   const cards: Record<string, CardFacts> = { ...given.cards };
-  for (const t of board.tasks) {
-    if (t.stage !== "planning" && t.stage !== "progress") continue;
+  // GitHub is asked for all at once, and an answer that is late is no answer: the other findings do not wait for it.
+  await Promise.all(board.tasks.map(async (t) => {
+    if (t.stage !== "planning" && t.stage !== "progress") return;
     const key = `${t.project}/${t.id}`;
     const f: CardFacts = { ...cards[key] };
     if (t.light === "working" || t.light === "stalled") {
@@ -67,7 +68,7 @@ export async function lookForHanging(projects: string[], o: PatrolLooks = real):
     }
     if (t.pr?.state === "open" && t.light === "idle" && !t.finished && await o.prState(t.pr.url) === "merged") f.merged = true;
     cards[key] = f;
-  }
+  }));
   const facts = { ...given, cards };
   return { findings: findings(board, facts, o.now()), facts };
 }

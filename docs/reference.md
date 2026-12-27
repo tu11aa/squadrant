@@ -1126,12 +1126,12 @@ Turning it up is the operator's word; the commander may turn it down. Automatic 
 | a plan is ready | accepts it |
 | a session asks the operator | tells it to take its own recommended option and to record it (`report.decided`); the fourth time it asks, the card is parked |
 | the question is marked `mustWait` (a crew: it starts with `MUST WAIT:`), or a captain passed a crew's question up | parks the card |
-| the work is finished and the steps before review are through (never an unsure card) | says done; the project's Done steps run. Work without code is done with no steps, and listed |
+| the work is finished and the steps before review are through, the review among them (work reported before the project had a review gets it first) (never an unsure card) | says done; the project's Done steps run. Work without code is done with no steps, and listed |
 | a session gave up, a step stopped for the operator, or the door refused the decision | parks the card with the reason |
 
 Only starting is limited to the active goal; cards that are at work are decided for in every goal that may go. The next phase starts when the phase is **done**, not finished: its worktrees are cut from a base that has the work.
 
-**A parked card** (`parked`, action `task.park`) stands in "Waiting for you" and is left alone. It holds the later phases of its goal, not the cards beside it; when nothing in a goal can move, the next goal becomes active. It is taken up again by what the operator does with it (answer, redo, try again, …) or types in its tab, also when that concerns a crew of it. A card put in the backlog by hand while its goal runs is parked too.
+**A parked card** (`parked`, action `task.park`) stands in "Waiting for you" and is left alone. It holds the later phases of its goal, not the cards beside it; when nothing in a goal can move, the next goal becomes active. It is taken up again by what the operator does with it (answer, redo, try again, …) or types in its tab, also when that concerns a crew of it. A card put in the backlog by hand, or whose session was closed by hand, while its goal runs is parked too.
 
 **Never decided:** drop, sending work back, sending a plan back, done without the workflow, and closing a goal.
 
@@ -1163,13 +1163,13 @@ In **Patrol** and **Automatic** hanging work is looked for and repaired. A patro
 | `dialog`: a dialog is open for more than 10 minutes | nothing | commander |
 | `no-life`: at work, and no sign of life for an hour | nothing | commander |
 
-Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
+Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Patrol, a session that was closed through squadrant; a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
 
 **Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing.
 
 **The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Patrol. A card that still hangs at a later patrol after the commander looked is parked on Automatic too: it would hold its goal and the goals behind it. The daemon starts no commander.
 
-On Automatic the daemon also keeps GitHub updates about the pull requests of cards in the run off the commander's mailbox. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
+On Automatic the daemon also keeps GitHub updates that a pull request of a card in the run was merged, closed or conflicts off the commander's mailbox: it follows these itself. Comments and reviews still arrive. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
 | `defaults.planner.automatic.waitMinutes` | 15 |
 | `defaults.roles.reviewer` | the crew's |
 
