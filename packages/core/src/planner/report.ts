@@ -62,16 +62,25 @@ export function reportData(i: ReportInput): PlannerRunReport {
           ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ ...row(t), ...d }))),
         ].sort((a, b) => a.at - b.at),
         waits: waits.map(({ t, says, where }) => ({ ...row(t), says: line(says), ...(where ? { where } : {}) })),
-        rest: rest.map((t) => ({ ...row(t), says: t.stage === "backlog" ? `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}` : t.finishing ? "its steps run" : "at work" })),
+        rest: rest.map((t) => ({ ...row(t), says: left(t) })),
         unchecked: [...done, ...waits.map((x) => x.t).filter((t) => t.finished)].flatMap((t) => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; }),
         patrol: [...cards, ...all.filter((t) => t.parent)].flatMap((t) => of(t).flatMap((e) => {
-          if (e.by.via === "patrol") return [{ ...row(t), says: line(e.text.replace(/^Patrol: /, "")) }];
+          // Its repair is one line; what the repair set off is in the history.
+          if (e.by.via === "patrol") return e.kind !== "patrol.repaired" && e.kind !== "task.parked" ? [] : [{ ...row(t), says: line(e.text.replace(/^Patrol: /, "")) }];
           return e.by.role === "commander" && PATROL_ACTS.has(e.kind) ? [{ ...row(t), says: `the commander: ${line(e.text)}` }] : [];
         })),
         ...(check ? { check: { verdict: check.verdict, text: line(check.text) } } : checkAsked ? { check: { text: "Not made: the commander has not answered." } } : {}),
       };
     }),
   };
+}
+
+/** Where a card is that is neither done nor waiting. */
+function left(t: PlannerTask): string {
+  const stuck = t.setup?.steps.find((s) => s.state === "failed");
+  if (stuck) return `it could not start: ${line(stuck.reason ?? "no reason is known")}`;
+  if (t.stage === "backlog") return `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}`;
+  return t.finishing ? "its steps run" : t.op?.failed ? `a step of squadrant failed: ${line(t.op.failed)}` : "at work";
 }
 
 /** What squadrant could not vouch for, in words; undefined when there is nothing to say. */
