@@ -618,6 +618,10 @@ export interface PlannerRunReport {
     decided: (PlannerReportRow & { at: number; plan?: string } & Partial<Omit<PlannerDecision, "at">>)[];
     waits: (Says & { where?: string })[];
     rest: Says[]; unchecked: Says[]; patrol: Says[];
+    /** Cards with a step that failed, or whose work was sent back; `what`: each of those in words. */
+    redone: (PlannerReportRow & { sentBack: number; what: string[] })[];
+    /** Cards that a session of one of the goal's cards created (crews' own cards are not among them). */
+    filed: Says[];
     /** Without a verdict it was asked for and is not there yet. */
     check?: { verdict?: PlannerVerdict; text: string };
   }[];
