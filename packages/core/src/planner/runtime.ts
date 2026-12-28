@@ -539,9 +539,9 @@ export function createPlanner(deps: PlannerDeps) {
     if (!isUp(t) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
   }
 
-  /** A child that still works, is being started, or has a question out to the operator: its captain waits for it. */
+  /** A child that still works (also "stalled": minutes in one command), is being started, or has a question out to the operator: its captain waits for it. */
   const childAtWork = (t: PlannerTask) => store.list(t.project).some((c) => c.parent === t.id && !hasEnded(c)
-    && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || ["starting", "working", "needs"].includes(sessionLight(c))));
+    && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || ["starting", "working", "needs", "stalled"].includes(sessionLight(c))));
 
   /** A captain whose turn is over while its record says it is at work, with nothing that explains it (planner phase 1). */
   function watchSilent(t: PlannerTask, now: number): void {

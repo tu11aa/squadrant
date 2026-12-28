@@ -135,6 +135,18 @@ describe("a captain that ends its turn without a report", () => {
     expect(nudges(x)).toEqual([]);
   });
 
+  it("is left alone while its crew is called stalled in a long command", async () => {
+    const x = setup();
+    await hard(x);
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: CAPTAIN });
+    x.crewUp("t2");
+    x.s.crews["crew-t2"] = { ...x.s.crews["crew-t2"]!, state: "stalled" };
+    turnEnds(x);
+    await wait(x, 10);
+    expect(x.task("t2").light).toBe("stalled");
+    expect(nudges(x)).toEqual([]);
+  });
+
   it.each([
     ["a question is open", { type: "report.ask", id: "t1", question: "which?" }],
     ["a plan waits", { type: "report.plan-ready", id: "t1", note: "plan" }],

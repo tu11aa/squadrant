@@ -48,7 +48,7 @@ describe("reading", () => {
   it("sends nothing again while nothing changed, although the clock moved", async () => {
     const x = setup();
     const { mark } = await x.get("data");
-    expect(await x.get("data", `have=${encodeURIComponent(mark)}`)).toEqual({ mark });
+    expect(await x.get("data", `have=${encodeURIComponent(mark)}`)).toEqual({ mark, page: expect.any(String) });
   });
   it("one card in full, with its files and the documents its session made", async () => {
     const x = setup({ tasks: [{ ...TASK, holder: { role: "crew", name: "one", agent: "claude", sessionId: "s1", cwd: "/w" }, plan: { note: "", path: "gone.md", at: 1 } }] });
