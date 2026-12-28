@@ -1,7 +1,7 @@
 // #1298: "where am I?" in plain text, built only from the board. The commander reads it out; it knows nothing else.
 import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView, PlannerPhase } from "@squadrant/shared";
 import { dayOf, sayDay, sayDaysLeft } from "./days.js";
-import { moreWork, tabOf } from "./board.js";
+import { FIX_TRIES, moreWork, tabOf } from "./board.js";
 import { planInReview } from "./plan-review.js";
 
 export function sayAge(ms: number): string {
@@ -78,7 +78,7 @@ export function moving(t: Pick<PlannerCard, "setup" | "finishing">): string | un
 }
 const FIXING = { pre: "before review", done: "of Done", review: "while it waited for you" } as const;
 /** "solves what stopped before review: Wait for CI (failure 1 of 3)" */
-const fixingNow = (t: PlannerCard) => { const f = t.fixing!; return `solves what stopped ${FIXING[f.phase]}: ${f.step} (failure ${f.n} of 3)${t.doneWord ? "; Done goes on after this" : ""}`; };
+const fixingNow = (t: PlannerCard) => { const f = t.fixing!; return `solves what stopped ${FIXING[f.phase]}: ${f.step} (failure ${f.n} of ${FIX_TRIES})${t.doneWord ? "; Done goes on after this" : ""}`; };
 /** What squadrant found when the work was reported finished. */
 export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
   const c = t.finished?.check;
@@ -188,6 +188,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.more ? [`The operator gave it more since it last waited for them: ${t.more.words}${t.finished ? ". The finished report below is the one before that" : ""}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
+    ...(t.lastReview ? [`Reviewed up to commit ${t.lastReview.sha.slice(0, 8)}: ${t.lastReview.findings.length ? `${t.lastReview.findings.length} found` : "nothing found"}`] : []),
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
     ...(t.parked ? [`Parked: ${t.parked.reason}. Automatic mode leaves it alone until the operator does something with it`] : []),
     ...(t.decided?.length ? ["Decided for the operator:", ...t.decided.map((d) => `  ${oneLine(d.choice)} Picked: ${oneLine(d.picked)}. Why: ${oneLine(d.why)}${d.undo ? ` To undo: ${oneLine(d.undo)}` : ""}`)] : []),

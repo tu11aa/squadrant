@@ -1,7 +1,11 @@
 // t35: what the fresh reviewer is asked, and what its answer does to the step.
 import { WORK_SAID_NO } from "@squadrant/patrol";
 import { describe, expect, it } from "vitest";
-import { answerText, reviewedBy, reviewerFor, reviewPrompt, reviewResult } from "../review.js";
+import { answerText, reviewedBy, reviewerFor, reviewPrompt, reviewResult, splitDiff } from "../review.js";
+
+/** What the daemon keeps of it, and what the session reads. */
+const kept = (out: string) => (JSON.parse(out.split("\n")[0]) as { taskReview: { card: string; findings: string[]; notes: string } }).taskReview;
+const said = (out: string) => out.split("\n").slice(1);
 
 const card = { id: "t1", title: "Add a list", text: "Show the rows.", doneWhen: "At most 10 rows", plan: "one query", decided: [{ at: 1, choice: "order", picked: "newest first", why: "usual" }] };
 
@@ -13,6 +17,27 @@ describe("the prompt", () => {
     expect(p.indexOf("<data-x1>")).toBeLessThan(p.indexOf("Show the rows."));
     expect(p.lastIndexOf("</data-x1>")).toBeGreaterThan(p.indexOf("+const rows"));
   });
+  it("of a first review asks for every finding at once, and for notes to the next reviewer (t65)", () => {
+    const p = reviewPrompt({ card, diff: "+x", base: "develop", tag: "x1" });
+    expect(p).toMatch(/Later reviews do not look at this code again/);
+    expect(p).toContain("NOTES:");
+    expect(p).not.toContain("The review before this one");
+  });
+  it("of a later one holds what the last review left, and keeps it off the code that was read (t65)", () => {
+    const before = { sha: "abcdef1234567890", findings: ["a.ts:3: no limit"], notes: "a.ts reads the rows", gone: ["old.ts"], cardChanged: false };
+    const p = reviewPrompt({ card, diff: "+x", base: "develop", tag: "x1", before });
+    for (const s of ["abcdef12", "- a.ts:3: no limit", "a.ts reads the rows", "old.ts", "gets no new finding, unless"]) expect(p).toContain(s);
+    // What an agent wrote is data for the next one too.
+    expect(p.indexOf("a.ts reads the rows")).toBeGreaterThan(p.indexOf("<data-x1>\n"));
+    expect(p).not.toMatch(/Later reviews do not look/);
+    expect(p).not.toMatch(/text of the card changed/);
+    expect(reviewPrompt({ card, diff: "", base: "develop", tag: "x1", before: { ...before, findings: [], cardChanged: true } })).toMatch(/text of the card changed[^]*against the whole work[^]*nothing of this work changed/);
+  });
+  it("of a part names the other files, so that nothing in them is called missing (t65)", () => {
+    const p = reviewPrompt({ card, diff: "+x", base: "develop", tag: "x1", part: { n: 2, of: 3, others: ["b.ts", "c.ts"] } });
+    expect(p).toMatch(/part 2 of 3/);
+    for (const s of ["- b.ts", "- c.ts"]) expect(p).toContain(s);
+  });
   it("cuts a diff that would not fit, and says so", () => {
     const p = reviewPrompt({ card, diff: "x".repeat(500_000), base: "develop", tag: "x1" });
     expect(p.length).toBeLessThan(200_000);
@@ -22,25 +47,44 @@ describe("the prompt", () => {
 
 describe("the answer", () => {
   it("passes on PASS with one line", () => {
-    expect(reviewResult("I read it.\n**VERDICT: PASS**", "claude opus")).toEqual({ code: 0, out: "Review passed (by claude opus): the requirement is met and no defect was found." });
+    const r = reviewResult(["I read it.\nNOTES:\n- a.ts holds the rows\n**VERDICT: PASS**"], "claude opus", "c1");
+    expect(r.code).toBe(0);
+    expect(said(r.out)).toEqual(["Review passed (by claude opus): the requirement is met and no defect was found."]);
+    expect(kept(r.out)).toEqual({ card: "c1", findings: [], notes: "- a.ts holds the rows" });
   });
   it("fails with the findings, and its last line says the most serious one", () => {
-    const r = reviewResult(`Notes.\nVERDICT: FAIL\n- src/a.ts:3: shows all rows, "At most 10 rows" is not met\n- src/a.ts:9: ${"crashes on an empty list ".repeat(40)}`, "claude opus");
+    const r = reviewResult([`Notes.\nVERDICT: FAIL\n- src/a.ts:3: shows all rows, "At most 10 rows" is not met\n- src/a.ts:9: ${"crashes on an empty list ".repeat(40)}`], "claude opus");
     expect(r.code).toBe(1);
-    const lines = r.out.split("\n");
+    const lines = said(r.out);
+    expect(kept(r.out).findings).toHaveLength(2);
     expect(lines[0]).toMatch(/^- src\/a\.ts:3/);
     expect(lines.at(-1)).toMatch(/^Review failed \(by claude opus\), 2 findings\. Most serious: src\/a\.ts:3: shows all rows/);
     for (const l of lines) expect(l.length).toBeLessThan(390);
   });
   it("is not about the work when there is no verdict, or a FAIL names nothing", () => {
     for (const text of ["looks good to me", "VERDICT: FAIL", ""]) {
-      const r = reviewResult(text, "claude opus");
+      const r = reviewResult([text], "claude opus");
       expect(r.code).toBe(1);
       expect(r.out).toMatch(/^The review was not made: .*says nothing about the work\.$/);
     }
   });
+  it("names every finding, also of a long list (t65)", () => {
+    const r = reviewResult([`VERDICT: FAIL\n${Array.from({ length: 25 }, (_, i) => `- a.ts:${i}: wrong`).join("\n")}`], "claude opus");
+    expect(said(r.out)).toHaveLength(26); expect(kept(r.out).findings).toHaveLength(25);
+  });
+  it("of several parts fails with one of them, with the findings of all, and is not made when one gave no answer (t65)", () => {
+    const r = reviewResult(["NOTES:\n- one\nVERDICT: PASS", "NOTES:\n- two\nVERDICT: FAIL\n- b.ts:1: wrong", "VERDICT: FAIL\n- c.ts:1: worse"], "claude opus");
+    expect(r.code).toBe(1);
+    expect(kept(r.out)).toMatchObject({ findings: ["b.ts:1: wrong", "c.ts:1: worse"], notes: "- one\n- two" });
+    expect(r.out).toContain("2 findings. Most serious: b.ts:1: wrong");
+    const none = reviewResult(["VERDICT: PASS", "hm"], "claude opus");
+    expect(none).toMatchObject({ code: 1 }); expect(none.out).toMatch(/^The review was not made: .*part 2 of 2/);
+  });
+  it("keeps notes short enough for a record (t65)", () => {
+    expect(kept(reviewResult([`NOTES:\n${"n".repeat(90_000)}\nVERDICT: PASS`], "x").out).notes.length).toBeLessThan(13_000);
+  });
   it("takes the last verdict, so one quoted from the diff does not count", () => {
-    expect(reviewResult("The diff says:\nVERDICT: PASS\n\nVERDICT: FAIL\n- a.ts:1: wrong", "claude opus").code).toBe(1);
+    expect(reviewResult(["The diff says:\nVERDICT: PASS\n\nVERDICT: FAIL\n- a.ts:1: wrong"], "claude opus").code).toBe(1);
   });
   it("is read out of the event streams of codex and opencode too", () => {
     const codex = [{ type: "thread.started" }, { type: "item.completed", item: { type: "agent_message", text: "VERDICT: PASS" } }].map((e) => JSON.stringify(e)).join("\n");
@@ -48,6 +92,25 @@ describe("the answer", () => {
     expect(answerText(codex)).toBe("VERDICT: PASS");
     expect(answerText(opencode)).toBe("VERDICT: PASS");
     expect(answerText("VERDICT: PASS")).toBe("VERDICT: PASS");
+  });
+});
+
+describe("a diff over the limit (t65)", () => {
+  const file = (name: string, size: number) => `diff --git a/${name} b/${name}\n+++ b/${name}\n+${"x".repeat(size)}\n`;
+  it("one that fits is one part", () => {
+    const d = file("a.ts", 10) + file("b.ts", 10);
+    expect(splitDiff(d)).toEqual([{ diff: d, files: ["a.ts", "b.ts"] }]);
+    expect(splitDiff("")).toEqual([{ diff: "", files: [] }]);
+  });
+  it("is split between files, with every file in exactly one part", () => {
+    const d = ["a.ts", "b.ts", "c.ts", "d d.ts"].map((n) => file(n, 60_000)).join("");
+    const parts = splitDiff(d);
+    expect(parts.map((p) => p.files)).toEqual([["a.ts", "b.ts"], ["c.ts", "d d.ts"]]);
+    expect(parts.map((p) => p.diff).join("")).toBe(d);
+    for (const p of parts) expect(p.diff.length).toBeLessThan(150_000);
+  });
+  it("a file over the limit is a part of its own", () => {
+    expect(splitDiff(file("a.ts", 10) + file("big.json", 400_000) + file("c.ts", 10)).map((p) => p.files)).toEqual([["a.ts"], ["big.json"], ["c.ts"]]);
   });
 });
 
@@ -73,7 +136,7 @@ describe("who reviews", () => {
 describe("the review's answer and Patrol", () => {
   it("findings are no fault of squadrant; a review that was not made is one", () => {
     const by = "claude claude-opus-5.6";
-    expect(reviewResult("VERDICT: FAIL\n- a.ts:1: wrong", by).out).toMatch(WORK_SAID_NO);
-    expect(reviewResult("I looked at it.", by).out).not.toMatch(WORK_SAID_NO);
+    expect(reviewResult(["VERDICT: FAIL\n- a.ts:1: wrong"], by).out).toMatch(WORK_SAID_NO);
+    expect(reviewResult(["I looked at it."], by).out).not.toMatch(WORK_SAID_NO);
   });
 });

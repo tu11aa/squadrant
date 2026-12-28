@@ -31,7 +31,7 @@ The file decides what reaches other people. Write it only after a clear yes to t
 
 ## Which list a step belongs to
 
-- **`pre-done:`** what should be true before the operator spends time on the work, and what finds problems early: push, a draft pull request, the wait for CI, a review by a script or an agent. When a step fails, the task's session is told and solves it; the operator is not asked.
+- **`pre-done:`** what should be true before the operator spends time on the work, and what finds problems early: push, a draft pull request, the wait for CI, a review by a script or an agent. When a step fails, the task's session is told and solves it; the operator is not asked, unless it is the fourth failure in a row.
 - **`done:`** what only the operator's "done" may cause: marking the pull request ready, merging, asking a person for a review. Keep it short: after the steps before review it should take seconds.
 - With steps before review the local gate no longer looks at the pull request or its checks; these steps do. So a project that has CI should wait for it in `pre-done:`.
 

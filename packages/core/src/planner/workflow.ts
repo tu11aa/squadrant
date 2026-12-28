@@ -5,6 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import type { PlannerWorkflowStep } from "@squadrant/shared";
+import { REVIEW_LINE } from "./review.js";
 
 export const DEFAULT_STEP_MS = 10 * 60_000;
 const UNIT = { s: 1000, m: 60_000, h: 3_600_000 } as const;
@@ -103,7 +104,7 @@ function lastWords(file: string): string {
   let text = "";
   try { text = readFileSync(file, "utf-8"); } catch { return ""; }
   // eslint-disable-next-line no-control-regex
-  const lines = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ "));
+  const lines = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ ") && !l.startsWith(REVIEW_LINE));
   const out = lines.slice(-4).join(" / ");
   return out.length > 400 ? `…${out.slice(-399)}` : out;
 }

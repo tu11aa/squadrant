@@ -84,6 +84,8 @@ pre-done:
 
 A fresh agent without a tab reads the diff against the base, the card, its "done when", its plan and the recorded decisions. It fails the step only for a requirement that is not met or a real defect. It is \`defaults.roles.reviewer\` in the config, else the agent and model that built the work (Claude, Codex or OpenCode), else the crew's. Its verdict line names it, and says when it is weaker than the builder's.
 
+The first review reads the whole diff; a large one is split by file between several agents. The next one checks whether the earlier findings are solved and reads only what changed since, starting from the notes of the one before. After a rebase everything is read again. What you let pass has to stand on the card: the review follows the card.
+
 ### Example: a team project, ask for a review at Done
 
 \`\`\`yaml
@@ -137,7 +139,7 @@ The same before review and at Done: the task's session is told, with the step, t
 
 After a failed Done your word stands: when the work passed again, Done goes on by itself. Send the work back, drop it or move the card, and you are asked again.
 
-You decide only when the session cannot: it asks or gives up, a step it was given itself failed, or a step failed the third time in a row. Then the card is in "Waiting for you" with the end of the output. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
+You decide only when the session cannot: it asks or gives up, a step it was given itself failed, or a step failed the fourth time in a row: its session solves up to three, and at the fourth it changes nothing, explains it in its tab and waits for your answer. Then the card is in "Waiting for you" with the end of the output. "Try again" goes on from that step and reads the steps that are not done yet from the file again, so you can correct it first. "Redo" sends the work back to its session. "Just mark done" leaves the steps out.
 
 No step runs when the branch is not as it was checked: other commits, files that are not committed, another branch. Only a \`session\` step may add commits. Nothing ever runs from develop, main, master, the remote's default branch or the base itself.
 

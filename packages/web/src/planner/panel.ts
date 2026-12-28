@@ -36,7 +36,7 @@ const MAX_SERVED = 64 * 1024 * 1024;
 const PAGE = createHash("sha1").update(renderPlannerPage("")).digest("base64url");
 
 /** A card as the board draws it. The drawer reads the whole record of one task. */
-export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt"> & {
+export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt" | "lastReview"> & {
   last?: { from: string; state: string; at: number; reason?: string };
   /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
   planDocs?: { plan?: string; proto?: string };
@@ -49,7 +49,7 @@ export interface PlannerPageData {
   starts: { week: Day; month: Day };
 }
 
-function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, ...t }: PlannerCard): BoardCard {
+function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, ...t }: PlannerCard): BoardCard {
   const m = messages.filter((x) => !x.takenBack).at(-1);
   const docs = planDocs({ ...t, messages, text: _t });
   return { ...t, ...(docs ? { planDocs: docs } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };

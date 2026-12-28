@@ -80,9 +80,9 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/task.ts:91
   - packages/core/src/crew-signal.ts:64
   - packages/core/src/planner/auto-run.ts:167
-  - packages/core/src/planner/engine.ts:1372
+  - packages/core/src/planner/engine.ts:1381
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:443
+  - packages/shared/src/planner.ts:450
   - packages/web/src/planner/client.ts:150
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122
@@ -130,7 +130,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1105
   - packages/core/src/crew-spawn.ts:1277
-  - packages/core/src/daemon/planner.ts:58
+  - packages/core/src/daemon/planner.ts:66
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:862
   - packages/core/src/daemon/reduce.ts:864
