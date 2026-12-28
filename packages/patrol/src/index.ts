@@ -9,3 +9,5 @@ export * from "./keep.js";
 export * from "./run.js";
 export * from "./launchd.js";
 export * from "./view.js";
+export * from "./panel.js";
+export * from "./page.js";
