@@ -72,6 +72,18 @@ describe("a card made by an agent", () => {
     x.act({ type: "task.create", title: "Once more", ticket: gh(6) }, CMD);
     expect(x.store.list("alpha").map((t) => t.title)).toEqual(["Mine", "First", "Second half", "Seen meanwhile", "Old", "Once more"]);
   });
+  it("knows a ticket by any address of it: with a title, a slash or a comment behind it", () => {
+    const x = started();
+    const linear = "https://linear.app/acme/issue/ENG-4", clickup = "https://app.clickup.com/t/86abc";
+    x.act({ type: "task.create", title: "First", text: `${gh(5)} ${linear} ${clickup}` });
+    for (const ticket of [`${gh(5)}/`, `${gh(5)}#issuecomment-1`, `${gh(5)}?x=1`, `${linear}/some-title`, "https://app.clickup.com/t/9001/86abc"]) {
+      expect(() => x.act({ type: "task.create", title: "Again", ticket }, CMD), ticket).toThrow(/is on t2 "First" already/);
+      expect(x.act({ type: "task.attach", id: "t1", url: ticket }).message, ticket).toContain('is on t2 "First" already');
+    }
+    x.act({ type: "task.create", title: "Not that one", ticket: `${gh(51)}#issuecomment-1` }, CMD);
+    x.act({ type: "task.attach", id: "t3", url: `${linear}/some-title`, title: "The design" });
+    expect(x.card("t3").tickets).toEqual([{ url: gh(51), key: "#51" }, { url: linear, key: "ENG-4", title: "The design" }]);
+  });
   it("asks nothing of the operator, nor of a child card", () => {
     const x = started();
     expect(x.act({ type: "task.create", title: "Quick" }).message).toBe("t2 is in the backlog.");

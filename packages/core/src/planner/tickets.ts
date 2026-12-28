@@ -21,7 +21,7 @@ export function ticketsIn(text: string): { url: string; key: string }[] {
 export function ticketsOf(t: PlannerTask): PlannerTicket[] {
   return ticketsIn([t.title, t.text, ...(t.links ?? []).map((l) => l.url)].join("\n")).map((k) => {
     const at = t.ticketState?.[k.url];
-    const title = at?.title ?? t.links?.find((l) => l.url === k.url)?.title;
+    const title = at?.title ?? t.links?.find((l) => ticketsIn(l.url)[0]?.url === k.url)?.title;
     return { ...k, ...(title ? { title } : {}), ...(at ? { state: at.state } : {}) };
   });
 }

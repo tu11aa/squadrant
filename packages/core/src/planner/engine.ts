@@ -561,7 +561,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const named = ticketsIn(`${a.title}\n${text}`);
     if (!mine && !a.parent && a.ticket === undefined && !named.length) throw new Error(`refused: ${LOOK_FIRST}`);
     // "There is none" makes an address in the text a mention, not the ticket of this card.
-    const has = a.parent || a.ticket === null ? undefined : onAnother(project, a.ticket ? [a.ticket] : named.map((k) => k.url));
+    const has = a.parent || a.ticket === null ? undefined : onAnother(project, (a.ticket ? ticketsIn(a.ticket) : named).map((k) => k.url));
     if (has && !mine && !a.split) throw new Error(`refused: ${has} Go on with that card (task.edit, task.attach, or tell the operator), or pass split: true when this ticket is really done in more than one card (in the terminal --split)`);
     const t = blank(project, a.title, text, by);
     if (a.ticket && !named.some((k) => k.url === a.ticket)) t.links = [{ url: a.ticket, at: deps.now() }];
