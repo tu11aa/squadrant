@@ -1118,7 +1118,7 @@ Turning it up is the operator's word; the commander may turn it down. Automatic 
 
 **Goal check.** When nothing in a goal that ran can move any more, the daemon asks the commander once to have a subagent check the combined result against the "done when" lines. `goal.check { id, verdict, text }` (commander; `met`, `partly`, `not met`) is kept on the goal's run and written into the report. The goal is never marked reached by this.
 
-**The review step.** `squadrant commander add-review` (`workflow.add-review`, the operator's word) puts it first under `pre-done:`. It runs `squadrant task review`: a fresh agent without a tab, read-only as far as its CLI allows (Claude: only Read, Grep and Glob, no hooks, no MCP servers; Codex: a read-only sandbox; OpenCode: its plan agent; Gemini has no headless adapter and cannot review), with the diff, the card, its "done when", plan and recorded decisions. It exits 1 with the findings, or with a sentence that says it is not about the work when the agent did not answer. A step can name the CLI of the daemon that runs it with `$SQUADRANT_CLI`. Agent and model: `defaults.roles.reviewer`, else `defaults.roles.crew`.
+**The review step.** `squadrant commander add-review` (`workflow.add-review`, the operator's word) puts it first under `pre-done:`. It runs `squadrant task review`: a fresh agent without a tab, read-only as far as its CLI allows (Claude: only Read, Grep and Glob, no hooks, no MCP servers; Codex: a read-only sandbox; OpenCode: its plan agent; Gemini has no headless adapter and cannot review), with the diff, the card, its "done when", plan and recorded decisions. It exits 1 with the findings, or with a sentence that says it is not about the work when the agent did not answer. A step can name the CLI of the daemon that runs it with `$SQUADRANT_CLI`. Agent and model: `defaults.roles.reviewer`, else those of the session that holds the card (so the fallback is not weaker than the builder), else `defaults.roles.crew` (the builder's model is not recorded, it is Gemini, or it runs through a proxy or direct backend). The verdict line names the model, and says when it is `WEAKER than the builder's`, not comparable with it, or the builder's is not recorded (only Claude's haiku, sonnet, opus and fable are ranked). Each try of a step writes its own log under `<stateRoot>/_planner/<project>/runs/<task>/` (`pre-1.log`, then `pre-1-2.log`, …), so a retry keeps what the failed one said.
 
 **What is decided**, on the daemon's tick, by rule (`planner/automatic.ts`) and through the same door as everything else, as `{ role: "daemon", via: "automatic" }`, never as the operator's word:
 
@@ -1173,7 +1173,7 @@ Not a finding: a parked card (and its children), a card in the backlog, done or 
 
 On Automatic the daemon also keeps GitHub updates that a pull request of a card in the run was merged, closed or conflicts off the commander's mailbox: it follows these itself. Comments and reviews still arrive. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
 | `defaults.planner.automatic.waitMinutes` | 15 |
-| `defaults.roles.reviewer` | the crew's |
+| `defaults.roles.reviewer` | the builder's, else the crew's |
 
 #### When a command fails
 
