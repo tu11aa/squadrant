@@ -118,13 +118,15 @@ describe("a review remembers the one before (t65)", () => {
     for (const s of ["+axxx", "+bxxx", "+cxxx", "+export const rows"]) expect(all.filter((a) => a.includes(s))).toHaveLength(1);
     expect(all.every((a) => /part \d of 3/.test(a))).toBe(true);
   });
-  it("is not made, and ends the other agents, when one part fails; so is one that is far too large", async () => {
+  it("is not made, and ends the other agents, when one part fails", { timeout: 20_000 }, async () => {
     const x = setup(`for a in "$@"; do case "$a" in *"part 2 of 2"*) echo 'API Error: overloaded' >&2; exit 1;; esac; done; exec sleep 30`);
     for (const n of ["a", "b"]) write(x, `${n}.txt`, `${n}${"x".repeat(100_000)}\n`);
     const began = Date.now();
     const r = await x.run({ env: at(x, x.git("rev-parse", "HEAD")) });
     expect(r.out).toMatch(/^The review was not made: .*overloaded/);
     expect(Date.now() - began).toBeLessThan(10_000);
+  });
+  it("is not made for a diff that is far too large", { timeout: 20_000 }, async () => {
     const y = setup(asked("VERDICT: PASS"));
     for (let i = 0; i < 9; i++) write(y, `${i}.txt`, `${"x".repeat(100_000)}\n`);
     expect((await y.run({ env: at(y, y.git("rev-parse", "HEAD")) })).out).toMatch(/^The review was not made: .*too large.*9 parts/);

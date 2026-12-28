@@ -10,6 +10,7 @@ import { startWebServer } from "../web-server.js";
 const TASK = {
   id: "t1", project: "alpha", title: "One", text: "the whole text", stage: "progress", column: "waiting", waiting: { kind: "finished", text: "ok", since: 5 }, light: "idle", facts: [], rollovers: 0,
   createdAt: 1, updatedAt: 2, createdBy: { role: "operator", via: "cli" }, told: "x", ownPrompts: ["y"],
+  lastReview: { sha: "a1", at: 1, card: "c", findings: [], notes: "long notes" },
   messages: [{ id: "m1", kind: "note", from: "operator", text: "secret words", at: 1, state: "delivered", settledAt: 3 }],
 };
 
@@ -43,7 +44,7 @@ describe("reading", () => {
     const { data } = await x.get("data");
     expect(data).toMatchObject({ ends: { week: "2026-12-27", month: "2026-12-31" }, starts: { week: "2026-12-21", month: "2026-12-01" }, events: [{ seq: 1 }] });
     expect(data.board.tasks[0]).toMatchObject({ id: "t1", last: { from: "operator", state: "delivered", at: 3 } });
-    for (const k of ["messages", "text", "told", "ownPrompts"]) expect(data.board.tasks[0]).not.toHaveProperty(k);
+    for (const k of ["messages", "text", "told", "ownPrompts", "lastReview"]) expect(data.board.tasks[0]).not.toHaveProperty(k);
   });
   it("sends nothing again while nothing changed, although the clock moved", async () => {
     const x = setup();
