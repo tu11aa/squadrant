@@ -9,12 +9,13 @@ import {
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
-  PLANNER_MODES, type PlannerPatrolCause,
+  PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere,
 } from "@squadrant/shared";
 import { declinesOnly } from "./patrol.js";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines, unsureSays } from "./brief.js";
+import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review.js";
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
@@ -334,6 +335,8 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
 
   function authorize(a: PlannerAction, by: PlannerActor, project: string): PlannerActor {
+    // t57: whatever is found about a goal, a person marks it reached.
+    if (by.role === "daemon" && a.type === "goal.reach") throw new Error("refused: only the operator marks a goal reached");
     if (by.role === "daemon") return by;
     const { who, held } = identify(project, by);
     const no = (why: string): never => { throw new Error(`refused: ${why}`); };
@@ -438,9 +441,9 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** The operator did something with the card, or with a child of it: automatic mode goes on with it. */
   function takeUp(t: PlannerTask, by: PlannerActor): void {
     for (const c of [t, captainOf(t)]) {
-      if (!c || (!c.parked && !c.autoAnswers && !c.repairs)) continue;
+      if (!c || (!c.parked && !c.autoAnswers && !c.repairs && !c.planReview)) continue;
       const was = c.parked;
-      delete c.parked; delete c.autoAnswers; delete c.repairs; // a patrol tries again from the start
+      delete c.parked; delete c.autoAnswers; delete c.repairs; delete c.planReview; // a patrol tries again from the start
       if (was) save(c, "task.unparked", "Not parked any more", by); else store.put(c);
     }
   }
@@ -751,6 +754,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.accept-plan": {
         if (t.stage !== "planning") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in Planning`);
         if (t.setup) throw new Error(`${t.id} is being started`);
+        if (byMode(by) && reviewOf(t)?.state !== "passed") throw new Error("its plan was not reviewed");
         t.stage = "progress";
         t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
         delete t.question; delete t.more;
@@ -773,7 +777,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.revise-plan": {
         if (t.stage !== "planning" || !t.plan) throw new Error(`${t.id} has no plan waiting`);
         delete t.plan; delete t.more;
-        tell("plan-revise", `The operator wants the plan changed:\n\n${a.comment}`);
+        tell("plan-revise", `${whoDid(by)} wants the plan changed:\n\n${a.comment}`);
         save(t, "plan.revise", `Plan sent back: ${a.comment}`, by);
         return { message: `Plan of ${t.id} sent back.`, task: t };
       }
@@ -1736,6 +1740,54 @@ export function createPlannerEngine(deps: EngineDeps) {
       refreshTold(project);
       return g;
     },
+    /** t57: a fresh agent reads the plan that waits. */
+    planReviewing(project: string, id: string): void {
+      change(project, id, (t) => {
+        const was = t.planReview;
+        t.planReview = { plan: t.plan!.at, state: "running", at: deps.now(), failed: was?.failed ?? 0, missed: reviewOf(t)?.missed ?? 0, ...(was?.state === "failed" ? { findings: was.findings } : {}) };
+        store.put(t);
+      });
+    },
+    /** What the reviewer said about the plan of `plan`; one that is not waited for any more is dropped. */
+    planReviewed(project: string, id: string, plan: number, r: PlanReviewResult): PlannerEffect[] {
+      const t = need(project, id), now = reviewOf(t), effects: PlannerEffect[] = [];
+      if (now?.state !== "running" || now.plan !== plan) return effects;
+      const by = r.by ? ` by ${r.by}` : "", says = r.findings?.join("\n- ") ?? "";
+      const next = { plan, state: r.state, at: deps.now(), failed: now.failed + (r.state === "failed" ? 1 : 0), missed: now.missed + (r.state === "missed" ? 1 : 0), ...(r.by ? { by: r.by } : {}), ...(r.findings ? { findings: r.findings } : {}) };
+      t.planReview = r.state === "passed" ? { ...next, failed: 0, missed: 0 } : next;
+      if (r.state === "failed" && next.failed < MAX_PLAN_REVIEWS) {
+        taskAction(t, { type: "task.revise-plan", id, comment: `A fresh agent${by ? ` (${r.by})` : ""} reviewed it before it is accepted, and found:\n- ${says}\n\nChange the plan, or say in it why a finding is wrong, and report it ready again.` }, AUTOMATIC, effects);
+        return effects;
+      }
+      const words = { passed: "passed", failed: `turned down ${next.failed} times. Last: ${says}`, operator: `only the operator may accept it: ${says}`, missed: `no answer (try ${next.missed} of ${MAX_PLAN_REVIEWS}): ${says}` }[r.state];
+      save(t, "plan.reviewed", `Plan reviewed${by}: ${words}`, AUTOMATIC);
+      return effects;
+    },
+    /** Automatic mode does not decide for this card any more: its plan waits for the operator like any other. */
+    planReviewOff(project: string, id: string): void {
+      change(project, id, (t) => { delete t.planReview; store.put(t); });
+    },
+    /** t57: all work of the goal is done: a card for one live check of it as a whole. */
+    checkGoalLive(project: string, goalId: string, c: { title: string; text: string; doneWhen: string; step: string }): void {
+      const g = goalsFor(project).find((x) => x.id === goalId);
+      if (!g?.run) return;
+      const t = blank(project, c.title, c.text, AUTOMATIC);
+      Object.assign(t, { goal: goalId, checksGoal: true, step: c.step, doneWhen: c.doneWhen, difficulty: "easy", difficultyWhy: "it only looks" });
+      save(t, "task.created", `Created: ${t.title}`, AUTOMATIC);
+      deps.copy?.(t, "brief");
+      // The goal check reads what this one finds.
+      delete g.run.checkAsked; delete g.run.check;
+      saveGoal(project, g, "goal.live-check", `Its cards are done: ${t.id} checks it live as a whole`, AUTOMATIC);
+    },
+    /** t57: where the work of a goal is, as just looked up. True when that is news. */
+    whereIs(project: string, goalId: string, where: PlannerWhere): boolean {
+      const g = goalsFor(project).find((x) => x.id === goalId);
+      if (g?.state !== "open" || !g.run) return false;
+      const news = JSON.stringify(g.run.where?.rows) !== JSON.stringify(where.rows);
+      g.run.where = where;
+      store.putGoal(g);
+      return news;
+    },
     /** The wait is over and there is nothing to run: said once. */
     noPlan(project: string, goalId: string): void {
       const g = goalsFor(project).find((x) => x.id === goalId);
@@ -2240,6 +2292,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.setup && t.finished) { delete t.setup; store.put(t); }
         else if (step(t, "start")?.state === "running") internal.stepFailed(project, t.id, "start", "the daemon stopped while the session was being started");
         const stopped = "the daemon stopped while this was running";
+        // Its reviewer went with the daemon: asked again at once, and not counted.
+        if (t.planReview?.state === "running") { t.planReview = { ...t.planReview, state: "missed", at: 0, findings: [stopped] }; store.put(t); }
         if (compacting(t)) internal.compactOver(project, t.id, stopped);
         else if (t.op && !t.op.failed) internal.opFailed(project, t.id, t.op.what, stopped);
         const s = t.finishing?.steps.find((x) => x.state === "running" && !x.session);

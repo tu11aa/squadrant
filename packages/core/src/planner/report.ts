@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { writeFileAtomicSync, type PlannerEvent, type PlannerGoal, type PlannerReportRow, type PlannerRunReport, type PlannerRunView, type PlannerTask, type PlannerWaiting } from "@squadrant/shared";
 import { hasEnded, phaseOf } from "./board.js";
 import { dayOf } from "./days.js";
+import { reviewOf } from "./plan-review.js";
 
 const two = (n: number) => String(n).padStart(2, "0");
 const clock = (at: number) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -39,7 +40,8 @@ export function reportData(i: ReportInput): PlannerRunReport {
     goals: goals.map((goal) => {
       const all = i.tasks.filter((t) => goalOf(t) === goal.id && t.stage !== "dropped"), cards = all.filter((t) => !t.parent);
       const own = i.tasks.filter((t) => goalOf(t) === goal.id);
-      const done = cards.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
+      const work = cards.filter((t) => !t.checksGoal);
+      const done = work.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
       const open = cards.filter((t) => !hasEnded(t));
       const waits = open.flatMap((t): { t: PlannerTask; says: string; where?: string }[] => {
         const w = i.waiting(t);
@@ -47,8 +49,9 @@ export function reportData(i: ReportInput): PlannerRunReport {
         return [{ t, says: t.parked && t.parked.reason !== w.text ? `${t.parked.reason}. ${w.text}` : w.text, ...(w.where ? { where: w.where } : {}) }];
       });
       const held = new Set(waits.map((x) => x.t));
-      const rest = open.filter((t) => !held.has(t));
-      const { check, checkAsked, noPlanAt, saferSince, goAt } = goal.run ?? {};
+      const rest = open.filter((t) => !held.has(t) && !t.checksGoal);
+      const live = liveOf(work, cards.filter((t) => t.checksGoal).at(-1), (t) => waits.find((x) => x.t === t)?.says);
+      const { where, check, checkAsked, noPlanAt, saferSince, goAt } = goal.run ?? {};
       return {
         id: goal.id, text: goal.text, state: goal.state,
         ...(noPlanAt && !goAt ? { note: "No plan was made, so nothing of it was started." } : saferSince ? { note: "No go in time: it ran by the safer plan, one card at a time." } : {}),
@@ -59,30 +62,46 @@ export function reportData(i: ReportInput): PlannerRunReport {
         }),
         decided: [
           ...cards.filter((t) => of(t).some((e) => e.kind === "plan.accepted" && e.by.via === "automatic") && t.plan)
-            .map((t) => ({ ...row(t), at: t.plan!.acceptedAt ?? 0, plan: `${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}` })),
+            .map((t) => ({ ...row(t), at: t.plan!.acceptedAt ?? 0, plan: `${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}`, ...(reviewOf(t)?.state === "passed" ? { review: reviewOf(t)!.by ?? "a fresh agent" } : {}) })),
           ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ ...row(t), ...d }))),
         ].sort((a, b) => a.at - b.at),
         waits: waits.map(({ t, says, where }) => ({ ...row(t), says: line(says), ...(where ? { where } : {}) })),
         rest: rest.map((t) => ({ ...row(t), says: left(t) })),
-        unchecked: [...done, ...waits.map((x) => x.t).filter((t) => t.finished)].flatMap((t) => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; }),
+        unchecked: [...done, ...waits.map((x) => x.t).filter((t) => t.finished && !t.checksGoal)].flatMap((t) => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; }),
         patrol: [...cards, ...all.filter((t) => t.parent)].flatMap((t) => of(t).flatMap((e) => {
           // Its repair is one line; what the repair set off is in the history.
           if (e.by.via === "patrol") return e.kind !== "patrol.repaired" && e.kind !== "task.parked" ? [] : [{ ...row(t), says: line(e.text.replace(/^Patrol: /, "")) }];
           return e.by.role === "commander" && PATROL_ACTS.has(e.kind) ? [{ ...row(t), says: `the commander: ${line(e.text)}` }] : [];
         })),
         redone: own.flatMap((t) => {
-          const failed = of(t).filter((e) => SENT_BACK.has(e.kind) || e.kind === "workflow.failed");
-          return failed.length ? [{ ...row(t), sentBack: failed.filter((e) => SENT_BACK.has(e.kind)).length, what: failed.map((e) => line(e.text)) }] : [];
+          const back = (e: PlannerEvent) => SENT_BACK.has(e.kind) || (e.kind === "plan.revise" && e.by.via === "automatic");
+          const failed = of(t).filter((e) => back(e) || e.kind === "workflow.failed");
+          return failed.length ? [{ ...row(t), sentBack: failed.filter(back).length, what: failed.map((e) => line(e.text)) }] : [];
         }),
         filed: i.events.flatMap((e) => {
           if (e.kind !== "task.created" || !own.some((s) => s.project === e.project && s.id === e.by.task)) return [];
           const t = i.tasks.find((c) => c.project === e.project && c.id === e.task);
           return t && !t.parent ? [{ ...row(t), says: `filed by ${e.by.task}` }] : [];
         }),
+        ...(live ? { live: { ...(live.t ? row(live.t) : {}), says: line(live.says), ...(live.evidence ? { evidence: live.evidence } : {}) } } : {}),
+        ...(where ? { where } : {}),
         ...(check ? { check: { verdict: check.verdict, text: line(check.text) } } : checkAsked ? { check: { text: "Not made: the commander has not answered." } } : {}),
       };
     }),
   };
+}
+
+/** t57: how far the live check of the whole goal is. Nothing for a goal in which no code was finished. */
+function liveOf(work: PlannerTask[], t: PlannerTask | undefined, waits: (t: PlannerTask) => string | undefined): { t?: PlannerTask; says: string; evidence?: string } | undefined {
+  const last = Math.max(0, ...work.map((c) => c.endedAt ?? 0));
+  if (t && (!hasEnded(t) || t.createdAt >= last)) {
+    const c = t.finished?.check;
+    if (!t.finished) return { t, says: `Not made yet: ${waits(t) ?? left(t)}` };
+    return { t, says: c?.noLiveCheck ? `Not made: ${c.noLiveCheck}. ${t.finished.note}` : t.finished.note, ...(c?.liveCheck ? { evidence: c.liveCheck } : {}) };
+  }
+  if (!work.some((c) => c.finished?.check?.code)) return undefined;
+  const open = work.filter((c) => c.stage !== "done");
+  return { says: open.length ? `Not made: it comes when all cards are done. Not done: ${open.map((c) => c.id).join(", ")}` : "Not made" };
 }
 
 /** Where a card is that is neither done nor waiting. */
@@ -119,14 +138,16 @@ export function reportText(i: ReportInput): string {
     out.push(`## Goal: ${g.text} [${g.id}]`, "");
     if (g.note) out.push(g.note, "");
     out.push(...section("Done", g.done.map((x) => `${ref(x)}${x.pr ? `: ${x.pr.url}, ${x.pr.state}` : ""}${x.did ? `. ${x.did}` : ""}`)));
-    out.push(...section("Decided for you", g.decided.map((x) => `${ref(x)}: ${x.plan !== undefined ? `its plan was accepted: ${x.plan}` : `${stop(x.choice!)} Picked: ${stop(x.picked!)} Why: ${stop(x.why!)}${x.undo ? ` To undo: ${stop(x.undo)}` : ""}`}`)));
+    out.push(...section("Decided for you", g.decided.map((x) => `${ref(x)}: ${x.plan !== undefined ? `its plan was accepted${x.review ? ` after a review by ${x.review}` : ""}: ${x.plan}` : `${stop(x.choice!)} Picked: ${stop(x.picked!)} Why: ${stop(x.why!)}${x.undo ? ` To undo: ${stop(x.undo)}` : ""}`}`)));
     out.push(...section("Failed and sent back", g.redone.map((x) => `${ref(x)}: ${sentBackSays(x.sentBack)}${x.what.map((w) => `\n  - ${w}`).join("")}`)));
     out.push(...section("Cards the sessions filed", g.filed.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Waiting for you", g.waits.map((x) => `${ref(x)}: ${stop(x.says)}${x.where ? ` Answer in ${x.where}` : ""}`)));
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", g.rest.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Not checked", g.unchecked.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Patrol", g.patrol.map((x) => `${ref(x)}: ${stop(x.says)}`)));
-    out.push(...section("Goal check", g.check ? [`${g.check.verdict ? `${g.check.verdict}: ` : ""}${g.check.text}`] : []));
+    if (g.live) out.push(...section("Live check of the whole goal", [`${g.live.id ? `${ref(g.live as Row)}: ` : ""}${stop(g.live.says)}${g.live.evidence ? ` Evidence: ${g.live.evidence}` : ""}`]));
+    if (g.where) out.push(...section(`Where the work is, looked up ${when(g.where.at)}`, g.where.rows.map((w) => `${w.what}: ${w.state === "unknown" ? "not known" : `${w.has} of ${w.of}`}. ${w.says}`)));
+    out.push(...section("Goal check, read by an agent", g.check ? [`${g.check.verdict ? `${g.check.verdict}: ` : ""}${g.check.text}`] : []));
     out.push(g.state === "open" ? "The goal is not marked reached: that is yours to say." : `The goal is ${g.state}.`, "");
   }
   return out.join("\n");

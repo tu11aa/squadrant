@@ -2,6 +2,7 @@
 import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView, PlannerPhase } from "@squadrant/shared";
 import { dayOf, sayDay, sayDaysLeft } from "./days.js";
 import { moreWork, tabOf } from "./board.js";
+import { planInReview } from "./plan-review.js";
 
 export function sayAge(ms: number): string {
   const min = Math.max(0, Math.round(ms / 60_000));
@@ -37,7 +38,8 @@ export function goalLine(g: PlannerGoalView, today: string): string {
   const all = g.state === "open" && g.allDone ? `; ${ALL_DONE}` : "";
   const at = g.state === "open" ? g.phases?.find((p) => p.state !== "through") : undefined;
   const phase = at ? `, ${ofPhases(g, at.n)} ${PHASE[at.state]}` : "";
-  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${all}`;
+  const where = g.state === "open" && g.run?.where ? `; ${g.run.where.rows.map((r) => `${r.what.toLowerCase()} ${r.state === "unknown" ? "not known" : `${r.has} of ${r.of}`}`).join(", ")}` : "";
+  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${where}${all}`;
 }
 
 function head(t: PlannerCard, b: PlannerBoard): string {
@@ -56,7 +58,7 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
 /** What a task that is in work is doing, in words. */
 function notes(t: PlannerCard): string {
   return [...new Set([
-    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : moreWork(t) ? `${LIGHT[t.light]}, on what you wrote` : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
+    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : planInReview(t) && !t.more ? "its plan is being reviewed" : moreWork(t) ? `${LIGHT[t.light]}, on what you wrote` : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ])].join(", ");

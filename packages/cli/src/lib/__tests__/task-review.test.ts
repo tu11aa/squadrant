@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerCard } from "@squadrant/shared";
-import { taskReview } from "../task-review.js";
+import { planReview, taskReview } from "../task-review.js";
 
 function setup(script: string) {
   const dir = mkdtempSync(join(tmpdir(), "review-cli-"));
@@ -17,7 +17,9 @@ function setup(script: string) {
   const env = { PATH: `${bin}:${process.env.PATH}`, OUT: bin, SQUADRANT_PROJECT: "alpha", SQUADRANT_TASK: "t1", SQUADRANT_BASE: "develop", SQUADRANT_SHA: git("rev-parse", "HEAD") };
   const card = async () => ({ id: "t1", title: "Rows", text: "Show rows", doneWhen: "At most 10 rows", messages: [] }) as unknown as PlannerCard;
   const defaults = () => ({ roles: { crew: { agent: "claude", model: "sonnet" } } }) as never;
-  return { bin, run: (o: object = {}) => taskReview({ env, cwd: dir, card, defaults, crewStart: () => undefined, ...o }) };
+  const goal = async () => "Fewer rows";
+  const deps = { env, cwd: dir, card, goal, defaults, crewStart: () => undefined };
+  return { dir, bin, run: (o: object = {}) => taskReview({ ...deps, ...o }), plan: (o: object = {}) => planReview("alpha", "t1", { ...deps, ...o }) };
 }
 const answers = (text: string) => `printf '%s\\n' "$@" > "$OUT/args"; env > "$OUT/env"; printf '%s' '${JSON.stringify({ result: text })}'`;
 
@@ -49,5 +51,22 @@ describe("squadrant task review", () => {
   it("says that it is not about the work when the agent fails or takes too long", async () => {
     expect((await setup("echo 'API Error: overloaded' >&2; exit 1").run()).out).toMatch(/not made: claude did not answer: .*overloaded.*nothing about the work/);
     expect((await setup("exec sleep 30").run({ timeoutMs: 200 })).out).toMatch(/not made: .*did not answer in/);
+  });
+});
+
+describe("the review of a plan (t57)", () => {
+  const planned = (path: string) => async () => ({ id: "t1", title: "Rows", text: "Show rows", doneWhen: "At most 10 rows", goalId: "g1", holder: { role: "captain", agent: "claude", cwd: "/" }, plan: { note: "one query", path, at: 5 }, planReview: { plan: 5, state: "running", at: 1, failed: 1, missed: 0, findings: ["no limit"] }, messages: [] }) as unknown as PlannerCard;
+  it("asks the reviewer role, read-only, with the card, the goal, the plan's file and what was found before", async () => {
+    const x = setup(answers("VERDICT: FAIL\n- the plan names no limit"));
+    writeFileSync(join(x.dir, "plan.md"), "First the query, then the list.");
+    const defaults = () => ({ roles: { captain: { agent: "claude", model: "opus" }, reviewer: { agent: "claude", model: "opus" } } });
+    expect(await x.plan({ card: planned(join(x.dir, "plan.md")), defaults })).toEqual({ state: "failed", by: "claude opus", findings: ["the plan names no limit"] });
+    const args = readFileSync(join(x.bin, "args"), "utf-8");
+    for (const s of ["--tools=Read,Grep,Glob", "Fewer rows", "Done when: At most 10 rows", "one query", "First the query, then the list.", "- no limit"]) expect(args).toContain(s);
+    expect(args).not.toContain("+export const rows");
+  });
+  it("fails loudly when the agent does, so that the plan is not accepted", async () => {
+    await expect(setup("echo 'API Error: overloaded' >&2; exit 1").plan({ card: planned("/none") })).rejects.toThrow(/did not answer: .*overloaded/);
+    await expect(setup(answers("VERDICT: PASS")).plan()).rejects.toThrow("no plan that waits");
   });
 });

@@ -7,9 +7,10 @@ import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PowerState } from "../power.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
+import type { PlanReviewResult } from "../plan-review.js";
 import { OP, WED } from "./helpers.js";
 
-const YAML = "base: develop\npre-done:\n  - name: Review\n    run: \"true\"\n    review: true\ndone:\n  - name: Ship\n    run: echo $SQUADRANT_TASK >> ../shipped\n";
+export const YAML = "base: develop\npre-done:\n  - name: Review\n    run: \"true\"\n    review: true\ndone:\n  - name: Ship\n    run: echo $SQUADRANT_TASK >> ../shipped\n";
 
 export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?: number } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "auto-")));
@@ -21,9 +22,14 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
   const s = {
     now: WED, starts: [] as string[], sent: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], awake: false, battery: { onBattery: false, percent: 80 } as PowerState,
     activity: {} as Record<string, SessionActivity["activity"]>, crews: {} as Record<string, TaskRecord>,
+    /** What the fresh agent says about a plan, one after the other; the last one stays. */
+    reviews: [{ state: "passed", by: "claude opus" }] as (PlanReviewResult | string)[], reviewed: [] as string[],
+    /** The live check of a goal is played too, unless a test does it itself. */
+    playLive: true, live: [] as string[],
   };
   const host = {
-    start: async (_p: string, t: string) => { s.starts.push(t); }, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
+    start: async (_p: string, t: string) => { (card(t).checksGoal ? s.live : s.starts).push(t); },
+    planReviewCommand: (_p: string, t: string) => { s.reviewed.push(t); const r = s.reviews.length > 1 ? s.reviews.shift()! : s.reviews[0]; return typeof r === "string" ? r : `echo '${JSON.stringify({ planReview: r })}'`; }, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "busy"; }, deliver: async (_p: string, t: string, _f: string, m: string) => { s.sent.push(`${t}: ${m}`); },
     end: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; }, prState: async () => undefined, prOf: async () => undefined, prFacts: async () => undefined,
   } as unknown as PlannerHost;
@@ -38,12 +44,19 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
   const act = (a: object, by: object = OP) => { s.now += 1000; return w.planner.door("alpha", a, by); };
   const card = (id: string) => w.planner.board().tasks.find((t) => t.id === id)!;
   const run = () => w.planner.board().runs?.[0];
-  const tick = async (ms = 1000) => { s.now += ms; w.planner.tick(); await new Promise((r) => setTimeout(r, 3)); };
+  const tick = async (ms = 1000) => {
+    s.now += ms; w.planner.tick(); await new Promise((r) => setTimeout(r, 3));
+    for (const id of s.playLive ? s.live.filter((l) => !card(l).holder) : []) {
+      const evidence = join(dir, `live-${id}`); mkdirSync(evidence);
+      w.planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: `s-${id}`, cwd: root });
+      await w.planner.door("alpha", { type: "report.finished", id, note: "every line holds", liveCheck: evidence }, cap(id));
+    }
+  };
   const until = async (ok: () => boolean, what = "it") => { for (let i = 0; i < 400; i++) { if (ok()) return; await tick(); } throw new Error(`${what} did not happen: ${JSON.stringify(w.planner.board().tasks.map((t) => [t.id, t.column, t.waiting, t.parked, t.setup]))}`); };
   const cap = (id: string) => ({ role: "captain", via: "mcp", task: id });
   /** The session squadrant opened comes up in a worktree of its own. */
   const up = async (id: string, code = true) => {
-    await until(() => s.starts.includes(id), `the start of ${id}`);
+    await until(() => [...s.starts, ...s.live].includes(id), `the start of ${id}`);
     const wt = join(dir, id);
     git(root, "worktree", "add", "-q", "-b", `crew/${id}`, wt);
     if (code) { writeFileSync(join(wt, id), id); git(wt, "add", "-A"); git(wt, "commit", "-qm", id); }

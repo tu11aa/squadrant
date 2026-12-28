@@ -12,7 +12,7 @@ import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerD
 import { plannerFind } from "../lib/planner-find.js";
 import { lookForHanging } from "../lib/planner-patrol.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
-import { taskReview } from "../lib/task-review.js";
+import { planReview, taskReview } from "../lib/task-review.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -205,6 +205,8 @@ taskCommand.command("_patrol <projects...>", { hidden: true }).action(async (pro
   await new Promise<void>((r) => process.stdout.write(`${line}\n`, () => r()));
   process.exit(0);
 });
+// t57: a fresh agent reads the plan of one card. The daemon reads the line.
+hidden("_review-plan <project> <id>", async (p, id) => JSON.stringify({ planReview: await planReview(p, id) }));
 hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));
