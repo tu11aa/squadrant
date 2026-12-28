@@ -12,19 +12,24 @@ Full direction statement: [`docs/specs/2026-04-24-multi-agent-direction.md`](doc
 
 ## Repository layout
 
-Seven packages in a one-way DAG: `shared ◄ core ◄ {agents, workspaces, web} ◄ cli`, and `shared ◄ workspace-catalog ◄ cli`
+Eight packages in a one-way DAG: `shared ◄ patrol ◄ core ◄ {agents, workspaces, web} ◄ cli`, and `shared ◄ workspace-catalog ◄ cli`
 
 | Package | Owns |
 |---|---|
 | `@squadrant/shared` | Config schema, types, constants — leaf, zero internal deps |
 | `@squadrant/workspace-catalog` | Document catalog behind `squadrant workspace` (imports `shared` only) |
+| `@squadrant/patrol` | Faults of squadrant and the run that keeps it running, `squadrant patrol` (imports `shared` only) |
 | `@squadrant/core` | Daemon, state-machine, protocol, `AgentDriver` interface |
 | `@squadrant/agents` | AI driver seam: claude / codex / opencode / gemini |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier drivers |
 | `@squadrant/web` | Observability dashboard (bundled HTML/JS) |
 | `@squadrant/cli` | Commands, bin entry, daemon host — root package |
 
-Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon). See [architecture diagram](docs/diagrams/2026-08-22-squadrant-architecture.html).
+Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon) · `dist/patrol.js` (Patrol's run). See [architecture diagram](docs/diagrams/2026-08-22-squadrant-architecture.html).
+
+## A new module reports its failures (Patrol)
+
+A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing says in a comment why it is harmless. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. How it works: [docs/reference.md](docs/reference.md#patrol).
 
 ## Where data goes (#1295)
 
@@ -81,6 +86,8 @@ Every coding task in this repo (captain, crew, and direct edits) follows [`plugi
 4. **Goal-driven execution** — define verifiable success criteria before implementing
 
 ## Reporting squadrant bugs
+
+Any session tells of one with `squadrant patrol report "<what happened>"`, so that it is in Patrol's list whether or not it is filed.
 
 **Captain** (interactive — can search, decide, and file): If you or a crew hit an error or behavior that looks like a defect in *squadrant itself* — a `squadrant`/`squadrantd` command throwing a stack trace through `dist/`/`packages/`, a daemon/socket crash (`ECONNREFUSED`/`EADDRINUSE`), an `ENOENT` or wrong path in a path squadrant computed, a state-machine invariant throw, or a lifecycle signal that should have fired and didn't — and it is **not** one of the noise cases below, then search `tu11aa/squadrant`:
 

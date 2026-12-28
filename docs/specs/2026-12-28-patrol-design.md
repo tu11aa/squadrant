@@ -1,0 +1,68 @@
+# Patrol: find faults in squadrant and heal them
+
+Date: 2026-12-28. Status: accepted. Part 1 is built. Issue #1371, epic #1375.
+
+## Why
+
+The operator should not spend time telling agents to fix squadrant. Today a fault costs that time three times: somebody has to notice it, dig for the cause, and wait for a release. Failures have no common place; many are swallowed; a daemon that crash-loops alerts nobody.
+
+## Goals
+
+1. Every fault of squadrant ends up in one list, also the silent ones, without duplicates.
+2. A fault with a known cause and a safe fix is fixed, merged and running without a word from the operator.
+3. The operator is asked only when the cause is unknown or the fix is dangerous.
+4. squadrant keeps running meanwhile: a restart or the last good build first, the fix after.
+
+Not goals: faults in the code of other projects; old bug tickets; a Logs or Config page; a registration contract for modules (#1376).
+
+It fails, even when it works, if: a quiet day costs tokens; Patrol goes down with what it watches, or a bad fix leaves the machine without a daemon; logs or names of other projects end up in a ticket; one fault gets two tickets or the same fix is tried again and again; something Patrol decided is recorded as the operator's word.
+
+## Decisions
+
+- Two planner modes, Manual and Automatic. Patrol is a switch of its own, on by default, in both. Automatic needs it on.
+- Patrol is its own package with its own tab, and covers every failure in squadrant.
+- A script collects; each fault gets its own healer session. Nothing runs all the time. Logs stay on the machine.
+- The script runs outside the daemon (a launchd job, every minute), so that it sees a daemon that is down.
+- Before a ticket: look for an existing one, gather evidence, find the cause. No cause: say so and fix nothing.
+
+## Collecting
+
+`reportFault` in `shared` writes one file into the inbox. It needs no daemon and never throws. Each run reads the inbox, the planner's failure events, the incidents and new lines of the daemon log, asks whether the daemon answers, and every 30 minutes looks for hanging work.
+
+Not a fault: the machine asleep or offline, the model API, rate limits, a feature that is off, a wrong argument, a red test. A crash, a lost message, a lost report or a failed step counts at once; anything else at the third time within 24 hours. A fingerprint (module, kind of error, place in the code, without ids, paths and numbers) keeps one record per problem.
+
+## Keeping squadrant running
+
+| Seen | Workaround |
+|---|---|
+| The daemon does not answer in two runs in a row | restart it |
+| Three starts in five minutes, or the restart did not help, after an update in the last 24 hours | install the build that ran before |
+| A session is gone, a step failed, a message was not delivered | reopen, retry, send again |
+
+If that does not help, the operator gets a notice that does not go through the daemon. At most two restarts per occurrence. A daemon that is not registered, a sleeping machine and an update under way are left alone.
+
+## Healing one fault (part 2)
+
+A card and a healer session in its own worktree. Evidence, the same problem elsewhere, the cause with file and line, a ticket with cleaned evidence, a plan with a safe or dangerous verdict. Safe: build, verify, live check, review, merge. Patrol accepts plans and says done only for cards it made, as "Patrol". One healer at work, five a day, two attempts.
+
+**Dangerous** (one is enough; waits for the operator): deletes or rewrites what the operator made or needs; changes who may approve or allow something; touches how Patrol decides, updates or starts the daemon; publishes, releases, force-pushes, spends money or handles secrets; changes how something is meant to work; adds a dependency; no test proves the fix; more than 300 changed lines without tests.
+
+## The switch, the tab, the agents
+
+One switch for the machine. Off: nothing is collected, healed or updated; a project on Automatic goes to Manual after a confirmation. The tab has Faults and Settings, "Run now", a search over all days (newest 50) and a range of 30 days at most. CLI for every agent; MCP tools `patrol_status` and `patrol_do`. Another project's evidence is not shown to an agent.
+
+## Parts
+
+| Part | What |
+|---|---|
+| 1 | The package, the switch and two modes, `reportFault` and the sources, fingerprints, the launchd job with restart, reopen, retry, resend, the tab |
+| 2 | The healer, up to the merge, and the report |
+| 3 | Every module and every place that swallows an error reports it or says why it is harmless |
+| 4 | Updating this machine, the job's own copy of the build, taking a build back |
+| 5 | `heal`, the status observer and the watchdog's alarms move into Patrol |
+
+## Part 1 as built
+
+- `@squadrant/patrol` imports `shared` only; the CLI host hands in the daemon, launchd, records and mailbox.
+- Hanging cards are looked for by the run and checked and repaired by the daemon, so the planner's records keep one writer.
+- How it behaves in detail: [reference](../reference.md#patrol).
