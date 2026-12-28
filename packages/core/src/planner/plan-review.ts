@@ -54,7 +54,7 @@ export const planInReview = (t: PlannerTask): boolean => t.stage === "planning" 
 type PlanStep = { do: "accept" | "review" } | { do: "park"; reason: string };
 /** What automatic mode does with a plan that waits. */
 export function planStep(t: PlannerTask, now: number): PlanStep | undefined {
-  const r = reviewOf(t), says = r?.findings?.join(" ") ?? "";
+  const r = reviewOf(t), says = (r?.findings?.join(" ") ?? "").replace(/\.+$/, "");
   switch (r?.state) {
     case "running": return undefined;
     case "passed": return { do: "accept" };

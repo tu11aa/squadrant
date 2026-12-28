@@ -777,7 +777,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.revise-plan": {
         if (t.stage !== "planning" || !t.plan) throw new Error(`${t.id} has no plan waiting`);
         delete t.plan; delete t.more;
-        tell("plan-revise", `${whoDid(by)} wants the plan changed:\n\n${a.comment}`);
+        tell("plan-revise", `${whoDid(by)} wants the plan changed:\n\n${a.comment}${byMode(by) ? "\n\nChange the plan, or say in it why a finding is wrong, and report it ready again." : ""}`);
         save(t, "plan.revise", `Plan sent back: ${a.comment}`, by);
         return { message: `Plan of ${t.id} sent back.`, task: t };
       }
@@ -1756,7 +1756,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       const next = { plan, state: r.state, at: deps.now(), failed: now.failed + (r.state === "failed" ? 1 : 0), missed: now.missed + (r.state === "missed" ? 1 : 0), ...(r.by ? { by: r.by } : {}), ...(r.findings ? { findings: r.findings } : {}) };
       t.planReview = r.state === "passed" ? { ...next, failed: 0, missed: 0 } : next;
       if (r.state === "failed" && next.failed < MAX_PLAN_REVIEWS) {
-        taskAction(t, { type: "task.revise-plan", id, comment: `A fresh agent${by ? ` (${r.by})` : ""} reviewed it before it is accepted, and found:\n- ${says}\n\nChange the plan, or say in it why a finding is wrong, and report it ready again.` }, AUTOMATIC, effects);
+        taskAction(t, { type: "task.revise-plan", id, comment: `A fresh agent${by ? ` (${r.by})` : ""} reviewed it before it is accepted, and found:\n- ${says}` }, AUTOMATIC, effects);
         return effects;
       }
       const words = { passed: "passed", failed: `turned down ${next.failed} times. Last: ${says}`, operator: `only the operator may accept it: ${says}`, missed: `no answer (try ${next.missed} of ${MAX_PLAN_REVIEWS}): ${says}` }[r.state];

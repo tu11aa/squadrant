@@ -56,12 +56,12 @@ describe("a plan on Automatic", () => {
     const x = await planning(); x.s.reviews = [FAIL, PASS];
     await x.plan();
     await x.until(() => !x.card("t1").plan, "the plan sent back"); await x.tick(); await x.tick();
-    expect(x.s.sent.at(-1)).toMatch(/^t1: Automatic mode wants the plan changed:[^]*claude opus[^]*- no limit is named/);
+    expect(x.s.sent.at(-1)).toMatch(/^t1: Automatic mode wants the plan changed:[^]*claude opus[^]*- no limit is named\n\nChange the plan, or say/);
     expect(x.card("t1")).toMatchObject({ stage: "planning", planReview: { state: "failed", failed: 1 } });
     await x.plan("at most 10");
     await x.until(() => x.card("t1").stage === "progress", "the second plan accepted");
     await x.report("t1"); await x.until(() => !!x.run()?.endedAt, "the end of the run");
-    expect(readFileSync(x.run()!.report!, "utf-8")).toMatch(/### Failed and sent back\n\n- t1 "Card 1": sent back 1 time\n {2}- Plan sent back: .*no limit is named/);
+    expect(readFileSync(x.run()!.report!, "utf-8")).toMatch(/### Failed and sent back\n\n- t1 "Card 1": sent back 1 time\n {2}- Plan sent back: .*no limit is named\n/);
   });
   it("turned down three times is the operator's, with the plan still there; after their word it is reviewed again", async () => {
     const x = await planning(); x.s.reviews = [FAIL];
