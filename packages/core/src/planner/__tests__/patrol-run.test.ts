@@ -18,6 +18,8 @@ function setup() {
   const root = mkdtempSync(join(tmpdir(), "planner-patrol-"));
   const s = {
     now: WED, command: prints([]), ran: 0, calls: [] as string[], operator: [] as string[], commander: [] as string[], taken: true,
+    /** The commander is being compacted: a message to it waits. */
+    compacting: undefined as Promise<unknown> | undefined,
     activity: { "captain:alpha": "idle" } as Record<string, SessionActivity["activity"]>,
   };
   const host: PlannerHost = {
@@ -33,6 +35,7 @@ function setup() {
     crew: () => undefined, activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now - 5 * MIN } : undefined),
     bind: () => {}, host: () => host, intoRole: () => {},
     toCommander: async (_p, t) => { s.commander.push(t); return s.commander.length; }, commanderTook: async () => s.taken,
+    wakeCommander: async (_p, t) => { await s.compacting; s.commander.push(t); return s.commander.length; },
     toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: () => {}, crewTier: () => "alert_only",
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
@@ -163,6 +166,24 @@ describe("what a patrol does with its findings", () => {
     await x.tick(); await x.tick(2 * MIN);
   };
 
+  it("answers the run at once while the commander is being compacted, and tells it once", async () => {
+    const x = setup();
+    await x.card();
+    await on(x);
+    await tried(x);
+    let compacted = () => {};
+    x.s.compacting = new Promise<void>((ok) => { compacted = ok; });
+    x.s.now += 1000;
+    const look = () => Promise.race([x.planner.patrolFindings(x.s.command as never), new Promise((ok) => setTimeout(() => ok("still waiting"), 200))]);
+    expect(await look()).toMatchObject([{ task: "t1", cause: "no-report", repaired: false }]);
+    expect(await look()).toMatchObject([{ task: "t1", cause: "no-report" }]);
+    expect(x.told()).toEqual([]);
+    compacted();
+    await flush();
+    expect(x.told()).toHaveLength(1);
+    await x.run();
+    expect(x.told()).toHaveLength(1);
+  });
   it("parks them in Automatic when the commander did not take the message", async () => {
     const x = setup();
     await x.card();

@@ -1,6 +1,6 @@
 // t35: what becomes of what a patrol finds. The looking is Patrol's own run; what comes back is checked against the
 // records again here, and repaired through the same door as everything else.
-import type { PlannerBoard, PlannerPatrolCause, PlannerPatrolView } from "@squadrant/shared";
+import { reportFault, type PlannerBoard, type PlannerPatrolCause, type PlannerPatrolView } from "@squadrant/shared";
 import { findings, repairOf, type CardFacts, type Finding, type PatrolFacts } from "@squadrant/patrol";
 import type { PlannerStore } from "./store.js";
 
@@ -49,6 +49,8 @@ export function createPatrol(deps: PatrolDeps) {
 
   const dialogs = new Map<string, { text: string; since: number }>();
   let lastTick = 0, awakeSince = 0;
+  /** Projects whose commander is about to get a message. */
+  const waking = new Set<string>();
 
   function tick(): void {
     const now = deps.now();
@@ -108,15 +110,26 @@ export function createPatrol(deps: PatrolDeps) {
 
     if (send.length) {
       if (!deps.commanderUp(project)) { if (parks) for (const { f } of send) park(f.task); }
-      else {
-        const seq = await deps.toCommander(project, message(project, send));
-        patched(project, { sent: { ...(typeof seq === "number" ? { seq } : {}), cards: send.map(({ f }) => ({ task: f.task, cause: f.cause })) } });
-        for (const { f } of send) deps.told(project, f.task, f.cause);
-      }
+      else if (!waking.has(project)) void tell(project, send);
     }
     patched(project, { at: deps.now(), last: { found: found.length, repaired, left } });
     if (found.length) store.append({ at: deps.now(), project, kind: "patrol.ran", text: `Patrol: ${found.length} found, ${repaired} repaired by script, ${left.length} left`, by: PATROL });
     return done;
+  }
+
+  /** The run does not wait for this: a commander with a large context is compacted first, which takes minutes. */
+  async function tell(project: string, send: { f: Finding; tries: number }[]): Promise<void> {
+    waking.add(project);
+    try {
+      const seq = await deps.toCommander(project, message(project, send));
+      patched(project, { sent: { ...(typeof seq === "number" ? { seq } : {}), cards: send.map(({ f }) => ({ task: f.task, cause: f.cause })) } });
+      for (const { f } of send) deps.told(project, f.task, f.cause);
+    } catch (error) {
+      deps.log(`planner: the commander of ${project} was not told what the patrol found: ${(error as Error).message}`);
+      reportFault({ area: "messages", what: "the commander was not told what a patrol found", error, project, first: true });
+    } finally {
+      waking.delete(project);
+    }
   }
 
   function message(project: string, send: { f: Finding; tries: number }[]): string {

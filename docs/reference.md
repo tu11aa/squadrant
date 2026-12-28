@@ -1154,7 +1154,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 
 ##### Hanging cards
 
-[Patrol](#patrol) looks for hanging cards in every project that runs the commander, on Manual too: every `defaults.patrolEveryMinutes`, at once when it is overdue after a wake, and on "Run now" (`squadrant task patrol`, action `patrol.run`: the operator and the commander; refused while Patrol is off). The looking is Patrol's own run: it asks the daemon what only it knows (`patrol-facts`), reads the board, the process list, when each session last wrote its transcript (Claude) and GitHub, and hands the findings back (`patrol-findings`). The daemon checks each one against the record again before anything is done (`planner/patrol-run.ts`; the rules are in `@squadrant/patrol`).
+[Patrol](#patrol) looks for hanging cards in every project that runs the commander, on Manual too: every `defaults.patrolEveryMinutes`, at once when it is overdue after a wake, and on "Run now" (`squadrant task patrol`, action `patrol.run`: the operator and the commander; refused while Patrol is off). The looking is Patrol's own run: it asks the daemon what only it knows (`patrol-facts`), reads the board, the process list, when each session last wrote its transcript (Claude) and GitHub, and hands the findings back (`patrol-findings`). The daemon checks each one against the record again before anything is done (`planner/patrol-run.ts`; the rules are in `@squadrant/patrol`). It answers the run at once; the message to the commander follows by itself, as a large commander is compacted first.
 
 | Finding | What a script does first, at most twice per card and cause | Then |
 |---|---|---|
