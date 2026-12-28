@@ -4,6 +4,7 @@
 // and core-internal modules. The algorithm is IDENTICAL to the prior crew.ts
 // implementation — zero behavior change.
 
+import { reportFault } from "@squadrant/shared";
 import { fallsBackToPane, describeOutcome } from "./control-channel.js";
 import type { ControlChannel, ControlChannelMode } from "./control-channel.js";
 
@@ -431,6 +432,7 @@ async function runCodexInteractiveSpawn(o: {
  *  report ✔. The brief was never sent (sendFirstTurn refused). */
 async function failAgentNotStarted(deps: Pick<CrewSpawnDeps, "emitEvent">, project: string, id: string, name: string, agent: string): Promise<never> {
   const error = `agent '${agent}' did not start in the crew pane; first turn was not sent`;
+  reportFault({ area: "crews", what: "a crew did not start: its agent never came up in the pane", project, task: id, first: true });
   await deps.emitEvent?.(project, { type: "task.failed", id, error }).catch(() => {});
   throw new Error(`Crew '${name}': ${error}. Check that '${agent}' launches, then re-spawn.`);
 }

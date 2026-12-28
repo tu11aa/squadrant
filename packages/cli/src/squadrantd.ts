@@ -30,7 +30,7 @@ import type { PaneRef, TaskRecord, ControlEvent } from "@squadrant/shared";
 import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerSource,
          ClaudePeerRegistrySource, ClaudeActivityAdapter, createOpencodeFactAdapter, syncShippedOpencodeSkills } from "@squadrant/agents";
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
-import {
+import { reportFault,
   loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
@@ -742,6 +742,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
 function logCrashMarker(kind: "uncaughtException" | "unhandledRejection", err: unknown): void {
   const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
   process.stderr.write(`[squadrantd] ${new Date().toISOString()} ${kind} pid=${process.pid} error=${message}\n`);
+  reportFault({ area: "daemon", what: `the daemon crashed: ${kind}`, error: err, first: true });
   const stateRoot = defaultStateRoot();
   writeExitMarker(stateRoot, {
     ts: new Date().toISOString(),

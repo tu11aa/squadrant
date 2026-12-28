@@ -33,7 +33,7 @@ import {
   type SquadrantAutoGate,
   type SquadrantAutoGateDeps,
 } from "@squadrant/core";
-import {
+import { reportFault,
   DAEMON_SOCK_PATH,
   DEFAULT_CONFIG_PATH,
   GATE_MODES,
@@ -208,8 +208,9 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
     if (ev) {
       try {
         await deps.sendEvent(project, ev);
-      } catch {
+      } catch (error) {
         // Daemon down: do NOT block claude. Hook contract requires exit 0.
+        reportFault({ area: "gate", what: "a permission signal was lost", error, project, task: taskId, first: true });
       }
     }
   }

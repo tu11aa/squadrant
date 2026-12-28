@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { ensureRuntimeSynced, linkEntrySkills, readConfigFileSync, writeConfigFileSync, isolatedConfigDir, runtimeDir } from "@squadrant/shared";
 import { ensureDaemon, isOperatorInitiatedCommand, isReadOnlyCrewCommand, isReadOnlyTopLevelCommand, isHookInvocation } from "@squadrant/core";
 import { syncShippedOpencodeSkills } from "@squadrant/agents";
+import { cliFailure } from "./lib/cli-failure.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { updateCommand } from "./commands/update.js";
 import { initCommand } from "./commands/init.js";
@@ -239,5 +240,5 @@ program.addCommand(goalCommand);
 
 program.parseAsync().catch((e) => {
   process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
-  process.exit(1);
+  process.exit(cliFailure(process.argv, e));
 });

@@ -12,7 +12,7 @@ import { reloadDaemonConfig } from "./config-reload.js";
 import { parseSubmitTarget, parseSubmitText } from "../plugin-control/submit.js";
 import { parseThreadRef } from "../plugin-control/thread-rpc.js";
 import { plannerRequest } from "../planner/requests.js";
-import { captainTabTitle } from "@squadrant/shared";
+import { reportFault, isCrash, captainTabTitle } from "@squadrant/shared";
 import { tabOf } from "../planner/board.js";
 import { slotRoleOf } from "../daemon-config.js";
 
@@ -50,8 +50,7 @@ export function createServer(
     return (t && tabOf(t)) ?? key;
   };
 
-  return startServer(ctx.sockPath, {
-    handler: async (msg: any) => {
+  const handle = async (msg: any): Promise<unknown> => {
       // A malformed record would be stored and then break every sweep that reads it.
       if (msg.kind === "dispatch") assertDispatchRecord(msg.record);
       if (msg.kind === "seed") { store.put(msg.record); return { ok: true }; }
@@ -209,6 +208,17 @@ export function createServer(
         return ctx.routerService?.usage(msg.project as string) ?? null;
       }
       return ctx.d.handle(msg);
+  };
+
+  return startServer(ctx.sockPath, {
+    handler: async (msg: any) => {
+      try {
+        return await handle(msg);
+      } catch (error) {
+        // A refusal is an answer to the one who asked; a programming or system error is a fault.
+        if (isCrash(error)) reportFault({ area: "daemon", what: `a request to the daemon failed: ${String(msg?.kind)}`, error, first: true });
+        throw error;
+      }
     },
     onAttach: (conn, frame) => {
       let set = attachConns.get(frame.taskId);
