@@ -190,6 +190,10 @@ export function buildDaemonPath(shellPath: string): string {
  * headless `spawn` failed `ENOENT` in the real deployment (shell tests + fake
  * spawn hid it). We bake the installing process's PATH into the plist so the
  * daemon and its spawned crew children resolve the provider binaries.
+ *
+ * ProcessType (t47): unset means "Standard", which launchd runs at a lower CPU
+ * priority than anything started from a terminal. While tests and builds filled
+ * the machine the daemon answered later than its callers wait, and looked down.
  */
 export function renderPlist(nodeBin: string, daemonEntry: string, pathEnv = ""): string {
   const logPath = daemonLogPath(); // #983 6a: XDG state, was ~/.config/squadrant
@@ -204,6 +208,7 @@ export function renderPlist(nodeBin: string, daemonEntry: string, pathEnv = ""):
   <dict><key>PATH</key><string>${xmlEscape(pathEnv)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>StandardErrorPath</key><string>${xmlEscape(logPath)}</string>
   <key>StandardOutPath</key><string>${xmlEscape(logPath)}</string>
@@ -361,12 +366,12 @@ function computeDaemonDrift(nodeBin: string): DaemonDrift {
 /**
  * Pure: why the plist drifted, for the restart attribution line. `version` =
  * same install path with a different `<name>@<version>` segment, `path` = a
- * different daemon entry or node binary, `plist` = env-only (PATH) change.
+ * different daemon entry or node binary, `plist` = anything else in it (PATH, priority).
  */
 export function describeDrift(drift: Pick<DaemonDrift, "current" | "desired" | "changed" | "programChanged">): string {
   if (!drift.changed) return "none";
   if (drift.current === null) return "plist missing";
-  if (!drift.programChanged) return "plist (PATH/env only)";
+  if (!drift.programChanged) return "plist (settings only)";
   const was = parseProgramArgs(drift.current);
   const now = parseProgramArgs(drift.desired);
   if (!was || !now) return "path (program args unparseable)";
@@ -428,15 +433,24 @@ export function parseLaunchctlStderrPath(printOutput: string): string | null {
   return m ? m[1].trim() : null;
 }
 
+/** What launchd made of ProcessType when it loaded the service: `daemon` (none set), `interactive`, … */
+export function parseLaunchctlSpawnType(printOutput: string): string | null {
+  const m = printOutput.match(/^\s*spawn type = (\S+)/m);
+  return m ? m[1] : null;
+}
+
+/** `launchctl print` of the service, or "" if not loaded. */
+function printLoadedService(target: string): string {
+  try {
+    return execFileSync("launchctl", ["print", target], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
+}
+
 /** The daemon log path launchd is currently writing, or null if not loaded. */
 export function loadedDaemonLogPath(target: string): string | null {
-  try {
-    return parseLaunchctlStderrPath(
-      execFileSync("launchctl", ["print", target], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }),
-    );
-  } catch {
-    return null;
-  }
+  return parseLaunchctlStderrPath(printLoadedService(target));
 }
 
 /**
@@ -787,14 +801,18 @@ export function reregisterDaemon(
     // already start the new instance — see forceKickstartAndVerify's #751 note.
     const pidBeforeReconcile = getDaemonPid(drift.target);
     // #983 6a: launchd only re-reads StandardErrorPath on bootstrap, so a
-    // service still logging to the pre-move path needs the bootout too.
-    const loadedLog = loadedDaemonLogPath(drift.target);
+    // service still logging to the pre-move path needs the bootout too. The
+    // same goes for ProcessType (t47).
+    const loaded = printLoadedService(drift.target);
+    const loadedLog = parseLaunchctlStderrPath(loaded);
     const logMoved = loadedLog !== null && loadedLog !== daemonLogPath();
+    const loadedType = parseLaunchctlSpawnType(loaded);
+    const typeChanged = loadedType !== null && loadedType !== "interactive";
     logRestartTrigger(
       "reregister+kickstart-k",
-      `heal daemon; drift=${describeDrift(drift)}${logMoved ? `; log moved ${loadedLog} -> ${daemonLogPath()}` : ""}`,
+      `heal daemon; drift=${describeDrift(drift)}${logMoved ? `; log moved ${loadedLog} -> ${daemonLogPath()}` : ""}${typeChanged ? `; process type ${loadedType} -> interactive` : ""}`,
     );
-    reconcilePlistAndService({ ...drift, programChanged: drift.programChanged || logMoved });
+    reconcilePlistAndService({ ...drift, programChanged: drift.programChanged || logMoved || typeChanged });
     const result = forceKickstartAndVerify(drift.target, { ...kickstartOpts, pidBefore: pidBeforeReconcile });
     if (!result.restarted) {
       throw new Error(

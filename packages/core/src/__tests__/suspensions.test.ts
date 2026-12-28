@@ -70,6 +70,29 @@ describe("suspension clock (#1112)", () => {
     expect(clock.list()).toEqual([]);
   });
 
+  it("logs a late heartbeat with the load average, and says nothing about one on time", () => {
+    const lines: string[] = [];
+    const { clock, adv } = make({ log: (m) => lines.push(m), readOs: () => ({ sleepMs: 1, wakeMs: 2 }), loadAvg: () => 60.31 });
+    adv(9_000); clock.tick(); // the first one also holds the daemon's start
+    adv(6_900); clock.tick();
+    expect(lines).toEqual([]);
+    adv(8_200); expect(clock.tick()).toEqual({ kind: "none" });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^heartbeat 3\.2s late \(load average 60\.3 on \d+ cores\)/);
+    expect(clock.list()).toEqual([]);
+  });
+
+  it("does not call a short sleep a late heartbeat, nor a gap the OS cannot explain", () => {
+    const lines: string[] = [];
+    const start = 1_000_000;
+    for (const readOs of [() => ({ sleepMs: start + 8_000, wakeMs: start + 20_000 }), () => null]) {
+      const { clock, adv } = make({ log: (m) => lines.push(m), readOs });
+      adv(5_000); clock.tick();
+      adv(20_000); clock.tick();
+    }
+    expect(lines).toEqual([]);
+  });
+
   it("falls back to the tick gap alone when the OS cannot answer", () => {
     const { clock, adv } = make({ readOs: () => null });
     adv(10 * MIN); clock.tick();

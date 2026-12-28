@@ -1365,7 +1365,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **Done with steps.** When the project has a [Done workflow](#before-review-and-what-done-does), the dialog lists its steps first, every time, with "Just mark done" beside it; when they cannot run it says why. The card then stands dashed in Done with each step, its state and who does it; before review it stands the same way in "Waiting for you". A step that failed sends the card back to In progress with a box that says what stopped, who was told and which failure in a row it is; after a failed Done it also says that Done goes on by itself. Only a step that stays with the operator moves the card to "Waiting for you" with "Try again", "Redo" and "Just mark done" (which leaves the other steps out). A report the local gate refused shows as "Local gate: not yet" with what is missing. A finished card shows what was checked: evidence, CI, the live check or the reason why there was none.
 
-**On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab". When there are no options to pick, the card says why in one line. Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
+**On a card** you answer a question, accept or send back a plan, tick, send back or drop finished work, retry a failed start and resume a lost session. An open dialog in a **crew's** tab shows its options as buttons, and the pick is typed into the dialog. An answer or a pick is refused when the session asks something else by then. For a captain's dialog the card has "Go to its tab"; further clicks on it are ignored until the first is answered. When there are no options to pick, the card says why in one line. Children show on the board with the step of their parent's plan; "Parents only" hides them, and a parent then carries the question of its child.
 
 **Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards. A goal with [a plan](#the-plan-of-a-goal-1342) has a mark per phase (finished, in work, can start, waits) and a button that starts the phase that can start; its cards say "phase 2", and their drawer has a Phase picker under the goal.
 
@@ -2352,6 +2352,14 @@ Every CLI path that restarts, re-registers or kickstarts the launchd daemon appe
 ```
 
 Sources: `squadrant heal daemon`, `heal captain`, `config set <boot-cached key>` / `telegram setup` (all `kickstart -k`; `projects add` and `config set projects.*` no longer restart — see [Live config reload](#live-config-reload)), and `ensureDaemon` when it finds plist drift. A no-drift `ensureDaemon` only does a plain `kickstart`, which cannot restart a running daemon, and is not logged. The full trigger list is in [the restart audit](specs/2026-10-26-daemon-restart-audit.md).
+
+### CPU priority of the daemon
+
+The launchd entry sets `ProcessType` to `Interactive`, so the daemon (and what it starts, such as the dashboard) runs at the same CPU priority as a program started from a terminal. Without the key launchd treats a job as "Standard" and gives it less CPU than the tests, builds and agents beside it: on a full machine the daemon then answered later than the 5 s its callers wait, and looked down while it was running.
+
+launchd reads the key only when the job is loaded. `squadrant heal daemon` (which `squadrant update` runs too) unloads and loads the job when the loaded one still has another type, and its restart line says `process type daemon -> interactive`. An implicit `ensureDaemon` only rewrites the plist and leaves the running daemon alone. Check it with `launchctl print gui/$(id -u)/com.squadrant.daemon | grep "spawn type"`.
+
+A heartbeat of the daemon that comes more than 2 s late leaves one line in the daemon log: `heartbeat 3.2s late (load average 60.3 on 10 cores) — answers were as late`. A gap that holds an OS sleep is not logged, nor one the OS cannot explain (non-macOS).
 
 ### Live config reload
 
