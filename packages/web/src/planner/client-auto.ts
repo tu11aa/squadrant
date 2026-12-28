@@ -26,7 +26,7 @@ function viewNav(){var all=grp().projects,p=setProj(),m=MODES[modeOf(p)],more=al
 // ── the marks on the board ──
 function autoMarks(c){var o='';
  if(c.decided&&c.decided.length)o+='<span class="b k auto" title="'+esc(c.decided.map(function(d){return d.choice+' → '+d.picked;}).join('\n'))+'">'+plural(c.decided.length,'choice')+' made for you</span>';
- if(c.unsure&&!ended(c))o+=c.finished&&!going(c)?'<span class="b k built" title="'+esc(c.unsure.why)+'">built locally, not sure</span>':'<span class="b warn" title="'+esc(c.unsure.why)+'">not sure</span>';
+ if(c.unsure&&!ended(c))o+=c.finished&&!going(c)&&!c.more?'<span class="b k built" title="'+esc(c.unsure.why)+'">built locally, not sure</span>':'<span class="b warn" title="'+esc(c.unsure.why)+'">not sure</span>';
  if(c.parked&&!ended(c))o+='<span class="b warn" title="'+esc(c.parked.reason)+'">parked</span>';
  return o;}
 /** Not the question once more, when that is why it is parked. */
@@ -45,7 +45,7 @@ function phaseMarks(g){return g.phases?'<div class="phs">'+g.phases.map(function
  return '<span class="ph '+p.state+'" title="Phase '+p.n+': '+esc(p.cards.map(function(c){return c.id+' '+c.title;}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>':'';}
 /** Where a goal of the run is, in one sentence. */
 function runState(g){var r=runOf(g.scope),cards=runCards(g),parked=cards.filter(function(c){return c.parked&&!ended(c);}),n=(g.phases||[]).length,at=(g.phases||[]).filter(function(p){return p.cards.some(function(c){var k=M.by[c.project+'/'+c.id];return k&&k.stage!=='done';});})[0];
- var local=cards.filter(function(c){return c.unsure&&c.finished&&!ended(c)&&!going(c);}),safer=g.run.saferSince?'the safer plan, one card at a time':'';
+ var local=cards.filter(function(c){return c.unsure&&c.finished&&!ended(c)&&!going(c)&&!c.more;}),safer=g.run.saferSince?'the safer plan, one card at a time':'';
  if(cards.length&&cards.every(function(c){return c.stage==='done';}))return {cls:'good',icon:'check',text:'through: '+plural(n,'phase')};
  if(!g.run.goAt)return !n?{cls:'warn',icon:'hand',text:'has no plan yet',more:'Tell the commander to plan it. The goals behind it go on.'}:{cls:'warn',icon:'clock',text:'waits for your go'+(g.run.waitsUntil?': <span data-left="'+g.run.waitsUntil+'">'+timeLeft(g.run.waitsUntil)+'</span> left, then the safer plan starts':''),go:1};
  if(r&&!r.endedAt&&r.active===g.id)return {cls:'k run',icon:'play',text:'running'+(safer?' '+safer:'')+': phase '+(at?at.n:n)+' of '+(n?g.phases[n-1].n:0),cards:parked};

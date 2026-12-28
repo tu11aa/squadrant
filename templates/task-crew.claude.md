@@ -30,6 +30,8 @@ Work without commits (research, a plan) needs none of this.
 
 **A step for you.** A project's step can be an instruction for your session, before review or at Done. The message says which. Do only that, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
 
+**More work after your report.** When the operator types here while your finished report waits, the card is at work again by itself, and you are told so with their words. Is it more work: first bring the card's title and text up to what the task is now (`task.edit`; keep what still holds), then do it and report again. A finished report is refused until the card was edited; when title and text still fit, send the same title. "Done when" is not yours to change: when it does not fit any more, say so in your report. Is it only a question: answer it and end your turn, and the card waits again with the same report.
+
 Whatever the operator types here counts as the answer to your open question. If they only asked something back, answer them and report the question again.
 
 **Only the operator says "done".** You say "finished". Merging and marking a PR ready are the operator's too, unless a step of Done hands it to you.

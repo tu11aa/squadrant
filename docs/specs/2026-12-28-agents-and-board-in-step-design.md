@@ -1,6 +1,6 @@
 # Keeping agents and the board in step (#1318)
 
-Date: 2026-12-28. Status: design. Fills the gap the [planner board spec](2026-12-24-planner-board-design.md) left open: "what happens while a session and the board disagree".
+Date: 2026-12-28. Status: built. Fills the gap the [planner board spec](2026-12-24-planner-board-design.md) left open: "what happens while a session and the board disagree".
 
 ## Why
 
@@ -31,7 +31,7 @@ The daemon can see **that** something was typed and **whether** the work changed
 New field on the task, `more: { at, words, edited? }`. It is set when one of these reaches a card that has a finished report, a plan that waits, or a stopped step:
 
 - a prompt the operator typed, or an answer they gave in the question dialog (`operatorTyped`; what counts as typed does not change);
-- a message the operator or the commander sent with `task.tell`.
+- a message the operator or the commander sent with `task.tell`, or with `task.resume` to a closed session.
 
 While it is set:
 
@@ -39,7 +39,7 @@ While it is set:
 - automatic mode does not accept or say done, and the next phase of a goal does not start on it;
 - "done" and "yes" work as before, because what they need is still there.
 
-Not set while the steps of Done run without a failure: the operator's word is being carried out.
+It is set while steps before review run, too; no further one starts until it is settled. Not set while the steps of Done run without a failure, as the operator's word is being carried out, nor while a step before review waits for the session.
 
 A finished crew's own record is reopened (`reopenCrew`), so that its next question or report counts.
 
@@ -57,18 +57,19 @@ When the session is idle after the last words, with nothing pending (message, qu
 | The card was edited, or the branch moved, or files are uncommitted | The finished report and a stopped run are taken back. The card stays in "In progress", and the session is asked once to report. If it stays silent the card is "Waiting for you: silent", for a crew too |
 | A plan | The mark goes and the plan waits again, or the new one does |
 
-Work without code has no commit to compare, so there only the edit counts.
+Work without code is compared with the commit its own worktree was on. In the project's main checkout, where a change may be anybody's, only the edit counts.
 
 ### Title and text
 
-A finished report, or a crew's done signal, is refused while the mark is set and the card was not edited since. The refusal quotes the operator's words. When the scope did not change, a `task.edit` with the same title is enough: it is the session's statement that it looked. "Done when" stays the operator's and the commander's to set; when it no longer fits, the session says so in its report.
+A finished report, or a crew's done signal, is refused while the mark is set and the card was not edited since. The refusal quotes the operator's words. When the scope did not change, a `task.edit` with the same title is enough: it is the session's statement that it looked. An answer to the session's own question needs no second edit. A title edited by somebody else does not count: the operator may be fixing a typo. Only a Claude session is held to it, since no other agent can say which card it holds. "Done when" stays the operator's and the commander's to set; when it no longer fits, the session says so in its report.
 
 "Send back" (`task.redo`) already moves the card. Its message now also asks for the title and text, without the refusal: a redo is mostly the same scope done better.
 
 ## 2. Back to the backlog closes the session
 
-- A session at work is asked to stop at a safe point, as now, and is closed when that turn is over. An idle one is closed at once. A captain that moves its own card is closed after its turn.
+- A session at work is asked to stop at a safe point, as now, and is closed when that turn is over. An idle one is closed at once, and one with an open dialog, which nobody would answer. A captain that moves its own card is closed after its turn.
 - It is a close, not an end: tab and session go; worktree, branch, record and conversation stay. Starting the card again reopens the same conversation, as today.
+- Reopening a done or dropped card is a move to the backlog too: a session that is still open is closed, with its worktree kept.
 - A session in a tab the operator opened is not closed. The reply says so.
 - Open children of a captain's card that are not finished go to the backlog with it, by the same rule: nobody would be there to take their reports. When the captain starts again it is told which ones.
 - Starting the card again before the close happened calls it off; one that is under way is finished first, then the session is reopened.

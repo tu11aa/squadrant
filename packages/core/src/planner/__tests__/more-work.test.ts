@@ -8,7 +8,7 @@ import type { ControlEvent, PlannerActor, PlannerCheck, SquadrantConfig, TaskRec
 import type { SessionActivity } from "../../session-activity.js";
 import { workChanged } from "../finish-check.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
-import { taskText } from "../status-text.js";
+import { statusText, taskText } from "../status-text.js";
 import { captain, CMD, crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
@@ -69,6 +69,7 @@ describe("more work on a finished card", () => {
     expect(told).toMatch(/task\.edit.*report finished again.*task\.done.*question/s);
     expect(x.planner.drain("alpha", { task: "t1" })).toBeUndefined(); // once
     expect(taskText(x.task(), x.planner.board(), [])).toContain("also add an export button");
+    expect(statusText(x.planner.board())).toContain("[t1]: working, on what you wrote");
   });
 
   it("a question changes nothing: the card waits again with the same report and no second notice", async () => {

@@ -51,6 +51,8 @@ Work without commits (research, a plan) needs none of this.
 
 Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
 
+**More work after your report.** When the operator types here while your finished report or your plan waits, the card is at work again by itself, and you are told so with their words. Is it more work: first bring the card's title and text up to what the task is now (`task.edit`; keep what still holds), then do it and report again. A finished report is refused until the card was edited; when title and text still fit, send the same title. "Done when" is not yours to change: when it does not fit any more, say so in your report. Is it only a question: answer it and end your turn, and the card waits again with the same report.
+
 Whatever the operator types here, or picks in a question dialog, counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
 
 You need a plan accepted before you build, unless your first message says the plan is accepted already.
@@ -64,7 +66,7 @@ Everything else on **your own card and your child cards** you may do without ask
 | To | Action |
 |---|---|
 | Start a card in the backlog, or try a failed start again | `task.start`, `task.retry` |
-| Put it in another column, or aside in the backlog | `task.move` |
+| Put it in another column, or aside in the backlog (its session is closed after its turn and opened again by a start; your own card takes its open crews along) | `task.move` |
 | Send finished work back | `task.redo` with a comment |
 | Give it up, bring it back | `task.drop`, `task.reopen` |
 | Open a lost or closed session, or close one | `task.resume`, `task.close-session` |
