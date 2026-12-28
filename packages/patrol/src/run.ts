@@ -129,7 +129,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   let found = 0;
   const add = (e: Omit<FaultEntry, "at">, at = d.now(), lines?: string[]) => {
     const f = faults.add({ at, ...e }, { ...(lines ? { lines } : {}), ...(d.version ? { version: d.version } : {}) });
-    if (f) found++;
+    found++;
     return f;
   };
   /** One part that fails must not take the others with it. */
@@ -184,7 +184,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   let cursors = was?.cursors;
   await part("read the faults", async () => {
     const c = collect({ stateRoot: d.stateRoot, daemonLog: d.daemonLog, ...(cursors ? { cursors } : {}), now: d.now(), ...(d.version ? { version: d.version } : {}) });
-    for (const s of c.seen) if (faults.add(s.entry, { ...(s.lines ? { lines: s.lines } : {}), ...(s.version ? { version: s.version } : {}) })) found++;
+    for (const s of c.seen) { faults.add(s.entry, { ...(s.lines ? { lines: s.lines } : {}), ...(s.version ? { version: s.version } : {}) }); found++; }
     c.done();
     cursors = c.cursors;
   });
@@ -200,7 +200,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
         const at = d.now();
         for (const h of hanging.filter((x) => x.repaired)) {
           const f = add({ area: "planner", what: hangs(h.cause), project: h.project, task: h.task, first: true }, at);
-          if (f) faults.repaired(f.id, `${h.project} ${h.task}: ${h.says}`, at);
+          faults.repaired(f.id, `${h.project} ${h.task}: ${h.says}`, at);
           did.push(`repaired ${h.project} ${h.task}`);
         }
         for (const h of hanging.filter((x) => !x.repaired)) add({ area: "planner", what: hangs(h.cause), project: h.project, task: h.task, first: true }, at + 1);

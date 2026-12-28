@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { patrolRoot, writeFileAtomicSync, type Fault, type FaultEntry, type FaultEvidence } from "@squadrant/shared";
 import { faultId, kindOf, placeOf } from "./fingerprint.js";
-import { countsAtOnce, notAFault } from "./rules.js";
+import { countsAtOnce } from "./rules.js";
 
 const DAY_MS = 86_400_000;
 const EVIDENCE_KEPT = 10;
@@ -50,9 +50,8 @@ export function createFaults(stateRoot: string) {
       try { names = readdirSync(evidenceDir(id)).sort().reverse(); } catch { return []; }
       return names.flatMap((n) => readJson<FaultEvidence>(join(evidenceDir(id), n)) ?? []);
     },
-    /** One occurrence. Undefined when it is no fault of squadrant. */
-    add(e: FaultEntry, extra: Extra = {}): Fault | undefined {
-      if (notAFault(e)) return undefined;
+    /** One occurrence. */
+    add(e: FaultEntry, extra: Extra = {}): Fault {
       const id = faultId(e);
       const f: Fault = get(id) ?? {
         id, area: e.area, title: e.what, kind: kindOf(e), ...(placeOf(e.error?.stack) ? { place: placeOf(e.error?.stack) } : {}),

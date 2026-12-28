@@ -68,6 +68,13 @@ describe("collect", () => {
       ["done-steps", true, "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes".slice(0, 80)],
     ]);
   });
+  it("judges what it read by its words, but never a lost message or what was reported", () => {
+    const first = run();
+    reportFault({ area: "daemon", what: "the daemon crashed: uncaughtException", error: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET", syscall: "read" }), first: true }, { stateRoot: root });
+    add(events(), event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: claude did not answer: API Error: 529 busy"), event("message.not-delivered", "Message (note) not delivered: 'Fix the rate limit' is closed"));
+    add(log, "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: connect ETIMEDOUT");
+    expect(run(first.cursors).seen.map((s) => s.entry.area)).toEqual(["daemon", "messages"]);
+  });
   it("a tab somebody closed is no fault; a line of the log is marked as raw", () => {
     const first = run();
     add(events(), event("session.ended", 'The session of crew "x" ended, not closed by squadrant'));

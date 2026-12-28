@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FaultEntry } from "@squadrant/shared";
-import { createFaults, fingerprint, listRange } from "../index.js";
+import { createFaults, fingerprint, listRange, notAFault } from "../index.js";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2027-01-10T12:00:00Z");
@@ -60,31 +60,30 @@ describe("counting", () => {
     faults.add(line());
     expect(faults.all()[0].state).toBe("fault");
   });
-  it("is no fault: sleep, offline, the model API, a rate limit, a feature that is off, a wrong argument, a red test", () => {
-    for (const what of [
+  it("never judges a report by its words: whoever reports meant it", () => {
+    for (const [area, what, code] of [
+      ["daemon", "the daemon crashed: uncaughtException", "ECONNRESET"], ["daemon", "the daemon crashed: unhandledRejection", "ETIMEDOUT"],
+      ["patrol", "a run of Patrol failed", "ENOTFOUND"], ["messages", "a notice to the captain was not delivered", "EHOSTUNREACH"],
+    ] as const) expect(faults.add({ at: NOW, area, what, first: true, error: { name: "Error", code, message: `connect ${code}` } }).state).toBe("fault");
+    expect(faults.add({ at: NOW, area: "daemon", what: "the daemon crashed: unhandledRejection", first: true, error: { name: "TypeError", message: "fetch failed" } }).state).toBe("fault");
+    expect(faults.add({ at: NOW, area: "dashboard", what: "the board shows offline, 429 is taken for a rate limit", first: true, said: true }).state).toBe("fault");
+  });
+});
+
+describe("notAFault, for text that was read", () => {
+  it("sleep, offline, the model API, a rate limit, a feature that is off, a wrong argument, a red test", () => {
+    for (const text of [
       "API Error: 529 Overloaded", "request failed with status 429", "GitHub API rate limit exceeded",
       "getaddrinfo ENOTFOUND api.github.com", "connect ETIMEDOUT", "telegram is off", "unknown option '--frm'",
-      "no project 'flo'", "2 tests failed", "the machine was asleep",
-    ]) faults.add(line({ what, first: true }));
-    expect(faults.all()).toEqual([]);
+      "no project 'flo'", "2 tests failed", "the machine was asleep", "claude did not answer: API Error: 529 busy",
+    ]) expect(notAFault(text), text).toBe(true);
+  });
+  it("not the number of a pull request or a diff", () => {
+    for (const text of ["https://github.com/a/b/pull/429 is odd", "step failed at #529", "+529 files changed, and it failed", "sweep failed: boom"]) expect(notAFault(text), text).toBe(false);
   });
 });
 
 describe("evidence", () => {
-  it("is a fault whatever its words: what somebody told, a lost message, a crash", () => {
-    for (const what of ["the board shows offline though the daemon runs", "Patrol says it is off, but it is on", "429 is taken for a rate limit"]) {
-      expect(faults.add({ at: NOW, area: "dashboard", what, first: true, said: true })?.state).toBe("fault");
-    }
-    expect(faults.add({ at: NOW, area: "messages", what: "Message (note) not delivered: 'Fix the rate limit' is closed", first: true })?.state).toBe("fault");
-    expect(faults.add(crash({ error: { name: "TypeError", message: "Cannot read properties of undefined (reading 'offline')" } }))?.state).toBe("fault");
-    expect(faults.add(crash({ error: { name: "TypeError", message: "fetch failed" } }))).toBeUndefined();
-  });
-  it("a number of a pull request or a diff is no answer of the model API", () => {
-    for (const what of ["Open a draft failed: exit 1: https://github.com/a/b/pull/429 is odd", "step failed at #529", "+529 files changed, and it failed"]) {
-      expect(faults.add({ at: NOW, area: "done-steps", what, first: true })?.state).toBe("fault");
-    }
-    expect(faults.add({ at: NOW, area: "done-steps", what: "claude did not answer: API Error: 529 busy", first: true })).toBeUndefined();
-  });
   it("keeps the newest ten occurrences of a fault", () => {
     for (let i = 0; i < 14; i++) faults.add(crash({ at: NOW + i, project: "p" }), { lines: [`line ${i}`] });
     const [f] = faults.all();

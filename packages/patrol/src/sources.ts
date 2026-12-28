@@ -2,6 +2,7 @@
 // the new lines of the daemon log. Each file is read from where the last run stopped.
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { notAFault } from "./rules.js";
 import { patrolInbox, type FaultArea, type FaultEntry } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
@@ -101,7 +102,10 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     for (const l of lines(join(planner, project, "events.jsonl")).fresh) {
       const e = json<{ at: number; task?: string; kind: string; text: string }>(l);
       const kind = e && PLANNER_FAILURES[e.kind];
-      if (e && kind && !(kind.area === "done-steps" && WORK_SAID_NO.test(e.text))) seen.push({ entry: { at: e.at, area: kind.area, what: e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });
+      if (!e || !kind) continue;
+      // A lost message is lost, whatever its text.
+      if (kind.area !== "messages" && (notAFault(e.text) || (kind.area === "done-steps" && WORK_SAID_NO.test(e.text)))) continue;
+      seen.push({ entry: { at: e.at, area: kind.area, what: e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });
     }
   }
 
@@ -110,6 +114,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l);
     const i = e?.incident;
     if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
+    if (notAFault(`${i.reason ?? ""} ${i.message ?? ""}`)) continue;
     const project = /^session:([^/]+)\//.exec(i.subject)?.[1];
     seen.push({ entry: { at: e.ts, area: "agents", what: i.message ?? i.reason ?? i.subject, ...(project ? { project } : { raw: true }) }, ...version });
   }
@@ -118,7 +123,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
   const log = lines(o.daemonLog);
   let taken = 0;
   log.fresh.forEach((l, i) => {
-    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || LOG_NOT_OURS.some((re) => re.test(l)) || (/Command failed: gh /.test(l) && !l.includes("gh not usable") && GITHUB_AWAY.test(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || LOG_NOT_OURS.some((re) => re.test(l)) || (/Command failed: gh /.test(l) && !l.includes("gh not usable") && GITHUB_AWAY.test(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
     taken++;
     const m = LOG_LINE.exec(l);
     const what = m ? m[2] : l;

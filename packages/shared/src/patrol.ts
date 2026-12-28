@@ -23,7 +23,7 @@ export interface FaultReport {
   task?: string;
   /** A lost message, a lost report or a failed step: a fault at the first time. A crash always is. */
   first?: boolean;
-  /** Told by a person or an agent: a fault whatever its words are. */
+  /** Told by a person or an agent, in their own words. */
   said?: boolean;
 }
 
@@ -36,7 +36,6 @@ export interface FaultEntry {
   project?: string;
   task?: string;
   first?: boolean;
-  /** Told by a person or an agent: a fault whatever its words are. */
   said?: boolean;
   /** A line of a log of the whole machine: it may name any project. */
   raw?: boolean;
@@ -96,9 +95,13 @@ export function patrolEveryMinutes(config: SquadrantConfig): number {
 
 const SYSTEM_ERRORS = [TypeError, ReferenceError, RangeError, SyntaxError, EvalError, URIError];
 
-/** A programming or system error. A plain sentence is an answer to a person, not a fault. */
+/** The machine is offline, or the other side is. */
+const NETWORK_AWAY = new Set(["ENOTFOUND", "EAI_AGAIN", "ENETDOWN", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT", "ECONNRESET"]);
+const isNetworkAway = (e: Error): boolean => NETWORK_AWAY.has((e as NodeJS.ErrnoException).code ?? "") || (e instanceof TypeError && e.message === "fetch failed");
+
+/** A programming or system error. A plain sentence is an answer to a person, not a fault, and neither is the network being away. */
 export const isCrash = (e: unknown): boolean =>
-  e instanceof Error && (SYSTEM_ERRORS.some((c) => e instanceof c) || typeof (e as NodeJS.ErrnoException).syscall === "string");
+  e instanceof Error && !isNetworkAway(e) && (SYSTEM_ERRORS.some((c) => e instanceof c) || typeof (e as NodeJS.ErrnoException).syscall === "string");
 
 /** A loop must not fill the disk: per process and minute, and for the inbox as a whole. */
 const SAME_PER_MINUTE = 5;

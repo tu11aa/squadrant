@@ -71,6 +71,11 @@ describe("isCrash", () => {
     expect(isCrash(new Error("refused: only the operator"))).toBe(false);
     expect(isCrash("no such project")).toBe(false);
   });
+  it("is not the network being away", () => {
+    expect(isCrash(new TypeError("fetch failed"))).toBe(false);
+    for (const code of ["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT", "ECONNRESET"]) expect(isCrash(Object.assign(new Error(code), { code, syscall: "read" }))).toBe(false);
+    expect(isCrash(new TypeError("Cannot read properties of undefined (reading 'offline')"))).toBe(true);
+  });
 });
 
 describe("the switch", () => {
