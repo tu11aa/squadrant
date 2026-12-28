@@ -504,11 +504,13 @@ describe("the steps before review", () => {
     expect(read(x, "pushed")).toBe("push\npush\npush\n");
     expect(x.card().fixing).toBeUndefined();
   });
-  /** The operator types in the captain's tab and its turn begins; the captain writes it on the card and commits. */
+  /** The same, with a first step that runs until the test lets it go. */
+  const HELD = PRE.replace("run: echo push", "run: until test -f ../go; do sleep 0.05; done; echo push");
+  /** The operator types in the captain's tab and its turn begins. */
   const more = async (x: ReturnType<typeof setup>, words: string) => { x.s.now += 1000; x.w.planner.prompted("alpha", { task: "t1", text: words }); x.s.activity[taskPaneKey("alpha", "t1")] = "busy"; await x.tick(); };
   const idle = async (x: ReturnType<typeof setup>) => { x.s.activity[taskPaneKey("alpha", "t1")] = "idle"; x.s.at[taskPaneKey("alpha", "t1")] = x.s.now; await x.tick(15_000); await new Promise((r) => setTimeout(r, 300)); };
   it("hold while the session is on the operator's words, and go on when nothing changed (#1318)", async () => {
-    const x = setup(PRE); await x.work(); await x.report();
+    const x = setup(HELD); await x.work(); await x.report();
     await x.until(() => x.card().finishing?.steps[0].state === "running");
     await more(x, "what does it push?");
     expect(x.card()).toMatchObject({ column: "progress", finishing: { phase: "pre" } });
@@ -520,7 +522,8 @@ describe("the steps before review", () => {
     expect(x.events()).toContain("task.waits-again: Nothing changed: it waits for the operator again, as before");
   });
   it("end when the work went on meanwhile, and a report in that same turn is taken (#1318)", async () => {
-    const x = setup(PRE); const wt = await x.work(); await x.report();
+    const x = setup(HELD); const wt = await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[0].state === "running");
     await more(x, "also g");
     writeFileSync(join(wt, "g"), "g"); x.git(wt, "add", "-A"); x.git(wt, "commit", "-qm", "more");
     await idle(x);
