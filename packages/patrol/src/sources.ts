@@ -1,0 +1,121 @@
+// What one run reads: the inbox of reportFault, the planner's failure events, the incidents squadrant records and
+// the new lines of the daemon log. Each file is read from where the last run stopped.
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { patrolInbox, type FaultArea, type FaultEntry } from "@squadrant/shared";
+
+/** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
+export type Cursors = Record<string, { ino: number; at: number }>;
+export interface Seen { entry: FaultEntry; lines?: string[]; version?: string }
+export interface Collected {
+  seen: Seen[];
+  cursors: Cursors;
+  /** Call when the records are written: only then the inbox is emptied. */
+  done(): void;
+}
+
+/** One run takes at most this much of one file; the rest waits for the next. */
+const MAX_BYTES = 1024 * 1024;
+const MAX_LOG_FAULTS = 200;
+
+const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
+  "workflow.failed": { area: "done-steps", first: true },
+  "session.failed": { area: "planner", first: true },
+  "message.not-delivered": { area: "messages", first: true },
+  // The local gate saying no is mostly a red test of the task, so it takes three.
+  "report.refused": { area: "done-steps" },
+  "session.ended": { area: "crews" },
+  "session.close-failed": { area: "planner" },
+};
+
+const LOG_FAILURE = /\b(?:error|failed|failure|exception|crash(?:ed)?|TypeError|ReferenceError|EACCES|EPERM|ENOENT|EADDRINUSE)\b/i;
+/** Lines that say "error" and are none: waits of the delivery, what the crash handler reports itself, stack frames. */
+const LOG_HARMLESS = /\bdefer(?:red|s)?\b|\bheld\b|\bdraft\b|uncaughtException|unhandledRejection|^\s+at /i;
+const LOG_AREAS: [RegExp, FaultArea][] = [
+  [/planner|patrol/i, "planner"], [/telegram/i, "telegram"], [/reactor|github/i, "github"], [/router/i, "router"],
+  [/plugin.?control/i, "plugin-control"], [/mailbox|deliver/i, "messages"], [/knowledge|bridge/i, "knowledge"],
+  [/dashboard/i, "dashboard"], [/cmux/i, "cmux"], [/config/i, "config"], [/workspace|catalog/i, "documents"],
+];
+const LOG_LINE = /^\[squadrantd\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
+
+export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cursors; now: number; version?: string }): Collected {
+  // Before the first run there is history nobody asked about: start at its end.
+  const first = !o.cursors;
+  const cursors: Cursors = { ...o.cursors };
+  const seen: Seen[] = [];
+  const read: string[] = [];
+  const version = o.version ? { version: o.version } : {};
+
+  /** The new complete lines of a file, and the ones before them for context. */
+  function lines(file: string): { fresh: string[]; before: string[] } {
+    let fd: number;
+    try { fd = openSync(file, "r"); } catch { return { fresh: [], before: [] }; }
+    try {
+      const { size, ino } = fstatSync(fd);
+      const was = cursors[file];
+      let from = was ? was.at : first ? size : 0;
+      if (size < from || (was && was.ino !== ino)) from = 0;
+      const start = Math.max(0, from - 4096);
+      const buf = Buffer.alloc(Math.min(size - start, MAX_BYTES + (from - start)));
+      readSync(fd, buf, 0, buf.length, start);
+      const head = buf.subarray(0, from - start).toString("utf-8");
+      const tail = buf.subarray(from - start);
+      const end = tail.lastIndexOf(10) + 1;
+      cursors[file] = { ino, at: from + end };
+      return { fresh: tail.subarray(0, end).toString("utf-8").split("\n").filter(Boolean), before: head.split("\n").filter(Boolean).slice(-5) };
+    } finally {
+      closeSync(fd);
+    }
+  }
+  const json = <T>(l: string): T | undefined => { try { return JSON.parse(l) as T; } catch { return undefined; } };
+
+  // ── the inbox ──
+  const inbox = patrolInbox(o.stateRoot);
+  let names: string[] = [];
+  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* nothing was reported yet */ }
+  for (const n of names) {
+    const file = join(inbox, n);
+    read.push(file);
+    const entry = json<FaultEntry>(readFileSync(file, "utf-8"));
+    if (entry?.area && entry.what) seen.push({ entry, ...version });
+    else seen.push({ entry: { at: o.now, area: "patrol", what: "a damaged report in the inbox of Patrol" }, ...version });
+  }
+
+  // ── the planner's failures ──
+  const planner = join(o.stateRoot, "_planner");
+  let projects: string[] = [];
+  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* no commander anywhere */ }
+  for (const project of projects) {
+    for (const l of lines(join(planner, project, "events.jsonl")).fresh) {
+      const e = json<{ at: number; task?: string; kind: string; text: string }>(l);
+      const kind = e && PLANNER_FAILURES[e.kind];
+      if (e && kind) seen.push({ entry: { at: e.at, area: kind.area, what: e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });
+    }
+  }
+
+  // ── incidents ──
+  for (const l of lines(join(o.stateRoot, "status", "incidents.jsonl")).fresh) {
+    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l);
+    const i = e?.incident;
+    if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
+    const project = /^session:([^/]+)\//.exec(i.subject)?.[1];
+    seen.push({ entry: { at: e.ts, area: "agents", what: i.message ?? i.reason ?? i.subject, ...(project ? { project } : {}) }, ...version });
+  }
+
+  // ── the daemon log ──
+  const log = lines(o.daemonLog);
+  let taken = 0;
+  log.fresh.forEach((l, i) => {
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || taken >= MAX_LOG_FAULTS) return;
+    taken++;
+    const m = LOG_LINE.exec(l);
+    const what = m ? m[2] : l;
+    seen.push({
+      entry: { at: m ? Date.parse(m[1]) : o.now, area: LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon", what: what.slice(0, 500) },
+      lines: [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6)),
+      ...version,
+    });
+  });
+
+  return { seen, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
+}
