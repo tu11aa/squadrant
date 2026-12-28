@@ -16,22 +16,24 @@ export interface ReviewDeps {
   cwd: string;
   card(project: string, id: string): Promise<PlannerCard | undefined>;
   defaults(): SquadrantConfig["defaults"];
-  /** The model a crew was started with. */
-  crewModel(project: string, crewTaskId: string): string | undefined;
+  /** What a crew was started with, as far as it was recorded. */
+  crewStart(project: string, crewTaskId: string): Pick<RoleAssignment, "model" | "backend"> | undefined;
   timeoutMs?: number;
 }
-const real = (): ReviewDeps => ({ env: process.env, cwd: process.cwd(), card: async (p, id) => (await plannerBoard([p])).tasks.find((t) => t.id === id), defaults: () => loadConfig().defaults, crewModel: (p, id) => readCrewResumeInfo(p, id)?.model });
+const real = (): ReviewDeps => ({ env: process.env, cwd: process.cwd(), card: async (p, id) => (await plannerBoard([p])).tasks.find((t) => t.id === id), defaults: () => loadConfig().defaults, crewStart: (p, id) => readCrewResumeInfo(p, id) });
 
 /** The agent and model of the session that holds the card, as far as squadrant knows them. */
 function builderOf(t: PlannerCard, project: string, d: ReviewDeps): RoleAssignment | undefined {
   const h = t.holder;
   if (!h) return undefined;
   const { roles, models } = d.defaults();
-  const role = h.role === "captain" ? roles?.captain : h.role === "crew" ? roles?.crew : undefined;
-  const model = (h.crewTaskId ? d.crewModel(project, h.crewTaskId) : undefined) ?? h.model
-    // A session started with no model of its own got its role's.
-    ?? (role && role.agent === h.agent ? role.model ?? (h.role === "captain" ? models?.captain : undefined) : undefined);
-  return { ...(role?.agent === h.agent ? role : {}), agent: h.agent, ...(model ? { model } : {}) };
+  const configured = h.role === "captain" ? roles?.captain : h.role === "crew" ? roles?.crew : undefined;
+  const role = configured?.agent === h.agent ? configured : undefined;
+  const crew = h.crewTaskId ? d.crewStart(project, h.crewTaskId) : undefined;
+  // Only a captain is sure to run its role's model: a crew can be given another, and not every one records it.
+  const model = crew?.model ?? h.model ?? (h.role === "captain" ? role?.model ?? models?.captain : undefined);
+  const backend = crew?.backend ?? role?.backend;
+  return { agent: h.agent, ...(model ? { model } : {}), ...(backend ? { backend } : {}), ...(role?.env ? { env: role.env } : {}) };
 }
 
 function diffOf(cwd: string, base: string, sha: string): string {

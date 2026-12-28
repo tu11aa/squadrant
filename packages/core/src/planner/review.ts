@@ -11,9 +11,10 @@ const cut = (s: string, max: number, rest: string) => (s.length > max ? `${s.sli
 /** An agent and, when known, its model. */
 export type ReviewModel = Pick<RoleAssignment, "agent" | "model">;
 
-/** `defaults.roles.reviewer`, else the model that built the work, so that the fallback is never weaker. Gemini cannot review. */
+/** `defaults.roles.reviewer`, else the model that built the work, so that the fallback is never weaker. Gemini cannot review,
+ *  and the review runs on the CLI's own backend, which does not know a router's model names. */
 export function reviewerFor(roles: { reviewer?: RoleAssignment; crew?: RoleAssignment } | undefined, builder: RoleAssignment | undefined): RoleAssignment {
-  return roles?.reviewer ?? (builder?.model && builder.agent !== "gemini" ? builder : roles?.crew ?? { agent: "claude" });
+  return roles?.reviewer ?? (builder?.model && builder.agent !== "gemini" && (builder.backend ?? "native") === "native" ? builder : roles?.crew ?? { agent: "claude" });
 }
 
 const RANK = ["haiku", "sonnet", "opus", "fable"];

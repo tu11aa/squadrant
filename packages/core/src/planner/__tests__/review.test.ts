@@ -56,6 +56,7 @@ describe("who reviews", () => {
     expect(reviewerFor({ reviewer: sonnet, crew: sonnet }, opus)).toEqual(sonnet);
     expect(reviewerFor({ crew: sonnet }, opus)).toEqual(opus);
     expect(reviewerFor({ crew: sonnet }, { agent: "claude" })).toEqual(sonnet);
+    expect(reviewerFor({ crew: sonnet }, { ...opus, backend: "proxy" })).toEqual(sonnet);
     expect(reviewerFor({ crew: sonnet }, { agent: "gemini", model: "pro" })).toEqual(sonnet);
     expect(reviewerFor(undefined, undefined)).toEqual({ agent: "claude" });
   });
