@@ -1,6 +1,7 @@
 // squadrant update (#1150): detect the install manager, install squadrant@latest (or --to),
 // verify the installed binary, heal the daemon onto the new code, list captains to relaunch.
-// Never runs automatically. Pure planning is split from I/O so refusals are unit-tested.
+// `--develop` (#1373) installs a build of the newest develop instead, and puts the build that ran before
+// back when the new one does not work. Never runs automatically. Pure planning is split from I/O so refusals are unit-tested.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,11 +14,13 @@ import {
   fetchLatestRelease,
   isNewerVersion,
   isBelowMinSafe,
+  stateRoot,
   type InstallManager,
   type ReleaseInfo,
 } from "@squadrant/shared";
 import type { ComponentHealth } from "@squadrant/core";
 import { queryHealth } from "./health-view.js";
+import { createDevelopBuilder, shortCommit, type BuildExec, type DevelopBuilder } from "../lib/develop-build.js";
 
 /** A global registry install lives under node_modules/squadrant/; a dev, linked or git checkout does not. */
 export function isGlobalInstall(modulePath: string): boolean {
@@ -85,14 +88,109 @@ export interface UpdateDeps {
   health: () => Promise<ComponentHealth[] | null>;
   /** Runs argv, returns stdout. Throws on non-zero exit. */
   exec: (argv: string[]) => string;
+  develop: DevelopBuilder;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
   out: (line: string) => void;
   err: (line: string) => void;
 }
 
-export interface UpdateOpts { check?: boolean; dryRun?: boolean; force?: boolean; to?: string }
+export interface UpdateOpts { check?: boolean; dryRun?: boolean; force?: boolean; to?: string; develop?: boolean }
+
+type ReadyPlan = Extract<UpdatePlan, { ok: true }>;
+
+/** Installs, checks the installed version, restarts the daemon. False (and the reason on `err`) at the first step that fails. */
+function applyPlan(plan: ReadyPlan, expected: string, d: UpdateDeps): boolean {
+  d.out(`installing squadrant ${expected}: ${plan.install.join(" ")}`);
+  try { d.exec(plan.install); } catch (e) { d.err(`update: install failed: ${(e as Error).message}`); return false; }
+
+  let installed = "";
+  try { installed = d.exec(plan.verify).trim(); } catch (e) { d.err(`update: could not run the installed squadrant: ${(e as Error).message}`); return false; }
+  if (installed.split("\n")[0].trim() !== expected) {
+    d.err(`update: installed binary reports "${installed}", expected ${expected} — daemon NOT restarted. Check which squadrant is first on PATH.`);
+    return false;
+  }
+  d.out(`✔ installed ${installed}`);
+
+  try { d.exec(plan.heal); } catch (e) { d.err(`update: heal daemon failed: ${(e as Error).message}`); return false; }
+  d.out("✔ daemon restarted on the new code");
+  return true;
+}
+
+function listCaptains(health: ComponentHealth[] | null, d: UpdateDeps): void {
+  const captains = liveCaptainsFrom(health);
+  if (captains.length === 0) return;
+  d.out("captains still on the old code — relaunch each with /squadrant:restart (or squadrant captain restart <project>):");
+  for (const p of captains) d.out(`  ${p}`);
+}
+
+/** True once the daemon answers a request, false after 15 s without an answer. */
+async function daemonAnswers(d: UpdateDeps): Promise<boolean> {
+  for (const until = d.now() + 15_000; d.now() < until; await d.sleep(250)) {
+    if ((await d.health()) !== null) return true;
+  }
+  return false;
+}
+
+/** Returns exit code. */
+async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number> {
+  if (opts.to || opts.check) {
+    d.err(`update refused: --develop does not go with ${opts.to ? "--to" : "--check"}.`);
+    return 1;
+  }
+
+  let commit: string;
+  try { commit = d.develop.newest(); } catch (e) { d.err(`update: could not look up develop: ${(e as Error).message} — nothing was installed`); return 1; }
+  const short = shortCommit(commit);
+  if (d.current.endsWith(`-dev.g${short}`)) { d.out(`already on develop ${short} (${d.current})`); return 0; }
+
+  let health = await d.health();
+  const planFor = (tarball: string) =>
+    planUpdate({ modulePath: d.modulePath, manager: d.manager, to: `file:${tarball}`, liveCrews: liveCrewsFrom(health), force: !!opts.force });
+  const first = planFor(d.develop.tarball(`<version>-dev.g${short}`));
+  if (!first.ok) { d.err(`update refused: ${first.reason}`); return 1; }
+
+  if (opts.dryRun) {
+    d.out(`dry run — would build develop ${short} (you have ${d.current}), then run:`);
+    for (const c of [first.install, first.verify, first.heal]) d.out(`  ${c.join(" ")}`);
+    return 0;
+  }
+
+  d.out(`building develop ${short} (you have ${d.current})`);
+  let version: string, previous: string;
+  try {
+    version = d.develop.build(commit);
+    previous = d.develop.packInstalled(d.current);
+  } catch (e) { d.err(`update: could not build develop ${short}: ${(e as Error).message} — nothing was installed`); return 1; }
+
+  // Asked again: a crew can start while the build runs.
+  health = await d.health();
+  const plan = planFor(d.develop.tarball(version));
+  if (!plan.ok) { d.err(`update refused: ${plan.reason}`); return 1; }
+
+  if (applyPlan(plan, version, d)) {
+    if (await daemonAnswers(d)) {
+      d.out(`back to the release: squadrant update --to ${d.current.split("-")[0]}`);
+      listCaptains(health, d);
+      return 0;
+    }
+    d.err("update: the daemon did not answer within 15 s of the restart");
+  }
+
+  d.err(`update: ${version} does not work here — putting ${d.current} back`);
+  const back: ReadyPlan = { ...plan, install: installArgvFor(d.manager, `file:${previous}`) };
+  if (applyPlan(back, d.current, d) && (await daemonAnswers(d))) {
+    d.out(`✔ back on ${d.current}`);
+  } else {
+    d.err(`update: could not put ${d.current} back. Run: ${back.install.join(" ")} && ${back.heal.join(" ")}`);
+  }
+  return 1;
+}
 
 /** Returns exit code. */
 export async function runUpdate(opts: UpdateOpts, d: UpdateDeps): Promise<number> {
+  if (opts.develop) return runUpdateDevelop(opts, d);
+
   if (opts.check) {
     const rel = await d.fetchRelease();
     for (const l of formatCheck(d.current, rel)) d.out(l);
@@ -121,25 +219,8 @@ export async function runUpdate(opts: UpdateOpts, d: UpdateDeps): Promise<number
     return 0;
   }
 
-  d.out(`installing squadrant ${expected}: ${plan.install.join(" ")}`);
-  try { d.exec(plan.install); } catch (e) { d.err(`update: install failed: ${(e as Error).message}`); return 1; }
-
-  let installed = "";
-  try { installed = d.exec(plan.verify).trim(); } catch (e) { d.err(`update: could not run the installed squadrant: ${(e as Error).message}`); return 1; }
-  if (installed.split("\n")[0].trim() !== expected) {
-    d.err(`update: installed binary reports "${installed}", expected ${expected} — daemon NOT restarted. Check which squadrant is first on PATH.`);
-    return 1;
-  }
-  d.out(`✔ installed ${installed}`);
-
-  try { d.exec(plan.heal); } catch (e) { d.err(`update: heal daemon failed: ${(e as Error).message}`); return 1; }
-  d.out("✔ daemon restarted on the new code");
-
-  const captains = liveCaptainsFrom(health);
-  if (captains.length > 0) {
-    d.out("captains still on the old code — relaunch each with /squadrant:restart (or squadrant captain restart <project>):");
-    for (const p of captains) d.out(`  ${p}`);
-  }
+  if (!applyPlan(plan, expected, d)) return 1;
+  listCaptains(health, d);
   return 0;
 }
 
@@ -148,9 +229,25 @@ export const updateCommand = new Command("update")
   .option("--check", "report current/latest/level/reason/minSafe only")
   .option("--dry-run", "print the commands without running them")
   .option("--to <version>", "install this version instead of latest")
+  .option("--develop", "build and install the newest develop instead of a release (needs git and pnpm)")
   .option("--force", "update even while crews are live")
   .action(async (opts: UpdateOpts) => {
     const modulePath = fileURLToPath(import.meta.url);
+    const exec: BuildExec = (argv, o) => {
+      try {
+        return execFileSync(argv[0], argv.slice(1), {
+          encoding: "utf-8",
+          stdio: ["ignore", "pipe", "inherit"],
+          maxBuffer: 64 * 1024 * 1024,
+          cwd: o?.cwd,
+          env: { ...process.env, ...o?.env },
+        });
+      } catch (e) {
+        // A compiler prints its errors on stdout, which is captured here.
+        const tail = String((e as { stdout?: string }).stdout ?? "").trim().split("\n").slice(-20).join("\n");
+        throw new Error(`${(e as Error).message}${tail ? `\n${tail}\n` : ""}`);
+      }
+    };
     const code = await runUpdate(opts, {
       modulePath,
       current: installedVersion(modulePath),
@@ -162,7 +259,10 @@ export const updateCommand = new Command("update")
         try { return await fetchLatestRelease(undefined, 5000); } finally { clearTimeout(keepAlive); }
       },
       health: () => queryHealth(),
-      exec: (argv) => execFileSync(argv[0], argv.slice(1), { encoding: "utf-8", stdio: ["ignore", "pipe", "inherit"] }),
+      exec,
+      develop: createDevelopBuilder({ root: join(stateRoot(), "_develop"), pkgRoot: join(dirname(modulePath), ".."), exec }),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      now: Date.now,
       out: (l) => console.log(l),
       err: (l) => console.error(chalk.red(l)),
     });
