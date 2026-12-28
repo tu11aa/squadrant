@@ -15,6 +15,7 @@ export interface CrewFinding {
   since: number;
 }
 
+/** `since` is the crew's own last sign, so one hang keeps one time; before an awake hour (30 minutes) there is none. */
 export function crewFindings(records: TaskRecord[], facts: (r: TaskRecord) => CrewFacts, now: number, awakeSince = 0): CrewFinding[] {
   return records.flatMap((r): CrewFinding[] => {
     // A crew with a task record is watched by the rules of its card; one the operator drives is theirs.
@@ -25,8 +26,8 @@ export function crewFindings(records: TaskRecord[], facts: (r: TaskRecord) => Cr
     }
     if (r.state !== "working" && r.state !== "submitted" && r.state !== "stalled") return [];
     const f = facts(r);
-    const sign = Math.max(r.lastHeartbeat, f.transcriptAt ?? 0, awakeSince);
-    return !f.working && now - sign >= LIFE_MS ? of("no-life", "at work, with no sign of life for an hour", sign) : [];
+    const sign = Math.max(r.lastHeartbeat, f.transcriptAt ?? 0);
+    return !f.working && now - Math.max(sign, awakeSince) >= LIFE_MS ? of("no-life", "at work, with no sign of life for an hour", sign) : [];
   });
 }
 

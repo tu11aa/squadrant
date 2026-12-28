@@ -6,6 +6,7 @@ export * from "./sources.js";
 export * from "./hanging.js";
 export * from "./crew-hang.js";
 export * from "./keep.js";
+export * from "./probe.js";
 export * from "./run.js";
 export * from "./launchd.js";
 export * from "./view.js";

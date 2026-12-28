@@ -1,11 +1,12 @@
 // What Patrol's run gets handed in: the daemon over its socket, launchd, the crew records and the captain's mailbox.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { availableParallelism, loadavg } from "node:os";
 import { dirname, join } from "node:path";
 import {
   appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, LABEL, sendRequest,
 } from "@squadrant/core";
-import { busyUnder, runPatrol, type Hanging, type PatrolFacts, type RunDeps, type RunResult } from "@squadrant/patrol";
+import { busyUnder, probeDaemon, runPatrol, type Hanging, type PatrolFacts, type RunDeps, type RunResult } from "@squadrant/patrol";
 import { daemonLogPath, DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, patrolEveryMinutes, patrolOn, patrolRoot, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
 import { claudeWroteAt, lookForHanging, psText } from "./patrol-look.js";
 
@@ -29,15 +30,32 @@ export function launchdJob(label: string): { registered: boolean; runs?: number;
   }
 }
 
-/** An update or a restart of squadrant is running: the daemon is meant to be away. */
-export const UPDATING = /squadrant (?:update|heal)\b|\b(?:npm|pnpm|yarn)\b.*\b(?:i|install|add|update|upgrade)\b.*\bsquadrant\b/;
+const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+
+/** By the program a process runs, never by words inside a shell line or an agent's prompt. */
+function isUpdate(words: string[]): boolean {
+  let [program = "", ...rest] = words;
+  if (base(program) === "node") {
+    while (rest[0]?.startsWith("-")) rest.shift();
+    [program = "", ...rest] = rest;
+  }
+  // `update --develop` builds and installs below this one process, so all its phases are this.
+  if (base(program) === "squadrant" || program.endsWith("/squadrant/dist/index.js")) return rest[0] === "update" || rest[0] === "heal";
+  if (!/^(?:npm|pnpm|yarn)(?:-cli)?(?:\.c?js)?$/.test(base(program))) return false;
+  return rest.some((a) => a === "-g" || a === "--global" || a === "global")
+    && rest.some((a) => /^(?:i|install|add|update|upgrade|up)$/.test(a))
+    && rest.some((a) => /^squadrant(?:@.*)?$/.test(a) || /(?:^|[/:])squadrant-\d[^/]*\.tgz$/.test(a));
+}
+
+/** An update or a restart of squadrant is running (one command line per line of `ps`): the daemon is meant to be away. */
+export const updating = (ps: string): boolean => ps.split("\n").some((l) => isUpdate(l.trim().split(/\s+/)));
 
 function underWay(): boolean {
   try {
     const pid = Number(readFileSync(daemonLockPath(), "utf-8"));
     if (pid > 0) { process.kill(pid, 0); return true; }
   } catch { /* nobody holds it */ }
-  try { return UPDATING.test(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { return false; }
+  try { return updating(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { return false; }
 }
 
 /**
@@ -45,6 +63,10 @@ function underWay(): boolean {
  * never reach the machine's, so without a label of its own there is none.
  */
 export const daemonJobLabel = (env: NodeJS.ProcessEnv, isolated: boolean): string | undefined => env[DAEMON_LABEL_ENV] ?? (isolated ? undefined : LABEL);
+
+/** For the live check of an overloaded machine; the machine's own Patrol never takes it. */
+export const playedLoad = (env: NodeJS.ProcessEnv, isolated: boolean): number | undefined =>
+  isolated && env.SQUADRANT_PATROL_LOAD ? Number(env.SQUADRANT_PATROL_LOAD) : undefined;
 
 /** A notice that needs no daemon and no cmux. A dev run writes it down instead of showing it on the operator's screen. */
 function notice(text: string): Promise<void> {
@@ -74,11 +96,12 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
     everyMs: () => { try { return patrolEveryMinutes(loadConfig()) * 60_000; } catch { return 30 * 60_000; } },
     daemon: {
       job: () => (label ? launchdJob(label) : { registered: false }),
-      async answers() {
-        try { await call({ kind: "patrol-ping" }, 10_000); return true; }
+      answers: () => probeDaemon(async () => {
+        try { await call({ kind: "patrol-ping" }, 10_000); return "answered"; }
         // Any answer at all, also "unknown request" from an older daemon, is a sign of life.
-        catch (e) { return !isSocketUnreachableError(e) && !/timed? ?out/i.test((e as Error).message); }
-      },
+        catch (e) { return isSocketUnreachableError(e) ? "silent" : /timed? ?out/i.test((e as Error).message) ? "timeout" : "answered"; }
+      }),
+      load: () => ({ load: playedLoad(env, isolatedConfigDir() !== null) ?? loadavg()[0]!, cores: availableParallelism() }),
       busy: underWay,
       restart: () => { if (label) execFileSync("launchctl", ["kickstart", "-k", target(label)], { stdio: "ignore" }); },
       takeBack: async () => false,

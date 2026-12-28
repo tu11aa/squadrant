@@ -30,8 +30,8 @@ import type { PaneRef, TaskRecord, ControlEvent } from "@squadrant/shared";
 import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerSource,
          ClaudePeerRegistrySource, ClaudeActivityAdapter, createOpencodeFactAdapter, syncShippedOpencodeSkills } from "@squadrant/agents";
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
-import { reportFault,
-  loadConfig, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
+import {
+  loadConfig, reportFault, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";

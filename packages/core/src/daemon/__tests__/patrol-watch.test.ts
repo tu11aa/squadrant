@@ -32,6 +32,15 @@ describe("the daemon watching Patrol", () => {
     for (let i = 0; i < 30; i++) { x.s.lastRun = x.s.now; x.run(1); }
     expect(x.s.started).toBe(0);
   });
+  it("says that it is off at every tick while off, so that the gap is not counted", () => {
+    let off = 0, on = false;
+    const watch = createPatrolWatch({ stateRoot: "/nowhere", now: () => MIN, on: () => on, off: () => { off++; }, registered: () => true, start: () => {}, lastRunAt: () => undefined });
+    watch.tick();
+    watch.tick();
+    on = true;
+    watch.tick();
+    expect(off).toBe(2);
+  });
   it("counts from the wake, not from before the machine slept", () => {
     const x = setup();
     x.run(2);

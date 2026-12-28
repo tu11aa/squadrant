@@ -83,6 +83,45 @@ describe("collect", () => {
     expect(run(first.cursors).seen).toEqual([]);
   });
 
+  it("leaves out a delivery that worked, a pane that showed an error, and GitHub's own trouble", () => {
+    const first = run();
+    const at = "[squadrantd] 2027-01-02T00:00:00.000Z";
+    add(log,
+      `${at} delivery seq=226 kind=task.failed outcome=delivered`,
+      `${at} probe -> CREW WARN demo-c1: pane shows an error string — crew still alive, not terminalized (pane-detected): API Error: Your computer went to sleep`,
+      "error connecting to api.github.com",
+      "gh: Server Error (HTTP 502)",
+      "gh: No server is currently available to service your request. (HTTP 503)",
+      "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+    );
+    expect(run(first.cursors).seen).toEqual([]);
+  });
+
+  it("drops a failed gh command when the next line says GitHub was away, and keeps the others", () => {
+    const first = run();
+    const failed = "[squadrantd] 2027-01-02T00:00:00.000Z reactor:github: demo/repo: Command failed: gh pr list -R demo/repo";
+    add(log,
+      failed, "error connecting to api.github.com", "check your internet connection or https://githubstatus.com",
+      failed, "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+      failed, "gh: No server is currently available to service your request. (HTTP 503)",
+      failed, `Get "https://api.github.com/repos/demo/repo": net/http: TLS handshake timeout`,
+      failed, "gh: Not Found (HTTP 404)",
+    );
+    expect(run(first.cursors).seen).toHaveLength(1);
+  });
+
+  it("keeps what is ours: a failed write to a session, gh that cannot be used, another outcome", () => {
+    const first = run();
+    const at = "[squadrantd] 2027-01-02T00:00:00.000Z";
+    add(log,
+      "claude-peer: write failed (gone): connect ENOENT /tmp/cc-socks/demo.sock",
+      `${at} github-reactor: gh not usable: Command failed: gh api user --jq .login`,
+      `${at} delivery seq=227 kind=task.failed outcome=expired`,
+      "gh: Not Found (HTTP 404)",
+    );
+    expect(run(first.cursors).seen).toHaveLength(3);
+  });
+
   it("takes the incidents squadrant records, but not sleep or the network", () => {
     const first = run();
     const open = (subject: string, condition: string, reason: string) => JSON.stringify({ ts: 2000, event: "open", incident: { key: `${subject}:${reason}`, subject, condition, reason, message: `${reason} on ${subject}`, evidence: [] } });

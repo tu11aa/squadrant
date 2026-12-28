@@ -1,6 +1,7 @@
 // Patrol's switch and its limits: the operator's, or the commander's with the operator's words. It works with the
 // daemon down. Used by the CLI, the MCP tool and the tab.
 import { createPlannerStore, syncPatrolJob } from "@squadrant/core";
+import { forgetRun } from "@squadrant/patrol";
 import { loadConfig, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
 import { plannerDo } from "./planner-client.js";
 
@@ -12,6 +13,8 @@ export interface SwitchDeps {
   toManual(project: string, by: PlannerActor): Promise<void>;
   /** Install or remove Patrol's launchd job. */
   sync(): void;
+  /** Drop what the last run remembered: the time off is not looked at. */
+  forget(): void;
 }
 
 function operators(by: PlannerActor): void {
@@ -30,6 +33,7 @@ export async function switchPatrol(on: boolean, o: { by: PlannerActor; confirm?:
   }
   const c = structuredClone(d.config());
   if (on) delete c.defaults.patrol; else c.defaults.patrol = "off";
+  d.forget();
   d.save(c);
   d.sync();
   return { ok: true, message: on ? "Patrol is on." : "Patrol is off: nothing is collected or repaired." };
@@ -54,4 +58,5 @@ export const realSwitch: SwitchDeps = {
   // With the daemon down it puts them on Manual itself when it is back: it finds Patrol off.
   toManual: async (project, by) => { await plannerDo(project, { type: "mode.set", mode: "manual" }, by).catch(() => {}); },
   sync: () => syncPatrolJob(),
+  forget: () => forgetRun(stateRoot()),
 };

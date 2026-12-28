@@ -39,7 +39,9 @@ Not a fault: the machine asleep or offline, the model API, rate limits, a featur
 | Three starts in five minutes, or the restart did not help, after an update in the last 24 hours | install the build that ran before |
 | A session is gone, a step failed, a message was not delivered | reopen, retry, send again |
 
-If that does not help, the operator gets a notice that does not go through the daemon. At most two restarts per occurrence. A daemon that is not registered, a sleeping machine and an update under way are left alone.
+If that does not help, the operator gets a notice that does not go through the daemon. At most two restarts per occurrence. A daemon that is not registered, a sleeping machine and an update under way (15 minutes at most) are left alone.
+
+Slow is not down: on a machine loaded above 2 per core, a time-out from the same process is recorded and not restarted, for 10 runs. A run that was itself late says nothing about the daemon.
 
 ## Healing one fault (part 2)
 

@@ -9,6 +9,8 @@ export interface PatrolWatchDeps {
   stateRoot: string;
   now(): number;
   on(): boolean;
+  /** At each tick while it is off. */
+  off?(): void;
   /** Is Patrol's job in launchd? One that is not was taken out, and stays out. */
   registered(): boolean;
   start(): void;
@@ -24,7 +26,8 @@ export function createPatrolWatch(d: PatrolWatchDeps) {
       if (!last || now - last > SLEPT_MS) awakeSince = now;
       last = now;
       const lastRunAt = d.lastRunAt ? d.lastRunAt() : readRunState(d.stateRoot)?.at;
-      if (!watchPatrol({ lastRunAt, awakeSince, now, startedFor }) || !d.on() || !d.registered()) return;
+      if (!d.on()) return d.off?.();
+      if (!watchPatrol({ lastRunAt, awakeSince, now, startedFor }) || !d.registered()) return;
       startedFor = lastRunAt ?? 0;
       reportFault({ area: "patrol", what: "Patrol did not run for 10 minutes; the daemon started it", first: true }, { stateRoot: d.stateRoot });
       d.start();

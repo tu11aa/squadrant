@@ -27,7 +27,7 @@ beforeEach(() => {
   faults.add({ at: now, area: "daemon", what: "sweep failed", first: true }, { lines: ["line naming beta"] });
   d = {
     stateRoot: root, now: () => now, config: () => config, report: (r) => { reported.push(r); }, run: vi.fn(async () => ({ found: 0, did: [] })),
-    switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, sync: () => {} },
+    switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, forget: () => {}, sync: () => {} },
   };
 });
 

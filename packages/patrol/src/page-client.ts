@@ -47,9 +47,10 @@ function draw(){
  drawn.view='faults';
  put('list',(st.on?'':'<div class="offb">Patrol is off. Faults are not collected or repaired. What was collected stays.</div>')+listHtml());
 }
+function whatHappens(f){return f.title===f.title.split('\n')[0]?'':'<dt>What happens</dt><dd>'+esc(f.title)+'</dd>';}
 function drawerHtml(){var d=S.detail;if(!S.open||!d||d.fault.id!==S.open)return '';var f=d.fault;
  return '<div class="scrim" data-close><aside class="drawer" tabindex="-1" role="dialog" aria-label="Fault"><button type="button" class="x" data-close aria-label="Close">'+ic('x',18)+'</button><div class="dh"><span class="b">'+f.id+'</span>'+tags(f)+'</div><h2>'+esc(f.title.split('\n')[0])+'</h2>'+
- '<dl><dt>What happens</dt><dd>'+esc(f.title)+'</dd><dt>Kind</dt><dd>'+esc(f.kind)+(f.place?' in '+esc(f.place):'')+'</dd><dt>First</dt><dd>'+esc(when(f.firstAt))+'</dd><dt>Last</dt><dd>'+esc(when(f.lastAt))+'</dd>'+(f.ignored?'<dt>Ignored</dt><dd>'+esc(f.ignored.why)+'</dd>':'')+'</dl>'+
+ '<dl>'+whatHappens(f)+'<dt>Kind</dt><dd>'+esc(f.kind)+(f.place?' in '+esc(f.place):'')+'</dd><dt>First</dt><dd>'+esc(when(f.firstAt))+'</dd><dt>Last</dt><dd>'+esc(when(f.lastAt))+'</dd>'+(f.ignored?'<dt>Ignored</dt><dd>'+esc(f.ignored.why)+'</dd>':'')+'</dl>'+
  '<div class="sub2">Evidence <small class="lbl">stays on this Mac</small></div>'+(d.evidence.map(function(e){var t=[when(e.at)+(e.version?'  v'+e.version:'')+(e.project?'  '+e.project:''),e.what].concat(e.error&&e.error.stack?[e.error.stack]:[],e.lines||[]);return '<div class="ev">'+esc(t.join('\n'))+'</div>';}).join('')||'<p class="hint">None.</p>')+
  '<div class="sub2">What happened</div><ul class="steps">'+f.history.map(function(h){return '<li><i></i><span>'+esc(when(h.at)+' '+h.text)+'</span></li>';}).join('')+'</ul>'+
  '<div class="acts"><button type="button" class="btn sm" data-evidence="'+f.id+'">'+ic('folder',13)+'Evidence</button>'+(f.state==='ignored'?'':'<input id="why" placeholder="Why ignore it?" aria-label="Why ignore it"><button type="button" class="btn sm ghost" data-ignore="'+f.id+'">Ignore</button>')+'</div></aside></div>';}

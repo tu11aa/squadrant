@@ -32,6 +32,7 @@ export function createPatrolPanel(d: PatrolPanelDeps): DashboardPanel {
   return {
     id: "patrol",
     title: "Patrol",
+    icon: "shield",
     order: 30,
     summary: () => summary(d.status()),
     page: () => renderPatrolPage(),

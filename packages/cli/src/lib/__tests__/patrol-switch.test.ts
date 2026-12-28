@@ -4,10 +4,10 @@ import { setPatrolEvery, switchPatrol, type SwitchDeps } from "../patrol-switch.
 
 const OP: PlannerActor = { role: "operator", via: "cli" };
 const setup = (automatic: string[] = []) => {
-  const s = { config: { defaults: {} } as unknown as SquadrantConfig, manual: [] as string[], synced: 0 };
+  const s = { config: { defaults: {} } as unknown as SquadrantConfig, manual: [] as string[], synced: 0, forgot: 0 };
   const d: SwitchDeps = {
     config: () => s.config, save: (c) => { s.config = c; }, automatic: () => automatic,
-    toManual: async (p) => { s.manual.push(p); }, sync: () => { s.synced++; },
+    toManual: async (p) => { s.manual.push(p); }, sync: () => { s.synced++; }, forget: () => { s.forgot++; },
   };
   return { s, d };
 };
@@ -27,6 +27,7 @@ describe("Patrol's switch", () => {
     await switchPatrol(true, { by: OP }, d);
     expect(s.config.defaults.patrol).toBeUndefined();
     expect(s.synced).toBe(2);
+    expect(s.forgot).toBe(2);
   });
   it("asks before it switches off under a project on Automatic, and then puts it on Manual", async () => {
     const { s, d } = setup(["alpha"]);

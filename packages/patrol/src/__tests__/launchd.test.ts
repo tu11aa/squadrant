@@ -26,6 +26,7 @@ describe("the launchd job", () => {
     expect(xml).toContain("<string>/opt/s&amp;q/dist/patrol.js</string>");
     expect(xml).toMatch(/<key>StartInterval<\/key><integer>60<\/integer>/);
     expect(xml).not.toContain("KeepAlive");
+    expect(xml).not.toContain("ProcessType");
   });
   it("is written and loaded once; the same again touches nothing", () => {
     installPatrolJob(job());
@@ -39,6 +40,21 @@ describe("the launchd job", () => {
     calls = [];
     installPatrolJob(job({ script: "/opt/other/patrol.js" }));
     expect(calls.filter((c) => c !== "print")).toEqual(["bootout", "bootstrap"]);
+  });
+  it("keeps the PATH it has and is not loaded again when only the PATH differs", () => {
+    installPatrolJob(job());
+    calls = [];
+    installPatrolJob(job({ env: { PATH: "/another/terminal" } }));
+    expect(calls).toEqual(["print"]);
+    expect(fs.readFileSync(path.join(dir, "com.squadrant.patrol-test.plist"), "utf-8")).toContain("<key>PATH</key><string>/bin</string>");
+  });
+  it("writes what else changed without loading it again", () => {
+    installPatrolJob(job());
+    fs.appendFileSync(path.join(dir, "com.squadrant.patrol-test.plist"), "<!-- stale -->");
+    calls = [];
+    installPatrolJob(job());
+    expect(calls).toEqual(["print"]);
+    expect(fs.readFileSync(path.join(dir, "com.squadrant.patrol-test.plist"), "utf-8")).not.toContain("stale");
   });
   it("is taken away with its file, and that is fine when it was never there", () => {
     removePatrolJob(job());

@@ -15,6 +15,16 @@ describe("the Patrol tab", () => {
     // Line breaks in the script are line breaks, not the two characters.
     expect(script).not.toContain("\\\\n");
   });
+  it("has the shield on its tab", () => {
+    expect(createPatrolPanel(deps()).icon).toBe("shield");
+  });
+  it("leaves out what happens in the drawer when it only says the title again", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
+    const fn = /function whatHappens\(f\)\{[^\n]*/.exec(script)![0];
+    const what = new Function("esc", `${fn}; return whatHappens;`)((s: string) => s) as (f: { title: string }) => string;
+    expect(what({ title: "one line" })).toBe("");
+    expect(what({ title: "first\nsecond" })).toBe("<dt>What happens</dt><dd>first\nsecond</dd>");
+  });
   it("counts the open faults on its tab", async () => {
     expect(await createPatrolPanel(deps()).summary()).toMatchObject({ level: "attention", badge: 2 });
     expect(await createPatrolPanel(deps({ status: () => ({ ...status, on: false }) })).summary()).toEqual({ level: "ok", lines: ["Patrol is off."] });

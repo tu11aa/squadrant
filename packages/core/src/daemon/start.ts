@@ -5,7 +5,7 @@
 // lives in the host (squadrantd.ts) — this file stays free of those imports.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { PATROL_LABEL } from "@squadrant/patrol";
+import { forgetRun, PATROL_LABEL } from "@squadrant/patrol";
 import { createPatrolWatch } from "./patrol-watch.js";
 import { readdir } from "node:fs/promises";
 import { createDaemon } from "./reduce.js";
@@ -624,6 +624,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     const watch = createPatrolWatch({
       stateRoot, now: () => Date.now(),
       on: () => patrolOn(loadConfigOrLastGood()),
+      off: () => forgetRun(stateRoot),
       registered: () => { try { launchctl(["print", job]); return true; } catch { return false; } },
       start: () => { try { launchctl(["kickstart", job]); } catch (e) { log(`patrol could not be started: ${(e as Error).message}`); } },
     });

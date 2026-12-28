@@ -26,7 +26,7 @@ beforeEach(() => {
   _resetReportCapForTest();
   deps = {
     stateRoot: root, daemonLog: path.join(root, "daemon.log"), now: () => now, on: () => true, everyMs: () => 30 * MIN, log: () => {},
-    daemon: { job: () => ({ registered: true, runs: 1 }), answers: async () => answers, busy: () => false, restart: () => { did.push("restart"); }, takeBack: async () => false },
+    daemon: { job: () => ({ registered: true, runs: 1, pid: 7 }), answers: async () => ({ answer: answers ? "answered" as const : "silent" as const, late: false }), load: () => ({ load: 1, cores: 10 }), busy: () => false, restart: () => { did.push("restart"); }, takeBack: async () => false },
     notify: (text) => { did.push(`notify ${text}`); },
     look: async () => { looks++; return hanging; },
     crews: () => crews, crewFacts: () => ({}),
@@ -95,6 +95,7 @@ describe("one run", () => {
     hanging = [{ project: "demo", task: "t1", cause: "no-report", says: "nothing reported", repaired: true }, { project: "demo", task: "t2", cause: "dialog", says: "a dialog is open", repaired: false }];
     await step();
     expect(faults()).toEqual(["planner fault 1", "planner repaired 1"]);
+    expect(createFaults(root).all().map((f) => f.title).sort()).toEqual(["a card hangs: a dialog is open", "a card hangs: nothing reported"]);
   });
 
   it("tells a project's captain of a hung crew, once", async () => {
@@ -105,6 +106,81 @@ describe("one run", () => {
     expect(did).toHaveLength(1);
     expect(did[0]).toMatch(/^captain flat: .*login/s);
     expect(faults()).toEqual(["crews fault 1"]);
+  });
+
+  const hung = (over: Partial<TaskRecord> = {}): TaskRecord => ({ id: "c1", name: "login", project: "flat", provider: "claude", mode: "interactive", state: "working", task: "x", createdAt: 0, lastHeartbeat: now, lastEvent: "x", heartbeatBudgetMs: 1, attempts: [], ...over });
+  const minutes = async (n: number) => { for (let i = 0; i < n; i++) await step(); };
+
+  it("waits an awake hour after a sleep, and tells of one hang once", async () => {
+    await step();
+    crews = [hung()];
+    now += 8 * 60 * MIN;
+    await minutes(55);
+    expect(did).toEqual([]);
+    await minutes(40);
+    expect(did).toHaveLength(1);
+    now += 8 * 60 * MIN;
+    await minutes(100);
+    expect(did).toHaveLength(1);
+  });
+
+  it("waits 30 awake minutes after a sleep for an open question", async () => {
+    await step();
+    crews = [hung({ state: "blocked", question: "which?" })];
+    now += 8 * 60 * MIN;
+    await step();
+    expect(did).toEqual([]);
+    await minutes(65);
+    expect(did).toHaveLength(1);
+  });
+
+  it("does not tell again of a hang because something under it worked for one look", async () => {
+    let working = false;
+    deps.crewFacts = () => ({ working });
+    crews = [hung({ lastHeartbeat: now - 90 * MIN })];
+    await step();
+    working = true;
+    await step({ now: true });
+    working = false;
+    await step({ now: true });
+    expect(did).toHaveLength(1);
+  });
+
+  it("collects nothing from the time it was off, and starts over", async () => {
+    const log = (text: string) => fs.appendFileSync(deps.daemonLog, `[squadrantd] ${new Date(now).toISOString()} ${text}\n`);
+    log("start");
+    await step();
+    answers = false;
+    await step();
+    reportFault({ area: "hooks", what: "left in the inbox", first: true }, { stateRoot: root });
+    deps.on = () => false;
+    await step();
+    log("telegram send failed: one");
+    crews = [hung({ lastHeartbeat: now - 90 * MIN })];
+    now += 5 * 60 * MIN;
+    await step();
+    deps.on = () => true;
+    await step();
+    expect(faults()).toEqual([]);
+    expect(did).toEqual([]);
+    answers = true;
+    log("telegram send failed: two");
+    await step();
+    expect(faults()).toEqual(["telegram seen 1"]);
+  });
+
+  it("leaves a slow daemon on a full machine alone, and records it once with the load", async () => {
+    deps.daemon.load = () => ({ load: 60, cores: 10 });
+    await step();
+    deps.daemon.answers = async () => ({ answer: "timeout", late: false });
+    deps.log = (l) => console.log(l);
+    await step();
+    await step();
+    await step();
+    expect(did).toEqual([]);
+    const all = createFaults(root).all();
+    expect(all.map((f) => [f.title, f.count])).toEqual([["the daemon answers too slowly: the machine is overloaded", 1]]);
+    expect(createFaults(root).evidence(all[0]!.id)[0]!.lines).toEqual(["load 60 on 10 cores, daemon process 7"]);
   });
 
   it("goes on with the rest when one part fails, and records that", async () => {

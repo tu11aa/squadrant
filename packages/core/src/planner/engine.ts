@@ -1721,11 +1721,11 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       return effects;
     },
-    /** The commander got this one: it is not sent again until the card makes progress. */
     /** Patrol was switched off past the door (by hand in the config): Automatic cannot stay. */
     patrolOff(project: string): void {
       if (modeOf(project) === "automatic") setMode(project, "manual", { role: "daemon", via: "daemon" });
     },
+    /** The commander got this one: it is not sent again until the card makes progress. */
     patrolTold(project: string, id: string, cause: PlannerPatrolCause): void {
       change(project, id, (t) => {
         (t.repairs ??= {})[cause] = { n: 0, at: deps.now(), ...t.repairs[cause], told: deps.now() };

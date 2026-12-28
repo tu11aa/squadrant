@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepRunning, type KeepState, type KeepSeen } from "../index.js";
+import { keepRunning, OVERLOADED_RUNS, type KeepState, type KeepSeen } from "../index.js";
 
 const MIN = 60_000;
 /** Runs a minute apart; each step says what is seen. */
@@ -8,12 +8,13 @@ function play(steps: (Partial<KeepSeen> & { after?: number })[]) {
   let now = 1_000 * MIN;
   return steps.map((s) => {
     now += s.after ?? MIN;
-    const out = keepRunning(state, { registered: true, answers: true, busy: false, runs: 1, ...s, now });
+    const out = keepRunning(state, { registered: true, answers: true, busy: false, runs: 1, pid: 7, ...s, now });
     state = out.state;
     return out.do.join("+") || "-";
   });
 }
 const down = { answers: false };
+const slow = { answers: false, timedOut: true, overloaded: true };
 
 describe("keeping the daemon running", () => {
   it("restarts it after two silent runs, at most twice, then tells the operator once", () => {
@@ -34,6 +35,32 @@ describe("keeping the daemon running", () => {
   it("leaves alone a daemon that is not registered, or while an update or restart is under way", () => {
     expect(play([{}, { ...down, registered: false }, { ...down, registered: false }, { ...down, registered: false }])).toEqual(["-", "-", "-", "-"]);
     expect(play([{}, { ...down, busy: true }, { ...down, busy: true }, { ...down, busy: true }])).toEqual(["-", "-", "-", "-"]);
+  });
+  it("does not restart a daemon that is only slow on a full machine, and says so once", () => {
+    expect(play([{}, slow, slow, slow, {}, slow])).toEqual(["-", "slow", "-", "-", "-", "slow"]);
+  });
+  it("needs the same process as in the run before to call it slow", () => {
+    expect(play([{}, { ...slow, pid: 8 }])).toEqual(["-", "-"]);
+    expect(play([{}, { ...slow, pid: undefined }, { ...slow, pid: undefined }])).toEqual(["-", "-", "restart"]);
+  });
+  it("restarts it after more than 10 slow runs in a row: then it hangs", () => {
+    const out = play([{}, ...Array.from({ length: OVERLOADED_RUNS + 1 }, () => slow)]);
+    expect(out.filter((x) => x === "restart")).toHaveLength(1);
+    expect(out.indexOf("restart")).toBe(OVERLOADED_RUNS + 1);
+  });
+  it("restarts at once as usual when the load is gone and it still does not answer", () => {
+    expect(play([{}, slow, slow, down, down])).toEqual(["-", "slow", "-", "-", "restart"]);
+  });
+  it("counts a run whose own probe was late neither as silent nor as answered", () => {
+    const late = { answers: false, late: true };
+    expect(play([{}, late, late, late])).toEqual(["-", "-", "-", "-"]);
+    expect(play([{}, down, late, down])).toEqual(["-", "-", "-", "restart"]);
+    expect(play([{}, down, down, { answers: true, late: true }, {}])).toEqual(["-", "-", "restart", "-", "repaired"]);
+  });
+  it("holds a restart back for an update at most 15 minutes", () => {
+    const busy = { ...down, busy: true };
+    const out = play([{}, ...Array.from({ length: 19 }, () => busy)]);
+    expect(out.indexOf("restart")).toBe(17);
   });
   it("counts nothing from before the machine slept or was off", () => {
     expect(play([{}, down, { ...down, after: 60 * MIN }, down])).toEqual(["-", "-", "-", "restart"]);

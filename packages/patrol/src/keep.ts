@@ -6,6 +6,10 @@ const SILENT_RUNS = 2;
 const RESTARTS = 2;
 const LOOP_STARTS = 3;
 const LOOP_MS = 5 * 60_000;
+/** An update or a restart holds a restart back this long at most. */
+const BUSY_MS = 15 * 60_000;
+/** Time-outs on a full machine in a row, before it counts as hanging. */
+export const OVERLOADED_RUNS = 10;
 
 export interface KeepSeen {
   now: number;
@@ -16,6 +20,13 @@ export interface KeepSeen {
   runs?: number;
   /** An update or a restart is under way. */
   busy: boolean;
+  /** No answer in time, although something took the connection. */
+  timedOut?: boolean;
+  overloaded?: boolean;
+  /** The daemon's process, as launchd says. */
+  pid?: number;
+  /** A timer of this run's own fired late: what it saw of the daemon says nothing. */
+  late?: boolean;
 }
 
 export interface KeepState {
@@ -26,20 +37,37 @@ export interface KeepState {
   /** The operator was told of this occurrence. */
   told: boolean;
   starts: { at: number; runs: number }[];
+  pid?: number;
+  /** Runs in a row in which it was slow on a full machine. */
+  slow?: number;
+  busySince?: number;
 }
 
-export type Workaround = "restart" | "tell" | "repaired";
+export type Workaround = "restart" | "tell" | "repaired" | "slow";
 
 export function keepRunning(was: KeepState | undefined, seen: KeepSeen): { state: KeepState; do: Workaround[]; loop: boolean } {
   const woke = !!was && seen.now - was.at > GAP_MS;
   const s: KeepState = was
-    ? { ...was, at: seen.now, ...(woke ? { silent: 0, starts: [] } : {}) }
+    ? { ...was, at: seen.now, ...(woke ? { silent: 0, starts: [], slow: 0, busySince: undefined } : {}) }
     : { at: seen.now, silent: 0, restarts: 0, told: false, starts: [] };
   const out: Workaround[] = [];
   s.starts = s.starts.filter((x) => seen.now - x.at <= LOOP_MS);
   if (seen.runs !== undefined) s.starts = [...s.starts, { at: seen.now, runs: seen.runs }];
+  s.busySince = seen.busy ? s.busySince ?? seen.now : undefined;
   // Somebody took it out on purpose, or is at it right now.
-  if (!seen.registered || seen.busy) return { state: { ...s, silent: 0 }, do: out, loop: false };
+  if (!seen.registered || (s.busySince !== undefined && seen.now - s.busySince < BUSY_MS)) return { state: { ...s, silent: 0 }, do: out, loop: false };
+  if (seen.late) return { state: s, do: out, loop: false };
+  const same = seen.pid !== undefined && seen.pid === was?.pid;
+  s.pid = seen.pid;
+  if (!seen.answers && seen.timedOut && seen.overloaded && same) {
+    s.slow = (s.slow ?? 0) + 1;
+    // A restart does not cure a full machine, and it hurts the crews that run.
+    if (s.slow <= OVERLOADED_RUNS) {
+      if (s.slow === 1) out.push("slow");
+      return { state: { ...s, silent: 0 }, do: out, loop: false };
+    }
+    s.silent = Math.max(s.silent, SILENT_RUNS - 1);
+  } else s.slow = 0;
 
   // What this patrol restarted itself is no sign of a loop.
   const starts = s.starts.length ? s.starts[s.starts.length - 1].runs - s.starts[0].runs - s.restarts : 0;

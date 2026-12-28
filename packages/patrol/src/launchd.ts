@@ -37,7 +37,6 @@ export function renderPatrolPlist(j: JobTarget): string {
   <dict>${env}</dict>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>${PATROL_EVERY_SECONDS}</integer>
-  <key>ProcessType</key><string>Background</string>
   <key>StandardErrorPath</key><string>${xml(j.log)}</string>
   <key>StandardOutPath</key><string>${xml(j.log)}</string>
 </dict>
@@ -50,18 +49,27 @@ const isLoaded = (j: JobTarget): boolean => {
 };
 const quietly = (j: JobTarget, args: string[]) => { try { (j.launchctl ?? real)(args); } catch { /* not loaded, or loaded already */ } };
 
-/** Write and load it; nothing is touched when it is there as it should be. */
+/** What launchd has to read again: the label, the program and the log. */
+const loadedAs = (plist: string) => [/<key>Label<\/key><string>[^<]*<\/string>/, /<array>.*?<\/array>/s, /<key>StandardErrorPath<\/key><string>[^<]*<\/string>/].map((re) => re.exec(plist)?.[0]).join();
+const pathIn = (plist: string) => /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(plist)?.[1]?.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/**
+ * Write and load it. Each terminal gives the daemon's job another PATH, and a reload ends a run in the middle: the
+ * PATH that is there is kept, and the job is loaded again only for another program, label or log.
+ */
 export function installPatrolJob(j: JobTarget): void {
   const file = patrolPlistPath(j);
-  const want = renderPatrolPlist(j);
-  const same = existsSync(file) && readFileSync(file, "utf-8") === want;
+  const had = existsSync(file) ? readFileSync(file, "utf-8") : undefined;
+  const known = had !== undefined && loadedAs(had) === loadedAs(renderPatrolPlist(j));
+  const path = known ? pathIn(had) : undefined;
+  const want = renderPatrolPlist(path ? { ...j, env: { ...j.env, PATH: path } } : j);
   const loaded = isLoaded(j);
-  if (same && loaded) return;
-  if (!same) {
+  if (had !== want) {
     mkdirSync(j.dir, { recursive: true });
     mkdirSync(dirname(j.log), { recursive: true });
     writeFileSync(file, want);
   }
+  if (loaded && known) return;
   if (loaded) quietly(j, ["bootout", `${domain()}/${j.label}`]);
   quietly(j, ["bootstrap", domain(), file]);
 }

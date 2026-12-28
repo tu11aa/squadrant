@@ -54,8 +54,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/interactive/claude.ts:678
   - packages/agents/src/interactive/claude.ts:711
   - packages/agents/src/interactive/claude.ts:738
-  - packages/cli/src/commands/hooks.ts:58
-  - packages/cli/src/commands/hooks.ts:60
+  - packages/cli/src/commands/hooks.ts:59
+  - packages/cli/src/commands/hooks.ts:61
   - packages/cli/src/squadrantd.ts:573
   - packages/cli/src/squadrantd.ts:604
   - packages/core/src/daemon/reduce.ts:710
@@ -152,7 +152,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-spawn.ts:1516
 - `task.first-turn.confirmed`
   - packages/agents/src/interactive/claude.ts:743
-  - packages/cli/src/commands/hooks.ts:64
+  - packages/cli/src/commands/hooks.ts:65
   - packages/core/src/crew-spawn.ts:899
   - packages/core/src/crew-spawn.ts:985
   - packages/core/src/daemon/reduce.ts:524

@@ -1,11 +1,12 @@
 // One run of Patrol: it looks, does the workarounds, and ends. It works with the daemon down, because what it needs
 // from others is handed in and nothing of it goes through the daemon unless the daemon answers.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { patrolRoot, writeFileAtomicSync, type FaultEntry, type TaskRecord } from "@squadrant/shared";
+import { patrolInbox, patrolRoot, writeFileAtomicSync, type FaultEntry, type PlannerPatrolCause, type TaskRecord } from "@squadrant/shared";
 import { crewFindings, type CrewFacts, type CrewFinding } from "./crew-hang.js";
 import { createFaults } from "./faults.js";
 import { keepRunning, type KeepState } from "./keep.js";
+import { isOverloaded, type Probe } from "./probe.js";
 import { collect, type Cursors } from "./sources.js";
 
 export interface Hanging { project: string; task: string; cause: string; says: string; repaired: boolean }
@@ -20,8 +21,10 @@ export interface RunDeps {
   /** Between two looks for hanging work. */
   everyMs(): number;
   daemon: {
-    job(): { registered: boolean; runs?: number };
-    answers(): Promise<boolean>;
+    job(): { registered: boolean; runs?: number; pid?: number };
+    answers(): Promise<Probe>;
+    /** How full the machine is. */
+    load(): { load: number; cores: number };
     /** An update or a restart is under way. */
     busy(): boolean;
     restart(): void | Promise<void>;
@@ -55,6 +58,14 @@ export type RunResult = { joined: true } | { joined?: false; off?: true; found: 
 /** A lock older than this is from a run that is gone, whatever its process number says. */
 const LOCK_MS = 10 * 60_000;
 const SLEPT_MS = 3 * 60_000;
+const SLOW = "the daemon answers too slowly: the machine is overloaded";
+/** The words of the board for what hangs. */
+const CAUSES: Record<PlannerPatrolCause, string> = {
+  "no-report": "nothing reported", silent: "no report, also after it was asked", "session-gone": "session closed, failed or stalled",
+  "action-failed": "an action failed", "not-delivered": "last message not delivered", "merged-unreported": "PR merged, nobody reported",
+  dialog: "a dialog is open", "no-life": "no sign of life for an hour",
+};
+const hangs = (cause: string) => `a card hangs: ${CAUSES[cause as PlannerPatrolCause] ?? cause}`;
 
 const stateFile = (root: string) => join(patrolRoot(root), "run-state.json");
 export const runLockFile = (root: string): string => join(patrolRoot(root), "run.lock");
@@ -82,8 +93,23 @@ function lock(root: string): (() => void) | undefined {
   return undefined;
 }
 
+/**
+ * Off means nothing is collected: the next run starts at the end of every file, with an empty inbox, and no gap of
+ * the time off counts for the daemon, the crews or the late run.
+ */
+export function forgetRun(root: string, now = Date.now()): void {
+  rmSync(patrolInbox(root), { recursive: true, force: true });
+  if (!existsSync(stateFile(root))) return;
+  const was = readRunState(root);
+  const state: RunState = { at: now, awakeSince: now, told: was?.told ?? [], last: was?.last ?? { at: now, ms: 0, found: 0, did: [] } };
+  writeFileAtomicSync(stateFile(root), JSON.stringify(state), 0o600);
+}
+
 export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<RunResult> {
-  if (!d.on()) return { off: true, found: 0, did: [] };
+  if (!d.on()) {
+    forgetRun(d.stateRoot, d.now());
+    return { off: true, found: 0, did: [] };
+  }
   const free = lock(d.stateRoot);
   if (!free) return { joined: true };
   try {
@@ -96,12 +122,13 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
 async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   const started = d.now();
   const was = readRunState(d.stateRoot);
-  const awakeSince = !was || started - was.at > SLEPT_MS ? started : was.awakeSince;
+  // A new installation may look back; after a sleep nothing is older than the wake.
+  const awakeSince = !was ? 0 : started - was.at > SLEPT_MS ? started : was.awakeSince;
   const faults = createFaults(d.stateRoot);
   const did: string[] = [];
   let found = 0;
-  const add = (e: Omit<FaultEntry, "at">, at = d.now()) => {
-    const f = faults.add({ at, ...e }, d.version ? { version: d.version } : {});
+  const add = (e: Omit<FaultEntry, "at">, at = d.now(), lines?: string[]) => {
+    const f = faults.add({ at, ...e }, { ...(lines ? { lines } : {}), ...(d.version ? { version: d.version } : {}) });
     if (f) found++;
     return f;
   };
@@ -120,9 +147,14 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   let keep = was?.keep;
   let answers = false;
   await part("keep the daemon running", async () => {
-    answers = await d.daemon.answers();
+    const probe = await d.daemon.answers();
+    answers = probe.answer === "answered";
     const job = d.daemon.job();
-    const k = keepRunning(keep, { now: d.now(), registered: job.registered, answers, ...(job.runs !== undefined ? { runs: job.runs } : {}), busy: d.daemon.busy() });
+    const machine = d.daemon.load();
+    const k = keepRunning(keep, {
+      now: d.now(), registered: job.registered, answers, busy: d.daemon.busy(), late: probe.late, timedOut: probe.answer === "timeout", overloaded: isOverloaded(machine),
+      ...(job.runs !== undefined ? { runs: job.runs } : {}), ...(job.pid !== undefined ? { pid: job.pid } : {}),
+    });
     keep = k.state;
     const silent = { area: "daemon" as const, what: "the daemon did not answer", first: true };
     for (const w of k.do) {
@@ -130,6 +162,8 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
         did.push("restarted the daemon");
         add(silent);
         await d.daemon.restart();
+      } else if (w === "slow") {
+        add({ area: "daemon", what: SLOW, first: true }, d.now(), [`load ${Math.round(machine.load * 10) / 10} on ${machine.cores} cores, daemon process ${job.pid}`]);
       } else if (w === "repaired") {
         const f = faults.all().find((x) => x.area === "daemon" && x.title === silent.what);
         if (f) faults.repaired(f.id, "restarted the daemon", d.now());
@@ -165,17 +199,18 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
         const hanging = await d.look();
         const at = d.now();
         for (const h of hanging.filter((x) => x.repaired)) {
-          const f = add({ area: "planner", what: `a card hangs: ${h.cause}`, project: h.project, task: h.task, first: true }, at);
+          const f = add({ area: "planner", what: hangs(h.cause), project: h.project, task: h.task, first: true }, at);
           if (f) faults.repaired(f.id, `${h.project} ${h.task}: ${h.says}`, at);
           did.push(`repaired ${h.project} ${h.task}`);
         }
-        for (const h of hanging.filter((x) => !x.repaired)) add({ area: "planner", what: `a card hangs: ${h.cause}`, project: h.project, task: h.task, first: true }, at + 1);
+        for (const h of hanging.filter((x) => !x.repaired)) add({ area: "planner", what: hangs(h.cause), project: h.project, task: h.task, first: true }, at + 1);
       });
     }
     await part("look at the crews", async () => {
       const key = (f: CrewFinding) => `${f.project}/${f.id}/${f.cause}/${f.since}`;
-      // What the last look already saw keeps its time: a machine that slept starts the hour again.
-      const all = crewFindings(await d.crews(), (r) => d.crewFacts(r), d.now(), awakeSince === started ? 0 : awakeSince);
+      const crews = await d.crews();
+      const seen = new Map(crews.map((r) => [r, d.crewFacts(r)]));
+      const all = crewFindings(crews, (r) => seen.get(r)!, d.now(), awakeSince);
       const fresh = all.filter((f) => !told.includes(key(f)));
       for (const project of new Set(fresh.map((f) => f.project))) {
         const mine = fresh.filter((f) => f.project === project);
@@ -189,7 +224,9 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
         ].join("\n"));
         did.push(`told the captain of ${project}`);
       }
-      told = all.map(key);
+      // One message per hang: it is remembered while the crew's last sign is the same, also over a sleep or a busy moment.
+      const standing = crewFindings(crews, (r) => ({ ...seen.get(r), working: false }), d.now());
+      told = standing.map(key).filter((k) => told.includes(k) || fresh.some((f) => key(f) === k));
     });
   }
 

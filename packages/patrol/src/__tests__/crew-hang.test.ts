@@ -19,6 +19,10 @@ describe("crews of projects without the commander", () => {
     expect(causes(crew(), { transcriptAt: NOW - MIN })).toEqual([]);
     expect(causes(crew(), {}, NOW - MIN)).toEqual([]); // the machine just woke
   });
+  it("keeps the time of the crew's own last sign over a sleep", () => {
+    const at = crewFindings([crew()], () => ({}), NOW, NOW - 65 * MIN);
+    expect(at.map((f) => f.since)).toEqual([NOW - 70 * MIN]);
+  });
   it("a question open for 30 minutes", () => {
     const q = crew({ state: "blocked", question: "which?", lastHeartbeat: NOW - 31 * MIN });
     expect(causes(q)).toEqual(["question-open"]);
