@@ -15,8 +15,8 @@ async function issuesOf(cwd: string): Promise<FoundIssue[] | string> {
   try { return (await Promise.all([list("open", 1000), list("closed", 100)])).flat(); } catch (e) { return (e as Error).message; }
 }
 
-export async function plannerFind(project: string, query: string, d = { board: plannerBoard, issues: issuesOf }): Promise<string> {
+export async function plannerFind(project: string, query: string, board = plannerBoard): Promise<string> {
   const path = loadConfig().projects[project]?.path;
-  const [b, issues] = await Promise.all([d.board([project]), path ? d.issues(path) : "the project has no folder"]);
+  const [b, issues] = await Promise.all([board([project]), path ? issuesOf(path) : "the project has no folder"]);
   return findText(query, b.tasks, issues);
 }

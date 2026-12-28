@@ -161,7 +161,7 @@ const OPEN = { SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "shop", SQUA
 
 it("has tools to read with and to file a task, the records only where the commander runs, and never a crew", () => {
   const list = (env: object) => mcpToolList(env as never);
-  expect(list(OPEN).map((t) => t.name)).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "status", "rules_search"]);
+  expect(list(OPEN).map((t) => t.name)).toEqual(["planner_status", "planner_task", "planner_find", "planner_events", "planner_do", "status", "rules_search"]);
   const does = list(OPEN).find((t) => t.name === "planner_do")!.description;
   expect(does).toContain("task.create");
   expect(does).not.toMatch(/report\.|task\.done|session\.take/);
