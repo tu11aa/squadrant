@@ -38,6 +38,7 @@ export function reportData(i: ReportInput): PlannerRunReport {
     run, at: i.now, pauses: i.events.filter((e) => e.kind === "run.paused").map((e) => `${clock(e.at)} ${line(e.text)}`),
     goals: goals.map((goal) => {
       const all = i.tasks.filter((t) => goalOf(t) === goal.id && t.stage !== "dropped"), cards = all.filter((t) => !t.parent);
+      const own = i.tasks.filter((t) => goalOf(t) === goal.id);
       const done = cards.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
       const open = cards.filter((t) => !hasEnded(t));
       const waits = open.flatMap((t): { t: PlannerTask; says: string; where?: string }[] => {
@@ -69,6 +70,15 @@ export function reportData(i: ReportInput): PlannerRunReport {
           if (e.by.via === "patrol") return e.kind !== "patrol.repaired" && e.kind !== "task.parked" ? [] : [{ ...row(t), says: line(e.text.replace(/^Patrol: /, "")) }];
           return e.by.role === "commander" && PATROL_ACTS.has(e.kind) ? [{ ...row(t), says: `the commander: ${line(e.text)}` }] : [];
         })),
+        redone: own.flatMap((t) => {
+          const failed = of(t).filter((e) => SENT_BACK.has(e.kind) || e.kind === "workflow.failed");
+          return failed.length ? [{ ...row(t), sentBack: failed.filter((e) => SENT_BACK.has(e.kind)).length, what: failed.map((e) => line(e.text)) }] : [];
+        }),
+        filed: i.events.flatMap((e) => {
+          if (e.kind !== "task.created" || !own.some((s) => s.project === e.project && s.id === e.by.task)) return [];
+          const t = i.tasks.find((c) => c.project === e.project && c.id === e.task);
+          return t && !t.parent ? [{ ...row(t), says: `filed by ${e.by.task}` }] : [];
+        }),
         ...(check ? { check: { verdict: check.verdict, text: line(check.text) } } : checkAsked ? { check: { text: "Not made: the commander has not answered." } } : {}),
       };
     }),
@@ -92,6 +102,9 @@ function unchecked(t: PlannerTask): string | undefined {
   return c.liveCheckOlder ? "its live check is older than its last commit" : undefined;
 }
 
+const SENT_BACK: ReadonlySet<PlannerEvent["kind"]> = new Set(["workflow.sent-back", "task.redo"]);
+const sentBackSays = (n: number) => (n ? `sent back ${n === 1 ? "1 time" : `${n} times`}` : "not sent back");
+
 /** What the commander may do after a patrol, as the history names it. */
 const PATROL_ACTS: ReadonlySet<PlannerEvent["kind"]> = new Set(["session.asked", "setup.retried", "task.parked"]);
 
@@ -107,6 +120,8 @@ export function reportText(i: ReportInput): string {
     if (g.note) out.push(g.note, "");
     out.push(...section("Done", g.done.map((x) => `${ref(x)}${x.pr ? `: ${x.pr.url}, ${x.pr.state}` : ""}${x.did ? `. ${x.did}` : ""}`)));
     out.push(...section("Decided for you", g.decided.map((x) => `${ref(x)}: ${x.plan !== undefined ? `its plan was accepted: ${x.plan}` : `${stop(x.choice!)} Picked: ${stop(x.picked!)} Why: ${stop(x.why!)}${x.undo ? ` To undo: ${stop(x.undo)}` : ""}`}`)));
+    out.push(...section("Failed and sent back", g.redone.map((x) => `${ref(x)}: ${sentBackSays(x.sentBack)}${x.what.map((w) => `\n  - ${w}`).join("")}`)));
+    out.push(...section("Cards the sessions filed", g.filed.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Waiting for you", g.waits.map((x) => `${ref(x)}: ${stop(x.says)}${x.where ? ` Answer in ${x.where}` : ""}`)));
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", g.rest.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Not checked", g.unchecked.map((x) => `${ref(x)}: ${x.says}`)));

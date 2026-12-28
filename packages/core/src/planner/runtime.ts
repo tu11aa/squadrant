@@ -751,12 +751,15 @@ export function createPlanner(deps: PlannerDeps) {
       const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
       const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
-      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile: logOf(i), signal: stop.signal });
+      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal });
       const pr = await host?.prOf(c.cwd).catch(() => undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
-    const logOf = (n: number) => join(runsDir(t), `${run.phase === "pre" ? "pre" : "step"}-${n + 1}.log`);
+    // One log per try: a retry must not write over what the failed one said.
+    const logName = `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`;
+    let logFile = join(runsDir(t), `${logName}.log`);
+    for (let n = 2; existsSync(logFile); n++) logFile = join(runsDir(t), `${logName}-${n}.log`);
     const failed = async (e: Error) => {
       if (stop.signal.aborted) return;
       const c = t.finished?.check;
@@ -764,7 +767,7 @@ export function createPlanner(deps: PlannerDeps) {
       const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
-      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logOf(i)) ? { log: logOf(i) } : {}) });
+      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
       const now = store.get(project, id);
       if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
       wake(project, id);

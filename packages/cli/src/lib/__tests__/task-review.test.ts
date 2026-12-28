@@ -16,7 +16,8 @@ function setup(script: string) {
   writeFileSync(join(bin, "claude"), `#!/bin/sh\n${script}\n`); chmodSync(join(bin, "claude"), 0o755);
   const env = { PATH: `${bin}:${process.env.PATH}`, OUT: bin, SQUADRANT_PROJECT: "alpha", SQUADRANT_TASK: "t1", SQUADRANT_BASE: "develop", SQUADRANT_SHA: git("rev-parse", "HEAD") };
   const card = async () => ({ id: "t1", title: "Rows", text: "Show rows", doneWhen: "At most 10 rows", messages: [] }) as unknown as PlannerCard;
-  return { bin, run: (o: object = {}) => taskReview({ env, cwd: dir, card, ...o }) };
+  const defaults = () => ({ roles: { crew: { agent: "claude", model: "sonnet" } } }) as never;
+  return { bin, run: (o: object = {}) => taskReview({ env, cwd: dir, card, defaults, crewStart: () => undefined, ...o }) };
 }
 const answers = (text: string) => `printf '%s\\n' "$@" > "$OUT/args"; env > "$OUT/env"; printf '%s' '${JSON.stringify({ result: text })}'`;
 
@@ -29,6 +30,16 @@ describe("squadrant task review", () => {
     expect(args).toContain("Done when: At most 10 rows");
     expect(args).toContain("+export const rows");
     expect(readFileSync(join(x.bin, "env"), "utf-8")).not.toContain("SQUADRANT_TASK");
+  });
+  it("without a reviewer role uses the builder's model and names it", async () => {
+    const x = setup(answers("VERDICT: PASS"));
+    const card = async () => ({ id: "t1", title: "Rows", text: "Show rows", holder: { role: "crew", agent: "claude", crewTaskId: "c1" }, messages: [] });
+    expect((await x.run({ card, crewStart: () => ({ model: "opus" }) })).out).toContain("Review passed (by claude opus)");
+    expect(readFileSync(join(x.bin, "args"), "utf-8")).toContain("opus");
+    const defaults = () => ({ roles: { reviewer: { agent: "claude", model: "haiku" } } });
+    expect((await x.run({ card, defaults, crewStart: () => ({ model: "opus" }) })).out).toContain("by claude haiku, WEAKER than the builder's claude opus");
+    // A crew with no record is not taken to run the role's model.
+    expect((await x.run({ card })).out).toContain("claude sonnet; the builder's model is not recorded");
   });
   it("fails with the agent's findings", async () => {
     const r = await setup(answers("VERDICT: FAIL\n- rows.js:1: returns every row")).run();

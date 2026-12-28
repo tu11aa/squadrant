@@ -1,5 +1,5 @@
 // t35: the review of a card's work by a fresh agent: what it is asked and what its answer means. Pure; the CLI runs it.
-import type { PlannerDecision, PlannerUnsure } from "@squadrant/shared";
+import type { PlannerDecision, PlannerUnsure, RoleAssignment } from "@squadrant/shared";
 
 export interface ReviewCard { id: string; title: string; text: string; doneWhen?: string; unsure?: PlannerUnsure; plan?: string; decided?: PlannerDecision[] }
 
@@ -7,6 +7,29 @@ export interface ReviewCard { id: string; title: string; text: string; doneWhen?
 const MAX_DIFF = 150_000;
 const MAX_PART = 20_000;
 const cut = (s: string, max: number, rest: string) => (s.length > max ? `${s.slice(0, max)}\n[cut here; ${rest}]` : s);
+
+/** An agent and, when known, its model. */
+export type ReviewModel = Pick<RoleAssignment, "agent" | "model">;
+
+/** `defaults.roles.reviewer`, else the model that built the work, so that the fallback is never weaker. Gemini cannot review,
+ *  and the review runs on the CLI's own backend, which does not know a router's model names. */
+export function reviewerFor(roles: { reviewer?: RoleAssignment; crew?: RoleAssignment } | undefined, builder: RoleAssignment | undefined): RoleAssignment {
+  return roles?.reviewer ?? (builder?.model && builder.agent !== "gemini" && (builder.backend ?? "native") === "native" ? builder : roles?.crew ?? { agent: "claude" });
+}
+
+const RANK = ["haiku", "sonnet", "opus", "fable"];
+const rankOf = (m: ReviewModel) => (m.agent === "claude" ? RANK.findIndex((r) => m.model?.includes(r)) : -1);
+const nameOf = (m: ReviewModel) => `${m.agent} ${m.model ?? "(its default model)"}`;
+
+/** Who reviewed, and whether that is, or may be, a weaker model than the builder's. */
+export function reviewedBy(reviewer: ReviewModel, builder: ReviewModel | undefined): string {
+  const who = nameOf(reviewer);
+  if (!builder?.model) return `${who}; the builder's model is not recorded`;
+  if (reviewer.agent === builder.agent && reviewer.model === builder.model) return who;
+  const [a, b] = [rankOf(reviewer), rankOf(builder)];
+  if (a < 0 || b < 0) return `${who}; not comparable with the builder's ${nameOf(builder)}`;
+  return a < b ? `${who}, WEAKER than the builder's ${nameOf(builder)}` : who;
+}
 
 /** `tag`: random, so that nothing inside the data can close it. */
 export function reviewPrompt(i: { card: ReviewCard; diff: string; base: string; tag: string }): string {
@@ -60,17 +83,17 @@ const short = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 
 const FINDINGS = 10;
 
 /** The end of the output is what reaches the session when the step fails: its last line has the most serious finding. */
-export function reviewResult(answer: string): TaskReviewResult {
+export function reviewResult(answer: string, by: string): TaskReviewResult {
   const lines = answer.split("\n");
   const verdicts = lines.flatMap((l, i) => { const m = /^\W{0,4}VERDICT:\s*(PASS|FAIL)\b/i.exec(l); return m ? [{ i, pass: m[1].toUpperCase() === "PASS" }] : []; });
   const last = verdicts.at(-1);
   if (!last) return notMade("the agent did not answer in the form it was asked for");
-  if (last.pass) return { code: 0, out: "Review passed: the requirement is met and no defect was found." };
+  if (last.pass) return { code: 0, out: `Review passed (by ${by}): the requirement is met and no defect was found.` };
   const found = lines.slice(last.i + 1).flatMap((l) => { const m = /^\s*[-*]\s+(.+)$/.exec(l); return m ? [m[1].trim()] : []; });
   if (!found.length) return notMade("the agent said it fails and named nothing");
   return { code: 1, out: [
     ...found.slice(0, FINDINGS).map((f) => `- ${short(f, 300)}`),
     ...(found.length > FINDINGS ? [`(${found.length - FINDINGS} more)`] : []),
-    `Review failed, ${found.length} finding${found.length === 1 ? "" : "s"}. Most serious: ${short(found[0], 300)}`,
+    `Review failed (by ${by}), ${found.length} finding${found.length === 1 ? "" : "s"}. Most serious: ${short(found[0], 300)}`,
   ].join("\n") };
 }

@@ -482,6 +482,8 @@ describe("the steps before review", () => {
     expect(told).toContain(join(x.dir, "state/_planner/alpha/runs/t1/pre-2.log"));
     expect(told).toContain("report finished again");
     expect(told).toContain("failure 1 in a row");
+    const log = (name: string) => read(x, `state/_planner/alpha/runs/t1/${name}`);
+    const first = log("pre-2.log");
     expect(statusText(x.w.planner.board())).toContain("solves what stopped before review: CI (failure 1 of 3)");
     await x.tick();
     expect(x.s.operator).toEqual([]);
@@ -489,6 +491,8 @@ describe("the steps before review", () => {
     await x.report();
     await x.until(() => x.card().waiting?.kind === "finished");
     expect(read(x, "pushed")).toBe("push\npush\n"); // from the start again
+    expect(log("pre-2.log")).toBe(first); // the retry kept what the failed try said
+    expect(log("pre-2-2.log")).toContain("green");
     expect(x.card().fixing).toBeUndefined();
   });
   it("at the third failure in a row the operator decides, and Try again goes on from the step", async () => {
