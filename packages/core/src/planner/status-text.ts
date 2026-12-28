@@ -188,6 +188,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.more ? [`The operator gave it more since it last waited for them: ${t.more.words}${t.finished ? ". The finished report below is the one before that" : ""}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
+    ...(t.lastReview ? [`Reviewed up to commit ${t.lastReview.sha.slice(0, 8)}: ${t.lastReview.findings.length ? `${t.lastReview.findings.length} found` : "nothing found"}`] : []),
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
     ...(t.parked ? [`Parked: ${t.parked.reason}. Automatic mode leaves it alone until the operator does something with it`] : []),
     ...(t.decided?.length ? ["Decided for the operator:", ...t.decided.map((d) => `  ${oneLine(d.choice)} Picked: ${oneLine(d.picked)}. Why: ${oneLine(d.why)}${d.undo ? ` To undo: ${oneLine(d.undo)}` : ""}`)] : []),

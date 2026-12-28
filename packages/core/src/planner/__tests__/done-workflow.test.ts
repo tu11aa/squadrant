@@ -7,7 +7,7 @@ import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PrFacts } from "../finish-check.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
-import { statusText } from "../status-text.js";
+import { statusText, taskText } from "../status-text.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 /** A daemon's planner on a real repo with a worktree per task; steps are real commands. Only sessions and GitHub are played. */
@@ -531,6 +531,34 @@ describe("the steps before review", () => {
     x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
     await x.report();
     await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("4th failure in a row")));
+  });
+  /** A review that prints what the test wrote into ../answer, and passes when ../green is there. */
+  const REVIEWED = (more = "    review: true\n") => `pre-done:\n  - name: Review\n${more}    run: cat ../answer; test -f ../green\n`;
+  const answer = (x: ReturnType<typeof setup>, kept: unknown, rest: string) => writeFileSync(join(x.dir, "answer"), `${kept ? `${JSON.stringify({ taskReview: kept })}\n` : ""}${rest}\n`);
+  it("the card keeps what a completed review left, with the commit it read, and one that was not made changes nothing (t65)", async () => {
+    const x = setup(REVIEWED()); const wt = await x.work();
+    const first = x.git(wt, "rev-parse", "HEAD");
+    answer(x, { card: "c1", findings: ["f:1: wrong"], notes: "f is all" }, "- f:1: wrong\nReview failed, 1 finding. Most serious: f:1: wrong");
+    await x.report(); await x.sentBack("t1", 1);
+    expect(x.card().lastReview).toMatchObject({ sha: first, card: "c1", findings: ["f:1: wrong"], notes: "f is all" });
+    expect(x.card().fixing!.reason).toBe("exit 1: - f:1: wrong / Review failed, 1 finding. Most serious: f:1: wrong");
+    writeFileSync(join(wt, "f"), "fixed"); x.git(wt, "commit", "-qam", "fix");
+    answer(x, undefined, "The review was not made: no agent.");
+    await x.report(); await x.sentBack("t1", 2);
+    expect(x.card().lastReview).toMatchObject({ sha: first });
+    answer(x, { card: 5, findings: "none" }, "odd");
+    await x.report(); await x.sentBack("t1", 3);
+    expect(x.card().lastReview).toMatchObject({ sha: first });
+    answer(x, { card: "c1", findings: [], notes: "f is fixed" }, "Review passed"); touch(x, "green");
+    await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().lastReview).toMatchObject({ sha: x.git(wt, "rev-parse", "HEAD"), findings: [], notes: "f is fixed" });
+    expect(taskText(x.card(), x.w.planner.board(), [])).toContain(`Reviewed up to commit ${x.git(wt, "rev-parse", "HEAD").slice(0, 8)}: nothing found`);
+  });
+  it("only the step that is the review can leave one (t65)", async () => {
+    const x = setup(REVIEWED("")); await x.work();
+    answer(x, { card: "c1", findings: [], notes: "" }, "ok"); touch(x, "green");
+    await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().lastReview).toBeUndefined();
   });
   it("after the operator's answer the count starts again; without one every later failure is told too (t65)", async () => {
     const x = setup(PRE); await x.work(); await x.report(); await x.stuck();

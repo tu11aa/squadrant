@@ -5,12 +5,14 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runHeadless } from "@squadrant/agents";
-import { answerText, notMade, planReviewPrompt, planReviewResult, readCrewResumeInfo, type PlanReviewResult, reviewedBy, reviewerFor, reviewPrompt, reviewResult, type TaskReviewResult } from "@squadrant/core";
-import { loadConfig, resolveRoleEnv, type PlannerCard, type RoleAssignment, type SquadrantConfig } from "@squadrant/shared";
+import { answerText, cardDigest, notMade, planReviewPrompt, planReviewResult, readCrewResumeInfo, type PlanReviewResult, reviewedBy, reviewerFor, type ReviewBefore, reviewPrompt, reviewResult, splitDiff, stillPassed, type TaskReviewResult } from "@squadrant/core";
+import { loadConfig, resolveRoleEnv, type PlannerCard, type PlannerLastReview, type RoleAssignment, type SquadrantConfig } from "@squadrant/shared";
 import { plannerBoard } from "./planner-client.js";
 
 /** Under the step's 20 minutes, so that the step says why it stopped. */
 const AGENT_MS = 18 * 60_000;
+/** That many agents read one large diff at the same time; a larger one is not reviewed. */
+const MAX_PARTS = 8;
 
 export interface ReviewDeps {
   env: NodeJS.ProcessEnv;
@@ -39,12 +41,27 @@ function builderOf(t: PlannerCard, project: string, d: ReviewDeps): RoleAssignme
   return { agent: h.agent, ...(model ? { model } : {}), ...(backend ? { backend } : {}), ...(role?.env ? { env: role.env } : {}) };
 }
 
-function diffOf(cwd: string, base: string, sha: string): string {
-  const git = (...a: string[]) => execFileSync("git", ["-C", cwd, ...a], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+/**
+ * What the review reads. The whole work; or, when an earlier review read it up to a commit that is still in the branch,
+ * only the files of this work that changed since (t65). After a rebase that commit is gone, and everything is read again.
+ */
+function diffOf(cwd: string, base: string, sha: string, last: PlannerLastReview | undefined, card: string): { diff: string; before?: ReviewBefore } {
+  const run = (dir: string, a: string[]) => execFileSync("git", ["-C", dir, "-c", "core.quotepath=off", "--literal-pathspecs", ...a], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  const root = run(cwd, ["rev-parse", "--show-toplevel"]).trim(); // paths are named from here
+  const git = (...a: string[]) => run(root, a);
+  const diff = (range: string, files: string[] = []) => git("diff", "--src-prefix=a/", "--dst-prefix=b/", range, ...(files.length ? ["--", ...files] : []));
+  const names = (range: string) => git("diff", "--name-only", "--no-renames", "-z", range).split("\0").filter(Boolean);
   // The base as the remote has it, when there is one.
   let ref = base;
   try { git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`); ref = `origin/${base}`; } catch { /* no remote */ }
-  return git("diff", `${ref}...${sha}`);
+  try { if (last) git("merge-base", "--is-ancestor", last.sha, sha); } catch { last = undefined; }
+  if (!last) return { diff: diff(`${ref}...${sha}`) };
+  const own = new Set(names(`${ref}...${sha}`));
+  const files = names(`${last.sha}..${sha}`).filter((f) => own.has(f));
+  return {
+    diff: files.length ? diff(`${last.sha}..${sha}`, files) : "",
+    before: { sha: last.sha, findings: last.findings, notes: last.notes, gone: names(`${ref}...${last.sha}`).filter((f) => !own.has(f)), cardChanged: last.card !== card },
+  };
 }
 
 /** The plan note and the file it names. */
@@ -56,7 +73,7 @@ function planOf(t: PlannerCard): string | undefined {
   return [t.plan.note, file].filter(Boolean).join("\n\n") || undefined;
 }
 
-async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps): Promise<string> {
+async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps, stop?: AbortSignal): Promise<string> {
   // The reviewer is nobody in squadrant: no task, no crew, no role.
   const env = { ...Object.fromEntries(Object.entries(d.env).filter(([k]) => !k.startsWith("SQUADRANT_"))), ...resolveRoleEnv(role.env) };
   let answer: string | undefined, failed: string | undefined;
@@ -68,17 +85,23 @@ async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps): Promise
   });
   let late = false;
   const timer = setTimeout(() => { late = true; run.kill(); }, d.timeoutMs ?? AGENT_MS);
-  try { await run.result; } finally { clearTimeout(timer); }
+  const end = () => { run.kill(); };
+  stop?.addEventListener("abort", end, { once: true });
+  try { await run.result; } finally { clearTimeout(timer); stop?.removeEventListener("abort", end); }
   if (late) throw new Error(`${role.agent} did not answer in ${Math.round((d.timeoutMs ?? AGENT_MS) / 60_000)} minutes`);
   if (failed !== undefined || answer === undefined) throw new Error(`${role.agent} did not answer: ${(failed ?? "no output").slice(-200)}`);
   return answer;
 }
 
 const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided });
-async function review(prompt: string, t: PlannerCard, project: string, d: ReviewDeps): Promise<{ answer: string; by: string }> {
+/** One fresh agent per prompt, at the same time. When one gives no answer, the others are ended too. */
+async function review(prompts: string[], t: PlannerCard, project: string, d: ReviewDeps): Promise<{ answers: string[]; by: string }> {
   const builder = builderOf(t, project, d);
   const role = reviewerFor(d.defaults().roles, builder);
-  return { answer: answerText(await ask(prompt, role, d)), by: reviewedBy(role, builder) };
+  const stop = new AbortController();
+  try {
+    return { answers: await Promise.all(prompts.map(async (p) => answerText(await ask(p, role, d, stop.signal)))), by: reviewedBy(role, builder) };
+  } finally { stop.abort(); }
 }
 
 /** The plan that waits on a card, read by a fresh agent in the folder its session works in. */
@@ -87,8 +110,8 @@ export async function planReview(project: string, id: string, d: ReviewDeps = re
   if (!t?.plan) throw new Error(`${id} has no plan that waits`);
   const goal = t.goalId ? await d.goal(project, t.goalId) : undefined;
   const plan = [planOf(t), t.plan.handoff && `Handoff to the building: ${t.plan.handoff}`].filter(Boolean).join("\n\n");
-  const { answer, by } = await review(planReviewPrompt({ card: { ...cardOf(t), plan }, ...(goal ? { goal } : {}), ...(t.planReview?.findings ? { before: t.planReview.findings } : {}), tag: randomBytes(6).toString("hex") }), t, project, d);
-  return planReviewResult(answer, by);
+  const { answers, by } = await review([planReviewPrompt({ card: { ...cardOf(t), plan }, ...(goal ? { goal } : {}), ...(t.planReview?.findings ? { before: t.planReview.findings } : {}), tag: randomBytes(6).toString("hex") })], t, project, d);
+  return planReviewResult(answers[0], by);
 }
 
 export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResult> {
@@ -97,10 +120,18 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
   try {
     const t = await d.card(project, id);
     if (!t) return notMade(`there is no task ${id} in ${project}`);
-    const diff = diffOf(d.cwd, base, sha);
-    const plan = planOf(t);
-    const { answer, by } = await review(reviewPrompt({ card: { ...cardOf(t), plan }, diff, base, tag: randomBytes(6).toString("hex") }), t, project, d);
-    return reviewResult(answer, by);
+    const digest = cardDigest(t);
+    const { diff, before } = diffOf(d.cwd, base, sha, t.lastReview, digest);
+    if (before && !diff && !before.gone.length && !before.findings.length && !before.cardChanged) return stillPassed(before, digest);
+    const parts = splitDiff(diff);
+    if (parts.length > MAX_PARTS) return notMade(`the diff is too large, ${diff.length} characters in ${parts.length} parts, and at most ${MAX_PARTS} are read. Split the work, or ask the operator`);
+    const card = { ...cardOf(t), plan: planOf(t) };
+    const prompts = parts.map((p, i) => reviewPrompt({
+      card, diff: p.diff, base, tag: randomBytes(6).toString("hex"), ...(before ? { before } : {}),
+      ...(parts.length > 1 ? { part: { n: i + 1, of: parts.length, others: parts.flatMap((o) => (o === p ? [] : o.files)) } } : {}),
+    }));
+    const { answers, by } = await review(prompts, t, project, d);
+    return reviewResult(answers, by, digest);
   } catch (e) {
     return notMade((e as Error).message);
   }

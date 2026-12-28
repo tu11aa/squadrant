@@ -1,5 +1,6 @@
 // t35: the review of a card's work by a fresh agent: what it is asked and what its answer means. Pure; the CLI runs it.
-import type { PlannerDecision, PlannerUnsure, RoleAssignment } from "@squadrant/shared";
+import { createHash } from "node:crypto";
+import type { PlannerDecision, PlannerLastReview, PlannerUnsure, RoleAssignment } from "@squadrant/shared";
 
 export interface ReviewCard { id: string; title: string; text: string; doneWhen?: string; unsure?: PlannerUnsure; plan?: string; decided?: PlannerDecision[] }
 
@@ -7,6 +8,27 @@ export interface ReviewCard { id: string; title: string; text: string; doneWhen?
 const MAX_DIFF = 150_000;
 export const MAX_PART = 20_000;
 export const cut = (s: string, max: number, rest: string) => (s.length > max ? `${s.slice(0, max)}\n[cut here; ${rest}]` : s);
+
+/** A part of a diff that one agent reads, and the files in it. */
+export interface DiffPart { diff: string; files: string[] }
+/** t65: a diff over the limit, split between files. A single file over it is a part of its own, and is cut. */
+export function splitDiff(diff: string): DiffPart[] {
+  const parts: DiffPart[] = [];
+  for (const one of diff.split(/^(?=diff --git )/m)) {
+    const name = /^diff --git .* "?b\/(.+?)"?$/m.exec(one)?.[1];
+    const last = parts.at(-1);
+    const part = last && last.diff.length + one.length <= MAX_DIFF ? last : { diff: "", files: [] };
+    if (part !== last) parts.push(part);
+    part.diff += one;
+    if (name) part.files.push(name);
+  }
+  return parts;
+}
+
+/** What the last review left, for the next one. `gone`: files that were part of the work then and are the base's again. */
+export interface ReviewBefore extends Pick<PlannerLastReview, "sha" | "findings" | "notes"> { gone: string[]; cardChanged: boolean }
+/** Tells whether a card asks for something else than at the last review. */
+export const cardDigest = (c: Pick<ReviewCard, "title" | "text" | "doneWhen">): string => createHash("sha1").update(JSON.stringify([c.title, c.text, c.doneWhen ?? ""])).digest("hex").slice(0, 12);
 
 /** An agent and, when known, its model. */
 export type ReviewModel = Pick<RoleAssignment, "agent" | "model">;
@@ -50,23 +72,41 @@ export const cardLines = (card: ReviewCard): string[] => [
   ...(card.decided?.length ? ["", "## Recorded decisions", ...card.decided.map((d) => `- ${d.choice} Picked: ${d.picked}. Why: ${d.why}`)] : []),
 ];
 
-export function reviewPrompt(i: { card: ReviewCard; diff: string; base: string; tag: string }): string {
-  const { card } = i;
+const beforeLines = (b: ReviewBefore): string[] => [
+  `The work was reviewed before, up to commit ${b.sha.slice(0, 8)}. What that review found and its notes are below: start from them instead of reading everything again. The diff holds only what changed since. Check two things:`,
+  "1. Is each earlier finding solved? One that is not is a finding again. One that the card or a recorded decision lets stand is none.",
+  "2. Is there a real defect in what changed since? It can hold lines that came in by merging the base; those are not this work's.",
+  "Code that was reviewed already gets no new finding, unless the new change breaks it.",
+  ...(b.cardChanged ? ["The text of the card changed since that review. Check the new text against the whole work, also the part that was reviewed."] : []),
+];
+const partLines = (p: { n: number; of: number }): string[] => [
+  `The diff is large, so it was split by file. You read part ${p.n} of ${p.of}; other reviewers read the other parts now. Judge your part. Before you call a requirement not met, look for it in the files of the other parts, named below.`,
+];
+
+export function reviewPrompt(i: { card: ReviewCard; diff: string; base: string; tag: string; before?: ReviewBefore; part?: { n: number; of: number; others: string[] } }): string {
+  const { card, before, part } = i;
   return [
     "You review finished work before it counts as done. You are fresh: you did not build it. You only read; change nothing and run nothing that writes.",
     `The working directory holds the work. The diff below is it, against the branch ${i.base}. Read the files you need.`,
     "",
     "Fail it only for one of these: a requirement of the card or of its \"done when\" line is not met, or you found a real defect (wrong result, crash, lost data, a security hole, a broken caller). Taste, style, naming and ideas for later do not fail it.",
     "A recorded decision was made for the operator; do not fail the work for following it.",
+    ...(before ? beforeLines(before) : ["Later reviews do not look at this code again, only at what changes after it: name every finding now, not just the first."]),
+    ...(part ? partLines(part) : []),
     "",
     ...reviewRules(i.tag),
+    `Before the verdict, leave notes for the reviewer who comes after you, so that they need not read everything again: a line "NOTES:" and under it at most 30 short lines with the files you read and what each does, how they fit together, and what you checked and found in order.${before ? " Take over from the earlier notes what still holds." : ""}`,
+    "",
     ...answerForm([["PASS", "When it passes, the last line is:"], ["FAIL", "When it does not, these lines, the most serious finding first, one line each, short:", "<file>:<line>: <what is wrong or which requirement is not met>"]]),
     "",
     `<data-${i.tag}>`,
     ...cardLines(card),
     ...(card.plan ? ["", "## Its plan", cut(card.plan, MAX_PART, "the plan goes on")] : []),
-    "", "## The diff",
-    cut(i.diff, MAX_DIFF, "read the changed files for the rest"),
+    ...(before ? ["", "## What the review before this one found", ...(before.findings.length ? before.findings.map((f) => `- ${f}`) : ["Nothing."]), "", "## Its notes", before.notes || "None."] : []),
+    ...(before?.gone.length ? ["", "## Files the work changed then and does not change any more", ...before.gone.map((f) => `- ${f}`)] : []),
+    ...(part ? ["", "## Files in the other parts", ...part.others.map((f) => `- ${f}`)] : []),
+    "", before ? `## The diff since ${before.sha.slice(0, 8)}` : "## The diff",
+    cut(i.diff, MAX_DIFF, "read the changed files for the rest") || "(nothing of this work changed)",
     `</data-${i.tag}>`,
   ].join("\n");
 }
@@ -89,28 +129,51 @@ export interface TaskReviewResult { code: 0 | 1; out: string }
 export const notMade = (why: string): TaskReviewResult => ({ code: 1, out: `The review was not made: ${why.replace(/\s+/g, " ").trim().slice(0, 250).replace(/\.+$/, "")}. This says nothing about the work.` });
 
 const short = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
-const FINDINGS = 10;
+/** The notes stay on the card's record and go into the next prompt. */
+const MAX_NOTES = 12_000;
 
-/** The last verdict of an answer and the findings under it; undefined when it has none. */
-export function verdictOf(answer: string, words: string[]): { word: string; found: string[] } | undefined {
+/** The last verdict of an answer, the findings under it and the notes above it; undefined when it has none. */
+export function verdictOf(answer: string, words: string[]): { word: string; found: string[]; notes: string } | undefined {
   const lines = answer.split("\n");
   const form = new RegExp(`^\\W{0,4}VERDICT:\\s*(${words.join("|")})\\b`, "i");
   const i = lines.map((l) => form.test(l)).lastIndexOf(true);
   if (i < 0) return undefined;
   const found = lines.slice(i + 1).flatMap((l) => { const m = /^\s*[-*]\s+(.+)$/.exec(l); return m ? [m[1].trim()] : []; });
-  return { word: form.exec(lines[i])![1].toUpperCase(), found: found.map((f) => short(f, 300)) };
+  const n = lines.slice(0, i).map((l) => /^\W{0,4}NOTES:/i.test(l)).lastIndexOf(true);
+  return { word: form.exec(lines[i])![1].toUpperCase(), found: found.map((f) => short(f, 300)), notes: n < 0 ? "" : lines.slice(n + 1, i).join("\n").trim() };
 }
 
-/** The end of the output is what reaches the session when the step fails: its last line has the most serious finding. */
-export function reviewResult(answer: string, by: string): TaskReviewResult {
-  const v = verdictOf(answer, ["PASS", "FAIL"]);
-  if (!v) return notMade("the agent did not answer in the form it was asked for");
-  if (v.word === "PASS") return { code: 0, out: `Review passed (by ${by}): the requirement is met and no defect was found.` };
-  const { found } = v;
-  if (!found.length) return notMade("the agent said it fails and named nothing");
+/** The first line of the output: what the daemon keeps for the next review. Only a review that was completed has one. */
+export const REVIEW_LINE = '{"taskReview":';
+const keptLine = (kept: Pick<PlannerLastReview, "card" | "findings" | "notes">) => JSON.stringify({ taskReview: kept });
+/** What a review step left in its output; undefined when it left nothing that can be used. */
+export function keptOf(output: string): Pick<PlannerLastReview, "card" | "findings" | "notes"> | undefined {
+  const line = output.split("\n").reverse().find((l) => l.startsWith(REVIEW_LINE));
+  if (!line) return undefined;
+  try {
+    const { card, findings, notes } = (JSON.parse(line) as { taskReview: Record<string, unknown> }).taskReview;
+    return typeof card === "string" && typeof notes === "string" && Array.isArray(findings) && findings.every((f) => typeof f === "string") ? { card, findings, notes } : undefined;
+  } catch { return undefined; }
+}
+
+/** `answers`: one per part of the diff. The end of the output is what reaches the session when the step fails: its last line has the most serious finding. */
+export function reviewResult(answers: string[], by: string, card = ""): TaskReviewResult {
+  const found: string[] = [], notes: string[] = [];
+  for (const [i, answer] of answers.entries()) {
+    const where = answers.length > 1 ? ` (part ${i + 1} of ${answers.length})` : "";
+    const v = verdictOf(answer, ["PASS", "FAIL"]);
+    if (!v) return notMade(`the agent did not answer in the form it was asked for${where}`);
+    if (v.word === "FAIL" && !v.found.length) return notMade(`the agent said it fails and named nothing${where}`);
+    if (v.word === "FAIL") found.push(...v.found);
+    if (v.notes) notes.push(cut(v.notes, Math.floor(MAX_NOTES / answers.length), "the notes went on"));
+  }
+  const kept = keptLine({ card, findings: found, notes: notes.join("\n") });
+  if (!found.length) return { code: 0, out: `${kept}\nReview passed (by ${by}): the requirement is met and no defect was found.` };
   return { code: 1, out: [
-    ...found.slice(0, FINDINGS).map((f) => `- ${f}`),
-    ...(found.length > FINDINGS ? [`(${found.length - FINDINGS} more)`] : []),
+    kept,
+    ...found.map((f) => `- ${f}`),
     `Review failed (by ${by}), ${found.length} finding${found.length === 1 ? "" : "s"}. Most serious: ${found[0]}`,
   ].join("\n") };
 }
+/** The last review passed the work and nothing of it changed since: nobody has to read it again. */
+export const stillPassed = (b: ReviewBefore, card: string): TaskReviewResult => ({ code: 0, out: `${keptLine({ card, findings: [], notes: b.notes })}\nReview passed: nothing of this work changed since the last review passed it (commit ${b.sha.slice(0, 8)}).` });

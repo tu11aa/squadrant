@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
   captainTabTitle, PLANNER_MOVES,
-  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder,
+  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerLastReview,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere,
@@ -2172,6 +2172,10 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (state === "ok" && s.review && t.finished) t.finished.reviewed = true;
         if (state === "ok") save(t, "workflow.step", `${t.finishing!.phase === "pre" ? "Before review" : "Done workflow"}: ${name}, ok`, DAEMON); else store.put(t);
       });
+    },
+    /** t65: a review was completed, whatever it said: the next one starts from here. */
+    reviewed(project: string, id: string, run: number, left: Omit<PlannerLastReview, "at">): void {
+      change(project, id, (t) => { if (t.finishing?.at === run) { t.lastReview = { ...left, at: deps.now() }; store.put(t); } });
     },
     workflowProc(project: string, id: string, run: number, name: string, proc: { pid: number; start: string }): void {
       change(project, id, (t) => {

@@ -224,6 +224,12 @@ export interface PlannerPlanReview {
   findings?: string[];
 }
 
+/**
+ * t65: what the last review of the work that was completed left for the next one, which reads only what changed since
+ * `sha`. `card`: digest of the card's text it was held against; `notes`: what it read and found in order.
+ */
+export interface PlannerLastReview { sha: string; at: number; card: string; findings: string[]; notes: string }
+
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
   id: string;
@@ -265,6 +271,7 @@ export interface PlannerTask {
    * when the steps are through.
    */
   fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };
+  lastReview?: PlannerLastReview;
   /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
   doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };

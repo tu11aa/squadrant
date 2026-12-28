@@ -20,6 +20,7 @@ import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
 import { createPatrol } from "./patrol-run.js";
 import type { PlanReviewResult } from "./plan-review.js";
+import { keptOf } from "./review.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
@@ -786,13 +787,21 @@ export function createPlanner(deps: PlannerDeps) {
       const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
       if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal });
+      keepReview();
       const pr = await host?.prOf(c.cwd).catch(() => undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
     const logFile = newLog(t, `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`);
+    /** A review that passed or found something leaves what it learned; one that was not made leaves nothing. */
+    const keepReview = () => {
+      const sha = t.finished?.check?.sha;
+      const left = s.review && sha && existsSync(logFile) ? keptOf(readFileSync(logFile, "utf-8")) : undefined;
+      if (left) internal.reviewed(project, id, run.at, { sha: sha!, ...left });
+    };
     const failed = async (e: Error) => {
       if (stop.signal.aborted) return;
+      keepReview();
       const c = t.finished?.check;
       // Why a push, a check or a merge failed is often this: the base moved meanwhile.
       const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
