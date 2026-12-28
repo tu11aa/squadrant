@@ -4,14 +4,21 @@ import { Command } from "commander";
 import { plannerActor, plannerProject } from "../lib/planner-client.js";
 import { faultLine, faultText, patrolAct, patrolList, patrolShow, patrolState, realPatrol, statusLines, type PatrolAction, type Who } from "../lib/patrol-actions.js";
 import { patrolRunNow } from "../lib/patrol-host.js";
+import { mcpRole } from "../lib/captain-mcp-tools.js";
+import type { PlannerActor } from "@squadrant/shared";
 
 type Opts = { json?: boolean; project?: string; yes?: boolean; area?: string; from?: string; to?: string; search?: string; state?: string };
 
 const deps = () => realPatrol(patrolRunNow);
+/** A captain is known to the planner only by its task; here one without a task is a captain too, as for the MCP tools. */
+export function patrolActor(env: NodeJS.ProcessEnv = process.env): PlannerActor {
+  const by = plannerActor("cli", undefined, env);
+  return by.role === "session" && ["captain", "open-captain"].includes(mcpRole(env)) ? { ...by, role: "captain" } : by;
+}
 function who(o: Opts): Who {
   let project: string | undefined;
   try { project = plannerProject(); } catch { /* not in a project: fine */ }
-  return { by: plannerActor("cli"), ...(project ? { project } : {}), ...(o.project ? { about: o.project } : {}) };
+  return { by: patrolActor(), ...(project ? { project } : {}), ...(o.project ? { about: o.project } : {}) };
 }
 const print = (o: Opts, data: unknown, text: string) => console.log(o.json ? JSON.stringify(data, null, 2) : text);
 async function act(a: PatrolAction, o: Opts): Promise<void> {
