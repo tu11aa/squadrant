@@ -1,10 +1,11 @@
 // t35: `squadrant task review`, the step before review: a fresh agent without a tab reads the card and the diff.
+// t57: the same agent reads a plan before automatic mode accepts it.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runHeadless } from "@squadrant/agents";
-import { answerText, notMade, readCrewResumeInfo, reviewedBy, reviewerFor, reviewPrompt, reviewResult, type TaskReviewResult } from "@squadrant/core";
+import { answerText, notMade, planReviewPrompt, planReviewResult, readCrewResumeInfo, type PlanReviewResult, reviewedBy, reviewerFor, reviewPrompt, reviewResult, type TaskReviewResult } from "@squadrant/core";
 import { loadConfig, resolveRoleEnv, type PlannerCard, type RoleAssignment, type SquadrantConfig } from "@squadrant/shared";
 import { plannerBoard } from "./planner-client.js";
 
@@ -15,12 +16,14 @@ export interface ReviewDeps {
   env: NodeJS.ProcessEnv;
   cwd: string;
   card(project: string, id: string): Promise<PlannerCard | undefined>;
+  /** The words of the card's goal. */
+  goal(project: string, id: string): Promise<string | undefined>;
   defaults(): SquadrantConfig["defaults"];
   /** What a crew was started with, as far as it was recorded. */
   crewStart(project: string, crewTaskId: string): Pick<RoleAssignment, "model" | "backend"> | undefined;
   timeoutMs?: number;
 }
-const real = (): ReviewDeps => ({ env: process.env, cwd: process.cwd(), card: async (p, id) => (await plannerBoard([p])).tasks.find((t) => t.id === id), defaults: () => loadConfig().defaults, crewStart: (p, id) => readCrewResumeInfo(p, id) });
+const real = (): ReviewDeps => ({ env: process.env, cwd: process.cwd(), card: async (p, id) => (await plannerBoard([p])).tasks.find((t) => t.id === id), goal: async (p, id) => (await plannerBoard([p])).goals.find((g) => g.id === id)?.text, defaults: () => loadConfig().defaults, crewStart: (p, id) => readCrewResumeInfo(p, id) });
 
 /** The agent and model of the session that holds the card, as far as squadrant knows them. */
 function builderOf(t: PlannerCard, project: string, d: ReviewDeps): RoleAssignment | undefined {
@@ -71,6 +74,23 @@ async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps): Promise
   return answer;
 }
 
+const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided });
+async function review(prompt: string, t: PlannerCard, project: string, d: ReviewDeps): Promise<{ answer: string; by: string }> {
+  const builder = builderOf(t, project, d);
+  const role = reviewerFor(d.defaults().roles, builder);
+  return { answer: answerText(await ask(prompt, role, d)), by: reviewedBy(role, builder) };
+}
+
+/** The plan that waits on a card, read by a fresh agent in the folder its session works in. */
+export async function planReview(project: string, id: string, d: ReviewDeps = real()): Promise<PlanReviewResult> {
+  const t = await d.card(project, id);
+  if (!t?.plan) throw new Error(`${id} has no plan that waits`);
+  const goal = t.goalId ? await d.goal(project, t.goalId) : undefined;
+  const plan = [planOf(t), t.plan.handoff && `Handoff to the building: ${t.plan.handoff}`].filter(Boolean).join("\n\n");
+  const { answer, by } = await review(planReviewPrompt({ card: { ...cardOf(t), plan }, ...(goal ? { goal } : {}), ...(t.planReview?.findings ? { before: t.planReview.findings } : {}), tag: randomBytes(6).toString("hex") }), t, project, d);
+  return planReviewResult(answer, by);
+}
+
 export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResult> {
   const { SQUADRANT_PROJECT: project, SQUADRANT_TASK: id, SQUADRANT_BASE: base, SQUADRANT_SHA: sha } = d.env;
   if (!project || !id || !base || !sha) return notMade("this command is a step under 'pre-done:' of done.yaml; it reads SQUADRANT_PROJECT, SQUADRANT_TASK, SQUADRANT_BASE and SQUADRANT_SHA");
@@ -79,10 +99,8 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
     if (!t) return notMade(`there is no task ${id} in ${project}`);
     const diff = diffOf(d.cwd, base, sha);
     const plan = planOf(t);
-    const prompt = reviewPrompt({ card: { id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, plan, decided: t.decided }, diff, base, tag: randomBytes(6).toString("hex") });
-    const builder = builderOf(t, project, d);
-    const role = reviewerFor(d.defaults().roles, builder);
-    return reviewResult(answerText(await ask(prompt, role, d)), reviewedBy(role, builder));
+    const { answer, by } = await review(reviewPrompt({ card: { ...cardOf(t), plan }, diff, base, tag: randomBytes(6).toString("hex") }), t, project, d);
+    return reviewResult(answer, by);
   } catch (e) {
     return notMade((e as Error).message);
   }

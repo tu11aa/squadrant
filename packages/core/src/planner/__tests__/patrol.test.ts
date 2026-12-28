@@ -119,6 +119,13 @@ describe("what is not a finding", () => {
     }
   });
 
+  it("a captain whose plan is being reviewed (t57); once the plan is accepted it is looked at again", () => {
+    const planned = (extra: object) => captain({ stage: "planning", plan: { note: "x", at: 5 }, planReview: { plan: 5, state: "running", at: 6, failed: 0, missed: 0 }, ...extra });
+    expect(causes([planned({})])).toEqual([]);
+    expect(causes([planned({ light: "closed" })])).toEqual([]);
+    expect(causes([planned({ stage: "progress", plan: { note: "x", at: 5, acceptedAt: 7 } })])).toEqual(["t1 no-report"]);
+  });
+
   it("a captain that waits for its crews", () => {
     expect(causes([captain(), card({ id: "t2", parent: "t1", light: "working" })])).toEqual([]);
     expect(causes([captain(), card({ id: "t2", parent: "t1", finished: { note: "n", at: ago(9), for: "captain" } })])).toEqual(["t1 no-report"]);

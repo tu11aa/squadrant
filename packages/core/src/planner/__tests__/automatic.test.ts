@@ -19,7 +19,7 @@ function running(beta = false) {
   x.act({ type: "mode.set", mode: "automatic" });
   const tasks = () => ["alpha", "beta"].flatMap((p) => x.store.list(p));
   const view = (t: PlannerTask) => { const c = x.board(["alpha", "beta"]).tasks.find((c) => c.project === t.project && c.id === t.id)!; return { light: c.light, column: c.column, ...(c.waiting ? { waiting: c.waiting } : {}) }; };
-  const plan = () => autoPlan({ goals: x.store.goals("group:shop").filter((g) => g.state === "open" && g.run?.goAt), tasks: tasks(), view, automatic: (p) => x.store.meta(p).mode?.is === "automatic" });
+  const plan = () => autoPlan({ now: x.w.now, goals: x.store.goals("group:shop").filter((g) => g.state === "open" && g.run?.goAt), tasks: tasks(), view, automatic: (p) => x.store.meta(p).mode?.is === "automatic" });
   const steps = () => { const p = plan(); return [p.active?.id, ...p.steps.map((s) => `${s.do} ${s.project === "alpha" ? "" : `${s.project}/`}${s.task}${s.do === "park" ? `: ${s.reason}` : ""}`)]; };
   /** Started, its session up. */
   const up = (id: string) => { x.engine.apply("alpha", { type: "task.start", id }, AUTO); x.run(id); };
@@ -95,9 +95,15 @@ describe("a parked card", () => {
 });
 
 describe("what waits for the operator", () => {
-  it("a plan is accepted", () => {
+  it("a plan is reviewed, and accepted when that passed", () => {
     const x = running(); x.up("t1"); x.up("t2");
     x.act({ type: "report.plan-ready", id: "t1", note: "this way" }, captain("t1"));
+    expect(x.steps()).toEqual(["g1", "review t1"]);
+    // Not even when something else asks for it: the door wants the review of this very plan (t57).
+    expect(() => x.engine.apply("alpha", { type: "task.accept-plan", id: "t1" }, AUTO)).toThrow("its plan was not reviewed");
+    x.engine.internal.planReviewing("alpha", "t1");
+    expect(x.steps()).toEqual(["g1"]);
+    x.engine.internal.planReviewed("alpha", "t1", x.get("t1").plan!.at, { state: "passed", by: "claude opus" });
     expect(x.steps()).toEqual(["g1", "accept t1"]);
   });
   it("a question is answered, three times; one that must wait parks the card", () => {

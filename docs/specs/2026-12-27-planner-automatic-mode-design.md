@@ -17,6 +17,8 @@ It has failed when one of these is true, even if it works: an automatic decision
 | Carrying it out: the run, the cap, pauses, the wait for a go, goal check | `planner/auto-run.ts` |
 | Hanging work: what is a finding, what a script does first | `planner/patrol.ts`; when it runs and what follows: `patrol-run.ts`; the looking, a process of its own: `cli/src/lib/planner-patrol.ts` |
 | The review by a fresh agent | `planner/review.ts`, `cli/src/lib/task-review.ts` (`squadrant task review`) |
+| The review of a plan before it is accepted (t57) | `planner/plan-review.ts`, the same CLI file (`task _review-plan`) |
+| Merged, in a build, running here (t57) | `planner/where.ts` |
 | The report, as a file and as data | `planner/report.ts` |
 | Settings and `done.yaml` from the board | `planner/settings.ts`, `review-step.ts`, `web/src/planner/client-auto.ts` |
 | Keeping the machine awake | `planner/power.ts` |
@@ -29,6 +31,9 @@ It has failed when one of these is true, even if it works: an automatic decision
 | Agents only at the edges: the card's own session, the planning agent, the reviewer, the commander for what a patrol could not solve | an agent that watches |
 | "Done" is what the project's `done.yaml` says. No setting beside it | a second switch "automatic may say done", which could disagree with the file |
 | Automatic needs a step marked `review: true` before review, and goes back to Patrol when the file loses it | trusting that somebody added one |
+| A plan is accepted only after a fresh agent read it (t57). Turned down, it goes back to its session with the findings; the third time in a row, or when the card says that the operator must see it, the card is parked | accepting every plan at once: in the first run one was accepted within a second, read by nobody |
+| The live check of a goal is a card of its own, made when all its cards are done, on a crew (t57) | a subagent of the commander: it only reads, and dies with its session. Only the live checks of the single cards: they never saw the cards together |
+| Merged, built and running are looked up in git and on the machine, and shown (t57) | an agent's "met", which says nothing about what the operator has in front of them; waiting for a release before a goal counts as over |
 | A session takes its own recommended option and records it (`report.decided`). Only what cannot be undone, or lies outside the task, waits (`mustWait`) | waiting for every choice; deciding without a trace |
 | In Automatic the next phase starts when the phase is **done**; on Manual finished is enough (#1342) | one rule for both: nobody is there to merge in the order the plan wants |
 | Only starting is limited to the active goal; cards at work are decided for in every goal that may go | deciding only for the active goal: answering a parked card in the morning would stop the cards of the next goal halfway |
@@ -42,7 +47,7 @@ It has failed when one of these is true, even if it works: an automatic decision
 | The commander may turn a dialog down, never grant one | an agent approving what another agent asks |
 | One session cap for the machine, over all projects | one per project: the overload is the machine's |
 | Trouble with the model API pauses new starts for 30 minutes | using up every retry on a usage limit |
-| The goal is never marked reached by the daemon | closing the place where the operator reads the report |
+| Only the operator marks a goal reached; the door refuses it from the daemon (t57). The checks are evidence beside the button | closing the place where the operator reads the report |
 
 ## Not here
 

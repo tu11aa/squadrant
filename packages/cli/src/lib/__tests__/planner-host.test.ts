@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createAliveCheck, runningClaudeSessions } from "../planner-host.js";
+import { createAliveCheck, runningClaudeSessions, squadrantBuilds } from "../planner-host.js";
 
 it("lists interactive sessions of live processes, and asks ps once for all new ones", () => {
   const dir = mkdtempSync(join(tmpdir(), "sess-"));
@@ -18,4 +18,13 @@ it("lists interactive sessions of live processes, and asks ps once for all new o
   for (let i = 0; i < 3; i++) expect(runningClaudeSessions(alive, dir).map((s) => s.sessionId)).toEqual([`s${process.pid}`]);
   expect(ps.mock.calls.map((c) => (c as unknown as [number[]])[0].length)).toEqual([2, 1, 1]); // the wrong one is asked for again
   expect(runningClaudeSessions(alive, join(dir, "none"))).toEqual([]);
+});
+
+it("knows what runs here only for squadrant's own repo, and only as an installed build (t57)", () => {
+  const version = { running: "1.0.0", installed: () => "1.1.0" };
+  const repo = (name: string) => { const d = mkdtempSync(join(tmpdir(), "root-")); writeFileSync(join(d, "package.json"), JSON.stringify({ name })); return d; };
+  expect(squadrantBuilds(repo("squadrant"), version)).toEqual({ running: "1.0.0", installed: "1.1.0" });
+  expect(squadrantBuilds(repo("squadrant"), undefined)).toBeUndefined();
+  expect(squadrantBuilds(repo("shop"), version)).toBeUndefined();
+  expect(squadrantBuilds("/nowhere", version)).toBeUndefined();
 });
