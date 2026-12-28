@@ -30,8 +30,6 @@ export interface PlannerPatrolRecord {
   last?: PlannerPatrolView["last"];
   /** The last message to the commander. `seq`: its place in the mailbox, until it was seen whether it was taken. */
   sent?: { seq?: number; cards: { task: string; cause: PlannerPatrolCause }[] };
-  /** The sub-process that runs now, so that a daemon that comes back can end it. */
-  proc?: { pid: number; start: string };
 }
 
 /** A run as it is kept: what the board shows, and which mornings it was told on. */

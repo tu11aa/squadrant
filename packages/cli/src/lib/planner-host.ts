@@ -1,5 +1,6 @@
 // #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
 // daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
+import { startPatrolRun } from "./patrol-host.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -94,10 +95,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
   });
   let running: { at: number; ids: Set<string> } | undefined;
   return {
-    patrolCommand(projects) {
-      const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-      return `${PLANNER_INTERNAL_ENV}=1 exec ${[process.execPath, o.cliBin, "task", "_patrol", ...projects].map(q).join(" ")}`;
-    },
+    patrolNow: () => startPatrolRun(o.cliBin),
     runs(sessionId) {
       if (!running || Date.now() - running.at >= SESSIONS_FRESH_MS) running = { at: Date.now(), ids: new Set(runningClaudeSessions(alive).map((s) => s.sessionId)) };
       return running.ids.has(sessionId);

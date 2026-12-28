@@ -32,7 +32,7 @@ describe("the numbers", () => {
   });
   it("are written beside everything else, and only in their range", () => {
     const was = cfg({ morningAt: "07:00", automatic: { sessions: 2 }, patrol: { limitSeconds: 60 } });
-    expect(withSettings(was, { waitMinutes: 20, patrolMinutes: 45 }).defaults).toEqual({ maxCrew: 5, planner: { morningAt: "07:00", automatic: { sessions: 2, waitMinutes: 20 }, patrol: { limitSeconds: 60, everyMinutes: 45 } } });
+    expect(withSettings(was, { waitMinutes: 20, patrolMinutes: 45 }).defaults).toEqual({ maxCrew: 5, patrolEveryMinutes: 45, planner: { morningAt: "07:00", automatic: { sessions: 2, waitMinutes: 20 }, patrol: { limitSeconds: 60 } } });
     expect(was.defaults.planner!.automatic).toEqual({ sessions: 2 });
     for (const bad of [{ sessions: 0 }, { sessions: 2.5 }, { waitMinutes: 999 }, { patrolMinutes: 1 }]) expect(() => withSettings(was, bad)).toThrow(/whole number from/);
   });

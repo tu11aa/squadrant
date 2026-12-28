@@ -1,0 +1,106 @@
+// What Patrol's run gets handed in: the daemon over its socket, launchd, the crew records and the captain's mailbox.
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, LABEL, sendRequest,
+} from "@squadrant/core";
+import { busyUnder, type Hanging, type PatrolFacts, type RunDeps } from "@squadrant/patrol";
+import { daemonLogPath, DAEMON_SOCK_PATH, loadConfig, patrolEveryMinutes, patrolOn, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
+import { claudeWroteAt, lookForHanging, psText } from "./patrol-look.js";
+
+/** For a run that watches a daemon under another label: a test, never the machine's own. */
+export const DAEMON_LABEL_ENV = "SQUADRANT_PATROL_DAEMON_LABEL";
+
+const call = (msg: unknown, timeoutMs = 30_000) => sendRequest(DAEMON_SOCK_PATH, msg, timeoutMs);
+
+const target = (label: string) => `gui/${process.getuid?.() ?? 0}/${label}`;
+
+/** What launchd says of a job: is it registered, how often has it started, which process runs it. */
+export function launchdJob(label: string): { registered: boolean; runs?: number; pid?: number } {
+  if (process.platform !== "darwin") return { registered: false };
+  try {
+    const text = execFileSync("launchctl", ["print", target(label)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
+    const n = (re: RegExp) => { const m = re.exec(text); return m ? Number(m[1]) : undefined; };
+    const runs = n(/^\s*runs = (\d+)/m), pid = n(/^\s*pid = (\d+)/m);
+    return { registered: true, ...(runs !== undefined ? { runs } : {}), ...(pid !== undefined ? { pid } : {}) };
+  } catch {
+    return { registered: false };
+  }
+}
+
+/** An update or a restart of squadrant is running: the daemon is meant to be away. */
+export const UPDATING = /squadrant (?:update|heal)\b|\b(?:npm|pnpm|yarn)\b.*\b(?:i|install|add|update|upgrade)\b.*\bsquadrant\b/;
+
+function underWay(): boolean {
+  try {
+    const pid = Number(readFileSync(daemonLockPath(), "utf-8"));
+    if (pid > 0) { process.kill(pid, 0); return true; }
+  } catch { /* nobody holds it */ }
+  try { return UPDATING.test(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { return false; }
+}
+
+/** A notice that needs no daemon and no cmux. */
+function notice(text: string): Promise<void> {
+  if (process.platform !== "darwin") { process.stderr.write(`patrol: ${text}\n`); return Promise.resolve(); }
+  const script = `display notification ${JSON.stringify(text)} with title "squadrant Patrol"`;
+  return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: 10_000 }, () => resolve()));
+}
+
+export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}): RunDeps {
+  const env = o.env ?? process.env;
+  const label = env[DAEMON_LABEL_ENV] ?? LABEL;
+  const root = stateRoot();
+  let ps = "";
+  let pids = new Map<string, number>();
+  return {
+    stateRoot: root,
+    daemonLog: daemonLogPath(),
+    ...(o.version ? { version: o.version } : {}),
+    now: () => Date.now(),
+    log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
+    on: () => { try { return patrolOn(loadConfig()); } catch { return true; } },
+    everyMs: () => { try { return patrolEveryMinutes(loadConfig()) * 60_000; } catch { return 30 * 60_000; } },
+    daemon: {
+      job: () => launchdJob(label),
+      async answers() {
+        try { await call({ kind: "patrol-ping" }, 10_000); return true; }
+        // Any answer at all, also "unknown request" from an older daemon, is a sign of life.
+        catch (e) { return !isSocketUnreachableError(e) && !/timed? ?out/i.test((e as Error).message); }
+      },
+      busy: underWay,
+      restart: () => { execFileSync("launchctl", ["kickstart", "-k", target(label)], { stdio: "ignore" }); },
+      takeBack: async () => false,
+    },
+    notify: notice,
+    async look(): Promise<Hanging[]> {
+      const { projects, facts } = await call({ kind: "patrol-facts" }) as { projects: string[]; facts: PatrolFacts };
+      if (!projects.length) return [];
+      const found = await lookForHanging(projects, facts);
+      return await call({ kind: "patrol-findings", findings: found.findings, facts: found.facts }) as Hanging[];
+    },
+    async crews(): Promise<TaskRecord[]> {
+      // The process of each session, for "does anything under it still work". The daemon knows; without it, none.
+      ps = await psText();
+      const activity = await call({ kind: "activity" }).catch(() => []) as { paneKey: string; pid?: number }[];
+      pids = new Map(activity.flatMap((a) => (a.pid ? [[a.paneKey.replace(/^crew:/, ""), a.pid] as const] : [])));
+      const projects = loadConfig().projects;
+      return createStore(root).listAll().filter((r) => projects[r.project] && !projects[r.project].commander && !TERMINAL_STATES.has(r.state));
+    },
+    crewFacts(r) {
+      const pid = r.pid ?? pids.get(r.id);
+      const at = r.provider === "claude" ? claudeWroteAt({ sessionId: r.sessionId, cwd: r.cwd, createdAt: r.createdAt }) : undefined;
+      return { ...(pid && busyUnder(ps, pid) ? { working: true } : {}), ...(at ? { transcriptAt: at } : {}) };
+    },
+    async tellCaptain(project, text) {
+      await appendCaptainMessage({ stateRoot: root, project, text, source: "daemon", from: "patrol" });
+    },
+  };
+}
+
+/** Start a run of its own, which looks at everything at once. A second one while it runs ends at its lock. */
+export function startPatrolRun(cliBin: string): void {
+  const script = join(dirname(cliBin), "patrol.js");
+  if (!existsSync(script)) throw new Error(`Patrol's script is missing: ${script}`);
+  spawn(process.execPath, [script, "--now"], { detached: true, stdio: "ignore" }).unref();
+}

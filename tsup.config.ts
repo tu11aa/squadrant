@@ -45,6 +45,7 @@ export default defineConfig({
   entry: {
     index: "packages/cli/src/index.ts",            // -> dist/index.js  (cockpit bin)
     squadrantd: "packages/cli/src/squadrantd.ts", // -> dist/squadrantd.js (launchd daemon)
+    patrol: "packages/cli/src/patrol.ts",            // -> dist/patrol.js (Patrol's run, started by launchd)
     "reactor-github": "packages/cli/src/reactor-github.ts", // -> dist/reactor-github.js (reactor source process)
   },
   format: "esm",

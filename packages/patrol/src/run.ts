@@ -33,7 +33,7 @@ export interface RunDeps {
   /** The hanging cards: looked for, checked and repaired by the daemon. */
   look(): Promise<Hanging[]>;
   /** Crew records of the projects without the commander. */
-  crews(): TaskRecord[];
+  crews(): TaskRecord[] | Promise<TaskRecord[]>;
   crewFacts(r: TaskRecord): CrewFacts;
   tellCaptain(project: string, text: string): Promise<void>;
 }
@@ -175,7 +175,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
     await part("look at the crews", async () => {
       const key = (f: CrewFinding) => `${f.project}/${f.id}/${f.cause}/${f.since}`;
       // What the last look already saw keeps its time: a machine that slept starts the hour again.
-      const all = crewFindings(d.crews(), (r) => d.crewFacts(r), d.now(), awakeSince === started ? 0 : awakeSince);
+      const all = crewFindings(await d.crews(), (r) => d.crewFacts(r), d.now(), awakeSince === started ? 0 : awakeSince);
       const fresh = all.filter((f) => !told.includes(key(f)));
       for (const project of new Set(fresh.map((f) => f.project))) {
         const mine = fresh.filter((f) => f.project === project);

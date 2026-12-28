@@ -201,12 +201,11 @@ export interface PlannerRepair { n: number; at: number; told?: number }
 
 /** One finding of the last patrol that the scripts could not solve. */
 export interface PlannerPatrolLeft { task: string; cause: PlannerPatrolCause; says: string }
-/** t35: the patrol of one project. `failed`: why the last one gave no findings. */
+/** t35: the patrol of one project. */
 export interface PlannerPatrolView {
   at?: number;
   next?: number;
-  running?: true;
-  last?: { found: number; repaired: number; left: PlannerPatrolLeft[]; failed?: string };
+  last?: { found: number; repaired: number; left: PlannerPatrolLeft[] };
 }
 
 export interface PlannerTask {
