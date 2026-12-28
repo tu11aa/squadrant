@@ -20,11 +20,11 @@ function setup(steps?: string) {
   const file = join(dir, "docs/alpha/done.yaml");
   const workflow = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(file, y); };
   if (steps) workflow(steps);
-  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined };
+  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined, deaf: false };
   const host = {
     start: async () => {}, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string, m?: string) => { s.calls.push(`resume ${t}: ${m ?? ""}`); s.activity[taskPaneKey(p, t)] = "busy"; },
-    deliver: async (_p: string, t: string, _f: string, m: string) => { s.calls.push(`deliver ${t}: ${m}`); },
+    deliver: async (_p: string, t: string, _f: string, m: string) => { if (s.deaf) throw new Error("nobody listens"); s.calls.push(`deliver ${t}: ${m}`); },
     end: async (p: string, t: string) => { s.calls.push(`end ${t}`); s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; },
     prState: async () => s.pr?.state, prOf: async () => (s.pr ? { url: s.pr.url, state: s.pr.state, draft: !!(s as { draft?: boolean }).draft } : undefined), prFacts: async () => s.pr,
   } as unknown as PlannerHost;
@@ -523,6 +523,15 @@ describe("the steps before review", () => {
     await x.stuck(); await x.tick();
     expect(x.s.operator.at(-1)).toContain("fix it, let this finding pass, or stop");
     await x.until(() => toldOf(x, "let this finding pass").length > 0);
+  });
+  it("the card says so when the session could not be told of the fourth failure (t65)", async () => {
+    const x = setup(PRE); await x.work(); await x.report();
+    for (const n of [1, 2, 3]) { await x.sentBack("t1", n); await x.until(() => toldOf(x, `failure ${n} in a row`).length > 0); if (n < 3) await x.report(); }
+    x.s.deaf = true;
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    await x.until(() => !!x.card().op?.failed);
+    expect(x.card().op).toMatchObject({ what: "message", failed: "nobody listens" });
   });
   it("a closed session is opened again to explain the fourth failure (t65)", async () => {
     const x = setup(PRE); await x.work(); await x.report();

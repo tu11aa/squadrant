@@ -1075,7 +1075,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (t.fixing && !o.stay) t.fixing.n = n;
     stepOff(t, "the step failed");
     const over = o.stay ? undefined : overLimit(t);
-    if (over && t.holder) message(t, "note", "daemon", [
+    if (over && t.holder) message(t, "redo", "daemon", [
       `A step for ${t.id} failed: "${s.name}". This is the ${over.failure}. It needs the operator's check.`,
       reason,
       ...(o.log ? [`All it printed: ${o.log}`] : []),
