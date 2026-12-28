@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 import { execFileSync } from "node:child_process";
-import { renderPlist, LABEL, kickstartArgv, sanitizePathForPlist, programArgsBlock, AGENT_BINS, resolveAgentBinDirs, buildDaemonPath, isOperatorInitiatedCommand, OPERATOR_INITIATED_COMMANDS, parseProgramArgs, detectForeignInstall, isVersionUpgrade, isReadOnlyCrewCommand, READ_ONLY_CREW_SUBCOMMANDS, isReadOnlyTopLevelCommand, READ_ONLY_TOP_LEVEL_COMMANDS, decideForeignInstall, printForeignInstallError, printVersionUpgradeNotice, parseLaunchctlStderrPath } from "../launchd.js";
+import { renderPlist, LABEL, kickstartArgv, sanitizePathForPlist, programArgsBlock, AGENT_BINS, resolveAgentBinDirs, buildDaemonPath, isOperatorInitiatedCommand, OPERATOR_INITIATED_COMMANDS, parseProgramArgs, detectForeignInstall, isVersionUpgrade, isReadOnlyCrewCommand, READ_ONLY_CREW_SUBCOMMANDS, isReadOnlyTopLevelCommand, READ_ONLY_TOP_LEVEL_COMMANDS, decideForeignInstall, printForeignInstallError, printVersionUpgradeNotice, parseLaunchctlStderrPath, parseLaunchctlSpawnType } from "../launchd.js";
 import { daemonLogPath } from "@squadrant/shared";
 
 describe("launchd plist", () => {
@@ -25,6 +25,16 @@ describe("launchd plist", () => {
     const xml = renderPlist("/usr/local/bin/node", "/opt/squadrant/dist/control/squadrantd.js", p);
     expect(xml).toContain("<key>EnvironmentVariables</key>");
     expect(xml).toContain(`<key>PATH</key><string>${p}</string>`);
+  });
+
+  // t47: unset means "Standard", which launchd throttles: under load the daemon answered too late.
+  it("asks launchd for the priority of an interactive program", () => {
+    expect(renderPlist("/n", "/d/squadrantd.js")).toContain("<key>ProcessType</key><string>Interactive</string>");
+  });
+  it("reads the loaded spawn type from `launchctl print`", () => {
+    expect(parseLaunchctlSpawnType("\tspawn type = daemon (3)\n\tpid = 1\n")).toBe("daemon");
+    expect(parseLaunchctlSpawnType("\tspawn type = interactive (4)\n")).toBe("interactive");
+    expect(parseLaunchctlSpawnType("\tpid = 1\n")).toBeNull();
   });
 
   it("#983 6a: points launchd's stdout/stderr at logsRoot(), not ~/.config", () => {

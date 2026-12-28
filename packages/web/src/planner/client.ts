@@ -238,7 +238,8 @@ var ACTS={
   whole:function(){S.whole=true;render();},
   copy:function(c){copyText(c.holder.sessionId,'Session id');},
   copywt:function(c){copyText(c.worktree,'Worktree path');},
-  tab:function(c){post('tab',{project:c.project,id:c.id}).then(function(r){toast(r.message,!r.ok);});},
+  // Each one starts programs in the daemon: more clicks on the card wait for the first.
+  tab:function(c){var id='tab '+keyOf(c);if(running[id])return;running[id]=1;post('tab',{project:c.project,id:c.id}).then(function(r){delete running[id];toast(r.message,!r.ok);});},
   mkcard:function(c,el){act(el.getAttribute('data-p'),{type:'session.adopt',sessionId:el.getAttribute('data-s')});},
   dismiss:function(c,el){act(el.getAttribute('data-p'),{type:'session.dismiss',sessionId:el.getAttribute('data-s')});}
 };

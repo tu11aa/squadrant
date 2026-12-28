@@ -81,7 +81,7 @@ describe("ensureDaemon attribution", () => {
   it("logs a PATH-only plist rewrite as a no-restart action", () => {
     plistOnDisk = renderPlist(NODE, thisEntry(), "/old/path");
     ensureDaemon(NODE, { caller: "squadrantdCall fallback" });
-    expect(order[0]).toBe("trigger plist-write (no restart) | ensureDaemon squadrantdCall fallback; drift=plist (PATH/env only)");
+    expect(order[0]).toBe("trigger plist-write (no restart) | ensureDaemon squadrantdCall fallback; drift=plist (settings only)");
     expect(order.some((l) => l.startsWith("launchctl bootout"))).toBe(false);
   });
 

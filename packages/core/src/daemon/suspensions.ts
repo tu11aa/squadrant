@@ -4,6 +4,7 @@
 // the last 48h, and answers `awakeElapsed(from, to)` = wall time minus suspensions.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpus, loadavg } from "node:os";
 import { dirname, join } from "node:path";
 
 export interface Suspension {
@@ -20,6 +21,9 @@ export const DEFAULT_POST_WAKE_GRACE_MS = 120_000;
 export const SUSPENSION_RETENTION_MS = 48 * 60 * 60 * 1000;
 /** Detector heartbeat cadence (also driven from the sweep tick). */
 export const SUSPENSION_TICK_MS = 5_000;
+
+/** A heartbeat later than this leaves a line in the log: callers wait 5 s for an answer (t47). */
+const LATE_HEARTBEAT_MS = 2_000;
 
 /** Pure. Wall time between `from` and `to` minus the overlap with `suspensions`. */
 export function awakeElapsedMs(suspensions: readonly Suspension[], from: number, to: number): number {
@@ -64,6 +68,8 @@ export interface SuspensionClockOpts {
   postWakeGraceMs?: number;
   /** Injectable for tests. */
   readOs?: () => SleepWake | null;
+  /** 1-minute load average. Injectable for tests. */
+  loadAvg?: () => number;
 }
 
 /** What one tick found. `stall` = a gap the OS did not confirm (event-loop stall, SIGSTOP, App Nap). */
@@ -90,8 +96,10 @@ export function createSuspensionClock(opts: SuspensionClockOpts = {}): Suspensio
   const tickGapMs = opts.tickGapMs ?? DEFAULT_TICK_GAP_MS;
   const graceMs = opts.postWakeGraceMs ?? DEFAULT_POST_WAKE_GRACE_MS;
   const readOs = opts.readOs ?? readOsSleepWake;
+  const loadAvg = opts.loadAvg ?? (() => loadavg()[0]);
   let list: Suspension[] = [];
   let lastTick = now();
+  let started = false; // the first gap also holds the daemon's own start
 
   if (opts.path) {
     try {
@@ -134,8 +142,16 @@ export function createSuspensionClock(opts: SuspensionClockOpts = {}): Suspensio
       const gap = t - lastTick;
       const from = lastTick;
       lastTick = t;
+      const first = !started;
+      started = true;
       if (gap < 0) return { kind: "none" }; // clock set backwards
-      if (gap <= intervalMs + tickGapMs) return { kind: "none" };
+      if (gap <= intervalMs + tickGapMs) {
+        const late = gap - intervalMs;
+        if (!first && late > LATE_HEARTBEAT_MS && !confirmed(from, t)) {
+          log(`heartbeat ${(late / 1000).toFixed(1)}s late (load average ${loadAvg().toFixed(1)} on ${cpus().length} cores) — answers were as late`);
+        }
+        return { kind: "none" };
+      }
       if (!confirmed(from, t)) {
         log(`event-loop stall ${Math.round(gap / 1000)}s (no OS sleep in window) — timers not paused`);
         return { kind: "stall", from, to: t };
