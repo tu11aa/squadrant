@@ -16,6 +16,7 @@ import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines, unsureSays } from "./brief.js";
 import type { PlannerStore } from "./store.js";
+import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
 import { goalView, hasEnded, inOwnTab, inSetup, moreWork, oldStep, openWork, phaseOf, phasesOf, sessionStep } from "./board.js";
 
@@ -77,7 +78,7 @@ const CARRIED_FOR_MS = 5 * 60_000;
 /** The operator's decisions: a session never takes them, and the commander must quote the operator. */
 const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.done", "task.redo", "task.drop", "task.undo-drop", "task.accept-plan", "task.revise-plan",
-  "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go", "settings.set", "workflow.save", "workflow.add-review",
+  "task.merge", "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go", "settings.set", "workflow.save", "workflow.add-review",
 ]);
 
 const MODE_NAME: Record<PlannerMode, string> = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" };
@@ -139,6 +140,8 @@ const buildNow = (t: PlannerTask, compacted: boolean, by?: PlannerActor) =>
 
 export const OP_NAME: Record<PlannerOp["what"], string> = { reopen: "reopening", close: "closing", answer: "answering the dialog of", message: "sending a message to", compact: "compacting" };
 const opLine = (t: PlannerTask, what: PlannerOp["what"]) => `${OP_NAME[what]} ${holderSays(t)}`;
+/** #1327: an agent that files a card says what it found. */
+const LOOK_FIRST = `say which ticket this is for, or that there is none. Look first: planner_find with a few words of it (in the terminal 'squadrant task find <words>') lists cards and GitHub issues that could be the same work. Then pass 'ticket' with its address, or null when there is none (in the terminal --ticket <address|none>)`;
 const FIRST_EDIT = "first bring its title and text up to the new scope (planner_do task.edit, in the terminal 'squadrant task edit'; keep what still holds)";
 /** #1318: what a session is told when the operator gives it something while its card waits for them. */
 export function moreSays(t: PlannerTask): string {
@@ -267,7 +270,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
   function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; delete t.preLeft; delete t.more; }
   /** #1318: the operator gave its session something at `at`. A card that waited for them is at work again; true when this began it. */
-  function givenMore(t: PlannerTask, words: string, at: number, by: PlannerActor): boolean {
+  function givenMore(t: PlannerTask, words: string, at: number, by: PlannerActor, says = "the operator wrote: "): boolean {
     const failed = failedStep(t);
     // Done is being carried out, or a step before review waits for its session: these words are about that.
     if (!failed && t.finishing && (t.finishing.phase !== "pre" || sessionStep(t))) return false;
@@ -277,7 +280,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.more = { ...t.more, at, words: words.replace(/\s+/g, " ").trim().slice(0, MAX_WORD) };
     // An answer to its own question asks for no second edit.
     if (t.more.edited && t.question) t.more.edited = at;
-    if (began) log(t, "task.more", `At work again, the operator wrote: ${t.more.words}`, by, at);
+    if (began) log(t, "task.more", `At work again, ${says}${t.more.words}`, by, at);
     return began;
   }
   /** Why the finished report is not taken yet, when the card does not say what the operator added. Only a Claude session can be held to it: another agent has no way to say which card it holds. */
@@ -370,6 +373,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       const t = need(project, a.id);
       const own = t.id === who.task;
       const child = who.role === "captain" && t.parent === who.task;
+      if (a.type === "task.merge" && child && need(project, a.into).parent === who.task) return who;
       if (a.type === "task.edit" && a.step !== undefined && !t.parent) no("the phase of a card in its goal is the operator's or the commander's to set");
       if (a.type === "report.pass-up") { if (!child) no("only the captain of a crew passes its question up"); return who; }
       if (a.type.startsWith("report.")) { if (!own) no(`${a.type} is only for the session that holds ${t.id}`); return who; }
@@ -551,7 +555,16 @@ export function createPlannerEngine(deps: EngineDeps) {
     const goal = a.goal ? openGoal(project, a.goal) : undefined;
     if (a.step && !a.parent) checkPhase(a.step, a.goal);
     if (by.role === "commander" && a.start && !(a.difficulty && a.why)) throw new Error("say if it is hard or easy, and why in one line");
-    const t = blank(project, a.title, a.text ?? a.title, by);
+    const text = a.text ?? a.title;
+    const mine = by.role === "operator" || by.role === "daemon";
+    if (a.ticket && !/^https?:\/\/\S+$/.test(a.ticket)) throw new Error("task.create: 'ticket' must be a web address (https://…), or null");
+    const named = ticketsIn(`${a.title}\n${text}`);
+    if (!mine && !a.parent && a.ticket === undefined && !named.length) throw new Error(`refused: ${LOOK_FIRST}`);
+    // "There is none" makes an address in the text a mention, not the ticket of this card.
+    const has = a.parent || a.ticket === null ? undefined : onAnother(project, (a.ticket ? ticketsIn(a.ticket) : named).map((k) => k.url));
+    if (has && !mine && !a.split) throw new Error(`refused: ${has} Go on with that card (task.edit, task.attach, or tell the operator), or pass split: true when this ticket is really done in more than one card (in the terminal --split)`);
+    const t = blank(project, a.title, text, by);
+    if (a.ticket && !named.some((k) => k.url === a.ticket)) t.links = [{ url: a.ticket, at: deps.now() }];
     if (a.due) t.due = a.due;
     if (a.difficulty) t.difficulty = a.difficulty;
     if (a.why) t.difficultyWhy = a.why;
@@ -560,11 +573,18 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (a.step) t.step = a.step;
     if (a.doneWhen) t.doneWhen = a.doneWhen;
     if (a.unsure) t.unsure = a.unsure;
-    save(t, "task.created", `Created: ${t.title}`, by);
+    save(t, "task.created", `Created: ${t.title}${a.ticket === null ? " (no ticket was found)" : ""}`, by);
     if (goal) saveGoal(project, goal, "goal.edited", `Task created with it (${t.id} ${t.title})`, by);
     deps.copy?.(t, "brief");
-    if (!a.start) return { message: `${t.id} is in the backlog.`, task: t };
-    return start(t, undefined, by, effects);
+    const also = has ? ` ${has}` : "";
+    if (!a.start) return { message: `${t.id} is in the backlog.${also}`, task: t };
+    const r = start(t, undefined, by, effects);
+    return { ...r, message: r.message + also };
+  }
+  /** Which other open card has one of these tickets, as a sentence. A family shares its tickets. */
+  function onAnother(project: string, urls: string[], but?: PlannerTask): string | undefined {
+    const hit = whoHas(urls, store.list(project).filter((c) => !hasEnded(c) && !c.parent && c.id !== but?.id && c.id !== but?.parent));
+    return hit && `Ticket ${hit.ticket.key} is on ${hit.card.id} "${hit.card.title}" already (${COLUMN_NAME[deps.view(hit.card).column]}).`;
   }
 
   /** The role a task starts with when nobody names one; none: the commander judges first. */
@@ -674,8 +694,11 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (a.card !== undefined) return relate(t, need(t.project, a.card), by);
         if (a.path !== undefined) return attachFile(t, a.path, by, a.title);
         if (!/^https?:\/\/\S+$/.test(a.url!)) throw new Error("task.attach: 'url' must be a web address (https://…)");
-        return { message: attach(t, a.url!, by, a.title) ? `Attached to ${t.id}: ${a.url}` : `${t.id} already has ${a.url}.`, task: t };
+        if (!attach(t, a.url!, by, a.title)) return { message: `${t.id} already has ${a.url}.`, task: t };
+        const also = onAnother(t.project, ticketsIn(a.url!).map((k) => k.url), t);
+        return { message: `Attached to ${t.id}: ${a.url}${also ? `. ${also}` : ""}`, task: t };
       }
+      case "task.merge": return merge(t, need(t.project, a.into), by);
       case "task.judge": {
         t.difficulty = a.difficulty;
         t.difficultyWhy = a.why;
@@ -815,7 +838,8 @@ export function createPlannerEngine(deps: EngineDeps) {
           return { message: `Not done yet: the Done workflow of ${t.id} runs (${steps.map((s) => s.name).join(", ")}). It is done when that is through; a step that fails shows on the card.${openKids(t)}`, task: t };
         }
         const open = endAsDone(t, by, a.keepSessions);
-        return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
+        const tickets = ticketsOf(t).filter((k) => k.state === "open");
+        return { message: [`${t.id} is done.`, open.length ? `Still open: ${open.map((c) => `${c.id} ${c.title}`).join(", ")}.` : "", tickets.length ? `Its ticket${tickets.length > 1 ? "s are" : " is"} still open: ${tickets.map((k) => k.url).join(", ")}.` : "", t.pr?.state === "open" ? `Its PR is still open: ${t.pr.url}` : ""].filter(Boolean).join(" "), task: t };
       }
       case "task.drop": {
         if (ended) throw new Error(`${t.id} is already ${t.stage}`);
@@ -842,17 +866,18 @@ export function createPlannerEngine(deps: EngineDeps) {
         const back = (x: PlannerTask, text: string) => {
           x.stage = "backlog";
           withdraw(x, "the task was reopened");
-          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith; delete x.sessionKept; delete x.beforeDrop;
+          delete x.endedAt; delete x.finished; delete x.gaveUp; delete x.closing; delete x.droppedWith; delete x.sessionKept; delete x.beforeDrop; delete x.mergedInto;
           closeAside(x, by);
           if (isAuto(x)) x.parked = { at: deps.now(), reason: "it was reopened by hand", by };
           save(x, "task.reopened", text, by);
         };
         const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id);
+        const kept = keepsIt(t);
         back(t, "Reopened in the backlog");
         for (const c of along) back(c, `Reopened in the backlog with ${t.id}`);
         goalBack(t, by);
         redone(t, "reopened", by);
-        return { message: along.length ? `${t.id} is back in the backlog, and with it ${along.map((c) => c.id).join(", ")}.` : `${t.id} is back in the backlog.`, task: t };
+        return { message: `${along.length ? `${t.id} is back in the backlog, and with it ${along.map((c) => c.id).join(", ")}.` : `${t.id} is back in the backlog.`}${kept}`, task: t };
       }
       case "task.undo-drop": {
         if (t.stage !== "dropped" || !t.beforeDrop) throw new Error(`${t.id} has no drop to undo`);
@@ -860,10 +885,11 @@ export function createPlannerEngine(deps: EngineDeps) {
         const parent = parentOf(t);
         if (parent?.stage === "dropped") throw new Error(`${parent.id}, the parent of ${t.id}, is dropped; bring that back first`);
         const along = childrenOf(t).filter((c) => c.stage === "dropped" && c.droppedWith === t.id && c.beforeDrop);
+        const kept = keepsIt(t);
         for (const c of [t, ...along]) undrop(c, by, effects);
         goalBack(t, by);
         const closed = t.holder && !live(t) ? " Its session is closed; you can resume it." : "";
-        return { message: `${t.id} is back in ${COLUMN_NAME[t.stage]}${along.length ? `, and with it ${along.map((c) => c.id).join(", ")}` : ""}.${closed}`, task: t };
+        return { message: `${t.id} is back in ${COLUMN_NAME[t.stage]}${along.length ? `, and with it ${along.map((c) => c.id).join(", ")}` : ""}.${closed}${kept}`, task: t };
       }
       case "task.resume": {
         if (!t.holder) throw new Error(`${t.id} has no session to resume`);
@@ -1165,6 +1191,72 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `${t.id} and ${other.id} are related now. ${relatedLine(other)}`, task: t };
   }
 
+  /** A card that comes back from a merge leaves what it gave. */
+  const keepsIt = (t: PlannerTask) => (t.mergedInto ? ` ${t.mergedInto} keeps what it got from it.` : "");
+  /** #1327: two cards about the same work become one. `from` is dropped as it is; everything it had is on `into` after this. */
+  function merge(from: PlannerTask, into: PlannerTask, by: PlannerActor): PlannerReply {
+    const no = (why: string): never => { throw new Error(`task.merge: ${why}`); };
+    if (from.id === into.id) no(`${from.id} cannot be merged with itself`);
+    if (from.parent !== into.parent) no(`${from.id} and ${into.id} are not on the same level: both have to be cards without a parent, or children of the same one`);
+    const over = [from, into].find(hasEnded);
+    if (over) no(`${over.id} is ${over.stage}; reopen it first`);
+    const busy = [from, into].find(inSetup);
+    if (busy) no(`${busy.id} is being started; try again when it is up`);
+    if (from.stage !== "backlog") no(`${from.id} was started. Merge the other way round (${into.id} into ${from.id}), or put ${from.id} back in the backlog first`);
+    const kids = childrenOf(from).filter((c) => !hasEnded(c));
+    if (kids.length) no(`${from.id} has open child tasks: ${kids.map((c) => `${c.id} "${c.title}"`).join(", ")}. Merge the other way round, or end them first`);
+    if (into.finishing && !failedStep(into)) no(`the ${into.finishing.phase === "pre" ? "steps before review" : "Done workflow"} of ${into.id} run; try again when they are through, or send it back first`);
+    if (into.finished && by.role === "captain") no(`${into.id} is finished; send it back first (task.redo)`);
+
+    const at = deps.now();
+    const joined = (a: string | undefined, b: string | undefined) => (a && b && a.trim() !== b.trim() ? `${a}\n\nFrom ${from.id}: ${b}` : a ?? b);
+    const added = `Merged from ${from.id} "${from.title}" (${dayOf(at)}):\n\n${from.text}`;
+    into.text = `${into.text}\n\n${added}`;
+    const link = (url: string, title?: string, when = at) => { if (into.pr?.url !== url && !into.links?.some((l) => l.url === url)) (into.links ??= []).push({ url, ...(title ? { title } : {}), at: when }); };
+    const file = (path: string, title?: string, when = at) => { if (!into.files?.some((f) => f.path === path)) (into.files ??= []).push({ path, ...(title ? { title } : {}), at: when }); };
+    for (const l of from.links ?? []) link(l.url, l.title, l.at);
+    for (const f of from.files ?? []) file(f.path, f.title, f.at);
+    // Not its own: they say what the other card came to.
+    if (from.pr) link(from.pr.url, `PR of ${from.id}`);
+    for (const [what, p] of [["Plan", from.plan?.path], ["Prototype", from.plan?.proto]] as const) {
+      if (p && /^https?:/.test(p)) link(p, `${what} of ${from.id}`); else if (p) file(resolve(from.holder?.cwd ?? "/", p), `${what} of ${from.id}`);
+    }
+    if (from.ticketState) into.ticketState = { ...from.ticketState, ...into.ticketState };
+    for (const id of from.related ?? []) {
+      const o = store.get(from.project, id);
+      if (!o || id === into.id || into.related?.includes(id)) continue;
+      (into.related ??= []).push(id);
+      (o.related ??= []).push(into.id);
+      store.put(o);
+    }
+    const doneWhen = joined(into.doneWhen, from.doneWhen);
+    if (doneWhen) into.doneWhen = doneWhen;
+    const unsure = from.unsure;
+    if (unsure) into.unsure = into.unsure ? { why: joined(into.unsure.why, unsure.why)!, reading: joined(into.unsure.reading, unsure.reading)! } : unsure;
+    if (from.due && (!into.due || from.due < into.due)) into.due = from.due;
+    if (from.difficulty === "hard" && into.difficulty !== "hard") { into.difficulty = "hard"; if (from.difficultyWhy) into.difficultyWhy = from.difficultyWhy; }
+    const goal = goalOf(from);
+    const other = !into.parent && goal && into.goal && into.goal !== goal.id ? ` It keeps its own goal; ${from.id} belonged to "${goal.text}".` : "";
+    const joins = !into.parent && !into.goal && goal?.state === "open" ? goal : undefined;
+    if (joins) { into.goal = joins.id; if (from.step) into.step = from.step; }
+
+    let told = "";
+    if (atWork(into) && !itself(into, by)) {
+      const says = [`${from.id} "${from.title}" was merged into your task ${into.id}: what follows belongs to it now, and is in its text already. Its links and files are on your card.`, added, ...(from.doneWhen ? [`Done when: ${from.doneWhen}`] : []), ...(unsure ? [unsureSays(unsure, isAuto(into))] : [])].join("\n\n");
+      const began = by.role !== "captain" && givenMore(into, `${from.id} "${from.title}" was merged into it`, at, by, "");
+      if (into.more) into.more.edited = at; // the merge brought its text up to date
+      message(into, "note", sender(by), began ? `${says}\n\n${moreSays(into)}` : says);
+      if (began) into.more!.told = true;
+      told = " Its session gets the added text.";
+    } else if (into.stage !== "backlog" && !itself(into, by)) told = " Its session is not open and has not heard of it: resume it, or send the work back.";
+    save(into, "task.merged", `${from.id} "${from.title}" was merged into it`, by);
+    if (joins) saveGoal(into.project, joins, "goal.edited", `Task linked (${into.id} ${into.title})`, by);
+    deps.copy?.(into, "brief");
+    from.mergedInto = into.id;
+    finish(from, "dropped", by);
+    return { message: `${from.id} is merged into ${into.id} "${into.title}": its text, links and files are there.${other}${told} ${from.id} is dropped and its record stays as it is; reopen it to bring it back.`, task: into };
+  }
+
   /** The operator ended the task. A session that is still at work is told once; one squadrant opened is closed after its turn. */
   function finish(t: PlannerTask, stage: "done" | "dropped", by: PlannerActor, keep?: boolean, kids?: { ended: PlannerTask[]; open: PlannerTask[] }): void {
     endRun(t, `the task was ${stage === "done" ? "marked done" : "dropped"}`);
@@ -1190,14 +1282,14 @@ export function createPlannerEngine(deps: EngineDeps) {
     const passedOn = by.via === "tab" && t.holder?.role === "captain";
     if (t.holder && hears && !itself(t, by) && !passedOn) {
       const list = (head: string, of: PlannerTask[] = []) => (of.length ? [`${head}: ${of.map((c) => `${c.id} "${c.title}"`).join(", ")}.`] : []);
-      const did = `${whoDid(by)} ${stage === "done" ? "marked this task done" : "dropped this task"}.`;
+      const did = `${whoDid(by)} ${stage === "done" ? "marked this task done" : t.mergedInto ? `merged this task into ${t.mergedInto}` : "dropped this task"}.`;
       const after = closes ? " This session is closed after that; it can be reopened." : kept ? " This session stays open." : "";
       message(t, "stop", sender(by), t.holder.role === "captain" ? [
         did, ...list("Ended with it", kids?.ended), ...list("Still open", kids?.open),
         `There is nothing left to do here: leave your work committed or saved, delete nothing, start nothing new, and end your turn.${after}`,
       ].join("\n") : `${did} Stop at the next safe point: leave the work committed or saved, delete nothing, then end your turn.${after}`);
     }
-    save(t, stage === "done" ? "task.done" : "task.dropped", (stage === "done" ? "Done" : "Dropped") + (kept ? ". Its session is kept open" : ""), by);
+    save(t, stage === "done" ? "task.done" : "task.dropped", (stage === "done" ? "Done" : t.mergedInto ? `Merged into ${t.mergedInto}` : "Dropped") + (kept ? ". Its session is kept open" : ""), by);
     if (stage !== "done") return;
     for (const id of t.related ?? []) {
       const o = store.get(t.project, id);
@@ -1211,7 +1303,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     for (const m of stops) if (m.state === "pending") Object.assign(m, { state: "not-delivered", reason: "the drop was undone", takenBack: true, settledAt: deps.now() });
     for (const m of t.messages) if (withdrawn.includes(m.id)) { Object.assign(m, { state: "pending", at: deps.now() }); delete m.reason; delete m.settledAt; }
     Object.assign(t, was);
-    delete t.beforeDrop; delete t.endedAt; delete t.droppedWith; delete t.closing; delete t.sessionKept;
+    delete t.beforeDrop; delete t.endedAt; delete t.droppedWith; delete t.closing; delete t.sessionKept; delete t.mergedInto;
     if (stops.some((m) => m.state === "delivered")) goOn(t, sender(by));
     // A start the drop cut short is nobody's any more: the daemon takes it up again.
     const cut = t.setup?.steps.find((s) => s.state === "running");
@@ -2103,6 +2195,17 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.pr.state === state) return;
         t.pr = { ...t.pr, state, at: deps.now() };
         save(t, `pr.${state}`, `PR ${state}: ${t.pr.url}`, DAEMON);
+      });
+    },
+    /** #1327: what GitHub says about a ticket of the card. */
+    ticketRead(project: string, id: string, url: string, is: { title: string; state: "open" | "closed" }): void {
+      change(project, id, (t) => {
+        const was = t.ticketState?.[url];
+        if (was?.state === is.state && was.title === is.title) return;
+        t.ticketState = { ...t.ticketState, [url]: is };
+        // That an open ticket is open is no news.
+        if ((was?.state ?? "open") === is.state) store.put(t);
+        else save(t, "task.ticket", `Ticket ${ticketsIn(url)[0]?.key ?? url} ${is.state === "closed" ? "closed" : "opened again"}`, DAEMON);
       });
     },
     settle(project: string, id: string, messageId: string, state: "delivered" | "not-delivered", reason?: string): void {

@@ -28,6 +28,7 @@ import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "
 import type { Power } from "./power.js";
 import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, withSettings, workflowView } from "./settings.js";
 import { statusText } from "./status-text.js";
+import { ticketsOf } from "./tickets.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
 import { readSideRecord } from "../side-session.js";
@@ -61,6 +62,8 @@ export interface PlannerHost {
   /** `prompt`: the words of the dialog the option was picked for; another one that is open by now is left alone. */
   pick(project: string, task: string, option: string, prompt?: string): Promise<void>;
   prState(url: string): Promise<"open" | "merged" | "closed" | undefined>;
+  /** #1327: title and state of a GitHub issue. */
+  issue?(url: string): Promise<{ title: string; state: "open" | "closed" } | undefined>;
   /** The pull request of the branch checked out in `cwd`, when there is one. */
   prOf(cwd: string): Promise<{ url: string; state: "open" | "merged" | "closed"; draft?: boolean } | undefined>;
   /** The same pull request with its newest commit and what its checks say. */
@@ -846,6 +849,17 @@ export function createPlanner(deps: PlannerDeps) {
           // Nobody told us about a PR: the task's own branch does.
           const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
           if (pr) internal.prFound(p, t.id, pr.url, pr.state, pr.draft);
+        }
+      }
+      // #1327: the tickets of open cards. One ticket can be on several.
+      const read = new Map<string, ReturnType<NonNullable<PlannerHost["issue"]>>>();
+      for (const p of projects()) for (const t of host.issue ? store.list(p) : []) {
+        if (hasEnded(t)) continue;
+        for (const { url } of ticketsOf(t)) {
+          if (!url.startsWith("https://github.com/")) continue;
+          if (!read.has(url)) read.set(url, host.issue!(url).catch(() => undefined));
+          const is = await read.get(url);
+          if (is) internal.ticketRead(p, t.id, url, is);
         }
       }
     } finally { checkingPrs = false; }

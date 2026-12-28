@@ -9,6 +9,7 @@ import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
+import { ticketsOf } from "./tickets.js";
 import { phaseSays, toldLine } from "./told.js";
 
 export interface SessionFacts { crew?: TaskRecord; activity?: SessionActivity }
@@ -129,15 +130,6 @@ export interface BoardInput {
   isWorktree(dir: string): boolean;
 }
 
-// The key of each is its last captured group.
-const TICKET = /https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+)|app\.clickup\.com\/t\/(?:\d+\/)?([\w-]+)|linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)|[\w-]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9]+-\d+))/;
-function ticketOf(t: PlannerTask): PlannerCard["ticket"] {
-  const m = TICKET.exec([t.title, t.text, ...(t.links ?? []).map((l) => l.url)].join("\n"));
-  if (!m) return undefined;
-  const key = m.slice(1).find(Boolean)!;
-  return { url: m[0], key: m[1] ? `#${key}` : key };
-}
-
 const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
 
 /** The work of a goal that has not ended: its tasks, and their children. */
@@ -190,7 +182,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
     const tells = open ? toldLine(t, goal, { total: goal?.linked ?? 0, done: goal?.done ?? 0 }, today, goal && phaseSays(t, goal, inScope(goal.scope))) : undefined;
     const cwd = t.holder?.cwd;
     const worktree = !t.pr && cwd && i.isWorktree(cwd) ? cwd : undefined;
-    const ticket = ticketOf(t);
+    const tickets = ticketsOf(t);
     const facts: PlannerFact[] = [];
     if (t.setup?.steps.some((s) => s.state === "failed")) facts.push("setup-failed");
     else if (open && light === "stalled") facts.push("stalled");
@@ -213,7 +205,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
         total: kids.length, done: kids.filter((k) => k.stage === "done").length,
         finished: kids.filter((k) => k.stage !== "done" && k.finished).length, blocked: kids.filter((k) => k.question).length,
       } } : {}),
-      ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}), ...(ticket ? { ticket } : {}),
+      ...(last ? { lastActivityAt: last } : {}), ...(worktree ? { worktree } : {}), ...(tickets.length ? { tickets } : {}),
     };
   });
   // What a card shows of a related one is known only when every card is.
@@ -221,7 +213,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
   for (const c of cards) {
     const related = (c.related ?? []).flatMap((id) => {
       const o = made.get(`${c.project}/${id}`);
-      if (!o) return [];
+      if (!o || o.mergedInto) return [];
       const { title, stage, column, light, waiting, setup, finishing, op } = o;
       return [{ id, title, stage, column, light, ...(waiting ? { waiting } : {}), ...(setup ? { setup } : {}), ...(finishing ? { finishing } : {}), ...(op ? { op } : {}) }];
     });

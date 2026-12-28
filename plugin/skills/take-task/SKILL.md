@@ -9,7 +9,8 @@ The project must run the commander (`squadrant commander status`). If it does no
 
 1. **Which task?** Run `squadrant task status`.
    - The operator named one, or one in the list is clearly what this conversation is about: use its id.
-   - Otherwise it is a new task: a short title, and in `--text` what the operator wants, with what was already settled in this conversation. The text must be enough for someone who has not read the chat.
+   - Otherwise look once more, with a few words of the work: `squadrant task find <words>` lists cards and GitHub issues that could be the same. A card that is the same work: use its id. Not sure: name both and ask.
+   - Nothing there: it is a new task, a short title, and in `--text` what the operator wants, with what was already settled in this conversation. The text must be enough for someone who has not read the chat. Put the address of its ticket in the text when it has one.
    - Another session holds it: say which one and stop.
 2. **Hard or easy?** The operator's word wins. Otherwise judge it yourself:
    - **hard**: several parts, a design choice, more than one reasonable way, or unclear requirements. You become its **captain**.

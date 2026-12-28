@@ -113,7 +113,7 @@ function lamp(c){
     return f?[f.key==='pickup'?'Cannot pick up':'Interrupted','var(--crit)']:['Being set up','var(--f-unsorted)'];
   }
   if(c.column==='done')return going(c)?['Finishing','var(--f-plans)',1]:['Done','var(--good)'];
-  if(c.column==='dropped')return ['Dropped','var(--f-unsorted)'];
+  if(c.column==='dropped')return [c.mergedInto?'Merged':'Dropped','var(--f-unsorted)'];
   if(c.op&&c.op.what==='compact'&&!c.op.failed)return ['Compacting','var(--f-plans)',1];
   if(c.waiting){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
@@ -155,6 +155,26 @@ function goalLeft(g){
 function movesOf(c){
   if(c.setup&&!c.setup.steps.some(function(s){return s.state==='failed';}))return [];
   return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&c.waiting&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
+}
+
+/** The first ticket both cards name. */
+function sameTicket(a,b){var t=(a.tickets||[]).filter(function(x){return (b.tickets||[]).some(function(y){return y.url===x.url;});})[0];return t&&t.key;}
+/** What a card can be merged with: open cards of its project on its level, those with the same ticket first. */
+function mergeable(m,c,q){
+  return m.board.tasks.filter(function(x){return x.project===c.project&&x.id!==c.id&&(x.parent||'')===(c.parent||'')&&x.stage!=='done'&&x.stage!=='dropped'&&(!q.trim()||matches(x,q));})
+    .sort(function(a,b){return !!sameTicket(c,b)-!!sameTicket(c,a)||b.updatedAt-a.updatedAt;});
+}
+/** Which of two cards stays unless the operator swaps them: the one that was started, else the older one. */
+function staysFirst(a,b){var x=a.column!=='backlog',y=b.column!=='backlog';return x!==y?x:a.createdAt<b.createdAt;}
+/** What the card that stays gets, in words. */
+function mergeGets(m,from,to){
+  var out=['the text of '+from.id+' under its own'],has=(to.tickets||[]).map(function(t){return t.url;}),fresh=(from.tickets||[]).filter(function(t){return has.indexOf(t.url)<0;}).map(function(t){return t.key;});
+  if(fresh.length)out.push((fresh.length>1?'the tickets ':'the ticket ')+fresh.join(' '));
+  if((from.links||[]).length||(from.files||[]).length||(from.related||[]).length||from.pr)out.push('its links and files');
+  if(from.doneWhen)out.push('its "done when" line');
+  if(from.goal&&!to.goal)out.push('its goal');
+  if(from.due&&(!to.due||from.due<to.due))out.push('its due date');
+  return out;
 }
 
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask','task.parked':'ask',

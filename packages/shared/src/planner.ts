@@ -283,6 +283,10 @@ export interface PlannerTask {
   files?: { path: string; title?: string; at: number }[];
   /** Ids of cards of the same project that are related to this one. Both records hold the link; it orders and blocks nothing. */
   related?: string[];
+  /** #1327: title and state of its GitHub issues as last read, by address. */
+  ticketState?: Record<string, { title: string; state: "open" | "closed" }>;
+  /** #1327: this card was dropped because its work went into that one. */
+  mergedInto?: string;
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
@@ -364,7 +368,7 @@ export interface PlannerEvent {
 }
 
 export type PlannerEventKind =
-  | "task.created" | "task.edited" | "task.attached" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
+  | "task.created" | "task.edited" | "task.attached" | "task.merged" | "task.ticket" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped" | "task.more" | "task.waits-again"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
@@ -388,14 +392,19 @@ export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText
 // ── the one door ─────────────────────────────────────────────────────────────
 
 export type PlannerAction =
-  // anyone may file a task; `start` runs the setup steps
-  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string; doneWhen?: string | null; unsure?: PlannerUnsure | null }
+  /**
+   * Anyone may file a task; `start` runs the setup steps. `ticket`: its address, or null for "looked, there is none"; an
+   * agent has to say one of them for a card without a parent (#1327). `split`: another open card has that ticket too, on purpose.
+   */
+  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string; doneWhen?: string | null; unsure?: PlannerUnsure | null; ticket?: string | null; split?: boolean }
   | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null; doneWhen?: string | null; unsure?: PlannerUnsure | null }
   /**
    * Put something on the card: exactly one of `url` (made for the task; the first pull request becomes the card's PR),
    * `card` (a related card of the project) or `path` (an absolute file or folder on this machine).
    */
   | { type: "task.attach"; id: string; url?: string; card?: string; path?: string; title?: string }
+  /** #1327: `id` goes into `into`, which gets its text, links and files; `id` is dropped with its record unchanged. */
+  | { type: "task.merge"; id: string; into: string }
   | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
   | { type: "task.start"; id: string; as?: "captain" | "crew" }
   | { type: "task.retry"; id: string }
@@ -526,9 +535,11 @@ export interface PlannerCard extends PlannerTask {
   lastActivityAt?: number;
   /** The git worktree its session works or worked in, while there is no PR and the folder is still on disk. */
   worktree?: string;
-  /** The first issue link in the title or the text, else among the attached links: GitHub, ClickUp, Linear or Jira. */
-  ticket?: { url: string; key: string };
+  /** Every GitHub, ClickUp, Linear and Jira issue link in the title, the text and the attached links. Computed, never stored. */
+  tickets?: PlannerTicket[];
 }
+/** `title` and `state` are known for GitHub issues once the daemon has read them. */
+export interface PlannerTicket { url: string; key: string; title?: string; state?: "open" | "closed" }
 
 /**
  * One phase of a goal's plan. `through`: each card is finished or done. `ready`: every phase before it is

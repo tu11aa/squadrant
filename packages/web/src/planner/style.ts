@@ -156,7 +156,7 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .b.soft{border-style:dashed}
 /* One colour per kind, so the badges of a card are told apart at a glance. */
 .b.k{--c:var(--ink3);border-color:transparent;background:color-mix(in srgb,var(--c) 15%,transparent);color:color-mix(in srgb,var(--c) 65%,var(--ink));font-weight:600}
-.b.k.ticket{--c:#2f7de1}.b.k.wt{--c:#0f9488}.b.k.hard{--c:#d6336c}
+.b.k.ticket{--c:#2f7de1}.b.k.ticket.closed{--c:var(--ink3)}.b.k.wt{--c:#0f9488}.b.k.hard{--c:#d6336c}
 .b.k.pr.open{--c:#1f9d4d}.b.k.pr.merged{--c:#8250df}.b.k.pr.closed{--c:#cf222e}
 .q{margin:9px 0 0;border-radius:10px;background:color-mix(in srgb,var(--warn) 14%,var(--s1));padding:8px 9px;font-size:13px}
 .q .who{font-size:11.5px;color:var(--warn-text);font-weight:650;display:flex;gap:5px;align-items:center;margin-bottom:2px}
@@ -221,6 +221,10 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .gev>div{display:flex}.gev span{flex:none}
 .kids{flex-wrap:wrap}.kids>span{white-space:nowrap}
 .pl-top p.down{color:var(--crit)}
+.mgl{max-height:320px;overflow:auto;margin:12px 0 16px;border:1px solid var(--line);border-radius:10px}.mgl .lbl{padding:0 12px}
+.mgr{display:flex;width:100%;gap:12px;align-items:center;justify-content:space-between;border:0;border-bottom:1px solid var(--line);background:none;color:inherit;text-align:left;padding:10px 12px;font:400 14px var(--sans);cursor:pointer}.mgr:last-child{border-bottom:0}.mgr:hover{background:var(--s2)}
+.mgr em{font-style:normal;color:var(--ink2);font-size:12.5px;white-space:nowrap;display:flex;gap:8px;align-items:center}
+.mg{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin-bottom:14px}.mgc{box-sizing:border-box;width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px}.mgc small{display:block;color:var(--ink2);margin-bottom:2px}.mgc.go{border-style:dashed}
 .menu .sep{border-top:1px solid var(--line);margin:4px 0}
 .mv{position:relative;display:inline-block}.mv .menu{left:0;right:auto;top:calc(100% + 4px)}
 .desc{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -1327,7 +1327,7 @@ The planner folder sits beside the workspace root, so a dev daemon keeps its own
 | `planner-events {project, since?, until?, task?, goal?, limit?}` | the log |
 | `planner-tab {project, task, show?}` | the options of the dialog open in a crew's tab; with `show: true` brings the task's tab to the front |
 
-The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_events`, `planner_do`) use only these. `scripts/planner-gate-check.mjs` performs every action of the board on an isolated daemon and prints the board as data (`--json`). Two of its checks need ordinary Claude sessions in the project's folder; without them it says "not proven". A read with 200 tasks and 30 running sessions takes about 2 ms; the list of sessions is at most 2 seconds old.
+The CLI and the MCP tools (`planner_status`, `planner_task`, `planner_find`, `planner_events`, `planner_do`) use only these; `planner_find` also asks `gh`, in the caller's process. `scripts/planner-gate-check.mjs` performs every action of the board on an isolated daemon and prints the board as data (`--json`). Two of its checks need ordinary Claude sessions in the project's folder; without them it says "not proven". A read with 200 tasks and 30 running sessions takes about 2 ms; the list of sessions is at most 2 seconds old.
 
 ### The board (#1269)
 
@@ -1359,7 +1359,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **Done or dropped with sessions open.** The board asks first: it names the sessions squadrant opened that end with the card, and whether to close them. The box is ticked for done and not for a drop, and never while one is still working or its worktree has uncommitted or unpushed work, or that cannot be checked. "Do this every time" is kept by the browser, for done and drop apart; the dialog still comes when something is at stake, and "Ask about sessions again" in the filter of Done brings it back. Cancel changes nothing.
 
-**What a card shows of its work.** Hard or easy, once known. The ticket: the first GitHub issue, ClickUp, Linear or Jira link in the card's title or text, as a link (a bare `#12` is not one); when there is none, the first one attached to it. The pull request, as a link, once squadrant knows one; until then, the git worktree its session works or worked in, in every column, as long as the folder is on disk (so a done card shows a worktree kept for unpushed work; nothing for a session in the project's own checkout or a sub-folder of it). Each kind of badge has its own icon and colour: ticket blue, worktree teal, hard pink, easy grey, pull request green when open, purple when merged, red when closed. The drawer has the whole address, or the whole path with "Copy".
+**What a card shows of its work.** Hard or easy, once known. Its [tickets](#tickets-and-merging-two-cards-1327), each as a link; a closed one is grey and says so. The pull request, as a link, once squadrant knows one; until then, the git worktree its session works or worked in, in every column, as long as the folder is on disk (so a done card shows a worktree kept for unpushed work; nothing for a session in the project's own checkout or a sub-folder of it). Each kind of badge has its own icon and colour: ticket blue, worktree teal, hard pink, easy grey, pull request green when open, purple when merged, red when closed. The drawer has the whole address, or the whole path with "Copy".
 
 **What a session makes for its card is put on the card.** `task.attach` (`squadrant task attach <id> <what> [--title <text>]`) takes a web address, a [related card](#related-cards-files-and-a-prototype) or a file. A web address adds a link: a captain does it for its own card and its crews' cards, a crew for its own. The brief and the role files ask for it. The first GitHub pull request becomes the card's PR; the rest are under "Links" in the drawer, and each is a line in the history. What a Claude session forgets is found at the end of its turn: the `Stop` hook reads its own transcript for tickets and pull requests it created since it took the task (`gh issue create`, `gh pr create`, or an MCP tool that creates a task, issue, ticket or pull request) and the daemon attaches the ones the card does not have. Not found this way: what a sub-agent or a script made, and anything of an agent without that hook; those rest on the instruction.
 
@@ -1378,6 +1378,20 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 **The drawer's width.** Drag the left edge of a drawer (or focus it and use the left and right arrows); double click sets the normal width again. It goes from 360 px to the window less 80 px, is remembered by the browser and is one width for every drawer, here and on the Documents page. In a window of 480 px or less the drawer takes the whole width.
 
 Home shows only how many cards wait. The dashboard is a process of its own, which the daemon [keeps running](#starts-with-the-daemon-1301): the board is there whenever the daemon is.
+
+#### Tickets and merging two cards ([#1327](https://github.com/tu11aa/squadrant/issues/1327))
+
+Design: [spec](specs/2026-12-28-cards-and-tickets-design.md).
+
+**A look before a card is made.** `squadrant task find <words>` (tool `planner_find`) lists the cards of the project, also done and dropped ones, and the GitHub issues of its repository (all open ones, the newest 100 closed ones), the ten best of each by how many of the words occur, titles first; an issue names the card that has it. The address of a ticket finds that ticket. It matches words and nothing more: a reader decides. When `gh` cannot answer, the cards are listed and the reply says why the issues are missing. ClickUp, Linear and Jira are not searched.
+
+`task.create` takes `ticket` (`--ticket <address|none>`): the ticket the card is for, or `null` for "looked, there is none" (then the history says "no ticket was found"). An agent (commander, captain, crew, any other session) is refused without it for a card without a parent, unless the text has a ticket link. It is also refused when another open card has that ticket, and told which one; `split: true` (`--split`) says that this is on purpose. You are asked for nothing: your card is made, and the reply names the other card with the same ticket. A session that takes a new task (`task take --title`) and a crew spawned without a card are not asked.
+
+**The tickets of a card** are every GitHub issue, ClickUp, Linear and Jira link in its title, its text and what was attached to it, each once, in that order (a bare `#12` is not one). For GitHub issues of open cards the daemon reads title and state every 5 minutes, with the pull requests; what it read last is on the record (`ticketState`), and a ticket that is closed or opened again is a line in the history. `task status` names open cards whose tickets are all closed, and the reply to "done" names tickets that are still open. squadrant writes nothing to a ticket; for that a project has `Closes #n` in its pull request or a step in [`done.yaml`](#before-review-and-what-done-does).
+
+**Merging.** `squadrant task merge t7 t3` (`task.merge {id, into}`; on the board "Move to", "Merge with another card") puts t7 into t3. t3 gets the whole text of t7 below its own, its tickets, links, files and related cards, both "done when" and "not sure" lines, the earlier due date, "hard" when one of them is hard, and its goal and phase when t3 has no goal. The pull request, plan and prototype of t7 come as a link and files. t7 is dropped with its record unchanged and says "merged into t3"; bringing it back leaves t3 as it is. An open session of t3 gets the added text; when t3 waited for you, it is at work again.
+
+The card that goes must be in the backlog, without open child cards, and both must be open and on the same level (no parent, or the same one); while the steps before review or of Done run for the card that stays, a merge waits. Each refusal says the way out. The board keeps the card that was started, else the older one, and lets you swap. It is your decision: the commander passes your words, a captain may merge two of its own child cards, and automatic mode never merges. The skill [`merge-cards`](../plugin/skills/merge-cards/SKILL.md) helps an agent choose which card stays and tidy the text after it.
 
 #### Related cards, files and a prototype
 
@@ -2087,9 +2101,9 @@ The server is registered once at user scope, so every Claude session on the mach
 |---|---|---|
 | Crew | `SQUADRANT_CREW_TASK_ID` set (wins over the role) | `crew_signal_*` only, each `alwaysLoad` |
 | Captain | `SQUADRANT_ROLE=captain`, no crew id | the captain batch below only, each `alwaysLoad`; no `crew_signal_*` |
-| Commander ([#1298](#commander-task-records-and-goals-1298)) | also `SQUADRANT_COMMANDER=1` | `planner_status`, `planner_task`, `planner_events`, `planner_do`, `captain_compact`, `status`, `rules_search`, `check_inbox`. It starts sessions only through task records |
-| Captain of a task | `SQUADRANT_PLANNER_TASK`, `SQUADRANT_PLANNER_ROLE=captain` | the four `planner_*` tools, the crew tools (`crew_spawn` also takes `title`, `step`, `task_id`), `rules_search` |
-| A session that took a task as crew | the same with `crew` | the four `planner_*` tools, `rules_search` |
+| Commander ([#1298](#commander-task-records-and-goals-1298)) | also `SQUADRANT_COMMANDER=1` | `planner_status`, `planner_task`, `planner_find`, `planner_events`, `planner_do`, `captain_compact`, `status`, `rules_search`, `check_inbox`. It starts sessions only through task records |
+| Captain of a task | `SQUADRANT_PLANNER_TASK`, `SQUADRANT_PLANNER_ROLE=captain` | the five `planner_*` tools, the crew tools (`crew_spawn` also takes `title`, `step`, `task_id`), `rules_search` |
+| A session that took a task as crew | the same with `crew` | the five `planner_*` tools, `rules_search` |
 | Anything else (thread, side, operator shell, unknown role) | neither | `crew_signal_*` deferred, as before; **no captain tools** |
 
 `tools/call` enforces the same scope, so a hidden tool cannot be called by guessing its name.

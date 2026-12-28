@@ -129,6 +129,15 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; projec
         resolve(!err && (s === "open" || s === "merged" || s === "closed") ? s : undefined);
       });
     }),
+    issue: (url) => new Promise((resolve) => {
+      execFile("gh", ["issue", "view", url, "--json", "state,title"], { timeout: 20_000 }, (err, stdout) => {
+        try {
+          const r = JSON.parse(stdout) as { state: string; title: string };
+          const state = r.state.toLowerCase();
+          resolve(!err && (state === "open" || state === "closed") ? { title: r.title, state } : undefined);
+        } catch { resolve(undefined); }
+      });
+    }),
     prOf: (cwd) => new Promise((resolve) => {
       execFile("gh", ["pr", "view", "--json", "url,state,isDraft"], { cwd, timeout: 20_000 }, (err, stdout) => {
         try {

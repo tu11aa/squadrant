@@ -11,7 +11,7 @@ var seen=load('sq-planner-seen',{base:0,log:0,cards:{}});
 if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 /** What only this page knows. */
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
-  q:'',butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,reaching:null,addg:null,editg:null,anim:0,drag:null,
+  q:'',butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,merging:null,reaching:null,addg:null,editg:null,anim:0,drag:null,
   view:'board',setp:null,sets:{},setErr:'',refused:null,addrun:false,planOf:null,yaml:{},reports:{}};
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
@@ -61,6 +61,7 @@ function render(){
   if(!S.bp||grp().projects.indexOf(S.bp)<0)S.bp=grp().projects[0];
   if(S.open){if(!M.by[S.open]){S.open=null;S.stack=[];}else see(S.open);}
   if(S.ending&&(!M.by[S.ending.key]||ended(M.by[S.ending.key])))S.ending=null;
+  if(S.merging){if(!M.by[S.merging.key]||ended(M.by[S.merging.key]))S.merging=null;else if(S.merging.other&&(!M.by[S.merging.other]||ended(M.by[S.merging.other])))S.merging.other=null;}
   if(S.planOf&&(goalAt(S.planOf)||{}).state!=='open')S.planOf=null;
   if(S.reaching&&(goalAt(S.reaching.g)||{}).state!=='open')S.reaching=null;
   S.changed=changedCards(M,seen);
@@ -82,7 +83,7 @@ function render(){
     '<span class="sp" style="margin-left:auto"></span><span class="lbl">Board shows</span><div class="seg" role="group" aria-label="Board filter">'+[['today','Today'],['week','This week'],['month','This month'],['any','Everything']].map(function(w){return '<button type="button" class="'+(V.when===w[0]?'on':'')+'" aria-pressed="'+(V.when===w[0])+'" data-when="'+w[0]+'">'+w[1]+'</button>';}).join('')+'</div></div>'+
     '<div class="pl-body">'+goalsHtml()+'<div class="pl-main">'+(q?'<div class="gnote" data-k="qnote" style="--c:var(--accent)"><span>'+(here?here+(here>1?' cards match':' card matches'):'No card matches')+' <b>'+esc(q)+'</b>. All filters are paused.'+(other?' Also on '+esc(other)+'.':'')+'</span><button type="button" class="btn sm" data-qclear="1">Clear the search</button></div>':'')+(G?'<div class="gnote" style="--c:'+hz(G)[2]+'">'+ic('target',15)+'<span>Every card of <b>'+esc(G.text)+'</b>. All filters are paused.</span><button type="button" class="btn sm" data-gclear="1">Show the whole board</button></div>':'')+'<div class="board" data-k="board">'+COLS.map(colHtml).join('')+'</div></div></div>'));
   var log=document.getElementById('bulog'),was=log&&log.getAttribute('data-n');
-  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():S.planOf?planHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+(S.reaching?reachHtml():'')+butlerHtml());
+  draw(layer,(S.open?drawerHtml(M.by[S.open]):S.logOpen?logHtml():S.back?histHtml():S.looseOpen?looseHtml():S.dropOpen?droppedHtml():S.planOf?planHtml():'')+(S.modal?modalHtml():'')+(S.ending?endHtml():'')+(S.merging?mergeHtml():'')+(S.reaching?reachHtml():'')+butlerHtml());
   log=document.getElementById('bulog');if(log&&log.getAttribute('data-n')!==was)log.scrollTop=log.scrollHeight;
   if(fid&&document.activeElement!==active){var f=document.getElementById(fid);if(f){f.focus({preventScroll:true});if(sel)try{f.setSelectionRange(sel[0],sel[1]);}catch(e){}}}
   dialogs();
@@ -96,7 +97,7 @@ function toast(m,bad,undo){toastEl.textContent=m.charAt(0).toUpperCase()+m.slice
 // ── reading ──
 function get(path){return fetch(path,{cache:'no-store'}).then(function(r){return r.ok?r.json():r.text().then(function(t){throw new Error(t||'The dashboard answered '+r.status);});},function(){throw new Error('The dashboard does not answer');});}
 /** A reload would lose this. */
-function held(){return !!(S.open||S.modal||S.draft||S.form||S.addg||S.editg||S.ending||S.reaching||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen||S.butler||S.menu||S.q||S.view!=='board')||
+function held(){return !!(S.open||S.modal||S.draft||S.form||S.addg||S.editg||S.ending||S.merging||S.reaching||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen||S.butler||S.menu||S.q||S.view!=='board')||
   Object.keys(S.plans).length>0||Object.keys(running).length>0||Object.keys(S.drafts).some(function(k){return S.drafts[k].trim();})||Object.keys(S.yaml).some(function(p){return S.yaml[p].text!==null;});}
 function take(r){if(r.page){if(!built)built=r.page;else if(r.page!==built)stale=true;}if(r.error){down=r.error;return;}down='';mark=r.mark;if(r.data){M=model(r.data);if(S.open)details(S.open);}else if(M)M.board.at=Date.now();}
 var asking=null;
@@ -181,6 +182,7 @@ function openCard(k,stacked){
 /** Close the top one: a child goes back to its parent, a form keeps what was typed. */
 function closeOne(){
   if(S.ending){S.ending=null;}
+  else if(S.merging){S.merging=null;}
   else if(S.reaching){S.reaching=null;}
   else if(S.modal){readModal();if(S.modal.goal)S.plans[S.modal.goal]=S.modal;else S.draft=S.modal;S.modal=null;}
   else if(S.open&&S.stack.length){var b=S.stack.pop();S.open=b.key;S.tab=b.tab;S.whole=false;S.menu=null;render();details(b.key);var d=document.querySelector('.drawer');if(d){d.scrollTop=b.at;d.focus({preventScroll:true});}return;}
@@ -223,6 +225,10 @@ var ACTS={
   done:function(c){ending(c,'done');},plain:function(c){ending(c,'done',true);},
   endplain:function(){if(S.ending){S.ending.plain=true;render();}},
   drop:function(c){S.menu=null;ending(c,'drop');},
+  merge:function(c){S.menu=null;opener=document.activeElement;S.merging={key:keyOf(c),other:null,swap:false,q:''};render();focus('mq');},
+  mergepick:function(c){var G=S.merging;G.other=keyOf(c);G.swap=staysFirst(M.by[G.key],c);render();focus('mergego');},
+  mergeswap:function(){S.merging.swap=!S.merging.swap;render();},
+  mergeback:function(){S.merging.other=null;S.merging.swap=false;render();focus('mq');},
   askagain:function(){store('sq-planner-close',{done:null,drop:null});remember={};S.menu=null;render();},
   reopen:function(c){doCard(c,{type:'task.reopen'});},
   resume:function(c){doCard(c,{type:'task.resume'});},
@@ -287,7 +293,7 @@ document.addEventListener('click',function(e){
   if(el=t.closest('[data-close]')){if(t.closest('button[data-close],a[data-close]')||(t===el&&pressed===el))closeOne();return;}
   if((el=t.closest('[data-card]'))&&!t.closest('textarea,button,a')){if(!String(window.getSelection()))openCard(el.getAttribute('data-card'));}
 });
-document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;else if(k=e.target.getAttribute&&e.target.getAttribute('data-yaml')){var Y=yamlOf(k);if(Y.text===null)Y.was=(setOf(k).file||{}).text||'';Y.text=e.target.value;Y.msg=null;Y.ok=false;render();}else if(e.target.id==='pl-q'){S.q=e.target.value;render();}});
+document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-draft');if(k)S.drafts[k]=e.target.value;else if(k=e.target.getAttribute&&e.target.getAttribute('data-yaml')){var Y=yamlOf(k);if(Y.text===null)Y.was=(setOf(k).file||{}).text||'';Y.text=e.target.value;Y.msg=null;Y.ok=false;render();}else if(e.target.id==='pl-q'){S.q=e.target.value;render();}else if(e.target.id==='mq'&&S.merging){S.merging.q=e.target.value;render();}});
 var dueT={};
 function setDue(k,t){clearTimeout(dueT[k]);var c=M.by[k];if(!c||(t.validity&&t.validity.badInput)||t.value===(c.due||'')||(t.value&&t.value<'2000'))return;doCard(c,{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});}
 document.addEventListener('change',function(e){var t=e.target,k;
@@ -310,6 +316,8 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
   if(e.target.id==='endf'){var E=S.ending,ec=E&&M.by[E.key];if(!ec)return;var close=closeBox(E);
     if(E.every){remember[E.kind]=close;store('sq-planner-close',remember);}
     var held=E.kind==='done'&&!E.plain&&doneRuns(ec);closeOne();finishCard(ec,E.kind,close,E.plain||!!(held&&held.why));return;}
+  if(e.target.id==='mergef'){var G=S.merging,mc=G&&M.by[G.key],mo=G&&G.other&&M.by[G.other];if(!mo)return;var stays=G.swap?mc:mo,goes=G.swap?mo:mc;
+    doCard(goes,{type:'task.merge',into:stays.id}).then(function(r){if(!r.ok)return;if(S.merging===G)S.merging=null;openCard(keyOf(stays));});return;}
   if(e.target.id==='reachf'){var R=S.reaching,rg=R&&goalAt(R.g);if(!rg)return;closeOne();doGoal({type:'goal.reach',id:rg.id,withOpen:true});return;}
   if(e.target.id==='gform'){v=document.getElementById('gin').value.trim();if(!v){S.addg=null;render();return;}
     doGoal({type:'goal.create',text:v,horizon:S.addg}).then(function(r){if(r.ok){S.addg=null;render();}});return;}
@@ -323,7 +331,7 @@ document.addEventListener('submit',function(e){e.preventDefault();var v;
 document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest)return;
   if(e.key==='Escape'){
     if(S.menu){var back=S.menu==='mv'?'[data-act=mv]':'[data-menu="'+S.menu+'"]';S.menu=null;render();var b=document.querySelector(back);if(b)b.focus();}
-    else if(S.modal||S.ending||S.reaching)closeOne();
+    else if(S.modal||S.ending||S.merging||S.reaching)closeOne();
     else if(t.id==='f-text'){S.form=null;render();}
     else if(t.id==='pl-q'&&S.q){e.preventDefault();S.q=t.value='';render();}
     else if(S.open||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();

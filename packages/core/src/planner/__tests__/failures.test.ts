@@ -254,7 +254,7 @@ describe("no host", () => {
   it("a start with none is a failed step with its reason, told to who asked", async () => {
     const x = setup();
     x.s.noHost = true;
-    const r = await x.act({ type: "task.create", title: "Returns", start: true, difficulty: "hard", why: "big" }, COMMANDER);
+    const r = await x.act({ type: "task.create", title: "Returns", start: true, difficulty: "hard", why: "big", ticket: null }, COMMANDER);
     expect(r.message).toMatch(NOT_DONE);
     expect(rec(x, "t1").setup!.steps.find((s) => s.state === "failed")).toMatchObject({ key: "start" });
     expect(x.s.commander.join()).toContain("no way to open sessions");
@@ -266,7 +266,7 @@ describe("start, judge, into-role, deliver, chat", () => {
   it("a failed start says why everywhere and never Started", async () => {
     const x = setup();
     x.s.fail.start = "maxCrew reached";
-    await x.act({ type: "task.create", title: "Returns", start: true, difficulty: "hard", why: "big" }, COMMANDER);
+    await x.act({ type: "task.create", title: "Returns", start: true, difficulty: "hard", why: "big", ticket: null }, COMMANDER);
     expect(history(x, "t1")).toContain("starting the session failed: maxCrew reached");
     expect(history(x, "t1").join("\n")).not.toMatch(/^Started/m);
     expect(x.s.commander.filter((t) => t.includes("maxCrew"))).toHaveLength(1);

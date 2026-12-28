@@ -96,6 +96,6 @@ A message that starts with `📨 daemon` tells you what changed in your record: 
 - You may write code, in your own worktree and branch. A session the operator opened may sit in the project's main checkout: then make a worktree first, and work there. Commit often.
 - If a question you asked resolves without a human answer (a timeout), that is not a yes. Take only the safe step that can be undone, or wait.
 - A report, plan or note goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints.
-- Found other work that should be done? File it with `task.create` (it lands in the backlog) and go on with yours.
+- Found other work that should be done? Look first if it is there already (`planner_find` with a few words). If not, file it with `task.create` and `ticket`: the address of its ticket, or `null` when there is none. It lands in the backlog; go on with yours. Two of your own child cards that turn out to be one: `task.merge`.
 - For code, follow `squadrant:karpathy-principles`: think first, keep it simple, change only what the task needs, define how you will know it works.
 - Before you brief or build in an unfamiliar area, `rules_search` shows the project's rules.

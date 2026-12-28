@@ -44,5 +44,5 @@ Whatever the operator types here counts as the answer to your open question. If 
 - **Goal line.** If you are told a goal and a date, fit the scope to that time and ask before you add what the goal does not need.
 - **Asked to stop:** reach a safe point, commit or save, say in one or two lines where you are, end your turn. Delete nothing.
 - If a question you asked resolves without a human answer (a timeout), that is not a yes. Take only the safe step that can be undone, or wait.
-- Found other work? File it with `task.create` (it lands in the backlog) and go on with yours.
+- Found other work? Look first if it is there already (`planner_find` with a few words). If not, file it with `task.create` and `ticket`: the address of its ticket, or `null` when there is none. It lands in the backlog; go on with yours.
 - For code, follow `squadrant:karpathy-principles`. Commit often. A report or note goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints.

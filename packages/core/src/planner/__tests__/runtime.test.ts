@@ -15,7 +15,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], operatorTab: [] as (string | undefined)[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
-    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", issue: "open" as "open" | "closed", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
   const step = async (what: "start" | "deliver" | "resume" | "close" | "pick" | "end", line: string) => {
     s.calls.push(line);
@@ -32,6 +32,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     end: async (p, t) => { await step("end", `end ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; return `Closed the session of ${t}`; },
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
+    issue: async (url) => { s.calls.push(`issue ${url}`); if (url.endsWith("/9")) throw new Error("no"); return { title: "The orders export", state: s.issue }; },
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
     notice: async () => {},
@@ -665,6 +666,20 @@ describe("the operator's day", () => {
     expect(a.s.morning[0]).toMatch(/carry over or let go\? \(1\)\n  g1 "Ship it"/);
   });
 
+  it("reads the GitHub tickets of open cards with the pull requests, each address once a round (#1327)", async () => {
+    const a = setup();
+    const gh = (n: number) => `https://github.com/x/y/issues/${n}`;
+    await a.act({ type: "task.create", title: "A", text: `${gh(1)} ${gh(9)} https://linear.app/acme/issue/ENG-4` });
+    await a.act({ type: "task.create", title: "B", text: gh(1) });
+    await a.act({ type: "task.create", title: "Over", text: gh(2) });
+    await a.act({ type: "task.done", id: "t3" });
+    await a.planner.checkPrs();
+    expect(a.s.calls.filter((c) => c.startsWith("issue"))).toEqual([`issue ${gh(1)}`, `issue ${gh(9)}`]);
+    expect(a.task("t2").tickets).toEqual([{ url: gh(1), key: "#1", title: "The orders export", state: "open" }]);
+    expect(a.task("t1").tickets?.map((k) => k.state)).toEqual(["open", undefined, undefined]);
+    a.s.issue = "closed"; await a.planner.checkPrs();
+    expect(a.task("t1").tickets?.[0].state).toBe("closed");
+  });
   it("says when a PR was merged and nobody reported", async () => {
     const a = setup();
     await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
