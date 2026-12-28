@@ -1,12 +1,12 @@
 // What Patrol's run gets handed in: the daemon over its socket, launchd, the crew records and the captain's mailbox.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, LABEL, sendRequest,
 } from "@squadrant/core";
 import { busyUnder, runPatrol, type Hanging, type PatrolFacts, type RunDeps, type RunResult } from "@squadrant/patrol";
-import { daemonLogPath, DAEMON_SOCK_PATH, loadConfig, patrolEveryMinutes, patrolOn, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
+import { daemonLogPath, DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, patrolEveryMinutes, patrolOn, patrolRoot, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
 import { claudeWroteAt, lookForHanging, psText } from "./patrol-look.js";
 
 /** For a run that watches a daemon under another label: a test, never the machine's own. */
@@ -40,8 +40,19 @@ function underWay(): boolean {
   try { return UPDATING.test(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { return false; }
 }
 
-/** A notice that needs no daemon and no cmux. */
+/**
+ * The daemon job this run may look at and restart. An isolated (dev) state has its own daemon, outside launchd: it must
+ * never reach the machine's, so without a label of its own there is none.
+ */
+export const daemonJobLabel = (env: NodeJS.ProcessEnv, isolated: boolean): string | undefined => env[DAEMON_LABEL_ENV] ?? (isolated ? undefined : LABEL);
+
+/** A notice that needs no daemon and no cmux. A dev run writes it down instead of showing it on the operator's screen. */
 function notice(text: string): Promise<void> {
+  if (isolatedConfigDir()) {
+    mkdirSync(patrolRoot(stateRoot()), { recursive: true });
+    appendFileSync(join(patrolRoot(stateRoot()), "notices.log"), `${new Date().toISOString()} ${text}\n`);
+    return Promise.resolve();
+  }
   if (process.platform !== "darwin") { process.stderr.write(`patrol: ${text}\n`); return Promise.resolve(); }
   const script = `display notification ${JSON.stringify(text)} with title "squadrant Patrol"`;
   return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: 10_000 }, () => resolve()));
@@ -49,7 +60,7 @@ function notice(text: string): Promise<void> {
 
 export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}): RunDeps {
   const env = o.env ?? process.env;
-  const label = env[DAEMON_LABEL_ENV] ?? LABEL;
+  const label = daemonJobLabel(env, isolatedConfigDir() !== null);
   const root = stateRoot();
   let ps = "";
   let pids = new Map<string, number>();
@@ -62,14 +73,14 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
     on: () => { try { return patrolOn(loadConfig()); } catch { return true; } },
     everyMs: () => { try { return patrolEveryMinutes(loadConfig()) * 60_000; } catch { return 30 * 60_000; } },
     daemon: {
-      job: () => launchdJob(label),
+      job: () => (label ? launchdJob(label) : { registered: false }),
       async answers() {
         try { await call({ kind: "patrol-ping" }, 10_000); return true; }
         // Any answer at all, also "unknown request" from an older daemon, is a sign of life.
         catch (e) { return !isSocketUnreachableError(e) && !/timed? ?out/i.test((e as Error).message); }
       },
       busy: underWay,
-      restart: () => { execFileSync("launchctl", ["kickstart", "-k", target(label)], { stdio: "ignore" }); },
+      restart: () => { if (label) execFileSync("launchctl", ["kickstart", "-k", target(label)], { stdio: "ignore" }); },
       takeBack: async () => false,
     },
     notify: notice,
