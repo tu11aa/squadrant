@@ -32,7 +32,10 @@ export function createFaults(stateRoot: string) {
   function keepEvidence(id: string, e: FaultEvidence): void {
     const d = evidenceDir(id);
     mkdirSync(d, { recursive: true });
-    writeFileAtomicSync(join(d, `${String(e.at).padStart(15, "0")}.json`), JSON.stringify(e), 0o600);
+    const name = String(e.at).padStart(15, "0");
+    // Two can happen at the same moment.
+    const n = readdirSync(d).filter((f) => f.startsWith(name)).length;
+    writeFileAtomicSync(join(d, `${name}-${String(n).padStart(3, "0")}.json`), JSON.stringify(e), 0o600);
     for (const old of readdirSync(d).sort().slice(0, -EVIDENCE_KEPT)) rmSync(join(d, old), { force: true });
   }
 

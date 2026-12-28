@@ -48,6 +48,7 @@ const LOG_TWICE = [
   /planner: [^\s/]+\/t\d+ ".*": .+ failed\. /,
   /planner: reopening \S+ failed \(.*\); trying again/,
   /planner: the commander of \S+ was not told what the patrol found/,
+  /mailbox append failed project=/,
 ];
 /** Whole shapes that are no fault of ours: a delivery that worked, a pane showing an error. */
 const LOG_NOT_OURS = [

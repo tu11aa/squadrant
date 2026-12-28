@@ -514,8 +514,9 @@ export function createDaemon(deps: DaemonDeps) {
     }
 
     let result: { delivered: boolean };
+    let error: unknown;
     try { result = await deps.resendFirstTurn(fresh); }
-    catch { result = { delivered: false }; }
+    catch (e) { result = { delivered: false }; error = e; }
 
     if (result.delivered) {
       // The reducer's task.first-turn.confirmed path is itself idempotent
@@ -524,6 +525,7 @@ export function createDaemon(deps: DaemonDeps) {
       try { await applyEvent(fresh.project, { type: "task.first-turn.confirmed", id: fresh.id }); } catch { /* best-effort */ }
       fireNotify(`🔁 CREW FIRST-TURN AUTO-RESENT ${tag}: first turn had not landed after ${Math.round(undeliveredMs / 1000)}s — re-sent automatically.`);
     } else {
+      reportFault({ area: "messages", what: "a crew's first message did not arrive, and sending it again failed", ...(error ? { error } : {}), project: fresh.project, task: fresh.id, first: true });
       fireNotify(`⚠️ CREW UNDELIVERED ${tag}: first turn may not have landed — auto-resend attempted but the pane wasn't ready; will retry.`);
     }
   }
@@ -557,6 +559,7 @@ export function createDaemon(deps: DaemonDeps) {
           // failure so a dispatched task still reports back to its origin (#1195).
           const launchFailed = (e: unknown) => {
             const error = e instanceof Error ? e.message : String(e);
+            reportFault({ area: "crews", what: "a crew could not be launched", error: e, project: record.project, task: record.id, first: true });
             const cur = store.get(record.project, record.id) ?? record;
             const failed: TaskRecord = { ...cur, state: "failed", lastEvent: "launch-error", error };
             store.put(failed);

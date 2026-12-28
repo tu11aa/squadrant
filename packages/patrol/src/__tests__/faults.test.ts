@@ -110,6 +110,11 @@ describe("notAFault, for text that was read", () => {
 });
 
 describe("evidence", () => {
+  it("keeps the evidence of two that happened at the same moment", () => {
+    const id = faults.add(crash({ project: "a" })).id;
+    faults.add(crash({ project: "b" }));
+    expect(faults.evidence(id).map((e) => e.project).sort()).toEqual(["a", "b"]);
+  });
   it("keeps the newest ten occurrences of a fault", () => {
     for (let i = 0; i < 14; i++) faults.add(crash({ at: NOW + i, project: "p" }), { lines: [`line ${i}`] });
     const [f] = faults.all();
