@@ -1,0 +1,206 @@
+// One run of Patrol: it looks, does the workarounds, and ends. It works with the daemon down, because what it needs
+// from others is handed in and nothing of it goes through the daemon unless the daemon answers.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { patrolRoot, writeFileAtomicSync, type FaultEntry, type TaskRecord } from "@squadrant/shared";
+import { crewFindings, type CrewFacts, type CrewFinding } from "./crew-hang.js";
+import { createFaults } from "./faults.js";
+import { keepRunning, type KeepState } from "./keep.js";
+import { collect, type Cursors } from "./sources.js";
+
+export interface Hanging { project: string; task: string; cause: string; says: string; repaired: boolean }
+
+export interface RunDeps {
+  stateRoot: string;
+  daemonLog: string;
+  version?: string;
+  now(): number;
+  log(line: string): void;
+  on(): boolean;
+  /** Between two looks for hanging work. */
+  everyMs(): number;
+  daemon: {
+    job(): { registered: boolean; runs?: number };
+    answers(): Promise<boolean>;
+    /** An update or a restart is under way. */
+    busy(): boolean;
+    restart(): void | Promise<void>;
+    /** Install the build that ran before the last update. Part 4 of Patrol; false: there is none to take back. */
+    takeBack(): Promise<boolean>;
+  };
+  /** Tell the operator, without the daemon. */
+  notify(text: string): void | Promise<void>;
+  /** The hanging cards: looked for, checked and repaired by the daemon. */
+  look(): Promise<Hanging[]>;
+  /** Crew records of the projects without the commander. */
+  crews(): TaskRecord[];
+  crewFacts(r: TaskRecord): CrewFacts;
+  tellCaptain(project: string, text: string): Promise<void>;
+}
+
+export interface RunState {
+  /** When the last run ended. */
+  at: number;
+  awakeSince: number;
+  cursors?: Cursors;
+  keep?: KeepState;
+  lookedAt?: number;
+  /** Crew findings a captain has been told of. */
+  told: string[];
+  last: { at: number; ms: number; found: number; did: string[] };
+}
+
+export type RunResult = { joined: true } | { joined?: false; off?: true; found: number; did: string[] };
+
+/** A lock older than this is from a run that is gone, whatever its process number says. */
+const LOCK_MS = 10 * 60_000;
+const SLEPT_MS = 3 * 60_000;
+
+const stateFile = (root: string) => join(patrolRoot(root), "run-state.json");
+export const runLockFile = (root: string): string => join(patrolRoot(root), "run.lock");
+export function readRunState(root: string): RunState | undefined {
+  try { return JSON.parse(readFileSync(stateFile(root), "utf-8")) as RunState; } catch { return undefined; }
+}
+
+function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { return false; } }
+
+/** Never two at once. */
+function lock(root: string): (() => void) | undefined {
+  const file = runLockFile(root);
+  mkdirSync(patrolRoot(root), { recursive: true });
+  for (let i = 0; i < 2; i++) {
+    try {
+      writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
+      return () => rmSync(file, { force: true });
+    } catch {
+      let held: { pid: number; at: number } | undefined;
+      try { held = JSON.parse(readFileSync(file, "utf-8")) as { pid: number; at: number }; } catch { /* damaged: stale */ }
+      if (held && Date.now() - held.at < LOCK_MS && alive(held.pid)) return undefined;
+      rmSync(file, { force: true });
+    }
+  }
+  return undefined;
+}
+
+export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<RunResult> {
+  if (!d.on()) return { off: true, found: 0, did: [] };
+  const free = lock(d.stateRoot);
+  if (!free) return { joined: true };
+  try {
+    return await run(d, o);
+  } finally {
+    free();
+  }
+}
+
+async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
+  const started = d.now();
+  const was = readRunState(d.stateRoot);
+  const awakeSince = !was || started - was.at > SLEPT_MS ? started : was.awakeSince;
+  const faults = createFaults(d.stateRoot);
+  const did: string[] = [];
+  let found = 0;
+  const add = (e: Omit<FaultEntry, "at">, at = d.now()) => {
+    const f = faults.add({ at, ...e }, d.version ? { version: d.version } : {});
+    if (f) found++;
+    return f;
+  };
+  /** One part that fails must not take the others with it. */
+  const part = async (name: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      const err = e as Error;
+      d.log(`patrol: ${name} failed: ${err.message}`);
+      add({ area: "patrol", what: `Patrol could not ${name}: ${err.message}`, error: { name: err.name, message: err.message, ...(err.stack ? { stack: err.stack } : {}) }, first: true });
+    }
+  };
+
+  // ── keeping squadrant running, before anything else ──
+  let keep = was?.keep;
+  let answers = false;
+  await part("keep the daemon running", async () => {
+    answers = await d.daemon.answers();
+    const job = d.daemon.job();
+    const k = keepRunning(keep, { now: d.now(), registered: job.registered, answers, ...(job.runs !== undefined ? { runs: job.runs } : {}), busy: d.daemon.busy() });
+    keep = k.state;
+    const silent = { area: "daemon" as const, what: "the daemon did not answer", first: true };
+    for (const w of k.do) {
+      if (w === "restart") {
+        did.push("restarted the daemon");
+        add(silent);
+        await d.daemon.restart();
+      } else if (w === "repaired") {
+        const f = faults.all().find((x) => x.area === "daemon" && x.title === silent.what);
+        if (f) faults.repaired(f.id, "restarted the daemon", d.now());
+      } else {
+        const loop = k.loop;
+        add(loop ? { area: "daemon", what: "the daemon starts again and again", first: true } : silent);
+        // Part 4 of Patrol takes the last update back here, before anybody is bothered.
+        if (await d.daemon.takeBack()) { did.push("took the last update back"); continue; }
+        did.push("told the operator");
+        await d.notify(loop
+          ? "squadrant's daemon keeps starting again (crash loop). Restarting it does not help. See: squadrant patrol list"
+          : "squadrant's daemon does not answer, and restarting it did not help. See: squadrant patrol list");
+      }
+    }
+  });
+
+  // ── collecting ──
+  let cursors = was?.cursors;
+  await part("read the faults", async () => {
+    const c = collect({ stateRoot: d.stateRoot, daemonLog: d.daemonLog, ...(cursors ? { cursors } : {}), now: d.now(), ...(d.version ? { version: d.version } : {}) });
+    for (const s of c.seen) if (faults.add(s.entry, { ...(s.lines ? { lines: s.lines } : {}), ...(s.version ? { version: s.version } : {}) })) found++;
+    c.done();
+    cursors = c.cursors;
+  });
+
+  // ── hanging work ──
+  let lookedAt = was?.lookedAt;
+  let told = was?.told ?? [];
+  if (o.now || !lookedAt || d.now() - lookedAt >= d.everyMs()) {
+    lookedAt = d.now();
+    if (answers) {
+      await part("look at the hanging cards", async () => {
+        const hanging = await d.look();
+        const at = d.now();
+        for (const h of hanging.filter((x) => x.repaired)) {
+          const f = add({ area: "planner", what: `a card hangs: ${h.cause}`, project: h.project, task: h.task, first: true }, at);
+          if (f) faults.repaired(f.id, `${h.project} ${h.task}: ${h.says}`, at);
+          did.push(`repaired ${h.project} ${h.task}`);
+        }
+        for (const h of hanging.filter((x) => !x.repaired)) add({ area: "planner", what: `a card hangs: ${h.cause}`, project: h.project, task: h.task, first: true }, at + 1);
+      });
+    }
+    await part("look at the crews", async () => {
+      const key = (f: CrewFinding) => `${f.project}/${f.id}/${f.cause}/${f.since}`;
+      // What the last look already saw keeps its time: a machine that slept starts the hour again.
+      const all = crewFindings(d.crews(), (r) => d.crewFacts(r), d.now(), awakeSince === started ? 0 : awakeSince);
+      const fresh = all.filter((f) => !told.includes(key(f)));
+      for (const project of new Set(fresh.map((f) => f.project))) {
+        const mine = fresh.filter((f) => f.project === project);
+        for (const f of mine.filter((x) => x.cause === "no-life")) add({ area: "crews", what: "a crew hangs: no sign of life", project, task: f.id, first: true });
+        await d.tellCaptain(project, [
+          `Patrol: ${mine.length === 1 ? "1 crew needs" : `${mine.length} crews need`} a look that a script cannot give.`,
+          "",
+          ...mine.map((f) => `- ${f.name}: ${f.says}.`),
+          "",
+          `Look with 'squadrant crew read ${project} <name>', then answer it, send it on or close it.`,
+        ].join("\n"));
+        did.push(`told the captain of ${project}`);
+      }
+      told = all.map(key);
+    });
+  }
+
+  const at = d.now();
+  const state: RunState = { at, awakeSince, ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, last: { at, ms: at - started, found, did } };
+  writeFileAtomicSync(stateFile(d.stateRoot), JSON.stringify(state), 0o600);
+  return { found, did };
+}
+
+/** Patrol watches, the daemon watches Patrol: should the daemon start it? Once per time it stopped. */
+export function watchPatrol(o: { lastRunAt?: number; awakeSince: number; now: number; startedFor?: number }): boolean {
+  const LATE = 10 * 60_000;
+  return o.now - Math.max(o.lastRunAt ?? 0, o.awakeSince) >= LATE && (o.startedFor === undefined || o.startedFor !== (o.lastRunAt ?? 0));
+}
