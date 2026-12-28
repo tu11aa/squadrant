@@ -43,7 +43,7 @@ describe("where am I", () => {
     x.act({ type: "task.create", title: "Fix rounding", start: true, difficulty: "easy" }); x.run("t4", "crew");
     x.engine.internal.crewEvent(crewRecord("crew-t4", "done"), { type: "task.done", id: "crew-t4", resultRef: "", message: "rounds to cents" });
     x.act({ type: "task.create", title: "Rename status" }); x.act({ type: "task.done", id: "t5" }, { ...CMD, word: "rename is done" });
-    x.act({ type: "task.create", title: "Later" }, captain("t1"));
+    x.act({ type: "task.create", title: "Later", ticket: null }, captain("t1"));
     x.act({ type: "report.ask", id: "t1", question: "Keep the old endpoint?" }, captain("t1"));
     x.w.now += 12 * 60_000;
     expect(statusText(x.board())).toBe([
@@ -104,9 +104,9 @@ describe("a card's worktree", () => {
 });
 
 describe("a card's ticket", () => {
-  it("is the first issue link in its text", () => {
+  it("is an issue link in its text", () => {
     const x = world();
-    const of = (text: string) => { const id = x.act({ type: "task.create", title: "T", text }).task!.id; return x.card(id).ticket; };
+    const of = (text: string) => { const id = x.act({ type: "task.create", title: "T", text }).task!.id; return x.card(id).tickets?.[0]; };
     expect(of("see https://github.com/o/r/issues/12.")).toEqual({ url: "https://github.com/o/r/issues/12", key: "#12" });
     expect(of("(https://app.clickup.com/t/9001/86abc)")).toEqual({ url: "https://app.clickup.com/t/9001/86abc", key: "86abc" });
     expect(of("https://linear.app/acme/issue/ENG-4/some-title")).toEqual({ url: "https://linear.app/acme/issue/ENG-4", key: "ENG-4" });
@@ -129,7 +129,7 @@ describe("what a session made for its card", () => {
     x.act({ type: "task.attach", id: "t1", url: gh, title: "Follow-up" }, x.me);
     x.act({ type: "task.attach", id: "t1", url: gh }, x.me);
     expect(x.get("t1").links).toEqual([{ url: gh, title: "Follow-up", at: expect.any(Number) }]);
-    expect(x.card("t1").ticket).toEqual({ url: gh, key: "#12" });
+    expect(x.card("t1").tickets).toEqual([{ url: gh, key: "#12", title: "Follow-up" }]);
     expect(x.store.events("alpha", { task: "t1" }).filter((e) => e.kind === "task.attached").map((e) => [e.text, e.by.role])).toEqual([[`Attached Follow-up: ${gh}`, "crew"]]);
   });
   it("goes only on the session's own card, and is a web address", () => {
@@ -137,11 +137,11 @@ describe("what a session made for its card", () => {
     expect(() => x.act({ type: "task.attach", id: "t2", url: gh }, x.me)).toThrow(/refused/);
     expect(() => x.act({ type: "task.attach", id: "t1", url: "javascript:alert(1)" }, x.me)).toThrow(/https/);
   });
-  it("a ticket named in the task's own text stays the ticket of the card", () => {
+  it("a ticket named in the task's own text comes before an attached one", () => {
     const x = started();
     x.act({ type: "task.edit", id: "t1", text: "https://github.com/o/r/issues/1" }, x.me);
     x.act({ type: "task.attach", id: "t1", url: gh }, x.me);
-    expect(x.card("t1").ticket?.key).toBe("#1");
+    expect(x.card("t1").tickets?.map((k) => k.key)).toEqual(["#1", "#12"]);
   });
   it("a pull request becomes the card's PR; a second one is a link", () => {
     const x = started();

@@ -132,6 +132,9 @@ export function statusText(b: PlannerBoard): string {
       return `  ${head(t, b)}: ${s.reason} Step: ${s.key}. Retry, or put it back in the backlog.`;
     })));
 
+    const over = open.filter((t) => t.tickets?.length && t.tickets.every((k) => k.state === "closed"));
+    out.push(...section("Open, though every ticket on it is closed: done, or drop it?", over.map((t) => `  ${head(t, b)}: ${t.tickets!.map((k) => k.key).join(", ")}`)));
+
     const tops = open.filter((t) => !t.parent && t.stage !== "backlog" && !stuck.includes(t));
     out.push(...section("In work", tops.flatMap((t) => running(t, b, 0)), tops.length));
 
@@ -170,7 +173,8 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(goal ? [`Goal: ${goalLine(goal, b.today)}`] : []), ...(t.due ? [`Due: ${t.due}${t.rollovers ? ` (moved past its date ${t.rollovers}×)` : ""}`] : []),
     ...(t.doneWhen ? [`Done when: ${t.doneWhen}`] : []), ...(t.unsure ? [`Not sure: ${t.unsure.why}. Reading: ${t.unsure.reading}`] : []),
     ...(t.tells ? [`Its session is told: ${t.tells}`] : []),
-    ...(t.ticket ? [`Ticket: ${t.ticket.url}`] : []), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
+    ...(t.mergedInto ? [`Merged into ${t.mergedInto}; its text, links and files are there`] : []),
+    ...(t.tickets ?? []).map((k) => `Ticket: ${k.url}${k.state ? ` (${k.state})` : ""}${k.title ? ` ${k.title}` : ""}`), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
     ...(t.links?.length ? ["Attached:", ...t.links.map((l) => `  ${l.title ? `${l.title}: ` : ""}${l.url}`)] : []),
     ...(t.relatedCards ?? []).map((r) => `Related: ${r.id} ${r.title} (${r.column})`),
     ...(t.files?.length ? ["Files:", ...t.files.map((f) => `  ${f.title ? `${f.title}: ` : ""}${f.path}`)] : []),
