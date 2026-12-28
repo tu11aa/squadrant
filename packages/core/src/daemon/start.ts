@@ -3,7 +3,10 @@
 // starts timers, and returns the DaemonHandle.
 // Concrete driver construction (CodexInteractiveDriver, DaemonCmux, etc.)
 // lives in the host (squadrantd.ts) — this file stays free of those imports.
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { PATROL_LABEL } from "@squadrant/patrol";
+import { createPatrolWatch } from "./patrol-watch.js";
 import { readdir } from "node:fs/promises";
 import { createDaemon } from "./reduce.js";
 import { createProbes, buildSurfaceProbe } from "./probes.js";
@@ -34,7 +37,7 @@ import { projectHealth, deriveCaptainState, type ComponentHealth } from "../live
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, isolatedConfigDir, patrolOn, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
@@ -611,6 +614,23 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     contextTimer.unref?.();
   }
 
+  // Patrol's own run is a launchd job; here only its absence is noticed. An isolated (dev) daemon has none, unless a
+  // test names the label of its own.
+  let patrolTimer: NodeJS.Timeout | undefined;
+  const patrolLabel = process.env.SQUADRANT_PATROL_LABEL ?? (isolatedConfigDir() ? undefined : PATROL_LABEL);
+  if (patrolLabel && process.platform === "darwin" && opts.sweepMs && opts.sweepMs > 0) {
+    const job = `gui/${process.getuid?.() ?? 0}/${patrolLabel}`;
+    const launchctl = (args: string[]) => { execFileSync("launchctl", args, { stdio: "ignore" }); };
+    const watch = createPatrolWatch({
+      stateRoot, now: () => Date.now(),
+      on: () => patrolOn(loadConfigOrLastGood()),
+      registered: () => { try { launchctl(["print", job]); return true; } catch { return false; } },
+      start: () => { try { launchctl(["kickstart", job]); } catch (e) { log(`patrol could not be started: ${(e as Error).message}`); } },
+    });
+    patrolTimer = setInterval(() => watch.tick(), 60_000);
+    patrolTimer.unref?.();
+  }
+
   const rotationInterval = opts.rotationIntervalMs ?? 60_000;
   const mboxCfg = {
     maxBytes: opts.mailboxConfig?.maxBytes ?? 5 * 1024 * 1024,
@@ -666,6 +686,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       removeRunningMarker(stateRoot, log);
       if (deliveryTimer) clearInterval(deliveryTimer);
       if (compactTimer) clearInterval(compactTimer);
+      if (patrolTimer) clearInterval(patrolTimer);
       if (probeTimer) clearInterval(probeTimer);
       if (contextTimer) clearInterval(contextTimer);
       if (timer) clearInterval(timer);

@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, openSync, writeSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { daemonLogPath, logsRoot, isolatedConfigDir } from "@squadrant/shared";
+import { daemonLogPath, logsRoot, isolatedConfigDir, loadConfig, patrolOn, reportFault } from "@squadrant/shared";
+import { installPatrolJob, PATROL_LABEL, removePatrolJob } from "@squadrant/patrol";
 import { logRestartTrigger } from "./restart-trigger.js";
 
 export const LABEL = "com.squadrant.daemon";
@@ -378,6 +379,33 @@ export function describeDrift(drift: Pick<DaemonDrift, "current" | "desired" | "
 }
 
 /**
+ * Patrol's job goes where the daemon's goes: it runs the patrol.js beside the registered squadrantd.js, so a worktree
+ * or a second install never takes it over. No daemon registered, or Patrol off: no job.
+ */
+export function syncPatrolJob(): void {
+  if (process.platform !== "darwin" || isolatedConfigDir()) return;
+  const dir = dirname(plistPath());
+  let on = true;
+  try { on = patrolOn(loadConfig()); } catch { /* an unreadable config leaves it on */ }
+  const daemon = existsSync(plistPath()) ? readFileSync(plistPath(), "utf-8") : "";
+  const program = parseProgramArgs(daemon);
+  const script = program ? join(dirname(program.daemonEntry), "patrol.js") : "";
+  if (!on || !program || !existsSync(script)) return removePatrolJob({ dir, label: PATROL_LABEL });
+  const path = /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(daemon)?.[1];
+  installPatrolJob({ dir, label: PATROL_LABEL, nodeBin: program.nodeBin, script, env: { PATH: xmlUnescape(path ?? "") }, log: join(logsRoot(), "patrol.log") });
+}
+
+/** After the daemon is registered: a failure here must not stop the daemon from being looked after. */
+function patrolWithDaemon(): void {
+  try {
+    syncPatrolJob();
+  } catch (e) {
+    process.stderr.write(`[squadrant] Patrol's job could not be set up: ${(e as Error).message}\n`);
+    reportFault({ area: "patrol", what: "Patrol's launchd job could not be set up", error: e, first: true });
+  }
+}
+
+/**
  * Write the plist (if changed), bootout on program-arg drift, and bootstrap.
  * Shared by applyDaemonDrift (implicit, cautious path) and reregisterDaemon
  * (explicit heal path) — both need the plist/service reconciled, they only
@@ -716,6 +744,7 @@ export function ensureDaemon(
       );
     }
     applyDaemonDrift(drift);
+    patrolWithDaemon();
   } catch (e) {
     // daemon ensure is best-effort (still don't throw); CLI fails loud on socket miss
     process.stderr.write(`[squadrant] warn: ensureDaemon failed (${e instanceof Error ? e.message : e})\n`);
@@ -802,6 +831,7 @@ export function reregisterDaemon(
         `\`launchctl kickstart -k ${drift.target}\` ran but the pid never changed`,
       );
     }
+    patrolWithDaemon();
     return result;
   } finally {
     releaseDaemonLock();
