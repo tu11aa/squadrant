@@ -106,6 +106,8 @@ done:
 
 \`pre-done:\` and \`done:\` are the two lists. \`steps:\` is the old name of \`done:\` and still works. \`base: <branch>\` beside them names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to. When two are equally near, it asks for \`base:\`.
 
+\`running: <command>\` is optional: a command that prints the version or commit of the product that runs on this machine, for example \`curl -s localhost:3000/version\`. It runs in the project's folder, every five minutes while a goal is in the run of Automatic, and must be quick and change nothing. With it the goal and the report say if the work runs here; without it they say "not known".
+
 The steps before review do not run for work without commits, nor for a crew of a captain: its work goes to its captain.
 
 ### A step

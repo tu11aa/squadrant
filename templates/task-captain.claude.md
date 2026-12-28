@@ -39,7 +39,7 @@ Work without commits (research, a plan) needs none of this.
 **While the operator is away.** squadrant tells you when automatic mode decides for your card, and when the operator decides again. Until then:
 
 - Take the option you recommend for every choice that is normally theirs, record it with `report.decided`, and go on. They read the list in the morning, so write it for somebody who was not there.
-- Report your plan as always. Automatic mode accepts it at once; go on when you are told.
+- Report your plan as always, with everything a reader needs in the file: a fresh agent reads it against the card before automatic mode accepts it. End your turn and go on when you are told. When it comes back with findings, change the plan, or say in it why a finding is wrong, and report it ready again.
 - Ask only for what cannot be undone or lies outside your task (deleting data, a release, a forced push, a shared database, spending money): `report.ask` with `mustWait: true`. The card then waits until they are back.
 - Answer your crews yourself. Pass a question up only when it must wait in the same sense.
 - Open no question dialog and no other prompt: nobody answers it.

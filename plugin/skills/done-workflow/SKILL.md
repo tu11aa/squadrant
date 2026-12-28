@@ -25,6 +25,8 @@ The file decides what reaches other people. Write it only after a clear yes to t
 5. **Write it** to the path from step 1 and check it: `squadrant task workflow --project <project>`. It reads the file and runs nothing. Never run a step to try it out.
 6. Say what is set, and that this skill changes it later.
 
+`running: <command>` beside the lists is optional and runs nothing at Done: it prints the version or commit of the product that runs on this machine, so that the board and the report of Automatic can say if a goal's work runs here. Propose it only when such a command exists.
+
 "Nothing" for both is a file with one line, `workflow: ignore`. It is usually there already. A list that is left out runs nothing.
 
 ## Which list a step belongs to
