@@ -2,7 +2,7 @@
 // build. A redraw patches the page in place, so an open drawer, typed text, the scroll and the focus stay.
 export const CLIENT_SCRIPT = String.raw`
 var pl=document.getElementById('pl'),layer=document.getElementById('layer'),toastEl=document.getElementById('toast');
-var M=null,mark='',down='';
+var M=null,mark='',down='',built='',stale=false;
 function load(k,d){try{var v=JSON.parse(localStorage.getItem(k));return v&&typeof v==='object'?Object.assign(d,v):d;}catch(e){return d;}}
 function store(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
 /** What this browser remembers: the filters, and what the operator has seen. */
@@ -52,6 +52,7 @@ function groupSeg(){return '<div class="seg" role="group" aria-label="Project gr
 function render(){
   // The browser cancels a drag whose card is redrawn.
   if(S.drag)return;
+  if(stale&&!held()){location.reload();return;}
   S.now=Date.now();
   if(!M){draw(pl,'<div class="later"><h2>The board cannot be read</h2><p>'+esc(down||'Asking the daemon.')+'</p></div>');return;}
   if(!M.groups.length){draw(pl,'<div class="later"><h2>No board yet</h2><p>No project runs the commander. Switch one on in a terminal: squadrant commander on &lt;project&gt;</p></div>');draw(layer,'');return;}
@@ -69,7 +70,7 @@ function render(){
   var q=S.q.trim(),found=q?M.groups.map(function(x){return [x,M.board.tasks.filter(function(c){return M.scope[c.project]===x.id&&matches(c,q);}).length];}):[];
   var here=found.filter(function(f){return f[0].id===V.group;}).map(function(f){return f[1];})[0],other=found.filter(function(f){return f[0].id!==V.group&&f[1];}).map(function(f){return f[0].name+': '+f[1];}).join(', ');
   var waits=[n?n+' card'+(n>1?'s':''):'',gw?gw+' goal'+(gw>1?'s':''):''].filter(Boolean).join(' and ');
-  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div>'+viewNav()+'<span class="sp"></span>'+
+  draw(pl,'<div class="pl-top"><div><h1>Planner</h1><p'+(down?' class="down"':'')+'>'+(stale?'New version. This page reloads once nothing is open or typed. ':'')+(down?'The daemon does not answer. '+boardAge(M.board.at,S.now):waits?waits+(n+gw>1?' wait':' waits')+' for you in '+esc(g.name)+'.':'Nothing waits for you in '+esc(g.name)+'.')+'</p></div>'+viewNav()+'<span class="sp"></span>'+
     (loose?'<button type="button" class="btn" data-act="loose" title="Sessions that hold no card">'+ic('crew',15)+'Without a card<span class="h-count">'+loose+'</span></button>':'')+
     (gone?'<button type="button" class="btn" data-act="dropped" title="Dropped cards">'+ic('x',15)+'Dropped<span class="h-count">'+gone+'</span></button>':'')+
     '<button type="button" class="btn" data-act="log">'+ic('bell',15)+'Notifications'+(news?'<span class="sh-cnt">'+(news>99?'99+':news)+'</span>':'')+'</button><button type="button" class="btn pri" data-act="new">'+ic('plus',15)+'New card</button></div>'+
@@ -94,7 +95,10 @@ function toast(m,bad,undo){toastEl.textContent=m.charAt(0).toUpperCase()+m.slice
 
 // ── reading ──
 function get(path){return fetch(path,{cache:'no-store'}).then(function(r){return r.ok?r.json():r.text().then(function(t){throw new Error(t||'The dashboard answered '+r.status);});},function(){throw new Error('The dashboard does not answer');});}
-function take(r){if(r.error){down=r.error;return;}down='';mark=r.mark;if(r.data){M=model(r.data);if(S.open)details(S.open);}else if(M)M.board.at=Date.now();}
+/** A reload would lose this. */
+function held(){return !!(S.open||S.modal||S.draft||S.form||S.addg||S.editg||S.ending||S.reaching||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen||S.butler||S.menu||S.q||S.view!=='board')||
+  Object.keys(S.plans).length>0||Object.keys(running).length>0||Object.keys(S.drafts).some(function(k){return S.drafts[k].trim();})||Object.keys(S.yaml).some(function(p){return S.yaml[p].text!==null;});}
+function take(r){if(r.page){if(!built)built=r.page;else if(r.page!==built)stale=true;}if(r.error){down=r.error;return;}down='';mark=r.mark;if(r.data){M=model(r.data);if(S.open)details(S.open);}else if(M)M.board.at=Date.now();}
 var asking=null;
 /** Read the board. A read that started before a change cannot show it, so a refresh waits for it and asks again. */
 function poll(){return asking||(asking=get('data?have='+encodeURIComponent(mark)).then(take,function(e){down=e.message;}).then(function(){asking=null;render();}));}

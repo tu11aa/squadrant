@@ -32,6 +32,8 @@ const OPTIONS_FRESH_MS = 25_000;
 const OPTIONS_WAIT_MS = 2_000;
 const JSON_TYPE = "application/json";
 const MAX_SERVED = 64 * 1024 * 1024;
+/** Names the page's styles and script: an open tab that reads another name is older than this dashboard. */
+const PAGE = createHash("sha1").update(renderPlannerPage("")).digest("base64url");
 
 /** A card as the board draws it. The drawer reads the whole record of one task. */
 export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt"> & {
@@ -142,7 +144,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
   async function read(have: string | null): Promise<string> {
     const d = await data();
     const mark = createHash("sha1").update(JSON.stringify({ ...d, board: { ...d.board, at: 0 } })).digest("base64url");
-    return JSON.stringify(have === mark ? { mark } : { mark, data: d });
+    return JSON.stringify(have === mark ? { mark, page: PAGE } : { mark, page: PAGE, data: d });
   }
 
   async function card(project: string, id: string): Promise<PlannerCard | undefined> {
@@ -254,7 +256,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
 
     async page() {
       // A daemon that does not answer is shown on the page, which goes on asking.
-      const first = await read(null).catch((e: Error) => JSON.stringify({ error: e.message }));
+      const first = await read(null).catch((e: Error) => JSON.stringify({ error: e.message, page: PAGE }));
       return renderPlannerPage(first);
     },
 
