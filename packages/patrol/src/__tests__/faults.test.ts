@@ -78,6 +78,32 @@ describe("notAFault, for text that was read", () => {
       "no project 'flo'", "2 tests failed", "the machine was asleep", "claude did not answer: API Error: 529 busy",
     ]) expect(notAFault(text), text).toBe(true);
   });
+  it("the network or GitHub away, in the words of git, ssh, gh and the agents", () => {
+    for (const text of [
+      "Push the branch failed: exit 128: fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com",
+      "exit 128: ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known / fatal: Could not read from remote repository.",
+      "ssh: connect to host github.com port 22: Operation timed out", "ssh: connect to host github.com port 22: Network is unreachable", "ssh: connect to host github.com port 22: No route to host",
+      "Failed to connect to github.com port 443 after 75002 ms: Couldn't connect to server", "The requested URL returned error: 503",
+      "error: RPC failed; HTTP 502 curl 22", "Recv failure: Connection reset by peer", "OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443",
+      "Wait for CI failed: exit 1: error connecting to api.github.com / check your internet connection or https://githubstatus.com",
+      "Open a draft pull request failed: exit 1: HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)", "gh: Server Error (HTTP 502)",
+      'Get "https://api.github.com/repos/a/b": dial tcp: lookup api.github.com: no such host', 'Get "https://api.github.com/x": net/http: TLS handshake timeout', "dial tcp 20.205.243.168:443: i/o timeout",
+      "claude did not answer: API Error: 503 Service Unavailable", "claude did not answer: API Error: Unable to connect to API", "API Error: Connection error.",
+    ]) expect(notAFault(text), text).toBe(true);
+  });
+  it("not a step that hangs, a refusal, or another answer of GitHub", () => {
+    for (const text of [
+      "Wait for CI failed: timed out after 30m", "Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes", "Merge failed: ended by SIGKILL",
+      "Open a draft pull request failed: exit 1: gh: Not Found (HTTP 404)", "exit 128: fatal: Authentication failed for 'https://github.com/a/b.git/'",
+      "Wait for CI failed: exit 1: no checks reported on the 'x' branch", "The review was not made: the agent did not answer in the form it was asked for", "exit 502: x",
+    ]) expect(notAFault(text), text).toBe(false);
+  });
+  it("not a connection inside this machine: the daemon, a session, cmux", () => {
+    for (const text of [
+      "failed to connect to cmux: socket gone", "failed to connect to /tmp/cc-socks/a.sock", "connect ECONNRESET /x/control.sock",
+      "unable to connect to 127.0.0.1:7878", "error connecting to localhost:7878", "cannot reach squadrantd: operation timed out",
+    ]) expect(notAFault(text), text).toBe(false);
+  });
   it("not the number of a pull request or a diff", () => {
     for (const text of ["https://github.com/a/b/pull/429 is odd", "step failed at #529", "+529 files changed, and it failed", "sweep failed: boom"]) expect(notAFault(text), text).toBe(false);
   });
