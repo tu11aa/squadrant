@@ -1141,7 +1141,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 
 **Holding back.** At most `sessions` sessions at work before another is started, over all projects; the operator's own starts are never held. Two sessions whose turn died on an API error within ten minutes stop new starts for 30 minutes (`runs[].pausedUntil`). While a goal is active the machine is kept awake (`caffeinate`, macOS only; the lid has to stay open); on battery there is one notice, and under 20 % nothing new starts.
 
-**The report** is written when nothing in the run can move without the operator, and again with the morning message: `~/squadrant/planner/<project>/runs/<day>-<time>.md`, with what is done, what was decided, what waits and why, and what was not checked. Its short form goes to the tab and to Telegram. The record of the run is in `_planner/_runs/` under the state root and on the board as `runs`.
+**The report** is written when nothing in the run can move without the operator, and again with the morning message: `~/squadrant/planner/<project>/runs/<day>-<time>.md`, with what is done, what was decided, what waits and why, and what was not checked. Per card it also lists each step that failed with its finding and how often the work was sent back, and the cards that the run's sessions filed. Its short form goes to the tab and to Telegram. The record of the run is in `_planner/_runs/` under the state root and on the board as `runs`.
 
 | Setting | Default |
 |---|---|

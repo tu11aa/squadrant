@@ -118,6 +118,23 @@ describe("a run", () => {
     expect(x.s.operator.join("\n")).not.toMatch(/has a plan ready|can start/);
   });
 
+  it("says in the report which step failed, how often the work went back and which cards a session filed", async () => {
+    const x = setup();
+    x.yaml("base: develop\npre-done:\n  - name: Review\n    run: test -f ../ok || { touch ../ok; echo found a leak; exit 1; }\n    review: true\n");
+    await x.goals("t1"); await x.on(); await x.up("t1");
+    await x.act({ type: "task.create", title: "A later fix", ticket: null }, x.cap("t1"));
+    await x.act({ type: "task.create", title: "My own idea" });
+    await x.report("t1");
+    await x.until(() => !!x.card("t1").fixing, "the send back");
+    await x.report("t1");
+    await x.until(() => !!x.run()?.endedAt, "the end of the run");
+
+    const text = readFileSync(x.run()!.report!, "utf-8");
+    expect(text).toMatch(/### Failed and sent back\n\n- t1 "Card 1": sent back 1 time\n  - Before review: Review failed: .*found a leak/);
+    expect(text).toContain('### Cards the sessions filed\n\n- t2 "A later fix": filed by t1');
+    expect(text).not.toContain("My own idea");
+  });
+
   it("does on Manual and on Patrol exactly nothing of it", async () => {
     for (const mode of [undefined, "patrol"]) {
       const x = setup();

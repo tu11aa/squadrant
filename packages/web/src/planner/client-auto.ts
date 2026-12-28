@@ -164,6 +164,8 @@ function reportHtml(){var R=S.reports[V.group];
   G.map(function(g){return '<section class="sec" data-k="rep:'+esc(g.id)+'"><h2><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+'</h2>'+(g.note?'<p class="hint">'+esc(g.note)+'</p>':'')+
    part('Done','var(--good)',g.done.map(function(x){return row(x,p(x.did));}))+
    part('Decided for you','var(--f-records)',g.decided.map(function(x){return row(x,x.plan?p('Its plan was accepted: '+x.plan):'<dl><dt>The choice</dt><dd>'+esc(x.choice)+'</dd><dt>Picked</dt><dd>'+esc(x.picked)+'</dd><dt>Why</dt><dd>'+esc(x.why)+'</dd>'+(x.undo?'<dt>Undo</dt><dd>'+esc(x.undo)+'</dd>':'')+'</dl>');}))+
+   ((g.redone||[]).length?part('Failed and sent back','var(--warn)',g.redone.map(function(x){return row(x,p(x.sentBack?'Sent back '+plural(x.sentBack,'time')+'.':'Not sent back.')+x.what.map(p).join(''));})):'')+
+   ((g.filed||[]).length?part('Cards the sessions filed','var(--f-plans)',g.filed.map(function(x){return row(x,p(x.says));})):'')+
    part('Waiting for you','var(--warn)',g.waits.map(function(x){return row(x,p(x.says)+(x.where?'<p>Answer in '+esc(x.where)+'</p>':''));}))+
    (g.rest.length?part(r.endedAt?'Not started, or still at work':'At work, or still to come','var(--f-plans)',g.rest.map(function(x){return row(x,p(x.says));})):'')+
    part('Not checked','var(--f-unsorted)',g.unchecked.map(function(x){return row(x,p(x.says));}))+
