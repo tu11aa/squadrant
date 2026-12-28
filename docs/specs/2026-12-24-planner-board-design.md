@@ -29,6 +29,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | Decision | Instead of |
 |---|---|
 | The page keeps no stage, holder or goal state. It asks every 2 seconds with a mark of what it has and gets nothing while nothing changed | a second store, or a push channel from the daemon |
+| After a dashboard update an open tab loads the new page by itself. While anything is open or typed it says "New version" and waits (each read names the page's build) | a reload button, which would drop typed text |
 | A redraw patches the page in place, by key. The drawer, typed text, focus and scroll stay; while a card is dragged nothing is redrawn | replacing the HTML, which loses all of them |
 | A refused move is sent to the door and its own sentence is shown. The page only colours the column while dragging | the rules a second time in the page |
 | The board's filter starts on "Everything" | "This week": most tasks have no due date, and running work would be invisible at first sight |
