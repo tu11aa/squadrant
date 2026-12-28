@@ -27,7 +27,9 @@ The goal, the operator's own words, the cards that exist (ids, text), ticket lin
 | sure or unsure | Sure: you could say what a reviewer must see, from their words or the ticket. Unsure: two readings lead to different results, a number or a rule is missing, or sources disagree. Say what is unclear and **the one reading you would build** |
 | hard or easy | Hard: several parts, a design choice, or others depend on it. Easy: one clear change with one obvious result. In doubt: hard |
 
-A missing card is one the goal cannot be met without. Propose it. A "nice to have" is not one.
+A missing card is one the goal cannot be met without. Propose it. A "nice to have" is not one. Before you propose it, look if it exists: `squadrant task find <words>` lists cards and GitHub issues. Name the ticket it is for, or say that there is none.
+
+Two cards that are the same work: say so, and which one should stay. Merging them is the operator's decision; plan both until then.
 
 ## The two plans
 
@@ -40,7 +42,7 @@ Both are written as one line, `t1 t2 > t3`: cards side by side, `>` starts the n
 
 In the operator's language, short, in this order:
 
-1. Cards: id or `newN`, title, hard or easy, done when. For a new one also its text.
+1. Cards: id or `newN`, title, hard or easy, done when. For a new one also its text and its ticket (the address, or "none").
 2. Unsure: card, what is unclear, the reading you would build.
 3. Plan: `…`
 4. Safer plan: `…`

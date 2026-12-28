@@ -61,11 +61,12 @@ Refused, each with the reason and the way out:
 
 - a card with itself, or cards that are not on the same level (both without a parent, or children of the same one);
 - one of them is done or dropped;
-- the card that goes is being started, is at work, or its finished work waits: merge the other way round;
+- one of them is being started;
+- the card that goes is not in the backlog (it is at work, or its finished work waits): merge the other way round, or put it back first;
 - the card that goes has open children;
 - the steps of Done or before review run for the card that stays.
 
-The session of the card that stays gets the added text. When that card waited for the operator, it is more work, by the rule of [#1318](2026-12-28-agents-and-board-in-step-design.md).
+The session of the card that stays gets the added text. A closed session is not opened for it; the reply says that it has not heard. When that card waited for the operator, it is more work, by the rule of [#1318](2026-12-28-agents-and-board-in-step-design.md).
 
 **Who.** The operator. The commander with the operator's words. A captain for two children of its own card. Automatic mode never merges.
 
@@ -88,6 +89,7 @@ For the merge: one new card out of two would lose the session, the history and t
 - An agent can pass `null` without a look. The history says "no ticket was found", so it can be seen.
 - Text of a card is not copied to its ticket, nor back.
 - Two cards of different projects are not merged.
+- A session that takes a new task (`session.take` with a title) and a crew spawned without a card are not asked for a ticket; the skill `take-task` says to look first.
 
 ## Order of the work
 
