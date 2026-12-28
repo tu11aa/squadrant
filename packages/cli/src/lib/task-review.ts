@@ -86,7 +86,8 @@ export async function planReview(project: string, id: string, d: ReviewDeps = re
   const t = await d.card(project, id);
   if (!t?.plan) throw new Error(`${id} has no plan that waits`);
   const goal = t.goalId ? await d.goal(project, t.goalId) : undefined;
-  const { answer, by } = await review(planReviewPrompt({ card: { ...cardOf(t), plan: planOf(t) ?? "" }, ...(goal ? { goal } : {}), ...(t.planReview?.findings ? { before: t.planReview.findings } : {}), tag: randomBytes(6).toString("hex") }), t, project, d);
+  const plan = [planOf(t), t.plan.handoff && `Handoff to the building: ${t.plan.handoff}`].filter(Boolean).join("\n\n");
+  const { answer, by } = await review(planReviewPrompt({ card: { ...cardOf(t), plan }, ...(goal ? { goal } : {}), ...(t.planReview?.findings ? { before: t.planReview.findings } : {}), tag: randomBytes(6).toString("hex") }), t, project, d);
   return planReviewResult(answer, by);
 }
 

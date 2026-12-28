@@ -60,6 +60,6 @@ describe("the three facts", () => {
   it("are not known rather than no", () => {
     const [m, b, r] = whereRows([c("t1"), c("t2", { running: false })], "alpha");
     expect([m.state, b.state, r.state]).toEqual(["unknown", "unknown", "unknown"]);
-    expect(whereRows([c("t1")], "alpha")[2].says).toBe("What runs here is not known, for: t1.");
+    expect(whereRows([c("t1")], "alpha")[2].says).toBe("What runs here is not known (a line 'running: <command>' in done.yaml says it), for: t1.");
   });
 });

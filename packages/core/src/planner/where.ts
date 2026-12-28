@@ -76,6 +76,6 @@ export function whereRows(cards: WhereCard[], project: string): PlannerWhereRow[
   return [
     row("Merged", (c) => c.merged, (yes, no) => [...by(yes, (c) => c.base ?? "its base").map(([b, c]) => `In ${b}: ${list(c)}.`), ...(no.length ? [`Not merged: ${list(no)}.`] : [])], "Not known"),
     row("In a build", (c) => (c.build === undefined ? undefined : !!c.build), (yes, no) => [...by(yes, (c) => c.build as string).map(([b, c]) => `In ${b}: ${list(c)}.`), ...(no.length ? [`In no build found: ${list(no)}.`] : [])], "Not known"),
-    row("Running on this machine", (c) => c.running, (yes, no) => [...(runs ? [`${runs} runs here.`] : []), ...(yes.length ? [`It has ${list(yes)}.`] : []), ...(no.length ? [`It does not have ${list(no)}.`] : [])], runs ? "Not known" : "What runs here is not known, for"),
+    row("Running on this machine", (c) => c.running, (yes, no) => [...(runs ? [`${runs} runs here.`] : []), ...(yes.length ? [`It has ${list(yes)}.`] : []), ...(no.length ? [`It does not have ${list(no)}.`] : [])], runs ? "Not known" : "What runs here is not known (a line 'running: <command>' in done.yaml says it), for"),
   ];
 }

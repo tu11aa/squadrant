@@ -55,14 +55,14 @@ describe("squadrant task review", () => {
 });
 
 describe("the review of a plan (t57)", () => {
-  const planned = (path: string) => async () => ({ id: "t1", title: "Rows", text: "Show rows", doneWhen: "At most 10 rows", goalId: "g1", holder: { role: "captain", agent: "claude", cwd: "/" }, plan: { note: "one query", path, at: 5 }, planReview: { plan: 5, state: "running", at: 1, failed: 1, missed: 0, findings: ["no limit"] }, messages: [] }) as unknown as PlannerCard;
+  const planned = (path: string) => async () => ({ id: "t1", title: "Rows", text: "Show rows", doneWhen: "At most 10 rows", goalId: "g1", holder: { role: "captain", agent: "claude", cwd: "/" }, plan: { note: "one query", path, handoff: "start with the query", at: 5 }, planReview: { plan: 5, state: "running", at: 1, failed: 1, missed: 0, findings: ["no limit"] }, messages: [] }) as unknown as PlannerCard;
   it("asks the reviewer role, read-only, with the card, the goal, the plan's file and what was found before", async () => {
     const x = setup(answers("VERDICT: FAIL\n- the plan names no limit"));
     writeFileSync(join(x.dir, "plan.md"), "First the query, then the list.");
     const defaults = () => ({ roles: { captain: { agent: "claude", model: "opus" }, reviewer: { agent: "claude", model: "opus" } } });
     expect(await x.plan({ card: planned(join(x.dir, "plan.md")), defaults })).toEqual({ state: "failed", by: "claude opus", findings: ["the plan names no limit"] });
     const args = readFileSync(join(x.bin, "args"), "utf-8");
-    for (const s of ["--tools=Read,Grep,Glob", "Fewer rows", "Done when: At most 10 rows", "one query", "First the query, then the list.", "- no limit"]) expect(args).toContain(s);
+    for (const s of ["--tools=Read,Grep,Glob", "Fewer rows", "Done when: At most 10 rows", "one query", "First the query, then the list.", "start with the query", "- no limit"]) expect(args).toContain(s);
     expect(args).not.toContain("+export const rows");
   });
   it("fails loudly when the agent does, so that the plan is not accepted", async () => {
