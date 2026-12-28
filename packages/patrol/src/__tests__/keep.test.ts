@@ -57,9 +57,14 @@ describe("keeping the daemon running", () => {
     expect(play([{}, down, { ...down, after: 2000 }, { ...down, after: 2000 }, { ...down, after: MIN }])).toEqual(["-", "-", "-", "-", "restart"]);
     expect(play([{}, down, down, { ...down, after: 2000 }, down])).toEqual(["-", "-", "restart", "-", "restart"]);
   });
-  it("a daemon that answers each time was restarted by hand, up to four starts in five minutes", () => {
-    expect(play([{ runs: 1 }, { runs: 2 }, { runs: 4 }, { runs: 5 }])).toEqual(["-", "-", "-", "-"]);
-    expect(play([{ runs: 1 }, { runs: 3 }, { runs: 6 }])).toEqual(["-", "-", "tell"]);
+  it("tells of a daemon that keeps dying, also when it answers at each look", () => {
+    expect(play([{ runs: 1 }, { runs: 2 }, { runs: 3 }, { runs: 4 }, { runs: 5 }])).toEqual(["-", "-", "-", "tell", "-"]);
+  });
+  it("does not count a start after an end somebody asked for: a restart by hand, an update", () => {
+    expect(play([{ runs: 1 }, { runs: 2, asked: true }, { runs: 4, asked: true }, { runs: 5, asked: true }, { runs: 7 }])).toEqual(["-", "-", "-", "-", "-"]);
+  });
+  it("counts quick looks on a full machine as one", () => {
+    expect(play([{}, ...Array.from({ length: 13 }, () => ({ ...slow, after: 2000 }))]).filter((x) => x !== "-")).toEqual([]);
   });
   it("restarts at once as usual when the load is gone and it still does not answer", () => {
     expect(play([{}, slow, slow, down, down])).toEqual(["-", "slow", "-", "-", "restart"]);

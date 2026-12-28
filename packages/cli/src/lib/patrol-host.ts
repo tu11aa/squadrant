@@ -17,14 +17,20 @@ const call = (msg: unknown, timeoutMs = 30_000) => sendRequest(DAEMON_SOCK_PATH,
 
 const target = (label: string) => `gui/${process.getuid?.() ?? 0}/${label}`;
 
-/** What launchd says of a job: is it registered, how often has it started, which process runs it. */
-export function launchdJob(label: string): { registered: boolean; runs?: number; pid?: number } {
+export interface DaemonJob { registered: boolean; runs?: number; pid?: number; asked?: boolean }
+
+/** `launchctl print` of a job: how often it has started, which process runs it, and whether its last end was asked for (SIGTERM) or a crash. */
+export function readJob(text: string): DaemonJob {
+  const n = (re: RegExp) => { const m = re.exec(text); return m ? Number(m[1]) : undefined; };
+  const runs = n(/^\s*runs = (\d+)/m), pid = n(/^\s*pid = (\d+)/m);
+  const asked = /^\s*last exit code = 0$|^\s*last terminating signal = Terminated/m.test(text);
+  return { registered: true, ...(runs !== undefined ? { runs } : {}), ...(pid !== undefined ? { pid } : {}), ...(asked ? { asked } : {}) };
+}
+
+export function launchdJob(label: string): DaemonJob {
   if (process.platform !== "darwin") return { registered: false };
   try {
-    const text = execFileSync("launchctl", ["print", target(label)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
-    const n = (re: RegExp) => { const m = re.exec(text); return m ? Number(m[1]) : undefined; };
-    const runs = n(/^\s*runs = (\d+)/m), pid = n(/^\s*pid = (\d+)/m);
-    return { registered: true, ...(runs !== undefined ? { runs } : {}), ...(pid !== undefined ? { pid } : {}) };
+    return readJob(execFileSync("launchctl", ["print", target(label)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }));
   } catch {
     return { registered: false };
   }

@@ -13,7 +13,7 @@ export function patrolPanel(o: { cliBin: string; reveal(path: string): unknown; 
   // Run now starts a run of its own, so the page answers at once and sees it end.
   const d = () => o.deps ?? realPatrol(async () => { startPatrolRun(o.cliBin); return { found: 0, did: [] }; });
   return createPatrolPanel({
-    status: () => patrolState(d()),
+    status: () => patrolState(d(), who),
     list: (q) => patrolList(q, who, d()),
     fault: (id) => patrolShow(id, who, d()),
     async act(action, input) {

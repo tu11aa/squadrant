@@ -21,7 +21,7 @@ export interface RunDeps {
   /** Between two looks for hanging work. */
   everyMs(): number;
   daemon: {
-    job(): { registered: boolean; runs?: number; pid?: number };
+    job(): { registered: boolean; runs?: number; pid?: number; asked?: boolean };
     answers(): Promise<Probe>;
     /** How full the machine is. */
     load(): { load: number; cores: number };
@@ -153,7 +153,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
     const machine = d.daemon.load();
     const k = keepRunning(keep, {
       now: d.now(), registered: job.registered, answers, busy: d.daemon.busy(), late: probe.late, timedOut: probe.answer === "timeout", overloaded: isOverloaded(machine),
-      ...(job.runs !== undefined ? { runs: job.runs } : {}), ...(job.pid !== undefined ? { pid: job.pid } : {}),
+      ...(job.runs !== undefined ? { runs: job.runs } : {}), ...(job.pid !== undefined ? { pid: job.pid } : {}), ...(job.asked ? { asked: true } : {}),
     });
     keep = k.state;
     const silent = { area: "daemon" as const, what: "the daemon did not answer", first: true };

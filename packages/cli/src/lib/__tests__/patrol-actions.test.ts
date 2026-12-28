@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { PlannerActor, SquadrantConfig } from "@squadrant/shared";
 import { createFaults } from "@squadrant/patrol";
-import { patrolAct, patrolList, patrolShow, type PatrolDeps } from "../patrol-actions.js";
+import { patrolAct, patrolList, patrolShow, patrolState, type PatrolDeps } from "../patrol-actions.js";
 import { createPatrolTools } from "../patrol-mcp-tools.js";
 
 const OP: PlannerActor = { role: "operator", via: "cli" };
@@ -59,6 +59,16 @@ describe("what a reader sees", () => {
     const seen = JSON.stringify(patrolShow(f.id, { by: CAPTAIN, project: "alpha" }, d));
     expect(seen).not.toMatch(/beta|secret|t9/);
     expect(seen).toMatch(/t2/);
+  });
+  it("an agent: what the last run did without naming who for", async () => {
+    fs.mkdirSync(path.join(root, "patrol"), { recursive: true });
+    fs.writeFileSync(path.join(root, "patrol", "run-state.json"), JSON.stringify({ at: now, awakeSince: 0, told: [], last: { at: now, ms: 5, found: 2, did: ["repaired beta t9", "told the captain of beta", "restarted the daemon"] } }));
+    expect(patrolState(d, { by: CAPTAIN, project: "alpha" }).lastRun!.did).toEqual(["repaired a card", "told a captain", "restarted the daemon"]);
+    expect(patrolState(d, { by: OP }).lastRun!.did[0]).toBe("repaired beta t9");
+    d.run = async () => ({ found: 1, did: ["repaired beta t9"] });
+    expect((await patrolAct({ type: "run" }, { by: CREW }, d)).message).not.toMatch(/beta/);
+    const said = createFaults(root).add({ at: now, area: "dashboard", what: "beta is blank", first: true, said: true });
+    expect(patrolShow(said.id, { by: CAPTAIN, project: "alpha" }, d).fault.title).toBe("a fault that belongs to no project");
   });
   it("an agent: a line of the machine's log only by module, kind and time; an error of the machine without its words", () => {
     const faults = createFaults(root);

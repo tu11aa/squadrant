@@ -35,7 +35,7 @@ export function createPatrolTools(role: PatrolMcpRole, deps?: PatrolDeps) {
         if (id) return faultText(patrolShow(id, w, d()));
         const q = { ...(str(a, "search") ? { search: str(a, "search")! } : {}), ...(str(a, "from") ? { from: str(a, "from")! } : {}), ...(str(a, "to") ? { to: str(a, "to")! } : {}) };
         const list = patrolList(q, w, d());
-        return [statusLines(patrolState(d())), "", ...(list.length ? list.map(faultLine) : ["No fault to show."])].join("\n");
+        return [statusLines(patrolState(d(), w)), "", ...(list.length ? list.map(faultLine) : ["No fault to show."])].join("\n");
       },
     },
     {

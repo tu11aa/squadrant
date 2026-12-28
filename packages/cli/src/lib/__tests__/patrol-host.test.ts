@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { daemonJobLabel, playedLoad, updating } from "../patrol-host.js";
+import { daemonJobLabel, playedLoad, updating, readJob } from "../patrol-host.js";
+
+describe("what launchd says of the daemon's job", () => {
+  it("tells an end somebody asked for from a crash", () => {
+    const says = (last: string) => readJob(`com.x = {\n\truns = 3\n\tpid = 42\n\t${last}\n}`);
+    expect(says("last exit code = 0")).toEqual({ registered: true, runs: 3, pid: 42, asked: true });
+    expect(says("last terminating signal = Terminated: 15")).toMatchObject({ asked: true });
+    for (const last of ["last exit code = 1", "last terminating signal = Killed: 9", "last exit code = (never exited)"]) expect(says(last)).toEqual({ registered: true, runs: 3, pid: 42 });
+  });
+});
 
 describe("the daemon a run may restart", () => {
   it("is the machine's, or the one a test names; a dev state without a name has none", () => {

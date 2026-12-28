@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { cliFailure, reportLostSignal } from "../cli-failure.js";
 
@@ -22,6 +24,10 @@ describe("a command that fails", () => {
     expect(run(["task", "do", "{bad"], parse("{bad")).reported).toEqual([]);
     expect(run(["profile", "add", "--file", "nope/x.md"], Object.assign(new Error("ENOENT"), { code: "ENOENT", syscall: "open", path: resolve("nope/x.md") })).reported).toEqual([]);
     expect(run(["profile", "add", "--file=/nope/x.md"], Object.assign(new Error("ENOENT"), { code: "ENOENT", syscall: "open", path: "/nope/x.md" })).reported).toEqual([]);
+    const file = join(mkdtempSync(join(tmpdir(), "cli-failure-")), "c.json");
+    writeFileSync(file, "{bad: file");
+    expect(run(["knowledge", "apply", "kb", file], parse("{bad: file")).reported).toEqual([]);
+    expect(run(["crew", "send", "c1", "[urgent] look"], parse("{damaged state")).reported).toHaveLength(1);
     expect(run(["status"], parse("{damaged state")).reported).toHaveLength(1);
     expect(run(["task", "do", '{"type":"x"}'], parse("{damaged state")).reported).toHaveLength(1);
   });

@@ -27,9 +27,13 @@ export interface Who {
 }
 const reader = (w: Who): Reader => ({ agent: w.by.role !== "operator", ...(w.project ? { project: w.project } : {}) });
 
-export function patrolState(d: PatrolDeps): PatrolStatus {
+/** What a run did, for an agent without the project and the card. */
+const didFor = (did: string[], w: Who) => (reader(w).agent ? did.map((x) => x.replace(/^repaired .*/s, "repaired a card").replace(/^told the captain of .*/s, "told a captain")) : did);
+
+export function patrolState(d: PatrolDeps, w: Who): PatrolStatus {
   const config = d.config();
-  return patrolStatus({ stateRoot: d.stateRoot, on: patrolOn(config), everyMinutes: patrolEveryMinutes(config), faults: createFaults(d.stateRoot).all() });
+  const s = patrolStatus({ stateRoot: d.stateRoot, on: patrolOn(config), everyMinutes: patrolEveryMinutes(config), faults: createFaults(d.stateRoot).all() });
+  return s.lastRun ? { ...s, lastRun: { ...s.lastRun, did: didFor(s.lastRun.did, w) } } : s;
 }
 
 /** Newest first. Searched after it is cut down to what the reader may see. */
@@ -72,7 +76,7 @@ export async function patrolAct(a: PatrolAction, w: Who, d: PatrolDeps): Promise
       if (off) return { ok: false, message: "Patrol is off. Switch it on first: squadrant patrol on." };
       const r = await d.run();
       if (r.joined) return { ok: true, message: "A run is out already; its result shows when it ends." };
-      return { ok: true, message: `Looked: ${r.found} found${r.did.length ? `, ${r.did.join(", ")}` : ""}.` };
+      return { ok: true, message: `Looked: ${r.found} found${r.did.length ? `, ${didFor(r.did, w).join(", ")}` : ""}.` };
     }
     case "ignore": {
       // A captain without a task is one too.

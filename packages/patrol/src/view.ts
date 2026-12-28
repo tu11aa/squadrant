@@ -38,7 +38,7 @@ const bare = (f: Fault, title: string): Fault =>
 export function faultFor(f: Fault, r: Reader): Fault {
   if (!r.agent) return f;
   if (f.projects.length && !own(f, r)) return bare(f, "a fault in another project");
-  if (f.raw) return bare(f, "a line in the daemon's log");
+  if (f.raw) return bare(f, "a fault that belongs to no project");
   // Its title and history may come from another project it was seen in.
   if (f.projects.length > 1) return { ...bare(f, "a fault in this project and others"), projects: [r.project!], ...(f.place ? { place: f.place } : {}) };
   return f;

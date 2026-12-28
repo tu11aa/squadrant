@@ -5,8 +5,6 @@ const GAP_MS = 3 * 60_000;
 const SILENT_RUNS = 2;
 const RESTARTS = 2;
 const LOOP_STARTS = 3;
-/** One that answers each time was more likely restarted by hand. */
-const LOOP_STARTS_ANSWERING = 5;
 /** Runs closer than this are one look: somebody asked for one in between. */
 const SOON_MS = 45_000;
 const LOOP_MS = 5 * 60_000;
@@ -22,6 +20,8 @@ export interface KeepSeen {
   answers: boolean;
   /** How often launchd has started it. */
   runs?: number;
+  /** Its last end was asked for (a restart by hand, an update), so it did not crash. */
+  asked?: boolean;
   /** An update or a restart is under way. */
   busy: boolean;
   /** No answer in time, although something took the connection. */
@@ -40,7 +40,11 @@ export interface KeepState {
   restarts: number;
   /** The operator was told of this occurrence. */
   told: boolean;
-  starts: { at: number; runs: number }[];
+  /** Starts after an end nobody asked for. */
+  starts: { at: number; n: number }[];
+  /** What launchd counted at the last look, and whether this patrol restarted it then. */
+  runs?: number;
+  own?: boolean;
   pid?: number;
   /** Runs in a row in which it was slow on a full machine. */
   slow?: number;
@@ -56,11 +60,18 @@ export function keepRunning(was: KeepState | undefined, seen: KeepSeen): { state
     : { at: seen.now, silent: 0, restarts: 0, told: false, starts: [] };
   const out: Workaround[] = [];
   s.starts = s.starts.filter((x) => seen.now - x.at <= LOOP_MS);
-  if (seen.runs !== undefined) s.starts = [...s.starts, { at: seen.now, runs: seen.runs }];
+  if (seen.runs !== undefined) {
+    const n = seen.asked || was?.runs === undefined || woke ? 0 : seen.runs - was.runs - (was.own ? 1 : 0);
+    if (n > 0) s.starts = [...s.starts, { at: seen.now, n }];
+    s.runs = seen.runs;
+    s.own = false;
+  }
   s.busySince = seen.busy ? s.busySince ?? seen.now : undefined;
   // Somebody took it out on purpose, or is at it right now.
   if (!seen.registered || (s.busySince !== undefined && seen.now - s.busySince < BUSY_MS)) return { state: { ...s, silent: 0 }, do: out, loop: false };
   if (seen.late) return { state: s, do: out, loop: false };
+  const loop = s.starts.reduce((sum, x) => sum + x.n, 0) >= LOOP_STARTS;
+  if (!seen.answers && !loop && was && seen.now - was.at < SOON_MS) return { state: { ...s, at: was.at }, do: out, loop };
   // After a restart of ours it is another process, on the same full machine.
   const same = seen.pid !== undefined && (seen.pid === was?.pid || s.restarts > 0);
   s.pid = seen.pid;
@@ -74,20 +85,15 @@ export function keepRunning(was: KeepState | undefined, seen: KeepSeen): { state
     s.silent = Math.max(s.silent, SILENT_RUNS - 1);
   } else s.slow = 0;
 
-  // What this patrol restarted itself is no sign of a loop.
-  const starts = s.starts.length ? s.starts[s.starts.length - 1].runs - s.starts[0].runs - s.restarts : 0;
-  const loop = starts >= (seen.answers ? LOOP_STARTS_ANSWERING : LOOP_STARTS);
-
   if (seen.answers && !loop) {
     if (s.restarts > 0) out.push("repaired");
     return { state: { ...s, silent: 0, restarts: 0, told: false }, do: out, loop };
   }
-  if (!seen.answers && !loop && was && seen.now - was.at < SOON_MS) return { state: { ...s, at: was.at }, do: out, loop };
   s.silent = seen.answers ? 0 : s.silent + 1;
   if (loop) {
     if (!s.told) { s.told = true; out.push("tell"); }
   } else if (s.restarts > 0 || s.silent >= SILENT_RUNS) {
-    if (s.restarts < RESTARTS) { s.restarts++; s.slow = 0; out.push("restart"); }
+    if (s.restarts < RESTARTS) { s.restarts++; s.slow = 0; s.own = true; out.push("restart"); }
     else if (!s.told) { s.told = true; out.push("tell"); }
   }
   return { state: s, do: out, loop };

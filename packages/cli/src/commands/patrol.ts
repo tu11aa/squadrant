@@ -33,7 +33,7 @@ patrolCommand.command("set <what> <value>").description("Change a limit (operato
     return act({ type: "set", every: Number(value) }, o);
   });
 patrolCommand.command("status").description("The switch, the last run and the modules with open faults").option(...JSON_OPT).action((o: Opts) => {
-  const s = patrolState(deps());
+  const s = patrolState(deps(), who(o));
   print(o, s, statusLines(s));
 });
 patrolCommand.command("list").description("Open faults, and the closed ones of a range of days (today; 30 days at most)")
