@@ -292,7 +292,8 @@ export function createAutoRun(deps: AutoRunDeps) {
       const run = keep(scope, on, was, plan.active, plan.steps.length > 0, now);
       if (run && !run.endedAt) active ??= run;
       const starts = plan.steps.filter((s) => s.do === "start");
-      for (const s of plan.steps) if (s.do !== "start") carry(s);
+      // A reviewer is a call of the model API too.
+      for (const s of plan.steps) if (s.do !== "start" && !(s.do === "review" && now < pausedUntil)) carry(s);
       if (!starts.length || now < pausedUntil || low()) continue;
       for (const s of starts.slice(0, Math.max(0, deps.settings().sessions - atWork()))) carry(s);
     }

@@ -62,7 +62,7 @@ function decide(t: PlannerTask, i: AutoInput): Decision | undefined {
   if (t.stage === "backlog" || inSetup(t)) return undefined;
   const w = i.view(t).waiting;
   // Its review runs or is tried again: the card waits for nobody then.
-  if (!w && t.stage === "planning" && t.plan && !t.plan.acceptedAt && !t.more && planInReview(t)) return planStep(t, i.now);
+  if (!w && planInReview(t)) return planStep(t, i.now);
   const park = (reason: string): Decision => ({ do: "park", reason });
   // Its captain passed the question on and was told to do so only for what must wait.
   const kid = i.tasks.find((c) => c.project === t.project && c.parent === t.id && !hasEnded(c) && c.question?.for === "operator"

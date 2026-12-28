@@ -48,8 +48,8 @@ export function planReviewResult(answer: string, by: string): PlanReviewResult {
 
 /** The review of the plan that waits now; one of an earlier plan does not count for it. */
 export const reviewOf = (t: PlannerTask): PlannerPlanReview | undefined => (t.planReview?.plan === t.plan?.at ? t.planReview : undefined);
-/** A review runs or is tried again: nothing is asked of the operator yet. */
-export const planInReview = (t: PlannerTask): boolean => !t.parked && ["running", "missed"].includes(reviewOf(t)?.state ?? "");
+/** Its plan waits and the review of it runs or is tried again: nothing is asked of the operator, nor of its session. */
+export const planInReview = (t: PlannerTask): boolean => t.stage === "planning" && !!t.plan && !t.plan.acceptedAt && !t.more && !t.parked && ["running", "missed"].includes(reviewOf(t)?.state ?? "");
 
 type PlanStep = { do: "accept" | "review" } | { do: "park"; reason: string };
 /** What automatic mode does with a plan that waits. */
