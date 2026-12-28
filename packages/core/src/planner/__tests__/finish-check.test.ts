@@ -30,7 +30,7 @@ function repo(o: { verify?: boolean } = {}) {
 describe("the check on finished work", () => {
   it("lets work without commits pass as no code", async () => {
     const r = repo();
-    expect(await r.check({})).toEqual({ at: 1, code: false, cwd: r.wt });
+    expect(await r.check({})).toEqual({ at: 1, code: false, cwd: r.wt, sha: expect.any(String) });
     expect(await checkFinished({ cwd: r.dir, root: r.root, child: false, claim: {}, policy: "warn", workflow: true, prOf: async () => undefined, now: 1 })).toMatchObject({ code: false });
   });
   it("says what it found for work that is all there", async () => {

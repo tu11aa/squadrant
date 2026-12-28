@@ -504,6 +504,56 @@ describe("the steps before review", () => {
     expect(read(x, "pushed")).toBe("push\npush\npush\n");
     expect(x.card().fixing).toBeUndefined();
   });
+  /** The same, with a first step that runs until the test lets it go. */
+  const HELD = PRE.replace("run: echo push", "run: until test -f ../go; do sleep 0.05; done; echo push");
+  /** The operator types in the captain's tab and its turn begins. */
+  const more = async (x: ReturnType<typeof setup>, words: string) => { x.s.now += 1000; x.w.planner.prompted("alpha", { task: "t1", text: words }); x.s.activity[taskPaneKey("alpha", "t1")] = "busy"; await x.tick(); };
+  const idle = async (x: ReturnType<typeof setup>) => { x.s.activity[taskPaneKey("alpha", "t1")] = "idle"; x.s.at[taskPaneKey("alpha", "t1")] = x.s.now; await x.tick(15_000); await new Promise((r) => setTimeout(r, 300)); };
+  it("hold while the session is on the operator's words, and go on when nothing changed (#1318)", async () => {
+    const x = setup(HELD); await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[0].state === "running");
+    await more(x, "what does it push?");
+    expect(x.card()).toMatchObject({ column: "progress", finishing: { phase: "pre" } });
+    touch(x, "green"); touch(x, "go");
+    for (let i = 0; i < 40; i++) await x.tick();
+    expect(x.card().finishing!.steps[1].state).toBe("waiting");
+    await idle(x);
+    await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.events()).toContain("task.waits-again: Nothing changed: it waits for the operator again, as before");
+  });
+  it("end when the work went on meanwhile, and a report in that same turn is taken (#1318)", async () => {
+    const x = setup(HELD); const wt = await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[0].state === "running");
+    await more(x, "also g");
+    writeFileSync(join(wt, "g"), "g"); x.git(wt, "add", "-A"); x.git(wt, "commit", "-qm", "more");
+    await idle(x);
+    await x.until(() => !x.card().finished);
+    expect(x.card()).toMatchObject({ column: "progress" }); expect(x.card().finishing).toBeUndefined();
+    await expect(x.report()).rejects.toThrow("also g");
+    await x.act({ type: "task.edit", id: "t1", title: "Fix it and g" }, x.cap());
+    touch(x, "green"); touch(x, "go");
+    await x.report();
+    await more(x, "and h");
+    await x.act({ type: "task.edit", id: "t1", title: "Fix it, g and h" }, x.cap());
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().title).toBe("Fix it, g and h");
+  });
+  it("that stopped for good are the operator's again after a plain question, and are gone when the work changed (#1318)", async () => {
+    const x = setup(PRE); const wt = await x.work(); await x.report(); await x.stuck(); await x.tick();
+    const notices = x.s.operator.length;
+    await more(x, "what is red?");
+    expect(x.card().column).toBe("progress");
+    await idle(x);
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    await x.tick();
+    expect(x.s.operator).toHaveLength(notices);
+    await more(x, "then take the other tool");
+    writeFileSync(join(wt, "g"), "g");
+    await idle(x);
+    await x.until(() => !x.card().finishing);
+    expect(x.card().finished).toBeUndefined(); expect(x.card().fixing).toBeUndefined();
+  });
   it("show the pull request they opened as a draft, until it is merged", async () => {
     const x = setup("pre-done:\n  - name: Open\n    run: 'true'\ndone:\n  - name: Merge\n    run: 'true'\n"); await x.work();
     x.s.pr = { url: "https://github.com/x/y/pull/9", state: "open", head: "", ci: "none" }; (x.s as { draft?: boolean }).draft = true;

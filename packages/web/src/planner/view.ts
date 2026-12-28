@@ -12,10 +12,10 @@ function dayOf(ms){var d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth(
 function noon(day){var p=day.split('-');return new Date(+p[0],p[1]-1,+p[2],12);}
 function days(from,to){return Math.round((noon(to)-noon(from))/864e5);}
 function addDay(day,n){var d=noon(day);d.setDate(d.getDate()+n);return dayOf(d.getTime());}
-/** Steps of the project run for it, before review or of Done: it stands in the column it moves to and is not there yet. */
-function going(c){return !!c.finishing;}
+/** Steps of the project run for it, before review or of Done: it stands in the column it moves to and is not there yet. With more, its session is at work again and they hold (#1318). */
+function going(c){return !!c.finishing&&!c.more;}
 /** On its way to another column, with no step stopped: such a card does not count in the column yet. */
-function moving(c){var r=c.setup||c.finishing;return !!r&&!r.steps.some(function(s){return s.state==='failed';});}
+function moving(c){var r=c.setup||(!c.more&&c.finishing);return !!r&&!r.steps.some(function(s){return s.state==='failed';});}
 function ended(c){return (c.column==='done'&&!going(c))||c.column==='dropped';}
 
 /** The data of one read, with what the page looks up all the time. */
@@ -122,15 +122,15 @@ function lamp(c){
     if(c.waiting.kind==='parked')return ['Parked','var(--warn)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
-  if(c.finishing&&c.finishing.phase==='pre')return ['Before review','var(--f-plans)',1];
+  if(c.finishing&&c.finishing.phase==='pre'&&!c.more)return ['Before review','var(--f-plans)',1];
   if(c.fixing&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];
-  if(c.finished&&c.finished.for==='captain'&&c.light!=='working')return ['With its captain','var(--f-records)'];
+  if(c.finished&&c.finished.for==='captain'&&c.light!=='working'&&!c.more)return ['With its captain','var(--f-records)'];
   return {none:['No session','var(--f-unsorted)'],starting:['Starting','var(--f-plans)',1],working:['Working','var(--f-plans)',1],idle:['Idle','var(--f-unsorted)'],
     needs:['Needs you','var(--warn)'],stalled:['Stalled','var(--serious)'],failed:['Failed','var(--crit)'],closed:['Closed, can resume','var(--f-tools)']}[c.light];
 }
 /** How a child counts in the bar of its parent. */
-function childState(s){return s.column==='backlog'?'todo':s.column==='done'?'done':s.finished?'review':s.waiting||s.question?'blocked':'working';}
+function childState(s){return s.column==='backlog'?'todo':s.column==='done'?'done':s.finished&&!s.more?'review':s.waiting||s.question?'blocked':'working';}
 
 function dueText(day,today){
   var n=days(today,day);

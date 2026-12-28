@@ -1,7 +1,7 @@
 // #1298: "where am I?" in plain text, built only from the board. The commander reads it out; it knows nothing else.
 import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView, PlannerPhase } from "@squadrant/shared";
 import { dayOf, sayDay, sayDaysLeft } from "./days.js";
-import { tabOf } from "./board.js";
+import { moreWork, tabOf } from "./board.js";
 
 export function sayAge(ms: number): string {
   const min = Math.max(0, Math.round(ms / 60_000));
@@ -56,7 +56,7 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
 /** What a task that is in work is doing, in words. */
 function notes(t: PlannerCard): string {
   return [...new Set([
-    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
+    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : moreWork(t) ? `${LIGHT[t.light]}, on what you wrote` : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ])].join(", ");
@@ -179,6 +179,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.plan?.handoff ? [`Handoff from planning: ${t.plan.handoff}`] : []),
     ...(t.op ? [`${t.op.failed ? "Failed" : "Under way"}: ${DOING[t.op.what]}, asked by the ${t.op.by.via === "commander" ? "operator through the commander" : t.op.by.role}${t.op.failed ? `. ${t.op.failed}` : ""}`] : []),
     ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
+    ...(t.more ? [`The operator gave it more since it last waited for them: ${t.more.words}${t.finished ? ". The finished report below is the one before that" : ""}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),

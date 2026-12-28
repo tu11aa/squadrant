@@ -76,6 +76,13 @@ export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {})
   return !files ? "git could not read it" : files.length ? "it has files that are not committed" : undefined;
 }
 
+/** #1318: is there work that the check did not see? Git that cannot be read says nothing. */
+export async function workChanged(c: PlannerCheck): Promise<boolean> {
+  if (!c.sha || !existsSync(c.cwd)) return false;
+  const [sha, files] = await Promise.all([git(c.cwd, "rev-parse", "HEAD"), uncommitted(c.cwd)]);
+  return (!!sha && sha !== c.sha) || !!files?.length;
+}
+
 /** What the base and the branch both changed. `ref`: the base as it was merged, the remote's when there is one. */
 export interface Conflict { ref: string; files: string[] }
 
@@ -111,6 +118,11 @@ function writtenAt(path: string): number {
   return Math.max(st.mtimeMs, ...readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => statSync(join(path, e.name)).mtimeMs));
 }
 
+/** Why a report is not taken: everything that is missing, for the session and for the card. */
+export class NotFinished extends Error {
+  constructor(readonly missing: string[]) { super(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`); }
+}
+
 export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const { claim } = i;
   const cwd = claim.worktree ? resolve(claim.worktree) : i.cwd ?? i.root;
@@ -127,7 +139,7 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const onShared = !detached && await shared(top, branch, base?.name);
   // What lies in the project's own checkout may be anyone's: files, and commits on a branch that others use too.
   const ahead = base ? base.ahead : 1;
-  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top };
+  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top, ...(own ? { sha } : {}) };
 
   const missing: string[] = [];
   if (!files) missing.push("git could not read the worktree.");
@@ -176,6 +188,6 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
       else if (existsSync(path)) missing.push(`The pull request text ${path} has no title in its first line.`);
     } else if (i.workflow && !open && !(pr?.state === "merged" && pr.head === sha)) missing.push("No text for the pull request. Write a file with the title in the first line and the body below it, outside the worktree, and pass it as prText. Other people may read it.");
   }
-  if (missing.length) throw new Error(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`);
+  if (missing.length) throw new NotFinished(missing);
   return check;
 }

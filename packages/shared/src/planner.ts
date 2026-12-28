@@ -264,9 +264,16 @@ export interface PlannerTask {
   unsure?: PlannerUnsure;
   /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
   preLeft?: true;
+  /**
+   * #1318: the operator gave its session something while the card waited for them (finished, a plan, a stopped step).
+   * What it waits with is kept, and the card is at work until the daemon has seen if anything changed. `words`: the
+   * last ones, at `at`; `edited`: when the session last brought title and text up to them; `told`: the hook said so.
+   * After the report was taken back it stays until the next one, which needs the edit.
+   */
+  more?: { at: number; words: string; edited?: number; told?: true };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
-  /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
+  /** The task ended, or went back to the backlog: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
   closing?: { at: number; now?: boolean; failed?: string; by?: PlannerActor };
   op?: PlannerOp;
   pr?: PlannerPr;
@@ -295,6 +302,8 @@ export interface PlannerTask {
   endedAt?: number;
   /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
   droppedWith?: string;
+  /** The captain's card this one went to the backlog with (#1318): that captain is told when it starts again. */
+  asideWith?: string;
   /** What a drop ended, kept so that "Undo" can put the card back (#1303). `withdrawn`: ids of the messages it stopped. */
   beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op" | "preLeft"> & { withdrawn: string[] };
   /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
@@ -356,13 +365,13 @@ export interface PlannerEvent {
 
 export type PlannerEventKind =
   | "task.created" | "task.edited" | "task.attached" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
-  | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
+  | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped" | "task.more" | "task.waits-again"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
   | "plan.ready" | "plan.accepted" | "plan.revise"
-  | "report.finished" | "report.gave-up" | "report.refused"
+  | "report.finished" | "report.gave-up" | "report.refused" | "report.taken-back"
   | "workflow.started" | "workflow.step" | "workflow.failed" | "workflow.sent-back"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"

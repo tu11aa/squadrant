@@ -70,6 +70,11 @@ export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.
 /** A step of a Done that is not carried out any more: nobody may get it now. */
 export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && m.at < (sessionStep(t)?.at ?? Infinity);
 
+/** Does it wait for the operator with a finished report, a plan, or steps that stopped or run before review? */
+const waitsWith = (t: PlannerTask): boolean => !!t.finished || !!t.finishing || (t.stage === "planning" && !!t.plan && !t.plan.acceptedAt);
+/** #1318: the operator gave its session more meanwhile: the card is at work, and what it waited with is kept until that turn is over. */
+export const moreWork = (t: PlannerTask): boolean => !!t.more && waitsWith(t);
+
 /** Why the operator must act, or undefined. The operator never puts a task here; reports and facts do. */
 export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, itsParent?: PlannerTask): PlannerWaiting | undefined {
   if (t.stage !== "planning" && t.stage !== "progress") return undefined;
@@ -83,12 +88,13 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
     return captain ? { ...w, where: `${captain} or ${where}` } : w;
   }
   if (t.gaveUp?.for === "operator") return at("gave-up", t.gaveUp.reason, t.gaveUp.at);
+  const more = moreWork(t);
   const stuck = t.finishing?.steps.find((s) => s.state === "failed");
-  if (stuck) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
+  if (stuck && !more) return at("workflow", `${stuck.name}: ${stuck.reason ?? "failed"}`, stuck.at ?? t.updatedAt);
   // While Done is being carried out only a step that was given to the session can need its session, or the operator.
-  if (t.finishing && !sessionStep(t)) return undefined;
-  if (t.finished?.for === "operator" && !t.finishing) return at("finished", t.unsure ? `${t.finished.note.replace(/\.+$/, "")}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : t.finished.note, t.finished.at);
-  if (t.plan && !t.plan.acceptedAt && t.stage === "planning") return at("plan", t.plan.note, t.plan.at);
+  if (t.finishing && !sessionStep(t) && !more) return undefined;
+  if (t.finished?.for === "operator" && !t.finishing && !more) return at("finished", t.unsure ? `${t.finished.note.replace(/\.+$/, "")}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : t.finished.note, t.finished.at);
+  if (t.plan && !t.plan.acceptedAt && t.stage === "planning" && !more) return at("plan", t.plan.note, t.plan.at);
   if (t.parked) return at("parked", t.parked.reason, t.parked.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
@@ -105,8 +111,12 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
 
 /** Where the card stands. The one rule; the board applies the same table to a parent that stands for its children. */
 export function columnOf(t: PlannerTask, waiting: PlannerWaiting | undefined): PlannerColumn {
+  const more = moreWork(t);
+  // Finished work that goes on is work, also when it was reported before its plan was accepted.
+  const stage = more && t.finished ? "progress" : t.stage;
+  if (waiting && (t.parked || !PLANNER_STAYS[stage]?.includes(waiting.kind))) return "waiting";
   // A card that is moving stands in the column it moves to: before review that is "Waiting for you", though it does not wait yet.
-  return waiting && (t.parked || !PLANNER_STAYS[t.stage]?.includes(waiting.kind)) ? "waiting" : t.finishing ? (t.finishing.phase === "pre" ? "waiting" : "done") : t.stage;
+  return t.finishing && !more ? (t.finishing.phase === "pre" ? "waiting" : "done") : stage;
 }
 
 export interface BoardInput {
@@ -139,7 +149,7 @@ export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
 /** Its setup runs: somebody is starting it. */
 export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
 /** Finished is enough: the next phase builds on the work, not on the operator's "done". */
-const isThrough = (t: PlannerTask) => t.stage === "done" || (!!t.finished && t.finishing?.phase !== "pre");
+const isThrough = (t: PlannerTask) => t.stage === "done" || (!!t.finished && t.finishing?.phase !== "pre" && !t.more);
 /** The phase of a goal's own card: the first number of its step. */
 export const phaseOf = (t: PlannerTask): number | undefined => (t.goal && !t.parent && parseInt(t.step ?? "", 10)) || undefined;
 

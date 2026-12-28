@@ -39,6 +39,19 @@ describe("a finished card", () => {
   });
 });
 
+describe("a card whose session is on more work (#1318)", () => {
+  const more = { at: 2, words: "also an export" };
+  it("reads as work: no finished box and no Done button, and its steps before review do not show", () => {
+    const x = page(card({ column: "progress", waiting: undefined, light: "working", more }));
+    expect(x.P.lamp(x.c())[0]).toBe("Working");
+    expect(x.column("progress")).toContain("card t1");
+    expect(x.column("progress")).not.toMatch(/waits for your tick|data-act="done"/);
+    const y = page(card({ ...stopped, column: "progress", waiting: undefined, light: "working", more, finishing: { ...stopped.finishing, phase: "pre" } }));
+    expect(y.P.lamp(y.c())[0]).toBe("Working");
+    expect(y.column("progress")).not.toMatch(/card going|data-act="retry"/);
+  });
+});
+
 describe("a card automatic mode parked (t35)", () => {
   it("says so in its light, gives the reason, and offers to go on", () => {
     const x = page(card({ light: "idle", finished: undefined, parked: { at: 1, reason: "the merge <failed>", by: {} }, waiting: { kind: "parked", text: "the merge <failed>", since: 1 } }));

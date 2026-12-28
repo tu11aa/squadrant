@@ -208,7 +208,7 @@ export async function closeTaskSession(project: string, id: string): Promise<voi
   const { task: t } = await plannerBrief(project, id);
   const h = t.holder;
   if (!h) throw new Error(`${id} has no session`);
-  if (h.crewTaskId) { await runCrewClose(project, h.name); return; }
+  if (h.crewTaskId) { await runCrewClose(project, h.name, { keepWorktree: true }); return; }
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
   const title = h.side ? sideRecordTitle({ project, name: h.side, role: h.role }) : undefined;
   const pane = (await runtime.listSurfaces(workspaceId)).find((s) => s.title === title);

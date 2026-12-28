@@ -53,6 +53,6 @@ No front-end framework and no build step: the page is one HTML document with its
 
 ## Not here
 
-- What happens while a session and the board disagree. The operator's move is saved, the session gets an ordinary message, the card shows if it arrived. The rest is a design of its own.
+- What happens while a session and the board disagree. The operator's move is saved, the session gets an ordinary message, the card shows if it arrived. The rest is [a design of its own](2026-12-28-agents-and-board-in-step-design.md).
 - Starting the dashboard with the daemon.
 - More than one user.

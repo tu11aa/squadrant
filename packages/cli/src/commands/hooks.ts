@@ -286,6 +286,9 @@ async function readStdinJson(): Promise<unknown> {
   try { return JSON.parse(stdin); } catch { return undefined; }
 }
 
+/** The event an answer of the planner hook belongs to; every other one of its texts comes at a session start. */
+const PLANNER_HOOK_EVENT: Record<string, string | undefined> = { "prompt-submit": "UserPromptSubmit", "dialog-answered": "PostToolUse" };
+
 export function hooksCommand(): Command {
   const hooks = new Command("hooks")
     .description("(internal) receive lifecycle hook events from agent processes");
@@ -367,7 +370,7 @@ export function hooksCommand(): Command {
         } catch { /* best-effort */ }
       }
       // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
-      rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon));
+      rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
       if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
 
       // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env

@@ -243,7 +243,7 @@ describe("the rollover after an accepted plan (#1320)", () => {
     expect(x.task().op).toBeUndefined();
   });
 
-  it("a task pulled back while it is compacted is told to stop, never to build", async () => {
+  it("a task pulled back while it is compacted is closed after that, never told to build", async () => {
     const x = setup();
     await x.planned();
     x.s.offer = "hold";
@@ -252,14 +252,14 @@ describe("the rollover after an accepted plan (#1320)", () => {
     x.s.finish!({ status: "done" });
     await flush();
     await x.settle();
-    expect(x.delivered()).toHaveLength(1);
-    expect(x.delivered()[0]).toContain("pulled this task back");
-    expect(x.task()).toMatchObject({ stage: "backlog" });
+    expect(x.delivered()).toEqual([]);
+    expect(x.task()).toMatchObject({ stage: "backlog", light: "closed" });
     expect(x.task().op).toBeUndefined();
     expect(x.task().messages.find((m) => m.kind === "plan-accepted")).toMatchObject({ state: "not-delivered", reason: "the task was pulled back" });
     // started again, its captain is told to go on
     x.s.calls.length = 0;
     await x.act({ type: "task.move", id: "t1", to: "progress" });
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
     await x.settle();
     expect(x.delivered()).toEqual([expect.stringContaining("Go on from where you stopped")]);
   });
