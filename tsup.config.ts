@@ -9,6 +9,7 @@ const coreDist = path.resolve(__dirname, "packages/core/dist/index.js");
 const agentsDist = path.resolve(__dirname, "packages/agents/dist/index.js");
 const workspacesDist = path.resolve(__dirname, "packages/workspaces/dist/index.js");
 const workspaceCatalogDist = path.resolve(__dirname, "packages/workspace-catalog/dist/index.js");
+const patrolDist = path.resolve(__dirname, "packages/patrol/dist/index.js");
 const webDist = path.resolve(__dirname, "packages/web/dist/index.js");
 
 // Resolve @squadrant/* directly to their dist outputs, bypassing the global
@@ -27,6 +28,9 @@ const inlinePackagesPlugin: Plugin = {
     }));
     build.onResolve({ filter: /^@squadrant\/workspaces$/ }, () => ({
       path: workspacesDist,
+    }));
+    build.onResolve({ filter: /^@squadrant\/patrol$/ }, () => ({
+      path: patrolDist,
     }));
     build.onResolve({ filter: /^@squadrant\/web$/ }, () => ({
       path: webDist,
@@ -53,7 +57,7 @@ export default defineConfig({
   dts: false,              // bin/daemon don't ship types; faster build
   // npm deps stay external (commander, chalk, etc.); @squadrant/* are inlined
   // via inlinePackagesPlugin which resolves them to their dist outputs.
-  noExternal: ["@squadrant/shared", "@squadrant/core", "@squadrant/agents", "@squadrant/workspaces", "@squadrant/web", "@squadrant/workspace-catalog"],
+  noExternal: ["@squadrant/shared", "@squadrant/core", "@squadrant/agents", "@squadrant/workspaces", "@squadrant/web", "@squadrant/workspace-catalog", "@squadrant/patrol"],
   esbuildPlugins: [inlinePackagesPlugin],
   // src/index.ts already has #!/usr/bin/env node; tsup preserves it. No banner needed.
 });

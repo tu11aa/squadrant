@@ -17,7 +17,7 @@
     "templates/"
   ],
   "scripts": {
-    "build": "tsc -b --force packages/shared packages/workspace-catalog packages/core packages/agents packages/workspaces packages/web packages/cli && tsup",
+    "build": "tsc -b --force packages/shared packages/workspace-catalog packages/patrol packages/core packages/agents packages/workspaces packages/web packages/cli && tsup",
     "dev": "tsup --watch",
     "test": "node scripts/heavy-lock.mjs -- vitest run",
     "test:watch": "vitest",
@@ -51,6 +51,7 @@
     "@squadrant/agents": "workspace:*",
     "@squadrant/cli": "workspace:*",
     "@squadrant/core": "workspace:*",
+    "@squadrant/patrol": "workspace:*",
     "@squadrant/shared": "workspace:*",
     "@squadrant/web": "workspace:*",
     "@squadrant/workspace-catalog": "workspace:*",

@@ -1,0 +1,52 @@
+// What the tab, the CLI and MCP list: open faults always, closed ones of a range of days, or a search.
+import type { Fault, FaultState } from "@squadrant/shared";
+
+export const RANGE_DAYS = 30;
+export const SEARCH_HITS = 50;
+
+export interface ListQuery {
+  /** Days, YYYY-MM-DD, local. Today when left out. */
+  from?: string;
+  to?: string;
+  /** All days, the newest ${SEARCH_HITS}. */
+  search?: string;
+  /** "open", "closed" or one state. */
+  state?: FaultState | "open" | "closed";
+}
+
+export const isOpen = (f: Pick<Fault, "state">): boolean => f.state === "seen" || f.state === "fault";
+
+const DAY = /^(\d{4})-(\d\d)-(\d\d)$/;
+function dayStart(day: string): Date {
+  const m = DAY.exec(day);
+  if (!m) throw new Error(`a day is YYYY-MM-DD, not '${day}'`);
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+const plus = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+
+/** [from, until) in ms. A range longer than 30 days moves its other end. */
+export function range(q: ListQuery, now: number): [number, number] {
+  const n = new Date(now);
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  let to = q.to ? dayStart(q.to) : today;
+  let from = q.from ? dayStart(q.from) : to;
+  if (from > to) [from, to] = [to, from];
+  if (plus(from, RANGE_DAYS - 1) < to) {
+    if (q.to && !q.from) from = plus(to, 1 - RANGE_DAYS);
+    else to = plus(from, RANGE_DAYS - 1);
+  }
+  return [from.getTime(), plus(to, 1).getTime()];
+}
+
+const inState = (f: Fault, s: ListQuery["state"]) => !s || (s === "open" ? isOpen(f) : s === "closed" ? !isOpen(f) : f.state === s);
+
+/** Newest first. */
+export function listRange(all: Fault[], q: ListQuery, now: number): Fault[] {
+  const sorted = all.filter((f) => inState(f, q.state)).sort((a, b) => b.lastAt - a.lastAt);
+  const needle = q.search?.trim().toLowerCase();
+  if (needle) {
+    return sorted.filter((f) => `${f.id} ${f.area} ${f.title} ${f.kind} ${f.place ?? ""} ${f.task ?? ""} ${f.projects.join(" ")}`.toLowerCase().includes(needle)).slice(0, SEARCH_HITS);
+  }
+  const [from, until] = range(q, now);
+  return sorted.filter((f) => isOpen(f) || (f.lastAt >= from && f.lastAt < until));
+}

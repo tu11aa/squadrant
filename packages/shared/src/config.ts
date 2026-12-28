@@ -337,6 +337,10 @@ export interface SquadrantConfig {
       /** t35: how often a patrol looks for hanging work (30), and how long one may take before it is killed (120). */
       patrol?: { everyMinutes?: number; limitSeconds?: number };
     };
+    /** Patrol, one switch for the machine: collects squadrant's own faults and keeps it running. Unset ⇒ "on". */
+    patrol?: "off" | "on";
+    /** Minutes between two looks for hanging work (30). The older planner.patrol.everyMinutes is still read. */
+    patrolEveryMinutes?: number;
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */
