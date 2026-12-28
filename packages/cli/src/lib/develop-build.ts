@@ -27,7 +27,7 @@ export function createDevelopBuilder(d: { root: string; pkgRoot: string; exec: B
   const source = join(d.root, "source");
   const builds = join(d.root, "builds");
   const tarball = (version: string) => join(builds, `squadrant-${version}.tgz`);
-  const pack = (dir: string) => d.exec(["npm", "pack", dir, "--ignore-scripts", "--pack-destination", builds], { cwd: d.root });
+  const pack = (dir: string) => d.exec(["npm", "pack", dir, "--silent", "--ignore-scripts", "--pack-destination", builds], { cwd: d.root });
 
   return {
     tarball,
