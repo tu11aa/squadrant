@@ -96,7 +96,7 @@ function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFac
   // Its captain checks it, or it is on its way out.
   // While its session does a step of Done it can stop or open a dialog like at any other work.
   const onStep = !!sessionStep(t);
-  if ((t.finished && !onStep) || t.gaveUp || t.question || t.stopping || t.closing) return undefined;
+  if ((t.finished && !onStep && !t.more) || t.gaveUp || t.question || t.stopping || t.closing) return undefined;
   const seen = (cause: PlannerPatrolCause, says: string, since: number): Seen => ({ cause, says, since });
   const step = t.setup?.steps.find((s) => s.state === "failed");
   if (step) return seen("action-failed", `the "${step.key}" step failed: ${step.reason ?? "no reason"}`, step.at ?? t.updatedAt);

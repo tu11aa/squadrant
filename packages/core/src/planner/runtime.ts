@@ -14,14 +14,14 @@ import { captainPaneAllows } from "../daemon/captain-noise.js";
 import { REGISTRY_CLOSED, type PluginRoute, type PluginTarget } from "../plugin-control/types.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, moreWork, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
 import { createPatrol } from "./patrol-run.js";
-import { createPlannerEngine, type PlannerEffect } from "./engine.js";
+import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
-import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, type Conflict, type PrFacts } from "./finish-check.js";
+import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
@@ -187,7 +187,7 @@ export function createPlanner(deps: PlannerDeps) {
     const f = factsOf(t);
     const light = lightOf(t, f);
     const waiting = waitingOf(t, light, f, parentOf(t));
-    return { light, column: columnOf(t, waiting), ...(waiting ? { waiting } : {}) };
+    return { light, column: columnOf(t, waiting), ...(waiting ? { waiting } : {}), ...(f.activity?.backgroundWork ? { background: true } : {}) };
   };
   /** The session's own light, whatever step the task is in. */
   const sessionLight = (t: PlannerTask): SessionLight => lightOf({ ...t, setup: undefined }, factsOf(t));
@@ -546,7 +546,9 @@ export function createPlanner(deps: PlannerDeps) {
   /** A captain whose turn is over while its record says it is at work, with nothing that explains it (planner phase 1). */
   function watchSilent(t: PlannerTask, now: number): void {
     const { project, id, turn, nudge } = t;
-    if (t.holder?.role !== "captain" || (t.stage !== "planning" && t.stage !== "progress")) return;
+    // A crew has its own signals; only one whose report was taken back is asked, and followed after that (#1318).
+    const crew = t.holder?.role !== "captain" && !!t.more && !!nudge;
+    if ((t.holder?.role !== "captain" && !crew) || (t.stage !== "planning" && t.stage !== "progress")) return;
     if (turn?.waits || childAtWork(t)) { if (nudge?.silentAt) internal.silent(project, id, false); return; }
     if (t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
     if (t.setup || t.stopping || t.closing || t.messages.some((m) => m.state === "pending")) return;
@@ -555,7 +557,29 @@ export function createPlanner(deps: PlannerDeps) {
     if (!nudge) { if (turn && now - turn.at >= SILENT_AFTER_MS) internal.askForReport(project, id); return; }
     if (nudge.silentAt) return;
     const asked = t.messages.filter((m) => m.kind === "nudge").at(-1);
-    if (asked?.state === "not-delivered" || (turn && turn.at > nudge.at && now - turn.at >= SETTLED_MS)) internal.silent(project, id, true);
+    const over = crew ? asked?.settledAt && a.at > asked.settledAt ? a.at : undefined : turn && turn.at > nudge.at ? turn.at : undefined;
+    if (asked?.state === "not-delivered" || (over && now - over >= SETTLED_MS)) internal.silent(project, id, true);
+  }
+
+  /** Cards whose work is being compared with what was checked. */
+  const comparing = new Set<string>();
+  /** #1318: the turn on the operator's words is over, with nothing that is still to come: did it change anything? */
+  function watchMore(t: PlannerTask, now: number): void {
+    const { project, id, more, turn } = t;
+    const k = key(project, id);
+    if (!more || !moreWork(t) || t.question || t.setup || (t.op && !t.op.failed) || comparing.has(k)) return;
+    if (t.messages.some((m) => m.state === "pending") || childAtWork(t)) return;
+    const { activity: a, crew } = factsOf(t);
+    if (isUp(t)) {
+      if (turn?.waits || a?.backgroundWork || (a ? a.activity !== "idle" : sessionLight(t) !== "idle")) return;
+      const last = Math.max(more.at, ...t.messages.map((m) => (m.state === "delivered" ? m.settledAt ?? 0 : 0)));
+      const idle = a?.at ?? crew?.lastHeartbeat ?? 0;
+      // Words that began no turn, a slip of the Enter key for one, leave it idle since before them.
+      if (idle > last ? now - idle < SETTLED_MS : now - last < SILENT_AFTER_MS) return;
+    } else if (now - more.at < SETTLED_MS) return;
+    comparing.add(k);
+    const check = t.finished?.check;
+    forget((async () => internal.moreOver(project, id, more.at, !!more.edited || (!!check && await workChanged(check))))().finally(() => comparing.delete(k)), `looking at what changed in ${k}`);
   }
 
   /** A session that started while the daemon was down never reported it: without this it reads as closed for good. */
@@ -613,9 +637,17 @@ export function createPlanner(deps: PlannerDeps) {
   function watchClosing(t: PlannerTask, now: number): void {
     const { project, id } = t;
     const host = deps.host();
-    if (!t.closing || t.closing.failed || !hasEnded(t) || !host || busy.has(key(project, id))) return;
+    const aside = t.stage === "backlog";
+    if (!t.closing || t.closing.failed || !(aside || hasEnded(t)) || !host || busy.has(key(project, id))) return;
     if (!t.closing.now && isUp(t) && !turnOver(t, now)) return;
     if (now - (resuming.get(key(project, id)) ?? -Infinity) < RESUME_HOLD_MS) return;
+    // #1318: it may go on later, so only its session is closed: never the worktree. A failure can be tried again like any close.
+    if (aside) {
+      const gone = !isUp(t);
+      internal.asideCloses(project, id, gone);
+      if (!gone) carryOut({ kind: "close", project, task: id });
+      return;
+    }
     ending.add(key(project, id));
     forget(exclusive(project, id, async () => {
       if (!store.get(project, id)?.closing) return; // reopened meanwhile
@@ -636,7 +668,8 @@ export function createPlanner(deps: PlannerDeps) {
       const w = view(t).waiting;
       const k = key(p, t.id);
       // A silent captain is one notice, however often it runs and stops again until someone says something.
-      if (!w) { if (!t.nudge?.silentAt) announced.delete(k); continue; }
+      // Nor is a card news that waits again with what it waited with before (#1318).
+      if (!w) { if (!t.nudge?.silentAt && !moreWork(t)) announced.delete(k); continue; }
       if (now - w.since < (SETTLE_MS[w.kind] ?? 0)) continue;
       // #1312: a dialog is told apart by its words; its time moves with every reading of the session.
       const mark = w.kind === "lost" ? w.kind : w.kind === "dialog" ? `dialog:${w.text}` : `${w.kind}:${w.since}`;
@@ -690,6 +723,8 @@ export function createPlanner(deps: PlannerDeps) {
       return;
     }
     if (sessionStep(t)) { watchStep(t, now); return; }
+    // #1318: its session is on the operator's words: whether these steps still fit is known when that turn is over.
+    if (t.more) return;
     const stop = new AbortController();
     steps.set(k, { run: run.at, stop });
     const carry = async () => {
@@ -774,9 +809,13 @@ export function createPlanner(deps: PlannerDeps) {
 
   /** The local gate. What it refuses is told to the session, and stands on the card. */
   async function gate(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
-    try { return await checkWork(t, claim); } catch (e) {
-      const missing = /^- .*$/gm.exec((e as Error).message) ? (e as Error).message.split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2)).join(" ") : (e as Error).message;
-      internal.refused(t.project, t.id, missing);
+    try {
+      const stale = engine.notEdited(t);
+      const check = await checkWork(t, claim).catch((e: unknown) => { throw stale && e instanceof NotFinished ? new NotFinished([stale, ...e.missing]) : e; });
+      if (stale) throw new NotFinished([stale]);
+      return check;
+    } catch (e) {
+      internal.refused(t.project, t.id, e instanceof NotFinished ? e.missing.join(" ") : (e as Error).message);
       throw e;
     }
   }
@@ -832,7 +871,7 @@ export function createPlanner(deps: PlannerDeps) {
         for (const t of store.list(p)) {
           const c = t.finished?.check;
           // Finished work waits in whatever stage it was reported from: a captain may report before its plan was accepted.
-          if (hasEnded(t) || t.finishing || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
+          if (hasEnded(t) || t.finishing || t.more || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
           const conflict = await conflictOf(c.cwd, c.base);
           if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files)) wake(p, t.id);
         }
@@ -895,12 +934,19 @@ export function createPlanner(deps: PlannerDeps) {
     if (!t) return;
     if (t.setup) internal.stepOk(project, t.id, "pickup");
     internal.turnStarted(project, t.id);
-    if (o.text.trim() && !isRelayedPrompt(o.text) && !t.ownPrompts?.includes(o.text.trim())) internal.operatorTyped(project, t.id, o.text, o.at);
+    if (o.text.trim() && !isRelayedPrompt(o.text) && !t.ownPrompts?.includes(o.text.trim())) typed(t, o.text, o.at);
+  }
+  function typed(t: PlannerTask, text: string, at?: number): void {
+    internal.operatorTyped(t.project, t.id, text, at);
+    const now = store.get(t.project, t.id)!;
+    // A crew that signalled done has a closed record, which takes no question and no second report (#1318).
+    const rec = moreWork(now) && now.holder?.crewTaskId ? deps.crew(t.project, now.holder.crewTaskId) : undefined;
+    if (rec && TERMINAL_STATES.has(rec.state)) deps.reopenCrew?.(t.project, rec.id);
   }
   /** A person picked or typed an answer in the session's question dialog. */
   function answered(project: string, o: { task?: string; crewTaskId?: string; text: string; at: number }): void {
     const t = enabled(project) ? heldBy(project, o) : undefined;
-    if (t && !internal.takeCarried(project, t.id, o.at)) internal.operatorTyped(project, t.id, o.text, o.at);
+    if (t && !internal.takeCarried(project, t.id, o.at)) typed(t, o.text, o.at);
   }
   /** A session set a wakeup or a loop with this prompt. */
   function scheduled(project: string, o: { task?: string; crewTaskId?: string; text: string }): void {
@@ -976,7 +1022,7 @@ export function createPlanner(deps: PlannerDeps) {
     drain();
     guide();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
     // Before the notices: what it decides is not asked of the operator.
     auto.tick();
@@ -1029,14 +1075,16 @@ export function createPlanner(deps: PlannerDeps) {
     const a = parseAction(action);
     if (a.type !== "report.finished") return act(project, action, by);
     const p = need(project);
+    drain();
     engine.mayReport(p, a, parseActor(by));
     return act(project, action, by, await gate(store.get(p, a.id)!, a));
   }
   /** A crew is about to signal that it is done. False: this crew holds no task here, the old gate counts. */
   async function checkCrew(project: unknown, crewTaskId: string, claim: PlannerClaim): Promise<{ checked: boolean }> {
     if (typeof project !== "string" || !enabled(project)) return { checked: false };
+    drain();
     const t = store.list(project).find((x) => x.holder?.crewTaskId === crewTaskId);
-    if (!t || hasEnded(t) || (t.finishing && t.finishing.steps.every((s) => s.state !== "failed"))) return { checked: !!t };
+    if (!t || hasEnded(t) || (t.finishing && !t.more && t.finishing.steps.every((s) => s.state !== "failed"))) return { checked: !!t };
     internal.checked(t.project, t.id, await gate(t, claim));
     return { checked: true };
   }
@@ -1088,14 +1136,20 @@ export function createPlanner(deps: PlannerDeps) {
       return internal.holder(project, id, { ...h, startedBy: t?.holder?.startedBy ?? { role: "daemon", via: "daemon" }, startedAt: deps.now() }, inPlace);
     },
     captainSent: (project: string, crewTaskId: string, text: string, by: unknown, sentAt?: number) => captainSent(need(project), { crewTaskId }, text, by, sentAt),
-    prompted, answered, scheduled, stopped, carried, drain: () => drain(),
+    prompted, answered, scheduled, stopped, carried,
+    /** Takes in what the hooks wrote. With a session: what it has to hear about the words that just reached it. */
+    drain(project?: string, o: { task?: string; crewTaskId?: string } = {}): string | undefined {
+      drain();
+      const t = project && enabled(project) ? heldBy(project, o) : undefined;
+      return t && internal.moreTold(t.project, t.id);
+    },
     /** What a session is told when it starts, resumes or was compacted. */
     remind(project: unknown, o: { task?: string; crewTaskId?: string }): string | undefined {
       if (typeof project !== "string" || !enabled(project)) return undefined;
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
       if (!t || hasEnded(t)) return undefined;
       const tells = engine.tells(t);
-      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...engine.relatedLines(t), ...planLines(t)].join("\n");
+      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...engine.relatedLines(t), ...planLines(t), ...(moreWork(t) ? [moreSays(t), `The operator wrote: ${t.more!.words}`] : [])].join("\n");
     },
     onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void {
       if (!enabled(rec.project)) return;

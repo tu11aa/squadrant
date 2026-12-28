@@ -68,8 +68,10 @@ export async function plannerHook(
       /** Kept on disk first, so that a daemon that is down or slow gets it later; then the daemon is told to look. */
       const report = async (e: Partial<PlannerHookEntry>) => {
         keepHookEntry(root, { ...mine, at: Date.now(), ...e } as PlannerHookEntry);
-        await withBudget(() => call({ kind: "planner-inbox" }), BUDGET_MS);
-        return "";
+        // Words that just reached the session may need an answer from the record (#1318); an older daemon has none.
+        const words = e.kind === "prompted" || e.kind === "answered";
+        const says = await withBudget(() => call({ kind: "planner-inbox", ...(words ? mine : {}) }), BUDGET_MS);
+        return words && typeof says === "string" ? says : "";
       };
       if (schedules) return await report({ kind: "scheduled", text: p.tool_input!.prompt as string });
       if (answer) return await report({ kind: "answered", text: answer });

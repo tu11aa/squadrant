@@ -28,7 +28,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     start: (p, t) => step("start", `start ${t}`),
     resume: (p, t, m) => step("resume", `resume ${t}: ${m ?? ""}`),
     deliver: (p, t, from, text) => step("deliver", `deliver ${t}: ${text}`),
-    close: (p, t) => step("close", `close ${t}`),
+    close: async (p, t) => { await step("close", `close ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; },
     end: async (p, t) => { await step("end", `end ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; return `Closed the session of ${t}`; },
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,

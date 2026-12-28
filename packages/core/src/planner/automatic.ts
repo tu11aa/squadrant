@@ -7,7 +7,7 @@ import type { TaskView } from "./engine.js";
 export const MAX_ANSWERS = 3;
 export const AUTO_ANSWER = "Take the option you recommend, and go on.";
 /** t35: built on the planner's reading and finished: only the operator says if that is what they meant. */
-export const waitsForThem = (t: PlannerTask) => !!t.unsure && !!t.finished && !t.finishing;
+export const waitsForThem = (t: PlannerTask) => !!t.unsure && !!t.finished && !t.finishing && !t.more;
 
 export interface AutoInput {
   /** The goals of one scope that may go, in the order of the run. */

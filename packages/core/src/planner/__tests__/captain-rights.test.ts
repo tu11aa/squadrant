@@ -80,8 +80,9 @@ describe("a captain and its own cards (#1304)", () => {
     const x = plan("1", "2");
     x.act({ type: "task.drop", id: "t1" });
     x.act({ type: "task.reopen", id: "t1" }, by);
-    expect(x.get("t1").closing).toBeUndefined();
+    expect(x.get("t1").closing).toBeDefined(); // it closes after its turn (#1318), unless it goes on
     x.act({ type: "task.move", id: "t1", to: "planning" }, by);
+    expect(x.get("t1").closing).toBeUndefined();
     expect(x.get("t1")).toMatchObject({ stage: "planning", messages: expect.not.arrayContaining([expect.objectContaining({ state: "pending" })]) });
     expect(x.get("t1").setup).toBeUndefined();
     for (const k of x.kids) { expect(x.get(k).stage).toBe("backlog"); x.act({ type: "task.start", id: k }, by); expect(x.get(k).stage).toBe("progress"); }

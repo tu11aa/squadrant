@@ -32,11 +32,18 @@ describe("the planner hook", () => {
     expect(await run("pre-tool-use", {}, crew)).toEqual({ out: "", kept: [], calls: [], config: 0 });
   });
   it("reports a prompt, and reminds after a resume or a compact but not at the first start", async () => {
-    expect(await run("prompt-submit", { prompt: "go" }, crew)).toMatchObject({ kept: [{ kind: "prompted", project: "alpha", crewTaskId: "c1", text: "go" }], calls: [{ kind: "planner-inbox" }] });
+    expect(await run("prompt-submit", { prompt: "go" }, crew)).toMatchObject({ kept: [{ kind: "prompted", project: "alpha", crewTaskId: "c1", text: "go" }], calls: [{ kind: "planner-inbox", project: "alpha", crewTaskId: "c1" }] });
     expect((await run("prompt-submit", { prompt: "go" }, captain)).kept).toEqual([{ kind: "prompted", project: "alpha", task: "t1", text: "go" }]);
     expect(await run("session-start", { source: "compact" }, captain)).toMatchObject({ out: "You hold task t1" });
     expect(await run("session-start", { source: "startup" }, captain)).toMatchObject({ out: "", calls: [] });
     expect((await run("prompt-submit", { prompt: "x", agent_id: "a" }, captain)).kept).toEqual([]);
+  });
+  it("gives the session what the record answers to words that reached it, and to nothing else (#1318)", async () => {
+    expect((await run("prompt-submit", { prompt: "one more thing" }, captain)).out).toBe("You hold task t1");
+    expect((await run("dialog-answered", { tool_name: "AskUserQuestion", tool_response: { answers: { "Which?": "both" } } }, captain)).out).toBe("You hold task t1");
+    expect(await run("stop", {}, captain)).toMatchObject({ out: "", calls: [{ kind: "planner-inbox" }] });
+    const old = await plannerHook("prompt-submit", { prompt: "x" }, captain as NodeJS.ProcessEnv, async () => ({ ok: true }), () => true, mkdtempSync(join(tmpdir(), "hook-")));
+    expect(old).toBe("");
   });
   it("reports a prompt the session schedules for itself, and no other tool call", async () => {
     expect((await run("pre-tool-use", { tool_name: "ScheduleWakeup", tool_input: { prompt: "check again" } }, captain)).kept).toEqual([{ kind: "scheduled", project: "alpha", task: "t1", text: "check again" }]);

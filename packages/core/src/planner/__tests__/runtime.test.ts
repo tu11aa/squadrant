@@ -28,7 +28,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     start: (p, t) => step("start", `start ${t}`),
     resume: (p, t, m) => step("resume", `resume ${t}: ${m ?? ""}`),
     deliver: (p, t, from, text) => step("deliver", `deliver ${t}: ${text}`),
-    close: (p, t) => step("close", `close ${t}`),
+    close: async (p, t) => { await step("close", `close ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; },
     end: async (p, t) => { await step("end", `end ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; return `Closed the session of ${t}`; },
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
@@ -211,9 +211,8 @@ describe("starting a card whose session was closed (#1325)", () => {
     const a = setup();
     await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
     a.s.activity[pane] = "idle";
-    await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick(); await a.tick();
-    a.s.activity[pane] = "ended";
-    await a.act({ type: "task.close-session", id: "t1" }); await a.tick();
+    await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick();
+    expect(a.s.calls.at(-1)).toBe("close t1");
     expect(a.task("t1")).toMatchObject({ column: "backlog", light: "closed" });
     a.s.calls.length = 0;
     return a;
@@ -402,15 +401,16 @@ describe("messages to a session", () => {
     expect(a.task("t1").messages.at(-1)!.state).toBe("delivered");
   });
 
-  it("a session asked to stop is stopped once its turn after the message has ended", async () => {
+  it("a session asked to stop is stopped and closed once its turn after the message has ended", async () => {
     const a = await running();
     await a.act({ type: "task.move", id: "t1", to: "backlog" });
     await a.tick(); await a.tick();
     expect(a.task("t1").facts).toContain("stopping");
+    expect(a.s.calls).not.toContain("close t1");
     a.s.activity[taskPaneKey("alpha", "t1")] = "idle";
     await a.tick();
-    expect(a.task("t1")).toMatchObject({ stage: "backlog", facts: [] });
-    expect(a.s.calls.some((c) => c.startsWith("close"))).toBe(false);
+    expect(a.task("t1")).toMatchObject({ stage: "backlog", facts: [], light: "closed" });
+    expect(a.s.calls.filter((c) => c === "close t1")).toHaveLength(1);
   });
 });
 
