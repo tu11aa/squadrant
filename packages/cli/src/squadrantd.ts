@@ -3,7 +3,7 @@
 // concrete class instantiation and the launchd entry guard.
 import "./lib/suppress-sqlite-warning.js";
 import { homedir } from "node:os";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { buildContext, tickKnowledgeSchedule, maybeRunProfileBridge, bootProfileBridge } from "@squadrant/core";
@@ -408,7 +408,9 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   if (!process.env.VITEST) {
     // t35: a step of done.yaml runs this CLI, not whichever 'squadrant' is on the PATH (a dev daemon's least of all).
     process.env.SQUADRANT_CLI = CLI_BIN;
-    ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, projects: () => loadConfigOrLastGood().projects });
+    // t57: a daemon that runs from a checkout is no build: its version says nothing about its commit.
+    const version = SELF_PATH.includes(`${sep}node_modules${sep}`) ? { running: PKG_VERSION, installed: readPkgVersion } : undefined;
+    ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, ...(version ? { version } : {}), projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
     // Build ONLY when the operator has opted in. This used to run unconditionally,

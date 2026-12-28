@@ -33,6 +33,13 @@ describe("the check on finished work", () => {
     expect(await r.check({})).toEqual({ at: 1, code: false, cwd: r.wt, sha: expect.any(String) });
     expect(await checkFinished({ cwd: r.dir, root: r.root, child: false, claim: {}, policy: "warn", workflow: true, prOf: async () => undefined, now: 1 })).toMatchObject({ code: false });
   });
+  it("wants of the live check of a goal that something was looked at, and nothing else (t57)", async () => {
+    const r = repo({ verify: true }); r.commit(); writeFileSync(join(r.wt, "new"), "x");
+    expect(await r.check({ liveCheck: r.live }, { checksGoal: true })).toEqual({ at: 1, code: false, cwd: r.wt, liveCheck: r.live });
+    expect(await r.check({ noLiveCheck: "nothing runs here" }, { checksGoal: true })).toMatchObject({ code: false, noLiveCheck: "nothing runs here" });
+    await expect(r.check({}, { checksGoal: true })).rejects.toThrow("No live check");
+    await expect(r.check({ liveCheck: "/nowhere" }, { checksGoal: true })).rejects.toThrow("/nowhere does not exist");
+  });
   it("says what it found for work that is all there", async () => {
     const r = repo({ verify: true });
     const sha = r.commit(); r.evidence(sha);

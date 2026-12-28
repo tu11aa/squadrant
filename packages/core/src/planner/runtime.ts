@@ -1,5 +1,6 @@
 // #1298: what the daemon does with the records: carries out the engine's effects, delivers messages, watches
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -18,6 +19,8 @@ import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
 import { createPatrol } from "./patrol-run.js";
+import type { PlanReviewResult } from "./plan-review.js";
+import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
@@ -78,6 +81,12 @@ export interface PlannerHost {
   notice(project: string, task: string | undefined, text: string): Promise<void>;
   /** Patrol's "Run now": start a run that looks at everything. */
   patrolNow?(): void;
+  /** t57: the shell line that has a fresh agent read the plan of a card and prints what it says. */
+  planReviewCommand?(project: string, task: string): string;
+  /** The commit a merged pull request became in its base. */
+  mergeCommit?(url: string): Promise<string | undefined>;
+  /** The version of the project's product that is installed on this machine and the one that runs, where the host knows it. */
+  builds?(root: string): { installed?: string; running?: string } | undefined;
 }
 
 export interface PlannerDeps {
@@ -126,6 +135,8 @@ const PICKUP_TIMEOUT_MS = 2 * 60_000;
 const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
+/** t57: a little over what the reviewer itself has, so that it says why it stopped. */
+const PLAN_REVIEW_MS = 20 * 60_000;
 /** The base and the branch changed the same files: no step may run on that. */
 class Conflicted extends Error {
   constructor(base: string, readonly conflict: Conflict) { super(conflictSays(base, conflict)); }
@@ -248,7 +259,9 @@ export function createPlanner(deps: PlannerDeps) {
   });
   const { internal } = engine;
   const auto = createAutoRun({
-    saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked,
+    saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked, checkGoalLive: internal.checkGoalLive,
+    reviewPlan, planReviewing: internal.planReviewing, planReviewOff: internal.planReviewOff,
+    planReviewed: (project, id, plan, r) => { for (const e of internal.planReviewed(project, id, plan, r)) carryOut(e); },
     askCommander: (project, text) => forget(deps.toCommander(project, text), `asking the commander for a goal check in ${project}`),
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
@@ -691,6 +704,25 @@ export function createPlanner(deps: PlannerDeps) {
   let leaving = false;
   const runsDir = (t: PlannerTask) => join(deps.stateRoot, "_planner", t.project, "runs", t.id);
 
+  /** One log per try: a retry must not write over what the failed one said. */
+  function newLog(t: PlannerTask, name: string): string {
+    let file = join(runsDir(t), `${name}.log`);
+    for (let n = 2; existsSync(file); n++) file = join(runsDir(t), `${name}-${n}.log`);
+    return file;
+  }
+
+  /** t57: the reviewer is a sub-process with a time limit, like a patrol; its last word is one line of JSON. */
+  async function reviewPlan(t: PlannerTask, signal: AbortSignal): Promise<PlanReviewResult> {
+    const command = deps.host()?.planReviewCommand?.(t.project, t.id);
+    if (!command) throw new Error("the daemon has no way to ask a reviewer");
+    const logFile = newLog(t, "plan");
+    const cwd = t.holder?.cwd && existsSync(t.holder.cwd) ? t.holder.cwd : deps.config().projects[t.project].path;
+    await runCommand(command, { cwd, env: {}, timeoutMs: PLAN_REVIEW_MS, logFile, signal });
+    const line = readFileSync(logFile, "utf-8").split("\n").reverse().find((l) => l.startsWith('{"planReview"'));
+    if (!line) throw new Error("the reviewer printed no answer");
+    return (JSON.parse(line) as { planReview: PlanReviewResult }).planReview;
+  }
+
   /** What the commands know about the task. Only ever variables: a title is never part of a command. */
   function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Record<string, string> {
     // Without a text both stay empty: the title of a task is private.
@@ -719,6 +751,7 @@ export function createPlanner(deps: PlannerDeps) {
         deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
         // What it merged may be in the way of work that waits for the operator.
         forget(checkConflicts(project), `looking for conflicts in ${project}`);
+        forget(lookWhere(), "looking up where the work is");
       } else if (ended) drive(project, id, now); // a "done" that was said before goes on
       return;
     }
@@ -756,10 +789,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
-    // One log per try: a retry must not write over what the failed one said.
-    const logName = `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`;
-    let logFile = join(runsDir(t), `${logName}.log`);
-    for (let n = 2; existsSync(logFile); n++) logFile = join(runsDir(t), `${logName}-${n}.log`);
+    const logFile = newLog(t, `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`);
     const failed = async (e: Error) => {
       if (stop.signal.aborted) return;
       const c = t.finished?.check;
@@ -804,7 +834,7 @@ export function createPlanner(deps: PlannerDeps) {
     try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* a file that cannot be read stops Done, not the report */ }
     const parent = parentOf(t);
     return checkFinished({
-      root, claim, workflow, pre, ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
+      root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
       ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
       prOf: async (cwd) => deps.host()?.prFacts?.(cwd),
     });
@@ -891,6 +921,52 @@ export function createPlanner(deps: PlannerDeps) {
         }
       }
     } finally { checkingConflicts = false; }
+  }
+
+  /** t57: what the project itself says runs on this machine. */
+  function runningOf(project: string, root: string): Promise<string | undefined> {
+    let command: string | undefined;
+    try { command = loadWorkflow(deps.docsRoot, project)?.running; } catch { /* said on the board */ }
+    if (!command) return Promise.resolve(undefined);
+    return new Promise((done) => {
+      execFile("/bin/sh", ["-c", command], { cwd: root, timeout: 20_000 }, (err, out) => {
+        if (err) deps.log(`planner: 'running' of ${project}: ${err.message.split("\n")[0]}`);
+        done((!err && out.trim().split("\n").at(-1)?.trim()) || undefined);
+      });
+    });
+  }
+  const mergeCommits = new Map<string, string>();
+  async function mergeCommit(url: string): Promise<string | undefined> {
+    const known = mergeCommits.get(url) ?? await deps.host()?.mergeCommit?.(url).catch(() => undefined);
+    if (known) mergeCommits.set(url, known);
+    return known;
+  }
+  /** One look at a time; a Done that goes through meanwhile is looked up right after. */
+  let looking: Promise<void> | undefined, lookAgain = false;
+  /** t57: where the work of the open goals of the run is: merged, in a build, running here. Never decides anything. */
+  function lookWhere(): Promise<void> {
+    if (looking) { lookAgain = true; return looking; }
+    looking = (async () => {
+      do { lookAgain = false; await lookOnce(); } while (lookAgain && !leaving);
+    })().finally(() => { looking = undefined; });
+    return looking;
+  }
+  async function lookOnce(): Promise<void> {
+    for (const scope of new Set(projects().map(scopeOf))) {
+      const names = projects().filter((p) => scopeOf(p) === scope);
+      const ids = store.goals(scope).filter((g) => g.state === "open" && g.run?.goAt).map((g) => g.id);
+      const cards = names.flatMap((p) => store.list(p)).filter((t) => t.goal && ids.includes(t.goal) && t.stage === "done" && t.finished?.check?.code);
+      const found: WhereCard[] = [];
+      for (const p of new Set(cards.map((t) => t.project))) {
+        const root = deps.config().projects[p].path, here = deps.host()?.builds?.(root);
+        const running = (await runningOf(p, root)) ?? here?.running;
+        found.push(...await whereCards({ root, cards: cards.filter((t) => t.project === p), mergeCommit, ...(here?.installed ? { installed: here.installed } : {}), ...(running ? { running } : {}) }));
+      }
+      for (const id of ids) {
+        const its = found.filter((c) => cards.some((t) => t.goal === id && t.project === c.project && t.id === c.id));
+        if (its.length && internal.whereIs(its[0].project, id, { at: deps.now(), rows: whereRows(its, its[0].project) })) auto.rewrite(its[0].project);
+      }
+    }
   }
 
   function board(only?: string[]): PlannerBoard {
@@ -1052,7 +1128,7 @@ export function createPlanner(deps: PlannerDeps) {
       forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
     }
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
-    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs(), "checking pull requests"); forget(checkConflicts(), "looking for conflicts"); }
+    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs().then(lookWhere), "checking pull requests"); forget(checkConflicts(), "looking for conflicts"); }
   }
 
   // ── requests ───────────────────────────────────────────────────────────────
@@ -1112,7 +1188,7 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, writeLog, quietPrs,
+    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, lookWhere, writeLog, quietPrs,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     /** t35: what the Settings tab shows of a project besides the board. */
     async settings(project: unknown): Promise<PlannerSettingsView> {

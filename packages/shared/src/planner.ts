@@ -208,6 +208,22 @@ export interface PlannerPatrolView {
   last?: { found: number; repaired: number; left: PlannerPatrolLeft[] };
 }
 
+/**
+ * t57: a fresh agent reads a plan before automatic mode accepts it. `plan`: the `at` of the plan it read. `failed` and
+ * `missed` count over the plans of the card, until one is accepted or the operator does something with it.
+ */
+export interface PlannerPlanReview {
+  plan: number;
+  /** `missed`: the reviewer gave no answer; it is asked again. `operator`: only they may accept this one. */
+  state: "running" | "passed" | "failed" | "missed" | "operator";
+  at: number;
+  failed: number;
+  missed: number;
+  /** Which agent and model. */
+  by?: string;
+  findings?: string[];
+}
+
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
   id: string;
@@ -236,6 +252,7 @@ export interface PlannerTask {
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
   plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
+  planReview?: PlannerPlanReview;
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
@@ -261,6 +278,8 @@ export interface PlannerTask {
   /** t35: when the work is finished, in the operator's words. */
   doneWhen?: string;
   unsure?: PlannerUnsure;
+  /** t57: this card is the live check of its whole goal, made by automatic mode when the other cards were done. */
+  checksGoal?: true;
   /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
   preLeft?: true;
   /**
@@ -327,10 +346,15 @@ export interface PlannerGoalRun {
   /** The wait was over and there was no plan to run. */
   noPlanAt?: number;
   checkAsked?: number;
+  where?: PlannerWhere;
   check?: { verdict: PlannerVerdict; text: string; at: number };
   /** Only on the board: when the safer plan starts. */
   waitsUntil?: number;
 }
+/** t57: where the work of a goal's cards is, as last looked up. */
+export interface PlannerWhere { at: number; rows: PlannerWhereRow[] }
+/** One of the three facts over all cards of a goal, in words. `state`: unknown when none is there and some could not be looked up. */
+export interface PlannerWhereRow { what: "Merged" | "In a build" | "Running on this machine"; has: number; of: number; state: "yes" | "part" | "no" | "unknown"; says: string }
 export type PlannerVerdict = "met" | "partly" | "not met";
 
 export interface PlannerGoal {
@@ -373,14 +397,14 @@ export type PlannerEventKind =
   | "report.asked-for" | "report.missing"
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
-  | "plan.ready" | "plan.accepted" | "plan.revise"
+  | "plan.ready" | "plan.accepted" | "plan.revise" | "plan.reviewed"
   | "report.finished" | "report.gave-up" | "report.refused" | "report.taken-back"
   | "workflow.started" | "workflow.step" | "workflow.failed" | "workflow.sent-back"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed"
-  | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
+  | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.live-check" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
   | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved"
   | "patrol.ran" | "patrol.repaired" | "patrol.failed";
@@ -615,14 +639,17 @@ export interface PlannerRunReport {
   goals: {
     id: string; text: string; state: PlannerGoalState; note?: string;
     done: (PlannerReportRow & { pr?: { url: string; state: string; number?: number }; did?: string })[];
-    /** `plan`: an accepted plan; else a choice its session recorded. */
-    decided: (PlannerReportRow & { at: number; plan?: string } & Partial<Omit<PlannerDecision, "at">>)[];
+    /** `plan`: an accepted plan (`review`: who read it before); else a choice its session recorded. */
+    decided: (PlannerReportRow & { at: number; plan?: string; review?: string } & Partial<Omit<PlannerDecision, "at">>)[];
     waits: (Says & { where?: string })[];
     rest: Says[]; unchecked: Says[]; patrol: Says[];
     /** Cards with a step that failed, or whose work was sent back; `what`: each of those in words. */
     redone: (PlannerReportRow & { sentBack: number; what: string[] })[];
     /** Cards that a session of one of the goal's cards created (crews' own cards are not among them). */
     filed: Says[];
+    /** t57: the live check of the whole goal. `evidence`: the folder or report of the run. */
+    live?: Partial<PlannerReportRow> & { says: string; evidence?: string };
+    where?: PlannerWhere;
     /** Without a verdict it was asked for and is not there yet. */
     check?: { verdict?: PlannerVerdict; text: string };
   }[];
@@ -683,3 +710,7 @@ export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === 
 export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
 /** The step of the Done workflow that its session works on now. */
 export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
+/** The review of the plan that waits now; one of an earlier plan does not count for it. */
+export const reviewOf = (t: PlannerTask): PlannerPlanReview | undefined => (t.planReview?.plan === t.plan?.at ? t.planReview : undefined);
+/** Its plan waits and the review of it runs or is tried again: nothing is asked of the operator, nor of its session. */
+export const planInReview = (t: PlannerTask): boolean => t.stage === "planning" && !!t.plan && !t.plan.acceptedAt && !t.more && !t.parked && ["running", "missed"].includes(reviewOf(t)?.state ?? "");

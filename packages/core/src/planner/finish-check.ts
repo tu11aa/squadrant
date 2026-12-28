@@ -16,6 +16,8 @@ export interface FinishInput {
   root: string;
   /** A captain's crew: the live check and the pull request are its captain's. */
   child: boolean;
+  /** t57: the card is the live check of its goal: what it saw counts, whatever lies in its worktree. */
+  checksGoal?: boolean;
   claim: PlannerClaim;
   policy: VerifyGatePolicy;
   /** Does the project run steps of its own, before review or at Done? Only then is a pull request's text needed. `base`: what its file names. */
@@ -123,9 +125,18 @@ export class NotFinished extends Error {
   constructor(readonly missing: string[]) { super(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`); }
 }
 
+const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
+const notThere = (path: string) => `The live check ${path} does not exist.`;
+
 export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const { claim } = i;
   const cwd = claim.worktree ? resolve(claim.worktree) : i.cwd ?? i.root;
+  if (i.checksGoal) {
+    const path = claim.liveCheck && resolve(cwd, claim.liveCheck);
+    if (path && !existsSync(path)) throw new NotFinished([notThere(path)]);
+    if (!path && !claim.noLiveCheck) throw new NotFinished([NO_LIVE_CHECK]);
+    return { at: i.now, code: false, cwd, ...(path ? { liveCheck: path } : { noLiveCheck: claim.noLiveCheck }) };
+  }
   if (claim.worktree) {
     const [mine, its] = await Promise.all([i.root, cwd].map((d) => git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")));
     if (!its || its !== mine) throw new Error(`refused: ${cwd} is no worktree of this project`);
@@ -161,14 +172,14 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   if (!i.child) {
     if (claim.liveCheck) {
       const path = resolve(top, claim.liveCheck);
-      if (!existsSync(path)) missing.push(`The live check ${path} does not exist.`);
+      if (!existsSync(path)) missing.push(notThere(path));
       else {
         check.liveCheck = path;
         const committed = Number(await git(top, "log", "-1", "--format=%ct")) * 1000;
         if (committed > writtenAt(path) + 1000) check.liveCheckOlder = true;
       }
     } else if (claim.noLiveCheck) check.noLiveCheck = claim.noLiveCheck;
-    else missing.push("No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.");
+    else missing.push(NO_LIVE_CHECK);
 
     let pr: PrFacts | undefined;
     try { pr = await i.prOf(top); } catch (e) { if (!i.pre) missing.push(`${(e as Error).message}. Try again in a moment.`); }

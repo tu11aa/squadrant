@@ -144,6 +144,8 @@ setInterval(function(){[].forEach.call(document.querySelectorAll('[data-left]'),
 setInterval(function(){if(!document.hidden){if(S.view==='settings')readSets();else if(S.view==='report')readReport();}},10000);
 
 // ── the report ──
+var WHERE={yes:function(w){return whereB('good','check',w.has+' of '+w.of);},part:function(w){return whereB('warn','clock',w.has+' of '+w.of);},no:function(w){return whereB('warn','clock','0 of '+w.of);},unknown:function(){return whereB('','hand','not known');}};
+function whereB(c,i,t){return '<span class="b '+c+'">'+ic(i,12)+t+'</span>';}
 function readReport(){if(S.view!=='report'||!M||!M.groups.length)return Promise.resolve();var s=V.group;
  return get('report/'+encodeURIComponent(s)).then(function(r){S.reports[s]=r;render();},function(e){S.reports[s]={error:e.message};render();});}
 function reportHtml(){var R=S.reports[V.group];
@@ -158,13 +160,15 @@ function reportHtml(){var R=S.reports[V.group];
   '<div class="tiles" data-k="rep:tiles">'+[['done','var(--good)','card done','cards done'],['decided','var(--f-records)','choice made for you','choices made for you'],['waits','var(--warn)','card waits for you','cards wait for you'],['unchecked','var(--f-unsorted)','card not fully checked','cards not fully checked']].map(function(t){var n=sum(t[0]);return '<div class="tile" style="--c:'+t[1]+'"><b>'+n+'</b><span>'+(n===1?t[2]:t[3])+'</span></div>';}).join('')+'</div>'+
   G.map(function(g){return '<section class="sec" data-k="rep:'+esc(g.id)+'"><h2><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+'</h2>'+(g.note?'<p class="hint">'+esc(g.note)+'</p>':'')+
    part('Done','var(--good)',g.done.map(function(x){return row(x,p(x.did));}))+
-   part('Decided for you','var(--f-records)',g.decided.map(function(x){return row(x,x.plan?p('Its plan was accepted: '+x.plan):'<dl><dt>The choice</dt><dd>'+esc(x.choice)+'</dd><dt>Picked</dt><dd>'+esc(x.picked)+'</dd><dt>Why</dt><dd>'+esc(x.why)+'</dd>'+(x.undo?'<dt>Undo</dt><dd>'+esc(x.undo)+'</dd>':'')+'</dl>');}))+
+   part('Decided for you','var(--f-records)',g.decided.map(function(x){return row(x,x.plan?p('Its plan was accepted'+(x.review?' after a review by '+x.review:'')+': '+x.plan):'<dl><dt>The choice</dt><dd>'+esc(x.choice)+'</dd><dt>Picked</dt><dd>'+esc(x.picked)+'</dd><dt>Why</dt><dd>'+esc(x.why)+'</dd>'+(x.undo?'<dt>Undo</dt><dd>'+esc(x.undo)+'</dd>':'')+'</dl>');}))+
    ((g.redone||[]).length?part('Failed and sent back','var(--warn)',g.redone.map(function(x){return row(x,p(x.sentBack?'Sent back '+plural(x.sentBack,'time')+'.':'Not sent back.')+x.what.map(p).join(''));})):'')+
    ((g.filed||[]).length?part('Cards the sessions filed','var(--f-plans)',g.filed.map(function(x){return row(x,p(x.says));})):'')+
    part('Waiting for you','var(--warn)',g.waits.map(function(x){return row(x,p(x.says)+(x.where?'<p>Answer in '+esc(x.where)+'</p>':''));}))+
    (g.rest.length?part(r.endedAt?'Not started, or still at work':'At work, or still to come','var(--f-plans)',g.rest.map(function(x){return row(x,p(x.says));})):'')+
    part('Not checked','var(--f-unsorted)',g.unchecked.map(function(x){return row(x,p(x.says));}))+
    part('Patrol','var(--f-short)',(g.patrol||[]).map(function(x){return row(x,p(x.says));}))+
-   part('Goal check','var(--f-plans)',g.check?['<div class="ri">'+(g.check.verdict?'<div class="hd"><b>'+esc(g.check.verdict)+'</b></div>':'')+p(g.check.text)+'</div>']:['<div class="ri"><p>It was not made.</p></div>'])+
+   (g.live?part('Live check of the whole goal','var(--good)',[(g.live.id?row:function(_,h){return '<div class="ri">'+h+'</div>';})(g.live,p(g.live.says)+(g.live.evidence?'<p>Evidence: <span class="mono">'+esc(g.live.evidence)+'</span></p>':''))]):'')+
+   (g.where?part('Where the work is, looked up '+whenAt(g.where.at),'var(--f-records)',g.where.rows.map(function(w){return '<div class="ri"><div class="hd"><b>'+esc(w.what)+'</b>'+WHERE[w.state](w)+'</div>'+p(w.says)+'</div>';})):'')+
+   part('Goal check, read by an agent','var(--f-plans)',g.check?['<div class="ri">'+(g.check.verdict?'<div class="hd"><b>'+esc(g.check.verdict)+'</b></div>':'')+p(g.check.text)+'</div>']:['<div class="ri"><p>It was not made.</p></div>'])+
    (g.state==='open'?'<p class="yours">The goal is not marked reached: that is yours.</p>':'')+'</section>';}).join('')+'</div>';}
 `;

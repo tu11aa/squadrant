@@ -106,6 +106,8 @@ function hiddenWaiting(m,v,o,col){
   }).length;
 }
 
+/** t57: automatic mode has a fresh agent read the plan before it accepts it. */
+function underReview(c){var r=c.planReview;return !!r&&c.stage==='planning'&&!!c.plan&&!c.plan.acceptedAt&&!c.more&&r.plan===c.plan.at&&(r.state==='running'||r.state==='missed');}
 /** The one light: its words, its colour, and if it is alive. */
 function lamp(c){
   if(c.setup){
@@ -122,6 +124,7 @@ function lamp(c){
     if(c.waiting.kind==='parked')return ['Parked','var(--warn)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
+  if(underReview(c))return ['Plan in review','var(--f-plans)',1];
   if(c.finishing&&c.finishing.phase==='pre'&&!c.more)return ['Before review','var(--f-plans)',1];
   if(c.fixing&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];

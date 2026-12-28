@@ -13,6 +13,8 @@ const goal = (id: string, o: object = {}) => ({ id, scope: "group:shop", text: `
 const FILE = { path: "/docs/alpha/done.yaml", text: "done:\n  - run: x\n", pre: [], done: [{ name: "x" }] };
 const SETS = { settings: { sessions: 3, waitMinutes: 15, keepAwake: true, patrolMinutes: 30 }, mac: true, power: { onBattery: false, percent: 90 }, file: FILE };
 
+const WHERE = { at: NOW, rows: [{ what: "Merged", has: 2, of: 2, state: "yes", says: "In develop: t1, t2." }, { what: "In a build", has: 1, of: 2, state: "part", says: "In v1: t1." }, { what: "Running on this machine", has: 0, of: 2, state: "unknown", says: "Not known." }] };
+
 function page(o: { projects?: object[]; tasks?: object[]; goals?: object[]; more?: object; sets?: object; report?: object; reply?: (a: Any) => object } = {}) {
   const board = { at: NOW, today: "2026-12-24", projects: o.projects ?? [{ name: "alpha", scope: "group:shop", commander: "idle" }], tasks: o.tasks ?? [], goals: o.goals ?? [], loose: [], ...o.more };
   const el = (x: object = {}): Any => ({ childNodes: [], focus() {}, ...x });
@@ -149,5 +151,30 @@ describe("the report", () => {
     const y = page({ tasks: [card("t1")], report: { run: { scope: "group:shop", project: "alpha", startedAt: NOW - 1000, endedAt: NOW, report: "/r.md" }, pauses: [], goals: [{ id: "g1", text: "goal", state: "open", done: [{ ...it1, pr: { url: "https://x/pull/1", number: 1, state: "merged" }, did: "Merge" }], decided: [{ ...it1, choice: "Colour", picked: "blue", why: "best", undo: "one line" }], waits: [], rest: [], unchecked: [{ ...it1, says: "no live check" }], check: { verdict: "partly", text: "half" }, redone: [{ ...it1, sentBack: 2, what: ["Review failed: <leak>"] }], filed: [{ project: "alpha", id: "t2", title: "later", says: "filed by t1" }] }] } });
     await y.open("report"); const h = y.html();
     expect(h).toMatch(/<b>1<\/b><span>card done<\/span>[^]*<b>1<\/b><span>choice made for you/); expect(h).toMatch(/card &lt;1&gt;[^]*#1 merged[^]*Merge/); expect(h).toMatch(/Picked<\/dt><dd>blue[^]*Undo<\/dt><dd>one line/); expect(h).toMatch(/partly[^]*half/); expect(h).toMatch(/Failed and sent back[^]*Sent back 2 times\.[^]*&lt;leak&gt;[^]*Cards the sessions filed[^]*filed by t1/); expect(h).toContain("The goal is not marked reached: that is yours.");
+  });
+  it("shows who read a plan, the live check of the goal with its evidence, and where the work is", async () => {
+    const t = { project: "alpha", id: "t1", title: "one" };
+    const goalOf = (o: object) => ({ run: { scope: "group:shop", project: "alpha", startedAt: NOW - 1000 }, pauses: [], goals: [{ id: "g1", text: "goal", state: "open", done: [], decided: [{ ...t, at: 1, plan: "this way", review: "claude opus" }], waits: [], rest: [], unchecked: [], ...o }] });
+    const x = page({ report: goalOf({ live: { project: "alpha", id: "t9", title: "Live check", says: "all lines <hold>", evidence: "/live/run" }, where: WHERE }) });
+    await x.open("report"); const h = x.html();
+    expect(h).toContain("Its plan was accepted after a review by claude opus: this way");
+    expect(h).toMatch(/Live check of the whole goal[^]*t9[^]*all lines &lt;hold&gt;[^]*Evidence: [^]*\/live\/run/);
+    expect(h).toMatch(/Where the work is, looked up today[^]*Merged<\/b><span class="b good">[^]*2 of 2[^]*In a build<\/b><span class="b warn">[^]*1 of 2[^]*Running on this machine<\/b><span class="b ">[^]*not known/);
+    const y = page({ report: goalOf({ live: { says: "Not made: it comes when all cards are done" } }) });
+    await y.open("report"); expect(y.html()).toContain("Not made: it comes when all cards are done"); expect(y.html()).not.toContain("undefined");
+  });
+});
+
+describe("the goal on the board (t57)", () => {
+  it("shows where its work is beside 'Mark reached', and nothing when it was never looked up", () => {
+    const run = { at: 1, place: 0, goAt: 1, by: {} };
+    const x = page({ goals: [goal("g1", { allDone: true, done: 1, run: { ...run, where: WHERE } }), goal("g2", { run })] });
+    expect(x.html()).toMatch(/class="gw"[^]*merged 2\/2[^]*in a build 1\/2[^]*runs here \?[^]*Mark reached/);
+    expect(x.html().match(/class="gw"/g)).toHaveLength(1);
+  });
+  it("a plan that is being read says so and does not ask for a yes", () => {
+    const t = card("t1", { stage: "planning", column: "planning", light: "idle", plan: { note: "x", at: 5 }, planReview: { plan: 5, state: "running", at: 6, failed: 0, missed: 0 } });
+    expect(page({ tasks: [t] }).html()).toContain("Plan in review");
+    expect(page({ tasks: [{ ...t, planReview: undefined }] }).html()).not.toContain("Plan in review");
   });
 });

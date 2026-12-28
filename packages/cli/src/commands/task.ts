@@ -11,7 +11,7 @@ import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, planner
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
 import { plannerFind } from "../lib/planner-find.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
-import { taskReview } from "../lib/task-review.js";
+import { planReview, taskReview } from "../lib/task-review.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -197,6 +197,8 @@ const hidden = (usage: string, run: (project: string, id: string, extra: string)
     if (typeof out === "string") await new Promise<void>((r) => process.stdout.write(`${out}\n`, () => r()));
     process.exit(0);
   });
+// t57: a fresh agent reads the plan of one card. The daemon reads the line.
+hidden("_review-plan <project> <id>", async (p, id) => JSON.stringify({ planReview: await planReview(p, id) }));
 hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));

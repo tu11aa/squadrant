@@ -10,6 +10,7 @@ import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
+import { planInReview } from "./plan-review.js";
 import { ticketsOf } from "./tickets.js";
 import { phaseSays, toldLine } from "./told.js";
 
@@ -92,7 +93,7 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   // While Done is being carried out only a step that was given to the session can need its session, or the operator.
   if (t.finishing && !sessionStep(t) && !more) return undefined;
   if (t.finished?.for === "operator" && !t.finishing && !more) return at("finished", t.unsure ? `${t.finished.note.replace(/\.+$/, "")}. Built on a reading${t.preLeft ? ", local only" : ""}. Unclear: ${t.unsure.why}. Reading: ${t.unsure.reading}` : t.finished.note, t.finished.at);
-  if (t.plan && !t.plan.acceptedAt && t.stage === "planning" && !more) return at("plan", t.plan.note, t.plan.at);
+  if (t.plan && !t.plan.acceptedAt && t.stage === "planning" && !more) return planInReview(t) ? undefined : at("plan", t.plan.note, t.plan.at);
   if (t.parked) return at("parked", t.parked.reason, t.parked.at);
   // A dialog in the tab. A question a crew asked its captain is not one.
   // The crew's record has the words of the dialog; the session's own status only says that there is one.

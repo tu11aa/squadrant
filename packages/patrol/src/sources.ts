@@ -22,6 +22,8 @@ const MAX_LOG_FAULTS = 200;
 const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
   "workflow.failed": { area: "done-steps", first: true },
   "workflow.sent-back": { area: "done-steps", first: true },
+  // Only a review that gave no answer.
+  "plan.reviewed": { area: "done-steps", first: true },
   "setup.failed": { area: "planner", first: true },
   "session.failed": { area: "planner", first: true },
   "chat.failed": { area: "messages", first: true },
@@ -111,7 +113,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       const e = json<{ at: number; task?: string; kind: string; text: string }>(l);
       const kind = e && PLANNER_FAILURES[e.kind];
       if (!e || !kind) continue;
-      if (REPORTED.test(e.text)) continue;
+      if (REPORTED.test(e.text) || (e.kind === "plan.reviewed" && !/: no answer \(try /.test(e.text))) continue;
       // A lost message is lost, whatever its text.
       if (kind.area !== "messages" && (notAFault(e.text) || (kind.area === "done-steps" && WORK_SAID_NO.test(e.text)))) continue;
       seen.push({ entry: { at: e.at, area: kind.area, what: kind.area === "done-steps" ? stepWords(e.text) : e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });

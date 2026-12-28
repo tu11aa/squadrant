@@ -60,7 +60,8 @@ describe("done.yaml", () => {
     ["pre-done: []\ndone:\n  - run: ls", "'pre-done:' must be a list with at least one step"],
     ["pre-done:\n  - run: ls\ndone: 3", "'done:' must be a list with at least one step"],
     ["pre-done:\n  - name: x\ndone:\n  - run: ls", "pre-done step 1: needs one of 'run'"],
-    ["predone:\n  - run: ls", "does not know 'predone'. Known: pre-done, done, base, workflow"],
+    ["predone:\n  - run: ls", "does not know 'predone'. Known: pre-done, done, base, running, workflow"],
+    ["running: 3\ndone:\n  - run: ls", "'running' must be a command"],
   ])("refuses %j", (text, says) => {
     expect(() => load(text)).toThrow(says);
   });

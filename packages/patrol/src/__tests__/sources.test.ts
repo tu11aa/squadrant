@@ -89,6 +89,11 @@ describe("collect", () => {
     add(log, `${at} demo/t1 "A card": reopening its session failed. no such tab`, `${at} reopening demo/t1 failed (no such tab); trying again in 5 s`, `${at} the commander of demo was not told what the patrol found: write failed`, `${at} notice for demo/t1 failed: cmux is gone`);
     expect(run(first.cursors).seen.map((s) => s.entry.what)).toEqual(["Reopening its session failed: no such tab", "planner: notice for demo/t1 failed: cmux is gone"]);
   });
+  it("a review of a plan that gave no answer is a fault, one that turned the plan down is none", () => {
+    const first = run();
+    add(events(), event("plan.reviewed", "Plan reviewed (claude): turned down 1 times. Last: it forgets the tests"), event("plan.reviewed", "Plan reviewed (claude): no answer (try 1 of 3): the agent did not answer in the form it was asked for"));
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, s.entry.what])).toEqual([["done-steps", "Plan reviewed (claude): no answer (try 1 of 3): the agent did not answer in the form it was asked for"]]);
+  });
   it("a step that breaks again and again is one fault, sent back or stopped", () => {
     const first = run();
     add(events(),
