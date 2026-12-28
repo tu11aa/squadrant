@@ -41,11 +41,11 @@ describe("collect", () => {
     add(log, "[squadrantd] 2027-01-01T00:00:00.000Z old sweep failed: x");
     const first = run();
     expect(first.seen).toEqual([]);
-    add(events(), event("workflow.failed", "merge failed: conflict"), event("task.done", "done"), event("message.not-delivered", "a message was not delivered"));
+    add(events(), event("workflow.failed", "Merge failed: ended by SIGKILL"), event("task.done", "done"), event("message.not-delivered", "a message was not delivered"));
     add(log, "[squadrantd] 2027-01-02T00:00:00.000Z sweep started", "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: boom");
     const next = run(first.cursors);
     expect(next.seen.map((s) => [s.entry.area, s.entry.what, !!s.entry.first])).toEqual([
-      ["done-steps", "merge failed: conflict", true],
+      ["done-steps", "Merge failed: ended by SIGKILL", true],
       ["messages", "a message was not delivered", true],
       ["daemon", "sweep failed: boom", false],
     ]);
@@ -55,6 +55,19 @@ describe("collect", () => {
     expect(run(next.cursors).seen).toEqual([]);
   });
 
+  it("a step that broke is a fault at once; a step that said no to the work is none", () => {
+    const first = run();
+    add(events(),
+      event("workflow.sent-back", 'Before review: Review by a fresh agent failed: exit 1: - a.ts:1: wrong / Review failed, 1 finding. Most serious: a.ts:1: wrong. captain "x" was told (failure 1 of 3)'),
+      event("workflow.sent-back", "Done: Merge to develop failed: exit 1: X Pull request a/b#1 is not mergeable: the merge commit cannot be cleanly created."),
+      event("workflow.sent-back", "Before review: Wait for CI failed: exit 1: X Some checks were not successful"),
+      event("workflow.failed", "Push the branch failed: there are other commits than the checked one (6a01cf04). Send it back, so that its work is checked again"),
+      event("workflow.failed", "Merge to develop failed: there is no pull request yet, and no text for one was reported."),
+      event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes. captain \"x\" was told (failure 1 of 3)"));
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, !!s.entry.first, s.entry.what.slice(0, 80)])).toEqual([
+      ["done-steps", true, "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes".slice(0, 80)],
+    ]);
+  });
   it("reads a file that appeared after the first run from its start", () => {
     const first = run();
     add(events(), event("session.failed", "Opening failed: no tab"));

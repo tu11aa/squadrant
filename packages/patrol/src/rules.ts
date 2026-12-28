@@ -10,5 +10,10 @@ export const NOT_A_FAULT = new RegExp([
 
 const CRASHES = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "EvalError", "URIError"]);
 
-export const notAFault = (e: FaultEntry): boolean => NOT_A_FAULT.test(`${e.what} ${e.error?.code ?? ""} ${e.error?.message ?? ""}`);
+/** The words decide only where a program told: a person means it, a lost message is lost whatever its text, and a crash is one (but for how fetch says "offline"). */
+export const notAFault = (e: FaultEntry): boolean => {
+  if (e.said || (e.area === "messages" && e.first)) return false;
+  if (CRASHES.has(e.error?.name ?? "")) return /fetch failed/i.test(e.error!.message);
+  return NOT_A_FAULT.test(`${e.what} ${e.error?.code ?? ""} ${e.error?.message ?? ""}`);
+};
 export const countsAtOnce = (e: FaultEntry): boolean => !!e.first || CRASHES.has(e.error?.name ?? "");

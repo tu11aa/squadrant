@@ -14,19 +14,21 @@ const CREW: PlannerActor = { role: "crew", via: "cli" };
 let root: string;
 let d: PatrolDeps;
 let reported: unknown[];
+let full: boolean;
 let config: SquadrantConfig;
 const now = Date.parse("2027-01-10T12:00:00Z");
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "patrol-actions-"));
   reported = [];
+  full = false;
   config = { projects: {}, defaults: {} } as unknown as SquadrantConfig;
   const faults = createFaults(root);
   faults.add({ at: now, area: "crews", what: "secret crew of beta hung", project: "beta", first: true }, { lines: ["beta internals"] });
   faults.add({ at: now, area: "hooks", what: "alpha hook failed", project: "alpha", first: true }, { lines: ["alpha line"] });
   faults.add({ at: now, area: "daemon", what: "sweep failed", first: true }, { lines: ["line naming beta"] });
   d = {
-    stateRoot: root, now: () => now, config: () => config, report: (r) => { reported.push(r); }, run: vi.fn(async () => ({ found: 0, did: [] })),
+    stateRoot: root, now: () => now, config: () => config, report: (r) => { reported.push(r); return !full; }, run: vi.fn(async () => ({ found: 0, did: [] })),
     switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, forget: () => {}, sync: () => {} },
   };
 });
@@ -55,9 +57,11 @@ describe("what a session may do", () => {
   const id = () => patrolList({}, { by: OP }, d).find((f) => f.area === "daemon")!.id;
   it("every session tells of a fault and starts a run", async () => {
     await patrolAct({ type: "report", what: "the tab went blank", area: "dashboard" }, { by: CREW, project: "alpha" }, d);
-    expect(reported).toEqual([{ area: "dashboard", what: "the tab went blank", project: "alpha", first: true }]);
+    expect(reported).toEqual([{ area: "dashboard", what: "the tab went blank", project: "alpha", first: true, said: true }]);
     await patrolAct({ type: "run" }, { by: CREW }, d);
     expect(d.run).toHaveBeenCalled();
+    full = true;
+    expect(await patrolAct({ type: "report", what: "the tab went blank" }, { by: CREW }, d)).toMatchObject({ ok: false, message: expect.stringMatching(/not saved/) });
     await expect(patrolAct({ type: "report", what: "x", area: "nope" }, { by: CREW }, d)).rejects.toThrow(/area/);
     await expect(patrolAct({ type: "report", what: " " }, { by: CREW }, d)).rejects.toThrow(/what happened/);
   });

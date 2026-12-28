@@ -25,6 +25,14 @@ describe("reportFault", () => {
     expect(entries()).toMatchObject([{ area: "hooks", what: "stop hook failed", project: "p", task: "t1", error: { name: "TypeError", message: "x is undefined" } }]);
   });
 
+  it("says whether it was saved", () => {
+    expect(reportFault({ area: "hooks", what: "x", said: true }, { stateRoot: root })).toBe(true);
+    expect(entries()).toMatchObject([{ said: true }]);
+    const file = path.join(root, "file");
+    fs.writeFileSync(file, "");
+    expect(reportFault({ area: "hooks", what: "y" }, { stateRoot: file })).toBe(false);
+  });
+
   it("does nothing while Patrol is off", () => {
     const config = getDefaultConfig();
     config.defaults.patrol = "off";

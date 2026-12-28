@@ -71,6 +71,14 @@ describe("counting", () => {
 });
 
 describe("evidence", () => {
+  it("is a fault whatever its words: what somebody told, a lost message, a crash", () => {
+    for (const what of ["the board shows offline though the daemon runs", "Patrol says it is off, but it is on", "429 is taken for a rate limit"]) {
+      expect(faults.add({ at: NOW, area: "dashboard", what, first: true, said: true })?.state).toBe("fault");
+    }
+    expect(faults.add({ at: NOW, area: "messages", what: "Message (note) not delivered: 'Fix the rate limit' is closed", first: true })?.state).toBe("fault");
+    expect(faults.add(crash({ error: { name: "TypeError", message: "Cannot read properties of undefined (reading 'offline')" } }))?.state).toBe("fault");
+    expect(faults.add(crash({ error: { name: "TypeError", message: "fetch failed" } }))).toBeUndefined();
+  });
   it("keeps the newest ten occurrences of a fault", () => {
     for (let i = 0; i < 14; i++) faults.add(crash({ at: NOW + i, project: "p" }), { lines: [`line ${i}`] });
     const [f] = faults.all();

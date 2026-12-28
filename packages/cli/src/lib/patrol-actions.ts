@@ -7,7 +7,8 @@ export interface PatrolDeps {
   stateRoot: string;
   now(): number;
   config(): SquadrantConfig;
-  report(r: Parameters<typeof reportFault>[0]): void;
+  /** Gives whether it was saved. */
+  report(r: Parameters<typeof reportFault>[0]): boolean;
   /** Look now, at everything. */
   run(): Promise<RunResult>;
   switch: SwitchDeps;
@@ -61,7 +62,8 @@ export async function patrolAct(a: PatrolAction, w: Who, d: PatrolDeps): Promise
       const area = a.area ?? "commands";
       if (!isFaultArea(area)) throw new Error(`no area '${area}'. One of: ${FAULT_AREAS.join(", ")}`);
       if (off) return { ok: false, message: "Patrol is off, so nothing is collected. The operator can switch it on: squadrant patrol on." };
-      d.report({ area, what: a.what.trim(), ...(w.project ? { project: w.project } : {}), first: true });
+      const saved = d.report({ area, what: a.what.trim(), ...(w.project ? { project: w.project } : {}), first: true, said: true });
+      if (!saved) return { ok: false, message: "It was not saved: Patrol's inbox is full or cannot be written. Look at 'squadrant patrol status', then tell it again." };
       return { ok: true, message: "Told. Patrol takes it up within a minute: squadrant patrol list." };
     }
     case "run": {

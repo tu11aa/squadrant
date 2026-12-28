@@ -20,6 +20,7 @@ const MAX_LOG_FAULTS = 200;
 
 const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
   "workflow.failed": { area: "done-steps", first: true },
+  "workflow.sent-back": { area: "done-steps", first: true },
   "session.failed": { area: "planner", first: true },
   "message.not-delivered": { area: "messages", first: true },
   // The local gate saying no is mostly a red test of the task, so it takes three.
@@ -27,6 +28,9 @@ const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
   "session.ended": { area: "crews" },
   "session.close-failed": { area: "planner" },
 };
+
+/** A step that did its job and said no to the work: findings, a conflict, red checks. Its session solves that. */
+const WORK_SAID_NO = /Review failed, \d+ finding|not mergeable|merge conflict|CONFLICT \(|other commits than the checked one|no pull request yet|checks were not successful|\btests? failed\b/;
 
 const LOG_FAILURE = /\b(?:error|failed|failure|exception|crash(?:ed)?|TypeError|ReferenceError|EACCES|EPERM|ENOENT|EADDRINUSE)\b/i;
 /** Lines that say "error" and are none: waits of the delivery, what the crash handler reports itself, stack frames. */
@@ -98,7 +102,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     for (const l of lines(join(planner, project, "events.jsonl")).fresh) {
       const e = json<{ at: number; task?: string; kind: string; text: string }>(l);
       const kind = e && PLANNER_FAILURES[e.kind];
-      if (e && kind) seen.push({ entry: { at: e.at, area: kind.area, what: e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });
+      if (e && kind && !(kind.area === "done-steps" && WORK_SAID_NO.test(e.text))) seen.push({ entry: { at: e.at, area: kind.area, what: e.text, project, ...(e.task ? { task: e.task } : {}), ...(kind.first ? { first: true } : {}) }, ...version });
     }
   }
 

@@ -23,6 +23,8 @@ export interface FaultReport {
   task?: string;
   /** A lost message, a lost report or a failed step: a fault at the first time. A crash always is. */
   first?: boolean;
+  /** Told by a person or an agent: a fault whatever its words are. */
+  said?: boolean;
 }
 
 /** One file of the inbox. */
@@ -34,6 +36,8 @@ export interface FaultEntry {
   project?: string;
   task?: string;
   first?: boolean;
+  /** Told by a person or an agent: a fault whatever its words are. */
+  said?: boolean;
 }
 
 export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
@@ -113,25 +117,27 @@ function errorOf(e: unknown): FaultEntry["error"] {
 
 /**
  * Put one failure where Patrol finds it. Never throws, needs no daemon, and does nothing while Patrol is off.
+ * Gives whether it was saved.
  */
-export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: () => SquadrantConfig } = {}): void {
+export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: () => SquadrantConfig } = {}): boolean {
   try {
     let on = true;
     try { on = patrolOn((o.config ?? loadConfig)()); } catch { /* a config that cannot be read is itself a reason to collect */ }
-    if (!on) return;
+    if (!on) return false;
     const now = Date.now();
     const error = errorOf(r.error);
     const key = `${r.area}|${r.what}|${error?.message ?? ""}`;
     const seen = told.get(key);
     if (!seen || now - seen.from > 60_000) told.set(key, { from: now, n: 1 });
-    else if (++seen.n > SAME_PER_MINUTE) return;
+    else if (++seen.n > SAME_PER_MINUTE) return false;
     const dir = patrolInbox(o.stateRoot);
     mkdirSync(dir, { recursive: true });
-    if (readdirSync(dir).length >= INBOX_MAX) return;
+    if (readdirSync(dir).length >= INBOX_MAX) return false;
     const entry: FaultEntry = {
       at: now, area: r.area, what: cut(r.what, 500), ...(error ? { error } : {}),
-      ...(r.project ? { project: r.project } : {}), ...(r.task ? { task: r.task } : {}), ...(r.first ? { first: true } : {}),
+      ...(r.project ? { project: r.project } : {}), ...(r.task ? { task: r.task } : {}), ...(r.first ? { first: true } : {}), ...(r.said ? { said: true } : {}),
     };
     writeFileAtomicSync(join(dir, `${now}-${process.pid}-${String(seq++).padStart(5, "0")}.json`), JSON.stringify(entry), 0o600);
-  } catch { /* telling of a fault must never add one */ }
+    return true;
+  } catch { return false; /* telling of a fault must never add one */ }
 }
