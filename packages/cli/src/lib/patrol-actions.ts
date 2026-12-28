@@ -100,7 +100,7 @@ const STATE = { seen: "seen", fault: "a fault", repaired: "repaired by script", 
 export function statusLines(s: PatrolStatus): string {
   const broken = s.areas.filter((a) => a.open).map((a) => `${a.area} ${a.open}`);
   return [
-    `Patrol is ${s.on ? "on" : "off"}. Hanging work is looked for every ${s.everyMinutes} min.`,
+    `Patrol is ${s.on ? "on" : "off"}. ${s.offline ? "No network: hanging work is looked for when it is back." : `Hanging work is looked for every ${s.everyMinutes} min.`}`,
     s.lastRun ? `Last run ${when(s.lastRun.at)}, ${s.lastRun.ms} ms${s.lastRun.did.length ? `: ${s.lastRun.did.join(", ")}` : ""}.` : "No run yet.",
     `${s.open} open fault${s.open === 1 ? "" : "s"}, ${s.seen} seen.${broken.length ? ` By module: ${broken.join(", ")}.` : ""}`,
   ].join("\n");

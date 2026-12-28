@@ -123,7 +123,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
   const log = lines(o.daemonLog);
   let taken = 0;
   log.fresh.forEach((l, i) => {
-    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || LOG_NOT_OURS.some((re) => re.test(l)) || (/Command failed: gh /.test(l) && !l.includes("gh not usable") && GITHUB_AWAY.test(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || LOG_NOT_OURS.some((re) => re.test(l)) || (/Command failed: gh /.test(l) && GITHUB_AWAY.test(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
     taken++;
     const m = LOG_LINE.exec(l);
     const what = m ? m[2] : l;

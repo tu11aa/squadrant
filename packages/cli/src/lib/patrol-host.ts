@@ -2,6 +2,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
+import { lookup } from "node:dns/promises";
 import { dirname, join } from "node:path";
 import {
   appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, LABEL, sendRequest,
@@ -74,6 +75,10 @@ export const daemonJobLabel = (env: NodeJS.ProcessEnv, isolated: boolean): strin
 export const playedLoad = (env: NodeJS.ProcessEnv, isolated: boolean): number | undefined =>
   isolated && env.SQUADRANT_PATROL_LOAD ? Number(env.SQUADRANT_PATROL_LOAD) : undefined;
 
+/** One name looked up, 3 seconds at most: with no answer the agents reach nothing either. */
+export const hasNetwork = (ask: () => Promise<unknown> = () => lookup("github.com")): Promise<boolean> =>
+  Promise.race([ask().then(() => true, () => false), new Promise<boolean>((ok) => { setTimeout(() => ok(false), 3000).unref(); })]);
+
 /** A notice that needs no daemon and no cmux. A dev run writes it down instead of showing it on the operator's screen. */
 function notice(text: string): Promise<void> {
   if (isolatedConfigDir()) {
@@ -113,9 +118,11 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
       takeBack: async () => false,
     },
     notify: notice,
-    async look(): Promise<Hanging[]> {
-      const { projects, facts } = await call({ kind: "patrol-facts" }) as { projects: string[]; facts: PatrolFacts };
+    online: async () => !(isolatedConfigDir() && env.SQUADRANT_PATROL_OFFLINE) && await hasNetwork(),
+    async look(since): Promise<Hanging[]> {
+      const { projects, facts: known } = await call({ kind: "patrol-facts" }) as { projects: string[]; facts: PatrolFacts };
       if (!projects.length) return [];
+      const facts = { ...known, awakeSince: Math.max(known.awakeSince ?? 0, since) };
       const found = await lookForHanging(projects, facts);
       return await call({ kind: "patrol-findings", findings: found.findings, facts: found.facts }) as Hanging[];
     },

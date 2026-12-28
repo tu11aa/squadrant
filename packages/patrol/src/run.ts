@@ -33,8 +33,10 @@ export interface RunDeps {
   };
   /** Tell the operator, without the daemon. */
   notify(text: string): void | Promise<void>;
-  /** The hanging cards: looked for, checked and repaired by the daemon. */
-  look(): Promise<Hanging[]>;
+  /** Is there a network? Without one the agents can do nothing, so what stands still does not hang. */
+  online(): Promise<boolean>;
+  /** The hanging cards: looked for, checked and repaired by the daemon. Nothing before `since` counts. */
+  look(since: number): Promise<Hanging[]>;
   /** Crew records of the projects without the commander. */
   crews(): TaskRecord[] | Promise<TaskRecord[]>;
   crewFacts(r: TaskRecord): CrewFacts;
@@ -44,7 +46,10 @@ export interface RunDeps {
 export interface RunState {
   /** When the last run ended. */
   at: number;
+  /** Since when the machine is awake and has a network. */
   awakeSince: number;
+  /** The last run found no network: hanging work is not looked for. */
+  offline?: true;
   cursors?: Cursors;
   keep?: KeepState;
   lookedAt?: number;
@@ -122,8 +127,7 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
 async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   const started = d.now();
   const was = readRunState(d.stateRoot);
-  // A new installation may look back; after a sleep nothing is older than the wake.
-  const awakeSince = !was ? 0 : started - was.at > SLEPT_MS ? started : was.awakeSince;
+  const asked = d.online().catch(() => true);
   const faults = createFaults(d.stateRoot);
   const did: string[] = [];
   let found = 0;
@@ -190,13 +194,16 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   });
 
   // ── hanging work ──
+  const online = await asked;
+  // A new installation may look back; after a sleep, or without a network, nothing is older than its end.
+  const awakeSince = !was && online ? 0 : !was || !online || started - was.at > SLEPT_MS ? started : was.awakeSince;
   let lookedAt = was?.lookedAt;
   let told = was?.told ?? [];
-  if (o.now || !lookedAt || d.now() - lookedAt >= d.everyMs()) {
+  if (online && (o.now || !lookedAt || d.now() - lookedAt >= d.everyMs())) {
     lookedAt = d.now();
     if (answers) {
       await part("look at the hanging cards", async () => {
-        const hanging = await d.look();
+        const hanging = await d.look(awakeSince);
         const at = d.now();
         for (const h of hanging.filter((x) => x.repaired)) {
           const f = add({ area: "planner", what: hangs(h.cause), project: h.project, task: h.task, first: true }, at);
@@ -231,7 +238,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   }
 
   const at = d.now();
-  const state: RunState = { at, awakeSince, ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, last: { at, ms: at - started, found, did } };
+  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, last: { at, ms: at - started, found, did } };
   writeFileAtomicSync(stateFile(d.stateRoot), JSON.stringify(state), 0o600);
   return { found, did };
 }

@@ -8,6 +8,8 @@ export interface PatrolStatus {
   /** The last run, and when hanging work was last looked for. */
   lastRun?: { at: number; ms: number; found: number; did: string[] };
   lookedAt?: number;
+  /** No network: hanging work waits. */
+  offline?: true;
   open: number;
   seen: number;
   /** The modules of squadrant with their open faults. */
@@ -19,7 +21,7 @@ export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: 
   const open = o.faults.filter((f) => f.state === "fault");
   return {
     on: o.on, everyMinutes: o.everyMinutes,
-    ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}),
+    ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}), ...(state?.offline ? { offline: true as const } : {}),
     open: open.length, seen: o.faults.filter((f) => f.state === "seen").length,
     areas: FAULT_AREAS.map((area) => ({ area, open: open.filter((f) => f.area === area).length })),
   };

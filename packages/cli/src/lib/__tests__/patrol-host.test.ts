@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { daemonJobLabel, playedLoad, updating, readJob } from "../patrol-host.js";
+import { describe, expect, it, vi } from "vitest";
+import { daemonJobLabel, playedLoad, updating, readJob, hasNetwork } from "../patrol-host.js";
+
+describe("the network", () => {
+  it("is there when a name is found", async () => {
+    expect(await hasNetwork(async () => "1.2.3.4")).toBe(true);
+    expect(await hasNetwork(async () => { throw new Error("getaddrinfo ENOTFOUND"); })).toBe(false);
+  });
+  it("is not there without an answer in 3 seconds", async () => {
+    vi.useFakeTimers();
+    try { const p = hasNetwork(() => new Promise(() => {})); await vi.advanceTimersByTimeAsync(3000); expect(await p).toBe(false); } finally { vi.useRealTimers(); }
+  });
+});
 
 describe("what launchd says of the daemon's job", () => {
   it("tells an end somebody asked for from a crash", () => {

@@ -11,6 +11,8 @@ let now: number;
 let answers: boolean;
 let did: string[];
 let looks: number;
+let online: boolean;
+let lookedSince: number;
 let hanging: { project: string; task: string; cause: string; says: string; repaired: boolean }[];
 let crews: TaskRecord[];
 let deps: RunDeps;
@@ -21,6 +23,8 @@ beforeEach(() => {
   answers = true;
   did = [];
   looks = 0;
+  online = true;
+  lookedSince = -1;
   hanging = [];
   crews = [];
   _resetReportCapForTest();
@@ -28,7 +32,8 @@ beforeEach(() => {
     stateRoot: root, daemonLog: path.join(root, "daemon.log"), now: () => now, on: () => true, everyMs: () => 30 * MIN, log: () => {},
     daemon: { job: () => ({ registered: true, runs: 1, pid: 7 }), answers: async () => ({ answer: answers ? "answered" as const : "silent" as const, late: false }), load: () => ({ load: 1, cores: 10 }), busy: () => false, restart: () => { did.push("restart"); }, takeBack: async () => false },
     notify: (text) => { did.push(`notify ${text}`); },
-    look: async () => { looks++; return hanging; },
+    online: async () => online,
+    look: async (since) => { looks++; lookedSince = since; return hanging; },
     crews: () => crews, crewFacts: () => ({}),
     tellCaptain: async (project, text) => { did.push(`captain ${project}: ${text}`); },
   };
@@ -50,6 +55,35 @@ describe("one run", () => {
     await step();
     expect(readRunState(root)).toBeUndefined();
     expect(looks).toBe(0);
+  });
+
+  it("without a network it pauses like in a sleep: hanging work is not looked for, the daemon and the faults are", async () => {
+    crews = [{ id: "c1", project: "p", name: "c1", state: "working", lastHeartbeat: now } as TaskRecord];
+    for (let i = 0; i < 40; i++) await step();
+    online = false;
+    looks = 0;
+    for (let i = 0; i < 120; i++) await step();
+    expect(looks).toBe(0);
+    expect(did).toEqual([]);
+    expect(readRunState(root)!.offline).toBe(true);
+    reportFault({ area: "hooks", what: "stop failed", first: true }, { stateRoot: root });
+    answers = false;
+    await step();
+    await step();
+    expect(did).toEqual(["restart"]);
+    expect(faults()).toEqual(["daemon fault 1", "hooks fault 1"]);
+    answers = online = true;
+    did.length = 0;
+    const back = now;
+    await step();
+    expect(readRunState(root)!.offline).toBeUndefined();
+    expect(looks).toBe(1);
+    expect(lookedSince).toBe(back);
+    for (let i = 0; i < 50; i++) await step();
+    expect(did).toEqual([]);
+    for (let i = 0; i < 45; i++) await step();
+    expect(did).toHaveLength(1);
+    expect(did[0]).toMatch(/captain p/);
   });
 
   it("turns reports into faults and empties the inbox", async () => {

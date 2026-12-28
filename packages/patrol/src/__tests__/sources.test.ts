@@ -132,6 +132,7 @@ describe("collect", () => {
       failed, "gh: No server is currently available to service your request. (HTTP 503)",
       failed, `Get "https://api.github.com/repos/demo/repo": net/http: TLS handshake timeout`,
       failed, "gh: Not Found (HTTP 404)",
+      "[squadrantd] 2027-01-02T00:00:00.000Z reactor:github: github: gh not usable: Command failed: gh api user --jq .login", "error connecting to api.github.com",
     );
     expect(run(first.cursors).seen).toHaveLength(1);
   });
