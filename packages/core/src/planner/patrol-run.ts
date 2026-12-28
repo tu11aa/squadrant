@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PlannerBoard, PlannerPatrolCause, PlannerPatrolView } from "@squadrant/shared";
-import { findings, repairOf, type CardFacts, type Finding, type PatrolFacts } from "./patrol.js";
+import { findings, repairOf, type CardFacts, type Finding, type PatrolFacts } from "@squadrant/patrol";
 import type { PlannerStore } from "./store.js";
 import { endLeftover, runCommand } from "./workflow.js";
 

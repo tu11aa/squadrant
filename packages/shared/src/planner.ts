@@ -671,3 +671,10 @@ export function plannerScope(project: string, group?: string): string {
 }
 
 export const captainTabTitle = (project: string, name: string): string => `⚓ ${project}:${name}`;
+
+// ── small rules over a task, read by the daemon and by Patrol ───────────────
+export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === "done" || t.stage === "dropped";
+/** Is it being set up, with no step failed? */
+export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
+/** The step of the Done workflow that its session works on now. */
+export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);

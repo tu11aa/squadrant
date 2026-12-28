@@ -11,7 +11,7 @@ import {
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause,
 } from "@squadrant/shared";
-import { declinesOnly } from "./patrol.js";
+import { declinesOnly } from "@squadrant/patrol";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines, unsureSays } from "./brief.js";

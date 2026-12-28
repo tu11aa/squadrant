@@ -3,7 +3,8 @@
 // and changes nothing.
 import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { crewTranscriptPath, findings, PATROL_FACTS_ENV, type CardFacts, type Finding, type PatrolFacts } from "@squadrant/core";
+import { crewTranscriptPath, PATROL_FACTS_ENV } from "@squadrant/core";
+import { findings, type CardFacts, type Finding, type PatrolFacts } from "@squadrant/patrol";
 import type { PlannerBoard, PlannerCard } from "@squadrant/shared";
 import { plannerBoard } from "./planner-client.js";
 
