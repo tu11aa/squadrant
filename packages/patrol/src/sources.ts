@@ -30,7 +30,7 @@ const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
 };
 
 /** A step that did its job and said no to the work: findings, a conflict, red checks. Its session solves that. */
-const WORK_SAID_NO = /Review failed, \d+ finding|not mergeable|merge conflict|CONFLICT \(|other commits than the checked one|no pull request yet|checks were not successful|\btests? failed\b/;
+export const WORK_SAID_NO = /Review failed\b.*?, \d+ findings?\b|not mergeable|merge conflict|CONFLICT \(|other commits than the checked one|no pull request yet|checks were not successful|\btests? failed\b/;
 
 const LOG_FAILURE = /\b(?:error|failed|failure|exception|crash(?:ed)?|TypeError|ReferenceError|EACCES|EPERM|ENOENT|EADDRINUSE)\b/i;
 /** Lines that say "error" and are none: waits of the delivery, what the crash handler reports itself, stack frames. */

@@ -59,6 +59,7 @@ describe("collect", () => {
     const first = run();
     add(events(),
       event("workflow.sent-back", 'Before review: Review by a fresh agent failed: exit 1: - a.ts:1: wrong / Review failed, 1 finding. Most serious: a.ts:1: wrong. captain "x" was told (failure 1 of 3)'),
+      event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: - a.ts:1: wrong / Review failed (by claude, opus), 2 findings. Most serious: a.ts:1: wrong"),
       event("workflow.sent-back", "Done: Merge to develop failed: exit 1: X Pull request a/b#1 is not mergeable: the merge commit cannot be cleanly created."),
       event("workflow.sent-back", "Before review: Wait for CI failed: exit 1: X Some checks were not successful"),
       event("workflow.failed", "Push the branch failed: there are other commits than the checked one (6a01cf04). Send it back, so that its work is checked again"),
