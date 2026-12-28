@@ -86,7 +86,7 @@ describe("collect", () => {
     const first = run();
     const at = "[squadrantd] 2027-01-02T00:00:00.000Z planner:";
     add(events(), event("session.failed", "Reopening its session failed: no such tab"), event("setup.failed", "Starting its session failed: Crew 'x': agent 'claude' did not start in the crew pane; first turn was not sent."));
-    add(log, `${at} demo/t1 "A card": reopening its session failed. no such tab`, `${at} reopening demo/t1 failed (no such tab); trying again in 5 s`, `${at} the commander of demo was not told what the patrol found: write failed`, `${at} notice for demo/t1 failed: cmux is gone`);
+    add(log, `${at} demo/t1 "A card": reopening its session failed. no such tab`, `${at} reopening demo/t1 failed (no such tab); trying again in 5 s`, `${at} the commander of demo was not told what the patrol found: write failed`, `${at} notice for demo/t1 failed: cmux is gone`, `${at} notice for demo/t2 given to cmux: "B card" [t2] did not pass the steps before review: CI failed: TypeError`);
     expect(run(first.cursors).seen.map((s) => s.entry.what)).toEqual(["Reopening its session failed: no such tab", "planner: notice for demo/t1 failed: cmux is gone"]);
   });
   it("a review of a plan that gave no answer is a fault, one that turned the plan down is none", () => {

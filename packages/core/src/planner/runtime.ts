@@ -14,7 +14,7 @@ import { captainPaneAllows } from "../daemon/captain-noise.js";
 import { REGISTRY_CLOSED, type PluginRoute, type PluginTarget } from "../plugin-control/types.js";
 import type { SessionActivity } from "../session-activity.js";
 import { parseAction, parseActor } from "./action.js";
-import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, moreWork, oldStep, sessionStep, waitingOf, type SessionFacts } from "./board.js";
+import { buildBoard, columnOf, hasEnded, inOwnTab, lightOf, moreWork, oldStep, overLimit, sessionStep, waitingOf, type SessionFacts } from "./board.js";
 import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
@@ -692,7 +692,8 @@ export function createPlanner(deps: PlannerDeps) {
       // cmux keeps one notice per tab: "stopped" must not replace the one that says why resuming failed.
       if (w.kind === "lost" && t.op?.failed) continue;
       const says = { question: "asks", dialog: "has an open dialog", plan: "has a plan ready", finished: "finished", "gave-up": "gave up", lost: "stopped", silent: "is silent", workflow: t.finishing?.phase === "pre" ? "did not pass the steps before review" : "could not finish Done", parked: "is parked" }[w.kind];
-      deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}`);
+      const over = w.kind === "workflow" ? overLimit(t) : undefined;
+      deps.toOperator(p, t.id, `"${t.title}" [${t.id}] ${says}: ${w.text}${w.where ? ` (${w.where})` : ""}${over ? `. ${over.failure}. Say in its tab: ${over.choices}` : ""}`);
     }
   }
 
@@ -799,17 +800,17 @@ export function createPlanner(deps: PlannerDeps) {
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
       internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
       const now = store.get(project, id);
+      if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
       if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
-      wake(project, id);
       // Their "done" did not go through: they hear it once, and that nothing is asked of them.
       if (!run.phase) deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${e.message}. Its session was told and solves it; Done goes on by itself after that.`);
     };
     forget(carry().catch(failed).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `${run.phase === "pre" ? "the steps before review" : "Done"} of ${k}`);
   }
-  /** A step failed and the task's session was told: one that is closed is opened for it. */
+  /** A step failed and the task's session was told, to solve it or to explain it: one that is closed is opened for it. */
   function wake(project: string, id: string): void {
     const t = store.get(project, id);
-    if (!t?.fixing || t.finished || !t.holder || t.op || isUp(t)) return;
+    if (!t?.fixing || (t.finished && !overLimit(t)) || !t.holder || t.op || isUp(t)) return;
     internal.reopenFor(project, id);
     carryOut({ kind: "resume", project, task: id });
   }

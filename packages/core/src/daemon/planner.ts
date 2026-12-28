@@ -41,6 +41,14 @@ export function wakeCommander(ctx: Pick<DaemonContext, "opts" | "activity" | "re
   return new Promise((ok, no) => { ctx.requestCaptainCompact!(project, COMMANDER_COMPACT_FOCUS, { after: () => send().then(ok, no), timeoutMs: COMPACT_FIRST_MS }); });
 }
 
+/** t65: what became of it is in the log, so that "was I told?" can be answered later. */
+export function noticeOperator(ctx: Pick<DaemonContext, "log" | "plannerHost" | "telegramBridge">, project: string, task: string | undefined, text: string): void {
+  const what = `planner: notice for ${project}${task ? `/${task}` : ""}`;
+  const sent = ctx.plannerHost ? ctx.plannerHost.notice(project, task, text) : Promise.reject(new Error("the daemon has no way to reach cmux"));
+  void sent.then(() => ctx.log(`${what} given to cmux: ${text.replace(/\s+/g, " ").slice(0, 300)}`), (e: Error) => ctx.log(`${what} failed: ${e.message}`));
+  ctx.telegramBridge?.pushRaw(project, text);
+}
+
 export function createDaemonPlanner(ctx: DaemonContext): Planner {
   const { stateRoot, log } = ctx;
   const toCommander = (project: string, text: string, from?: string) => appendCaptainMessage({ stateRoot, project, text, source: "daemon", ...(from ? { from } : {}) });
@@ -64,10 +72,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     host: () => ctx.plannerHost,
     plugin: () => ctx.plugin,
     intoRole: (project, task) => ctx.plannerIntoRole?.(project, task),
-    toOperator: (project, task, text) => {
-      void ctx.plannerHost?.notice(project, task, text).catch((e: Error) => log(`planner: notice for ${project}${task ? `/${task}` : ""} failed: ${e.message}`));
-      ctx.telegramBridge?.pushRaw(project, text);
-    },
+    toOperator: (project, task, text) => noticeOperator(ctx, project, task, text),
     morning: (project, text) => {
       ctx.telegramBridge?.pushRaw(project, text);
       // `unknown` is a commander the daemon has not heard from since its own start. None at all: nobody to tell it.

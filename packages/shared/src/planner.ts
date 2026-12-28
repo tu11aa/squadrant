@@ -261,7 +261,7 @@ export interface PlannerTask {
   gate?: { text: string; at: number };
   /**
    * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
-   * (`review`): the task's session was told and solves it. `n`: failures in a row; at 3 the operator decides. Gone
+   * (`review`): the task's session was told and solves it. `n`: failures in a row; after 3 the operator decides, and the failed step stays in `finishing`. Gone
    * when the steps are through.
    */
   fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };

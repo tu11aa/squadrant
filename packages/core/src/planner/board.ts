@@ -69,6 +69,16 @@ const CLOSING_MS = 60_000;
 /** A step of a Done that is not carried out any more: nobody may get it now. */
 export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && m.at < (sessionStep(t)?.at ?? Infinity);
 
+/** A step that failed goes back to the task's session; after this many failures in a row the operator decides (t65). */
+export const FIX_TRIES = 3;
+const nth = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+/** The step that stopped because its session has had its tries: which failure it is, and what the operator can say. */
+export function overLimit(t: Pick<PlannerTask, "finishing" | "fixing">): { failure: string; choices: string } | undefined {
+  const s = t.finishing?.steps.find((x) => x.state === "failed");
+  if (!s || !t.fixing || t.fixing.n <= FIX_TRIES) return undefined;
+  return { failure: `${nth(t.fixing.n)} failure in a row`, choices: `fix it, ${s.review ? "let this finding pass" : "try the step again"}, or stop` };
+}
+
 /** Does it wait for the operator with a finished report, a plan, or steps that stopped or run before review? */
 const waitsWith = (t: PlannerTask): boolean => !!t.finished || !!t.finishing || (t.stage === "planning" && !!t.plan && !t.plan.acceptedAt);
 /** #1318: the operator gave its session more meanwhile: the card is at work, and what it waited with is kept until that turn is over. */

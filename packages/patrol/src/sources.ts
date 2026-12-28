@@ -50,9 +50,10 @@ const LOG_TWICE = [
   /planner: the commander of \S+ was not told what the patrol found/,
   /mailbox append failed project=/,
 ];
-/** Whole shapes that are no fault of ours: a delivery that worked, a pane showing an error. */
+/** Whole shapes that are no fault of ours: a delivery that worked, a notice that says what failed, a pane showing an error. */
 const LOG_NOT_OURS = [
   /\boutcome=delivered\b/,
+  /planner: notice for \S+ given to cmux: /,
   /probe -> CREW WARN \S+: pane shows an error string/,
 ];
 const LOG_AREAS: [RegExp, FaultArea][] = [

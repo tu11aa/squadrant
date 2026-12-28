@@ -19,7 +19,7 @@ import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
-import { goalView, hasEnded, inOwnTab, inSetup, moreWork, oldStep, openWork, phaseOf, phasesOf, sessionStep } from "./board.js";
+import { FIX_TRIES, goalView, hasEnded, inOwnTab, inSetup, moreWork, oldStep, openWork, overLimit, phaseOf, phasesOf, sessionStep } from "./board.js";
 
 export type PlannerEffect =
   | { kind: "judge" | "start" | "close" | "resume" | "bind" | "compact"; project: string; task: string }
@@ -134,8 +134,6 @@ const ASK_AGAIN = (id: string) => `A patrol found your turn ended with nothing r
 const MERGED = "The pull request of your task is merged and nothing was reported. Check the work and report now with report.finished, or say what is left with report.ask or report.gave-up.";
 const AUTOMATIC: PlannerActor = { role: "daemon", via: "automatic" };
 export const DEFAULT_WAIT_MINUTES = 15;
-/** A step that failed goes back to the task's session; at this many failures in a row the operator decides. */
-const FIX_TRIES = 3;
 const compacting = (t: PlannerTask) => t.op?.what === "compact" && !t.op.failed;
 /** #1320: what a captain is told after the accepted plan. It claims a compact only when there was one. */
 const buildNow = (t: PlannerTask, compacted: boolean, by?: PlannerActor) =>
@@ -1066,15 +1064,24 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
   /**
    * A step did not pass. Its session is told and solves it, the card is at work again; the operator hears of it only
-   * when the session said so itself, when there is nobody to tell, or at the third failure in a row.
+   * when the session said so itself, when there is nobody to tell, or after FIX_TRIES failures in a row. Then its
+   * session is told to explain it to them and to change nothing (t65).
    */
   function stepFailed(t: PlannerTask, s: PlannerRunStep, reason: string, by: PlannerActor, o: { stay?: boolean; files?: string[]; log?: string } = {}): void {
     const n = (t.fixing?.n ?? 0) + 1;
-    if (!o.stay && t.holder && n < FIX_TRIES) { sendBack(t, t.finishing!.phase ?? "done", s.name, reason, o); return; }
+    if (!o.stay && t.holder && n <= FIX_TRIES) { sendBack(t, t.finishing!.phase ?? "done", s.name, reason, o); return; }
     Object.assign(s, { state: "failed", reason, at: deps.now() });
     delete s.proc;
     if (t.fixing && !o.stay) t.fixing.n = n;
     stepOff(t, "the step failed");
+    const over = o.stay ? undefined : overLimit(t);
+    if (over && t.holder) message(t, "note", "daemon", [
+      `A step for ${t.id} failed: "${s.name}". This is the ${over.failure}. It needs the operator's check.`,
+      reason,
+      ...(o.log ? [`All it printed: ${o.log}`] : []),
+      `Change no code now. Explain to the operator in this tab what failed and why it keeps failing, say what you recommend, and name the choices: ${over.choices}. Then end your turn and wait for the answer.`,
+      `When they have answered here, write their decision on the card (task.edit: title and text${s.review ? "; for \"let this finding pass\" write which finding stays and that they decided it, as the next review follows the card" : ""}), do what they said and report finished again. The count then starts again.`,
+    ].join("\n\n"));
     save(t, "workflow.failed", `${s.name} failed: ${reason}`, by);
   }
   const PHASE_SAYS = { pre: "Before review", done: "Done", review: "While it waited for you" } as const;
@@ -1094,7 +1101,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       reason,
       ...(o.log ? [`All it printed: ${o.log}`] : []),
       `Solve it in your worktree, then report finished again: the work is checked again and the steps run from the start. If nothing has to change on your side (an outage, for example), just report again. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${t.doneWord ? ` The ${byMode(t.doneWord.by) ? "" : "operator's "}"done" stands: when the steps passed, Done goes on by itself. Do not ask for it again.` : ""}`,
-      `This is failure ${n} in a row; at ${FIX_TRIES} the operator decides.`,
+      `This is failure ${n} in a row. You solve up to ${FIX_TRIES}; after that the operator decides.`,
     ].join("\n\n"));
     save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
   }
@@ -1143,6 +1150,8 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string, at = deps.now()): void {
     delete t.setup; // it is clearly up, whatever a step said
+    // t65: the operator answered at the stop, so its session gets its tries again.
+    if (t.more && overLimit(t)) delete t.fixing;
     delete t.gate; delete t.more;
     endRun(t, "the work was reported finished again");
     t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t), ...(t.checked ? { check: t.checked } : {}) };
@@ -2224,7 +2233,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     /** The base moved under work that waits for the operator: its session merges it in before anybody says done. */
     conflicted(project: string, id: string, base: string, reason: string, files: string[]): boolean {
       const t = store.get(project, id);
-      if (!t || hasEnded(t) || !t.finished || t.finishing || t.more || !t.holder || (t.fixing?.n ?? 0) + 1 >= FIX_TRIES) return false;
+      if (!t || hasEnded(t) || !t.finished || t.finishing || t.more || !t.holder || (t.fixing?.n ?? 0) >= FIX_TRIES) return false;
       sendBack(t, "review", `it conflicts with ${base} now`, reason, { files });
       return true;
     },
