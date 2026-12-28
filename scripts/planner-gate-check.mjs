@@ -115,6 +115,31 @@ await check("Done, with open children and an open PR named", async () => { const
 await check("Redo with a comment", async () => { const { id, me } = await running(); await act({ type: "report.finished", id, note: "ok" }, me); const r = await act({ type: "task.redo", id, comment: "the total is wrong" }); expect(!(await card(id)).finished, "no finished note"); return r.message; });
 await check("Drop: the card is kept", async () => { const { id, me } = await running(); await act({ type: "report.finished", id, note: "ok" }, me); const r = await act({ type: "task.drop", id }); expect((await card(id)).column === "dropped", "a dropped card"); return r.message; });
 await check("Undo a drop: the card is back where it was", async () => { const { id, me } = await running(); await act({ type: "report.finished", id, note: "ok" }, me); await act({ type: "task.drop", id }); const r = await act({ type: "task.undo-drop", id }); expect((await card(id)).finished, "its finished note"); return r.message; });
+await check("an agent's new card names its ticket, or says that there is none; one ticket on two cards is named", async () => {
+  const agent = { role: "session", via: "mcp" }, ticket = "https://github.com/example/example/issues/7";
+  const why = await refused(act({ type: "task.create", title: "Found this" }, agent), /planner_find/);
+  await act({ type: "task.create", title: "Found this", ticket: null }, agent);
+  const { task } = await act({ type: "task.create", title: "With a ticket", ticket }, agent);
+  await refused(act({ type: "task.create", title: "The same again", ticket }, agent), new RegExp(`on ${task.id} `));
+  const mine = await act({ type: "task.create", title: "The operator's own", text: ticket });
+  expect(mine.message.includes(task.id) && (await card(task.id)).tickets[0].key === "#7", "the operator to be told, and the ticket on the card");
+  return why;
+});
+await check("Merge two cards: one has everything, the other is dropped as it was and comes back", async () => {
+  const [a, b] = [await act({ type: "task.create", title: "Stays", text: "one https://github.com/example/example/issues/8" }), await act({ type: "task.create", title: "Goes", text: "two https://github.com/example/example/issues/9", due: day(2) })].map((r) => r.task.id);
+  await act({ type: "task.attach", id: b, url: "https://example.invalid/page" });
+  await refused(act({ type: "task.merge", id: b, into: a }, { role: "commander", via: "mcp" }), /own words/);
+  const r = await act({ type: "task.merge", id: b, into: a });
+  const [stays, goes] = [await card(a), await card(b)];
+  expect(stays.text.includes("two https") && stays.tickets.length === 2 && stays.links.length === 1 && stays.due === day(2), "text, tickets, link and date");
+  expect(goes.column === "dropped" && goes.mergedInto === a && goes.text.startsWith("two"), "the other one dropped, unchanged");
+  await act({ type: "task.undo-drop", id: b });
+  expect((await card(b)).column === "backlog" && !(await card(b)).mergedInto, "it to come back");
+  const run = await running();
+  await refused(act({ type: "task.merge", id: run.id, into: a }), /other way round/);
+  await act({ type: "task.merge", id: a, into: run.id });
+  return r.message;
+});
 await check("Resume a lost session", async () => { const { id } = await running(); const t = await wait(id, (x) => x.waiting?.kind === "lost", "the session to be seen as lost"); expect(t.holder.sessionId, "its session id"); return (await act({ type: "task.resume", id })).message; });
 await check("pull a running card back to Backlog", async () => { const { id } = await running(); const r = await act({ type: "task.move", id, to: "backlog" }); expect((await card(id)).column === "backlog", "Backlog"); return r.message; });
 await check("reopen a done card", async () => { const { task } = await act({ type: "task.create", title: "Again" }); await act({ type: "task.move", id: task.id, to: "done" }); await act({ type: "task.move", id: task.id, to: "backlog" }); expect((await card(task.id)).column === "backlog", "Backlog"); });

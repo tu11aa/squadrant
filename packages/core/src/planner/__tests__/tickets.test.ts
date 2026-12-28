@@ -203,6 +203,7 @@ describe("merging two cards", () => {
     expect(x.card("t2")).toMatchObject({ column: "progress", more: { edited: expect.any(Number) } });
     expect(x.card("t2").waiting).toBeUndefined();
     expect(x.get("t2").messages.at(-1)!.text).toContain("report finished again");
+    expect(x.store.events("alpha", { task: "t2" }).filter((e) => e.kind === "task.more").map((e) => e.text)).toEqual(['At work again, t3 "Friend" was merged into it']);
   });
   it("says when the session of the one that stays has not heard of it", () => {
     const x = two();

@@ -270,7 +270,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
   function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; delete t.preLeft; delete t.more; }
   /** #1318: the operator gave its session something at `at`. A card that waited for them is at work again; true when this began it. */
-  function givenMore(t: PlannerTask, words: string, at: number, by: PlannerActor): boolean {
+  function givenMore(t: PlannerTask, words: string, at: number, by: PlannerActor, says = "the operator wrote: "): boolean {
     const failed = failedStep(t);
     // Done is being carried out, or a step before review waits for its session: these words are about that.
     if (!failed && t.finishing && (t.finishing.phase !== "pre" || sessionStep(t))) return false;
@@ -280,7 +280,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.more = { ...t.more, at, words: words.replace(/\s+/g, " ").trim().slice(0, MAX_WORD) };
     // An answer to its own question asks for no second edit.
     if (t.more.edited && t.question) t.more.edited = at;
-    if (began) log(t, "task.more", `At work again, the operator wrote: ${t.more.words}`, by, at);
+    if (began) log(t, "task.more", `At work again, ${says}${t.more.words}`, by, at);
     return began;
   }
   /** Why the finished report is not taken yet, when the card does not say what the operator added. Only a Claude session can be held to it: another agent has no way to say which card it holds. */
@@ -1243,7 +1243,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     let told = "";
     if (atWork(into) && !itself(into, by)) {
       const says = [`${from.id} "${from.title}" was merged into your task ${into.id}: what follows belongs to it now, and is in its text already. Its links and files are on your card.`, added, ...(from.doneWhen ? [`Done when: ${from.doneWhen}`] : []), ...(unsure ? [unsureSays(unsure, isAuto(into))] : [])].join("\n\n");
-      const began = by.role !== "captain" && givenMore(into, `${from.id} "${from.title}" was merged into it`, at, by);
+      const began = by.role !== "captain" && givenMore(into, `${from.id} "${from.title}" was merged into it`, at, by, "");
       if (into.more) into.more.edited = at; // the merge brought its text up to date
       message(into, "note", sender(by), began ? `${says}\n\n${moreSays(into)}` : says);
       if (began) into.more!.told = true;

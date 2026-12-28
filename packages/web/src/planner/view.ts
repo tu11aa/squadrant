@@ -169,8 +169,9 @@ function staysFirst(a,b){var x=a.column!=='backlog',y=b.column!=='backlog';retur
 /** What the card that stays gets, in words. */
 function mergeGets(m,from,to){
   var out=['the text of '+from.id+' under its own'],has=(to.tickets||[]).map(function(t){return t.url;}),fresh=(from.tickets||[]).filter(function(t){return has.indexOf(t.url)<0;}).map(function(t){return t.key;});
-  if(fresh.length)out.push((fresh.length>1?'the tickets ':'the ticket ')+fresh.join(' and '));
+  if(fresh.length)out.push((fresh.length>1?'the tickets ':'the ticket ')+fresh.join(' '));
   if((from.links||[]).length||(from.files||[]).length||(from.related||[]).length||from.pr)out.push('its links and files');
+  if(from.doneWhen)out.push('its "done when" line');
   if(from.goal&&!to.goal)out.push('its goal');
   if(from.due&&(!to.due||from.due<to.due))out.push('its due date');
   return out;
