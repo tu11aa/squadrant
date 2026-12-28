@@ -89,6 +89,8 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
 
   const meta = (project: string): PlannerMeta => {
     const m = readJson<PlannerMeta>(metaFile(project));
+    // There was a third position, "patrol": hanging work is Patrol's now, in both modes.
+    if (m && (m.mode?.is as string) === "patrol") delete m.mode;
     const used = Math.max(0, ...[...load(project).keys()].map((id) => Number(id.slice(1)) || 0));
     return { dismissed: [], ...m, nextTask: Math.max(m?.nextTask ?? 1, used + 1) };
   };

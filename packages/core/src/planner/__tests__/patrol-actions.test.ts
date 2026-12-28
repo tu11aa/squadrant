@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { CMD, OP, captain, world } from "./helpers.js";
 
 const PATROL = { role: "daemon", via: "patrol" } as const;
-const on = (x: ReturnType<typeof world>) => x.act({ type: "mode.set", mode: "patrol" });
 const started = (x: ReturnType<typeof world>, role: "captain" | "crew" = "captain") => {
   x.act({ type: "task.create", title: "Login", start: true, difficulty: "hard" });
   x.run("t1", role);
@@ -10,10 +9,8 @@ const started = (x: ReturnType<typeof world>, role: "captain" | "crew" = "captai
 };
 
 describe("patrol.run", () => {
-  it("is for the operator and the commander, and refused on Manual", () => {
+  it("is for the operator and the commander, on Manual too", () => {
     const x = world();
-    expect(() => x.act({ type: "patrol.run" })).toThrow(/Manual/);
-    on(x);
     expect(x.act({ type: "patrol.run" }, CMD).effects).toEqual([{ kind: "patrol", project: "alpha" }]);
     expect(() => x.act({ type: "patrol.run" }, captain("t1"))).toThrow(/refused/);
   });
@@ -54,7 +51,7 @@ describe("a pick by the commander", () => {
 describe("a repair", () => {
   it("counts on the record, is marked patrol, and is never the operator's word", () => {
     const x = world();
-    on(x); started(x, "crew");
+ started(x, "crew");
     expect(x.engine.internal.repair("alpha", "t1", "no-report")).toEqual([]);
     const t = x.get("t1");
     expect(t.repairs).toMatchObject({ "no-report": { n: 1 } });
@@ -67,14 +64,14 @@ describe("a repair", () => {
 
   it("reopens a session that is gone, with what it missed", () => {
     const x = world();
-    on(x); started(x); x.w.lights.t1 = "closed";
+ started(x); x.w.lights.t1 = "closed";
     expect(x.engine.internal.repair("alpha", "t1", "session-gone")).toEqual([{ kind: "resume", project: "alpha", task: "t1" }]);
     expect(x.get("t1").op).toMatchObject({ what: "reopen", by: PATROL });
   });
 
   it("sends an undelivered message again, reopening the session when it is closed", () => {
     const x = world();
-    on(x); started(x);
+ started(x);
     x.act({ type: "task.tell", id: "t1", text: "x" });
     x.engine.internal.settle("alpha", "t1", x.get("t1").messages.at(-1)!.id, "not-delivered", "no socket");
     x.engine.internal.opFailed("alpha", "t1", "message", "no socket");
@@ -84,7 +81,7 @@ describe("a repair", () => {
 
   it("is forgotten when the card makes progress, not by the repair itself", () => {
     const x = world();
-    on(x); started(x);
+ started(x);
     x.engine.internal.repair("alpha", "t1", "no-report");
     x.engine.internal.patrolTold("alpha", "t1", "no-life");
     expect(Object.keys(x.get("t1").repairs!)).toEqual(["no-report", "no-life"]);

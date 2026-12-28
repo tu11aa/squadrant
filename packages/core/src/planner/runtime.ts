@@ -236,6 +236,7 @@ export function createPlanner(deps: PlannerDeps) {
     saveSettings: (patch) => { if (!deps.saveConfig) throw new Error("this daemon cannot change the config"); deps.saveConfig(withSettings(deps.config(), patch)); },
     saveWorkflow: (project, text, was) => { const w = saveWorkflowText(deps.docsRoot, project, text, was); return { says: saysWorkflow(w), review: !!w.pre?.some((s) => s.review) }; },
     waitMinutes: () => plannerSettings(deps.config()).waitMinutes,
+    patrolOn: () => patrolOn(deps.config()),
     addReview: (project) => addReviewStep(deps.docsRoot, project),
     rolls(t) {
       const h = t.holder;
@@ -901,7 +902,7 @@ export function createPlanner(deps: PlannerDeps) {
       tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
     });
     const patrols = patrol.view(names);
-    return { ...b, goals: b.goals.map((g) => auto.waitsUntil(g)), ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
+    return { ...b, goals: b.goals.map((g) => auto.waitsUntil(g)), ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), ...(patrolOn(deps.config()) ? {} : { patrolOff: true as const }), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
   }
 
   function writeLog(project: string, day: Day): string {
@@ -1036,6 +1037,7 @@ export function createPlanner(deps: PlannerDeps) {
     stopSteps();
     // Before the notices: what it decides is not asked of the operator.
     auto.tick();
+    if (!patrolOn(deps.config())) for (const p of projects()) internal.patrolOff(p);
     patrol.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.

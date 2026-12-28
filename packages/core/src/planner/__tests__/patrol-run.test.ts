@@ -52,7 +52,7 @@ function setup() {
   const run = async () => { s.now += 1000; await planner.patrolFindings(s.command as never); await flush(); };
   return { s, planner, tick, act, card, run, patrol, root, told };
 }
-const on = (x: ReturnType<typeof setup>, mode = "patrol") => x.act({ type: "mode.set", mode });
+const on = (x: ReturnType<typeof setup>, mode = "manual") => x.act({ type: "mode.set", mode });
 const events = (x: ReturnType<typeof setup>, kind: string) => x.planner.events("alpha").filter((e) => e.kind === kind);
 
 describe("Run now", () => {
@@ -175,8 +175,8 @@ describe("what a patrol does with its findings", () => {
     expect(x.planner.task("alpha", "t1")!.parked).toMatchObject({ reason: "the commander was not there to look", by: { role: "daemon", via: "patrol" } });
   });
 
-  it("parks a card that still hangs after the commander looked, so that it does not hold the run for good; on Patrol it stays listed", async () => {
-    for (const mode of ["patrol", "automatic"]) {
+  it("parks a card that still hangs after the commander looked, so that it does not hold the run for good; on Manual it stays listed", async () => {
+    for (const mode of ["manual", "automatic"]) {
       const x = setup();
       await x.card();
       if (mode === "automatic") await inRun(x); else await on(x);
@@ -189,8 +189,8 @@ describe("what a patrol does with its findings", () => {
     }
   });
 
-  it("parks them at once in Automatic when the commander's session does not run, and only lists them on Patrol", async () => {
-    for (const mode of ["patrol", "automatic"]) {
+  it("parks them at once in Automatic when the commander's session does not run, and only lists them on Manual", async () => {
+    for (const mode of ["manual", "automatic"]) {
       const x = setup();
       await x.card();
       if (mode === "automatic") await inRun(x); else await on(x);

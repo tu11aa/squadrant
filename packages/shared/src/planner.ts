@@ -26,11 +26,11 @@ export type PlannerRole = "operator" | "commander" | "captain" | "crew" | "sessi
 export type PlannerVia = "cli" | "mcp" | "commander" | "tab" | "board" | "daemon" | "automatic" | "patrol";
 
 /**
- * t35, per project. `manual`: the operator decides everything. `patrol`: hanging work is looked for and repaired too.
- * `automatic`: patrol, and the daemon decides for the goals of the run. Absent on the record means manual.
+ * t35, per project. `manual`: the operator decides everything. `automatic`: the daemon decides for the goals of the
+ * run. Absent on the record means manual. Hanging work is Patrol's, a switch of its own, in both.
  */
-export type PlannerMode = "manual" | "patrol" | "automatic";
-export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "patrol", "automatic"];
+export type PlannerMode = "manual" | "automatic";
+export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "automatic"];
 
 export interface PlannerActor {
   role: PlannerRole;
@@ -602,6 +602,8 @@ export interface PlannerBoard {
   runs?: PlannerRunView[];
   /** t35: per project; absent on Manual. */
   patrol?: Record<string, PlannerPatrolView>;
+  /** Patrol is switched off for this machine: Automatic cannot be chosen. */
+  patrolOff?: true;
 }
 export interface PlannerReportRow { project: string; id: string; title: string }
 type Says = PlannerReportRow & { says: string };

@@ -105,7 +105,7 @@ verb(taskCommand, "decided <id> <choice>", "(captain, crew) A choice you made fo
 }, [["--picked <text>", "what you picked"], ["--why <text>", "why"], ["--undo <text>", "how the operator takes it back"]]);
 verb(taskCommand, "park <id> <reason>", "Automatic mode leaves this card alone until you do something with it", (a) => ({ type: "task.park", id: a[0], reason: a[1] }));
 verb(taskCommand, "tell <id> <text>", "A message to the card's live session, from the commander or you (a closed one: resume it with the message)", (a) => ({ type: "task.tell", id: a[0], text: a[1] }));
-verb(taskCommand, "patrol", "Run a patrol now: hanging work is looked for and repaired (not on Manual)", () => ({ type: "patrol.run" }));
+verb(taskCommand, "patrol", "Run Patrol now: hanging work is looked for and repaired", () => ({ type: "patrol.run" }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
   ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder or report of the live check"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
@@ -266,7 +266,7 @@ for (const on of [true, false]) {
       if (on) console.log("  The old captain's open work does not move by itself: finish it or write it down as tasks first (squadrant task add).");
     });
 }
-verb(commanderCommand, "mode <mode>", "Who decides in this project: manual (you), patrol (you; hanging work is repaired) or automatic (squadrant, for the goals of the run)", (a) => ({ type: "mode.set", mode: a[0] as never }));
+verb(commanderCommand, "mode <mode>", "Who decides in this project: manual (you) or automatic (squadrant, for the goals of the run; needs Patrol on)", (a) => ({ type: "mode.set", mode: a[0] as never }));
 verb(commanderCommand, "add-review", "Put the standard review step under 'pre-done:' of the project's done.yaml (Automatic needs one)", () => ({ type: "workflow.add-review" }));
 commanderCommand.command("status").description("Which projects run the commander").action(() => {
   for (const [name, p] of Object.entries(loadConfig().projects)) console.log(`${name}: ${p.commander ? "on" : "off"}`);

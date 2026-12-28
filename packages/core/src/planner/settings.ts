@@ -36,7 +36,7 @@ export const saysWorkflow = (w: Workflow) => `${count(w.pre?.length ?? 0, "befor
 /** Would this text be taken? One sentence about it; throws the reason when not. */
 export function checkWorkflowText(text: string): string {
   const w = parseWorkflow(text, "done.yaml");
-  return `The file can be used: ${saysWorkflow(w)}.${hasReview(w) ? "" : " It has no review step, so Automatic would go back to Patrol."}`;
+  return `The file can be used: ${saysWorkflow(w)}.${hasReview(w) ? "" : " It has no review step, so Automatic would go back to Manual."}`;
 }
 
 const readText = (file: string): string => { try { return readFileSync(file, "utf-8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; } };
