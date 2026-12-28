@@ -28,6 +28,14 @@ describe("fingerprint", () => {
     moved.error!.stack = "TypeError: x\n    at readPayload (/other/place/dist/index.js:999:9)";
     expect(fingerprint(crash())).toBe(fingerprint(moved));
   });
+  it("is the same from the CLI's bundle and from the daemon's", () => {
+    const at = (file: string) => line({ error: { name: "SyntaxError", message: "bad", stack: `SyntaxError: bad\n    at JSON.parse (<anonymous>)\n    at readFromCursor (file:///x/dist/${file}:10:2)` } });
+    expect(fingerprint(at("index.js"))).toBe(fingerprint(at("squadrantd.js")));
+  });
+  it("tells two nameless functions apart by their words", () => {
+    const of = (message: string) => crash({ error: { name: "TypeError", message, stack: "TypeError: x\n    at Command.<anonymous> (/x/dist/index.js:1:1)" } });
+    expect(fingerprint(of("x is not a function"))).not.toBe(fingerprint(of("cannot read y of null")));
+  });
   it("differs by module, by kind and by place", () => {
     const other = crash();
     other.error!.stack = "TypeError: x\n    at writePayload (/x/dist/index.js:1:1)";

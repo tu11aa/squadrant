@@ -12,13 +12,12 @@ export function normalise(text: string): string {
     .replace(/\d+/g, "#");
 }
 
-/** The first frame of the stack that is not Node's own, as "function file". */
+/** The first frame of the stack that is not Node's own: its function, else its file. Not both, as squadrant is built into more than one file. */
 export function placeOf(stack: string | undefined): string | undefined {
   for (const l of stack?.split("\n") ?? []) {
     const m = /^\s*at (?:async )?(?:(.+?) \()?(.*?):\d+:\d+\)?$/.exec(l);
     if (!m || m[2].startsWith("node:")) continue;
-    const file = m[2].split("/").pop()!;
-    return m[1] ? `${m[1]} ${file}` : file;
+    return m[1] ?? m[2].split("/").pop()!;
   }
   return undefined;
 }
@@ -28,8 +27,8 @@ export const kindOf = (e: FaultEntry): string => e.error?.code ?? e.error?.name 
 export function fingerprint(e: FaultEntry): string {
   const kind = kindOf(e);
   const place = placeOf(e.error?.stack);
-  // A plain Error says what it is only in its words.
-  const words = !place ? e.error?.message ?? e.what : kind === "Error" ? e.error!.message : "";
+  // A plain Error says what it is only in its words, and so does a function without a name.
+  const words = !place ? e.error?.message ?? e.what : kind === "Error" || place.includes("<anonymous>") ? e.error!.message : "";
   return `${e.area}|${kind}|${place ?? ""}|${normalise(words)}`;
 }
 
