@@ -76,8 +76,9 @@ describe("a card made by an agent", () => {
     const x = started();
     const linear = "https://linear.app/acme/issue/ENG-4", clickup = "https://app.clickup.com/t/86abc";
     x.act({ type: "task.create", title: "First", text: `${gh(5)} ${linear} ${clickup}` });
-    for (const ticket of [`${gh(5)}/`, `${gh(5)}#issuecomment-1`, `${gh(5)}?x=1`, `${linear}/some-title`, "https://app.clickup.com/t/9001/86abc"]) {
-      expect(() => x.act({ type: "task.create", title: "Again", ticket }, CMD), ticket).toThrow(/is on t2 "First" already/);
+    const same = [`${gh(5)}/`, `${gh(5)}#issuecomment-1`, `${gh(5)}?x=1`, `${linear}/some-title`, "https://app.clickup.com/t/9001/86abc"];
+    for (const ticket of same) expect(() => x.act({ type: "task.create", title: "Again", ticket }, CMD), ticket).toThrow(/is on t2 "First" already/);
+    for (const ticket of same) {
       expect(x.act({ type: "task.attach", id: "t1", url: ticket }).message, ticket).toContain('is on t2 "First" already');
     }
     x.act({ type: "task.create", title: "Not that one", ticket: `${gh(51)}#issuecomment-1` }, CMD);
