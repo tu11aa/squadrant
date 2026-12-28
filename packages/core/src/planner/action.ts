@@ -8,7 +8,7 @@ type Fields = Record<string, Kind>;
 const HARDNESS = ["hard", "easy"] as const;
 const SESSION = ["captain", "crew"] as const;
 const HORIZON = ["day", "week", "month"] as const;
-const MODE = ["manual", "patrol", "automatic"] as const;
+const MODE = ["manual", "automatic"] as const;
 const VERDICT = ["met", "partly", "not met"] as const;
 const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"] as const;
 

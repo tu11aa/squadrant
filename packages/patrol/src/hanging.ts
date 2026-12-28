@@ -1,7 +1,6 @@
-// t35: what a patrol finds hanging, and what a script does about it first. Pure: the sub-process and the daemon both
-// ask it, so that a finding is checked against the record again before anything is done.
-import type { PlannerBoard, PlannerCard, PlannerMode, PlannerPatrolCause } from "@squadrant/shared";
-import { hasEnded, inSetup, sessionStep } from "./board.js";
+// What a patrol finds hanging on the cards, and what a script does about it first. Pure: the Patrol run and the daemon
+// both ask it, so that a finding is checked against the record again before anything is done.
+import { hasEnded, inSetup, sessionStep, type PlannerBoard, type PlannerCard, type PlannerMode, type PlannerPatrolCause } from "@squadrant/shared";
 
 /** How long a dialog waits before the commander is asked to look. */
 const DIALOG_MS = 10 * 60_000;
@@ -72,8 +71,10 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
   const out: Finding[] = [];
   for (const t of board.tasks) {
     const p = projects.get(t.project);
-    const mode = p?.mode?.is;
-    if (!p || !mode || mode === "manual" || paused.has(p.scope)) continue;
+    if (!p) continue;
+    // Every project with the commander, on Manual too: a repair decides nothing.
+    const mode = p.mode?.is ?? "manual";
+    if (mode === "automatic" && paused.has(p.scope)) continue;
     if (mode === "automatic" && !(t.goalId && inRun.has(t.goalId))) continue;
     const parent = t.parent ? board.tasks.find((c) => c.project === t.project && c.id === t.parent) : undefined;
     // A backlog card has no session that could hang; a parked one is left alone, with its crews.
@@ -88,8 +89,8 @@ type Seen = Pick<Finding, "cause" | "says" | "since">;
 
 /** How close to the end of a session a closing of squadrant's own explains it. */
 const OURS_MS = 5 * 60_000;
-/** On Patrol the operator decides: a session that was closed through squadrant stays closed. On Automatic closing one by hand parks the card. */
-const byHand = (t: PlannerCard, mode: PlannerMode) => mode === "patrol" && t.light === "closed" && t.closedAt !== undefined && (!t.end || Math.abs(t.end.at - t.closedAt) < OURS_MS);
+/** While the operator decides: a session that was closed through squadrant stays closed. On Automatic closing one by hand parks the card. */
+const byHand = (t: PlannerCard, mode: PlannerMode) => mode !== "automatic" && t.light === "closed" && t.closedAt !== undefined && (!t.end || Math.abs(t.end.at - t.closedAt) < OURS_MS);
 
 function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFacts, awakeSince: number, now: number): Seen | undefined {
   if (t.waiting && WAITS_FOR_OPERATOR.has(t.waiting.kind)) return undefined;

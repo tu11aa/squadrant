@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { daemonJobLabel, playedLoad, updating } from "../patrol-host.js";
+
+describe("the daemon a run may restart", () => {
+  it("is the machine's, or the one a test names; a dev state without a name has none", () => {
+    expect(daemonJobLabel({}, false)).toBe("com.squadrant.daemon");
+    expect(daemonJobLabel({}, true)).toBeUndefined();
+    expect(daemonJobLabel({ SQUADRANT_PATROL_DAEMON_LABEL: "com.squadrant.test" }, true)).toBe("com.squadrant.test");
+  });
+});
+
+describe("an update or a restart under way", () => {
+  it("is squadrant's own program running update or heal, in any of its phases", () => {
+    for (const c of [
+      "node /usr/local/bin/squadrant update",
+      "node /opt/homebrew/bin/squadrant update --develop",
+      "/usr/local/bin/node /usr/local/lib/node_modules/squadrant/dist/index.js heal daemon",
+      "squadrant heal daemon",
+      "npm i -g squadrant@latest",
+      "npm install -g file:/tmp/builds/squadrant-1.2.3-dev.gabc.tgz",
+      "node /usr/local/bin/pnpm add -g squadrant@latest",
+      "node /usr/local/lib/node_modules/npm/bin/npm-cli.js install --global squadrant",
+      "yarn global add squadrant@1.0.0",
+    ]) expect([c, updating(`/sbin/launchd\n${c}\n`)]).toEqual([c, true]);
+  });
+  it("is not those words inside a shell line, a prompt, or another install", () => {
+    for (const c of [
+      "/bin/zsh -c echo squadrant update",
+      "sh -c sleep 60 # squadrant heal",
+      "claude --model opus run squadrant update and npm i -g squadrant",
+      "bash -c cd /x/squadrant-worktree && pnpm install",
+      "pnpm install",
+      "npm i -g typescript",
+      "npm install -g squadrant-helper",
+      "node /x/dist/squadrantd.js",
+      "squadrant patrol list",
+    ]) expect([c, updating(c)]).toEqual([c, false]);
+  });
+});
+
+describe("the load a test plays", () => {
+  it("is taken only in an isolated state", () => {
+    expect(playedLoad({ SQUADRANT_PATROL_LOAD: "60" }, true)).toBe(60);
+    expect(playedLoad({ SQUADRANT_PATROL_LOAD: "60" }, false)).toBeUndefined();
+    expect(playedLoad({}, true)).toBeUndefined();
+  });
+});

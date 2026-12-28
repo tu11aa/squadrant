@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { sendRequest, readUndelivered, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
+import { reportLostSignal } from "../lib/cli-failure.js";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "../lib/handoff-facts.js";
@@ -468,8 +469,9 @@ export function hooksCommand(): Command {
 
       try {
         await sendToSock({ kind: "event", project, event: ev });
-      } catch {
+      } catch (error) {
         // Daemon down: do NOT block claude. Hook contract requires exit 0.
+        if (ev.type !== "task.progress") reportLostSignal({ area: "hooks", what: `a crew's signal was lost: ${ev.type}`, error, project, task: taskId, first: true });
       }
       process.exit(0);
     });

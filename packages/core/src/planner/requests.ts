@@ -36,6 +36,12 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
   if (!p) throw new Error("this daemon keeps no task records");
   const ok = { ok: true };
   switch (m.kind) {
+    // ── Patrol's run: what only the daemon knows, and what it found (checked here again before a repair) ──
+    case "patrol-facts": return p.patrolFacts();
+    case "patrol-findings": {
+      if (!Array.isArray(m.findings)) throw new Error("patrol-findings: 'findings' must be a list");
+      return p.patrolFindings(m.findings as Parameters<typeof p.patrolFindings>[0], m.facts as Parameters<typeof p.patrolFindings>[1]);
+    }
     case "planner-board": {
       if (m.projects !== undefined && !(Array.isArray(m.projects) && m.projects.every((x) => typeof x === "string"))) throw new Error("planner-board: 'projects' must be a list of names");
       return p.board(m.projects as string[] | undefined);

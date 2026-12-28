@@ -1,3 +1,4 @@
+import { renderDeck } from "../shell.js";
 // Panels on a real server: routes, the guard around a broken or slow panel, and
 // escaping. The fake panels import only @squadrant/shared.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -171,5 +172,14 @@ describe("withTheme", () => {
     expect(withTheme('<html class="a">', "dark")).toBe('<html class="dark a">');
     expect(withTheme("<!doctype html><p>x", "light")).toBe('<!doctype html><html class="light"><p>x');
     expect(withTheme("<p>x", undefined)).toBe("<p>x");
+  });
+});
+
+describe("a tab's icon", () => {
+  it("is the one its panel names, else the document", () => {
+    const deck = renderDeck([{ id: "patrol", title: "Patrol", icon: "shield" }, { id: "docs", title: "Documents" }], "");
+    const tabs = deck.split('data-go="panel:');
+    expect(tabs[1]).toContain("M12 3l7 3v5");
+    expect(tabs[2]).toContain("M7 3h7l5 5v13H7z");
   });
 });

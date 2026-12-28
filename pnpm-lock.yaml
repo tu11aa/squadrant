@@ -42,6 +42,9 @@ importers:
       '@squadrant/core':
         specifier: workspace:*
         version: link:packages/core
+      '@squadrant/patrol':
+        specifier: workspace:*
+        version: link:packages/patrol
       '@squadrant/shared':
         specifier: workspace:*
         version: link:packages/shared
@@ -93,6 +96,9 @@ importers:
       '@squadrant/core':
         specifier: workspace:*
         version: link:../core
+      '@squadrant/patrol':
+        specifier: workspace:*
+        version: link:../patrol
       '@squadrant/shared':
         specifier: workspace:*
         version: link:../shared
@@ -120,6 +126,9 @@ importers:
       '@squadrant-ai/auto-gate':
         specifier: 0.3.2
         version: 0.3.2
+      '@squadrant/patrol':
+        specifier: workspace:*
+        version: link:../patrol
       '@squadrant/shared':
         specifier: workspace:*
         version: link:../shared
@@ -129,6 +138,12 @@ importers:
       js-yaml:
         specifier: ^4.1.0
         version: 4.3.2
+
+  packages/patrol:
+    dependencies:
+      '@squadrant/shared':
+        specifier: workspace:*
+        version: link:../shared
 
   packages/shared: {}
 

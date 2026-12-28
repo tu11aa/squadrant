@@ -1,0 +1,131 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import { reportFault, _resetReportCapForTest } from "@squadrant/shared";
+import { collect, type Cursors } from "../index.js";
+
+let root: string;
+let log: string;
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "patrol-sources-"));
+  log = path.join(root, "logs", "squadrantd.log");
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  _resetReportCapForTest();
+});
+
+const add = (file: string, ...lines: string[]) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, lines.map((l) => `${l}\n`).join("")); };
+const events = () => path.join(root, "_planner", "demo", "events.jsonl");
+const incidents = () => path.join(root, "status", "incidents.jsonl");
+const run = (cursors?: Cursors) => collect({ stateRoot: root, daemonLog: log, cursors, now: Date.now(), version: "1.2.3" });
+const event = (kind: string, text: string) => JSON.stringify({ seq: 1, at: 1000, project: "demo", task: "t1", kind, text, by: { role: "daemon" } });
+
+describe("collect", () => {
+  it("takes each report of the inbox once, and drops a damaged file as a fault of its own", () => {
+    reportFault({ area: "hooks", what: "stop failed" }, { stateRoot: root });
+    fs.writeFileSync(path.join(root, "patrol", "inbox", "1-broken.json"), "{nope");
+    const first = run();
+    expect(first.seen.map((s) => s.entry.area).sort()).toEqual(["hooks", "patrol"]);
+    first.done();
+    expect(run(first.cursors).seen).toEqual([]);
+  });
+
+  it("keeps the inbox until it is told the records are written", () => {
+    reportFault({ area: "hooks", what: "stop failed" }, { stateRoot: root });
+    expect(run().seen).toHaveLength(1);
+    expect(run().seen).toHaveLength(1);
+  });
+
+  it("starts at the end of what was there before Patrol, then reads only new lines", () => {
+    add(events(), event("workflow.failed", "old failure"));
+    add(log, "[squadrantd] 2027-01-01T00:00:00.000Z old sweep failed: x");
+    const first = run();
+    expect(first.seen).toEqual([]);
+    add(events(), event("workflow.failed", "merge failed: conflict"), event("task.done", "done"), event("message.not-delivered", "a message was not delivered"));
+    add(log, "[squadrantd] 2027-01-02T00:00:00.000Z sweep started", "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: boom");
+    const next = run(first.cursors);
+    expect(next.seen.map((s) => [s.entry.area, s.entry.what, !!s.entry.first])).toEqual([
+      ["done-steps", "merge failed: conflict", true],
+      ["messages", "a message was not delivered", true],
+      ["daemon", "sweep failed: boom", false],
+    ]);
+    expect(next.seen[0].entry).toMatchObject({ project: "demo", task: "t1", at: 1000 });
+    expect(next.seen[2].entry.at).toBe(Date.parse("2027-01-02T00:00:01.000Z"));
+    expect(next.seen[2].lines).toContain("[squadrantd] 2027-01-02T00:00:00.000Z sweep started");
+    expect(run(next.cursors).seen).toEqual([]);
+  });
+
+  it("reads a file that appeared after the first run from its start", () => {
+    const first = run();
+    add(events(), event("session.failed", "Opening failed: no tab"));
+    expect(run(first.cursors).seen.map((s) => s.entry.area)).toEqual(["planner"]);
+  });
+
+  it("starts over on a log that was rotated, and leaves a half-written line for later", () => {
+    add(log, "[squadrantd] 2027-01-01T00:00:00.000Z a long line that was here before the rotation happened");
+    const first = run();
+    fs.renameSync(log, `${log}.1`);
+    fs.writeFileSync(log, "[squadrantd] 2027-01-02T00:00:00.000Z probe error: a\n[squadrantd] 2027-01-02T00:00:01.000Z tick er");
+    const next = run(first.cursors);
+    expect(next.seen.map((s) => s.entry.what)).toEqual(["probe error: a"]);
+    fs.appendFileSync(log, "ror: b\n");
+    expect(run(next.cursors).seen.map((s) => s.entry.what)).toEqual(["tick error: b"]);
+  });
+
+  it("leaves out the known harmless shapes of the log", () => {
+    const first = run();
+    add(log,
+      "[squadrantd] 2027-01-02T00:00:00.000Z delivery deferred: draft in the input, not an error",
+      "[squadrantd] 2027-01-02T00:00:00.000Z uncaughtException pid=1 error=x",
+      "    at failed (file.js:1:1)",
+      "[squadrantd] 2027-01-02T00:00:00.000Z started",
+    );
+    expect(run(first.cursors).seen).toEqual([]);
+  });
+
+  it("leaves out a delivery that worked, a pane that showed an error, and GitHub's own trouble", () => {
+    const first = run();
+    const at = "[squadrantd] 2027-01-02T00:00:00.000Z";
+    add(log,
+      `${at} delivery seq=226 kind=task.failed outcome=delivered`,
+      `${at} probe -> CREW WARN demo-c1: pane shows an error string — crew still alive, not terminalized (pane-detected): API Error: Your computer went to sleep`,
+      "error connecting to api.github.com",
+      "gh: Server Error (HTTP 502)",
+      "gh: No server is currently available to service your request. (HTTP 503)",
+      "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+    );
+    expect(run(first.cursors).seen).toEqual([]);
+  });
+
+  it("drops a failed gh command when the next line says GitHub was away, and keeps the others", () => {
+    const first = run();
+    const failed = "[squadrantd] 2027-01-02T00:00:00.000Z reactor:github: demo/repo: Command failed: gh pr list -R demo/repo";
+    add(log,
+      failed, "error connecting to api.github.com", "check your internet connection or https://githubstatus.com",
+      failed, "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+      failed, "gh: No server is currently available to service your request. (HTTP 503)",
+      failed, `Get "https://api.github.com/repos/demo/repo": net/http: TLS handshake timeout`,
+      failed, "gh: Not Found (HTTP 404)",
+    );
+    expect(run(first.cursors).seen).toHaveLength(1);
+  });
+
+  it("keeps what is ours: a failed write to a session, gh that cannot be used, another outcome", () => {
+    const first = run();
+    const at = "[squadrantd] 2027-01-02T00:00:00.000Z";
+    add(log,
+      "claude-peer: write failed (gone): connect ENOENT /tmp/cc-socks/demo.sock",
+      `${at} github-reactor: gh not usable: Command failed: gh api user --jq .login`,
+      `${at} delivery seq=227 kind=task.failed outcome=expired`,
+      "gh: Not Found (HTTP 404)",
+    );
+    expect(run(first.cursors).seen).toHaveLength(3);
+  });
+
+  it("takes the incidents squadrant records, but not sleep or the network", () => {
+    const first = run();
+    const open = (subject: string, condition: string, reason: string) => JSON.stringify({ ts: 2000, event: "open", incident: { key: `${subject}:${reason}`, subject, condition, reason, message: `${reason} on ${subject}`, evidence: [] } });
+    add(incidents(), open("machine", "Awake", "Suspended"), open("network", "Reachable", "NetworkErrors"), open("session:demo/c1", "Reachable", "probe:network"), open("session:demo/c2", "Reachable", "probe:other"), JSON.stringify({ ts: 1, event: "close", incident: { key: "k" } }));
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, s.entry.what, s.entry.project])).toEqual([["agents", "probe:other on session:demo/c2", "demo"]]);
+  });
+});

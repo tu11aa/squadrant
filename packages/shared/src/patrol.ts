@@ -1,0 +1,137 @@
+// Patrol: the one way a module of squadrant reports its own failure, and the switch. A new module reports here and
+// never swallows an error silently. The collecting and the records are in @squadrant/patrol.
+import { mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { loadConfig, type SquadrantConfig } from "./config.js";
+import { writeFileAtomicSync } from "./lib/fs-atomic.js";
+import { stateRoot } from "./lib/state-paths.js";
+
+/** The modules of squadrant, as Patrol names them. */
+export const FAULT_AREAS = [
+  "daemon", "messages", "crews", "planner", "done-steps", "hooks", "commands", "patrol",
+  "captains", "gate", "plugin-control", "agents", "cmux", "github", "telegram", "router",
+  "knowledge", "documents", "dashboard", "config", "update",
+] as const;
+export type FaultArea = (typeof FAULT_AREAS)[number];
+
+export interface FaultReport {
+  area: FaultArea;
+  /** What happened, in words. */
+  what: string;
+  error?: unknown;
+  project?: string;
+  task?: string;
+  /** A lost message, a lost report or a failed step: a fault at the first time. A crash always is. */
+  first?: boolean;
+}
+
+/** One file of the inbox. */
+export interface FaultEntry {
+  at: number;
+  area: FaultArea;
+  what: string;
+  error?: { name: string; code?: string; message: string; stack?: string };
+  project?: string;
+  task?: string;
+  first?: boolean;
+}
+
+export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
+export const patrolInbox = (root: string = stateRoot()): string => join(patrolRoot(root), "inbox");
+
+export const patrolOn = (config: SquadrantConfig): boolean => config.defaults.patrol !== "off";
+
+export const isFaultArea = (x: unknown): x is FaultArea => (FAULT_AREAS as readonly unknown[]).includes(x);
+
+/** `seen`: not often enough to count yet. `repaired` (by script) and `ignored` are closed. */
+export type FaultState = "seen" | "fault" | "repaired" | "ignored";
+
+/** One distinct problem of squadrant, however often it happened. */
+export interface Fault {
+  id: string;
+  area: FaultArea;
+  title: string;
+  /** The error's code or name, or "report". */
+  kind: string;
+  /** Where in the code, when a stack said so. */
+  place?: string;
+  state: FaultState;
+  count: number;
+  firstAt: number;
+  lastAt: number;
+  /** The newest occurrences, for "the third time within 24 hours". */
+  times: number[];
+  /** Projects it was seen in. */
+  projects: string[];
+  task?: string;
+  ignored?: { why: string; at: number; by: string; count: number };
+  repaired?: { at: number; how: string };
+  history: { at: number; text: string }[];
+}
+
+/** What was kept of one occurrence. */
+export interface FaultEvidence {
+  at: number;
+  what: string;
+  error?: FaultEntry["error"];
+  project?: string;
+  task?: string;
+  /** Lines around it, the version, the card or crew: whatever the source had. */
+  lines?: string[];
+  version?: string;
+}
+
+/** Minutes between two looks for hanging work. The planner's old setting is still read. */
+export function patrolEveryMinutes(config: SquadrantConfig): number {
+  const n = config.defaults.patrolEveryMinutes ?? config.defaults.planner?.patrol?.everyMinutes;
+  return typeof n === "number" && n > 0 ? n : 30;
+}
+
+const SYSTEM_ERRORS = [TypeError, ReferenceError, RangeError, SyntaxError, EvalError, URIError];
+
+/** A programming or system error. A plain sentence is an answer to a person, not a fault. */
+export const isCrash = (e: unknown): boolean =>
+  e instanceof Error && (SYSTEM_ERRORS.some((c) => e instanceof c) || typeof (e as NodeJS.ErrnoException).syscall === "string");
+
+/** A loop must not fill the disk: per process and minute, and for the inbox as a whole. */
+const SAME_PER_MINUTE = 5;
+const INBOX_MAX = 500;
+const told = new Map<string, { from: number; n: number }>();
+let seq = 0;
+
+/** @internal tests only */
+export const _resetReportCapForTest = (): void => told.clear();
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+function errorOf(e: unknown): FaultEntry["error"] {
+  if (e === undefined || e === null) return undefined;
+  if (!(e instanceof Error)) return { name: "Error", message: cut(String(e), 500) };
+  const code = (e as NodeJS.ErrnoException).code;
+  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(e.message, 500), ...(e.stack ? { stack: cut(e.stack, 4000) } : {}) };
+}
+
+/**
+ * Put one failure where Patrol finds it. Never throws, needs no daemon, and does nothing while Patrol is off.
+ */
+export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: () => SquadrantConfig } = {}): void {
+  try {
+    let on = true;
+    try { on = patrolOn((o.config ?? loadConfig)()); } catch { /* a config that cannot be read is itself a reason to collect */ }
+    if (!on) return;
+    const now = Date.now();
+    const error = errorOf(r.error);
+    const key = `${r.area}|${r.what}|${error?.message ?? ""}`;
+    const seen = told.get(key);
+    if (!seen || now - seen.from > 60_000) told.set(key, { from: now, n: 1 });
+    else if (++seen.n > SAME_PER_MINUTE) return;
+    const dir = patrolInbox(o.stateRoot);
+    mkdirSync(dir, { recursive: true });
+    if (readdirSync(dir).length >= INBOX_MAX) return;
+    const entry: FaultEntry = {
+      at: now, area: r.area, what: cut(r.what, 500), ...(error ? { error } : {}),
+      ...(r.project ? { project: r.project } : {}), ...(r.task ? { task: r.task } : {}), ...(r.first ? { first: true } : {}),
+    };
+    writeFileAtomicSync(join(dir, `${now}-${process.pid}-${String(seq++).padStart(5, "0")}.json`), JSON.stringify(entry), 0o600);
+  } catch { /* telling of a fault must never add one */ }
+}

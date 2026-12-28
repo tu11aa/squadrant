@@ -118,8 +118,8 @@ describe("a run", () => {
     expect(x.s.operator.join("\n")).not.toMatch(/has a plan ready|can start/);
   });
 
-  it("does on Manual and on Patrol exactly nothing of it", async () => {
-    for (const mode of [undefined, "patrol"]) {
+  it("does on Manual exactly nothing of it", async () => {
+    for (const mode of [undefined, "manual"]) {
       const x = setup();
       await x.goals("t1 > t2"); if (mode) await x.act({ type: "mode.set", mode });
       await x.tick(); await x.tick();

@@ -2,7 +2,7 @@
 // loses nothing. One file per entry, named so that reading them in name order is the order they happened.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomicSync, type PlannerActor } from "@squadrant/shared";
+import { reportFault, writeFileAtomicSync, type PlannerActor } from "@squadrant/shared";
 
 export type PlannerHookEntry = { project: string; task?: string; crewTaskId?: string; at: number } & (
   /** A prompt typed or relayed, an answer picked in a dialog, a prompt the session scheduled for itself. */
@@ -33,6 +33,10 @@ export function readHookEntries(stateRoot: string): { file: string; entry: Plann
   return names.flatMap((name) => {
     const file = join(inbox(stateRoot), name);
     try { return [{ file, entry: JSON.parse(readFileSync(file, "utf-8")) as PlannerHookEntry }]; }
-    catch { rmSync(file, { force: true }); return []; } // written atomically, so this is damage, not a write in progress
+    catch (error) { // written atomically, so this is damage, not a write in progress
+      reportFault({ area: "planner", what: "a damaged hook entry was dropped", error, first: true }, { stateRoot });
+      rmSync(file, { force: true });
+      return [];
+    }
   });
 }

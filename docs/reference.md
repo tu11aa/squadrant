@@ -36,6 +36,7 @@ guided first run — come back here when you need the details.
   - [Session Continuity](#session-continuity)
   - [Where a module stores data (#1295)](#where-a-module-stores-data-1295)
   - [Runtime state (`~/.local/state/squadrant`, #983)](#runtime-state-localstatesquadrant-983)
+- [Patrol](#patrol)
 - [Dev daemon (`squadrant dev`)](#dev-daemon-squadrant-dev-1046)
 - [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150)
 - [Mailbox receipts](#mailbox-receipts-1177)
@@ -60,10 +61,11 @@ guided first run — come back here when you need the details.
 | `squadrant captain restart <project> [--fresh]` | Restart the project's captain into a new session once its turn ends. Quick (default) relaunches only the agent inside its own tab, so crews and side tabs keep running; `--fresh` relaunches the whole workspace. Daemon-run, safe from the captain's own pane; returns immediately. See [Captain restart](#captain-restart-1137-1179). |
 | `squadrant captain join [--name <name>]` | Run inside an ordinary Claude session (the `/squadrant:join` skill does): it becomes a captain without a task, in the same tab and with the same conversation. See [A captain without a task](#a-captain-without-a-task-1317). |
 | `squadrant captain open [project] [--name <name>] [--brief <text>\|--brief-file <path>]` | Open a new tab with a captain without a task. |
-| `squadrant commander on\|off <project>` / `commander status` / `commander mode manual\|patrol\|automatic` | Run the commander in the project's captain slot, or go back to one captain. Off by default. `mode`: [who decides](#the-mode-who-decides). This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
+| `squadrant commander on\|off <project>` / `commander status` / `commander mode manual\|automatic` | Run the commander in the project's captain slot, or go back to one captain. Off by default. `mode`: [who decides](#the-mode-who-decides). This and the two rows below: [Commander](#commander-task-records-and-goals-1298). |
 | `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
 | `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `include` / `go` / `exclude <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
+| `squadrant patrol <on\|off\|status\|list\|show\|report\|run\|ignore\|set>` | Faults of squadrant itself in one list, and the daemon kept running. See [Patrol](#patrol). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
 | `squadrant standup` | Daily standup summary (zero LLM tokens) |
@@ -1098,10 +1100,11 @@ Per project, `squadrant commander mode <mode>` (action `mode.set`), kept in the 
 | Mode | What it means |
 |---|---|
 | Manual (default) | the operator decides everything, as described above. Nothing differs from a project that never had a mode |
-| Patrol | hanging work is looked for and repaired; every decision stays the operator's |
-| Automatic | Patrol, and the daemon decides for the goals of the **run** |
+| Automatic | the daemon decides for the goals of the **run**. It needs [Patrol](#patrol) on |
 
-Turning it up is the operator's word; the commander may turn it down. Automatic is refused while the project's `done.yaml` has no step with `review: true` under `pre-done:`, because it says "done" in the operator's place.
+Hanging work is no mode: [Patrol](#patrol) is a switch of its own and works in both. A project that was on the old third position, Patrol, reads as Manual.
+
+Turning it up is the operator's word; the commander may turn it down. Switching Patrol off while a project is on Automatic asks first and puts it on Manual. Automatic is refused while Patrol is off, or while the project's `done.yaml` has no step with `review: true` under `pre-done:`, because it says "done" in the operator's place.
 
 **The run** is a list of goals in order: `goal include <id> [--go] [--before <id>]`, `goal go <id>`, `goal exclude <id>`. A goal needs a [plan in phases](#the-plan-of-a-goal-1342) before it may go. Goals belong to a group, so does the list; each card follows the mode of its own project.
 
@@ -1147,12 +1150,11 @@ Only starting is limited to the active goal; cards that are at work are decided 
 |---|---|
 | `defaults.planner.automatic.sessions` | 3 |
 | `defaults.planner.automatic.keepAwake` | `true` |
-| `defaults.planner.patrol.everyMinutes` | 30 |
-| `defaults.planner.patrol.limitSeconds` | 120 |
+| `defaults.patrolEveryMinutes` | 30 (the older `defaults.planner.patrol.everyMinutes` is still read) |
 
-##### The patrol
+##### Hanging cards
 
-In **Patrol** and **Automatic** hanging work is looked for and repaired. A patrol runs every `everyMinutes`, at once after a wake when one is overdue, and on "Run now" (`squadrant task patrol`, action `patrol.run`: the operator and the commander; refused on Manual). The daemon starts a sub-process (`task _patrol`, `planner/patrol.ts` for the rules) that reads the board, the process list, when each session last wrote its transcript (Claude) and GitHub, prints what hangs and changes nothing. It is killed with its whole process group after `limitSeconds`, never runs twice at once, and the daemon goes on meanwhile. Each finding is checked against the records again before anything is done. When it was last run is kept in the project's `meta.json`; none runs in the first minute after a daemon start. Three failed patrols in a row give one notice.
+[Patrol](#patrol) looks for hanging cards in every project that runs the commander, on Manual too: every `defaults.patrolEveryMinutes`, at once when it is overdue after a wake, and on "Run now" (`squadrant task patrol`, action `patrol.run`: the operator and the commander; refused while Patrol is off). The looking is Patrol's own run: it asks the daemon what only it knows (`patrol-facts`), reads the board, the process list, when each session last wrote its transcript (Claude) and GitHub, and hands the findings back (`patrol-findings`). The daemon checks each one against the record again before anything is done (`planner/patrol-run.ts`; the rules are in `@squadrant/patrol`).
 
 | Finding | What a script does first, at most twice per card and cause | Then |
 |---|---|---|
@@ -1165,13 +1167,13 @@ In **Patrol** and **Automatic** hanging work is looked for and repaired. A patro
 | `dialog`: a dialog is open for more than 10 minutes | nothing | commander |
 | `no-life`: at work, and no sign of life for an hour | nothing | commander |
 
-Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Patrol, a session that was closed through squadrant; a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
+Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Manual, a session that was closed through squadrant; a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
 
 **Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing.
 
-**The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Patrol. A card that still hangs at a later patrol after the commander looked is parked on Automatic too: it would hold its goal and the goals behind it. The daemon starts no commander. An idle commander whose context is **100k tokens or more** is compacted before that message, because waking it sends the whole context again: the message goes into the mailbox once the compact runs, and delivery is held until it is over. If the commander is not idle within 2 minutes, or there is no way to compact it, it gets the message as it is. A failed compact costs nothing but the attempt, and nobody is told. (`wakeCommander` in `daemon/planner.ts`, `CompactFirst` in `daemon/captain-compact.ts`.)
+**The commander** gets what is left in one message per patrol, each card and cause once. It may `task.resume`, `task.retry`, `task.tell {id, text}` (a message to the live session), `task.park`, and for a crew's dialog `task.pick` an option that declines, only for a card of its last patrol message (a captain's dialog cannot be picked from outside its tab). When it has not taken the message by the next patrol, or its session does not run, the cards are parked on Automatic ("the commander was not there to look") and only listed on Manual. A card that still hangs at a later patrol after the commander looked is parked on Automatic too: it would hold its goal and the goals behind it. The daemon starts no commander. An idle commander whose context is **100k tokens or more** is compacted before that message, because waking it sends the whole context again: the message goes into the mailbox once the compact runs, and delivery is held until it is over. If the commander is not idle within 2 minutes, or there is no way to compact it, it gets the message as it is. A failed compact costs nothing but the attempt, and nobody is told. (`wakeCommander` in `daemon/planner.ts`, `CompactFirst` in `daemon/captain-compact.ts`.)
 
-On Automatic the daemon also keeps GitHub updates that a pull request of a card in the run was merged, closed or conflicts off the commander's mailbox: it follows these itself. Comments and reviews still arrive. The board has `patrol` per project (`at`, `next`, `running`, `last`); the report of a run has a section "Patrol".
+On Automatic the daemon also keeps GitHub updates that a pull request of a card in the run was merged, closed or conflicts off the commander's mailbox: it follows these itself. Comments and reviews still arrive. The board has `patrol` per project (`at`, `next`, `last`), and `patrolOff` when the switch is off; the report of a run has a section "Patrol".
 | `defaults.planner.automatic.waitMinutes` | 15 |
 | `defaults.roles.reviewer` | the crew's |
 
@@ -1369,7 +1371,7 @@ Your move is saved at once. The session gets an ordinary message; the card shows
 
 **Goals** are in the side bar. Drop a card on a goal to link it, a goal on a card to give it to the whole family, a goal on another period to move it, a card on a period to make it due then. Without a mouse: the goal and the due date are in the drawer, the period in the goal's edit form. Click a goal to see only its cards. A goal with [a plan](#the-plan-of-a-goal-1342) has a mark per phase (finished, in work, can start, waits) and a button that starts the phase that can start; its cards say "phase 2", and their drawer has a Phase picker under the goal.
 
-**Settings and Report.** A switch beside the title goes between the board and two more views; the button next to it names the [mode](#the-mode-who-decides) of the project. **Settings** has, for the chosen project, the mode, the run (its goals in order, where each one is, "Go", the plan with its "done when" lines and unsure marks, earlier, later, remove, add), the limits, the patrol ("Run now", the last one), and `done.yaml`: its steps, and the file to edit. A change is checked before it can be saved, one backup is kept (`done.yaml.bak`), a file that changed on disk meanwhile is not written over, and a save that takes the review step out turns Automatic back to Patrol. When Automatic is refused for the want of that step, a button adds the standard one. The numbers are one set for the machine. **Report** shows the last run of the group, goal by goal, from the same data as the [report file](#the-mode-who-decides). On the board a goal of the run is marked "automatic, 1 of 3", and a card shows "parked", "2 choices made for you", "not sure" or "built locally, not sure".
+**Settings and Report.** A switch beside the title goes between the board and two more views; the button next to it names the [mode](#the-mode-who-decides) of the project. **Settings** has, for the chosen project, the mode, the run (its goals in order, where each one is, "Go", the plan with its "done when" lines and unsure marks, earlier, later, remove, add), the limits, whether Patrol is on and a way to its tab, and `done.yaml`: its steps, and the file to edit. A change is checked before it can be saved, one backup is kept (`done.yaml.bak`), a file that changed on disk meanwhile is not written over, and a save that takes the review step out turns Automatic back to Manual. When Automatic is refused for the want of that step, a button adds the standard one. The numbers are one set for the machine. **Report** shows the last run of the group, goal by goal, from the same data as the [report file](#the-mode-who-decides). On the board a goal of the run is marked "automatic, 1 of 3", and a card shows "parked", "2 choices made for you", "not sure" or "built locally, not sure".
 
 **The commander box** is a chat with the commander of the chosen project. Your message reaches it as `📨 dashboard`; it answers with `chat.reply`. Both are events of the project (`chat.asked`, `chat.answered`) and are kept nowhere else. A chat message never counts as your word for done, redo, drop, a plan or closing a goal: those are the buttons.
 
@@ -1691,13 +1693,14 @@ All of it resolves through one helper, `stateRoot()` in `@squadrant/shared`, and
   _results/  _shared/   crew results, cross-project state
   rules-inject/         rules seen-set per session
   knowledge-schedule.json  liveness.json  sessions.json  …
+  patrol/               Patrol: inbox/, faults/, evidence/, run-state.json (see Patrol)
   logs/squadrantd.log   daemon log (launchd stdout/stderr) = logsRoot()
   .seeded-from-legacy   marker: the one-time legacy copy ran
 ```
 
 The rules audit log keeps its own path, `~/.local/state/squadrant/audit/` (`SQUADRANT_AUDIT_DIR`).
 
-Because the layout is flat, a project dir shares a namespace with those entries. `squadrant projects add` therefore rejects the names `audit`, `logs`, `inbox` and `rules-inject`, and any name starting with `_` or `.`.
+Because the layout is flat, a project dir shares a namespace with those entries. `squadrant projects add` therefore rejects the names `audit`, `logs`, `inbox` and `rules-inject`, and any name starting with `_` or `.`. A project named `patrol` would share its folder with Patrol's records.
 
 **Upgrading from ≤ 0.28.x (dual-read for one version):**
 - **State copy.** On its first boot, the daemon copies the legacy `~/.config/squadrant/state` into the new root.
@@ -1712,7 +1715,30 @@ Because the layout is flat, a project dir shares a namespace with those entries.
 
 **Rolling back to 0.28.x:** the old version reads `~/.config/squadrant/state` again. It sees the state as it was at upgrade time, not anything written since. Tasks, mailbox entries and results created after the upgrade exist only under the new root. Upgrading again does not re-copy, because the `.seeded-from-legacy` marker is still there. Anything written under `~/.config/squadrant/state` during the rollback stays in that dir until `squadrant migrate kb` handles it.
 
+## Patrol
+
+Patrol collects every fault of squadrant itself once in one list and keeps the daemon running from outside. It heals nothing yet: no healer, no ticket, no card ([spec](specs/2026-12-28-patrol-design.md)). It is one switch for the machine, on unless `defaults.patrol` is `"off"`.
+
+**A module tells of a failure** with `reportFault({ area, what, error?, project?, task? })` from `@squadrant/shared`: one small file in `<stateRoot>/patrol/inbox/`. It never throws, needs no daemon, does nothing while Patrol is off (and the first run after "on" starts at the end of every file, with an empty inbox), and is capped (5 of the same a minute in one process, 500 files in the inbox). `area` is one of `FAULT_AREAS`. `first: true` marks a lost message, a lost report or a failed step. Who calls it today: the last catch of every command (a programming or system error only; a plain sentence is an answer, not a fault; a hook stays fail-open and every error counts, except that the daemon being down or restarting is its own fault and not the hook's), the hooks, the daemon's crash handlers and failed requests, and the places that lost a message, a report or a record without a word. The other places that swallow an error are not covered yet.
+
+**The run** (`dist/patrol.js`) is started by launchd every minute (label `com.squadrant.patrol`), with a lock against two at once and a limit of two minutes. It goes where the daemon goes: installed beside the registered daemon by `ensureDaemon` and `heal daemon`, removed with the switch, never from an isolated config. It is loaded again only for another program, label or log path: the PATH it has is kept, so that another terminal does not end a run in the middle. In order it:
+
+1. **Keeps the daemon running.** Silent in two runs in a row: restart, at most twice per occurrence. Three starts in five minutes (its own restarts left out), or restarts that did not help: the operator gets a notice of macOS, which needs no daemon. Left alone: a daemon that is not registered in launchd, a machine that was asleep or off, an update or restart that is under way (the process itself runs `squadrant update|heal` or a global install of `squadrant`; the words in a shell line or a prompt do not count; after 15 minutes it no longer holds a restart back).
+   **Slow is not down.** A time-out from the same daemon process while the load is above 2 per core is no restart: one fault "the daemon answers too slowly: the machine is overloaded" with load, cores and process id. After 10 such runs in a row it counts as hanging. A run whose own timer fired more than 2 s late counts neither as silent nor as answered. Taking the last build back has its place (`RunDeps.daemon.takeBack`) and does nothing yet.
+2. **Collects**: the inbox; the planner's failure events; `status/incidents.jsonl` (not sleep, not the network); new lines of the daemon log that look like a failure and match no known harmless shape (a delivery that worked, a pane that showed an error, GitHub offline or answering 5xx); how often the daemon started.
+3. **Every 30 minutes** (`defaults.patrolEveryMinutes`), or at once on "Run now", looks for [hanging cards](#hanging-cards) and for hung crews of projects without the commander: at work with no sign of life for an hour (process and conversation checked), or a question open for 30 minutes. What a script cannot solve there goes to that project's captain, once per hang. After a sleep nothing is told before an awake hour (30 minutes for a question); only the first run of a new installation looks back.
+
+The daemon watches the run: none for 10 minutes while the machine was awake, and it starts it once more and records a fault. It does so only where the job is registered.
+
+**A fault** is one record per fingerprint (module, kind of error, function; ids, paths and numbers removed), with the newest ten occurrences as evidence. A crash, a lost message, a lost report or a failed step counts at once; anything else at the third time within 24 hours and is only `seen` before that. Never a fault: the machine asleep or offline, the model API, rate limits, a feature that is off, a wrong argument, a red test. States: `seen`, `fault`, `repaired` (by script), `ignored` (comes back when the count doubles and grows by three). The lists show open faults always and closed ones of the chosen days (30 at most); a search looks at all days and gives the newest 50. A run that finds nothing writes no record, starts no session and sends no message.
+
+**CLI and MCP.** `squadrant patrol on|off|status|list|show <fault>|report "<what>"|run|ignore <fault> "<why>"|set every <minutes>`; the reading ones take `--json`. The MCP tools `patrol_status` and `patrol_do` are given to commanders and captains. Every session may read, report and run; ignoring is the commander's, a captain's or the operator's; the switch and the limit are the operator's, or the commander's with the operator's words. An agent sees evidence of its own project in full, and of another project only the module, the kind and the times. These rights come from the session's environment, like the planner's: they guard against mistakes, not against a hostile process.
+
+**The tab** "Patrol" of `dashboard --web` shows the watched modules, the faults with their evidence, a search and a time filter, "Run now", the switch and the limit.
+
 ## Dev daemon (`squadrant dev`, #1046)
+
+A dev state never reaches the machine's daemon: its Patrol run has no daemon job unless `SQUADRANT_PATROL_DAEMON_LABEL` names one, writes its notices to `patrol/notices.log`, and `dev up` installs no launchd job. `SQUADRANT_PATROL_LABEL` makes a dev daemon watch a test job.
 
 Live-check a branch build on a dev daemon. Never `npm i -g <branch tgz> && squadrant heal daemon` for a branch test: that restarts the production daemon every captain and crew depends on (9 of 12 restarts on 2026-10-26).
 

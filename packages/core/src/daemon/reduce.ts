@@ -1,7 +1,7 @@
 // src/control/daemon.ts
 import type { Store } from "../store.js";
 import type { ControlEvent, TaskRecord, TaskState } from "@squadrant/shared";
-import { TERMINAL_STATES, appliedKeyFor } from "@squadrant/shared";
+import { reportFault, TERMINAL_STATES, appliedKeyFor } from "@squadrant/shared";
 import { reduce, isStickyAttention, CLEAR_TOOL_MARKERS } from "../state-machine.js";
 import { evaluateStall, recoverStall } from "../watchdog.js";
 import { isAddressedTurnEnd } from "./captain-noise.js";
@@ -342,10 +342,11 @@ function firePush(
   try {
     const r = deps.notify({ project, message, record: next, event });
     if (r && typeof (r as Promise<void>).catch === "function") {
-      (r as Promise<void>).catch(() => {});
+      (r as Promise<void>).catch((error: unknown) => reportFault({ area: "messages", what: "a notice to the captain was not delivered", error, project, task: next.id, first: true }));
     }
-  } catch {
-    // intentionally swallowed
+  } catch (error) {
+    // Swallowed, so that a flaky notifier never trips the daemon; Patrol is told.
+    reportFault({ area: "messages", what: "a notice to the captain was not delivered", error, project, task: next.id, first: true });
   }
   // #246: cross-project delegation report-back. When a delegated task settles
   // (done/blocked/failed/stalled/cancelled), fan the outcome back to the origin
@@ -358,8 +359,9 @@ function firePush(
     if (originMsg && deps.notify) {
       try {
         const r = deps.notify({ project: next.originProject, message: originMsg, record: next, event });
-        if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => {});
-      } catch { /* swallowed */ }
+        const lost = (error: unknown) => reportFault({ area: "messages", what: "a report to another project was not delivered", error, project: next.originProject, task: next.id, first: true });
+        if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(lost);
+      } catch (error) { reportFault({ area: "messages", what: "a report to another project was not delivered", error, project: next.originProject, task: next.id, first: true }); }
     }
   }
 }
@@ -600,7 +602,8 @@ export function createDaemon(deps: DaemonDeps) {
           }
           const run = (async () => {
             const applied = await applyEvent(req.project, req.event, req.at);
-            try { deps.onEvent?.(applied, req.event, req.at); } catch { /* observer must never break event handling */ }
+            // An observer must never break event handling.
+            try { deps.onEvent?.(applied, req.event, req.at); } catch (error) { reportFault({ area: "planner", what: "an event did not reach the task records and incidents", error, project: req.project, task: applied.id, first: true }); }
             // Only an event that moved the task consumes its key. A no-op (a `done` that lost a race, an ignored
             // session end) must stay retryable, or the retry is swallowed and CREW DONE is lost.
             if (!key || applied.state === before?.state) return applied;

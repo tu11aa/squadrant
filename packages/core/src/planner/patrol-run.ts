@@ -1,27 +1,19 @@
-// t35: when a patrol runs, and what becomes of what it finds. The looking is a sub-process with a time limit, so
-// that nothing the daemon waits for can block it; what comes back is checked against the records again.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// t35: what becomes of what a patrol finds. The looking is Patrol's own run; what comes back is checked against the
+// records again here, and repaired through the same door as everything else.
 import type { PlannerBoard, PlannerPatrolCause, PlannerPatrolView } from "@squadrant/shared";
-import { findings, repairOf, type CardFacts, type Finding, type PatrolFacts } from "./patrol.js";
+import { findings, repairOf, type CardFacts, type Finding, type PatrolFacts } from "@squadrant/patrol";
 import type { PlannerStore } from "./store.js";
-import { endLeftover, runCommand } from "./workflow.js";
-
-/** The environment variable that names the file with what only the daemon knows. */
-export const PATROL_FACTS_ENV = "SQUADRANT_PATROL_FACTS";
 
 export interface PatrolDeps {
   store: PlannerStore;
-  stateRoot: string;
   now(): number;
   log(line: string): void;
   projects(): string[];
-  settings(): { everyMs: number; limitMs: number };
+  /** Between two looks for hanging work. */
+  everyMs(): number;
   board(projects: string[]): PlannerBoard;
   /** What the daemon alone knows about the open cards of a project; `dialog`: the words of an open one. */
   look(project: string): { id: string; dialog?: string; background?: boolean; pid?: number }[];
-  /** The shell line of the sub-process; undefined while the daemon cannot run one. */
-  command(projects: string[]): string | undefined;
   /** Through the door, as patrol. */
   park(project: string, id: string, reason: string): void;
   repair(project: string, id: string, cause: PlannerPatrolCause): void;
@@ -32,14 +24,13 @@ export interface PatrolDeps {
   toCommander(project: string, text: string): Promise<unknown>;
   /** Has it been handed to the commander by now? */
   commanderTook(project: string, seq: number): Promise<boolean>;
-  toOperator(project: string, task: string | undefined, text: string): void;
 }
 
-/** Sessions are not heard from right after a start of the daemon. */
-const SETTLE_AFTER_BOOT_MS = 60_000;
+/** One finding that was still true, and whether a script did something about it. */
+export interface PatrolDone { project: string; task: string; cause: PlannerPatrolCause; says: string; repaired: boolean }
+
 /** A longer gap between two ticks means the machine slept. */
 const SLEPT_MS = 5 * 60_000;
-const FAILURES_TOLD = 3;
 const NOT_THERE = "the commander was not there to look";
 /** What the commander did gets this long to show. */
 const LOOKED_MS = 10 * 60_000;
@@ -53,30 +44,23 @@ const TRIED: Record<PlannerPatrolCause, string> = {
 
 export function createPatrol(deps: PatrolDeps) {
   const { store } = deps;
-  const dir = () => join(deps.stateRoot, "_planner");
   const modeOf = (p: string) => store.meta(p).mode?.is;
   const patched = (p: string, patch: object) => store.patchMeta(p, { patrol: { ...store.meta(p).patrol, ...patch } });
-  const event = (project: string, kind: "patrol.ran" | "patrol.failed", text: string) => store.append({ at: deps.now(), project, kind, text, by: PATROL });
 
-  const asked = new Set<string>();
   const dialogs = new Map<string, { text: string; since: number }>();
-  let running: { projects: string[]; stop: AbortController } | undefined;
-  let bootAt: number | undefined, lastTick = 0, awakeSince = 0, failures = 0, leaving = false;
+  let lastTick = 0, awakeSince = 0;
 
   function tick(): void {
     const now = deps.now();
-    if (bootAt === undefined) bootAt = awakeSince = now;
-    else if (now - lastTick > SLEPT_MS) awakeSince = now;
+    if (!lastTick || now - lastTick > SLEPT_MS) awakeSince = now;
     lastTick = now;
     for (const p of deps.projects()) {
-      if (!modeOf(p)) continue;
       for (const c of deps.look(p)) {
         const key = `${p}/${c.id}`;
         if (c.dialog === undefined) dialogs.delete(key);
         else if (dialogs.get(key)?.text !== c.dialog) dialogs.set(key, { text: c.dialog, since: now });
       }
     }
-    launch(now - bootAt >= SETTLE_AFTER_BOOT_MS);
   }
 
   /** What the daemon knows of the open cards, in the shape the rules read. */
@@ -90,43 +74,7 @@ export function createPatrol(deps: PatrolDeps) {
     return { cards, awakeSince };
   }
 
-  /** Start one, when one is asked for or due. Never two at once. */
-  function launch(due: boolean): void {
-    if (running || leaving) return;
-    const now = deps.now();
-    const { everyMs, limitMs } = deps.settings();
-    const projects = deps.projects().filter((p) => modeOf(p) && (asked.has(p) || (due && now - (store.meta(p).patrol?.at ?? 0) >= everyMs)));
-    const command = projects.length ? deps.command(projects) : undefined;
-    if (!command) return;
-    for (const p of projects) { asked.delete(p); patched(p, { at: now }); }
-    const run = running = { projects, stop: new AbortController() };
-    const logFile = join(dir(), "patrol.log");
-    const factsFile = join(dir(), "patrol-facts.json");
-    const carry = async () => {
-      mkdirSync(dir(), { recursive: true });
-      writeFileSync(factsFile, JSON.stringify(known(projects)), { mode: 0o600 });
-      await runCommand(command, { cwd: dir(), env: { [PATROL_FACTS_ENV]: factsFile }, timeoutMs: limitMs, logFile, signal: run.stop.signal, onStart: (proc) => patched(projects[0], { proc }) });
-      const line = readFileSync(logFile, "utf-8").split("\n").reverse().find((l) => l.startsWith('{"findings"'));
-      if (!line) throw new Error("it printed no findings");
-      const out = JSON.parse(line) as { findings: Finding[]; facts?: PatrolFacts };
-      failures = 0;
-      for (const p of projects) if (modeOf(p)) await apply(p, out.findings.filter((f) => f.project === p), out.facts);
-    };
-    const failed = (e: Error) => {
-      if (leaving) return;
-      const why = e.message.slice(0, 300);
-      deps.log(`planner: the patrol failed: ${why}`);
-      for (const p of projects) {
-        patched(p, { last: { found: 0, repaired: 0, left: [], failed: why } });
-        event(p, "patrol.failed", `Patrol failed: ${why}`);
-      }
-      if (++failures === FAILURES_TOLD) deps.toOperator(projects[0], undefined, `The patrol failed ${FAILURES_TOLD} times in a row, so hanging work is not looked for. Last: ${why}`);
-    };
-    void carry().catch(failed).finally(() => { patched(projects[0], { proc: undefined }); running = undefined; })
-      .catch((e: Error) => deps.log(`planner: after the patrol: ${e.message}`));
-  }
-
-  async function apply(project: string, reported: Finding[], looked: PatrolFacts | undefined): Promise<void> {
+  async function apply(project: string, reported: Finding[], looked: PatrolFacts | undefined): Promise<PatrolDone[]> {
     const sent = store.meta(project).patrol?.sent;
     const taken = sent?.seq === undefined || await deps.commanderTook(project, sent.seq);
     // The card may have moved while the sub-process looked: the rules are asked again, on the records of now.
@@ -142,15 +90,17 @@ export function createPatrol(deps: PatrolDeps) {
     if (parks) for (const id of unseen) if (still.some((s) => s.task === id)) park(id);
 
     let repaired = 0;
+    const done: PatrolDone[] = [];
     const left: NonNullable<PlannerPatrolView["last"]>["left"] = [];
     const send: { f: Finding; tries: number }[] = [];
     for (const f of found) {
       const before = store.get(project, f.task)?.repairs?.[f.cause];
       if (repairOf(f, before?.n ?? 0) !== "commander") {
-        try { deps.repair(project, f.task, f.cause); repaired++; } catch (e) { deps.log(`planner: the patrol could not repair ${project}/${f.task}: ${(e as Error).message}`); }
+        try { deps.repair(project, f.task, f.cause); repaired++; done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: true }); } catch (e) { deps.log(`planner: the patrol could not repair ${project}/${f.task}: ${(e as Error).message}`); }
         continue;
       }
       left.push({ task: f.task, cause: f.cause, says: f.says });
+      done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false });
       if (!before?.told && !(parks && unseen.has(f.task))) send.push({ f, tries: before?.n ?? 0 });
       // It looked, and the card still hangs: left like this it would hold its goal, and every goal behind it, for good.
       else if (parks && before?.told && !unseen.has(f.task) && deps.now() - before.told >= LOOKED_MS) park(f.task, `it still hangs after the commander looked: ${f.says}`);
@@ -164,8 +114,9 @@ export function createPatrol(deps: PatrolDeps) {
         for (const { f } of send) deps.told(project, f.task, f.cause);
       }
     }
-    patched(project, { last: { found: found.length, repaired, left } });
-    if (found.length) event(project, "patrol.ran", `Patrol: ${found.length} found, ${repaired} repaired by script, ${left.length} left`);
+    patched(project, { at: deps.now(), last: { found: found.length, repaired, left } });
+    if (found.length) store.append({ at: deps.now(), project, kind: "patrol.ran", text: `Patrol: ${found.length} found, ${repaired} repaired by script, ${left.length} left`, by: PATROL });
+    return done;
   }
 
   function message(project: string, send: { f: Finding; tries: number }[]): string {
@@ -182,26 +133,26 @@ export function createPatrol(deps: PatrolDeps) {
     ].join("\n");
   }
 
+  let running: Promise<unknown> = Promise.resolve();
   return {
     tick,
-    /** "Run now". While one runs, the next follows it. */
-    now(project: string): void { asked.add(project); launch(false); },
+    facts: (): { projects: string[]; facts: PatrolFacts } => ({ projects: deps.projects(), facts: known(deps.projects()) }),
+    /** What a run found, project by project; one run after the other. */
+    found(reported: Finding[], looked?: PatrolFacts): Promise<PatrolDone[]> {
+      const next = running.catch(() => {}).then(async () => {
+        const out: PatrolDone[] = [];
+        for (const p of deps.projects()) out.push(...await apply(p, reported.filter((f) => f.project === p), looked));
+        return out;
+      });
+      running = next;
+      return next;
+    },
     view(projects: string[]): Record<string, PlannerPatrolView> | undefined {
-      const out = Object.fromEntries(projects.filter(modeOf).map((p): [string, PlannerPatrolView] => {
+      const out = Object.fromEntries(projects.flatMap((p): [string, PlannerPatrolView][] => {
         const { at, last } = store.meta(p).patrol ?? {};
-        return [p, { ...(at ? { at, next: at + deps.settings().everyMs } : {}), ...(running?.projects.includes(p) ? { running: true as const } : {}), ...(last ? { last } : {}) }];
+        return at ? [[p, { at, next: at + deps.everyMs(), ...(last ? { last } : {}) }]] : [];
       }));
       return Object.keys(out).length ? out : undefined;
     },
-    /** A daemon that was killed could not end its patrol. */
-    boot(): void {
-      for (const p of deps.projects()) {
-        const proc = store.meta(p).patrol?.proc;
-        if (!proc) continue;
-        if (endLeftover(proc)) deps.log("planner: ended a patrol left from before");
-        patched(p, { proc: undefined });
-      }
-    },
-    stop(): void { leaving = true; running?.stop.abort(); },
   };
 }
