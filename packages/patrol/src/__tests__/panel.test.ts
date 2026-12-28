@@ -12,6 +12,8 @@ describe("the Patrol tab", () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(html)![1];
     expect(() => new Function(script)).not.toThrow();
     expect(html).not.toMatch(/https?:\/\//);
+    // Line breaks in the script are line breaks, not the two characters.
+    expect(script).not.toContain("\\\\n");
   });
   it("counts the open faults on its tab", async () => {
     expect(await createPatrolPanel(deps()).summary()).toMatchObject({ level: "attention", badge: 2 });
