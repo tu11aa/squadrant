@@ -67,7 +67,7 @@ guided first run — come back here when you need the details.
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
 | `squadrant standup` | Daily standup summary (zero LLM tokens) |
-| `squadrant update [--check] [--dry-run] [--to <version>] [--force]` | Install the latest squadrant with the detected package manager, verify the installed binary, restart the daemon on it, list captains to relaunch. Never automatic. See [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150). |
+| `squadrant update [--check] [--dry-run] [--to <version>\|--develop] [--force]` | Install the latest squadrant with the detected package manager, verify the installed binary, restart the daemon on it, list captains to relaunch. `--develop` builds and installs [the newest develop](#the-newest-develop-without-a-release-1373) instead of a release. Never automatic. See [Update notices and `squadrant update`](#update-notices-and-squadrant-update-1150). |
 | `squadrant doctor [-v] [--fix claude-mem]` | Health check — verify dependencies. Also warns about dangling path references (`-v` lists all of them, not just 5 per site); see [Reference sweep](#reference-sweep-998). When the claude-mem plugin is installed it also checks Bun, `~/.claude-mem/claude-mem.db` and the worker's `/api/health` on the host and port from `~/.claude-mem/settings.json` (localhost only; default port 37777). Each miss is a WARN with the last log error and the fix, never a FAIL (#884). `--fix claude-mem` is opt-in: it runs `brew install oven-sh/bun/bun` when Bun is missing and Homebrew exists, otherwise it prints the install command. |
 | `squadrant migrate kb [--dry-run]` | One-shot move to the KB storage layout: spoke exchange to `~/squadrant/workspace/<p>/`, retired hub files and the already-copied legacy `~/.config/squadrant` state to `~/squadrant/archive/<date>/`, plus `knowledge migrate`. Then rewrites references to the moved paths. Never deletes; idempotent. See [Storage layout](#storage-layout-workspace-983). |
 | `squadrant migrate path <from> <to> [--dry-run]` | Move a file or dir you made, with the same merge rules as `migrate kb`, then rewrite references to it. If `<from>` is already gone and `<to>` exists, it only rewrites the references. See [Reference sweep](#reference-sweep-998). |
@@ -1660,6 +1660,7 @@ Where each module's data is today. State paths are relative to the [state root](
 | Commander (task records, goals) | `planner/`: goals, each task's own copies, daily logs | task records and the event log (`_planner/<project>/`); the log is never rotated |
 | GitHub reactor | none | pools, sources, cursors (`reactor/`) |
 | Telegram | none | topics, offsets (`telegram-state.json`) |
+| Develop build (`update --develop`) | none | the clone and the last two packages (`_develop/`) |
 
 Rules for a new module or integration:
 
@@ -1778,6 +1779,21 @@ Every notice points at `squadrant update`. A dev or linked checkout gets the sam
 6. Lists live captains, which still run the old code: relaunch each with `/squadrant:restart` or `squadrant captain restart <project>`.
 
 `--check` only reports current, latest, level, reason and minSafe. `--dry-run` prints the commands without running them (the refusals still apply).
+
+### The newest develop without a release (#1373)
+
+`squadrant update --develop` is for the owner of squadrant, who wants merged work on their own machine at once. Users wait for the release on npm. It builds from `develop` and no other branch; an unmerged branch is tested on a [dev daemon](#dev-daemon-squadrant-dev-1046). It needs `git` and `pnpm`, asks nothing, and publishes nothing.
+
+1. Looks up the newest commit on `develop`. When that commit is installed already it says so and stops, with exit code 0.
+2. Refuses like `squadrant update`: on a dev, linked or git checkout, and while a crew is live, unless `--force`. Crews are checked again after the build.
+3. Builds that commit in a clone of its own, `<state root>/_develop/source/`. No checkout or worktree of yours is touched.
+4. Runs the new CLI and daemon file once, under an isolated config.
+5. Packs the build as `<version>-dev.g<commit>`, for example `0.49.0-dev.g4f74d16f`. That is what `squadrant --version` and the daemon log show. The installed copy is packed too, for going back. Both files stay in `<state root>/_develop/builds/` until the next run.
+6. Installs it, checks the version, restarts the daemon and waits up to 15 s for an answer.
+
+A failure up to step 5 changes nothing. When step 6 fails, the build that ran before is installed again and the daemon restarted, and the command ends with exit code 1.
+
+Back to the release: `squadrant update --to <version>`; the command prints the line. When a higher version is released the usual notice appears, and `squadrant update` moves back to releases. `--develop` does not go with `--to` or `--check`.
 
 ## Reactor (opt-in)
 
