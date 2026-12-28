@@ -1,5 +1,6 @@
 // #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
 // daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
+import { startPatrolRun } from "./patrol-host.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -103,7 +104,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
   /** A shell line that runs a hidden command of this CLI. */
   const own = (...args: string[]) => `${PLANNER_INTERNAL_ENV}=1 exec ${[process.execPath, o.cliBin, "task", ...args].map((s) => `'${s.replace(/'/g, `'\\''`)}'`).join(" ")}`;
   return {
-    patrolCommand: (projects) => own("_patrol", ...projects),
+    patrolNow: () => startPatrolRun(o.cliBin),
     planReviewCommand: (project, id) => own("_review-plan", project, id),
     builds: (root) => squadrantBuilds(root, o.version),
     mergeCommit: (url) => new Promise((resolve) => {

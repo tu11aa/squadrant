@@ -93,7 +93,7 @@ export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
 
 const section = (name: string, lines: string[], n = lines.length) => (lines.length ? [`${name} (${n})`, ...lines, ""] : []);
 
-const MODE = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" } as const;
+const MODE = { manual: "Manual", automatic: "Automatic" } as const;
 /** t35: the mode and where its run is; nothing for a project on manual. */
 function modeLines(b: PlannerBoard, p: PlannerBoard["projects"][number]): string[] {
   if (!p.mode) return [];

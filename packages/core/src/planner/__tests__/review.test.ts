@@ -1,4 +1,5 @@
 // t35: what the fresh reviewer is asked, and what its answer does to the step.
+import { WORK_SAID_NO } from "@squadrant/patrol";
 import { describe, expect, it } from "vitest";
 import { answerText, reviewedBy, reviewerFor, reviewPrompt, reviewResult } from "../review.js";
 
@@ -66,5 +67,13 @@ describe("who reviews", () => {
     expect(reviewedBy(sonnet, { agent: "claude", model: "claude-opus-5-6" })).toBe("claude sonnet, WEAKER than the builder's claude claude-opus-5-6");
     expect(reviewedBy(sonnet, { agent: "codex", model: "gpt" })).toBe("claude sonnet; not comparable with the builder's codex gpt");
     expect(reviewedBy({ agent: "claude" }, undefined)).toBe("claude (its default model); the builder's model is not recorded");
+  });
+});
+
+describe("the review's answer and Patrol", () => {
+  it("findings are no fault of squadrant; a review that was not made is one", () => {
+    const by = "claude claude-opus-5.6";
+    expect(reviewResult("VERDICT: FAIL\n- a.ts:1: wrong", by).out).toMatch(WORK_SAID_NO);
+    expect(reviewResult("I looked at it.", by).out).not.toMatch(WORK_SAID_NO);
   });
 });

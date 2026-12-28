@@ -3,8 +3,9 @@ import {
   captainTabTitle,
   type Day, type PlannerBoard, type PlannerCard, type PlannerFact, type PlannerGoal, type PlannerGoalView, type PlannerLooseSession,
   type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerModeView, type PlannerPhase, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
-  PLANNER_STAYS,
+  PLANNER_STAYS, hasEnded, inSetup, sessionStep,
 } from "@squadrant/shared";
+export { hasEnded, inSetup, sessionStep };
 import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
@@ -60,14 +61,10 @@ export function tabOf(t: PlannerTask): string | undefined {
     : t.holder.role === "crew" ? (t.holder.side ? sideTitleFor : titleFor)(t.project, t.holder.name) : t.holder.name;
 }
 
-export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === "done" || t.stage === "dropped";
 /** Does it run in a tab squadrant opened? A session the operator opened stays theirs when its task ends. */
 export const inOwnTab = (h: PlannerHolder): boolean => !!h.crewTaskId || (!!h.side && !h.pane);
 /** How long a session may take to end its turn after its task ended before the card says that it is still open. */
 const CLOSING_MS = 60_000;
-
-/** The step of the Done workflow that its session works on now. */
-export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
 
 /** A step of a Done that is not carried out any more: nobody may get it now. */
 export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind === "step" && m.at < (sessionStep(t)?.at ?? Infinity);
@@ -140,7 +137,6 @@ export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
 }
 
 /** Its setup runs: somebody is starting it. */
-export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
 /** Finished is enough: the next phase builds on the work, not on the operator's "done". */
 const isThrough = (t: PlannerTask) => t.stage === "done" || (!!t.finished && t.finishing?.phase !== "pre" && !t.more);
 /** The phase of a goal's own card: the first number of its step. */

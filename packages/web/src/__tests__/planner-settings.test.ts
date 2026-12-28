@@ -53,10 +53,11 @@ describe("the switch beside the title", () => {
 
 describe("the mode", () => {
   it("is set for the shown project, and a click on the one that is on does nothing", async () => {
-    const x = page({ projects: [{ name: "alpha", scope: "group:shop", commander: "idle" }, { name: "beta", scope: "group:shop", commander: "idle", mode: { is: "patrol", at: 1, by: {} } }] });
+    const x = page({ projects: [{ name: "alpha", scope: "group:shop", commander: "idle" }, { name: "beta", scope: "group:shop", commander: "idle", mode: { is: "automatic", at: 1, by: {} } }] });
     await x.open(); x.P.setMode("manual"); expect(x.sent).toEqual([]);
-    x.P.S.setp = "beta"; x.P.render(); expect(x.part("mode")).toMatch(/class="mode on"[^>]*data-mode="patrol"/);
-    x.P.setMode("automatic"); await x.rest(); expect(x.sent).toEqual([{ project: "beta", action: { type: "mode.set", mode: "automatic" } }]);
+    x.P.S.setp = "beta"; x.P.render(); expect(x.part("mode")).toMatch(/class="mode on"[^>]*data-mode="automatic"/);
+    expect(x.part("mode")).not.toContain('data-mode="patrol"');
+    x.P.setMode("manual"); await x.rest(); expect(x.sent).toEqual([{ project: "beta", action: { type: "mode.set", mode: "manual" } }]);
   });
   it("offers the review step when Automatic is refused for the want of one, and switches on after it", async () => {
     let has = false;
@@ -111,12 +112,17 @@ describe("the numbers", () => {
   });
 });
 
-describe("the patrol", () => {
-  it("runs on a click, not on Manual, and shows the last one", async () => {
-    const x = page(); await x.open(); expect(x.part("patrol")).toMatch(/off[^]*data-xact="patrol"[^>]* disabled/);
-    const y = page({ projects: [{ name: "alpha", scope: "group:shop", commander: "idle", mode: { is: "patrol", at: 1, by: {} } }], more: { patrol: { alpha: { at: NOW, next: NOW + 1_800_000, last: { found: 2, repaired: 1, left: [{ task: "t7", cause: "dialog", says: "a dialog is <open>" }] } } } } });
-    await y.open(); expect(y.part("patrol")).toMatch(/Last patrol: [^]*2 findings[^]*next at[^]*t7[^]*a dialog is &lt;open&gt;/);
-    y.P.XACTS.patrol(); await y.rest(); expect(y.sent[0].action).toEqual({ type: "patrol.run" });
+describe("Patrol", () => {
+  it("has a tab of its own: the settings say whether it is on and lead there", async () => {
+    const x = page(); await x.open();
+    expect(x.part("patrol")).toMatch(/>on<\/span>[^]*data-xact="openpatrol"/);
+    expect(x.part("patrol")).not.toMatch(/Run now|Every/);
+    const y = page({ more: { patrolOff: true } }); await y.open(); expect(y.part("patrol")).toContain(">off</span>");
+  });
+  it("is what Automatic needs: the refusal says so", async () => {
+    const x = page({ more: { patrolOff: true }, reply: () => ({ ok: false, message: "Automatic needs Patrol on, and Patrol is off." }) });
+    await x.open(); x.P.setMode("automatic"); await x.rest();
+    expect(x.part("mode")).toMatch(/Automatic needs Patrol[^]*data-xact="openpatrol"[^]*Stay on Manual/);
   });
 });
 

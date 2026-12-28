@@ -39,7 +39,7 @@ async function life(before: object[]) {
   act({ type: "report.ask", id: "t1", question: "A or B?" }, cap); await tick(); act({ type: "task.answer", id: "t1", text: "A" }); await tick();
   act({ type: "report.finished", id: "t1", note: "built" }, cap); await tick(); act({ type: "task.done", id: "t1" }); await tick();
   const events = planner.events("shop").slice(seen + before.length).map((e) => `${e.kind} ${e.by.role}/${e.by.via}: ${e.text}`);
-  return { out, events, brief, board: JSON.stringify(planner.board(["shop"])) };
+  return { out, events, brief, board: JSON.stringify(planner.board(["shop"])), planner, act, tick, cap };
 }
 
 describe("a project on Manual", () => {
@@ -56,12 +56,30 @@ describe("a project on Manual", () => {
       expect.stringMatching(/^to t1 from operator: The operator marked this task done\./),
     ]);
   });
-  it("is the same when a goal was put in the run, and after a mode was turned up and down again", async () => {
+  it("is the same when a goal was put in the run", async () => {
     const m = await life([]);
-    for (const before of [[{ type: "goal.include", id: "g1", go: true }], [{ type: "mode.set", mode: "patrol" }, { type: "mode.set", mode: "manual" }]]) {
-      const other = await life(before);
-      expect(other.out).toEqual(m.out); expect(other.events).toEqual(m.events); expect(other.brief).toBe(m.brief);
-    }
+    const other = await life([{ type: "goal.include", id: "g1", go: true }]);
+    expect(other.out).toEqual(m.out); expect(other.events).toEqual(m.events); expect(other.brief).toBe(m.brief);
+  });
+});
+
+describe("a patrol on Manual", () => {
+  it("may repair a hanging card, and decides nothing", async () => {
+    const m = await life([]);
+    m.act({ type: "task.create", title: "Three", difficulty: "hard", why: "x", start: true });
+    await m.tick();
+    const id = m.planner.board(["shop"]).tasks.find((t) => t.title === "Three")!.id;
+    m.planner.holder("shop", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: "s3" });
+    m.planner.prompted("shop", { task: id, text: "📨 brief" });
+    const before = m.planner.events("shop").length;
+    expect(await m.planner.patrolFindings([{ project: "shop", task: id, cause: "session-gone", says: "its session is closed", since: 0 }])).toEqual([
+      { project: "shop", task: id, cause: "session-gone", says: "its session is closed", repaired: true },
+    ]);
+    const after = m.planner.events("shop").slice(before);
+    expect(after.map((e) => e.kind)).toContain("patrol.repaired");
+    expect(after.filter((e) => ["plan.accepted", "question.answered", "task.done", "workflow.started"].includes(e.kind))).toEqual([]);
+    expect(after.map((e) => e.text).join("\n")).not.toMatch(/utomatic|is away/);
+    expect(after.every((e) => e.by.role !== "operator")).toBe(true);
   });
 });
 

@@ -32,7 +32,7 @@ describe("the numbers", () => {
   });
   it("are written beside everything else, and only in their range", () => {
     const was = cfg({ morningAt: "07:00", automatic: { sessions: 2 }, patrol: { limitSeconds: 60 } });
-    expect(withSettings(was, { waitMinutes: 20, patrolMinutes: 45 }).defaults).toEqual({ maxCrew: 5, planner: { morningAt: "07:00", automatic: { sessions: 2, waitMinutes: 20 }, patrol: { limitSeconds: 60, everyMinutes: 45 } } });
+    expect(withSettings(was, { waitMinutes: 20, patrolMinutes: 45 }).defaults).toEqual({ maxCrew: 5, patrolEveryMinutes: 45, planner: { morningAt: "07:00", automatic: { sessions: 2, waitMinutes: 20 }, patrol: { limitSeconds: 60 } } });
     expect(was.defaults.planner!.automatic).toEqual({ sessions: 2 });
     for (const bad of [{ sessions: 0 }, { sessions: 2.5 }, { waitMinutes: 999 }, { patrolMinutes: 1 }]) expect(() => withSettings(was, bad)).toThrow(/whole number from/);
   });
@@ -59,7 +59,7 @@ describe("done.yaml", () => {
   it("is checked without being written", () => {
     const x = setup();
     expect(x.planner.checkWorkflow("alpha", REVIEWED).message).toBe("The file can be used: 1 step before review, 1 step of Done.");
-    expect(x.planner.checkWorkflow("alpha", "done:\n  - run: x\n").message).toMatch(/no review step, so Automatic would go back to Patrol/);
+    expect(x.planner.checkWorkflow("alpha", "done:\n  - run: x\n").message).toMatch(/no review step, so Automatic would go back to Manual/);
     expect(() => x.planner.checkWorkflow("alpha", "done: 1")).toThrow("done.yaml: 'done:' must be a list");
     expect(existsSync(x.file)).toBe(false);
   });
@@ -80,12 +80,12 @@ describe("done.yaml", () => {
     expect(() => x.act({ type: "workflow.save", text: REVIEWED, was: "done:\n  - run: old\n" })).toThrow(/changed on disk/);
     expect(readFileSync(x.file, "utf-8")).toContain("by hand");
   });
-  it("without its review step takes Automatic back to Patrol", () => {
+  it("without its review step takes Automatic back to Manual", () => {
     const x = setup();
     x.write(REVIEWED); x.act({ type: "mode.set", mode: "automatic" });
     const without = "done:\n  - run: \"true\"\n";
-    expect(x.act({ type: "workflow.save", text: without, was: REVIEWED }).message).toMatch(/went back to Patrol/);
-    expect(x.planner.board().projects[0].mode?.is).toBe("patrol");
+    expect(x.act({ type: "workflow.save", text: without, was: REVIEWED }).message).toMatch(/went back to Manual/);
+    expect(x.planner.board().projects[0].mode).toBeUndefined();
   });
   it("is the operator's: no session changes it", () => {
     const x = setup();

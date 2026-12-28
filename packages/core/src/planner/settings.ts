@@ -1,17 +1,17 @@
 // t35: what the Settings tab reads and changes besides the mode: the numbers in config.json and the project's done.yaml.
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeFileAtomicSync, type PlannerSettings, type PlannerSettingsView, type SquadrantConfig } from "@squadrant/shared";
+import { patrolEveryMinutes, writeFileAtomicSync, type PlannerSettings, type PlannerSettingsView, type SquadrantConfig } from "@squadrant/shared";
 import { parseWorkflow, workflowPath, type Workflow } from "./workflow.js";
 
 export const PLANNER_DEFAULTS: PlannerSettings = { sessions: 3, waitMinutes: 15, keepAwake: true, patrolMinutes: 30 };
 const RANGE = { sessions: [1, 12], waitMinutes: [1, 240], patrolMinutes: [5, 240] } as const;
 
 export function plannerSettings(config: SquadrantConfig): PlannerSettings {
-  const { automatic: a, patrol: p } = config.defaults.planner ?? {};
+  const { automatic: a } = config.defaults.planner ?? {};
   // Written by hand it may be anything, also a part of a minute; what makes no sense counts as not written.
   const given = (k: keyof typeof RANGE, v: unknown) => (typeof v === "number" && v > 0 ? v : PLANNER_DEFAULTS[k]);
-  return { sessions: Math.max(1, Math.floor(given("sessions", a?.sessions))), waitMinutes: given("waitMinutes", a?.waitMinutes), keepAwake: a?.keepAwake ?? PLANNER_DEFAULTS.keepAwake, patrolMinutes: given("patrolMinutes", p?.everyMinutes) };
+  return { sessions: Math.max(1, Math.floor(given("sessions", a?.sessions))), waitMinutes: given("waitMinutes", a?.waitMinutes), keepAwake: a?.keepAwake ?? PLANNER_DEFAULTS.keepAwake, patrolMinutes: patrolEveryMinutes(config) };
 }
 
 /** The config with these settings in it; every other field stays as it is. Throws for a number out of range. */
@@ -25,7 +25,7 @@ export function withSettings(config: SquadrantConfig, s: Partial<PlannerSettings
   const { patrolMinutes, ...auto } = s;
   const given = Object.fromEntries(Object.entries(auto).filter(([, v]) => v !== undefined));
   if (Object.keys(given).length) planner.automatic = { ...planner.automatic, ...given };
-  if (patrolMinutes !== undefined) planner.patrol = { ...planner.patrol, everyMinutes: patrolMinutes };
+  if (patrolMinutes !== undefined) out.defaults.patrolEveryMinutes = patrolMinutes;
   return out;
 }
 
@@ -36,7 +36,7 @@ export const saysWorkflow = (w: Workflow) => `${count(w.pre?.length ?? 0, "befor
 /** Would this text be taken? One sentence about it; throws the reason when not. */
 export function checkWorkflowText(text: string): string {
   const w = parseWorkflow(text, "done.yaml");
-  return `The file can be used: ${saysWorkflow(w)}.${hasReview(w) ? "" : " It has no review step, so Automatic would go back to Patrol."}`;
+  return `The file can be used: ${saysWorkflow(w)}.${hasReview(w) ? "" : " It has no review step, so Automatic would go back to Manual."}`;
 }
 
 const readText = (file: string): string => { try { return readFileSync(file, "utf-8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; } };

@@ -26,11 +26,11 @@ export type PlannerRole = "operator" | "commander" | "captain" | "crew" | "sessi
 export type PlannerVia = "cli" | "mcp" | "commander" | "tab" | "board" | "daemon" | "automatic" | "patrol";
 
 /**
- * t35, per project. `manual`: the operator decides everything. `patrol`: hanging work is looked for and repaired too.
- * `automatic`: patrol, and the daemon decides for the goals of the run. Absent on the record means manual.
+ * t35, per project. `manual`: the operator decides everything. `automatic`: the daemon decides for the goals of the
+ * run. Absent on the record means manual. Hanging work is Patrol's, a switch of its own, in both.
  */
-export type PlannerMode = "manual" | "patrol" | "automatic";
-export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "patrol", "automatic"];
+export type PlannerMode = "manual" | "automatic";
+export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "automatic"];
 
 export interface PlannerActor {
   role: PlannerRole;
@@ -201,12 +201,11 @@ export interface PlannerRepair { n: number; at: number; told?: number }
 
 /** One finding of the last patrol that the scripts could not solve. */
 export interface PlannerPatrolLeft { task: string; cause: PlannerPatrolCause; says: string }
-/** t35: the patrol of one project. `failed`: why the last one gave no findings. */
+/** t35: the patrol of one project. */
 export interface PlannerPatrolView {
   at?: number;
   next?: number;
-  running?: true;
-  last?: { found: number; repaired: number; left: PlannerPatrolLeft[]; failed?: string };
+  last?: { found: number; repaired: number; left: PlannerPatrolLeft[] };
 }
 
 /**
@@ -627,6 +626,8 @@ export interface PlannerBoard {
   runs?: PlannerRunView[];
   /** t35: per project; absent on Manual. */
   patrol?: Record<string, PlannerPatrolView>;
+  /** Patrol is switched off for this machine: Automatic cannot be chosen. */
+  patrolOff?: true;
 }
 export interface PlannerReportRow { project: string; id: string; title: string }
 type Says = PlannerReportRow & { says: string };
@@ -702,3 +703,14 @@ export function plannerScope(project: string, group?: string): string {
 }
 
 export const captainTabTitle = (project: string, name: string): string => `⚓ ${project}:${name}`;
+
+// ── small rules over a task, read by the daemon and by Patrol ───────────────
+export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === "done" || t.stage === "dropped";
+/** Is it being set up, with no step failed? */
+export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
+/** The step of the Done workflow that its session works on now. */
+export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
+/** The review of the plan that waits now; one of an earlier plan does not count for it. */
+export const reviewOf = (t: PlannerTask): PlannerPlanReview | undefined => (t.planReview?.plan === t.plan?.at ? t.planReview : undefined);
+/** Its plan waits and the review of it runs or is tried again: nothing is asked of the operator, nor of its session. */
+export const planInReview = (t: PlannerTask): boolean => t.stage === "planning" && !!t.plan && !t.plan.acceptedAt && !t.more && !t.parked && ["running", "missed"].includes(reviewOf(t)?.state ?? "");

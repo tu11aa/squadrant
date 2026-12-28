@@ -1,8 +1,8 @@
 // t35: the Settings and Report views of the Planner page, the mode button and the marks of automatic mode. Plain text
 // to the build, from the state S and the model M like client-cards.ts. The approved prototype is the pattern.
 export const AUTO_SCRIPT = String.raw`
-var MODES={manual:['Manual','hand','var(--f-unsorted)','You decide everything.'],patrol:['Patrol','roll','var(--f-short)','Hanging cards are found and repaired. You still accept plans and say done.'],
-  automatic:['Automatic','play','var(--f-records)','Patrol, plus plans are accepted, phases started and done said for the goals in the run.']};
+var MODES={manual:['Manual','hand','var(--f-unsorted)','You decide everything.'],
+  automatic:['Automatic','play','var(--f-records)','Plans are accepted, phases started and done said for the goals in the run.']};
 /** The project whose settings are shown: a group has a mode and a done.yaml per project. */
 function setProj(){var L=grp().projects;return L.indexOf(S.setp)>=0?S.setp:L.filter(function(p){return !V.off[p];})[0]||L[0];}
 function projOf(p){return M.board.projects.filter(function(x){return x.name===p;})[0]||{};}
@@ -54,11 +54,11 @@ function runState(g){var r=runOf(g.scope),cards=runCards(g),parked=cards.filter(
 function secHtml(k,icon,title,right,body,off){return '<section class="sec'+(off?' off':'')+'" data-k="sec:'+k+'"><h2>'+ic(icon,17)+title+'<span class="r">'+right+'</span></h2>'+body+'</section>';}
 function numRow(id,label,v,min,max,unit,hint){return '<label for="'+id+'">'+label+'</label><span><input class="in" id="'+id+'" type="number" min="'+min+'" max="'+max+'" data-v="'+v+'" value="'+v+'" data-num="'+id+'">'+(unit?' '+unit:'')+'</span><span class="h">'+hint+'</span>';}
 function xb(act,label,o){o=o||{};return '<button type="button" class="btn sm'+(o.pri?' pri':'')+(o.ghost?' ghost':'')+'" data-xact="'+act+'"'+(o.g?' data-g="'+esc(goalKey(o.g))+'"':'')+(o.x||'')+(o.off?' disabled':'')+'>'+label+'</button>';}
-function settingsHtml(){var p=setProj(),mode=modeOf(p),auto=mode==='automatic',pat=mode!=='manual',D=setOf(p),C=D.settings||{},F=D.file||{},all=grp().projects,o='<div class="set">';
+function settingsHtml(){var p=setProj(),mode=modeOf(p),auto=mode==='automatic',D=setOf(p),C=D.settings||{},F=D.file||{},all=grp().projects,o='<div class="set">';
  // the mode
  o+=secHtml('mode','sys','Mode',all.length>1?'<span class="seg" role="group" aria-label="Project">'+all.map(function(x){return '<button type="button" class="'+(x===p?'on':'')+'" aria-pressed="'+(x===p)+'" data-setp="'+esc(x)+'">'+esc(x)+'</button>';}).join('')+'</span>':'',
-  '<p class="hint">For the project '+esc(p)+'. It stays as you set it until you change it.</p><div class="modes" role="radiogroup" aria-label="Mode">'+['manual','patrol','automatic'].map(function(k){var m=MODES[k];return '<button type="button" role="radio" aria-checked="'+(mode===k)+'" class="mode'+(mode===k?' on':'')+'" style="--c:'+m[2]+'" data-mode="'+k+'"><b><i></i>'+m[0]+'</b><span>'+m[3]+'</span></button>';}).join('')+'</div>'+
-  (S.refused===p?'<div class="q bad" data-k="refused"><div class="who">'+ic('hand',13)+'Automatic is not switched on</div><p>The done.yaml of '+esc(p)+' has no review step before review. In Automatic nobody looks at the work before it is marked done, so a fresh agent has to.</p><div class="acts" style="margin-top:0">'+xb('addreview',ic('plus',13)+'Add the standard review step',{pri:1})+xb('norefuse','Stay in '+MODES[mode][0],{ghost:1})+'</div></div>':'')+
+  '<p class="hint">For the project '+esc(p)+'. It stays as you set it until you change it.</p><div class="modes" role="radiogroup" aria-label="Mode">'+['manual','automatic'].map(function(k){var m=MODES[k];return '<button type="button" role="radio" aria-checked="'+(mode===k)+'" class="mode'+(mode===k?' on':'')+'" style="--c:'+m[2]+'" data-mode="'+k+'"><b><i></i>'+m[0]+'</b><span>'+m[3]+'</span></button>';}).join('')+'</div>'+
+  (S.refused===p&&M.board.patrolOff?'<div class="q bad" data-k="refused"><div class="who">'+ic('hand',13)+'Automatic needs Patrol</div><p>Patrol is off. Without it nobody notices when a card hangs while you are away.</p><div class="acts" style="margin-top:0">'+xb('openpatrol','Open Patrol',{pri:1})+xb('norefuse','Stay on '+MODES[mode][0],{ghost:1})+'</div></div>':S.refused===p?'<div class="q bad" data-k="refused"><div class="who">'+ic('hand',13)+'Automatic is not switched on</div><p>The done.yaml of '+esc(p)+' has no review step before review. In Automatic nobody looks at the work before it is marked done, so a fresh agent has to.</p><div class="acts" style="margin-top:0">'+xb('addreview',ic('plus',13)+'Add the standard review step',{pri:1})+xb('norefuse','Stay in '+MODES[mode][0],{ghost:1})+'</div></div>':'')+
   (auto?'<p class="hint" style="margin:10px 0 0">Every decision the mode makes is in the history as "automatic mode", never as your word. Marking a goal reached, dropping a card and anything outside done.yaml stay yours.</p>':''));
  // the run
  var run=inRun(V.group),r=runOf(V.group),onAuto=anyAuto(),b='';
@@ -79,19 +79,13 @@ function settingsHtml(){var p=setProj(),mode=modeOf(p),auto=mode==='automatic',p
   numRow('waitMinutes','Wait for your go on a goal plan',C.waitMinutes,1,240,'min','After that the safer plan starts: the cards it is sure of one at a time, the others built last and kept local.')+
   (D.mac?'<span>Keep the Mac awake during a run</span><button type="button" class="sw'+(C.keepAwake?' on':'')+'" role="switch" aria-checked="'+!!C.keepAwake+'" aria-label="Keep the Mac awake during a run" data-xact="awake"></button><span class="h">'+(C.keepAwake?(D.power?'<span class="b '+(D.power.onBattery?'warn':'good')+'">on the charger: '+(D.power.onBattery?'no, '+D.power.percent+' %':'yes')+'</span> ':'')+'The lid has to stay open. A run that was cut by sleep goes on when the Mac wakes.':'Off. If the Mac sleeps, the run goes on when it wakes.')+'</span>'
    :'<span>Keep the machine awake</span><span></span><span class="h">Only on a Mac. Here the machine may sleep, and the run goes on when it wakes.</span>')+'</div>');
- // the patrol
- o+=secHtml('patrol','live','Patrol',pat?'<span class="b good">on</span>':'<span class="b soft">off</span>','<p class="hint">A script in a process of its own looks at the open cards. It repairs what it can. The commander is woken only for what is left, and a quiet patrol costs no tokens.</p>'+
-  (D.settings?'<div class="kv">'+numRow('patrolMinutes','Every',C.patrolMinutes,5,240,'min','')+'</div>':'')+'<div class="ga">'+xb('patrol',ic('play',12)+'Run now',{off:!pat})+'</div>'+patrolHtml(p),!pat);
+ // Patrol: a switch of its own, in its own tab
+ o+=secHtml('patrol','live','Patrol',M.board.patrolOff?'<span class="b soft">off</span>':'<span class="b good">on</span>','<p class="hint">Faults of squadrant and hanging work are in its own tab. It runs on Manual and on Automatic.</p><div class="ga">'+xb('openpatrol','Open Patrol')+'</div>');
  // done.yaml
  o+=secHtml('done','check','What Done does','<span class="mono lbl">'+esc(F.path||'')+'</span>',yamlHtml(p,F));
  // the last report
  o+='<section class="sec last" data-k="sec:last">'+ic('report',15)+' Last report: '+(r&&r.report?'<button type="button" class="lnk" data-view="report">the run of '+whenAt(r.startedAt)+'</button>':'<span class="lbl">there was no run yet.</span>')+'</section>';
  return o+'</div>';}
-function patrolHtml(p){var P=(M.board.patrol||{})[p];if(!P||(!P.at&&!P.running))return P&&P.next?'<p class="hint" style="margin:10px 0 0">The first one is at '+hhmm(P.next)+'.</p>':'';
- var L=P.last||{},fixed=M.events.filter(function(e){return e.kind==='patrol.repaired'&&e.project===p&&P.at&&e.at>=P.at-3e5&&e.at<=P.at+3e5;}),rest=L.left||[];
- function li(id,text){return '<li><code>'+esc(id)+'</code><span>'+esc(text)+'</span></li>';}
- return '<div class="pt"><h3>'+(P.running?'A patrol is out now':'Last patrol: '+whenAt(P.at)+' · '+(L.failed?'it failed: '+esc(L.failed):plural(L.found||0,'finding')))+(P.next?' · next at '+hhmm(P.next):'')+'</h3>'+
-  (fixed.length||rest.length?'<div class="two2"><div><h3>Repaired by script</h3><ul>'+(fixed.map(function(e){return li(e.task||'',e.text.replace(/^Patrol: /,''));}).join('')||'<li>Nothing.</li>')+'</ul></div><div><h3>Handed to the commander</h3><ul>'+(rest.map(function(x){return li(x.task,x.says);}).join('')||'<li>Nothing.</li>')+'</ul></div></div>':'')+'</div>';}
 /** What was typed for a project's file, until it is saved. was: the text of the file when the typing began, whatever is on disk by now. */
 function yamlOf(p){return S.yaml[p]||(S.yaml[p]={text:null,was:null,msg:null,ok:false,v:0});}
 function yamlHtml(p,F){var Y=yamlOf(p),lists=[['pre','Before review','runs when the work passed the local gate'],['done','Done','runs when done is said: by you, or by Automatic']];
@@ -132,14 +126,15 @@ var XACTS={
   down:function(g){var L=inRun(g.scope),i=L.indexOf(g),a={type:'goal.include',id:g.id};if(L[i+2])a.before=L[i+2].id;runAct(a);},
   out:function(g){runAct({type:'goal.exclude',id:g.id});},
   awake:function(){var p=setProj(),C=setOf(p).settings;setAct(p,{type:'settings.set',keepAwake:!C.keepAwake});},
-  patrol:function(){act(setProj(),{type:'patrol.run'});},
+  // The tab is the dashboard's, around this page.
+  openpatrol:function(){S.refused=null;render();var t=window.parent&&window.parent.document.querySelector('[data-go="panel:patrol"]');if(t)t.click();else toast('Patrol is the tab of that name in the dashboard.');},
   ycheck:function(){checkYaml(setProj());},
   ysave:function(){var p=setProj(),Y=yamlOf(p),text=Y.text;setAct(p,{type:'workflow.save',text:text,was:Y.was}).then(function(r){if(r.ok&&Y.text===text)S.yaml[p]={text:null,msg:null,ok:false,v:Y.v+1};else if(!r.ok){Y.msg=r.message||Y.msg;Y.ok=false;}render();});},
   yback:function(){var p=setProj();S.yaml[p]={text:null,msg:null,ok:false,v:yamlOf(p).v+1};render();}
 };
 function checkYaml(p){var Y=yamlOf(p),text=Y.text;return post('check-workflow',{project:p,text:text}).then(function(r){if(Y.text!==text)return;Y.ok=r.ok;Y.msg=r.message;render();});}
 function setMode(k){var p=setProj();if(k===modeOf(p))return;
- setAct(p,{type:'mode.set',mode:k}).then(function(r){S.refused=!r.ok&&k==='automatic'&&/no review step/.test(r.message||'')?p:null;render();});}
+ setAct(p,{type:'mode.set',mode:k}).then(function(r){S.refused=!r.ok&&k==='automatic'&&/no review step|Patrol is off/.test(r.message||'')?p:null;render();});}
 /** A number counts when the field is left or Enter is pressed; one that is out of range goes back. */
 function setNum(t){var v=Number(t.value),p=setProj(),a={type:'settings.set'};if(String(v)===t.getAttribute('data-v'))return;
  if(!t.value||v%1||v<+t.min||v>+t.max){toast('A whole number from '+t.min+' to '+t.max+'.',1);t.value=t.getAttribute('data-v');return;}

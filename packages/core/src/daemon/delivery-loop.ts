@@ -5,7 +5,7 @@ import { statSync } from "node:fs";
 import { recordReceipt, foldReceipts, offerVerdict, readGeneration, setGeneration, startupHold, captainBusy as isCaptainBusy, REOFFER_AFTER_MS, STARTUP_HOLD_MS } from "../receipts.js";
 import { CaptainDelivery, deliverable, type CaptainDeliveryStats, type DeliverDeferReason } from "../delivery/captain-delivery.js";
 import { DeferDelivery, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
-import { TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, findTitled, slotRole, targetTitles, workspaceTitle, type CrewTier, type SlotRole } from "@squadrant/shared";
+import { reportFault, TERMINAL_STATES, loadProjectOverride, resolveCaptainCrewTier, findTitled, slotRole, targetTitles, workspaceTitle, type CrewTier, type SlotRole } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { captainPaneAllows, isAddressedTurnEnd, isInformational, InformationalDigest } from "./captain-noise.js";
 import { crewTag } from "./reduce.js";
@@ -408,6 +408,7 @@ export function createDelivery(
       }
     } catch (e) {
       log(`mailbox append failed project=${args.project}: ${(e as Error).message}`);
+      reportFault({ area: "messages", what: "a message for the captain could not be written", error: e, project: args.project, task: args.record.id, first: true }, { stateRoot });
     }
   };
 

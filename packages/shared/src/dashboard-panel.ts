@@ -73,6 +73,8 @@ export interface DashboardPanel {
   /** URL-safe: lowercase letters, digits and "-". */
   id: string;
   title: string;
+  /** The icon of its tab and Home card; a document when not named. */
+  icon?: "shield";
   /** Tabs and Home cards sort by this, lowest first. */
   order: number;
   summary(): PanelSummary | Promise<PanelSummary>;

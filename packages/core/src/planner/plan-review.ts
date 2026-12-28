@@ -1,6 +1,6 @@
 // t57: the review of a plan by a fresh agent, before automatic mode accepts it: what it is asked, what its answer
 // means, and what follows for the card. Pure; the CLI runs the agent.
-import type { PlannerPlanReview, PlannerTask } from "@squadrant/shared";
+import { planInReview, reviewOf, type PlannerTask } from "@squadrant/shared";
 import { answerForm, cardLines, cut, MAX_PART, reviewRules, verdictOf, type ReviewCard } from "./review.js";
 
 /** This many plans of one card turned down, or reviews without an answer, and the operator decides. */
@@ -46,10 +46,7 @@ export function planReviewResult(answer: string, by: string): PlanReviewResult {
   return { state: v.word === "FAIL" ? "failed" : "operator", by, findings: v.found };
 }
 
-/** The review of the plan that waits now; one of an earlier plan does not count for it. */
-export const reviewOf = (t: PlannerTask): PlannerPlanReview | undefined => (t.planReview?.plan === t.plan?.at ? t.planReview : undefined);
-/** Its plan waits and the review of it runs or is tried again: nothing is asked of the operator, nor of its session. */
-export const planInReview = (t: PlannerTask): boolean => t.stage === "planning" && !!t.plan && !t.plan.acceptedAt && !t.more && !t.parked && ["running", "missed"].includes(reviewOf(t)?.state ?? "");
+export { planInReview, reviewOf };
 
 type PlanStep = { do: "accept" | "review" } | { do: "park"; reason: string };
 /** What automatic mode does with a plan that waits. */

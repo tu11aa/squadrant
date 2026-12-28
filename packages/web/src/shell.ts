@@ -90,7 +90,7 @@ export function renderDeck(panels: PanelState[], port: string): string {
     `<div class="sh-brand"><span class="led" id="led"></span>squadrant</div>`,
     `<nav class="sh-nav">`,
     tab("home", "home", "Home", "", true),
-    ...panels.map((p) => tab(`panel:${esc(p.id)}`, "panel", esc(p.title), `<span data-badge="${esc(p.id)}">${badges[p.id]}</span>`)),
+    ...panels.map((p) => tab(`panel:${esc(p.id)}`, p.icon ?? "panel", esc(p.title), `<span data-badge="${esc(p.id)}">${badges[p.id]}</span>`)),
     `<div class="sh-sys">`,
     tab("system", "system", "System", `<span id="sys-name"></span> ▾`),
     `<div class="sh-menu" id="sys-menu" hidden>${SYSTEM_TABS.map(([id, label]) => `<button data-go="system:${id}">${label}</button>`).join("")}</div>`,

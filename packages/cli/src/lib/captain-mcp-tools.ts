@@ -22,6 +22,7 @@ import { runRulesSearch, renderSearch } from "../commands/rules.js";
 import { tailLines } from "../commands/crew-output.js";
 import { commanderOn } from "./planner-client.js";
 import { createPlannerTools, type PlannerMcpRole } from "./planner-mcp-tools.js";
+import { createPatrolTools } from "./patrol-mcp-tools.js";
 
 export type McpRole = "crew" | "captain" | PlannerMcpRole | "other";
 
@@ -327,6 +328,12 @@ const childSpawn = (t: CaptainTool): CaptainTool => ({
 });
 
 function toolsFor(role: Exclude<McpRole, "crew" | "other">, env: NodeJS.ProcessEnv): CaptainTool[] {
+  // A session that took a task as a crew has the CLI.
+  const patrol = role === "task-crew" ? [] : (createPatrolTools(role) as unknown as CaptainTool[]);
+  return [...roleTools(role, env), ...patrol];
+}
+
+function roleTools(role: Exclude<McpRole, "crew" | "other">, env: NodeJS.ProcessEnv): CaptainTool[] {
   if (role === "captain") return CAPTAIN_TOOLS;
   if (role === "open-captain") {
     const records = env.SQUADRANT_SIDE_PROJECT && commanderOn(env.SQUADRANT_SIDE_PROJECT) ? (createPlannerTools(role) as unknown as CaptainTool[]) : [];

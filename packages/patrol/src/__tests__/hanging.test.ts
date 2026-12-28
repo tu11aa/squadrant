@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlannerBoard, PlannerCard, PlannerGoalView, PlannerMode } from "@squadrant/shared";
-import { declinesOnly, findings, repairOf, type Finding, type PatrolFacts } from "../patrol.js";
+import { declinesOnly, findings, repairOf, type Finding, type PatrolFacts } from "../hanging.js";
 
 const NOW = 100 * 3_600_000;
 const MIN = 60_000;
@@ -14,7 +14,7 @@ const card = (extra: Partial<PlannerCard> = {}): PlannerCard => ({
 });
 const captain = (extra: Partial<PlannerCard> = {}) => card({ holder: { role: "captain", name: "t1", side: "t1", agent: "claude", startedBy: { role: "daemon", via: "daemon" }, startedAt: ago(300) }, ...extra });
 
-const board = (tasks: PlannerCard[], mode: PlannerMode = "patrol", extra: Partial<PlannerBoard> = {}): PlannerBoard => ({
+const board = (tasks: PlannerCard[], mode: PlannerMode = "manual", extra: Partial<PlannerBoard> = {}): PlannerBoard => ({
   at: NOW, today: "2026-12-27", loose: [], goals: [], tasks,
   projects: [{ name: "alpha", scope: "project:alpha", commander: "idle", ...(mode === "manual" ? {} : { mode: { is: mode, at: 0, by: { role: "operator", via: "cli" } } }) }],
   ...extra,
@@ -42,12 +42,12 @@ describe("what a patrol finds", () => {
 
   it("not a crew that is called stalled while its process is there: one long command, until it shows no sign of life for an hour", () => {
     const long = card({ light: "stalled", lastActivityAt: ago(11) });
-    expect(causes([long], "patrol", facts({ pid: 42 }))).toEqual([]);
-    expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "patrol", facts({ pid: 42, working: true }))).toEqual([]);
-    expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "patrol", facts({ pid: 42 }))).toEqual(["t1 no-life"]);
+    expect(causes([long], "manual", facts({ pid: 42 }))).toEqual([]);
+    expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "manual", facts({ pid: 42, working: true }))).toEqual([]);
+    expect(causes([card({ light: "stalled", lastActivityAt: ago(70) })], "manual", facts({ pid: 42 }))).toEqual(["t1 no-life"]);
   });
 
-  it("not a session that was closed through squadrant, on Patrol; one that ended later by itself is", () => {
+  it("not a session that was closed through squadrant, on Manual; one that ended later by itself is", () => {
     expect(causes([card({ light: "closed", closedAt: ago(30), end: { at: ago(30) } })])).toEqual([]);
     expect(causes([card({ light: "closed", closedAt: ago(300), end: { at: ago(30) } })])).toEqual(["t1 session-gone"]);
     expect(causes([card({ light: "closed", closedAt: ago(30), end: { at: ago(30) }, goalId: "g1" })], "automatic", undefined, { goals: [{ id: "g1", state: "open", run: { goAt: 1 } } as unknown as PlannerGoalView] })).toEqual(["t1 session-gone"]);
@@ -56,7 +56,7 @@ describe("what a patrol finds", () => {
   it("a session that stops, or opens a dialog, in the middle of a step it was given", () => {
     const step = { finished: { note: "n", at: ago(50), for: "operator" as const }, finishing: { at: ago(40), by: { role: "operator" as const, via: "cli" as const }, steps: [{ name: "Ask", session: "ask", timeoutMs: 1, state: "running" as const }] } };
     expect(causes([card({ ...step, light: "closed" })])).toEqual(["t1 session-gone"]);
-    expect(causes([card({ ...step, light: "needs" })], "patrol", facts({ dialogSince: ago(11) }))).toEqual(["t1 dialog"]);
+    expect(causes([card({ ...step, light: "needs" })], "manual", facts({ dialogSince: ago(11) }))).toEqual(["t1 dialog"]);
     expect(causes([card({ ...step })])).toEqual([]); // idle: the daemon watches that itself
   });
 
@@ -82,27 +82,27 @@ describe("what a patrol finds", () => {
   it("a merged pull request that nobody reported", () => {
     const pr = { url: "https://github.com/x/y/pull/9", state: "open" as const, at: ago(50) };
     expect(causes([card({ pr: { ...pr, state: "merged" } })])).toEqual(["t1 merged-unreported"]);
-    expect(causes([card({ pr })], "patrol", facts({ merged: true }))).toEqual(["t1 merged-unreported"]);
-    expect(causes([card({ pr, light: "working" })], "patrol", facts({ merged: true }))).toEqual([]);
+    expect(causes([card({ pr })], "manual", facts({ merged: true }))).toEqual(["t1 merged-unreported"]);
+    expect(causes([card({ pr, light: "working" })], "manual", facts({ merged: true }))).toEqual([]);
     // One of several pull requests is in, and the captain waits for the crew that builds the next.
     expect(causes([card({ pr: { ...pr, state: "merged" } }), card({ id: "t2", parent: "t1", light: "working", lastActivityAt: ago(1) })])).toEqual([]);
-    expect(causes([card({ pr: { ...pr, state: "merged" } })], "patrol", facts({ background: true }))).toEqual([]);
+    expect(causes([card({ pr: { ...pr, state: "merged" } })], "manual", facts({ background: true }))).toEqual([]);
   });
 
   it("a dialog that has been open for longer than 10 minutes", () => {
     const t = card({ light: "needs", column: "waiting", waiting: { kind: "dialog", text: "Allow?", since: ago(0) } });
-    expect(causes([t], "patrol", facts({ dialogSince: ago(11) }))).toEqual(["t1 dialog"]);
-    expect(causes([t], "patrol", facts({ dialogSince: ago(9) }))).toEqual([]);
+    expect(causes([t], "manual", facts({ dialogSince: ago(11) }))).toEqual(["t1 dialog"]);
+    expect(causes([t], "manual", facts({ dialogSince: ago(9) }))).toEqual([]);
   });
 
   it("work with no sign of life for an hour", () => {
     const t = card({ light: "working", lastActivityAt: ago(70) });
     expect(causes([t])).toEqual(["t1 no-life"]);
-    expect(causes([t], "patrol", facts({ working: true }))).toEqual([]);
-    expect(causes([t], "patrol", facts({ background: true }))).toEqual([]);
-    expect(causes([t], "patrol", facts({ transcriptAt: ago(3) }))).toEqual([]);
+    expect(causes([t], "manual", facts({ working: true }))).toEqual([]);
+    expect(causes([t], "manual", facts({ background: true }))).toEqual([]);
+    expect(causes([t], "manual", facts({ transcriptAt: ago(3) }))).toEqual([]);
     // It was asleep, not dead.
-    expect(causes([t], "patrol", facts({}, ago(10)))).toEqual([]);
+    expect(causes([t], "manual", facts({}, ago(10)))).toEqual([]);
   });
 });
 
@@ -133,14 +133,14 @@ describe("what is not a finding", () => {
 
   it("a session with a background task or a wakeup, or a message on its way", () => {
     expect(causes([card({ turn: { at: ago(5), waits: true } })])).toEqual([]);
-    expect(causes([card()], "patrol", facts({ background: true }))).toEqual([]);
+    expect(causes([card()], "manual", facts({ background: true }))).toEqual([]);
     expect(causes([card({ messages: [{ id: "m1", kind: "note", from: "daemon", text: "x", at: ago(1), state: "pending" }] })])).toEqual([]);
   });
 
   it("anything while the run is paused, and everything on Manual", () => {
     const paused = { runs: [{ scope: "project:alpha", project: "alpha", startedAt: 0, pausedUntil: NOW + MIN }] };
     expect(causes([card()], "automatic", { cards: {} }, paused)).toEqual([]);
-    expect(causes([card()], "manual")).toEqual([]);
+    expect(causes([card()], "manual")).toEqual(["t1 no-report"]);
   });
 
   it("in Automatic, a card whose goal is not in the run; children of one that is are looked at", () => {

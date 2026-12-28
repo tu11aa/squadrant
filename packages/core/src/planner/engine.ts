@@ -11,7 +11,7 @@ import {
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere,
 } from "@squadrant/shared";
-import { declinesOnly } from "./patrol.js";
+import { declinesOnly } from "@squadrant/patrol";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines, unsureSays } from "./brief.js";
@@ -49,6 +49,8 @@ export interface EngineDeps {
   workflow?(project: string): { pre?: PlannerWorkflowStep[]; steps: PlannerWorkflowStep[] } | undefined;
   /** Write the settings of the machine; throws for one that is out of range. */
   saveSettings?(patch: Partial<PlannerSettings>): void;
+  /** Is Patrol switched on for this machine? Absent: on. */
+  patrolOn?(): boolean;
   /** Check and write the project's done.yaml; `review`: it has a review step. */
   saveWorkflow?(project: string, text: string, was: string): { says: string; review: boolean };
   /** At most this many sessions at work before automatic mode starts another; its captains are told. */
@@ -82,7 +84,7 @@ const OPERATOR_WORD: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.merge", "goal.carry", "goal.let-go", "goal.reach", "goal.delete", "goal.reopen", "goal.include", "goal.go", "settings.set", "workflow.save", "workflow.add-review",
 ]);
 
-const MODE_NAME: Record<PlannerMode, string> = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" };
+const MODE_NAME: Record<PlannerMode, string> = { manual: "Manual", automatic: "Automatic" };
 const SETTING_NAME: Record<keyof PlannerSettings, string> = { sessions: "sessions at work at once", waitMinutes: "minutes to wait for a go", keepAwake: "keep the machine awake", patrolMinutes: "minutes between patrols" };
 const isUp = (to: PlannerMode, from: PlannerMode) => PLANNER_MODES.indexOf(to) > PLANNER_MODES.indexOf(from);
 /** What takes a parked card up again, done by the operator or the commander: it moves the work, where the others only change a field. */
@@ -452,6 +454,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const from = modeOf(project);
     if (to === from) return { message: `The mode of ${project} is ${MODE_NAME[to]} already.` };
     if (to === "automatic") {
+      if (deps.patrolOn?.() === false) throw new Error("Automatic needs Patrol on, and Patrol is off. Switch it on first (squadrant patrol on, or the Patrol tab)");
       let pre: PlannerWorkflowStep[] | undefined;
       try { pre = deps.workflow?.(project)?.pre; } catch (e) { throw new Error(`Automatic needs the project's done.yaml, and it cannot be used: ${(e as Error).message}`); }
       if (!pre?.some((s) => s.review)) throw new Error(`Automatic says "done" for the operator, so the work has to be reviewed first, and the done.yaml of ${project} has no review step. Add the standard one with 'squadrant commander add-review --project ${project}' (action workflow.add-review, the operator's word), or write your own under 'pre-done:' and mark it with 'review: true'`);
@@ -461,7 +464,6 @@ export function createPlannerEngine(deps: EngineDeps) {
     const goals = inRun(project).filter(goes).length;
     const says = {
       manual: "The operator decides everything. What is at work goes on, and a Done that was started is finished.",
-      patrol: "Hanging work is looked for and repaired; the operator decides everything.",
       automatic: goals ? `It decides for ${goals} goal${goals === 1 ? "" : "s"} of the run.` : "No goal of the run may go yet: include one (goal.include with go: true).",
     }[to];
     const none = to === "automatic" && !deps.workflow?.(project)?.steps.length;
@@ -504,11 +506,11 @@ export function createPlannerEngine(deps: EngineDeps) {
         const { says, review } = deps.saveWorkflow!(project, a.text, a.was);
         store.append({ at: deps.now(), project, kind: "workflow.saved", text: `done.yaml changed: ${says}`, by });
         if (review || modeOf(project) !== "automatic") return { message: `Saved. ${says}.` };
-        setMode(project, "patrol", by);
-        return { message: `Saved. ${says}. No review step is left, so the mode went back to Patrol.` };
+        setMode(project, "manual", by);
+        return { message: `Saved. ${says}. No review step is left, so the mode went back to Manual.` };
       }
       case "patrol.run":
-        if (modeOf(project) === "manual") throw new Error(`${project} is on Manual, where nothing is patrolled. Turn it to Patrol or Automatic first`);
+        if (deps.patrolOn?.() === false) throw new Error("Patrol is off. Switch it on first (squadrant patrol on, or the Patrol tab)");
         effects.push({ kind: "patrol", project });
         return { message: "A patrol starts. What it finds shows on the board." };
       case "workflow.add-review": {
@@ -1722,6 +1724,10 @@ export function createPlannerEngine(deps: EngineDeps) {
         taskAction(t, { type: "task.retry", id }, PATROL, effects);
       }
       return effects;
+    },
+    /** Patrol was switched off past the door (by hand in the config): Automatic cannot stay. */
+    patrolOff(project: string): void {
+      if (modeOf(project) === "automatic") setMode(project, "manual", { role: "daemon", via: "daemon" });
     },
     /** The commander got this one: it is not sent again until the card makes progress. */
     patrolTold(project: string, id: string, cause: PlannerPatrolCause): void {

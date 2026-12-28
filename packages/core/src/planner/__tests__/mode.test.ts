@@ -26,13 +26,12 @@ describe("the mode", () => {
   it("goes up only on the operator's word, and down also without it", () => {
     const x = planned();
     expect(() => x.act({ type: "mode.set", mode: "automatic" }, CMD)).toThrow(/operator's decision/);
-    expect(() => x.act({ type: "mode.set", mode: "patrol" }, captain("t1"))).toThrow("refused");
+    expect(() => x.act({ type: "mode.set", mode: "manual" }, captain("t1"))).toThrow("refused");
     x.act({ type: "mode.set", mode: "automatic" }, said("I go to sleep, full drive"));
     expect(x.mode()).toBe("automatic");
     expect(x.last()).toMatchObject({ kind: "mode.changed", text: "Mode: Automatic (it was Manual)", by: { role: "operator", via: "commander", word: "I go to sleep, full drive" } });
-    x.act({ type: "mode.set", mode: "patrol" }, CMD);
-    expect(() => x.act({ type: "mode.set", mode: "automatic" }, CMD)).toThrow(/operator's decision/);
     x.act({ type: "mode.set", mode: "manual" }, CMD);
+    expect(() => x.act({ type: "mode.set", mode: "automatic" }, CMD)).toThrow(/operator's decision/);
     expect(x.mode()).toBe("manual");
     expect(x.store.meta("alpha").mode).toBeUndefined();
   });
@@ -48,8 +47,6 @@ describe("the mode", () => {
     expect(() => x.act({ type: "mode.set", mode: "automatic" })).toThrow(/no review step[^]*review: true/);
     x.w.workflow = undefined;
     expect(() => x.act({ type: "mode.set", mode: "automatic" })).toThrow(/no review step/);
-    x.act({ type: "mode.set", mode: "patrol" });
-    expect(x.mode()).toBe("patrol");
   });
   it("cannot be claimed as the daemon's own decision from outside", () => {
     expect(parseActor({ role: "daemon", via: "automatic" })).toEqual({ role: "session", via: "cli" });
