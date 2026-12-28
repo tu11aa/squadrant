@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import {
   appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, LABEL, sendRequest,
 } from "@squadrant/core";
-import { busyUnder, type Hanging, type PatrolFacts, type RunDeps } from "@squadrant/patrol";
+import { busyUnder, runPatrol, type Hanging, type PatrolFacts, type RunDeps, type RunResult } from "@squadrant/patrol";
 import { daemonLogPath, DAEMON_SOCK_PATH, loadConfig, patrolEveryMinutes, patrolOn, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
 import { claudeWroteAt, lookForHanging, psText } from "./patrol-look.js";
 
@@ -97,6 +97,9 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
     },
   };
 }
+
+/** Look now, in this process: the CLI's and the MCP tool's "run". */
+export const patrolRunNow = (): Promise<RunResult> => runPatrol(patrolDeps(), { now: true });
 
 /** Start a run of its own, which looks at everything at once. A second one while it runs ends at its lock. */
 export function startPatrolRun(cliBin: string): void {

@@ -628,7 +628,7 @@ export function isReadOnlyCrewCommand(argv: readonly string[]): boolean {
  *
  * #1268: `workspace` works on the document catalog only, and the daemon itself starts its daily reconcile.
  */
-export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace"]);
+export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace", "patrol"]);
 
 /** Pure: is this process a Claude hook? Those skip every startup step (they run on every tool call). */
 export function isHookInvocation(argv: readonly string[]): boolean {

@@ -1,0 +1,87 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { PlannerActor, SquadrantConfig } from "@squadrant/shared";
+import { createFaults } from "@squadrant/patrol";
+import { patrolAct, patrolList, patrolShow, type PatrolDeps } from "../patrol-actions.js";
+import { createPatrolTools } from "../patrol-mcp-tools.js";
+
+const OP: PlannerActor = { role: "operator", via: "cli" };
+const CAPTAIN: PlannerActor = { role: "captain", via: "mcp" };
+const CREW: PlannerActor = { role: "crew", via: "cli" };
+
+let root: string;
+let d: PatrolDeps;
+let reported: unknown[];
+let config: SquadrantConfig;
+const now = Date.parse("2027-01-10T12:00:00Z");
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "patrol-actions-"));
+  reported = [];
+  config = { projects: {}, defaults: {} } as unknown as SquadrantConfig;
+  const faults = createFaults(root);
+  faults.add({ at: now, area: "crews", what: "secret crew of beta hung", project: "beta", first: true }, { lines: ["beta internals"] });
+  faults.add({ at: now, area: "hooks", what: "alpha hook failed", project: "alpha", first: true }, { lines: ["alpha line"] });
+  faults.add({ at: now, area: "daemon", what: "sweep failed", first: true }, { lines: ["line naming beta"] });
+  d = {
+    stateRoot: root, now: () => now, config: () => config, report: (r) => { reported.push(r); }, run: vi.fn(async () => ({ found: 0, did: [] })),
+    switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, sync: () => {} },
+  };
+});
+
+const titles = (by: PlannerActor, project?: string) => patrolList({}, { by, project }, d).map((f) => f.title).sort();
+
+describe("what a reader sees", () => {
+  it("the operator: everything", () => {
+    expect(titles(OP)).toEqual(["alpha hook failed", "secret crew of beta hung", "sweep failed"]);
+  });
+  it("an agent: of another project only the kind of fault and when", () => {
+    expect(titles(CAPTAIN, "alpha")).toEqual(["a fault in another project", "alpha hook failed", "sweep failed"]);
+    const all = patrolList({}, { by: CAPTAIN, project: "alpha" }, d);
+    expect(JSON.stringify(all)).not.toMatch(/beta/);
+    for (const f of all) expect(JSON.stringify(patrolShow(f.id, { by: CAPTAIN, project: "alpha" }, d))).not.toMatch(/beta/);
+    const own = all.find((f) => f.area === "hooks")!;
+    expect(patrolShow(own.id, { by: CAPTAIN, project: "alpha" }, d).evidence[0].lines).toEqual(["alpha line"]);
+  });
+  it("searching does not find another project's words", () => {
+    expect(patrolList({ search: "secret" }, { by: CAPTAIN, project: "alpha" }, d)).toEqual([]);
+    expect(patrolList({ search: "secret" }, { by: OP }, d)).toHaveLength(1);
+  });
+});
+
+describe("what a session may do", () => {
+  const id = () => patrolList({}, { by: OP }, d).find((f) => f.area === "daemon")!.id;
+  it("every session tells of a fault and starts a run", async () => {
+    await patrolAct({ type: "report", what: "the tab went blank", area: "dashboard" }, { by: CREW, project: "alpha" }, d);
+    expect(reported).toEqual([{ area: "dashboard", what: "the tab went blank", project: "alpha", first: true }]);
+    await patrolAct({ type: "run" }, { by: CREW }, d);
+    expect(d.run).toHaveBeenCalled();
+    await expect(patrolAct({ type: "report", what: "x", area: "nope" }, { by: CREW }, d)).rejects.toThrow(/area/);
+    await expect(patrolAct({ type: "report", what: " " }, { by: CREW }, d)).rejects.toThrow(/what happened/);
+  });
+  it("ignoring is for the commander, captains and the operator", async () => {
+    await expect(patrolAct({ type: "ignore", fault: id(), why: "known" }, { by: CREW }, d)).rejects.toThrow(/commander, a captain or the operator/);
+    const daemon = id();
+    await patrolAct({ type: "ignore", fault: daemon, why: "known" }, { by: CAPTAIN }, d);
+    expect(createFaults(root).all().find((f) => f.area === "daemon")!.state).toBe("ignored");
+  });
+  it("switching and limits are the operator's", async () => {
+    await expect(patrolAct({ type: "off" }, { by: CAPTAIN }, d)).rejects.toThrow(/operator/);
+    await patrolAct({ type: "off" }, { by: OP }, d);
+    expect(config.defaults.patrol).toBe("off");
+    expect((await patrolAct({ type: "report", what: "x" }, { by: CREW }, d)).message).toMatch(/off/);
+    await patrolAct({ type: "set", every: 45 }, { by: OP }, d);
+    expect(config.defaults.patrolEveryMinutes).toBe(45);
+  });
+});
+
+describe("the MCP tools", () => {
+  it("are two, built like the planner's", async () => {
+    const tools = createPatrolTools("commander", d);
+    expect(tools.map((t) => t.name)).toEqual(["patrol_status", "patrol_do"]);
+    expect(await tools[0].run({}, "alpha")).toMatch(/Patrol is on[\s\S]*alpha hook failed/);
+    expect(await tools[0].run({}, "alpha")).not.toMatch(/beta/);
+  });
+});

@@ -8,3 +8,4 @@ export * from "./crew-hang.js";
 export * from "./keep.js";
 export * from "./run.js";
 export * from "./launchd.js";
+export * from "./view.js";
