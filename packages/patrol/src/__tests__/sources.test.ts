@@ -67,7 +67,7 @@ describe("collect", () => {
       event("workflow.failed", "Merge to develop failed: there is no pull request yet, and no text for one was reported."),
       event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes. captain \"x\" was told (failure 1 of 3)"));
     expect(run(first.cursors).seen.map((s) => [s.entry.area, !!s.entry.first, s.entry.what.slice(0, 80)])).toEqual([
-      ["done-steps", true, "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes".slice(0, 80)],
+      ["done-steps", true, "Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes".slice(0, 80)],
     ]);
   });
   it("judges what it read by its words, but never a lost message or what was reported", () => {
@@ -76,6 +76,26 @@ describe("collect", () => {
     add(events(), event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: claude did not answer: API Error: 529 busy"), event("message.not-delivered", "Message (note) not delivered: 'Fix the rate limit' is closed"));
     add(log, "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: connect ETIMEDOUT");
     expect(run(first.cursors).seen.map((s) => s.entry.area)).toEqual(["daemon", "messages"]);
+  });
+  it("a start that failed and a chat message that never arrived are faults at once", () => {
+    const first = run();
+    add(events(), event("setup.failed", "Starting its session failed: cmux gave no tab"), event("chat.failed", "Not delivered to the commander: its session is closed"));
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, !!s.entry.first, s.entry.project])).toEqual([["planner", true, "demo"], ["messages", true, "demo"]]);
+  });
+  it("one failure is one fault, also when it is in the events, in the log and reported", () => {
+    const first = run();
+    const at = "[squadrantd] 2027-01-02T00:00:00.000Z planner:";
+    add(events(), event("session.failed", "Reopening its session failed: no such tab"), event("setup.failed", "Starting its session failed: Crew 'x': agent 'claude' did not start in the crew pane; first turn was not sent."));
+    add(log, `${at} demo/t1 "A card": reopening its session failed. no such tab`, `${at} reopening demo/t1 failed (no such tab); trying again in 5 s`, `${at} the commander of demo was not told what the patrol found: write failed`, `${at} notice for demo/t1 failed: cmux is gone`);
+    expect(run(first.cursors).seen.map((s) => s.entry.what)).toEqual(["Reopening its session failed: no such tab", "planner: notice for demo/t1 failed: cmux is gone"]);
+  });
+  it("a step that breaks again and again is one fault, sent back or stopped", () => {
+    const first = run();
+    add(events(),
+      event("workflow.sent-back", 'Before review: Review by a fresh agent failed: exit 1: The review was not made: x. captain "a.b" was told (failure 1 of 3)'),
+      event("workflow.sent-back", 'Done: Review by a fresh agent failed: exit 1: The review was not made: x. crew "c" was told (failure 2 of 3)'),
+      event("workflow.failed", "Review by a fresh agent failed: exit 1: The review was not made: x"));
+    expect([...new Set(run(first.cursors).seen.map((s) => s.entry.what))]).toEqual(["Review by a fresh agent failed: exit 1: The review was not made: x"]);
   });
   it("a tab somebody closed is no fault; a line of the log is marked as raw", () => {
     const first = run();
