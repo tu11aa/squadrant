@@ -113,7 +113,7 @@ function applyPlan(plan: ReadyPlan, expected: string, d: UpdateDeps): boolean {
   d.out(`✔ installed ${installed}`);
 
   try { d.exec(plan.heal); } catch (e) { d.err(`update: heal daemon failed: ${(e as Error).message}`); return false; }
-  d.out("✔ daemon restarted on the new code");
+  d.out(`✔ daemon restarted on ${expected}`);
   return true;
 }
 
