@@ -79,6 +79,12 @@ describe("evidence", () => {
     expect(faults.add(crash({ error: { name: "TypeError", message: "Cannot read properties of undefined (reading 'offline')" } }))?.state).toBe("fault");
     expect(faults.add(crash({ error: { name: "TypeError", message: "fetch failed" } }))).toBeUndefined();
   });
+  it("a number of a pull request or a diff is no answer of the model API", () => {
+    for (const what of ["Open a draft failed: exit 1: https://github.com/a/b/pull/429 is odd", "step failed at #529", "+529 files changed, and it failed"]) {
+      expect(faults.add({ at: NOW, area: "done-steps", what, first: true })?.state).toBe("fault");
+    }
+    expect(faults.add({ at: NOW, area: "done-steps", what: "claude did not answer: API Error: 529 busy", first: true })).toBeUndefined();
+  });
   it("keeps the newest ten occurrences of a fault", () => {
     for (let i = 0; i < 14; i++) faults.add(crash({ at: NOW + i, project: "p" }), { lines: [`line ${i}`] });
     const [f] = faults.all();

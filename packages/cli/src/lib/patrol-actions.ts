@@ -20,8 +20,10 @@ export const realPatrol = (run: PatrolDeps["run"]): PatrolDeps => ({
 
 export interface Who {
   by: PlannerActor;
-  /** The session's own project. */
+  /** The session's own project: never one it was given by name, as it decides what an agent may read. */
   project?: string;
+  /** The project a report is about, when it is another. */
+  about?: string;
 }
 const reader = (w: Who): Reader => ({ agent: w.by.role !== "operator", ...(w.project ? { project: w.project } : {}) });
 
@@ -62,7 +64,7 @@ export async function patrolAct(a: PatrolAction, w: Who, d: PatrolDeps): Promise
       const area = a.area ?? "commands";
       if (!isFaultArea(area)) throw new Error(`no area '${area}'. One of: ${FAULT_AREAS.join(", ")}`);
       if (off) return { ok: false, message: "Patrol is off, so nothing is collected. The operator can switch it on: squadrant patrol on." };
-      const saved = d.report({ area, what: a.what.trim(), ...(w.project ? { project: w.project } : {}), first: true, said: true });
+      const saved = d.report({ area, what: a.what.trim(), ...(w.about ?? w.project ? { project: w.about ?? w.project } : {}), first: true, said: true });
       if (!saved) return { ok: false, message: "It was not saved: Patrol's inbox is full or cannot be written. Look at 'squadrant patrol status', then tell it again." };
       return { ok: true, message: "Told. Patrol takes it up within a minute: squadrant patrol list." };
     }

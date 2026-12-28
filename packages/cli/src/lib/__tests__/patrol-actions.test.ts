@@ -47,6 +47,29 @@ describe("what a reader sees", () => {
     const own = all.find((f) => f.area === "hooks")!;
     expect(patrolShow(own.id, { by: CAPTAIN, project: "alpha" }, d).evidence[0].lines).toEqual(["alpha line"]);
   });
+  it("an agent: not by naming that project, and nothing it wrote into a fault both have", async () => {
+    const [read, , ] = createPatrolTools("captain", d);
+    const own = { currentProject: () => "alpha" };
+    const beta = createFaults(root).all().find((f) => f.projects.includes("beta"))!;
+    expect(await read.run({ project: "beta", fault: beta.id }, "beta", own)).not.toMatch(/secret|internals/);
+    const faults = createFaults(root);
+    const f = faults.add({ at: now, area: "planner", what: "a card hangs: nothing reported", project: "beta", task: "t9", first: true })!;
+    faults.repaired(f.id, "beta t9: secret branch", now);
+    faults.add({ at: now + 1, area: "planner", what: "a card hangs: nothing reported", project: "alpha", task: "t2", first: true });
+    const seen = JSON.stringify(patrolShow(f.id, { by: CAPTAIN, project: "alpha" }, d));
+    expect(seen).not.toMatch(/beta|secret|t9/);
+    expect(seen).toMatch(/t2/);
+  });
+  it("an agent: a line of the machine's log only by module, kind and time; an error of the machine without its words", () => {
+    const faults = createFaults(root);
+    const line = faults.add({ at: now, area: "messages", what: "delivery project=beta: secret failed", first: true, raw: true })!;
+    const crash = faults.add({ at: now, area: "commands", what: "squadrant status crashed", error: { name: "TypeError", message: "beta secret", stack: "TypeError: beta secret\n    at run (/x/dist/index.js:1:2)" } })!;
+    const text = (id: string) => JSON.stringify(patrolShow(id, { by: CAPTAIN, project: "alpha" }, d));
+    expect(text(line.id)).not.toMatch(/beta|secret/);
+    expect(text(crash.id)).not.toMatch(/beta|secret/);
+    expect(text(crash.id)).toMatch(/squadrant status crashed.*at run/);
+    expect(JSON.stringify(patrolShow(line.id, { by: OP }, d))).toMatch(/secret/);
+  });
   it("searching does not find another project's words", () => {
     expect(patrolList({ search: "secret" }, { by: CAPTAIN, project: "alpha" }, d)).toEqual([]);
     expect(patrolList({ search: "secret" }, { by: OP }, d)).toHaveLength(1);
@@ -85,7 +108,7 @@ describe("the MCP tools", () => {
   it("are two, built like the planner's", async () => {
     const tools = createPatrolTools("commander", d);
     expect(tools.map((t) => t.name)).toEqual(["patrol_status", "patrol_do"]);
-    expect(await tools[0].run({}, "alpha")).toMatch(/Patrol is on[\s\S]*alpha hook failed/);
-    expect(await tools[0].run({}, "alpha")).not.toMatch(/beta/);
+    expect(await tools[0].run({}, "alpha", { currentProject: () => "alpha" })).toMatch(/Patrol is on[\s\S]*alpha hook failed/);
+    expect(await tools[0].run({}, "alpha", { currentProject: () => "alpha" })).not.toMatch(/beta/);
   });
 });

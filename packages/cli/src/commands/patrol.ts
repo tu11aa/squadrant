@@ -10,8 +10,8 @@ type Opts = { json?: boolean; project?: string; yes?: boolean; area?: string; fr
 const deps = () => realPatrol(patrolRunNow);
 function who(o: Opts): Who {
   let project: string | undefined;
-  try { project = plannerProject(o.project); } catch { /* not in a project: fine */ }
-  return { by: plannerActor("cli"), ...(project ? { project } : {}) };
+  try { project = plannerProject(); } catch { /* not in a project: fine */ }
+  return { by: plannerActor("cli"), ...(project ? { project } : {}), ...(o.project ? { about: o.project } : {}) };
 }
 const print = (o: Opts, data: unknown, text: string) => console.log(o.json ? JSON.stringify(data, null, 2) : text);
 async function act(a: PatrolAction, o: Opts): Promise<void> {
@@ -19,7 +19,7 @@ async function act(a: PatrolAction, o: Opts): Promise<void> {
   print(o, r, r.ok ? `${chalk.green("✔")} ${r.message}` : `${chalk.yellow("!")} ${r.message}${r.open ? " (--yes)" : ""}`);
   if (!r.ok) process.exitCode = 1;
 }
-const PROJECT = ["--project <name>", "the session's own project (default: from the directory)"] as const;
+const PROJECT = ["--project <name>", "the project it is about (default: the session's own)"] as const;
 const JSON_OPT = ["--json", "as data"] as const;
 
 export const patrolCommand = new Command("patrol").description("Patrol: every fault of squadrant in one list, and the daemon kept running");
@@ -38,12 +38,12 @@ patrolCommand.command("status").description("The switch, the last run and the mo
 });
 patrolCommand.command("list").description("Open faults, and the closed ones of a range of days (today; 30 days at most)")
   .option("--from <day>", "YYYY-MM-DD").option("--to <day>", "YYYY-MM-DD").option("--search <text>", "all days, newest 50").option("--state <state>", "open, closed, seen, fault, repaired or ignored")
-  .option(...PROJECT).option(...JSON_OPT)
+  .option(...JSON_OPT)
   .action((o: Opts) => {
     const list = patrolList({ ...(o.from ? { from: o.from } : {}), ...(o.to ? { to: o.to } : {}), ...(o.search ? { search: o.search } : {}), ...(o.state ? { state: o.state as never } : {}) }, who(o), deps());
     print(o, list, list.length ? list.map(faultLine).join("\n") : "No fault to show.");
   });
-patrolCommand.command("show <fault>").description("One fault with its evidence").option(...PROJECT).option(...JSON_OPT).action((id: string, o: Opts) => {
+patrolCommand.command("show <fault>").description("One fault with its evidence").option(...JSON_OPT).action((id: string, o: Opts) => {
   const s = patrolShow(id, who(o), deps());
   print(o, s, faultText(s));
 });

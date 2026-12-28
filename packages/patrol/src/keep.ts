@@ -5,6 +5,10 @@ const GAP_MS = 3 * 60_000;
 const SILENT_RUNS = 2;
 const RESTARTS = 2;
 const LOOP_STARTS = 3;
+/** One that answers each time was more likely restarted by hand. */
+const LOOP_STARTS_ANSWERING = 5;
+/** Runs closer than this are one look: somebody asked for one in between. */
+const SOON_MS = 45_000;
 const LOOP_MS = 5 * 60_000;
 /** An update or a restart holds a restart back this long at most. */
 const BUSY_MS = 15 * 60_000;
@@ -57,7 +61,8 @@ export function keepRunning(was: KeepState | undefined, seen: KeepSeen): { state
   // Somebody took it out on purpose, or is at it right now.
   if (!seen.registered || (s.busySince !== undefined && seen.now - s.busySince < BUSY_MS)) return { state: { ...s, silent: 0 }, do: out, loop: false };
   if (seen.late) return { state: s, do: out, loop: false };
-  const same = seen.pid !== undefined && seen.pid === was?.pid;
+  // After a restart of ours it is another process, on the same full machine.
+  const same = seen.pid !== undefined && (seen.pid === was?.pid || s.restarts > 0);
   s.pid = seen.pid;
   if (!seen.answers && seen.timedOut && seen.overloaded && same) {
     s.slow = (s.slow ?? 0) + 1;
@@ -71,17 +76,18 @@ export function keepRunning(was: KeepState | undefined, seen: KeepSeen): { state
 
   // What this patrol restarted itself is no sign of a loop.
   const starts = s.starts.length ? s.starts[s.starts.length - 1].runs - s.starts[0].runs - s.restarts : 0;
-  const loop = starts >= LOOP_STARTS;
+  const loop = starts >= (seen.answers ? LOOP_STARTS_ANSWERING : LOOP_STARTS);
 
   if (seen.answers && !loop) {
     if (s.restarts > 0) out.push("repaired");
     return { state: { ...s, silent: 0, restarts: 0, told: false }, do: out, loop };
   }
+  if (!seen.answers && !loop && was && seen.now - was.at < SOON_MS) return { state: { ...s, at: was.at }, do: out, loop };
   s.silent = seen.answers ? 0 : s.silent + 1;
   if (loop) {
     if (!s.told) { s.told = true; out.push("tell"); }
   } else if (s.restarts > 0 || s.silent >= SILENT_RUNS) {
-    if (s.restarts < RESTARTS) { s.restarts++; out.push("restart"); }
+    if (s.restarts < RESTARTS) { s.restarts++; s.slow = 0; out.push("restart"); }
     else if (!s.told) { s.told = true; out.push("tell"); }
   }
   return { state: s, do: out, loop };

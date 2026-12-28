@@ -64,6 +64,7 @@ export function createFaults(stateRoot: string) {
       f.times = [...f.times, e.at].slice(-10);
       if (e.project && !f.projects.includes(e.project)) f.projects.push(e.project);
       if (e.task) f.task = e.task;
+      if (e.raw || (e.said && !e.project)) f.raw = true;
       const often = f.times.filter((t) => t > e.at - DAY_MS && t <= e.at).length >= 3;
       const counts = countsAtOnce(e) || often;
       if (f.state === "ignored") {

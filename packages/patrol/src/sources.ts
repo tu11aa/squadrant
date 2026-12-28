@@ -25,7 +25,6 @@ const PLANNER_FAILURES: Record<string, { area: FaultArea; first?: true }> = {
   "message.not-delivered": { area: "messages", first: true },
   // The local gate saying no is mostly a red test of the task, so it takes three.
   "report.refused": { area: "done-steps" },
-  "session.ended": { area: "crews" },
   "session.close-failed": { area: "planner" },
 };
 
@@ -112,7 +111,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const i = e?.incident;
     if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
     const project = /^session:([^/]+)\//.exec(i.subject)?.[1];
-    seen.push({ entry: { at: e.ts, area: "agents", what: i.message ?? i.reason ?? i.subject, ...(project ? { project } : {}) }, ...version });
+    seen.push({ entry: { at: e.ts, area: "agents", what: i.message ?? i.reason ?? i.subject, ...(project ? { project } : { raw: true }) }, ...version });
   }
 
   // ── the daemon log ──
@@ -124,7 +123,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const m = LOG_LINE.exec(l);
     const what = m ? m[2] : l;
     seen.push({
-      entry: { at: m ? Date.parse(m[1]) : o.now, area: LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon", what: what.slice(0, 500) },
+      entry: { at: m ? Date.parse(m[1]) : o.now, area: LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon", what: what.slice(0, 500), raw: true },
       lines: [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6)),
       ...version,
     });

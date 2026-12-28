@@ -38,6 +38,8 @@ export interface FaultEntry {
   first?: boolean;
   /** Told by a person or an agent: a fault whatever its words are. */
   said?: boolean;
+  /** A line of a log of the whole machine: it may name any project. */
+  raw?: boolean;
 }
 
 export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
@@ -68,6 +70,7 @@ export interface Fault {
   /** Projects it was seen in. */
   projects: string[];
   task?: string;
+  raw?: true;
   ignored?: { why: string; at: number; by: string; count: number };
   repaired?: { at: number; how: string };
   history: { at: number; text: string }[];

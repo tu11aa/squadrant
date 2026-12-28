@@ -2,7 +2,7 @@
 // daemon down. Used by the CLI, the MCP tool and the tab.
 import { createPlannerStore, syncPatrolJob } from "@squadrant/core";
 import { forgetRun } from "@squadrant/patrol";
-import { loadConfig, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
+import { loadConfig, patrolOn, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
 import { plannerDo } from "./planner-client.js";
 
 export interface SwitchDeps {
@@ -33,7 +33,8 @@ export async function switchPatrol(on: boolean, o: { by: PlannerActor; confirm?:
   }
   const c = structuredClone(d.config());
   if (on) delete c.defaults.patrol; else c.defaults.patrol = "off";
-  d.forget();
+  // On while it is on already must not lose what waits in the inbox.
+  if (patrolOn(d.config()) !== on) d.forget();
   d.save(c);
   d.sync();
   return { ok: true, message: on ? "Patrol is on." : "Patrol is off: nothing is collected or repaired." };

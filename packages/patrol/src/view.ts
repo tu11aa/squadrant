@@ -25,26 +25,35 @@ export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: 
   };
 }
 
-/** Who reads: the operator sees all of it; an agent sees another project's fault only by kind and time. */
+/** Who reads: the operator sees all of it; an agent its own project in full, of another one only kind and time. */
 export interface Reader { agent: boolean; project?: string }
 
 export interface SeenFault { fault: Fault; evidence: FaultEvidence[]; withheld?: true }
 
-const foreign = (projects: string[], r: Reader) => r.agent && projects.length > 0 && !(r.project && projects.includes(r.project));
+const own = (f: Fault, r: Reader) => !!r.project && f.projects.includes(r.project);
+/** What says nothing about any project. */
+const bare = (f: Fault, title: string): Fault =>
+  ({ id: f.id, area: f.area, title, kind: f.kind, state: f.state, count: f.count, firstAt: f.firstAt, lastAt: f.lastAt, times: f.times, projects: [], history: [] });
 
 export function faultFor(f: Fault, r: Reader): Fault {
-  if (!foreign(f.projects, r)) return r.agent && f.projects.length > 1 ? { ...f, projects: [r.project!] } : f;
-  return { id: f.id, area: f.area, title: "a fault in another project", kind: f.kind, state: f.state, count: f.count, firstAt: f.firstAt, lastAt: f.lastAt, times: f.times, projects: [], history: [] };
+  if (!r.agent) return f;
+  if (f.projects.length && !own(f, r)) return bare(f, "a fault in another project");
+  if (f.raw) return bare(f, "a line in the daemon's log");
+  // Its title and history may come from another project it was seen in.
+  if (f.projects.length > 1) return { ...bare(f, "a fault in this project and others"), projects: [r.project!], ...(f.place ? { place: f.place } : {}) };
+  return f;
 }
 
 export function evidenceFor(f: Fault, evidence: FaultEvidence[], r: Reader): SeenFault {
   if (!r.agent) return { fault: f, evidence };
-  if (foreign(f.projects, r)) return { fault: faultFor(f, r), evidence: [], withheld: true };
+  const fault = faultFor(f, r);
+  if (f.raw || (f.projects.length && !own(f, r))) return { fault, evidence: [], withheld: true };
   const mine = evidence.flatMap((e): FaultEvidence[] => {
-    if (e.project && e.project !== r.project) return [];
-    // Lines around an occurrence come from a log of the whole machine, unless the occurrence is the reader's own.
-    const { lines, ...rest } = e;
-    return [e.project ? e : rest];
+    if (e.project) return e.project === r.project ? [e] : [];
+    // Of the machine, not of a project: where it broke, without words and lines that may name one.
+    const { lines: _lines, error, ...rest } = e;
+    const at = error?.stack?.split("\n").filter((l) => /^\s*at /.test(l)).join("\n");
+    return [{ ...rest, ...(error ? { error: { name: error.name, ...(error.code ? { code: error.code } : {}), message: "", ...(at ? { stack: at } : {}) } } : {}) }];
   });
-  return { fault: faultFor(f, r), evidence: mine, ...(mine.length < evidence.length ? { withheld: true as const } : {}) };
+  return { fault, evidence: mine, ...(mine.length < evidence.length ? { withheld: true as const } : {}) };
 }

@@ -28,6 +28,10 @@ describe("Patrol's switch", () => {
     expect(s.config.defaults.patrol).toBeUndefined();
     expect(s.synced).toBe(2);
     expect(s.forgot).toBe(2);
+    // On while it is on already: what waits in the inbox stays.
+    await switchPatrol(true, { by: OP }, d);
+    expect(s.forgot).toBe(2);
+    expect(s.synced).toBe(3);
   });
   it("asks before it switches off under a project on Automatic, and then puts it on Manual", async () => {
     const { s, d } = setup(["alpha"]);

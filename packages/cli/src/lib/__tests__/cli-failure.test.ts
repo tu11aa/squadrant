@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { cliFailure, reportLostSignal } from "../cli-failure.js";
 
@@ -16,21 +17,31 @@ describe("a command that fails", () => {
     expect(run(["launch", "nope"], new Error("no project 'nope'")).reported).toEqual([]);
     expect(run(["status"], Object.assign(new Error("connect ENOENT"), { code: "ENOENT", syscall: "connect" })).reported).toEqual([]);
   });
-  it("does not blame a hook for a daemon that is down or restarting: that is a fault of its own", () => {
+  it("says nothing of a wrong argument", () => {
+    const parse = (x: string) => { try { JSON.parse(x); } catch (e) { return e; } };
+    expect(run(["task", "do", "{bad"], parse("{bad")).reported).toEqual([]);
+    expect(run(["profile", "add", "--file", "nope/x.md"], Object.assign(new Error("ENOENT"), { code: "ENOENT", syscall: "open", path: resolve("nope/x.md") })).reported).toEqual([]);
+    expect(run(["profile", "add", "--file=/nope/x.md"], Object.assign(new Error("ENOENT"), { code: "ENOENT", syscall: "open", path: "/nope/x.md" })).reported).toEqual([]);
+    expect(run(["status"], parse("{damaged state")).reported).toHaveLength(1);
+    expect(run(["task", "do", '{"type":"x"}'], parse("{damaged state")).reported).toHaveLength(1);
+  });
+  it("a signal lost while the daemon is away is kept, and counts when it keeps happening", () => {
     for (const e of [
       new Error("control plane unavailable: cannot reach squadrantd socket"),
       new Error("control plane unavailable: request timed out"),
       new Error("control plane: connection lost after the request was sent — it may or may not have been delivered; check (e.g. `squadrant crew list`) before retrying (closed without a reply)"),
       Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED", syscall: "connect" }),
     ]) {
-      expect(run(["hooks", "claude", "stop"], e)).toMatchObject({ code: 0, reported: [] });
+      const { code, reported } = run(["hooks", "claude", "stop"], e);
+      expect(code).toBe(0);
+      expect(reported).toEqual([{ area: "hooks", what: "a signal of a hook was lost while the daemon was away" }]);
       const report = vi.fn();
-      reportLostSignal({ area: "gate", what: "a permission signal was lost", error: e }, report);
-      expect(report).not.toHaveBeenCalled();
+      reportLostSignal({ area: "gate", what: "a permission signal was lost", error: e, project: "p", task: "t", first: true }, report);
+      expect(report).toHaveBeenCalledWith({ area: "gate", what: "a signal of a hook was lost while the daemon was away", project: "p", task: "t" });
     }
     const report = vi.fn();
-    reportLostSignal({ area: "gate", what: "a permission signal was lost", error: new Error("plain") }, report);
-    expect(report).toHaveBeenCalledOnce();
+    reportLostSignal({ area: "gate", what: "a permission signal was lost", error: new Error("plain"), first: true }, report);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ what: "a permission signal was lost", first: true }));
   });
 
   it("a hook stays fail-open and every error counts there", () => {

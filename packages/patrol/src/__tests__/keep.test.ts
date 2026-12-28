@@ -48,6 +48,19 @@ describe("keeping the daemon running", () => {
     expect(out.filter((x) => x === "restart")).toHaveLength(1);
     expect(out.indexOf("restart")).toBe(OVERLOADED_RUNS + 1);
   });
+  it("gives a restarted daemon on a full machine the same time again", () => {
+    const out = play([{}, ...Array.from({ length: OVERLOADED_RUNS + 1 }, () => slow), ...Array.from({ length: OVERLOADED_RUNS + 1 }, () => ({ ...slow, pid: 8 })), { ...slow, pid: 9 }]);
+    expect(out.flatMap((x, i) => (x.includes("restart") ? [i] : []))).toEqual([OVERLOADED_RUNS + 1, 2 * (OVERLOADED_RUNS + 1)]);
+    expect(out).not.toContain("tell");
+  });
+  it("does not count a second look within a minute as another silent run", () => {
+    expect(play([{}, down, { ...down, after: 2000 }, { ...down, after: 2000 }, { ...down, after: MIN }])).toEqual(["-", "-", "-", "-", "restart"]);
+    expect(play([{}, down, down, { ...down, after: 2000 }, down])).toEqual(["-", "-", "restart", "-", "restart"]);
+  });
+  it("a daemon that answers each time was restarted by hand, up to four starts in five minutes", () => {
+    expect(play([{ runs: 1 }, { runs: 2 }, { runs: 4 }, { runs: 5 }])).toEqual(["-", "-", "-", "-"]);
+    expect(play([{ runs: 1 }, { runs: 3 }, { runs: 6 }])).toEqual(["-", "-", "tell"]);
+  });
   it("restarts at once as usual when the load is gone and it still does not answer", () => {
     expect(play([{}, slow, slow, down, down])).toEqual(["-", "slow", "-", "-", "restart"]);
   });

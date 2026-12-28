@@ -68,6 +68,12 @@ describe("collect", () => {
       ["done-steps", true, "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes".slice(0, 80)],
     ]);
   });
+  it("a tab somebody closed is no fault; a line of the log is marked as raw", () => {
+    const first = run();
+    add(events(), event("session.ended", 'The session of crew "x" ended, not closed by squadrant'));
+    add(log, "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: boom");
+    expect(run(first.cursors).seen.map((s) => [s.entry.what, s.entry.raw])).toEqual([["sweep failed: boom", true]]);
+  });
   it("reads a file that appeared after the first run from its start", () => {
     const first = run();
     add(events(), event("session.failed", "Opening failed: no tab"));
