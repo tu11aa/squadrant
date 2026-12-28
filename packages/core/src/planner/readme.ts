@@ -82,7 +82,7 @@ pre-done:
     review: true
 \`\`\`
 
-A fresh agent without a tab reads the diff against the base, the card, its "done when", its plan and the recorded decisions. It fails the step only for a requirement that is not met or a real defect. It is \`defaults.roles.reviewer\` in the config, else the crew's agent and model (Claude, Codex or OpenCode).
+A fresh agent without a tab reads the diff against the base, the card, its "done when", its plan and the recorded decisions. It fails the step only for a requirement that is not met or a real defect. It is \`defaults.roles.reviewer\` in the config, else the agent and model that built the work (Claude, Codex or OpenCode), else the crew's. Its verdict line names it, and says when it is weaker than the builder's.
 
 ### Example: a team project, ask for a review at Done
 
