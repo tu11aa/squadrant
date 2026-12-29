@@ -52,6 +52,15 @@ describe("an open dashboard after an update", () => {
     expect(s.reloads()).toBe(1);
   });
 
+  it("has the open panel keep its view just before the reload", () => {
+    const s = shell();
+    s.go("panel:workspace");
+    let kept = 0;
+    s.frame.contentWindow.sqKeep = () => { kept++; };
+    s.window.sqBuild("new");
+    expect([kept, s.reloads()]).toEqual([1, 1]);
+  });
+
   it("waits for a System view that holds something", () => {
     const s = shell();
     s.window.sqSysHeld = () => true;

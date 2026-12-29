@@ -1049,7 +1049,7 @@ const CLIENT_JS = `
   les.onopen=function(){logConnected=true;renderLogs();};
   les.onerror=function(){logConnected=false;renderLogs();};
   les.onmessage=function(e){try{var d=JSON.parse(e.data);if(!logPaused)ingestLog(d&&d.lines);}catch(_){}};
-  window.sqSysHeld=function(){return !!(currentSearch||logPaused||Object.keys(expandedProjects).some(function(k){return expandedProjects[k];}));};
+  window.sqSysHeld=function(){return !!(currentSearch||currentFilter!=='all'||currentSort!=='attention'||!sortAsc||logSev!=='all'||logPaused||Object.keys(expandedProjects).some(function(k){return expandedProjects[k];}));};
   refresh();tickAge();
 })();
 `.trim();

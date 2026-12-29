@@ -13,8 +13,10 @@ async function post(action,input){
  try{return await (await fetch("act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input})})).json()}
  catch(e){return {ok:false,message:"The dashboard did not answer. Refresh to see what changed."}}}
 async function call(action,input){const r=await post(action,input);toast(r.message);flash=r.ok?r.message:null;return r}
+function keep(open){
+ try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,allF:st.allF,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}}
 function reload(open){
- try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,allF:st.allF,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}
+ keep(open);
  /* without the #sort or #del that Home linked in with, or it would open again */
  history.replaceState(null,"",location.pathname+location.search);location.reload()}
 
@@ -414,6 +416,7 @@ function after(s){
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
  b.onclick=async()=>{off();const r=u.also?await call("also",{id:u.id,projects:u.also}):u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
 ACT={openSort,sortingHtml,fileButtons,moreHtml,wireDrawer,restore,after};
-/* The dashboard asks before it reloads the whole page; a search is kept only by this page's own reload. */
-globalThis.sqHeld=()=>occupied()||!!st.q;
+/* The dashboard asks before it reloads the whole page, then has this page keep its filters and view as for its own. */
+globalThis.sqHeld=occupied;
+globalThis.sqKeep=()=>keep(null);
 `;

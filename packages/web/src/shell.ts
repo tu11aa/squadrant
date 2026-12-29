@@ -151,6 +151,7 @@ export const SHELL_JS = `
     if(!newer||held())return;
     var tab=at.indexOf('system')===0?document.querySelector('#content [data-tab].on'):null;
     try{sessionStorage.setItem('sq-tab',tab?'system:'+tab.getAttribute('data-tab'):at);}catch(e){} // storage off: the reload lands on Home
+    try{var k=!frame.hidden&&frame.contentWindow.sqKeep;if(k)k();}catch(e){} // the panel loses only its filters and view
     location.reload();
   };
   /** Once, when every script of the page is in place. */

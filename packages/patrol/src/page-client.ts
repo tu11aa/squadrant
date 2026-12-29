@@ -86,6 +86,6 @@ document.addEventListener('change',function(e){var id=e.target.id,v=e.target.val
  $('from').value=S.from;$('to').value=S.to;load();});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){S.open=null;drawer();}});
 /* The dashboard asks before it reloads the whole page. */
-globalThis.sqHeld=function(){var a=document.activeElement;return !!(S.open||S.sure||S.find||S.running||(a&&a.tagName==='INPUT'));};
+globalThis.sqHeld=function(){var a=document.activeElement;return !!(S.open||S.sure||S.find||S.running||S.view!=='faults'||S.when!=='day'||(a&&a.tagName==='INPUT'));};
 load();setInterval(function(){if(!document.hidden){load();}},3000);
 `;

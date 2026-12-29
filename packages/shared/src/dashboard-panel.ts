@@ -15,7 +15,8 @@
 //    {"action": "...", "input": ...} and shows the answer's `message`.
 //  - The dashboard reloads the whole page after an update. While something on
 //    your page is open or typed, set window.sqHeld to a function that returns
-//    true, and it waits.
+//    true, and it waits. window.sqKeep, when set, is called just before the
+//    reload, to save what the page restores by itself.
 //  - A deep link (PanelNeed.path) arrives as location.hash without the "#".
 
 export interface PanelFigure {
