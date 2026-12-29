@@ -341,6 +341,9 @@ export interface SquadrantConfig {
     patrol?: "off" | "on";
     /** Minutes between two looks for hanging work (30). The older planner.patrol.everyMinutes is still read. */
     patrolEveryMinutes?: number;
+    /** Healers at work at once (1, at most 3), and started on one day (5, at most 20; 0: none). */
+    patrolHealers?: number;
+    patrolHealsPerDay?: number;
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */

@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { DANGERS, dangers, parseDiff } from "../index.js";
+
+const file = (path: string, added: string[] = ["const a = 1;"], removed: string[] = []) =>
+  [`diff --git a/${path} b/${path}`, "index 1111111..2222222 100644", `--- a/${path}`, `+++ b/${path}`, `@@ -1,${removed.length} +1,${added.length} @@`, ...removed.map((l) => `-${l}`), ...added.map((l) => `+${l}`)].join("\n");
+const rules = (...files: string[]) => [...new Set(dangers(parseDiff(files.join("\n"))).map((d) => d.rule))].sort();
+
+describe("reading a diff", () => {
+  it("gives each file with what was added and taken away", () => {
+    expect(parseDiff([file("a/b.ts", ["x", "++y"], ["-- z"]), file("c.ts")].join("\n"))).toEqual([
+      { path: "a/b.ts", added: ["x", "++y"], removed: ["-- z"] },
+      { path: "c.ts", added: ["const a = 1;"], removed: [] },
+    ]);
+  });
+  it("knows a file that is new, deleted, moved or no text", () => {
+    const text = [
+      "diff --git a/new.ts b/new.ts", "new file mode 100644", "index 0000000..1111111", "--- /dev/null", "+++ b/new.ts", "@@ -0,0 +1 @@", "+x",
+      "diff --git a/old.ts b/old.ts", "deleted file mode 100644", "index 1111111..0000000", "--- a/old.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-x",
+      "diff --git a/from.ts b/to.ts", "similarity index 100%", "rename from from.ts", "rename to to.ts",
+      "diff --git a/p.png b/p.png", "index 1..2 100644", "Binary files a/p.png and b/p.png differ",
+    ].join("\n");
+    expect(parseDiff(text)).toEqual([
+      { path: "new.ts", added: ["x"], removed: [] },
+      { path: "old.ts", added: [], removed: ["x"] },
+      { path: "to.ts", from: "from.ts", added: [], removed: [] },
+      { path: "p.png", added: [], removed: [] },
+    ]);
+  });
+});
+
+describe("the dangerous list", () => {
+  it("has the eight rules of the design", () => { expect(DANGERS).toHaveLength(8); });
+
+  it("lets an ordinary fix through", () => {
+    expect(rules(file("packages/core/src/daemon/interactive-probe.ts"), file("packages/core/src/daemon/__tests__/probe.test.ts"), file("docs/reference.md"))).toEqual([]);
+    expect(rules(file("packages/patrol/src/page-client.ts"), file("packages/patrol/src/sources.ts"))).toEqual([]);
+  });
+
+  it.each([
+    [1, "packages/shared/src/config.ts"], [1, "packages/core/src/planner/store.ts"], [1, "packages/core/src/knowledge/migrate.ts"], [1, "packages/workspace-catalog/src/store.ts"],
+    [1, "packages/workspaces/src/native-hooks/native-hook-source.ts"],
+    [2, "packages/core/src/permission-gate.ts"], [2, "packages/core/src/planner/engine.ts"], [2, "packages/core/src/daemon/gates.ts"], [2, "packages/cli/src/commands/gate.ts"],
+    [2, "packages/agents/src/interactive/claude.ts"], [2, "plugin/hooks/thread-controller.ts"], [2, ".squadrant/verify.json"], [2, "packages/core/src/telegram/bridge.ts"],
+    [3, "packages/core/src/launchd.ts"], [3, "packages/core/src/planner/heal.ts"], [3, "packages/patrol/src/danger.ts"], [3, "packages/patrol/src/keep.ts"], [3, "packages/cli/src/commands/update.ts"],
+    [4, ".github/workflows/ci.yml"], [4, "packages/core/src/router/auth.ts"],
+    [6, "pnpm-lock.yaml"],
+  ])("rule %i: %s", (rule, path) => {
+    expect(rules(file(path as string))).toContain(rule);
+    expect(dangers(parseDiff(file(path as string))).find((d) => d.rule === rule)!.why).toContain(path as string);
+  });
+
+  it("sees a listed file that was moved away or deleted", () => {
+    expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/g2.ts", "similarity index 100%", "rename from packages/core/src/gate.ts", "rename to packages/core/src/g2.ts"].join("\n"))).toEqual([2]);
+    expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/gate.ts", "deleted file mode 100644", "--- a/packages/core/src/gate.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-x"].join("\n"))).toEqual([2]);
+  });
+
+  it("rule 1: code that deletes, but not in a test", () => {
+    expect(rules(file("packages/cli/src/lib/x.ts", ["  rmSync(dir, { recursive: true });"]))).toEqual([1]);
+    expect(rules(file("packages/cli/src/lib/x.ts", ["  await fs.unlink(file);"]))).toEqual([1]);
+    expect(rules(file("packages/cli/src/__tests__/x.test.ts", ["  rmSync(dir, { recursive: true });"]))).toEqual([]);
+    expect(rules(file("packages/cli/src/lib/x.ts", ["const a = 1;"], ["  rmSync(dir);"]))).toEqual([]);
+  });
+
+  it("rule 4: a line that publishes, forces a push or merges", () => {
+    for (const l of ["npm publish", "git push --force origin x", "git push -f", "gh release create v1", "git(['push', '--force-with-lease'])", "gh pr merge 3"]) expect(rules(file("scripts/x.sh", [l]))).toEqual([4]);
+  });
+
+  it("rule 6 a dependency, rule 4 the rest of package.json", () => {
+    expect(rules(file("packages/web/package.json", ['    "left-pad": "^1.3.0",']))).toEqual([6]);
+    expect(rules(file("package.json", ['    "build": "tsup && node x.mjs",']))).toEqual([4]);
+    expect(rules(file("package.json", ['  "version": "1.0.0",']))).toEqual([4]);
+  });
+
+  it("rule 8: more than 300 changed lines, tests left out", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `const a${i} = 1;`);
+    expect(rules(file("packages/web/src/a.ts", many(300)), file("packages/web/src/__tests__/a.test.ts", many(900)))).toEqual([]);
+    expect(rules(file("packages/web/src/a.ts", many(200), many(101)))).toEqual([8]);
+  });
+});

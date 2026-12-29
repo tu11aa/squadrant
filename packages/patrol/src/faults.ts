@@ -67,6 +67,7 @@ export function createFaults(stateRoot: string) {
       if (e.project && !f.projects.includes(e.project)) f.projects.push(e.project);
       if (e.task) f.task = e.task;
       if (e.raw || (e.said && !e.project)) f.raw = true;
+      if (e.asked) f.asked = true; else delete f.asked;
       const often = f.times.filter((t) => t > e.at - DAY_MS && t <= e.at).length >= 3;
       const counts = countsAtOnce(e) || often;
       // What is worth a look is no fault, however often it comes.

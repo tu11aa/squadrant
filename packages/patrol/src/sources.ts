@@ -37,13 +37,13 @@ const PLANNER_FAILURES: Partial<Record<PlannerEvent["kind"], { area: FaultArea; 
  * fault although the session goes on. A step or gate that only said no is none. Steps that stopped leave a card that
  * waits for a person, and so does automatic mode when it parks one; a park at a stopped step is listed by the step.
  */
-function stands(e: PlannerEvent): { area: FaultArea; what: string; lines?: string[] } | undefined {
+function stands(e: PlannerEvent): { area: FaultArea; what: string; lines?: string[]; asked?: true } | undefined {
   switch (e.kind) {
-    case "workflow.failed": return { area: "done-steps", what: `a card is stuck: ${e.step ?? "a step"} did not pass`, lines: [`card ${e.task}: ${e.text}`] };
+    case "workflow.failed": return { area: "done-steps", what: `a card is stuck: ${e.step ?? "a step"} did not pass`, lines: [`card ${e.task}: ${e.text}`], asked: true };
     case "workflow.sent-back": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `${e.step ? `${e.step} failed` : "A step failed"}: ${e.broke}` } : undefined;
     case "report.refused": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `The local gate could not check the work: ${e.broke}` } : undefined;
     // What a patrol parks is in the list as hanging.
-    case "task.parked": return e.by.via === "automatic" && !e.step ? { area: "planner", what: `a card was parked: ${e.text.replace(/^Parked: /, "").slice(0, 200)}` } : undefined;
+    case "task.parked": return e.by.via === "automatic" && !e.step ? { area: "planner", what: `a card was parked: ${e.text.replace(/^Parked: /, "").slice(0, 200)}`, asked: true } : undefined;
     default: return undefined;
   }
 }
@@ -129,7 +129,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       // A tool of a step often ends with an ordinary exit when the network is away; only all of its words say so.
       if (e.task && !(e.step && isAway(e.text))) for (const said of e.said ?? []) refusals.push({ at: e.at, said, project, task: e.task, text: e.text });
       const still = stands(e);
-      if (still) seen.push({ entry: { ...of, area: still.area, what: still.what, first: true }, ...(still.lines ? { lines: still.lines } : {}), ...version });
+      if (still) seen.push({ entry: { ...of, area: still.area, what: still.what, first: true, ...(still.asked ? { asked: true } : {}) }, ...(still.lines ? { lines: still.lines } : {}), ...version });
       const kind = PLANNER_FAILURES[e.kind];
       if (!kind || REPORTED.test(e.text) || (e.kind === "plan.reviewed" && !/: no answer \(try /.test(e.text))) continue;
       // A lost message is lost, whatever its text.

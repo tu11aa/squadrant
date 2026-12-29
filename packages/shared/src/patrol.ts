@@ -41,6 +41,8 @@ export interface FaultEntry {
   raw?: boolean;
   /** No fault, however often: the same refusal on many cards, which points at our instructions or the gate. */
   look?: boolean;
+  /** It stands on a card that already waits for the operator: listed, but no healer starts for it by itself. */
+  asked?: boolean;
 }
 
 export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
@@ -72,6 +74,7 @@ export interface Fault {
   projects: string[];
   task?: string;
   raw?: true;
+  asked?: true;
   ignored?: { why: string; at: number; by: string; count: number };
   repaired?: { at: number; how: string };
   history: { at: number; text: string }[];
@@ -94,6 +97,14 @@ export function patrolEveryMinutes(config: SquadrantConfig): number {
   const n = config.defaults.patrolEveryMinutes ?? config.defaults.planner?.patrol?.everyMinutes;
   return typeof n === "number" && n > 0 ? n : 30;
 }
+
+const between = (n: unknown, min: number, max: number, or: number): number => (typeof n === "number" && Number.isInteger(n) && n >= min && n <= max ? n : or);
+export const HEALERS_MAX = 3;
+export const HEALS_PER_DAY_MAX = 20;
+/** Healers at work at once. One that waits for the operator is not at work. */
+export const patrolHealers = (config: SquadrantConfig): number => between(config.defaults.patrolHealers, 1, HEALERS_MAX, 1);
+/** Healers started on one day, whatever came of them; 0: none. */
+export const patrolHealsPerDay = (config: SquadrantConfig): number => between(config.defaults.patrolHealsPerDay, 0, HEALS_PER_DAY_MAX, 5);
 
 const SYSTEM_ERRORS = [TypeError, ReferenceError, RangeError, SyntaxError, EvalError, URIError];
 

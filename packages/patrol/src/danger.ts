@@ -1,0 +1,98 @@
+// What always waits for the operator. The healer judges its plan by this list; when the work is finished the daemon
+// checks the changed files here, and the reviewer is asked the same list. Whole files on purpose: it asks once too
+// often rather than once too little.
+
+/** Rule 1 is the first. */
+export const DANGERS: readonly string[] = [
+  "Deletes or rewrites the operator's data (documents, cards, settings, conversations), or how it is stored",
+  "Changes who may approve or allow something: the permission gate, plans and done, Patrol's own limits",
+  "Touches how Patrol decides, how squadrant updates, or how the daemon is registered and started",
+  "Publishes, releases, force-pushes, spends money, or handles secrets",
+  "Changes how something is meant to look or work, instead of restoring it",
+  "Adds a dependency",
+  "No failing test or repeatable check proves the fix",
+  "More than 300 changed lines without tests",
+];
+const MAX_LINES = 300;
+
+export interface ChangedFile { path: string; /** Its name before it was moved. */ from?: string; added: string[]; removed: string[] }
+export interface Danger { rule: number; why: string }
+
+/** Reads `git diff` as it comes with a/ and b/ and without quoted paths (core.quotePath=false). */
+export function parseDiff(diff: string): ChangedFile[] {
+  const files: ChangedFile[] = [];
+  let f: ChangedFile | undefined;
+  let inHunk = false;
+  for (const l of diff.split("\n")) {
+    if (l.startsWith("diff --git ")) {
+      // Both names are the same here, unless a "rename" line says otherwise.
+      const half = (l.length - "diff --git ".length - 1) / 2;
+      f = { path: l.slice("diff --git a/".length, "diff --git ".length + half), added: [], removed: [] };
+      files.push(f);
+      inHunk = false;
+    } else if (!f) continue;
+    else if (l.startsWith("@@")) inHunk = true;
+    else if (inHunk) {
+      if (l[0] === "+") f.added.push(l.slice(1));
+      else if (l[0] === "-") f.removed.push(l.slice(1));
+    } else if (l.startsWith("rename from ") || l.startsWith("copy from ")) f.from = l.slice(l.indexOf(" from ") + 6);
+    else if (l.startsWith("rename to ") || l.startsWith("copy to ")) f.path = l.slice(l.indexOf(" to ") + 4);
+    // A path with a tab at its end has a space in it.
+    else if (l.startsWith("+++ b/")) f.path = l.slice(6).replace(/\t$/, "");
+    else if (l.startsWith("--- a/") && !f.path) f.path = l.slice(6).replace(/\t$/, "");
+  }
+  return files;
+}
+
+const P = "packages/";
+const src = (pkg: string, names: string) => `${P}${pkg}/src/(?:${names})\\.tsx?$`;
+const any = (...parts: string[]) => new RegExp(`^(?:${parts.join("|")})`);
+
+const FILES: [number, RegExp][] = [
+  [1, any(
+    src("shared", "config|project-config|workspace|lib/fs-atomic|lib/state-paths"), src("core", "store|work-store|planner/store|planner/records|knowledge/store|knowledge/migrate"),
+    src("workspace-catalog", "store|retention"), src("cli", "commands/migrate|lib/migrate-kb|lib/ref-sweep"), `${P}workspaces/src/native-hooks/`)],
+  [2, any(
+    src("core", "gate|auto-gate|permission-gate|evidence-gate|daemon/gates|crew-answer|telegram/(?:auth|bridge|control|commands|bot-commands)"),
+    src("core", "planner/(?:engine|action|automatic|auto-run|plan-review|review|review-step|finish-check|workflow|settings)"),
+    src("agents", "interactive/claude|claude/api-key-approval"), src("cli", "commands/gate|commands/gate-opencode-run|lib/planner-client|lib/claude-trust|lib/task-review|lib/verify/.*"),
+    "plugin/hooks/", "\\.squadrant/", "\\.claude/")],
+  [3, any(
+    src("core", "launchd|restart-daemon|restart-trigger|daemon/patrol-watch|planner/heal|planner/patrol-run"),
+    src("cli", "patrol|commands/update|lib/develop-build|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
+    src("patrol", "keep|launchd|run|queue|danger|clean|rules|faults|heals|heal-brief"))],
+  [4, any("\\.github/", "\\.npmrc$", src("core", "router/auth|telegram/auth"), src("cli", "lib/claude-auth"))],
+  [6, any("pnpm-lock\\.yaml$", "pnpm-workspace\\.yaml$", "patches/")],
+];
+
+const isTest = (p: string) => /(?:^|\/)__tests__\/|\.test\.[cm]?[jt]sx?$|\.snap$/.test(p);
+const DELETES = /\b(?:rm|rmdir|unlink|truncate)(?:Sync)?\s*\(|\brm\s+-[a-z]*[rf]|\bgit['", ]+(?:clean|reset['", ]+--hard)|\bDROP\s+TABLE\b/;
+const PUBLISHES = /\b(?:npm|pnpm|yarn)['", ]+publish\b|\bpush\b.*(?:--force|\s-f\b|['"]-f['"])|\bgh\b['", ]+(?:release|pr['", ]+merge)\b/;
+const DEPENDENCY = /^\s*"(?!version")[^"]+":\s*"(?:[~^>=<]*\d[\w.+-]*|\*|latest|next|(?:workspace|npm|file|link|git[\w+]*|https?|github):.*)",?\s*$/;
+
+/** What of the list these files are: rules 1, 2, 3, 4, 6 and 8. Rules 5 and 7 need a reader. */
+export function dangers(files: ChangedFile[]): Danger[] {
+  const out: Danger[] = [];
+  const add = (rule: number, why: string) => { if (!out.some((d) => d.rule === rule && d.why === why)) out.push({ rule, why }); };
+  let lines = 0;
+  for (const f of files) {
+    for (const p of [f.path, ...(f.from ? [f.from] : [])]) for (const [rule, re] of FILES) if (re.test(p)) add(rule, p);
+    if (isTest(f.path)) continue;
+    lines += f.added.length + f.removed.length;
+    if (/(?:^|\/)package\.json$/.test(f.path)) {
+      const deps = f.added.filter((l) => DEPENDENCY.test(l));
+      if (deps.length) add(6, `${f.path}: ${deps[0].trim()}`);
+      if (f.added.length > deps.length || !f.added.length) add(4, `${f.path}: how squadrant is built and published`);
+      continue;
+    }
+    if (/\.mdx?$/.test(f.path)) continue;
+    const deletes = f.added.find((l) => DELETES.test(l));
+    if (deletes) add(1, `${f.path} deletes: ${deletes.trim().slice(0, 120)}`);
+    const publishes = f.added.find((l) => PUBLISHES.test(l));
+    if (publishes) add(4, `${f.path}: ${publishes.trim().slice(0, 120)}`);
+  }
+  if (lines > MAX_LINES) add(8, `${lines} changed lines without the tests`);
+  return out;
+}
+
+export const dangerSays = (d: Danger): string => `rule ${d.rule} (${DANGERS[d.rule - 1]}): ${d.why}`;
