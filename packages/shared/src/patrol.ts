@@ -21,26 +21,36 @@ export interface FaultReport {
   error?: unknown;
   project?: string;
   task?: string;
-  /** A lost message, a lost report or a failed step: a fault at the first time. A crash always is. */
+  /**
+   * When it counts. `true`: at the first time, for what is lost, a damaged file of ours, and all that can be told only
+   * once per process, day or outage. Left out: a crash at once, all else at the third time within 24 hours. `false`: at
+   * the third time whatever the error is called, as for an answer of another program that cannot be parsed.
+   */
   first?: boolean;
+  /** The call that failed leaves this Mac. Patrol drops it when the network, a rate limit or the other side was the reason. */
+  outside?: boolean;
   /** Told by a person or an agent, in their own words. */
   said?: boolean;
 }
+
+/** Worth a look, and no fault: the same refusal on many cards, or a log line that comes unusually often. */
+export type FaultLook = "cards" | "line";
 
 /** One file of the inbox. */
 export interface FaultEntry {
   at: number;
   area: FaultArea;
   what: string;
-  error?: { name: string; code?: string; message: string; stack?: string };
+  error?: { name: string; code?: string; message: string; stack?: string; cause?: string };
   project?: string;
   task?: string;
   first?: boolean;
+  outside?: boolean;
   said?: boolean;
   /** A line of a log of the whole machine: it may name any project. */
   raw?: boolean;
-  /** No fault, however often: the same refusal on many cards, which points at our instructions or the gate. */
-  look?: boolean;
+  /** No fault, however often. */
+  look?: FaultLook;
 }
 
 export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
@@ -72,6 +82,8 @@ export interface Fault {
   projects: string[];
   task?: string;
   raw?: true;
+  /** What is worth a look about it. A record of before has none and is about cards. */
+  look?: FaultLook;
   ignored?: { why: string; at: number; by: string; count: number };
   repaired?: { at: number; how: string };
   history: { at: number; text: string }[];
@@ -120,7 +132,9 @@ function errorOf(e: unknown): FaultEntry["error"] {
   if (e === undefined || e === null) return undefined;
   if (!(e instanceof Error)) return { name: "Error", message: cut(String(e), 500) };
   const code = (e as NodeJS.ErrnoException).code;
-  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(e.message, 500), ...(e.stack ? { stack: cut(e.stack, 4000) } : {}) };
+  const cause = e.cause as NodeJS.ErrnoException | undefined;
+  const why = cause && typeof cause === "object" ? [cause.code, cause.message].filter(Boolean).join(" ") : "";
+  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(e.message, 500), ...(e.stack ? { stack: cut(e.stack, 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
 }
 
 /**
@@ -143,7 +157,7 @@ export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: ()
     if (readdirSync(dir).length >= INBOX_MAX) return false;
     const entry: FaultEntry = {
       at: now, area: r.area, what: cut(r.what, 500), ...(error ? { error } : {}),
-      ...(r.project ? { project: r.project } : {}), ...(r.task ? { task: r.task } : {}), ...(r.first ? { first: true } : {}), ...(r.said ? { said: true } : {}),
+      ...(r.project ? { project: r.project } : {}), ...(r.task ? { task: r.task } : {}), ...(r.first !== undefined ? { first: r.first } : {}), ...(r.outside ? { outside: true } : {}), ...(r.said ? { said: true } : {}),
     };
     writeFileAtomicSync(join(dir, `${now}-${process.pid}-${String(seq++).padStart(5, "0")}.json`), JSON.stringify(entry), 0o600);
     return true;

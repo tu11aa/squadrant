@@ -33,6 +33,16 @@ describe("reportFault", () => {
     expect(reportFault({ area: "hooks", what: "y" }, { stateRoot: file })).toBe(false);
   });
 
+  it("keeps when it counts, that the call left this Mac, and the cause of the error", () => {
+    const error = new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND api.example.com"), { code: "ENOTFOUND" }) });
+    reportFault({ area: "telegram", what: "a", error, outside: true, first: false }, { stateRoot: root });
+    reportFault({ area: "telegram", what: "b" }, { stateRoot: root });
+    const [a, b] = entries();
+    expect(a).toMatchObject({ first: false, outside: true, error: { cause: "ENOTFOUND getaddrinfo ENOTFOUND api.example.com" } });
+    expect(b).not.toHaveProperty("first");
+    expect(b).not.toHaveProperty("outside");
+  });
+
   it("does nothing while Patrol is off", () => {
     const config = getDefaultConfig();
     config.defaults.patrol = "off";

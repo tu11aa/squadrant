@@ -3,7 +3,7 @@
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Refusal } from "./refusals.js";
-import { isAway, notAFault } from "./rules.js";
+import { isAway, notAFault, outsideAway } from "./rules.js";
 import { patrolInbox, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
@@ -13,6 +13,8 @@ export interface Collected {
   seen: Seen[];
   /** A gate or a step that did its job and said no to the work: its session solves that. */
   refusals: Refusal[];
+  /** New log lines that say nothing of a failure; they are counted (repeats.ts). */
+  plain: { at: number; text: string; line: string; area: FaultArea }[];
   cursors: Cursors;
   /** Call when the records are written: only then the inbox is emptied. */
   done(): void;
@@ -71,7 +73,7 @@ const LOG_AREAS: [RegExp, FaultArea][] = [
   [/plugin.?control/i, "plugin-control"], [/mailbox|deliver/i, "messages"], [/knowledge|bridge/i, "knowledge"],
   [/dashboard/i, "dashboard"], [/cmux/i, "cmux"], [/config/i, "config"], [/workspace|catalog/i, "documents"],
 ];
-const LOG_LINE = /^\[squadrantd\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
+const LOG_LINE = /^\[squadrant(?:d|-cli)\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
 
 export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cursors; now: number; version?: string }): Collected {
   // Before the first run there is history nobody asked about: start at its end.
@@ -113,7 +115,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
     const file = join(inbox, n);
     read.push(file);
     const entry = json<FaultEntry>(readFileSync(file, "utf-8"));
-    if (entry?.area && entry.what) seen.push({ entry, ...version });
+    if (entry?.area && entry.what) { if (!outsideAway(entry)) seen.push({ entry, ...version }); }
     else seen.push({ entry: { at: o.now, area: "patrol", what: "a damaged report in the inbox of Patrol" }, ...version });
   }
 
@@ -150,18 +152,22 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
 
   // ── the daemon log ──
   const log = lines(o.daemonLog);
+  const plain: Collected["plain"] = [];
   let taken = 0;
   log.fresh.forEach((l, i) => {
-    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
-    taken++;
     const m = LOG_LINE.exec(l);
     const what = m ? m[2] : l;
+    const at = m ? Date.parse(m[1]) : o.now;
+    const area = LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon";
+    if (!LOG_FAILURE.test(l) && !notAFault(l) && !/^\s/.test(l)) plain.push({ at, text: what, line: l, area });
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
+    taken++;
     seen.push({
-      entry: { at: m ? Date.parse(m[1]) : o.now, area: LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon", what: what.slice(0, 500), raw: true },
+      entry: { at, area, what: what.slice(0, 500), raw: true },
       lines: [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6)),
       ...version,
     });
   });
 
-  return { seen, refusals, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
+  return { seen, refusals, plain, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
 }

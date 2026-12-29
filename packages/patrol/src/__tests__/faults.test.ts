@@ -52,6 +52,10 @@ describe("counting", () => {
     faults.add(line({ area: "messages", first: true }));
     expect(faults.all()[0].state).toBe("fault");
   });
+  it("counts at the third time what says so, also with the name of a crash", () => {
+    for (let i = 0; i < 2; i++) expect(faults.add(crash({ at: NOW + i, first: false })).state).toBe("seen");
+    expect(faults.add(crash({ at: NOW + 2, first: false })).state).toBe("fault");
+  });
   it("counts everything else at the third time within 24 hours", () => {
     faults.add(line({ at: NOW - 3 * DAY }));
     faults.add(line({ at: NOW - 100 }));
@@ -71,10 +75,14 @@ describe("counting", () => {
 });
 
 describe("worth a look (t81)", () => {
-  const look = (at = NOW) => line({ at, area: "done-steps", what: "the same refusal on many cards: No live check", look: true });
+  const look = (at = NOW) => line({ at, area: "done-steps", what: "the same refusal on many cards: No live check", look: "cards" });
   it("never becomes a fault, however often", () => {
     for (let i = 0; i < 5; i++) faults.add(look(NOW + i));
     expect(faults.all()).toMatchObject([{ state: "look", count: 5 }]);
+  });
+  it("keeps what it is about, and says it in its words", () => {
+    expect(faults.add(look())).toMatchObject({ look: "cards", history: [{ text: "worth a look: many cards hear the same" }] });
+    expect(faults.add(line({ at: NOW, what: "the same log line", look: "line" }))).toMatchObject({ state: "look", look: "line", history: [{ text: "worth a look: the same line in the log 500 times or more in a day" }] });
   });
   it("comes back as worth a look when it was ignored and got worse", () => {
     const { id } = faults.add(look());

@@ -27,4 +27,16 @@ export const isAway = (text: string): boolean => MODEL_AWAY.test(text) || (NETWO
  * meant, and is never judged by its words: a daemon that crashed on ECONNRESET crashed.
  */
 export const notAFault = (text: string): boolean => NOT_A_FAULT.test(text) || isAway(text);
-export const countsAtOnce = (e: FaultEntry): boolean => !!e.first || CRASHES.has(e.error?.name ?? "");
+export const countsAtOnce = (e: FaultEntry): boolean => e.first ?? CRASHES.has(e.error?.name ?? "");
+
+/** What else an outage says of a call that left this Mac: our own time-out, any 5xx, nobody listening, a used-up quota. */
+const OUTSIDE_AWAY = new RegExp([
+  "ECONNREFUSED", "ENETDOWN", "EPIPE", "socket hang up", "network", "\\babort(?:ed|error)?\\b", "time(?:d|out)?[- ]?out",
+  "\\b(?:HTTP|status|error|code)\\W{0,3}5\\d\\d\\b", "bad gateway", "service unavailable", "internal server error", "(?:usage|quota|secondary) limit", "quota exceeded", "too many requests",
+].join("|"), "i");
+/** A call to the outside that failed because the other side was not there. A wrong token or a bad request stays a fault. */
+export function outsideAway(e: FaultEntry): boolean {
+  if (!e.outside) return false;
+  const text = [e.what, e.error?.name, e.error?.code, e.error?.message, e.error?.cause].filter(Boolean).join(" ");
+  return MODEL_AWAY.test(text) || NETWORK_AWAY.test(text) || OUTSIDE_AWAY.test(text);
+}

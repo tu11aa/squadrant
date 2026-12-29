@@ -8,6 +8,7 @@ import { createFaults } from "./faults.js";
 import { keepRunning, type KeepState } from "./keep.js";
 import { isOverloaded, type Probe } from "./probe.js";
 import { countRefusals, type Refusal } from "./refusals.js";
+import { countRepeats, type Repeats } from "./repeats.js";
 import { collect, type Cursors } from "./sources.js";
 
 export interface Hanging { project: string; task: string; cause: string; says: string; repaired: boolean }
@@ -58,6 +59,8 @@ export interface RunState {
   told: string[];
   /** What said no to the work of the last days. */
   refusals?: Refusal[];
+  /** How often each kind of log line came. */
+  repeats?: Repeats;
   last: { at: number; ms: number; found: number; did: string[] };
 }
 
@@ -190,14 +193,18 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   // ── collecting ──
   let cursors = was?.cursors;
   let refusals = was?.refusals ?? [];
+  let repeats = was?.repeats ?? {};
   await part("read the faults", async () => {
     const c = collect({ stateRoot: d.stateRoot, daemonLog: d.daemonLog, ...(cursors ? { cursors } : {}), now: d.now(), ...(d.version ? { version: d.version } : {}) });
     for (const s of c.seen) { faults.add(s.entry, { ...(s.lines ? { lines: s.lines } : {}), ...(s.version ? { version: s.version } : {}) }); found++; }
     const { kept, many } = countRefusals(refusals, c.refusals, d.now());
-    for (const r of many) add({ area: "done-steps", what: `the same refusal on many cards: ${r.said}`, project: r.project, task: r.task, look: true }, r.at, [`card ${r.task}: ${r.text}`]);
+    for (const r of many) add({ area: "done-steps", what: `the same refusal on many cards: ${r.said}`, project: r.project, task: r.task, look: "cards" }, r.at, [`card ${r.task}: ${r.text}`]);
+    const lines = countRepeats(repeats, c.plain);
+    for (const r of lines.often) add({ area: r.area, what: r.what, raw: true, ...(r.repair ? { first: true } : { look: "line" as const }) }, r.at, [r.line]);
     c.done();
     cursors = c.cursors;
     refusals = kept;
+    repeats = lines.kept;
   });
 
   // ── hanging work ──
@@ -245,7 +252,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   }
 
   const at = d.now();
-  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, ...(refusals.length ? { refusals } : {}), last: { at, ms: at - started, found, did } };
+  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, ...(refusals.length ? { refusals } : {}), ...(Object.keys(repeats).length ? { repeats } : {}), last: { at, ms: at - started, found, did } };
   writeFileAtomicSync(stateFile(d.stateRoot), JSON.stringify(state), 0o600);
   return { found, did };
 }
