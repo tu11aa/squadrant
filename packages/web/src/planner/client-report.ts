@@ -72,7 +72,7 @@ function runHtml(){var R=S.runs[V.group+'/'+S.run];
  return side('Run report','<div class="dh">'+bdg(r.endedAt?'':'k run',r.endedAt?'ended':'it goes on')+(n.done?bdg('good',plural(n.done,'card')+' done'):'')+(n.decided?bdg('k auto',plural(n.decided,'choice')+' made for you'):'')+(n.waits?bdg('warn',n.waits+' for you'):'')+'</div><h2>'+esc(runName(r))+'</h2>',
   '<dl class="rows"><dt>From</dt><dd>'+esc(whenAt(r.startedAt))+(r.endedAt?' to '+esc(whenAt(r.endedAt)):'')+', '+lasted(r)+'</dd><dt>'+(G.length===1?'Goal':'Goals')+'</dt><dd>'+(G.map(function(g){return '<span class="num">'+esc(g.id)+'</span> '+esc(g.text);}).join('<br>')||'None had anything to do.')+'</dd>'+(r.report?'<dt>File</dt><dd class="mono">'+esc(r.report)+'</dd>':'')+((R.pauses||[]).length?'<dt>Pauses</dt><dd>'+R.pauses.map(esc).join('<br>')+'</dd>':'')+'</dl>'+
   (R.rebuilt?'<div class="q soft"><div class="who">'+ic('clock',13)+'Put together afterwards</div><p>This run is from before runs were kept. What waited for you then is not known.</p></div>':'')+
-  G.map(function(g){return '<div class="rg" data-k="run:'+esc(g.id)+'">'+goalHead(g)+(g.note?'<p class="hint">'+esc(g.note)+'</p>':'')+
+  G.map(function(g){var lc=g.live&&g.live.id&&M.by[g.live.project+'/'+g.live.id];return '<div class="rg" data-k="run:'+esc(g.id)+'">'+goalHead(g)+(g.note?'<p class="hint">'+esc(g.note)+'</p>':'')+
    part('Waiting for you','var(--warn)',g.waits.map(function(x){return row(x,p(x.says)+(x.where?'<p>Answer in '+esc(x.where)+'</p>':''));}))+
    part('Done','var(--good)',g.done.map(function(x){return row(x,p(x.did));}))+
    part('Decided for you','var(--f-records)',g.decided.map(function(x){return row(x,x.plan!==undefined?p('Its plan was accepted'+(x.review?' after a review by '+x.review:'')+': '+x.plan):'<dl><dt>The choice</dt><dd>'+esc(x.choice)+'</dd><dt>Picked</dt><dd>'+esc(x.picked)+'</dd><dt>Why</dt><dd>'+esc(x.why)+'</dd>'+(x.undo?'<dt>Undo</dt><dd>'+esc(x.undo)+'</dd>':'')+'</dl>');}))+
@@ -81,7 +81,7 @@ function runHtml(){var R=S.runs[V.group+'/'+S.run];
    part(r.endedAt?'Not started, or still at work':'At work, or still to come','var(--f-plans)',g.rest.map(function(x){return row(x,p(x.says));}))+
    part('Not checked','var(--f-unsorted)',g.unchecked.map(function(x){return row(x,p(x.says));}))+
    part('Patrol','var(--f-short)',(g.patrol||[]).map(function(x){return row(x,p(x.says));}))+
-   part('Live check of the whole goal','var(--good)',g.live?[(g.live.id?row:function(_,h){return '<div class="ri">'+h+'</div>';})(g.live,p(g.live.says)+(g.live.evidence?'<p>Evidence: <span class="mono">'+esc(g.live.evidence)+'</span></p>':''))]:[])+
+   part('Live check of the whole goal','var(--good)',g.live?[(g.live.id?row:function(_,h){return '<div class="ri">'+h+'</div>';})(g.live,p(g.live.says)+(g.live.evidence?'<p>Evidence: '+(lc&&lc.live?liveB(lc,'open the report'):'<span class="mono">'+esc(g.live.evidence)+'</span>')+'</p>':''))]:[])+
    (g.where?part('Where the work is, looked up '+whenAt(g.where.at),'var(--f-records)',g.where.rows.map(function(w){return '<div class="ri"><div class="hd"><b>'+esc(w.what)+'</b>'+WHERE[w.state](w)+'</div>'+p(w.says)+'</div>';})):'')+
    part('Goal check, read by an agent','var(--f-plans)',g.check?['<div class="ri">'+(g.check.verdict?'<div class="hd"><b>'+esc(g.check.verdict)+'</b></div>':'')+p(g.check.text)+'</div>']:[])+
    (g.state==='open'?'<p class="yours">The goal is not marked reached: that is yours.</p>':'')+'</div>';}).join(''),'run:'+S.run);}

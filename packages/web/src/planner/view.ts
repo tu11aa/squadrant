@@ -195,7 +195,7 @@ function notes(m){
     var c=e.task&&m.by[e.project+'/'+e.task],k=NOTE[e.kind]||'info';
     // A question for its captain is not one for the operator.
     if(e.kind==='question.asked'&&c&&c.parent)k='info';
-    return {kind:k,text:sentence(e,c),at:e.at,seq:e.seq,project:e.project,card:c&&keyOf(c),by:e.by,mine:e.by.role==='operator'};
+    return {kind:k,text:sentence(e,c),at:e.at,seq:e.seq,project:e.project,card:c&&keyOf(c),goal:e.goal,by:e.by,mine:e.by.role==='operator'};
   });
   m.board.tasks.forEach(function(c){
     if(c.waiting&&(c.waiting.kind==='dialog'||c.waiting.kind==='lost'))out.push({kind:c.waiting.kind==='dialog'?'ask':'error',text:(c.holder?c.holder.role+' '+c.holder.name:'A session')+(c.waiting.kind==='dialog'?' has a dialog open: ':' stopped: ')+c.waiting.text,at:c.waiting.since,project:c.project,card:keyOf(c),by:{role:'daemon'}});
