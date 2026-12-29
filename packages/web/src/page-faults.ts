@@ -6,7 +6,9 @@ import { isCrash, reportFault } from "@squadrant/shared";
  * dashboard: `strict` is for what a person asked for, where only a crash is one.
  */
 export function panelFailed(title: string, what: string, error: unknown, strict = false): void {
-  if ((error as NodeJS.ErrnoException | undefined)?.syscall === "connect" || (strict && !isCrash(error))) return;
+  // The catalog tells of its own database.
+  const { syscall, errcode } = (error ?? {}) as NodeJS.ErrnoException & { errcode?: number };
+  if (syscall === "connect" || errcode !== undefined || (strict && !isCrash(error))) return;
   reportFault({ area: "dashboard", what: `the ${title} tab could not ${what}`, error, once: `${title}|${what}|${error instanceof Error ? error.message : ""}` });
 }
 
