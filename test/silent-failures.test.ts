@@ -1,0 +1,59 @@
+// No failure of squadrant goes unnoticed (Patrol, part 3).
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { codeFiles, silentIn, silentPlaces } from "./silent-failures.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const silent = (src: string): number => silentPlaces("a.ts", src).length;
+
+describe("what counts as silent", () => {
+  it.each([
+    ["swallows", "try { a(); } catch { }"],
+    ["swallows with any comment", "try { a(); } catch { /* best-effort */ }"],
+    ["names no reason", "try { a(); } catch { /* harmless: ok */ }"],
+    ["only returns a fallback", "function f() { try { return a(); } catch { return null; } }"],
+    ["uses the error only to decide", "try { a(); } catch (e) { if (e.code === 'ENOENT') b(); }"],
+    ["the same under another name", "try { a(); } catch (e) { const code = e.code; if (code === 'ENOENT') b(); }"],
+    ["answers a comparison", "const f = () => { try { return a(); } catch (e) { return e.code === 'EPERM'; } };"],
+    ["a promise that swallows", "a().catch(() => {});"],
+    ["a promise with a fallback", "a().catch(() => undefined);"],
+    ["the second argument of then", "a().then(b, () => false);"],
+    ["a named handler that does nothing", "const noop = () => {}; a().catch(noop);"],
+    ["the marker belongs to the place before", "try { a(); } catch { /* harmless: one two three */ }\nb();\ntry { a(); } catch { }"],
+    ["only a handler inside it gives a reason", "try { a(); } catch { try { b(); } catch { /* harmless: one two three */ } }"],
+    ["a good answer over HTTP", "try { a(); } catch { res.writeHead(200); }"],
+  ])("%s", (_, src) => expect(silent(src)).toBe(1));
+
+  it.each([
+    ["throws", "try { a(); } catch { throw new Error('x'); }"],
+    ["passes it on", "try { a(); } catch (e) { b(e); }"],
+    ["returns a part of it", "function f() { try { a(); } catch (e) { const m = e.message; return { m }; } }"],
+    ["decides and passes it on", "try { a(); } catch (e) { if (e.code !== 'ENOENT') log(e); }"],
+    ["reports it", "try { a(); } catch { reportFault({ area: 'config', what: 'x' }); }"],
+    ["says it in words", "try { a(); } catch { console.warn('a failed'); }"],
+    ["answers with an error", "try { a(); } catch { res.writeHead(404).end(); }"],
+    ["a promise that rejects", "a().catch(reject);"],
+    ["a named handler that logs", "const lost = (e) => log(e); a().catch(lost);"],
+    ["says inside why it is harmless", "try { a(); } catch { /* harmless: the file may be missing */ }"],
+    ["says it on the line above", "// harmless: the client has gone\na().catch(() => {});"],
+    ["says it in a comment of several lines above", "// harmless: the client has gone,\n// so nobody waits for this\na().catch(() => {});"],
+    ["says it inside an expression", "a().catch(() => /* harmless: no answer means no */ false);"],
+  ])("is not silent: %s", (_, src) => expect(silent(src)).toBe(0));
+});
+
+describe("the code of squadrant", () => {
+  it("is looked at: every package and the module inside Claude", () => {
+    const files = codeFiles(root);
+    for (const d of ["shared", "patrol", "core", "agents", "workspaces", "web", "cli", "workspace-catalog"]) expect(files.some((f) => f.startsWith(`packages/${d}/src/`)), d).toBe(true);
+    expect(files.some((f) => f.startsWith("plugin/hooks/"))).toBe(true);
+  });
+
+  it("has no failure that goes unnoticed", () => {
+    const places = silentIn(root).map((p) => `${p.file}:${p.line}  ${p.text}`);
+    expect(places, [
+      `${places.length} place(s) hide a failure. Either report it (reportFault from @squadrant/shared, or a log line that says it failed),`,
+      "or say in a comment inside the handler why it is right to say nothing: // harmless: <the reason>",
+    ].join("\n")).toEqual([]);
+  }, 60_000);
+});
