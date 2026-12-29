@@ -1043,7 +1043,9 @@ const CLIENT_JS = `
   var es=new EventSource('/events');
   es.onopen=function(){conn.textContent='live';conn.className='conn live';led.className='led live';};
   es.onerror=function(){conn.textContent='reconnecting';conn.className='conn down';led.className='led down';};
-  es.onmessage=function(e){try{var d=JSON.parse(e.data);window.sqBuild(d.build);document.getElementById('content').innerHTML=d.contentHtml;generatedAt=d.generatedAt;tickAge();refresh();window.sqTick(d);}catch(_){}};
+  // A tick replaces #content, so the search box comes back as a new, empty one.
+  function swapContent(html){var was=document.querySelector('[data-live-search]');var typing=!!was&&document.activeElement===was;var from=typing?was.selectionStart:0,to=typing?was.selectionEnd:0;document.getElementById('content').innerHTML=html;var sb=document.querySelector('[data-live-search]');if(!sb)return;sb.value=currentSearch;if(typing){sb.focus({preventScroll:true});sb.setSelectionRange(from,to);}}
+  es.onmessage=function(e){try{var d=JSON.parse(e.data);window.sqBuild(d.build);swapContent(d.contentHtml);generatedAt=d.generatedAt;tickAge();refresh();window.sqTick(d);}catch(_){}};
   document.addEventListener('scroll',function(e){var v=e.target;if(v&&v.getAttribute&&v.getAttribute('data-log-view')!==null){logAutoscroll=v.scrollTop+v.clientHeight>=v.scrollHeight-6;logScrollSave=v.scrollTop;}},true);
   var les=new EventSource('/logs');
   les.onopen=function(){logConnected=true;renderLogs();};
