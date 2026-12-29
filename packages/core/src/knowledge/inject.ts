@@ -197,7 +197,7 @@ export function isSystemPrompt(prompt: string): boolean {
 
 /** Did a person type this prompt? squadrant's messages are framed, and Claude Code marks its own. */
 export function isTypedPrompt(prompt: string): boolean {
-  return !/^(📨|Another Claude session sent a message|<cross-session-message|<task-notification|\[SYSTEM NOTIFICATION)/u.test(unwrapPeer(prompt))
+  return !/^(📨|<cross-session-message|<task-notification|\[SYSTEM NOTIFICATION)/u.test(unwrapPeer(prompt))
     && !prompt.trimStart().startsWith("Another Claude session sent a message");
 }
 
