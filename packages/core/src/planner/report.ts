@@ -44,18 +44,23 @@ const goalIdOf = (t: PlannerTask, tasks: PlannerTask[]) => (t.parent ? tasks.fin
 
 /**
  * t63: the goals a run was for: those in which automatic mode did something while it lasted, and those that had their
- * go (or no plan) before it ended and still had an open card. One that was finished before the run is not among them,
- * and neither is one whose go, given after its end, began the next run.
+ * go (or no plan) and an open card when it began, or got the go while it lasted. One that was finished before the run is
+ * not among them, also when it got a new card since; neither is one whose go, given after the end, began the next run.
  */
 function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): PlannerGoal[] {
   const touched = new Set(events.filter((e) => e.by.via === "automatic").map((e) => {
     const t = tasks.find((x) => x.project === e.project && x.id === e.task);
     return t ? goalIdOf(t, tasks) : e.goal;
   }));
-  const had = (at: number | undefined) => at !== undefined && at < (run.endedAt ?? until);
   const closedBefore = (g: PlannerGoal) => g.state !== "open" && (g.history.at(-1)?.at ?? 0) < run.startedAt;
-  return goals.filter((g) => touched.has(g.id) || ((had(g.run?.goAt) || had(g.run?.noPlanAt)) && !closedBefore(g)
-    && tasks.some((t) => goalIdOf(t, tasks) === g.id && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt))))
+  const came = new Set(events.filter((e) => e.kind === "task.linked" || e.kind === "task.reopened").map((e) => `${e.project}/${e.task}`));
+  const openThen = (t: PlannerTask) => t.createdAt < run.startedAt && !came.has(`${t.project}/${t.id}`);
+  return goals.filter((g) => {
+    if (touched.has(g.id)) return true;
+    const go = g.run?.goAt ?? g.run?.noPlanAt;
+    if (go === undefined || go >= (run.endedAt ?? until) || closedBefore(g)) return false;
+    return tasks.some((t) => goalIdOf(t, tasks) === g.id && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt) && (go >= run.startedAt || openThen(t)));
+  })
     .sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
 }
 

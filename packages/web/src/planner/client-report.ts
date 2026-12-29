@@ -22,13 +22,13 @@ function nOf(G){var n={};['done','decided','waits','rest','unchecked','redone'].
 /** One line per card of a goal in the run: how it stands, and what happened to it as badges. */
 function cardRows(g){var has=function(k,x){return (g[k]||[]).filter(function(y){return y.project===x.project&&y.id===x.id;});};
  function line(x,cls,icon,first,right){var choices=has('decided',x).filter(function(d){return d.plan===undefined;}).length,back=has('redone',x)[0],un=has('unchecked',x)[0];
-  return rowHtml(cls,icon,M.by[x.project+'/'+x.id]?' data-openc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),
+  return rowHtml(cls,icon,M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),
    first+prB(x)+(choices?bdg('k auto',plural(choices,'choice')+' made for you'):'')+(back&&back.sentBack?bdg('warn','sent back '+plural(back.sentBack,'time')):'')+(un?'<span class="b soft" title="'+esc(un.says)+'">not fully checked</span>':'')+(has('patrol',x).length?bdg('','Patrol helped'):''),right);}
  return g.done.map(function(x){return line(x,'g','check',bdg('good','done'),x.at?whenAt(x.at):'');}).concat(
   g.waits.map(function(x){return line(x,'w','hand',bdg('warn','waits for you'),'');}),
   g.rest.map(function(x){return line(x,'bl',/^at work|its steps/.test(x.says)?'play':'clock','<span class="b">'+esc(x.says)+'</span>','');}),
   g.live&&g.live.id&&!has('waits',g.live).length?[line(g.live,'g','live',bdg('','live check of the whole goal'),'')]:[],
-  (g.filed||[]).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-openc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
+  (g.filed||[]).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
 function goalHead(g){return '<div class="rgoal"><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+(g.state==='open'?'':bdg(g.state==='reached'?'good':'',esc(g.state)))+(g.check&&g.check.verdict?bdg('','goal check: '+esc(g.check.verdict)):'')+'</div>';}
 
 /** An earlier run as one line. */

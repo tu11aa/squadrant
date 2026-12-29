@@ -30,13 +30,18 @@ function page(reports: Any[], tasks: object[] = [card("t1"), card("t2")]) {
   };
   class Clock extends Date { constructor(...a: Any[]) { super(...((a.length ? a : [NOW]) as [])); } static now() { return NOW; } }
   const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, Date: Clock, window: { getSelection: () => "" }, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
-  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,render,setView,closeOne};`)(...Object.values(env)) as Any;
+  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,render,setView,closeOne,openRun};`)(...Object.values(env)) as Any;
   const rest = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
-  /** A click on the thing that carries this attribute. */
-  const click = async (attr: string, value: string) => { const it = { getAttribute: (a: string) => (a === attr ? value : null) }; on.click!({ target: { closest: (q: string) => (q.split(",").includes(`[${attr}]`) ? it : null) }, preventDefault() {} }); await rest(); };
+  /** A click on the first thing in the page (or the drawer over it) that carries this attribute, as the tag it is drawn with. */
+  const click = async (attr: string, value: string) => {
+    const layer = (els.layer.__html ?? "") as string, of = (h: string) => new RegExp(`<(\\w+)[^>]* ${attr}="${value}"[^>]*>`).exec(h);
+    const over = of(layer), it = over ?? of(els.pl.__html), tag = it?.[1]; if (!it || / disabled/.test(it[0])) throw new Error(`nothing to click with ${attr}="${value}"`);
+    const el = { getAttribute: (a: string) => (a === attr ? value : null) };
+    on.click!({ target: { closest: (q: string) => (q.split(",").some((s) => s === `[${attr}]` || s === tag || (s === ".drawer" && over)) ? el : null) }, preventDefault() {} }); await rest();
+  };
   const type = (id: string, value: string, kind: "input" | "change" = "input") => on[kind]!({ target: { id, value, getAttribute: () => null } });
   const html = () => els.pl.__html as string;
-  return { P, asked, html, layer: () => (els.layer.__html ?? "") as string, open: async () => { P.setView("report"); await rest(); }, click, type,
+  return { P, asked, html, layer: () => (els.layer.__html ?? "") as string, open: async () => { P.setView("report"); await rest(); }, rest, click, type,
     runs: () => [...html().matchAll(/class="fr [^"]*" data-run="(\d+)"/g)].map((m) => Number(m[1])) };
 }
 
@@ -64,8 +69,13 @@ describe("the report", () => {
     expect(h).toMatch(/class="wc"[^]*t2 card t2[^]*Delete &lt;it&gt;\?[^]*data-showc="alpha\/t2"[^]*Answer in the tab alpha:t2/);
     const last = /data-k="rep:last"[^]*?<\/section>/.exec(h)![0];
     expect(last).toContain("goal g7"); expect(last).not.toContain("g3");
-    expect(last).toMatch(/data-openc="alpha\/t1"[^]*one &lt;b&gt;[^]*done<\/span>[^]*#1 merged[^]*1 choice made for you[^]*not fully checked[^]*today 11:00/);
+    expect(last).toMatch(/data-showc="alpha\/t1"[^]*one &lt;b&gt;[^]*done<\/span>[^]*#1 merged[^]*1 choice made for you[^]*not fully checked[^]*today 11:00/);
     expect(h).not.toContain("undefined");
+  });
+
+  it("a card line opens the card, also one that a session filed", async () => {
+    const x = page([report(run(NOW - HOUR), goalOf("g7", { done: [{ ...t("t1"), at: NOW }], filed: [{ ...t("t2"), says: "filed by t1" }] }))]); await x.open();
+    for (const id of ["t1", "t2"]) { await x.click("data-showc", `alpha/${id}`); expect(x.P.S.open).toBe(`alpha/${id}`); expect(x.layer()).toContain(`card ${id}`); x.P.closeOne(); expect(x.P.S.open).toBeNull(); }
   });
 
   it("lists the runs of 7 days, of today, or of a range that never leaves the 30 days", async () => {
@@ -104,7 +114,7 @@ describe("the report", () => {
 
   it("says when a run was put together afterwards, and when it is not kept any more", async () => {
     const x = page([G7, OLD]); await x.open();
-    await x.click("data-run", String(OLD.run.startedAt)); expect(x.layer()).toMatch(/Put together afterwards[^]*What waited for you then is not known/);
-    x.P.closeOne(); await x.click("data-run", "5"); expect(x.layer()).toContain("This run is not kept any more.");
+    await x.click("data-rwhen", "range"); await x.click("data-run", String(OLD.run.startedAt)); expect(x.layer()).toMatch(/Put together afterwards[^]*What waited for you then is not known/);
+    x.P.closeOne(); x.P.openRun(5); await x.rest(); expect(x.layer()).toContain("This run is not kept any more.");
   });
 });

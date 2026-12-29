@@ -48,6 +48,20 @@ describe("the goals of a run", () => {
     await x.tick(120_000); await x.until(() => ids(history(x).last!).includes("g3"), "no plan");
     expect(history(x).last!.goals[2]).toMatchObject({ id: "g3", note: expect.stringContaining("No plan was made") });
   });
+  it("leaves out a goal finished before, also when it gets a new card, or one of its cards back, during or after the run", async () => {
+    const { x } = await twoRuns();
+    const spare = async (title: string) => { await x.act({ type: "task.create", title, difficulty: "hard", why: "x", goal: "g1", step: "2" }); };
+    await x.act({ type: "mode.set", mode: "manual" });
+    await spare("After it"); await x.act({ type: "task.reopen", id: "t1" });
+    expect(x.w.planner.board().goals[0]).toMatchObject({ id: "g1", state: "open", run: { goAt: expect.any(Number) } });
+    expect(ids(history(x).last!)).toEqual(["g2"]);
+  });
+  it("has a goal that got its go while the run lasted, with a card made then", async () => {
+    const x = setup({ sessions: 1 });
+    await x.goals("t1"); await x.on(); await x.up("t1");
+    await goal(x, "g2", "t2"); await x.tick();
+    expect(ids(history(x).last!)).toEqual(["g1", "g2"]);
+  });
   it("leaves out a goal that was reached before, also when a card of it is still open", async () => {
     const x = setup();
     await x.goals("t1 t2"); await x.on(); await x.up("t1"); await x.up("t2");
