@@ -10,7 +10,8 @@ const repairedAgain = (f: Fault): boolean => f.area === "daemon" || f.history.fi
 /** May a healer start for it? What a person asked for may be anything that is not ignored. */
 export function wantsHealer(f: Fault, h?: Heal): boolean {
   if (f.state === "ignored") return false;
-  if (h) return !!h.asked && !h.task;
+  if (h?.task || h?.end) return false;
+  if (h?.asked) return true;
   return !f.asked && (f.state === "fault" || (f.state === "repaired" && repairedAgain(f)));
 }
 

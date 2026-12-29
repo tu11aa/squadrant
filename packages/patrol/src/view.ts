@@ -1,5 +1,6 @@
 // What the tab, the CLI and MCP read: Patrol's state, and one fault as a reader may see it.
 import { FAULT_AREAS, type Fault, type FaultArea, type FaultEvidence } from "@squadrant/shared";
+import type { HealedFault, HealState } from "./heals.js";
 import { readRunState } from "./run.js";
 
 export interface PatrolStatus {
@@ -14,33 +15,47 @@ export interface PatrolStatus {
   seen: number;
   /** No fault: the same refusal on many cards. */
   look: number;
+  /** Healings that wait for the operator, and those that go on. */
+  waits: number;
+  fixing: number;
+  limits: { healers: number; perDay: number };
+  healing?: HealState;
   /** The modules of squadrant with their open faults. */
   areas: { area: FaultArea; open: number }[];
 }
 
-export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: number; faults: Fault[] }): PatrolStatus {
+export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: number; faults: HealedFault[]; limits: PatrolStatus["limits"]; healing?: HealState }): PatrolStatus {
   const state = readRunState(o.stateRoot);
-  const open = o.faults.filter((f) => f.state === "fault");
+  const at = (...s: HealedFault["stand"][]) => o.faults.filter((f) => s.includes(f.stand));
+  const open = at("fault", "fixing", "waits");
   return {
     on: o.on, everyMinutes: o.everyMinutes,
     ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}), ...(state?.offline ? { offline: true as const } : {}),
-    open: open.length, seen: o.faults.filter((f) => f.state === "seen").length, look: o.faults.filter((f) => f.state === "look").length,
+    open: open.length, seen: at("seen").length, look: at("look").length, waits: at("waits").length, fixing: at("fixing").length,
+    limits: o.limits, ...(o.healing ? { healing: o.healing } : {}),
     areas: FAULT_AREAS.map((area) => ({ area, open: open.filter((f) => f.area === area).length })),
   };
 }
 
 /** Who reads: the operator sees all of it; an agent its own project in full, of another one only kind and time. */
-export interface Reader { agent: boolean; project?: string }
+export interface Reader { agent: boolean; project?: string; /** The card its session holds. */ task?: string }
 
-export interface SeenFault { fault: Fault; evidence: FaultEvidence[]; withheld?: true }
+export interface SeenFault { fault: HealedFault; evidence: FaultEvidence[]; withheld?: true }
 
 const own = (f: Fault, r: Reader) => !!r.project && f.projects.includes(r.project);
 /** What says nothing about any project. */
 const bare = (f: Fault, title: string): Fault =>
   ({ id: f.id, area: f.area, title, kind: f.kind, state: f.state, count: f.count, firstAt: f.firstAt, lastAt: f.lastAt, times: f.times, projects: [], history: [] });
 
-export function faultFor(f: Fault, r: Reader): Fault {
-  if (!r.agent) return f;
+/** A healer reads all of the fault it was started for: it cannot find the cause otherwise. */
+const heals = (f: HealedFault, r: Reader) => !!r.task && f.heal?.task === r.task && f.heal.project === r.project;
+
+export function faultFor(f: HealedFault, r: Reader): HealedFault {
+  if (!r.agent || heals(f, r)) return f;
+  const seen = cutFor(f, r);
+  return seen === f ? f : { ...seen, stand: f.stand };
+}
+function cutFor(f: Fault, r: Reader): Fault {
   if (f.projects.length && !own(f, r)) return bare(f, "a fault in another project");
   if (f.raw) return bare(f, "a fault that belongs to no project");
   // Its title and history may come from another project it was seen in.
@@ -48,8 +63,8 @@ export function faultFor(f: Fault, r: Reader): Fault {
   return f;
 }
 
-export function evidenceFor(f: Fault, evidence: FaultEvidence[], r: Reader): SeenFault {
-  if (!r.agent) return { fault: f, evidence };
+export function evidenceFor(f: HealedFault, evidence: FaultEvidence[], r: Reader): SeenFault {
+  if (!r.agent || heals(f, r)) return { fault: f, evidence };
   const fault = faultFor(f, r);
   if (f.raw || (f.projects.length && !own(f, r))) return { fault, evidence: [], withheld: true };
   const mine = evidence.flatMap((e): FaultEvidence[] => {

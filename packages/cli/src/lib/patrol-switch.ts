@@ -2,7 +2,7 @@
 // daemon down. Used by the CLI, the MCP tool and the tab.
 import { createPlannerStore, syncPatrolJob } from "@squadrant/core";
 import { forgetRun } from "@squadrant/patrol";
-import { loadConfig, patrolOn, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
+import { HEALERS_MAX, HEALS_PER_DAY_MAX, loadConfig, patrolOn, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
 import { plannerDo } from "./planner-client.js";
 
 export interface SwitchDeps {
@@ -40,13 +40,26 @@ export async function switchPatrol(on: boolean, o: { by: PlannerActor; confirm?:
   return { ok: true, message: on ? "Patrol is on." : "Patrol is off: nothing is collected or repaired." };
 }
 
-export function setPatrolEvery(minutes: number, by: PlannerActor, d: Pick<SwitchDeps, "config" | "save"> = realSwitch): { message: string } {
+export type PatrolSetting = "every" | "healers" | "perDay";
+const SETTINGS: Record<PatrolSetting, { key: "patrolEveryMinutes" | "patrolHealers" | "patrolHealsPerDay"; min: number; max: number; what: string; says(n: number): string }> = {
+  every: { key: "patrolEveryMinutes", min: 5, max: 240, what: "the minutes between two looks", says: (n) => `Patrol looks for hanging work every ${n} minutes.` },
+  healers: { key: "patrolHealers", min: 1, max: HEALERS_MAX, what: "the healers at work at once", says: (n) => `At most ${n} healer${n === 1 ? "" : "s"} at work at once.` },
+  perDay: { key: "patrolHealsPerDay", min: 0, max: HEALS_PER_DAY_MAX, what: "the healers started on one day", says: (n) => (n ? `At most ${n} new healer${n === 1 ? "" : "s"} a day.` : "No healer is started any more. Faults are still collected.") },
+};
+
+export function setPatrol(to: Partial<Record<PatrolSetting, number>>, by: PlannerActor, d: Pick<SwitchDeps, "config" | "save"> = realSwitch): { message: string } {
   operators(by);
-  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 240) throw new Error("the minutes between two looks must be a whole number from 5 to 240");
+  const all = Object.entries(to) as [PatrolSetting, number][];
+  if (!all.length) throw new Error("say what to set: every (minutes), healers or perDay");
   const c = structuredClone(d.config());
-  c.defaults.patrolEveryMinutes = minutes;
+  for (const [name, n] of all) {
+    const s = SETTINGS[name];
+    if (!s) throw new Error(`no setting '${name}': every (minutes), healers or perDay`);
+    if (!Number.isInteger(n) || n < s.min || n > s.max) throw new Error(`${s.what} must be a whole number from ${s.min} to ${s.max}`);
+    c.defaults[s.key] = n;
+  }
   d.save(c);
-  return { message: `Patrol looks for hanging work every ${minutes} minutes.` };
+  return { message: all.map(([name, n]) => SETTINGS[name].says(n)).join(" ") };
 }
 
 export const realSwitch: SwitchDeps = {

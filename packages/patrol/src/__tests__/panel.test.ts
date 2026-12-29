@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPatrolPanel, renderPatrolPage, type PatrolPanelDeps, type PatrolStatus } from "../index.js";
 
-const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, areas: [{ area: "hooks", open: 2 }] };
+const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, waits: 1, fixing: 0, limits: { healers: 1, perDay: 5 }, areas: [{ area: "hooks", open: 2 }] };
 const deps = (over: Partial<PatrolPanelDeps> = {}): PatrolPanelDeps => ({
   status: () => status, list: vi.fn(() => []), fault: () => { throw new Error("no fault"); }, act: vi.fn(async () => ({ ok: true, message: "done" })), ...over,
 });
@@ -27,6 +27,8 @@ describe("the Patrol tab", () => {
   });
   it("counts the open faults on its tab", async () => {
     expect(await createPatrolPanel(deps()).summary()).toMatchObject({ level: "attention", badge: 2 });
+    // With healers at work only what waits for the operator is theirs to look at.
+    expect(await createPatrolPanel(deps({ status: () => ({ ...status, healing: { project: "squadrant", atWork: 1, today: 1 } }) })).summary()).toMatchObject({ badge: 1 });
     expect(await createPatrolPanel(deps({ status: () => ({ ...status, on: false }) })).summary()).toEqual({ level: "ok", lines: ["Patrol is off."] });
   });
   it("hands on a range and a search, and only days that are days", async () => {

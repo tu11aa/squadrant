@@ -15,5 +15,7 @@ export * from "./heals.js";
 export * from "./queue.js";
 export * from "./danger.js";
 export * from "./clean.js";
+export * from "./heal-brief.js";
+export * from "./heal-report.js";
 export * from "./panel.js";
 export * from "./page.js";

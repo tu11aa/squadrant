@@ -34,11 +34,13 @@ export interface Heal {
   merged?: { at: number; sha?: string; pr?: string; fix?: string };
   /** Since when the running build has the fix. */
   here?: number;
+  /** It happened again with the fix in place. */
+  back?: number;
   healed?: number;
   /** It ended without a fix of its own. */
   end?: { at: number; is: "no-fault" | "same" | "fixed-already" | "dropped"; text: string };
-  /** Notices that were given, so that none is given twice. */
-  told?: string[];
+  /** What its ticket has still to be told; kept until GitHub took it. */
+  owed?: { do: "close" | "comment" | "reopen"; text: string }[];
   history: { at: number; text: string }[];
 }
 
@@ -67,6 +69,13 @@ export function createHeals(stateRoot: string) {
 }
 export type Heals = ReturnType<typeof createHeals>;
 
+/** The healers as a whole, as the daemon last saw them. `next`: who is first in line; `why`: why none starts now. */
+export interface HealState { project?: string; atWork: number; today: number; next?: string; why?: string }
+export const healStateFile = (stateRoot: string): string => join(patrolRoot(stateRoot), "healing.json");
+export function readHealState(stateRoot: string): HealState | undefined {
+  try { return JSON.parse(readFileSync(healStateFile(stateRoot), "utf-8")) as HealState; } catch { return undefined; /* harmless: the daemon has not looked yet */ }
+}
+
 /** Is a healer's card open for it? */
 export const isHealing = (h: Heal | undefined): boolean => !!h?.task && !h.end && !h.merged;
 
@@ -78,5 +87,8 @@ export function standOf(f: Fault, h: Heal | undefined): Stand {
   if (h.end) return h.end.is === "no-fault" ? "no-fault" : h.end.is === "dropped" ? "left" : "elsewhere";
   return h.healed ? "healed" : h.merged ? "merged" : "fixing";
 }
+/** A fault as a reader gets it: with its healing, and where it stands by both. */
+export type HealedFault = Fault & { stand: Stand; heal?: Heal };
+export const withHeal = (f: Fault, h: Heal | undefined): HealedFault => ({ ...f, stand: standOf(f, h), ...(h ? { heal: h } : {}) });
 /** Nothing is open about it any more. */
 export const isSettled = (s: Stand): boolean => ["repaired", "ignored", "healed", "no-fault", "elsewhere", "left"].includes(s);

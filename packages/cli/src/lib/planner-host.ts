@@ -1,6 +1,6 @@
 // #1298: the daemon's hands for task sessions. Each operation is one run of this CLI, like a captain restart: a
 // daemon that stops in the middle leaves the run and the task record behind, never a half-known session.
-import { startPatrolRun } from "./patrol-host.js";
+import { machineLoad, startPatrolRun } from "./patrol-host.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -82,6 +82,29 @@ export function squadrantBuilds(root: string, version: { running: string; instal
   return { installed: version.installed(), running: version.running };
 }
 
+/** Tickets of the repository in `root`, through gh. A text goes in over stdin, never as an argument others can read. */
+export function githubIssues(root: string, gh = "gh"): ReturnType<NonNullable<NonNullable<DaemonContext["plannerHost"]>["issues"]>> {
+  const call = (args: string[], stdin?: string) => new Promise<string>((resolve, reject) => {
+    const child = execFile(gh, args, { cwd: root, timeout: 60_000 }, (err, out, errs) =>
+      (err ? reject(new Error(`GitHub did not take it (gh ${args.slice(0, 2).join(" ")}): ${(errs.trim() || err.message).split("\n")[0].slice(0, 300)}`)) : resolve(out.trim())));
+    child.stdin?.on("error", () => {}); // harmless: gh ended before it read all, and its own error says why
+    child.stdin?.end(stdin ?? "");
+  });
+  return {
+    home: () => call(["repo", "view", "--json", "url", "--jq", ".url"]),
+    async create(title, body) {
+      const url = (await call(["issue", "create", "--title", title, "--body-file", "-"], body)).split("\n").at(-1) ?? "";
+      if (!/^https:\/\/\S+\/issues\/\d+$/.test(url)) throw new Error(`GitHub gave no address for the new ticket: ${url.slice(0, 200)}`);
+      // The label may not exist in every repository; the ticket is there either way.
+      await call(["issue", "edit", url, "--add-label", "bug"]).catch(() => {}); // harmless: the ticket is made, only its label is missing
+      return url;
+    },
+    comment: async (url, body) => { await call(["issue", "comment", url, "--body-file", "-"], body); },
+    close: async (url, comment) => { await call(["issue", "close", url, "--comment", comment]); },
+    reopen: async (url, comment) => { await call(["issue", "reopen", url, "--comment", comment]); },
+  };
+}
+
 export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; version?: { running: string; installed(): string }; projects: () => Record<string, { path: string; captainName: string; commander?: boolean }> }): NonNullable<DaemonContext["plannerHost"]> {
   const alive = createAliveCheck();
   const runtime = createCmuxDriver();
@@ -107,6 +130,8 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
     patrolNow: () => startPatrolRun(o.cliBin),
     planReviewCommand: (project, id) => own("_review-plan", project, id),
     builds: (root) => squadrantBuilds(root, o.version),
+    load: () => machineLoad(),
+    issues: (root) => githubIssues(root),
     mergeCommit: (url) => new Promise((resolve) => {
       execFile("gh", ["pr", "view", url, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], { timeout: 20_000 }, (err, stdout) => resolve((!err && stdout.trim()) || undefined));
     }),

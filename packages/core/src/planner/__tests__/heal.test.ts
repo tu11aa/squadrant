@@ -1,0 +1,367 @@
+// t58: from a fault to a merged fix, tick by tick, with nobody typing. Real: the repository, the records, the door, the
+// gate, the project's steps. Played: the sessions, what the reviewer says, and GitHub.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createFaults, createHeals } from "@squadrant/patrol";
+import type { FaultEntry } from "@squadrant/shared";
+import { taskPaneKey } from "../runtime.js";
+import { setup } from "./run-world.js";
+
+const HOUR = 3_600_000;
+const SAFE = '{"taskReview":{"card":"c","findings":[],"notes":"n","safe":true}}';
+const yaml = (review: string) => `base: develop\npre-done:\n  - name: Review\n    run: ${JSON.stringify(`echo '${review}'`)}\n    review: true\ndone:\n  - name: Merge\n    run: git -C ../p merge -q --no-ff -m merge "$SQUADRANT_BRANCH"\n`;
+
+function world(o: { review?: string; sessions?: number } = {}) {
+  const x = setup({ sessions: o.sessions ?? 3 });
+  x.git(x.root, "config", "user.name", "t"); x.git(x.root, "config", "user.email", "t@example.invalid");
+  const put = (dir: string, file: string, text: string) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), text); };
+  put(x.root, "package.json", '{"name":"squadrant"}');
+  put(x.root, "packages/core/src/gate.ts", "x\n"); put(x.root, "packages/web/src/a.ts", "x\n");
+  put(x.root, ".squadrant/verify.json", '{"steps":[{"name":"t","run":"true"}]}'); put(x.root, ".gitignore", ".squadrant/evidence\n");
+  x.git(x.root, "add", "-A"); x.git(x.root, "commit", "-qm", "source");
+  x.yaml(yaml(o.review ?? SAFE));
+  Object.assign(x.config.projects, { "blue-shop": { path: "/nowhere", captainName: "b" } });
+  const state = join(x.dir, "state");
+  const faults = createFaults(state), heals = createHeals(state);
+  const fault = (over: Partial<FaultEntry> = {}) => faults.add({ at: x.s.now, area: "hooks", what: "the stop hook of blue-shop failed", first: true, ...over }).id;
+  const cards = () => x.w.planner.board().tasks.filter((t) => t.fault);
+  const cardOf = (f: string) => cards().filter((t) => t.fault!.id === f).at(-1);
+  const started = async (f: string) => { await x.until(() => !!cardOf(f), `a healer for ${f}`); const id = cardOf(f)!.id; await x.up(id, false); return id; };
+  const by = (id: string) => ({ role: "captain", via: "cli", task: id });
+  const cause = (id: string, over: object = {}) => x.w.planner.heal.cause("alpha", by(id), { fault: x.card(id).fault!.id, is: "found", title: "readPayload has no check", text: "What happens, how to reproduce it, packages/web/src/a.ts:1.", ...over });
+  const plan = (id: string, over: object = { safe: "one line and a test" }) => x.act({ type: "report.plan-ready", id, note: "add the check", ...over }, x.cap(id));
+  const build = (id: string, file = "packages/web/src/a.ts", text = "fixed\n") => { put(join(x.dir, id), file, text); x.git(join(x.dir, id), "add", "-A"); x.git(join(x.dir, id), "commit", "-qm", "fix: the check"); };
+  /** What `squadrant verify` leaves. */
+  const evidence = (id: string) => { const wt = join(x.dir, id); put(wt, `.squadrant/evidence/${x.git(wt, "rev-parse", "HEAD")}.json`, '{"green":true}'); };
+  /** The whole way of a safe fix. */
+  const fix = async (id: string, file?: string) => { await cause(id); await plan(id); await x.until(() => x.card(id).stage === "progress", "the acceptance"); build(id, file); evidence(id); await x.report(id); };
+  const merged = (id: string) => x.git(x.root, "log", "--format=%s%n%P", "develop").includes(x.git(join(x.dir, id), "rev-parse", "HEAD"));
+  const events = () => x.events().filter((e) => e.by.role === "operator");
+  return { ...x, state, faults, heals, fault, cards, cardOf, started, by, cause, plan, build, evidence, fix, merged, events, put };
+}
+export { world as healWorld };
+
+describe("a fault that is safe to fix", () => {
+  it("goes from fault to merge on Manual with no word typed, and the report names it", async () => {
+    const x = world();
+    const f = x.fault();
+    const id = await x.started(f);
+    // The branch name comes from the title and is public.
+    expect(x.card(id).title).toBe(`Fault ${f}: hooks`);
+    expect(x.card(id).text).toContain("the stop hook of blue-shop failed");
+    await x.fix(id);
+    await x.until(() => x.card(id).stage === "done", "the merge");
+    expect(x.merged(id)).toBe(true);
+    expect(x.events()).toEqual([]);
+    expect(x.w.planner.events("alpha").filter((e) => e.task === id && ["plan.accepted", "task.done"].includes(e.kind)).map((e) => e.by.via)).toEqual(["patrol", "patrol"]);
+    // Nothing was asked of the operator on the way.
+    expect(x.s.operator).toEqual([]);
+    expect(x.s.issues[0]).toMatch(/^create \[patrol\] readPayload has no check\n[\s\S]*fault `f-/);
+    expect(x.s.issues.join()).not.toContain("blue-shop");
+    await x.tick(61_000); await x.tick(61_000);
+    expect(x.s.issues.at(-1)).toMatch(/^close https:\/\/github\.com\/o\/r\/issues\/100 Fixed and merged/);
+    const report = readFileSync(join(x.dir, "patrol", "2026-12-23.md"), "utf-8");
+    expect(report).toMatch(/## Fixed\n\n- \*\*the stop hook of blue-shop failed/);
+    expect(report).toContain("Undo: revert the merge of");
+    expect(x.heals.get(f)).toMatchObject({ step: "merged", task: id, cause: { is: "found" }, attempts: 1 });
+  });
+
+  it("is healed when the build with the fix runs here and the fault stayed away for a day", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).stage === "done");
+    await x.tick(61_000); await x.tick();
+    expect(x.heals.get(f)!.here).toBeUndefined();
+    // It happened again, but this machine does not have the fix yet: only counted.
+    x.fault();
+    await x.tick(61_000);
+    expect(x.heals.get(f)).toMatchObject({ step: "merged" });
+    x.s.running = x.git(x.root, "rev-parse", "develop");
+    await x.until(() => !!x.heals.get(f)!.here);
+    await x.tick(23 * HOUR);
+    expect(x.heals.get(f)!.healed).toBeUndefined();
+    await x.tick(HOUR); await x.until(() => !!x.heals.get(f)!.healed);
+  });
+
+  it("that comes back with the fix in place opens the ticket and the card again and waits: no third try", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).stage === "done");
+    x.s.running = x.git(x.root, "rev-parse", "develop");
+    await x.until(() => !!x.heals.get(f)!.here);
+    x.s.now += 1000; x.fault();
+    await x.until(() => x.card(id).column === "waiting", "the card open again");
+    expect(x.card(id).waiting!.text).toContain("The fault is back");
+    await x.until(() => x.s.issues.some((i) => i.startsWith("reopen ")), "the ticket open again");
+    await x.tick(61_000);
+    expect(x.cards()).toHaveLength(1);
+    expect(x.heals.get(f)).toMatchObject({ waits: { kind: "back" } });
+    expect(x.s.operator.join()).toContain("The fault is back");
+  });
+});
+
+describe("what waits for the operator", () => {
+  it("the same fix in the permission gate: finished, reviewed, not merged", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.fix(id, "packages/core/src/gate.ts");
+    await x.until(() => x.card(id).column === "waiting" && !x.card(id).finishing, "the wait");
+    await x.tick(); await x.tick();
+    expect(x.card(id)).toMatchObject({ stage: "progress", waiting: { kind: "finished", text: expect.stringMatching(/rule 2.*gate\.ts/) } });
+    expect(x.merged(id)).toBe(false);
+    expect(x.s.operator.filter((t) => t.includes("rule 2"))).toHaveLength(1);
+    // The operator ends it like any card.
+    await x.act({ type: "task.done", id });
+    await x.until(() => x.card(id).stage === "done");
+    expect(x.merged(id)).toBe(true);
+  });
+  it("a plan its healer calls dangerous", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.cause(id); await x.plan(id, { danger: "rule 2: who may approve" });
+    for (let i = 0; i < 3; i++) await x.tick();
+    expect(x.card(id)).toMatchObject({ stage: "planning", column: "waiting", waiting: { kind: "plan" } });
+    expect(x.s.operator.join()).toContain("dangerous, rule 2: who may approve");
+  });
+  it("a fix the reviewer does not call safe", async () => {
+    const x = world({ review: '{"taskReview":{"card":"c","findings":[],"notes":"n","safe":false,"unsafe":"rule 5: it changes a default"}}' });
+    const id = await x.started(x.fault());
+    await x.fix(id);
+    await x.until(() => x.card(id).waiting?.kind === "finished", "the wait");
+    await x.tick();
+    expect(x.card(id).waiting!.text).toContain("rule 5: it changes a default");
+    expect(x.merged(id)).toBe(false);
+  });
+  it("a fault without a cause: a ticket that says so, and nothing changed", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.cause(id, { is: "not-found", title: "not reproduced in 40 tries", text: "Seen and tried: …" });
+    for (let i = 0; i < 3; i++) await x.tick();
+    expect(x.s.issues).toEqual([expect.stringMatching(/^create \[patrol\] not reproduced[\s\S]*The cause was not found, and nothing was changed/)]);
+    expect(x.card(id)).toMatchObject({ column: "waiting", waiting: { kind: "parked", text: "Cause not found: not reproduced in 40 tries" } });
+    expect(x.heals.get(f)).toMatchObject({ waits: { kind: "no-cause" } });
+    expect(x.git(join(x.dir, id), "rev-list", "--count", "develop..HEAD")).toBe("0");
+    expect(x.s.operator).toHaveLength(1);
+    // One that waits is not at work: the next fault gets its healer.
+    await x.started(x.fault({ what: "another one" }));
+  });
+});
+
+describe("what a healer reports", () => {
+  it("nothing private gets into a ticket", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    const home = ["/Users", "somebodyelse", "x"].join("/");
+    await expect(x.cause(id, { text: `seen in blue-shop at ${home}` })).rejects.toThrow(/a home folder[\s\S]*the name of another project \(blue-shop\)[\s\S]*Nothing was published/);
+    expect(x.s.issues).toEqual([]);
+    expect(x.card(id).fault!.cause).toBeUndefined();
+  });
+  it("nor into a push: the gate names it, and no step runs", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.cause(id); await x.plan(id);
+    await x.until(() => x.card(id).stage === "progress");
+    x.build(id, "packages/web/src/a.ts", "// as in blue-shop\n"); x.evidence(id);
+    await expect(x.report(id)).rejects.toThrow(/Something private is in the commits/);
+    expect(x.card(id).finishing).toBeUndefined();
+  });
+  it("only from the healer of that fault, and not by a session that says so", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.act({ type: "task.create", title: "other", difficulty: "hard", why: "x", start: true });
+    const other = x.w.planner.board().tasks.find((t) => t.title === "other")!.id;
+    const say = (by: object) => x.w.planner.heal.cause("alpha", by, { fault: f, is: "no-fault", title: "t", text: "t" });
+    await expect(say(x.by(other))).rejects.toThrow(/only the healer/);
+    await expect(say({ role: "operator", via: "cli" })).rejects.toThrow(/only the healer/);
+    await expect(say({ role: "daemon", via: "patrol", task: id })).rejects.toThrow(/only the healer/);
+  });
+  it("a ticket GitHub did not make is no cause yet, and the second try makes one", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    x.s.issueFails = "HTTP 502";
+    await expect(x.cause(id)).rejects.toThrow("HTTP 502");
+    expect(x.card(id).fault!.cause).toBeUndefined();
+    x.s.issueFails = undefined;
+    await x.cause(id);
+    expect(x.s.issues).toHaveLength(1);
+  });
+  it("no fault: the card ends, no ticket, and the shape starts no healer again", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.cause(id, { is: "no-fault", title: "it is meant so", text: "why" });
+    expect(x.card(id).stage).toBe("dropped");
+    expect(x.s.issues).toEqual([]);
+    for (let i = 0; i < 5; i++) x.fault();
+    await x.tick(HOUR); await x.tick(6000);
+    expect(x.cards()).toHaveLength(1);
+  });
+  it("fixed already: only with a commit that is in the base and not in the build that runs here", async () => {
+    const x = world();
+    const old = x.git(x.root, "rev-parse", "develop");
+    x.git(x.root, "commit", "-q", "--allow-empty", "-m", "the fix of somebody");
+    const sha = x.git(x.root, "rev-parse", "develop");
+    const f = x.fault(), id = await x.started(f);
+    const say = (commit?: string) => x.cause(id, { is: "fixed-already", title: "fixed", text: "t", ...(commit ? { commit } : {}) });
+    await expect(say()).rejects.toThrow(/--commit/);
+    await expect(say("1234567")).rejects.toThrow(/not in the base/);
+    await expect(say(sha)).rejects.toThrow(/not known which build/);
+    x.s.running = sha;
+    await expect(say(sha)).rejects.toThrow(/has .* already/);
+    x.s.running = old;
+    await say(sha);
+    expect(x.card(id).stage).toBe("dropped");
+    x.fault(); await x.tick(61_000); await x.tick(6000);
+    expect(x.cards()).toHaveLength(1); // only counted
+    x.s.running = sha;
+    await x.until(() => !!x.heals.get(f)!.here);
+    x.s.now += 1000; x.fault();
+    await x.until(() => x.cards().length === 2, "a healer after all");
+  });
+  it("the same as a ticket: joined and commented, never a second one; not a ticket of somebody else", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    const same = (as: string, by: object = x.by(id)) => x.w.planner.heal.same("alpha", by, { fault: f, as });
+    await expect(same("https://github.com/evil/r/issues/1")).rejects.toThrow(/a ticket is one of https:\/\/github\.com\/o\/r\/issues/);
+    await same("#7");
+    await x.cause(id);
+    expect(x.s.issues).toEqual([expect.stringMatching(/^comment https:\/\/github\.com\/o\/r\/issues\/7 /)]);
+    await x.plan(id); await x.until(() => x.card(id).stage === "progress");
+    x.build(id); x.evidence(id); await x.report(id);
+    await x.until(() => x.card(id).stage === "done");
+    await x.tick(61_000); await x.tick();
+    // Not Patrol's own ticket: it gets the news and stays open.
+    expect(x.s.issues.at(-1)).toMatch(/^comment .*issues\/7 Fixed and merged/);
+  });
+  it("the same as a card: that one is told, and the healer's card ends", async () => {
+    const x = world();
+    await x.act({ type: "task.create", title: "The hooks", text: "all of them", difficulty: "hard", why: "x" });
+    const f = x.fault(), id = await x.started(f);
+    await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
+    expect(x.card("t1").text).toMatch(/all of them[\s\S]*the same problem as your task t1/);
+    expect(x.card(id).stage).toBe("dropped");
+    expect(x.heals.get(f)).toMatchObject({ end: { is: "same" } });
+  });
+  it("a word to the commander, from a healer only", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    x.w.planner.heal.tell("alpha", x.by(id), "messages are being lost");
+    expect(x.s.commander.at(-1)).toContain("messages are being lost");
+    expect(() => x.w.planner.heal.tell("alpha", { role: "captain", task: "t99" }, "x")).toThrow(/only a healer/);
+  });
+});
+
+describe("the limits", () => {
+  it("one healer at work: the rest wait, and the reason is written down", async () => {
+    const x = world();
+    for (let i = 0; i < 3; i++) x.fault({ what: `fault number ${"abc"[i]}`, area: i === 2 ? "daemon" : "config" });
+    await x.tick(6000); await x.tick(6000); await x.tick(6000);
+    expect(x.cards()).toHaveLength(1);
+    expect(x.cards()[0].title).toMatch(/daemon$/);
+    expect(JSON.parse(readFileSync(join(x.state, "patrol", "healing.json"), "utf-8"))).toMatchObject({ atWork: 1, today: 1, why: "another healer is at work" });
+  });
+  it("five a day, whatever comes of them, also when a person asks; the next day goes on", async () => {
+    const x = world();
+    const ids = ["a", "b", "c", "d", "e", "g"].map((c) => x.fault({ what: `fault ${c}` }));
+    for (let i = 0; i < 5; i++) { await x.until(() => x.cards().length === i + 1); const id = x.cards().at(-1)!.id; await x.up(id, false); await x.cause(id, { is: "no-fault", title: "meant so", text: "t" }); }
+    await x.tick(6000); await x.tick(6000);
+    expect(x.cards()).toHaveLength(5);
+    const left = ids.find((f) => !x.cardOf(f))!;
+    expect(x.w.planner.heal.next({ role: "operator" }, left).message).toMatch(/5 healers were started today/);
+    await x.tick(6000);
+    expect(x.cards()).toHaveLength(5);
+    x.s.now += 24 * HOUR;
+    await x.until(() => x.cards().length === 6, "the healer of the next day");
+  });
+  it("two attempts: the first is sent back by Patrol, after the second the card waits", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.cause(id); await x.plan(id);
+    await x.until(() => x.card(id).stage === "progress");
+    await x.act({ type: "report.gave-up", id, reason: "it cannot be done so" }, x.cap(id));
+    await x.tick(); await x.tick();
+    expect(x.card(id)).toMatchObject({ stage: "progress", fault: { attempt: 2 } });
+    expect(x.card(id).waiting).toBeUndefined();
+    expect(x.s.operator).toEqual([]);
+    await x.act({ type: "report.gave-up", id, reason: "nor like this" }, x.cap(id));
+    await x.tick(); await x.tick();
+    expect(x.card(id)).toMatchObject({ column: "waiting", waiting: { kind: "gave-up" } });
+    expect(x.s.operator).toHaveLength(1);
+    expect(x.heals.get(f)).toMatchObject({ attempts: 2, waits: { kind: "failed", text: "nor like this" } });
+  });
+  it("the network away is no attempt: it goes on ten minutes later", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.cause(id); await x.plan(id);
+    await x.until(() => x.card(id).stage === "progress");
+    await x.act({ type: "report.gave-up", id, reason: "gh: error connecting to api.github.com" }, x.cap(id));
+    await x.tick(); await x.tick(60_000);
+    expect(x.card(id).waiting?.kind).toBe("gave-up");
+    expect(x.s.operator).toEqual([]);
+    await x.tick(10 * 60_000); await x.tick();
+    expect(x.card(id)).toMatchObject({ stage: "progress", fault: { attempt: 1 } });
+    expect(x.card(id).waiting).toBeUndefined();
+  });
+  it("none on a full or an overloaded machine, without a network, or with Patrol off", async () => {
+    const x = world({ sessions: 1 });
+    await x.act({ type: "task.create", title: "other", difficulty: "hard", why: "x", start: true });
+    await x.up("t1");
+    const f = x.fault();
+    const none = async (why: RegExp) => { await x.tick(6000); await x.tick(6000); expect(x.cardOf(f)).toBeUndefined(); expect(readFileSync(join(x.state, "patrol", "healing.json"), "utf-8")).toMatch(why); };
+    await none(/1 session is at work, which is the limit/);
+    x.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    x.s.load = 40; await none(/overloaded/);
+    x.s.load = 1;
+    writeFileSync(join(x.state, "patrol", "run-state.json"), JSON.stringify({ offline: true })); await none(/no network/);
+    writeFileSync(join(x.state, "patrol", "run-state.json"), "{}");
+    x.config.defaults.patrol = "off";
+    await x.tick(6000); expect(x.cardOf(f)).toBeUndefined();
+    delete x.config.defaults.patrol;
+    await x.until(() => !!x.cardOf(f));
+  });
+  it("trouble with the model API holds healers back, also without a run of automatic mode", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    x.w.planner.turnFailed(taskPaneKey("alpha", id), "API Error: 529");
+    await x.act({ type: "task.create", title: "other", difficulty: "hard", why: "x", start: true });
+    const other = x.w.planner.board().tasks.find((t) => t.title === "other")!.id;
+    x.w.planner.turnFailed(taskPaneKey("alpha", other), "API Error: 529");
+    await x.cause(id, { is: "no-fault", title: "t", text: "t" });
+    const f = x.fault({ what: "another" });
+    await x.tick(6000); await x.tick(6000);
+    expect(x.cardOf(f)).toBeUndefined();
+    await x.tick(31 * 60_000); await x.until(() => !!x.cardOf(f));
+  });
+});
+
+describe("where nothing is healed", () => {
+  it("a Mac without squadrant's source as a project: faults stay in the list", async () => {
+    const x = world();
+    x.put(x.root, "package.json", '{"name":"shop"}');
+    x.fault();
+    await x.tick(6000); await x.tick(6000);
+    expect(x.cards()).toEqual([]);
+    expect(existsSync(join(x.dir, "patrol"))).toBe(true); // the open fault is in the report all the same
+  });
+  it("Manual decides nothing for a card that is not Patrol's", async () => {
+    const x = world();
+    await x.act({ type: "task.create", title: "mine", difficulty: "hard", why: "x", start: true });
+    await x.up("t1");
+    await x.act({ type: "report.plan-ready", id: "t1", note: "n" }, x.cap("t1"));
+    for (let i = 0; i < 3; i++) await x.tick(6000);
+    expect(x.card("t1")).toMatchObject({ stage: "planning", waiting: { kind: "plan" } });
+  });
+  it("the commander hears of a fault that hurts a card at work, and a daemon that comes back knows its healings", async () => {
+    const x = world();
+    await x.act({ type: "task.create", title: "mine", difficulty: "hard", why: "x", start: true });
+    await x.up("t1");
+    const f = x.fault({ project: "alpha", task: "t1" });
+    await x.until(() => !!x.cardOf(f));
+    expect(x.s.commander.at(-1)).toMatch(/hurts t1 "mine"/);
+    x.w.planner = x.make(); x.w.planner.boot();
+    await x.tick(6000); await x.tick(6000);
+    expect(x.cards()).toHaveLength(1);
+  });
+});

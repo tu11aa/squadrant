@@ -2482,7 +2482,13 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** t35: is this card built on a reading that the operator has not seen yet? */
   const localOnly = (t: PlannerTask) => !!t.unsure && isAuto(t);
 
-  return { apply, mayReport, notEdited, tells, relatedLines, localOnly, internal };
+  /** The card this session holds, by its own id or by what squadrant started it with. */
+  const heldBy = (project: string, by: PlannerActor): PlannerTask | undefined => {
+    const { who, held } = identify(project, by);
+    return held ?? ((who.role === "captain" || who.role === "crew") && who.task ? store.get(project, who.task) : undefined);
+  };
+
+  return { apply, mayReport, heldBy, notEdited, tells, relatedLines, localOnly, internal };
 }
 
 const STEP_NAME: Record<SetupStepKey, string> = { saved: "saving", judge: "judging how hard it is", start: "starting the session", pickup: "picking the task up" };

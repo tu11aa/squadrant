@@ -40,7 +40,7 @@ const uncommitted = async (cwd: string): Promise<string[] | undefined> =>
   (await git(cwd, "status", "--porcelain", "--untracked-files=all"))?.split("\n").filter((l) => l && !(l.startsWith("??") && SQUADRANT_GENERATED_PATHS.includes(l.slice(3))));
 
 const SHARED = ["develop", "main", "master"];
-const remoteDefault = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
+export const defaultBranch = async (cwd: string) => (await git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"))?.replace(/^origin\//, "");
 
 /**
  * The branch the work goes into: the one that is named (`done.yaml`, then the repo's verify file), else the shared
@@ -56,13 +56,13 @@ async function baseOf(cwd: string, named?: string): Promise<{ name?: string; ahe
   };
   if (named) return ahead(named);
   try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* none */ }
-  const all = await Promise.all([...new Set([await remoteDefault(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
+  const all = await Promise.all([...new Set([await defaultBranch(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
   const [near, next] = all.filter((x) => !!x).sort((a, b) => a.ahead - b.ahead);
   return near && next?.ahead === near.ahead ? { ahead: near.ahead } : near;
 }
 
 /** Is this a branch that others work from? Nothing is ever pushed from it by a task. */
-const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await remoteDefault(cwd);
+const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await defaultBranch(cwd);
 
 /** Says nothing about the work. */
 export const UNREAD = "git could not read it";

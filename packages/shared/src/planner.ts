@@ -745,6 +745,9 @@ export function plannerRoot(): string {
   return path.join(path.dirname(workspaceRoot()), "planner");
 }
 
+/** Patrol's reports, one file a day: the operator's documents too. */
+export const patrolReports = (): string => path.join(path.dirname(plannerRoot()), "patrol");
+
 /** The goal scope of a project: its group, or itself. */
 export function plannerScope(project: string, group?: string): string {
   return group ? `group:${group}` : `project:${project}`;

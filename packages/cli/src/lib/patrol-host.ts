@@ -75,6 +75,9 @@ export const daemonJobLabel = (env: NodeJS.ProcessEnv, isolated: boolean): strin
 export const playedLoad = (env: NodeJS.ProcessEnv, isolated: boolean): number | undefined =>
   isolated && env.SQUADRANT_PATROL_LOAD ? Number(env.SQUADRANT_PATROL_LOAD) : undefined;
 
+export const machineLoad = (env: NodeJS.ProcessEnv = process.env): { load: number; cores: number } =>
+  ({ load: playedLoad(env, isolatedConfigDir() !== null) ?? loadavg()[0]!, cores: availableParallelism() });
+
 /** One name looked up, 3 seconds at most: with no answer the agents reach nothing either. */
 export const hasNetwork = (ask: () => Promise<unknown> = () => lookup("github.com")): Promise<boolean> =>
   Promise.race([ask().then(() => true, () => false), new Promise<boolean>((ok) => { setTimeout(() => ok(false), 3000).unref(); })]);
@@ -112,7 +115,7 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
         // Any answer at all, also "unknown request" from an older daemon, is a sign of life.
         catch (e) { return isSocketUnreachableError(e) ? "silent" : /timed? ?out/i.test((e as Error).message) ? "timeout" : "answered"; }
       }),
-      load: () => ({ load: playedLoad(env, isolatedConfigDir() !== null) ?? loadavg()[0]!, cores: availableParallelism() }),
+      load: () => machineLoad(env),
       busy: underWay,
       restart: () => { if (label) execFileSync("launchctl", ["kickstart", "-k", target(label)], { stdio: "ignore" }); },
       takeBack: async () => false,

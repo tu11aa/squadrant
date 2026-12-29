@@ -24,6 +24,8 @@ export interface AutoRunDeps {
   /** Does the project's done.yaml still have its review step? */
   reviewed(project: string): boolean;
   settings(): Pick<PlannerSettings, "sessions" | "keepAwake" | "waitMinutes">;
+  /** Is a healer of Patrol's at work? Trouble with the model API counts then too, also without a run. */
+  healing?(): boolean;
   /** Nobody said go in time (engine.internal). */
   saferRuns(project: string, goalId: string): PlannerGoal | undefined;
   noPlan(project: string, goalId: string): void;
@@ -119,7 +121,7 @@ export function createAutoRun(deps: AutoRunDeps) {
   let pausedUntil = 0;
   /** A turn of this task's session died on an API error. */
   function turnFailed(t: PlannerTask, error: string): void {
-    if (ITS_OWN.test(error) || !scopes().some((s) => { const r = store.run(s); return r && !r.endedAt; })) return;
+    if (ITS_OWN.test(error) || !(deps.healing?.() || scopes().some((s) => { const r = store.run(s); return r && !r.endedAt; }))) return;
     const now = deps.now();
     failures.set(`${t.project}/${t.id}`, now);
     for (const [k, at] of failures) if (now - at > API_WITHIN_MS) failures.delete(k);
@@ -412,7 +414,9 @@ export function createAutoRun(deps: AutoRunDeps) {
   }
 
   return {
-    tick, turnFailed,
+    tick, turnFailed, atWork,
+    /** Nothing new starts before then, because of the model API; 0: no trouble. */
+    pausedUntil: () => pausedUntil,
     waitsUntil(g: PlannerGoalView): PlannerGoalView {
       const w = waitsFor(g);
       return w && g.run ? { ...g, run: { ...g.run, waitsUntil: w.until } } : g;

@@ -8,8 +8,8 @@ import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes } from "@squadrant/shared";
-import type { CleanNames } from "@squadrant/patrol";
+  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
+import { isOverloaded, readRunState, type CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
@@ -26,8 +26,9 @@ import { keptOf } from "./review.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
+import { createHealer, type Issues } from "./heal.js";
 import { lookAtFix, ownWords } from "./fault-gate.js";
-import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
+import { checkFinished, conflictOf, conflictSays, defaultBranch, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
@@ -90,6 +91,10 @@ export interface PlannerHost {
   planReviewCommand?(project: string, task: string): string;
   /** The commit a merged pull request became in its base. */
   mergeCommit?(url: string): Promise<string | undefined>;
+  /** The tickets of the repository in `root`. */
+  issues?(root: string): Issues;
+  /** How full the machine is. */
+  load?(): { load: number; cores: number };
   /** The version of the project's product that is installed on this machine and the one that runs, where the host knows it. */
   builds?(root: string): { installed?: string; running?: string } | undefined;
 }
@@ -127,6 +132,8 @@ export interface PlannerDeps {
   reopenAgainMs?: number;
   /** How strict the evidence gate is; only `off` differs here. */
   verifyGate?(project: string): VerifyGatePolicy;
+  /** Where Patrol's reports go; without it none is written. */
+  patrolReports?: string;
   /** t35: keeps the machine awake while automatic mode has something to do. */
   power?: Power;
   /** Write the operator's config. */
@@ -140,6 +147,7 @@ const PICKUP_TIMEOUT_MS = 2 * 60_000;
 const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
+const SOURCE_EVERY_MS = 60_000;
 /** t57: a little over what the reviewer itself has, so that it says why it stopped. */
 const PLAN_REVIEW_MS = 20 * 60_000;
 /** The base and the branch changed the same files: no step may run on that. */
@@ -272,7 +280,57 @@ export function createPlanner(deps: PlannerDeps) {
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
     settings: () => plannerSettings(deps.config()),
+    healing: () => projects().some((p) => store.list(p).some((t) => t.fault && !hasEnded(t))),
   });
+
+  /** The project squadrant is developed in: its package.json has the name. */
+  let source: { at: number; name?: string } | undefined;
+  function sourceProject(): string | undefined {
+    if (!source || deps.now() - source.at >= SOURCE_EVERY_MS) {
+      source = { at: deps.now() };
+      for (const p of projects()) {
+        // harmless: a project without a readable package.json is not squadrant
+        try { if ((JSON.parse(readFileSync(join(deps.config().projects[p].path, "package.json"), "utf-8")) as { name?: string }).name === "squadrant") { source.name = p; break; } } catch { continue; }
+      }
+    }
+    return source.name && enabled(source.name) ? source.name : undefined;
+  }
+  const PATROL_ACTS: PlannerActor = { role: "daemon", via: "patrol" };
+  const healer = createHealer({
+    store, stateRoot: deps.stateRoot, ...(deps.patrolReports ? { reports: deps.patrolReports } : {}), now: deps.now, log: deps.log, view,
+    on: () => patrolOn(deps.config()), project: sourceProject,
+    limits: () => ({ healers: patrolHealers(deps.config()), perDay: patrolHealsPerDay(deps.config()) }),
+    held() {
+      const paused = auto.pausedUntil(), full = plannerSettings(deps.config()).sessions, machine = deps.host()?.load?.();
+      if (deps.now() < paused) return `the model API is in trouble; nothing new starts before ${new Date(paused).toTimeString().slice(0, 5)}`;
+      if (readRunState(deps.stateRoot)?.offline) return "there is no network";
+      if (machine && isOverloaded(machine)) return "the machine is overloaded";
+      return auto.atWork() >= full ? `${full} session${full === 1 ? " is" : "s are"} at work, which is the limit` : undefined;
+    },
+    act: (project, action) => { take(project, action, PATROL_ACTS); },
+    heal(project, c) { const { task, effects } = internal.heal(project, c); for (const e of effects) carryOut(e); return task; },
+    causeKnown: internal.causeKnown,
+    secondAttempt: (project, id, reason) => { for (const e of internal.secondAttempt(project, id, reason)) carryOut(e); stopSteps(); },
+    faultBack: internal.faultBack,
+    note(project, id, text) {
+      const t = store.get(project, id)!;
+      if (isUp(t)) internal.post(project, id, "note", "patrol", text);
+      else engine.apply(project, { type: "task.edit", id, text: `${t.text}\n\n${text}` }, { role: "daemon", via: "daemon" });
+    },
+    heldBy: engine.heldBy, names: cleanNames,
+    issues: (project) => deps.host()?.issues?.(deps.config().projects[project].path),
+    where: whereCommit,
+    toCommander: (project, text) => forget(deps.toCommander(project, text, "patrol"), `telling the commander of ${project} about a fault`),
+  });
+  /** One commit, looked up as the work of a card is. */
+  async function whereCommit(project: string, c: { sha: string; pr?: string }): Promise<{ merged?: boolean; running?: boolean }> {
+    const root = deps.config().projects[project].path, here = deps.host()?.builds?.(root);
+    const base = loadWorkflow(deps.docsRoot, project)?.base ?? await defaultBranch(root);
+    const running = (await runningOf(project, root)) ?? here?.running;
+    const card = { project, id: "", title: "", finished: { check: { sha: c.sha, ...(base ? { base } : {}) } }, ...(c.pr ? { pr: { url: c.pr, state: "merged" } } : {}) } as unknown as PlannerTask;
+    const [found] = await whereCards({ root, cards: [card], mergeCommit, ...(here?.installed ? { installed: here.installed } : {}), ...(running ? { running } : {}) });
+    return { ...(found.merged === undefined ? {} : { merged: found.merged }), ...(found.running === undefined ? {} : { running: found.running }) };
+  }
 
   const patrol = createPatrol({
     store, now: deps.now, log: deps.log, board: (names) => board(names),
@@ -685,6 +743,8 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) for (const t of store.list(p)) {
       const w = view(t).waiting;
       const k = key(p, t.id);
+      // Patrol goes on with it by itself.
+      if (w && healer.goesOn(t)) continue;
       // A silent captain is one notice, however often it runs and stops again until someone says something.
       // Nor is a card news that waits again with what it waited with before (#1318).
       if (!w) { if (!t.nudge?.silentAt && !moreWork(t)) announced.delete(k); continue; }
@@ -754,7 +814,8 @@ export function createPlanner(deps: PlannerDeps) {
     if (!s) {
       const ended = internal.workflowDone(project, id, run.at);
       if (ended === "done" || (ended && store.get(project, id)?.stage === "done")) {
-        deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
+        // What Patrol did by itself is in its report.
+        if (run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
         // What it merged may be in the way of work that waits for the operator.
         forget(checkConflicts(project), `looking for conflicts in ${project}`);
         forget(lookWhere(), "looking up where the work is");
@@ -818,7 +879,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
       if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
       // Their "done" did not go through: they hear it once, and that nothing is asked of them.
-      if (!run.phase) deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${e.message}. Its session was told and solves it; Done goes on by itself after that.`);
+      if (!run.phase && run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${e.message}. Its session was told and solves it; Done goes on by itself after that.`);
     };
     forget(carry().catch(failed).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `${run.phase === "pre" ? "the steps before review" : "Done"} of ${k}`);
   }
@@ -1034,8 +1095,8 @@ export function createPlanner(deps: PlannerDeps) {
       if (hm >= (times?.morningAt ?? DEFAULT_TIMES.morning) && meta.lastMorning !== today) {
         store.patchMeta(p, { lastMorning: today });
         // The day the project was switched on has had its morning.
-        const ran = auto.morning(p);
-        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${statusText(board([p]))}`);
+        const ran = auto.morning(p), healed = healer.morning(p, now - 86_400_000);
+        if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${healed ? `${healed}\n\n` : ""}${statusText(board([p]))}`);
       }
     }
   }
@@ -1140,7 +1201,8 @@ export function createPlanner(deps: PlannerDeps) {
     for (const p of projects()) internal.syncScope(p);
     for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
-    // Before the notices: what it decides is not asked of the operator.
+    // Before the notices: what they decide is not asked of the operator. A healer takes a free place before a goal's card.
+    healer.tick();
     auto.tick();
     if (!patrolOn(deps.config())) for (const p of projects()) internal.patrolOff(p);
     patrol.tick();
@@ -1313,6 +1375,13 @@ export function createPlanner(deps: PlannerDeps) {
     },
     /** The daemon goes: nothing it runs for a task may go on without it. */
     stop(): void { leaving = true; for (const s of steps.values()) s.stop.abort(); auto.stop(); },
+    /** What a healer, a captain or the operator asks of the healing. */
+    heal: {
+      cause: (project: unknown, by: unknown, a: Parameters<typeof healer.cause>[2]) => healer.cause(need(project), parseActor(by), a),
+      same: (project: unknown, by: unknown, a: Parameters<typeof healer.same>[2]) => healer.same(sourceProject() ?? need(project), parseActor(by), a),
+      next: (by: unknown, fault: string) => healer.healNext(parseActor(by), fault),
+      tell: (project: unknown, by: unknown, text: string) => healer.tell(need(project), parseActor(by), text),
+    },
     /** What Patrol's run reads here, and hands back to be checked and repaired. */
     patrolFacts: () => patrol.facts(),
     patrolFindings: (reported: Parameters<typeof patrol.found>[0], looked?: Parameters<typeof patrol.found>[1]) => patrol.found(reported, looked),
