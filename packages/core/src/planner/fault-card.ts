@@ -10,9 +10,10 @@ const notPatrols = (t: PlannerTask): string | undefined =>
 export function whyNotAccept(t: PlannerTask): string | undefined {
   const no = notPatrols(t);
   if (no) return no;
+  if (t.plan?.danger && !t.plan.acceptedAt) return `dangerous, ${t.plan.danger}`;
+  if (t.fault!.called) return `its healer said before: ${t.fault!.called}`;
   if (t.fault!.cause !== "found") return "the cause is not known";
   if (!t.plan || t.plan.acceptedAt) return "no plan waits";
-  if (t.plan.danger) return `dangerous, ${t.plan.danger}`;
   return t.plan.safe ? undefined : "its plan has no verdict";
 }
 

@@ -37,7 +37,7 @@ export async function switchPatrol(on: boolean, o: { by: PlannerActor; confirm?:
   if (patrolOn(d.config()) !== on) d.forget();
   d.save(c);
   d.sync();
-  return { ok: true, message: on ? "Patrol is on." : "Patrol is off: nothing is collected or repaired." };
+  return { ok: true, message: on ? "Patrol is on." : "Patrol is off: nothing is collected, repaired or healed." };
 }
 
 export type PatrolSetting = "every" | "healers" | "perDay";

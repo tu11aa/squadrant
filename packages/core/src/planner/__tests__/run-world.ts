@@ -27,9 +27,9 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     /** The live check of a goal is played too, unless a test does it itself. */
     playLive: true, live: [] as string[],
     /** t58: GitHub's tickets as they were changed, and what fails there; the build that runs here; how full the machine is. */
-    issues: [] as string[], issueFails: undefined as string | undefined, running: undefined as string | undefined, load: 1, open: true,
+    issues: [] as string[], issueFails: undefined as string | undefined, refuses: undefined as string | undefined, running: undefined as string | undefined, load: 1, open: true,
   };
-  const gh = (says: string, answer = "") => { if (s.issueFails) throw new Error(s.issueFails); s.issues.push(says); return answer; };
+  const gh = (says: string, answer = "") => { if (s.issueFails || (s.refuses && says.includes(s.refuses))) throw new Error(s.issueFails ?? "could not resolve to an issue"); s.issues.push(says); return answer; };
   const host = {
     start: async (_p: string, t: string) => { (card(t).checksGoal ? s.live : s.starts).push(t); },
     planReviewCommand: (_p: string, t: string) => { s.reviewed.push(t); const r = s.reviews.length > 1 ? s.reviews.shift()! : s.reviews[0]; return typeof r === "string" ? r : `echo '${JSON.stringify({ planReview: r })}'`; }, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],

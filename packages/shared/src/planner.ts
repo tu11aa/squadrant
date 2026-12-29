@@ -247,6 +247,8 @@ export interface PlannerFault {
   cause?: FaultCause;
   /** 1 or 2: after the second one the operator decides. */
   attempt: number;
+  /** Its healer said that the operator is needed (no cause, dangerous): it cannot take that back itself. */
+  called?: string;
   /** The operator decided something about this fix: from then on it is theirs, and Patrol accepts and ends nothing here. */
   yours?: number;
 }

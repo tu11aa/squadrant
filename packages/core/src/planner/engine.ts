@@ -1006,6 +1006,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         t.stage = "planning";
         t.plan = { note: a.note, ...(a.safe ? { safe: a.safe } : {}), ...(a.danger ? { danger: a.danger } : {}), ...(a.path ? { path: a.path } : {}), ...(a.proto ? { proto: a.proto } : {}), ...(a.handoff ? { handoff: a.handoff } : {}), at: deps.now() };
         delete t.question; delete t.more; // the plan is what it wants from the operator now
+        if (t.fault && a.danger) t.fault.called ??= `dangerous, ${a.danger}`;
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
         if (t.fault && !t.fault.yours && a.safe) return { message: "Recorded. Patrol accepts a safe plan by itself; end your turn, you are told to build.", task: t };
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
@@ -1790,6 +1791,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         const says = { found: "Cause found", "not-found": "Cause not found", "not-ours": "The cause is not in squadrant", "no-fault": "No fault", "fixed-already": "Fixed already" }[is];
         save(t, "fault.cause", `${says}: ${title}`, PATROL);
         if (is !== "not-found" && is !== "not-ours") return;
+        t.fault!.called ??= `${says.charAt(0).toLowerCase()}${says.slice(1)}`;
         t.parked = { at: deps.now(), reason: `${says}: ${title}`, by: PATROL };
         save(t, "task.parked", `Parked: ${t.parked.reason}`, PATROL);
       });
@@ -2025,7 +2027,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.gaveUp && t.gaveUp.at < at) delete t.gaveUp;
         const by: PlannerActor = { role: "operator", via: "tab", word };
         givenMore(t, text, at, by);
-        if (t.fault && (t.parked || t.more)) t.fault.yours ??= deps.now();
+        // Whatever they type to a healer that asked nothing is about the fix: from here on they end it.
+        if (t.fault && !(t.question && t.question.askedAt < at)) t.fault.yours ??= deps.now();
         if (t.question && t.question.askedAt < at) answered(t, text, by, at);
         else store.put(t);
         takeUp(t, by);

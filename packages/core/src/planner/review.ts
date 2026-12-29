@@ -159,11 +159,15 @@ export function verdictOf(answer: string, words: string[]): { word: string; foun
   return { word: form.exec(lines[i])![1].toUpperCase(), found: found.map((f) => short(f, 300)), notes: n < 0 ? "" : lines.slice(n + 1, i).join("\n").trim() };
 }
 
-/** Does the reviewer call the fix safe? Undefined when it did not say; the last line that says it counts. */
+/**
+ * Does the reviewer call the fix safe? Undefined when it did not say. Only a plain "yes" is one: a "no" anywhere, or a
+ * "yes" with anything behind it, is not.
+ */
 export function safeOf(answer: string): { safe: boolean; why?: string } | undefined {
-  const m = [...answer.matchAll(/^\W{0,4}SAFE:\s*(yes|no)\b[ \t,.:*-]*(.*)$/gim)].at(-1);
-  if (!m) return undefined;
-  return m[1].toLowerCase() === "yes" ? { safe: true } : { safe: false, why: short(m[2].trim() || "no reason given", 300) };
+  const all = [...answer.matchAll(/^\W{0,4}SAFE:\s*(yes|no)\b[ \t,.:*-]*(.*)$/gim)].map((m) => ({ yes: m[1].toLowerCase() === "yes", rest: m[2].trim() }));
+  if (!all.length) return undefined;
+  const no = all.find((x) => !x.yes) ?? all.find((x) => x.rest);
+  return no ? { safe: false, why: short(no.rest || "no reason given", 300) } : { safe: true };
 }
 
 /** The first line of the output: what the daemon keeps for the next review. Only a review that was completed has one. */

@@ -89,7 +89,7 @@ function draw(){
  $('says').textContent=says();
  if(!faults){if(drawn.view!=='settings'){drawn.view='settings';drawn.list=undefined;}if(!$('list').contains(document.activeElement))put('list',settingsHtml(st));return;}
  drawn.view='faults';
- put('list',(st.on?'':'<div class="offb">Patrol is off. Faults are not collected or repaired. What was collected stays.</div>')+listHtml());
+ put('list',(st.on?'':'<div class="offb">Patrol is off. Faults are not collected, repaired or healed. What was collected stays.</div>')+listHtml());
 }
 function whatHappens(f){return f.title===f.title.split('\n')[0]?'':'<dt>What happens</dt><dd>'+esc(f.title)+'</dd>';}
 function healRows(f,d){var h=f.heal,o='';if(!h)return '';

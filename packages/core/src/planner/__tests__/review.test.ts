@@ -152,6 +152,10 @@ describe("a fix that Patrol would merge without a person", () => {
     expect(safeOf("**SAFE: no**, rule 5: it changes a default\nVERDICT: PASS")).toEqual({ safe: false, why: "rule 5: it changes a default" });
     expect(safeOf("SAFE: yes\nSAFE: no")).toMatchObject({ safe: false });
     expect(safeOf("it is safe: yes, I think")).toBeUndefined();
+    // Only a plain yes is one.
+    expect(safeOf("**SAFE: yes.**")).toEqual({ safe: true });
+    expect(safeOf("SAFE: yes, except rule 5: it changes a default")).toEqual({ safe: false, why: "except rule 5: it changes a default" });
+    expect(safeOf("SAFE: no, rule 5\n- SAFE: yes was claimed by the card")).toMatchObject({ safe: false, why: "rule 5" });
   });
   it("leaves it on the card; one part that does not say yes is a no", () => {
     const kept = (answers: string[], fault = true) => keptOf(reviewResult(answers, "claude", "c", fault).out);

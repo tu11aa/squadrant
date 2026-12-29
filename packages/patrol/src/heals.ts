@@ -23,6 +23,8 @@ export interface Heal {
   starts: number[];
   /** Tries at this fault; the second is the last one. */
   attempts: number;
+  /** How often this attempt was tried again because the other side was away. */
+  away?: number;
   step: HealStep;
   waits?: { at: number; kind: HealWait; text: string };
   cause?: { at: number; is: FaultCause; title: string; text: string; commit?: string };
@@ -38,9 +40,9 @@ export interface Heal {
   back?: number;
   healed?: number;
   /** It ended without a fix of its own. */
-  end?: { at: number; is: "no-fault" | "same" | "fixed-already" | "dropped"; text: string };
-  /** What its ticket has still to be told; kept until GitHub took it. */
-  owed?: { do: "close" | "comment" | "reopen"; text: string }[];
+  end?: { at: number; is: "no-fault" | "same" | "fixed-already" | "dropped"; text: string; /** same: the card that goes on with it. */ card?: string };
+  /** What its ticket has still to be told; kept until GitHub took it, three days at most. */
+  owed?: { do: "close" | "comment" | "reopen"; text: string; at: number; tries?: number; next?: number }[];
   history: { at: number; text: string }[];
 }
 

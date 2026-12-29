@@ -143,6 +143,12 @@ describe("a fault with a healer", () => {
     }
     expect(JSON.stringify(patrolShow(find("daemon"), { by: healer, project: "squadrant" }, d))).not.toContain("line naming beta");
   });
+  it("of a fault without a project, an agent of another project sees where the fix stands and not what the healer wrote", () => {
+    createHeals(root).put({ fault: find("daemon"), project: "squadrant", task: "t10", starts: [now], attempts: 1, step: "plan", waits: { at: now, kind: "danger", text: "the plan's words" }, history: [{ at: now, text: "the history" }] });
+    const f = patrolList({}, { by: CAPTAIN, project: "alpha" }, d).find((x) => x.id === find("daemon"))!;
+    expect(f).toMatchObject({ stand: "waits", heal: { step: "plan" } });
+    expect(JSON.stringify(f)).not.toMatch(/plan's words|the history/);
+  });
   it("what changes a healing goes to the daemon, with who asks", async () => {
     const w = { by: healer, project: "squadrant" };
     expect(await patrolAct({ type: "cause", fault: "f-1", is: "found", title: "t", text: "x" }, w, d)).toEqual({ ok: true, message: "the daemon's answer" });

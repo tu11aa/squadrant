@@ -46,6 +46,14 @@ describe("the look at a fix before it is pushed", () => {
     const r = repo();
     r.commit({ "b.ts": "1\n" }, "fix: seen in blue-shop");
     await expect(r.look()).rejects.toThrow(/the commits[\s\S]*blue-shop/);
+    // A list item, and the message of a merge.
+    const l = repo();
+    l.commit({ "b.ts": "1\n" }, `fix: it\n\n- seen in blue-shop at ${HOME}`);
+    await expect(l.look()).rejects.toThrow(/a home folder[\s\S]*blue-shop/);
+    const m = repo();
+    m.git("checkout", "-qb", "crew/blue-shop-x"); m.commit({ "c.ts": "1\n" });
+    m.git("checkout", "-q", "crew/t1-fault"); m.commit({ "b.ts": "1\n" }); m.git("merge", "-q", "--no-ff", "--no-edit", "crew/blue-shop-x");
+    await expect(m.look()).rejects.toThrow(/blue-shop/);
     const s = repo();
     s.commit({ "b.ts": "1\n" });
     await expect(s.look({ branch: "crew/t1-blue-shop" })).rejects.toThrow(/the branch name/);

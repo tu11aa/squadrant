@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DANGERS, dangers, parseDiff } from "../index.js";
 
@@ -49,6 +51,18 @@ describe("the dangerous list", () => {
     expect(dangers(parseDiff(file(path as string))).find((d) => d.rule === rule)!.why).toContain(path as string);
   });
 
+  it("knows the files that decide for Patrol, by names they really have", () => {
+    const root = join(import.meta.dirname, "../../../..");
+    const own: [number, string][] = [
+      ...["fault-card", "fault-gate", "engine", "runtime", "requests", "review", "finish-check", "workflow"].map((n): [number, string] => [2, `packages/core/src/planner/${n}.ts`]),
+      ...["core/src/planner/heal", "core/src/planner/patrol-run", "core/src/daemon/start", "core/src/daemon/server", "core/src/daemon/planner", "shared/src/patrol", "cli/src/squadrantd", "cli/src/lib/planner-host", "cli/src/lib/patrol-actions",
+        "patrol/src/danger", "patrol/src/clean", "patrol/src/queue", "patrol/src/heals", "patrol/src/heal-brief", "patrol/src/rules", "patrol/src/faults", "patrol/src/run", "patrol/src/keep"].map((n): [number, string] => [3, `packages/${n}.ts`]),
+    ];
+    for (const [rule, path] of own) {
+      expect(existsSync(join(root, path)), path).toBe(true);
+      expect(rules(file(path)), path).toContain(rule);
+    }
+  });
   it("sees a listed file that was moved away or deleted", () => {
     expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/g2.ts", "similarity index 100%", "rename from packages/core/src/gate.ts", "rename to packages/core/src/g2.ts"].join("\n"))).toEqual([2]);
     expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/gate.ts", "deleted file mode 100644", "--- a/packages/core/src/gate.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-x"].join("\n"))).toEqual([2]);

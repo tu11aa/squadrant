@@ -82,6 +82,15 @@ describe("what Patrol accepts", () => {
     h.plan();
     expect(() => h.patrol({ type: "task.accept-plan", id: h.id })).toThrow(/yours to end/);
   });
+  it("not one whose healer said before that the operator is needed: it cannot take that back", () => {
+    let h = healer();
+    h.cause(); h.plan({ danger: "rule 2: the gate" }); h.plan({ safe: "I was wrong" });
+    expect(() => h.patrol({ type: "task.accept-plan", id: h.id })).toThrow(/its healer said before: dangerous, rule 2/);
+    expect(h.card(h.id).waiting!.text).toContain("its healer said before");
+    h = healer();
+    h.cause("not-found"); h.cause("found"); h.plan();
+    expect(() => h.patrol({ type: "task.accept-plan", id: h.id })).toThrow(/its healer said before: cause not found/);
+  });
   it("never one of another card", () => {
     const h = healer();
     h.act({ type: "task.create", title: "other", difficulty: "hard", why: "x", start: true });
@@ -139,6 +148,19 @@ describe("when Patrol says done", () => {
     h.built(); h.finished({ safe: true });
     h.engine.internal.operatorTyped("alpha", h.id, "also change the default", h.w.now + 1);
     expect(() => h.patrol({ type: "task.done", id: h.id })).toThrow(/yours to end/);
+  });
+  it("not when the operator typed to the healer while it built; an answer to its question is only an answer", () => {
+    let h = healer();
+    h.built();
+    h.engine.internal.operatorTyped("alpha", h.id, "do not merge it, I want to look", h.w.now + 1);
+    h.finished({ safe: true });
+    expect(() => h.patrol({ type: "task.done", id: h.id })).toThrow(/yours to end/);
+    h = healer();
+    h.built();
+    h.act({ type: "report.ask", id: h.id, question: "A or B?" }, captain(h.id));
+    h.engine.internal.operatorTyped("alpha", h.id, "A", h.w.now + 1);
+    h.finished({ safe: true });
+    h.patrol({ type: "task.done", id: h.id });
   });
   it("never for another card, on Automatic either", () => {
     const h = healer();

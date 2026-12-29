@@ -19,22 +19,24 @@ export async function ownWords(root: string): Promise<Set<string>> {
 
 /** The dangerous rules the changed files hit, in words; throws for the session when something private would leave the machine. */
 export async function lookAtFix(c: PlannerCheck, names: CleanNames): Promise<string[]> {
-  let diff: string, messages: string;
+  let diff: string, patches: string, messages: string;
   try {
     const base = await git(c.cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${c.base}^{commit}`).then(() => `origin/${c.base}`, () => c.base!);
     // Every commit is pushed, so what one of them added and a later one took away counts too.
-    [diff, messages] = await Promise.all([
+    [diff, patches, messages] = await Promise.all([
       git(c.cwd, "diff", "--no-ext-diff", "--no-color", "-M", "-U0", "--src-prefix=a/", "--dst-prefix=b/", `${base}...${c.sha}`),
-      git(c.cwd, "log", "--no-merges", "--format=%B", "-p", "--no-ext-diff", "--no-color", "-U0", "--src-prefix=a/", "--dst-prefix=b/", `${base}..${c.sha}`),
+      git(c.cwd, "log", "--no-merges", "--format=", "-p", "--no-ext-diff", "--no-color", "-U0", "--src-prefix=a/", "--dst-prefix=b/", `${base}..${c.sha}`),
+      git(c.cwd, "log", "--format=%B", `${base}..${c.sha}`),
     ]);
   } catch (e) {
     const says = `The changed files could not be read: ${(e as Error).message.split("\n")[0]}.`;
     throw new NotFinished([says], [says]);
   }
+  // Only for patches: in a message a line that starts with a dash is a list item.
   const added = (text: string) => text.split("\n").filter((l) => !/^(?:-|@@|index )/.test(l)).map((l) => (l.startsWith("+") ? l.slice(1) : l)).join("\n");
   const where: [string, string][] = [
     ["the branch name", c.branch ?? ""],
-    ["the commits (message or content; what a later commit took away is pushed too)", added(`${messages}\n${diff}`)],
+    ["the commits (message or content; what a later commit took away is pushed too)", `${messages}\n${added(`${patches}\n${diff}`)}`],
     ...(c.prText ? [["the text for the pull request", readFileSync(c.prText, "utf-8")] as [string, string]] : []),
   ];
   const missing = where.flatMap(([what, text]) => { const p = privateIn(text, names); return p.length ? [`Something private is in ${what}: ${privateSays(p)}. Nothing was pushed. Take it out; when it is in the branch name or an older commit, make a new branch with clean commits from the base.`] : []; });

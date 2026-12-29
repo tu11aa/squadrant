@@ -54,12 +54,13 @@ const FILES: [number, RegExp][] = [
     src("workspace-catalog", "store|retention"), src("cli", "commands/migrate|lib/migrate-kb|lib/ref-sweep"), `${P}workspaces/src/native-hooks/`)],
   [2, any(
     src("core", "gate|auto-gate|permission-gate|evidence-gate|daemon/gates|crew-answer|telegram/(?:auth|bridge|control|commands|bot-commands)"),
-    src("core", "planner/(?:engine|action|automatic|auto-run|plan-review|review|review-step|finish-check|workflow|settings)"),
+    src("core", "planner/(?:engine|action|requests|runtime|automatic|auto-run|plan-review|review|review-step|finish-check|refused|workflow|settings|fault-card|fault-gate)"),
     src("agents", "interactive/claude|claude/api-key-approval"), src("cli", "commands/gate|commands/gate-opencode-run|lib/planner-client|lib/claude-trust|lib/task-review|lib/verify/.*"),
     "plugin/hooks/", "\\.squadrant/", "\\.claude/")],
   [3, any(
-    src("core", "launchd|restart-daemon|restart-trigger|daemon/patrol-watch|planner/heal|planner/patrol-run"),
-    src("cli", "patrol|commands/update|lib/develop-build|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
+    src("core", "launchd|restart-daemon|restart-trigger|daemon/(?:start|server|planner|patrol-watch)|planner/heal|planner/patrol-run"),
+    src("shared", "patrol"),
+    src("cli", "patrol|squadrantd|commands/update|lib/planner-host|lib/develop-build|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
     src("patrol", "keep|launchd|run|queue|danger|clean|rules|faults|heals|heal-brief"))],
   [4, any("\\.github/", "\\.npmrc$", src("core", "router/auth|telegram/auth"), src("cli", "lib/claude-auth"))],
   [6, any("pnpm-lock\\.yaml$", "pnpm-workspace\\.yaml$", "patches/")],

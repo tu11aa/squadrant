@@ -53,7 +53,10 @@ const heals = (f: HealedFault, r: Reader) => !!r.task && f.heal?.task === r.task
 export function faultFor(f: HealedFault, r: Reader): HealedFault {
   if (!r.agent || heals(f, r)) return f;
   const seen = cutFor(f, r);
-  return seen === f ? f : { ...seen, stand: f.stand };
+  if (seen !== f) return { ...seen, stand: f.stand };
+  // What a healer wrote is of the project it works in; another one sees where the fix stands.
+  const h = f.heal;
+  return !h || h.project === r.project ? f : { ...f, heal: { fault: h.fault, project: h.project, step: h.step, starts: h.starts, attempts: h.attempts, history: [], ...(h.ticket ? { ticket: h.ticket } : {}) } };
 }
 function cutFor(f: Fault, r: Reader): Fault {
   if (f.projects.length && !own(f, r)) return bare(f, "a fault in another project");

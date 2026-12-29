@@ -103,6 +103,44 @@ describe("a fault that is safe to fix", () => {
   });
 });
 
+describe("a fault that somebody else goes on with, or that was healed", () => {
+  it("comes back after it was healed: open again, and the operator's", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).stage === "done");
+    x.s.running = x.git(x.root, "rev-parse", "develop");
+    await x.until(() => !!x.heals.get(f)!.here);
+    await x.tick(25 * HOUR); await x.until(() => !!x.heals.get(f)!.healed);
+    await x.tick(48 * HOUR); x.fault();
+    await x.until(() => x.card(id).column === "waiting", "the card open again");
+    await x.tick();
+    expect(x.heals.get(f)).toMatchObject({ waits: { kind: "back" } });
+    expect(x.heals.get(f)!.healed).toBeUndefined();
+  });
+  it("gets a healer after all when the card it was joined to is dropped, or ended and it happens again", async () => {
+    for (const end of ["task.drop", "task.done"]) {
+      const x = world();
+      await x.act({ type: "task.create", title: "The hooks", difficulty: "hard", why: "x" });
+      const f = x.fault(), id = await x.started(f);
+      await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
+      await x.tick(301_000); await x.tick();
+      expect(x.cards()).toHaveLength(1);
+      await x.act({ type: end, id: "t1" });
+      if (end === "task.done") { await x.tick(301_000); await x.tick(6000); expect(x.cards()).toHaveLength(1); x.s.now += 1000; x.fault(); }
+      await x.until(() => x.cards().length === 2, `a healer after ${end}`);
+    }
+  });
+  it("one ticket GitHub refuses does not hold the news of another", async () => {
+    const x = world();
+    const a = await x.started(x.fault()); await x.fix(a); await x.until(() => x.card(a).stage === "done");
+    const b = await x.started(x.fault({ what: "another" })); await x.fix(b, "packages/web/src/b.ts"); await x.until(() => x.card(b).stage === "done");
+    x.s.refuses = "issues/100";
+    await x.until(() => x.s.issues.filter((i) => i.startsWith("close ")).length === 1, "the other ticket closed");
+    expect(x.s.issues.at(-1)).not.toContain("issues/100");
+  });
+});
+
 describe("what waits for the operator", () => {
   it("the same fix in the permission gate: finished, reviewed, not merged", async () => {
     const x = world();
@@ -309,6 +347,16 @@ describe("the limits", () => {
     await x.tick(10 * 60_000); await x.tick();
     expect(x.card(id)).toMatchObject({ stage: "progress", fault: { attempt: 1 } });
     expect(x.card(id).waiting).toBeUndefined();
+  });
+  it("words about the network are tried three times and then count: they may be about the cause", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.cause(id); await x.plan(id);
+    await x.until(() => x.card(id).stage === "progress");
+    const giveUp = () => x.act({ type: "report.gave-up", id, reason: "it only happens while the machine is offline" }, x.cap(id));
+    for (let i = 0; i < 3; i++) { await giveUp(); await x.tick(601_000); await x.tick(); expect(x.card(id)).toMatchObject({ stage: "progress", fault: { attempt: 1 } }); }
+    await giveUp(); await x.tick(); await x.tick();
+    expect(x.card(id).fault!.attempt).toBe(2);
   });
   it("none on a full or an overloaded machine, without a network or an open workspace, or with Patrol off", async () => {
     const x = world({ sessions: 1 });
