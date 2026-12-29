@@ -48,7 +48,7 @@ It has failed when one of these is true, even if it works: an automatic decision
 | One session cap for the machine, over all projects | one per project: the overload is the machine's |
 | Trouble with the model API pauses new starts for 30 minutes | using up every retry on a usage limit |
 | A report lists the goals its run was for: touched by automatic mode while it lasted, or with a go and still open (t63) | every goal that ever had a go: a goal finished in the morning stood in the report of the evening |
-| Each run's report is kept as data for 30 days and frozen when the next run begins, with what waited when it ended (t63) | computing an old run from today's records: its cards have moved on; reading the old report files back: they are text |
+| Each run's report is saved as data when the run ends and kept for 30 days; after that only what came of the run is added: a card done, a verdict, where the work is (t63) | computing an old run from today's records: its cards have moved on; reading the old report files back: they are text |
 | Only the operator marks a goal reached; the door refuses it from the daemon (t57). The checks are evidence beside the button | closing the place where the operator reads the report |
 
 ## Not here

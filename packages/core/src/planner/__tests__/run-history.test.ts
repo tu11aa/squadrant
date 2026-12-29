@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerRunHistory, PlannerRunReport } from "@squadrant/shared";
-import { writeRunReport } from "../report.js";
+import { reportData, writeRunReport } from "../report.js";
 import { WED } from "./helpers.js";
 import { setup } from "./run-world.js";
 
@@ -125,6 +125,42 @@ describe("the runs that are kept", () => {
     await x.on(); await x.until(() => x.run()!.startedAt !== first, "the next run");
     expect(one(x, first).goals[0].waits.map((w) => w.says)).toEqual(["Delete t1?", "Delete t2?"]);
   });
+  it("are not changed by what happens to the cards and the goal of an ended run: moved, reopened, dropped, new, out of the run", async () => {
+    const x = setup({ sessions: 4 });
+    await x.goals("t1 t2 t3 t4"); await x.on(); for (const id of ["t1", "t2", "t3", "t4"]) await x.up(id);
+    for (const id of ["t2", "t3", "t4"]) await x.act({ type: "report.ask", id, question: `Delete ${id}?`, mustWait: true }, x.cap(id));
+    await x.report("t1"); await x.until(() => x.card("t1").stage === "done", "t1 done"); await ended(x); const first = x.run()!.startedAt;
+    await x.act({ type: "goal.check", id: "g1", verdict: "partly", text: "half" }, { role: "commander", via: "mcp" });
+    const { at: _at, ...was } = JSON.parse(readFileSync(join(kept(x), `${first}.json`), "utf-8")) as PlannerRunReport;
+    expect(was.goals).toMatchObject([{ id: "g1", done: [{ id: "t1" }], waits: [{ id: "t2" }, { id: "t3" }, { id: "t4" }], check: { verdict: "partly" } }]);
+
+    await x.act({ type: "mode.set", mode: "manual" }); await x.act({ type: "goal.create", text: "Another", horizon: "week" });
+    await x.act({ type: "task.link", id: "t2", goal: "g2" }); await x.act({ type: "task.drop", id: "t3" }); await x.act({ type: "task.reopen", id: "t1" });
+    await x.act({ type: "task.create", title: "Later", goal: "g1", step: "1", difficulty: "hard", why: "x" });
+    expect(ids(history(x).last!)).toEqual(["g1"]); // the page's last run: its own goal, with what waits now
+    expect(history(x).last!.goals[0]).toMatchObject({ done: [{ id: "t1" }], waits: [{ id: "t2" }, { id: "t4" }], rest: [], check: { verdict: "partly" } });
+    await x.act({ type: "goal.exclude", id: "g1" }); await x.tick(DAY);
+    await goal(x, "g3", "t6"); await x.on(); await x.until(() => x.run()!.startedAt !== first, "the next run");
+    const { at: _then, ...is } = one(x, first);
+    expect(is).toEqual(was);
+    expect(readFileSync(was.run.report!, "utf-8")).toMatch(/### Done\n\n- t1[^]*Delete t2\?[^]*Delete t3\?[^]*Delete t4\?[^]*partly: half/);
+  });
+  it("get the verdict they asked for, also when it comes after the next run began", async () => {
+    const { x, first } = await twoRuns();
+    const checks = () => [first, x.run()!.startedAt].map((at) => one(x, at).goals[0].check?.verdict);
+    expect(checks()).toEqual([undefined, undefined]);
+    await x.act({ type: "goal.check", id: "g1", verdict: "met", text: "all there" }, { role: "commander", via: "mcp" });
+    expect(checks()).toEqual(["met", undefined]);
+    expect(readFileSync(one(x, first).run.report!, "utf-8")).toContain("met: all there");
+    await x.act({ type: "goal.check", id: "g2", verdict: "partly", text: "half" }, { role: "commander", via: "mcp" });
+    expect(checks()).toEqual(["met", "partly"]);
+  });
+  it("are kept also when their file cannot be written", async () => {
+    const x = setup(); mkdirSync(join(x.dir, "docs/alpha"), { recursive: true }); writeFileSync(join(x.dir, "docs/alpha/runs"), "in the way");
+    await x.goals("t1"); await x.on(); await done(x, "t1"); await ended(x);
+    expect(readdirSync(kept(x))).toEqual([`${x.run()!.startedAt}.json`]);
+    expect(x.s.operator.join("\n")).toMatch(/1 done[^]*Report: its file could not be written/);
+  });
   it("keep a goal that was taken out of the run after it ended", async () => {
     const x = setup({ sessions: 1 });
     await x.goals("t1", "t2"); await x.on(); await x.up("t1");
@@ -137,8 +173,8 @@ describe("the runs that are kept", () => {
   });
   it("have a file each, also when two began in the same minute", () => {
     const docs = mkdtempSync(join(tmpdir(), "reports-")), minute = WED - (WED % 60_000);
-    const write = (startedAt: number, pause: string, report?: string) => writeRunReport(docs, { run: { scope: SCOPE, project: "alpha", startedAt, ...(report ? { report } : {}) }, now: minute, goals: [], tasks: [], waiting: () => undefined,
-      events: [{ seq: 1, at: startedAt, project: "alpha", kind: "run.paused", text: pause, by: { role: "daemon", via: "automatic" } }] });
+    const write = (startedAt: number, pause: string, report?: string) => writeRunReport(docs, reportData({ run: { scope: SCOPE, project: "alpha", startedAt, ...(report ? { report } : {}) }, now: minute, goals: [], tasks: [], waiting: () => undefined,
+      events: [{ seq: 1, at: startedAt, project: "alpha", kind: "run.paused", text: pause, by: { role: "daemon", via: "automatic" } }] }));
     const a = write(minute + 5000, "the first"), b = write(minute + 40_000, "the second");
     expect(b).toBe(a.replace(".md", "-40.md"));
     expect(write(minute + 5000, "the first again", a)).toBe(a); expect(write(minute + 40_000, "the second again", b)).toBe(b);

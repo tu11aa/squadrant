@@ -8,7 +8,7 @@ import { addDays, dayOf } from "./days.js";
 import type { TaskView } from "./engine.js";
 import { reviewOf, type PlanReviewResult } from "./plan-review.js";
 import type { Power, PowerState } from "./power.js";
-import { reportData, reportShort, runReportPath, runRow, writeRunReport, type ReportInput } from "./report.js";
+import { reportData, reportShort, runReportPath, runRow, sinceEnd, writeRunReport, type ReportInput } from "./report.js";
 import type { PlannerRunRecord, PlannerStore } from "./store.js";
 
 export interface AutoRunDeps {
@@ -339,29 +339,42 @@ export function createAutoRun(deps: AutoRunDeps) {
     deps.log(`planner: ${what}: ${(error as Error).message}`);
     reportFault({ area: "planner", what, error, first: true });
   };
-  /** The run as it stands now, with the goals it ended with; `until`: when the next one began. `asEnded`: with what waited when it ended, not what waits now. */
-  function reportOn(r: PlannerRunRecord, until?: number, asEnded = false): ReportInput {
-    const projects = inScope(r.scope), saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt);
-    const ended = saved?.run.endedAt === undefined ? undefined : saved.goals, waited = asEnded ? ended?.flatMap((g) => g.waits) : undefined;
-    const tasks = projects.flatMap((p) => store.list(p));
-    if (waited) for (const t of tasks) delete t.parked; // it is in `waited`
+  /** What the report of a run is made from; `until`: when the next one began. */
+  function inputOf(r: PlannerRunRecord, until?: number): ReportInput {
+    const projects = inScope(r.scope);
     return {
-      run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks, ...(until === undefined ? {} : { until }), ...(ended ? { had: ended.map((g) => g.id) } : {}),
-      events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })),
-      waiting: (t) => { if (!waited) return deps.view(t).waiting; const w = waited.find((x) => x.project === t.project && x.id === t.id); return w && { text: w.says, ...(w.where ? { where: w.where } : {}) }; },
+      run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)), ...(until === undefined ? {} : { until }),
+      events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })), waiting: (t) => deps.view(t).waiting,
     };
   }
-  /**
-   * Write the report and keep it; gives the short form, which says how it stands now. What is written keeps what waited
-   * when the run ended, although it was answered since. A report that cannot be written must not stop the tick.
-   */
+  /** A run that is over keeps what was saved when it ended (`sinceEnd`); `now`: with what waits at this moment. */
+  function reportOn(r: PlannerRunRecord, o: { until?: number; now?: boolean } = {}): PlannerRunReport {
+    const saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt), i = inputOf(r, o.until);
+    return saved?.run.endedAt === undefined ? reportData(i) : sinceEnd(saved, i, o.now);
+  }
+  /** Keep the report and write its file; gives the short form, which says what waits now. A report that fails must not stop the tick. */
   function report(r: PlannerRunRecord, until?: number): string | undefined {
     try {
-      const i = reportOn(r, until, true), path = writeRunReport(deps.docsRoot, i);
-      store.putRun({ ...r, report: path });
-      keepReport(reportData({ ...i, run: { ...i.run, report: path } }));
-      return reportShort(reportOn(r, until), path);
-    } catch (e) { deps.log(`planner: the report of the run was not written: ${(e as Error).message}`); return undefined; }
+      const data = reportOn(r, { until }), path = fileOf(data) ?? r.report;
+      keepReport(path ? { ...data, run: { ...data.run, report: path } } : data);
+      if (path) store.putRun({ ...r, report: path });
+      return reportShort(reportOn(r, { until, now: true }), path ?? "its file could not be written");
+    } catch (e) { fault("the report of a run was not made", e); return undefined; }
+  }
+  function fileOf(r: PlannerRunReport): string | undefined {
+    try { return writeRunReport(deps.docsRoot, r); } catch (e) { fault("the file of a run report was not written", e); return undefined; }
+  }
+  /** The verdict on a goal that came only after the next run had begun: the run that asked for it says it. */
+  function lateVerdict(last: PlannerRunRecord, goalId: string): void {
+    const run = store.goals(last.scope).find((g) => g.id === goalId)?.run;
+    if (!run?.check || run.checkAsked === undefined || run.checkAsked >= last.startedAt) return;
+    for (const at of store.runReports(last.scope)) {
+      const r = at === last.startedAt ? undefined : reportAt(last.scope, at), g = r?.goals.find((x) => x.id === goalId && x.check && !x.check.verdict);
+      if (!r || !g || r.rebuilt) continue;
+      g.check = { verdict: run.check.verdict, text: run.check.text.replace(/\s+/g, " ").trim() };
+      fileOf(r); keepReport(r);
+      return;
+    }
   }
   /** t63: the report as it is now, for the list of runs. Older ones than the page can show go. */
   function keepReport(r: PlannerRunReport): void {
@@ -401,23 +414,25 @@ export function createAutoRun(deps: AutoRunDeps) {
       const w = waitsFor(g);
       return w && g.run ? { ...g, run: { ...g.run, waitsUntil: w.until } } : g;
     },
-    /** A goal check came in: the report of the scope's last run says it too. */
-    rewrite(project: string): void {
+    /** News for the report of the scope's last run; `checked`: the goal whose check came in. */
+    rewrite(project: string, checked?: string): void {
       const r = store.run(deps.scopeOf(project));
-      if (r) report(r);
+      if (!r) return;
+      report(r);
+      if (checked) lateVerdict(r, checked);
     },
     /** For the page: the last run of a scope as it stands now, and the line of every run that is kept. */
     reportsOf(scope: string): PlannerRunHistory {
       const r = store.run(scope);
       if (!r) return { last: null, runs: [] };
       rebuild(scope);
-      const last = reportData(reportOn(r));
+      const last = reportOn(r, { now: true });
       return { last, runs: [last, ...store.runReports(scope).filter((at) => at !== r.startedAt && recent(at)).flatMap((at) => reportAt(scope, at) ?? [])].map(runRow) };
     },
     /** One run in full; undefined when it is not kept. */
     reportOf(scope: string, startedAt: number): PlannerRunReport | undefined {
       const r = store.run(scope);
-      return r?.startedAt === startedAt ? reportData(reportOn(r)) : reportAt(scope, startedAt);
+      return r?.startedAt === startedAt ? reportOn(r, { now: true }) : reportAt(scope, startedAt);
     },
     /** For the morning message: the run since the last morning, once. */
     morning(project: string): string | undefined {

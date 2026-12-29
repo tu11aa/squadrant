@@ -24,8 +24,6 @@ export interface ReportInput {
   waiting(t: PlannerTask): Pick<PlannerWaiting, "text" | "where"> | undefined;
   /** t63: when the next run began. What came at that moment or later is not of this run. */
   until?: number;
-  /** t63: the goals its report had when it ended. They stay, also one that was taken out of the run since. */
-  had?: string[];
   /** t63: put together from the log: what waited and what was left then is not known. */
   rebuilt?: true;
 }
@@ -49,7 +47,7 @@ const goalIdOf = (t: PlannerTask, tasks: PlannerTask[]) => (t.parent ? tasks.fin
  * go (or no plan) and an open card when it began, or got the go while it lasted. One that was finished before the run is
  * not among them, also when it got a new card since; neither is one whose go, given after the end, began the next run.
  */
-function goalsOf({ run, until = Infinity, goals, tasks, events, had }: ReportInput): PlannerGoal[] {
+function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): PlannerGoal[] {
   // The last tick of a run may act just after `endedAt`; its entry in the log is written after that.
   const over = events.find((e) => e.kind === "run.ended")?.at ?? Infinity;
   const touched = new Set(events.filter((e) => e.by.via === "automatic" && e.at <= over).map((e) => {
@@ -60,7 +58,7 @@ function goalsOf({ run, until = Infinity, goals, tasks, events, had }: ReportInp
   const came = new Set(events.filter((e) => e.kind === "task.linked" || e.kind === "task.reopened").map((e) => `${e.project}/${e.task}`));
   const openThen = (t: PlannerTask) => t.createdAt < run.startedAt && !came.has(`${t.project}/${t.id}`);
   return goals.filter((g) => {
-    if (touched.has(g.id) || had?.includes(g.id)) return true;
+    if (touched.has(g.id)) return true;
     const go = g.run?.goAt ?? g.run?.noPlanAt;
     if (go === undefined || go >= (run.endedAt ?? until) || closedBefore(g)) return false;
     return tasks.some((t) => goalIdOf(t, tasks) === g.id && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt) && (go >= run.startedAt || openThen(t)));
@@ -69,12 +67,31 @@ function goalsOf({ run, until = Infinity, goals, tasks, events, had }: ReportInp
 }
 
 type Row = PlannerReportRow;
+type GoalReport = PlannerRunReport["goals"][number];
+const row = (t: PlannerTask): Row => ({ project: t.project, id: t.id, title: t.title });
+
+function doneRow(t: PlannerTask, events: PlannerEvent[]): GoalReport["done"][number] {
+  const steps = events.filter((e) => e.project === t.project && e.task === t.id).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []);
+  const did = [steps.length ? `Done did: ${steps.join(", ")}` : "", t.pr?.state === "merged" ? "To undo: revert that pull request" : ""].filter(Boolean).join(". ");
+  return { ...row(t), at: t.endedAt!, ...(t.pr ? { pr: { url: t.pr.url, state: t.pr.state, ...(t.pr.number ? { number: t.pr.number } : {}) } } : {}), ...(did ? { did } : {}) };
+}
+function waitRow(t: PlannerTask, waiting: ReportInput["waiting"]): GoalReport["waits"][number] | undefined {
+  const w = waiting(t);
+  if (!w) return t.parked && { ...row(t), says: line(t.parked.reason) };
+  return { ...row(t), says: line(t.parked && t.parked.reason !== w.text ? `${t.parked.reason}. ${w.text}` : w.text), ...(w.where ? { where: w.where } : {}) };
+}
+const uncheckedRow = (t: PlannerTask): GoalReport["unchecked"] => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; };
+const liveRow = (l: NonNullable<ReturnType<typeof liveOf>>): GoalReport["live"] => ({ ...(l.t ? row(l.t) : {}), says: line(l.says), ...(l.evidence ? { evidence: l.evidence } : {}) });
+function checkOf(goal: PlannerGoal | undefined, { run, until = Infinity }: ReportInput): GoalReport["check"] {
+  const inRun = (at: number | undefined) => at !== undefined && at >= run.startedAt && at < until;
+  const { check, checkAsked } = goal?.run ?? {};
+  return check && inRun(check.at) ? { verdict: check.verdict, text: line(check.text) } : inRun(checkAsked) ? { text: "Not made: the commander has not answered." } : undefined;
+}
+
 /** Everything the report says, for the file and for the page. */
 export function reportData(input: ReportInput): PlannerRunReport {
   const { run, until = Infinity, rebuilt } = input;
   const i = until === Infinity ? input : { ...input, tasks: input.tasks.filter((t) => t.createdAt < until).map((t) => asOf(t, until)) };
-  const inRun = (at: number | undefined) => at !== undefined && at >= run.startedAt && at < until;
-  const row = (t: PlannerTask): Row => ({ project: t.project, id: t.id, title: t.title });
   const of = (t: PlannerTask) => i.events.filter((e) => e.project === t.project && e.task === t.id);
   const goalOf = (t: PlannerTask) => goalIdOf(t, i.tasks);
   return {
@@ -85,31 +102,22 @@ export function reportData(input: ReportInput): PlannerRunReport {
       const work = cards.filter((t) => !t.checksGoal);
       const done = work.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
       const open = rebuilt ? [] : cards.filter((t) => !hasEnded(t));
-      const waits = open.flatMap((t): { t: PlannerTask; says: string; where?: string }[] => {
-        const w = i.waiting(t);
-        if (!w) return t.parked ? [{ t, says: t.parked.reason }] : [];
-        return [{ t, says: t.parked && t.parked.reason !== w.text ? `${t.parked.reason}. ${w.text}` : w.text, ...(w.where ? { where: w.where } : {}) }];
-      });
-      const held = new Set(waits.map((x) => x.t));
+      const held = new Map(open.flatMap((t) => { const w = waitRow(t, i.waiting); return w ? [[t, w] as const] : []; }));
       const rest = open.filter((t) => !held.has(t) && !t.checksGoal);
-      const live = liveOf(work, cards.filter((t) => t.checksGoal).at(-1), (t) => waits.find((x) => x.t === t)?.says);
-      const { where, check, checkAsked, noPlanAt, saferSince, goAt } = goal.run ?? {};
+      const live = liveOf(work, cards.filter((t) => t.checksGoal).at(-1), (t) => held.get(t)?.says), check = checkOf(goal, i);
+      const { where, noPlanAt, saferSince, goAt } = goal.run ?? {};
       return {
         id: goal.id, text: goal.text, state: goal.state,
         ...(noPlanAt && !goAt ? { note: "No plan was made, so nothing of it was started." } : saferSince ? { note: "No go in time: it ran by the safer plan, one card at a time." } : {}),
-        done: done.map((t) => {
-          const steps = of(t).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []);
-          const did = [steps.length ? `Done did: ${steps.join(", ")}` : "", t.pr?.state === "merged" ? "To undo: revert that pull request" : ""].filter(Boolean).join(". ");
-          return { ...row(t), at: t.endedAt!, ...(t.pr ? { pr: { url: t.pr.url, state: t.pr.state, ...(t.pr.number ? { number: t.pr.number } : {}) } } : {}), ...(did ? { did } : {}) };
-        }),
+        done: done.map((t) => doneRow(t, i.events)),
         decided: [
           ...cards.filter((t) => t.plan).flatMap((t) => of(t).filter((e) => e.kind === "plan.accepted" && e.by.via === "automatic").slice(-1)
             .map((e) => ({ ...row(t), at: e.at, plan: `${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}`, ...(reviewOf(t)?.state === "passed" ? { review: reviewOf(t)!.by ?? "a fresh agent" } : {}) }))),
           ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ ...row(t), ...d }))),
         ].sort((a, b) => a.at - b.at),
-        waits: waits.map(({ t, says, where }) => ({ ...row(t), says: line(says), ...(where ? { where } : {}) })),
+        waits: [...held.values()],
         rest: rest.map((t) => ({ ...row(t), says: left(t) })),
-        unchecked: [...done, ...waits.map((x) => x.t).filter((t) => t.finished && !t.checksGoal)].flatMap((t) => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; }),
+        unchecked: [...done, ...[...held.keys()].filter((t) => t.finished && !t.checksGoal)].flatMap(uncheckedRow),
         patrol: [...cards, ...all.filter((t) => t.parent)].flatMap((t) => of(t).flatMap((e) => {
           // Its repair is one line; what the repair set off is in the history.
           if (e.by.via === "patrol") return e.kind !== "patrol.repaired" && e.kind !== "task.parked" ? [] : [{ ...row(t), says: line(e.text.replace(/^Patrol: /, "")) }];
@@ -125,9 +133,39 @@ export function reportData(input: ReportInput): PlannerRunReport {
           const t = i.tasks.find((c) => c.project === e.project && c.id === e.task);
           return t && !t.parent ? [{ ...row(t), says: `filed by ${e.by.task}` }] : [];
         }),
-        ...(live ? { live: { ...(live.t ? row(live.t) : {}), says: line(live.says), ...(live.evidence ? { evidence: live.evidence } : {}) } } : {}),
+        ...(live ? { live: liveRow(live) } : {}),
         ...(where && where.at < until ? { where } : {}),
-        ...(check && inRun(check.at) ? { check: { verdict: check.verdict, text: line(check.text) } } : inRun(checkAsked) ? { check: { text: "Not made: the commander has not answered." } } : {}),
+        ...(check ? { check } : {}),
+      };
+    }),
+  };
+}
+
+/**
+ * t63: the report of a run that is over, from the one that was saved when it ended, so that nothing its cards and goals
+ * went through later changes it. Added is only what came of the run since: a card of it that is done, a verdict, where
+ * the work is and how the goal stands. `now`: what waits and what is left is said as it stands at this moment, for the
+ * page's last run and the short form.
+ */
+export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): PlannerRunReport {
+  const { run, until = Infinity } = i;
+  const cardOf = (x: Partial<Row>) => { const t = i.tasks.find((c) => c.project === x.project && c.id === x.id); return t && until !== Infinity ? asOf(t, until) : t; };
+  const doneNow = (x: Partial<Row>) => { const t = cardOf(x); return t?.stage === "done" ? t : undefined; };
+  return {
+    ...saved, run, at: i.now,
+    goals: saved.goals.map((g) => {
+      const goal = i.goals.find((x) => x.id === g.id), were = [...g.waits, ...g.rest];
+      const more = were.flatMap((x) => doneNow(x) ?? []).filter((t) => !t.checksGoal);
+      const open = were.flatMap((x) => { const t = cardOf(x); return t && !hasEnded(t) ? [t] : []; }), held = new Map(open.map((t) => [t, waitRow(t, i.waiting)]));
+      const checked = g.live?.id ? doneNow(g.live) : undefined, live = checked?.finished && liveOf([], checked, () => undefined);
+      const where = goal?.run?.where, check = checkOf(goal, i);
+      return {
+        ...g, state: goal?.state ?? g.state,
+        done: [...g.done.map((x) => { const t = doneNow(x); return t ? doneRow(t, i.events) : x; }), ...more.map((t) => doneRow(t, i.events))],
+        waits: now ? open.flatMap((t) => held.get(t) ?? []) : g.waits.filter((x) => !doneNow(x)),
+        rest: now ? open.filter((t) => !held.get(t) && !t.checksGoal).map((t) => ({ ...row(t), says: left(t) })) : g.rest.filter((x) => !doneNow(x)),
+        unchecked: [...g.unchecked, ...more.filter((t) => !g.unchecked.some((x) => x.project === t.project && x.id === t.id)).flatMap(uncheckedRow)],
+        ...(live ? { live: liveRow(live) } : {}), ...(where && where.at < until ? { where } : {}), ...(check?.verdict ? { check } : {}),
       };
     }),
   };
@@ -181,11 +219,10 @@ const sentBackSays = (n: number) => (n ? `sent back ${n === 1 ? "1 time" : `${n}
 /** What the commander may do after a patrol, as the history names it. */
 const PATROL_ACTS: ReadonlySet<PlannerEvent["kind"]> = new Set(["session.asked", "setup.retried", "task.parked"]);
 
-export function reportText(i: ReportInput): string {
-  const { run, goals, pauses } = reportData(i);
+export function reportText({ run, at, goals, pauses }: PlannerRunReport): string {
   const ref = (t: Row) => `${t.project === run.project ? "" : `${t.project}/`}${t.id} "${t.title}"`;
   const section = (head: string, lines: string[]) => (lines.length ? [`### ${head}`, "", ...lines.map((l) => `- ${l}`), ""] : []);
-  const out = [`# Automatic mode, ${run.project}`, "", `${when(run.startedAt)} to ${run.endedAt ? when(run.endedAt) : `now (${when(i.now)}); it goes on`}. Written by squadrant from the task records.`, ""];
+  const out = [`# Automatic mode, ${run.project}`, "", `${when(run.startedAt)} to ${run.endedAt ? when(run.endedAt) : `now (${when(at)}); it goes on`}. Written by squadrant from the task records.`, ""];
   if (pauses.length) out.push(...pauses.map((p) => `- ${p}`), "");
   if (!goals.length) out.push("No goal of the run had anything to do.", "");
   for (const g of goals) {
@@ -208,8 +245,7 @@ export function reportText(i: ReportInput): string {
 }
 
 /** For the tab and Telegram. */
-export function reportShort(i: ReportInput, path: string): string {
-  const { run, goals } = reportData(i);
+export function reportShort({ run, goals }: PlannerRunReport, path: string): string {
   const n = (k: "done" | "decided") => goals.reduce((s, g) => s + g[k].length, 0);
   const waits = goals.flatMap((g) => g.waits.map((x) => `- ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}": ${x.says.slice(0, 200)}`));
   return [
@@ -218,11 +254,11 @@ export function reportShort(i: ReportInput, path: string): string {
   ].join("\n");
 }
 
-export function writeRunReport(docsRoot: string, i: ReportInput): string {
-  const named = runReportPath(docsRoot, i.run);
+export function writeRunReport(docsRoot: string, r: PlannerRunReport): string {
+  const named = runReportPath(docsRoot, r.run);
   // A run writes its own file again. One that began in the same minute as another gets the second in its name.
-  const path = i.run.report ? join(dirname(named), basename(i.run.report)) : existsSync(named) ? named.replace(/\.md$/, `-${two(new Date(i.run.startedAt).getSeconds())}.md`) : named;
+  const path = r.run.report ? join(dirname(named), basename(r.run.report)) : existsSync(named) ? named.replace(/\.md$/, `-${two(new Date(r.run.startedAt).getSeconds())}.md`) : named;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomicSync(path, `${reportText(i).trimEnd()}\n`);
+  writeFileAtomicSync(path, `${reportText(r).trimEnd()}\n`);
   return path;
 }

@@ -28,7 +28,7 @@ function cardRows(g){var has=function(k,x){return (g[k]||[]).filter(function(y){
   g.waits.map(function(x){return line(x,'w','hand',bdg('warn','waits for you'),'');}),
   g.rest.map(function(x){return line(x,'bl',/^at work|its steps/.test(x.says)?'play':'clock','<span class="b">'+esc(x.says)+'</span>','');}),
   g.live&&g.live.id&&!has('waits',g.live).length?[line(g.live,'g','live',bdg('','live check of the whole goal'),'')]:[],
-  (g.filed||[]).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
+  (g.filed||[]).filter(function(x){return !['done','waits','rest'].some(function(k){return has(k,x).length;});}).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
 function goalHead(g){return '<div class="rgoal"><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+(g.state==='open'?'':bdg(g.state==='reached'?'good':'',esc(g.state)))+(g.check&&g.check.verdict?bdg('','goal check: '+esc(g.check.verdict)):'')+'</div>';}
 
 /** An earlier run as one line. */
@@ -37,18 +37,19 @@ function runRow(x){var r=x.run,n=x.n,on=!r.endedAt;
   (on?bdg('k run','it goes on'):'')+(n.done?bdg('good',plural(n.done,'card')+' done'):'')+(n.decided?bdg('k auto',plural(n.decided,'choice')+' made for you'):'')+(n.waits?bdg('warn',n.waits+(on?' wait':' waited')+' for you'):'')+(n.redone?bdg('','sent back'):'')+(n.unchecked?bdg('soft',n.unchecked+' not fully checked'):'')+(x.goals.some(function(g){return g.live;})?bdg('','live check of the whole goal'):'')+x.goals.filter(function(g){return g.check;}).map(function(g){return bdg('','goal check: '+esc(g.check));}).join(''),esc(whenAt(r.startedAt))+'<br>'+lasted(r));}
 
 function rday(n){return addDay(dayOf(S.now),n);}
-function runsShown(R){var q=S.rq.trim().toLowerCase(),t=S.rwhen==='day'?[rday(0),rday(0)]:S.rwhen==='week'?[rday(-6),rday(0)]:[S.rfrom,S.rto];
+/** The chosen range; until one is chosen it is all that is kept, and it moves with the day. */
+function range(){var a=rday(-29);return {rfrom:S.rfrom>a?S.rfrom:a,rto:S.rto||rday(0)};}
+function runsShown(R){var q=S.rq.trim().toLowerCase(),t=S.rwhen==='day'?[rday(0),rday(0)]:S.rwhen==='week'?[rday(-6),rday(0)]:[range().rfrom,range().rto];
  return R.runs.filter(function(x){if(q)return x.goals.concat(x.cards).some(function(c){return (c.id+' '+(c.text||c.title)).toLowerCase().indexOf(q)>=0;});
   var d=dayOf(x.run.startedAt);return x.run.startedAt!==R.last.run.startedAt&&d>=t[0]&&d<=t[1];});}
 function reportBar(){return '<div class="fbar" data-k="rep:bar"><label class="find">'+ic('funnel',15)+'<input id="rfind" type="search" placeholder="Search all runs: goal, card, number" aria-label="Search runs" autocomplete="off" data-v="'+esc(S.rq)+'" value="'+esc(S.rq)+'"></label>'+
  '<div class="seg" role="group" aria-label="Which runs">'+[['day','Today'],['week','7 days'],['range','Range']].map(function(w){return '<button type="button" class="'+(S.rwhen===w[0]?'on':'')+'" aria-pressed="'+(S.rwhen===w[0])+'" data-rwhen="'+w[0]+'">'+w[1]+'</button>';}).join('')+'</div>'+
- (S.rwhen==='range'?'<span class="rng">'+['rfrom','rto'].map(function(k){return '<input type="date" id="'+k+'" aria-label="'+(k==='rfrom'?'From':'To')+'" min="'+rday(-29)+'" max="'+rday(0)+'" data-v="'+S[k]+'" value="'+S[k]+'">';}).join(' to ')+'</span>':'')+
+ (S.rwhen==='range'?'<span class="rng">'+['rfrom','rto'].map(function(k){return '<input type="date" id="'+k+'" aria-label="'+(k==='rfrom'?'From':'To')+'" min="'+rday(-29)+'" max="'+rday(0)+'" data-v="'+range()[k]+'" value="'+range()[k]+'">';}).join(' to ')+'</span>':'')+
  '<span class="lbl">'+(S.rq.trim()?'Searches the last 30 days.':S.rwhen==='range'?'Runs are kept for 30 days.':'The last run always shows.')+'</span></div>';}
 
 function reportHtml(){var R=S.reports[V.group];
  if(!R)return '<p class="lbl">Reading the report.</p>';if(R.error)return '<p class="lbl">'+esc(R.error)+'</p>';
  if(!R.last)return '<div class="later"><h2>There was no run yet</h2><p>After a run of Automatic this page says what was done, what was decided for you and what waits for you.</p></div>';
- if(!S.rfrom){S.rfrom=rday(-29);S.rto=rday(0);}
  var L=R.last,r=L.run,G=L.goals,q=S.rq.trim(),runs=runsShown(R);
  function sec(k,icon,title,right,body){return '<section class="sec" data-k="rep:'+k+'"><h2>'+ic(icon,17)+title+'<span class="r lbl">'+right+'</span></h2>'+body+'</section>';}
  if(q)return '<div class="pt-wrap">'+reportBar()+(runs.length?sec('found','report','Runs found',plural(runs.length,'run'),runs.map(runRow).join('')):'<div class="offb">No run of the last 30 days has "'+esc(q)+'" in a goal or a card.</div>')+'</div>';
@@ -85,5 +86,7 @@ function runHtml(){var R=S.runs[V.group+'/'+S.run];
    part('Goal check, read by an agent','var(--f-plans)',g.check?['<div class="ri">'+(g.check.verdict?'<div class="hd"><b>'+esc(g.check.verdict)+'</b></div>':'')+p(g.check.text)+'</div>']:[])+
    (g.state==='open'?'<p class="yours">The goal is not marked reached: that is yours.</p>':'')+'</div>';}).join(''),'run:'+S.run);}
 /** The other end follows, so the range is never upside down or longer than the 30 days that are kept. */
-function setRange(id,v){if(v>rday(0))v=rday(0);if(v<rday(-29))v=rday(-29);S[id]=v;if(S.rfrom>S.rto)S[id==='rfrom'?'rto':'rfrom']=v;render();}
+var rangeT=0;
+function setRange(t){clearTimeout(rangeT);rangeT=0;var id=t.id,v=t.value,R=range();if(!v||v<'2000'||v===R[id])return;if(v>rday(0))v=rday(0);if(v<rday(-29))v=rday(-29);
+ R[id]=v;if(R.rfrom>R.rto)R[id==='rfrom'?'rto':'rfrom']=v;S.rfrom=R.rfrom;S.rto=R.rto;render();t.value=v;}
 `;

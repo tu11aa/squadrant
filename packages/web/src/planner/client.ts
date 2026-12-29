@@ -302,7 +302,8 @@ document.addEventListener('input',function(e){var k=e.target.getAttribute&&e.tar
 var dueT={};
 function setDue(k,t){clearTimeout(dueT[k]);var c=M.by[k];if(!c||(t.validity&&t.validity.badInput)||t.value===(c.due||'')||(t.value&&t.value<'2000'))return;doCard(c,{type:'task.due',due:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});}
 document.addEventListener('change',function(e){var t=e.target,k;
-  if((t.id==='rfrom'||t.id==='rto')&&t.value){setRange(t.id,t.value);return;}
+  // A date is typed part by part, and each part is a change: wait for the rest of it.
+  if(t.id==='rfrom'||t.id==='rto'){clearTimeout(rangeT);rangeT=setTimeout(function(){setRange(t);},700);return;}
   if(t.getAttribute('data-num')){setNum(t);return;}
   if(k=t.getAttribute('data-goalsel')){doCard(M.by[k],{type:'task.link',goal:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
   if(k=t.getAttribute('data-phasesel')){doCard(M.by[k],{type:'task.edit',step:t.value||null}).then(function(r){if(!r.ok)t.value=t.getAttribute('data-v');});return;}
@@ -313,7 +314,7 @@ document.addEventListener('change',function(e){var t=e.target,k;
   if(t.id==='bp'){S.bp=t.value;render();return;}
   if(S.modal&&t.closest('#newf')){readModal();render();}
 });
-document.addEventListener('focusout',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-due');if(k)setDue(k,e.target);});
+document.addEventListener('focusout',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-due');if(k)setDue(k,e.target);else if(rangeT&&(e.target.id==='rfrom'||e.target.id==='rto'))setRange(e.target);});
 document.addEventListener('submit',function(e){e.preventDefault();var v;
   if(e.target.id==='gedit'){var g=goalAt(S.editg),h=document.getElementById('geh').value;v=document.getElementById('gein').value.trim();
     if(!v)return;var a={type:'goal.edit',id:g.id};if(v!==g.text)a.text=v;if(h!==g.horizon)a.horizon=h;

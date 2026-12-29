@@ -28,8 +28,9 @@ function page(reports: Any[], tasks: object[] = [card("t1"), card("t2")]) {
     const v = path.startsWith("task/") ? { task: { text: "", messages: [] }, events: [], docs: [] } : !at ? { mark: "1" } : at[1] ? reports.find((r) => r.run.startedAt === Number(at[1])) ?? { run: null } : { last: reports[0] ?? null, runs: reports.map(line) };
     return Promise.resolve({ ok: true, json: () => Promise.resolve(JSON.parse(JSON.stringify(v))) });
   };
+  const later: (() => void)[] = [];
   class Clock extends Date { constructor(...a: Any[]) { super(...((a.length ? a : [NOW]) as [])); } static now() { return NOW; } }
-  const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, Date: Clock, window: { getSelection: () => "" }, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
+  const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, Date: Clock, window: { getSelection: () => "" }, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: (f: () => void, ms: number) => (ms === 700 ? later.push(f) : 0), clearTimeout: () => { later.length = 0; } };
   const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,render,setView,closeOne,openRun};`)(...Object.values(env)) as Any;
   const rest = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
   /** A click on the first thing in the page (or the drawer over it) that carries this attribute, as the tag it is drawn with. */
@@ -39,9 +40,11 @@ function page(reports: Any[], tasks: object[] = [card("t1"), card("t2")]) {
     const el = { getAttribute: (a: string) => (a === attr ? value : null) };
     on.click!({ target: { closest: (q: string) => (q.split(",").some((s) => s === `[${attr}]` || s === tag || (s === ".drawer" && over)) ? el : null) }, preventDefault() {} }); await rest();
   };
-  const type = (id: string, value: string, kind: "input" | "change" = "input") => on[kind]!({ target: { id, value, getAttribute: () => null } });
+  const type = (id: string, value: string) => on.input!({ target: { id, value, getAttribute: () => null } });
+  /** A date that is typed: a change per part of it, and then a moment without one. Gives what the field shows after. */
+  const date = (id: string, ...values: string[]) => { const target = { id, value: "", getAttribute: () => null }; for (const v of values) { target.value = v; on.change!({ target }); } later.splice(0).forEach((f) => f()); return target.value; };
   const html = () => els.pl.__html as string;
-  return { P, asked, html, layer: () => (els.layer.__html ?? "") as string, open: async () => { P.setView("report"); await rest(); }, rest, click, type,
+  return { P, asked, html, layer: () => (els.layer.__html ?? "") as string, open: async () => { P.setView("report"); await rest(); }, rest, click, type, date,
     runs: () => [...html().matchAll(/class="fr [^"]*" data-run="(\d+)"/g)].map((m) => Number(m[1])) };
 }
 
@@ -74,7 +77,8 @@ describe("the report", () => {
   });
 
   it("a card line opens the card, also one that a session filed", async () => {
-    const x = page([report(run(NOW - HOUR), goalOf("g7", { done: [{ ...t("t1"), at: NOW }], filed: [{ ...t("t2"), says: "filed by t1" }] }))]); await x.open();
+    const x = page([report(run(NOW - HOUR), goalOf("g7", { done: [{ ...t("t1"), at: NOW }], filed: [{ ...t("t2"), says: "filed by t1" }, { ...t("t3"), says: "filed by t1" }], rest: [{ ...t("t3"), says: "in the backlog" }] }))]); await x.open();
+    expect(x.html().match(/<small>t3<\/small>/g)).toHaveLength(1);
     for (const id of ["t1", "t2"]) { await x.click("data-showc", `alpha/${id}`); expect(x.P.S.open).toBe(`alpha/${id}`); expect(x.layer()).toContain(`card ${id}`); x.P.closeOne(); expect(x.P.S.open).toBeNull(); }
   });
 
@@ -84,9 +88,13 @@ describe("the report", () => {
     expect(x.html()).toMatch(/data-run="\d+"[^]*<small>g3<\/small>goal g3[^]*1 card done[^]*sent back[^]*live check of the whole goal[^]*goal check: partly[^]*yesterday 09:00<br>1 h 30 min/);
     await x.click("data-rwhen", "day"); expect(x.runs()).toEqual([]); expect(x.html()).toContain("None in this time."); expect(x.html()).toContain("goal g7");
     await x.click("data-rwhen", "range"); expect(x.runs()).toEqual([g3, old]);
-    x.type("rto", "2026-12-20", "change"); expect(x.runs()).toEqual([old]);
-    x.type("rfrom", "2025-01-01", "change"); expect(x.P.S.rfrom).toBe("2026-11-30");
-    x.type("rfrom", "2027-01-01", "change"); expect([x.P.S.rfrom, x.P.S.rto]).toEqual(["2026-12-29", "2026-12-29"]);
+    const shown = () => [...x.html().matchAll(/id="r(?:from|to)"[^>]* value="([^"]*)"/g)].map((m) => m[1]);
+    expect(shown()).toEqual(["2026-11-30", "2026-12-29"]);
+    expect(x.date("rfrom", "2026-12-10")).toBe("2026-12-10");
+    x.date("rto", "2026-12-02", "2026-12-28"); expect(shown()).toEqual(["2026-12-10", "2026-12-28"]); // "28" typed: the 2 on the way moves nothing
+    x.date("rfrom", "0002-12-10"); expect(shown()).toEqual(["2026-12-10", "2026-12-28"]);
+    expect(x.date("rfrom", "2025-01-01")).toBe("2026-11-30"); x.date("rto", "2026-12-20"); expect(x.runs()).toEqual([old]);
+    x.date("rfrom", "2027-01-01"); expect(shown()).toEqual(["2026-12-29", "2026-12-29"]);
   });
 
   it("finds a run by a goal or a card of it, whatever time is chosen", async () => {

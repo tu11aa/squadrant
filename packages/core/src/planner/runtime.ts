@@ -457,7 +457,7 @@ export function createPlanner(deps: PlannerDeps) {
     }
     if (e.kind === "patrol") { deps.host()?.patrolNow?.(); return; }
     if (e.kind === "notice") { deps.toOperator(e.project, undefined, e.text); return; }
-    if (e.kind === "report") { auto.rewrite(e.project); return; }
+    if (e.kind === "report") { auto.rewrite(e.project, e.goal); return; }
     const { project, task: id } = e;
     const host = deps.host();
     switch (e.kind) {
