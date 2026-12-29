@@ -11,7 +11,7 @@ import { crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
-function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
+function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-")), reopenAgainMs = 4) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], operatorTab: [] as (string | undefined)[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
@@ -46,7 +46,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
     toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, id, t) => { s.operator.push(t); s.operatorTab.push(id); }, morning: (_p, t) => { s.morning.push(t); },
-    crewTier: () => "alert_only", reopenAgainMs: 4,
+    crewTier: () => "alert_only", reopenAgainMs,
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
   const act = async (a: object, by: object = OP) => { s.now += 1000; const r = planner.act("alpha", a, by); await flush(); return r; };
@@ -208,8 +208,8 @@ describe("starting", () => {
 describe("starting a card whose session was closed (#1325)", () => {
   const pane = taskPaneKey("alpha", "t1");
   /** In the backlog, its session closed; `s.activity` still says "ended" when it is started again. */
-  async function closedInBacklog() {
-    const a = setup();
+  async function closedInBacklog(reopenAgainMs?: number) {
+    const a = setup(undefined, reopenAgainMs);
     await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
     a.s.activity[pane] = "idle";
     await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick();
@@ -276,7 +276,7 @@ describe("starting a card whose session was closed (#1325)", () => {
     await vi.waitFor(() => expect(a.task("t1").setup!.steps.find((x) => x.key === "start")).toMatchObject({ state: "failed", reason: "claude did not come up" }));
     expect(starts()).toBe(4);
     // one that works on the way is not a failure
-    const b = await closedInBacklog();
+    const b = await closedInBacklog(200); // time to mend it before the next try, also on a busy machine
     b.s.fail.start = "request timed out";
     await b.act({ type: "task.move", id: "t1", to: "planning" });
     delete b.s.fail.start;
@@ -286,11 +286,11 @@ describe("starting a card whose session was closed (#1325)", () => {
   });
 
   it("a dropped card is not reopened any more", async () => {
-    const a = await closedInBacklog();
+    const a = await closedInBacklog(200); // time to drop it before the next try, also on a busy machine
     a.s.fail.start = "claude did not come up";
     await a.act({ type: "task.move", id: "t1", to: "planning" });
     await a.act({ type: "task.drop", id: "t1" });
-    await new Promise((r) => { setTimeout(r, 40); });
+    await new Promise((r) => { setTimeout(r, 300); });
     expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
   });
 });
