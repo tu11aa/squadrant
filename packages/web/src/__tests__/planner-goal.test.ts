@@ -14,8 +14,8 @@ function page(goals: object[], tasks: object[] = [], reply: (a: Any) => object =
   const el = (o: object = {}): Any => ({ childNodes: [], focus() {}, ...o });
   const toast = el({ textContent: "", hidden: true, button: undefined as Any, appendChild(this: Any, b: Any) { this.button = b; } });
   const els: Record<string, Any> = { pl: el(), layer: el(), toast, data: el({ textContent: JSON.stringify({ mark: "1", data: { board, events: [], ends: { week: "2026-12-27", month: "2026-12-31" }, starts: {} } }) }) };
-  const sent: Any[] = [];
-  const document = { getElementById: (id: string) => els[id] ?? null, createElement: (tag: string) => (tag === "button" ? { style: {} } : { content: { childNodes: [] } }), addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, activeElement: null, body: {}, documentElement: { clientWidth: 1200 } };
+  const sent: Any[] = [], on: Record<string, Any> = {};
+  const document = { getElementById: (id: string) => els[id] ?? null, createElement: (tag: string) => (tag === "button" ? { style: {} } : { content: { childNodes: [] } }), addEventListener(name: string, f: Any) { on[name] = f; }, querySelector: () => null, querySelectorAll: () => [], contains: () => false, activeElement: null, body: {}, documentElement: { clientWidth: 1200 } };
   const fetch = (path: string, o?: Any) => {
     if (path === "act") sent.push(JSON.parse(o.body).input.action);
     return Promise.resolve({ ok: true, json: () => Promise.resolve(path === "act" ? reply(sent.at(-1)) : { mark: "1" }) });
@@ -25,7 +25,8 @@ function page(goals: object[], tasks: object[] = [], reply: (a: Any) => object =
   const chip = () => P.goalChip(P.goalAt("group:shop/g1")) as string;
   const buttons = () => [...chip().matchAll(/<button[^>]*data-gact="(carry|letgo|reach|plan)"[^>]*>/g)].map((m) => `${m[1]}${/\bpri\b/.test(m[0]) ? "!" : ""}`);
   const settle = () => new Promise((r) => setImmediate(r));
-  return { P, pl: () => els.pl.__html as string, layer: () => els.layer.__html as string, chip, buttons, toast, sent, settle };
+  const escape = () => on.keydown({ key: "Escape", target: { closest: () => null }, preventDefault() {} });
+  return { P, escape, pl: () => els.pl.__html as string, layer: () => els.layer.__html as string, chip, buttons, toast, sent, settle };
 }
 
 const G = "group:shop/g1";
@@ -263,6 +264,15 @@ describe("one goal in the drawer (t64)", () => {
     x.P.ACTS.linkto(x.P.M().by["alpha/t2"]);
     await x.settle();
     expect(x.sent).toEqual([{ type: "task.link", goal: "g1", id: "t2" }]);
+  });
+
+  it("Escape closes the list of cards first, wherever the focus is, then the drawer", () => {
+    const x = open([goal()]);
+    x.P.GACTS.addc(x.g());
+    x.escape();
+    expect([x.P.S.gadd, x.P.S.gop]).toEqual([null, G]);
+    x.escape();
+    expect(x.P.S.gop).toBeNull();
   });
 
   it("opens a card over it, and closing the card brings the goal back", () => {

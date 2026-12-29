@@ -350,7 +350,7 @@ document.addEventListener('keydown',function(e){var t=e.target;if(!M||!t.closest
     if(S.menu){var back=S.menu==='mv'?'[data-act=mv]':'[data-menu="'+S.menu+'"]';S.menu=null;render();var b=document.querySelector(back);if(b)b.focus();}
     else if(S.modal||S.ending||S.merging||S.reaching)closeOne();
     else if(t.id==='f-text'){S.form=null;render();}
-    else if(t.id==='gq'){e.preventDefault();GACTS.noaddc();}
+    else if(S.gadd!==null){e.preventDefault();GACTS.noaddc();}
     else if(t.id==='pl-q'&&S.q){e.preventDefault();S.q=t.value='';render();}
     else if(S.open||S.gop||S.run||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen)closeOne();
     else if(S.addg){S.addg=null;render();}
