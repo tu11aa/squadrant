@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DANGERS, dangers, parseDiff } from "../index.js";
 
@@ -63,13 +63,24 @@ describe("the dangerous list", () => {
       expect(rules(file(path)), path).toContain(rule);
     }
   });
-  it("lists every source file that holds permission flags, launchd or a secret: a new one has to be added", () => {
+  it("lists every source file that grants, refuses, starts the daemon or holds a secret: a new one is added there, or named here with its reason", () => {
     const root = join(import.meta.dirname, "../../../..");
-    const files = readdirSync(join(root, "packages"), { recursive: true, encoding: "utf-8" }).filter((f) => /^[^/]+\/src\/.*\.tsx?$/.test(f) && !/__tests__|\.test\.ts$/.test(f)).map((f) => join(root, "packages", f));
+    const HANDLES = new RegExp([
+      "dangerously", "bypassPermissions", "permission-?[mM]ode", "approvalPolicy", "sandbox", "permission\\.(?:asked|replied|updated)", "permissionDecision",
+      "approvedBy: ?[\"']", "formatApproval", "behavior: ?[\"'](?:allow|deny)", "allowedTools", "[\"'](?:accept|decline)[\"']", "role: ?[\"']operator[\"'], ?via",
+      "[\"'`]launchctl[\"'`]", "botToken", "ANTHROPIC_(?:API_KEY|AUTH_TOKEN)",
+    ].join("|"));
+    const DECIDES_NOTHING: Record<string, string> = {
+      "packages/patrol/src/page-client.ts": "the button only; the door decides who may accept",
+      "packages/workspace-catalog/src/panel.ts": "the sandbox of a document's frame",
+      "packages/shared/src/lib/canonical-source.ts": "a word in a comment",
+      "packages/shared/src/types/control.ts": "the type of the event",
+    };
+    const files = readdirSync(join(root, "packages"), { recursive: true, encoding: "utf-8" }).filter((f) => /^[^/]+\/src\/.*\.tsx?$/.test(f) && !/__tests__|\.test\.ts$/.test(f)).map((f) => join("packages", f));
     expect(files.length).toBeGreaterThan(300);
-    const missing = files.map((f) => relative(root, f)).filter((f) => rules(file(f)).length === 0
-      && /dangerously|bypassPermissions|--permission-mode|["'`]launchctl["'`]|botToken|ANTHROPIC_(?:API_KEY|AUTH_TOKEN)/.test(readFileSync(join(root, f), "utf-8")));
-    expect(missing).toEqual([]);
+    const hits = files.filter((f) => rules(file(f)).length === 0 && HANDLES.test(readFileSync(join(root, f), "utf-8")));
+    expect(hits.filter((f) => !DECIDES_NOTHING[f])).toEqual([]);
+    expect(Object.keys(DECIDES_NOTHING).filter((f) => !hits.includes(f)), "no longer needed").toEqual([]);
   });
   it("sees a listed file that was moved away or deleted", () => {
     expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/g2.ts", "similarity index 100%", "rename from packages/core/src/gate.ts", "rename to packages/core/src/g2.ts"].join("\n"))).toEqual([2]);

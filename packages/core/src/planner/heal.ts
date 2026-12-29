@@ -297,22 +297,24 @@ export function createHealer(deps: HealerDeps) {
   let reportAt = 0, reported = "";
   /** When something last came to an end on this day: a file older than that does not name it. */
   const lastOn = (day: string): number => Math.max(0, ...[...known.values()].flatMap((h) => [h.merged?.at, h.healed, h.end?.at]).filter((at): at is number => at !== undefined && dayOf(at) === day));
-  function writeReport(now: number, day: string): void {
-    if (!deps.reports) return;
+  /** False: there was nothing to write. */
+  function writeReport(now: number, day: string): boolean {
+    if (!deps.reports) return false;
     const text = healReport({ faults: faults.all(), heals: [...known.values()], now, day }), file = join(deps.reports, `${day}.md`);
     const same = text.replace(/^Written .*$/m, "");
     // A quiet day leaves no file.
-    if (!text.includes("\n## ") || (day === dayOf(now) && same === reported)) return;
+    if (!text.includes("\n## ") || (day === dayOf(now) && same === reported)) return false;
     mkdirSync(deps.reports, { recursive: true });
     writeFileSync(file, text);
     if (day === dayOf(now)) reported = same;
+    return true;
   }
   /** Today's, and yesterday's once more when a fix came after its last writing. */
   function writeReports(now: number): void {
     const yesterday = addDays(dayOf(now), -1), last = lastOn(yesterday);
     if (deps.reports && last) {
       const file = join(deps.reports, `${yesterday}.md`);
-      if (!existsSync(file) || statSync(file).mtimeMs < last) { writeReport(now, yesterday); utimesSync(file, new Date(), new Date(Math.max(last, Date.now()))); }
+      if (!existsSync(file) || statSync(file).mtimeMs < last) { if (writeReport(now, yesterday)) utimesSync(file, new Date(), new Date(Math.max(last, Date.now()))); }
     }
     writeReport(now, dayOf(now));
   }

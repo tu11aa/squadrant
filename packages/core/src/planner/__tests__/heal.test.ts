@@ -219,6 +219,23 @@ describe("what counts as merged", () => {
     x.s.now = new Date(2026, 11, 24, 0, 0, 20).getTime(); await x.tick(); await x.tick(31_000);
     expect(readFileSync(file, "utf-8")).toMatch(/# Patrol, 2026-12-23[\s\S]*## Fixed/);
   });
+  it("a joined card that is done on a day without news leaves no file for it, and holds up no other report", async () => {
+    const x = world();
+    await x.act({ type: "task.create", title: "The hooks", difficulty: "hard", why: "x" });
+    const f = x.fault(), id = await x.started(f);
+    await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
+    x.s.now += 24 * HOUR; await x.tick(); // the 24th: only the joined card ends
+    await x.act({ type: "task.start", id: "t1" }); await x.up("t1");
+    const wt = join(x.dir, "t1"); x.put(wt, `.squadrant/evidence/${x.git(wt, "rev-parse", "HEAD")}.json`, '{"green":true}');
+    await x.report("t1"); await x.until(() => x.card("t1").waiting?.kind === "finished");
+    await x.act({ type: "task.done", id: "t1" }); await x.until(() => x.card("t1").stage === "done");
+    await x.tick(301_000); await x.until(() => !!x.heals.get(f)!.merged, "the end of the joined card");
+    expect(existsSync(join(x.dir, "patrol", "2026-12-24.md"))).toBe(false);
+    // Only the report of the 25th has a section for this.
+    x.s.now += 24 * HOUR; x.faults.repaired(x.fault({ what: "another one" }), "reopened it", x.s.now);
+    await x.tick(31_000); await x.tick(31_000);
+    expect(readFileSync(join(x.dir, "patrol", "2026-12-25.md"), "utf-8")).toContain("another one");
+  });
   it("the morning message tells what came after the last one, however long ago that was", async () => {
     const x = world();
     const f = x.fault(), id = await x.started(f);
