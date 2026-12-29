@@ -163,7 +163,7 @@ export function resolveAgentBinDirs(): string[] {
       const resolved = out.trim();
       if (resolved) dirs.push(dirname(resolved));
     } catch {
-      // binary not found on this machine — skip
+      // harmless: binary not found on this machine — skip
     }
   }
   const seen = new Set<string>();
@@ -245,7 +245,7 @@ export function kickstartArgv(target: string, plistChanged: boolean): string[] {
  */
 export function isLinkedWorktreeEntry(entry: string): boolean {
   try { return statSync(join(dirname(entry), "..", ".git")).isFile(); }
-  catch { return false; }
+  catch { /* harmless: no such file: no linked worktree */ return false; }
 }
 
 // `npm i -g` deletes the old package dir before writing the new one; a registered entry that is
@@ -291,9 +291,9 @@ export function tryAcquireDaemonLock(): boolean {
         unlinkSync(lp);
       } else {
         try { process.kill(pid, 0); }
-        catch { unlinkSync(lp); } // ESRCH → process dead, steal the lock
+        catch { /* harmless: its process is gone, so the lock is taken over */ unlinkSync(lp); }
       }
-    } catch { /* read/parse/unlink error — fall through to O_EXCL attempt */ }
+    } catch { /* harmless: read/parse/unlink error — fall through to O_EXCL attempt */ }
   }
 
   // Atomic acquisition: O_EXCL guarantees only one process creates the file.
@@ -304,6 +304,7 @@ export function tryAcquireDaemonLock(): boolean {
       closeSync(fd);
       return true;
     } catch {
+      // harmless: somebody holds it; tried twenty times, then the answer is no
       if (i < 19) {
         // Synchronous sleep: gives the lock-holder time to finish and release.
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
@@ -315,7 +316,7 @@ export function tryAcquireDaemonLock(): boolean {
 
 /** Release the lock written by tryAcquireDaemonLock. */
 export function releaseDaemonLock(): void {
-  try { unlinkSync(daemonLockPath()); } catch { /* already cleaned up */ }
+  try { unlinkSync(daemonLockPath()); } catch { /* harmless: the lock is gone already */ }
 }
 
 interface DaemonDrift {
@@ -391,7 +392,7 @@ export function syncPatrolJob(): void {
   if (process.platform !== "darwin" || isolatedConfigDir()) return;
   const dir = dirname(plistPath());
   let on = true;
-  try { on = patrolOn(loadConfig()); } catch { /* an unreadable config leaves it on */ }
+  try { on = patrolOn(loadConfig()); } catch { /* harmless: an unreadable config leaves it on */ }
   const daemon = existsSync(plistPath()) ? readFileSync(plistPath(), "utf-8") : "";
   const program = parseProgramArgs(daemon);
   const script = program ? join(dirname(program.daemonEntry), "patrol.js") : "";
@@ -427,12 +428,12 @@ function reconcilePlistAndService(drift: DaemonDrift): void {
   if (drift.programChanged) {
     // unload the old instance so bootstrap picks up the new program args
     try { execFileSync("launchctl", ["bootout", drift.target], { stdio: "ignore" }); }
-    catch { /* not loaded */ }
+    catch { /* harmless: it was not loaded */ }
   }
 
   const uid = process.getuid?.() ?? 0;
   try { execFileSync("launchctl", ["bootstrap", `gui/${uid}`, drift.plistPath], { stdio: "ignore" }); }
-  catch { /* already bootstrapped */ }
+  catch { /* harmless: it was loaded already; the health check sees a daemon that does not come up */ }
 }
 
 /**
@@ -472,6 +473,7 @@ function printLoadedService(target: string): string {
   try {
     return execFileSync("launchctl", ["print", target], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
+    // harmless: an error is the answer: it is not loaded
     return "";
   }
 }
@@ -493,6 +495,7 @@ export function getDaemonPid(target: string): number | null {
     const m = out.match(/\bpid\s*=\s*(\d+)/);
     return m ? parseInt(m[1], 10) : null;
   } catch {
+    // harmless: an error is the answer: it is not loaded
     return null;
   }
 }
@@ -712,7 +715,7 @@ export function ensureDaemon(
           "broken right now, run `squadrant heal daemon` to fix it immediately.\n",
         );
       }
-    } catch { /* best-effort diagnostic only */ }
+    } catch { /* harmless: only a hint about another version */ }
     return;
   }
 

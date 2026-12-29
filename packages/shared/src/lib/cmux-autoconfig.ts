@@ -16,6 +16,7 @@ import { ensureSocketAutomation } from "./cmux-config.js";
 import { probeCmuxDaemonDirect, type ProbeVerdict } from "./cmux-probe.js";
 import { readConfigFileSync, writeConfigFileSync } from "./config-io.js";
 import { stateRoot } from "./state-paths.js";
+import { reportDamaged } from "../patrol.js";
 
 /** One-time prompt marker, alongside the daemon state. */
 export function defaultStatePath(): string {
@@ -53,7 +54,8 @@ interface PromptState {
 function readState(path: string): PromptState {
   try {
     return JSON.parse(readConfigFileSync(path)) as { promptedRestart?: boolean };
-  } catch {
+  } catch (e) {
+    reportDamaged("cmux", path, e);
     return {};
   }
 }

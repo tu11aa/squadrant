@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { queueIfCaptainUnreachable } from "../lib/queue-if-unreachable.js";
-import { loadConfig, workspaceTitle, workspaceTitles } from "@squadrant/shared";
+import { reportFault, loadConfig, workspaceTitle, workspaceTitles } from "@squadrant/shared";
 import { currentSenderLabel } from "../lib/sender-label.js";
 import { createCmuxDriver, RuntimeRegistry } from "@squadrant/workspaces";
 import type { RuntimeDriver } from "@squadrant/workspaces";
@@ -118,7 +118,7 @@ export async function runRuntimeSend(
 
   // #1065: a side session's handoff finishes it (it is never auto-resumed after); a queued handoff counts too.
   const finishSide = () => {
-    try { noteSideHandoff(stateRoot, finalProject, from, message); } catch { /* best-effort: never fail the send */ }
+    try { noteSideHandoff(stateRoot, finalProject, from, message); } catch (error) { reportFault({ area: "captains", what: "a side session gave its handoff, and its record does not say so", error, project: finalProject }); /* never fail the send */ }
   };
 
   // R1 (#1098): queue instead of losing the message when the daemon or the captain is down.

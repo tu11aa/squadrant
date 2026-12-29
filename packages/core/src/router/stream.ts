@@ -2,6 +2,7 @@
 import { Transform } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import type { RouterUsage } from "./types.js";
+import { reportFault } from "@squadrant/shared";
 
 function num(v: unknown): number | undefined {
   if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
@@ -76,7 +77,7 @@ function scan(bufRef: { value: string }, acc: RouterUsage): boolean {
         try {
           if (absorb(JSON.parse(payload), acc)) saw = true;
         } catch {
-          /* non-JSON keep-alive */
+          /* harmless: a line that only keeps the connection open */
         }
       }
     }
@@ -112,8 +113,8 @@ export function createUsageTee(
       if (sawUsage) {
         try {
           onUsage(acc);
-        } catch {
-          /* best-effort */
+        } catch (error) {
+          reportFault({ area: "router", what: "the use of a model could not be counted", error });
         }
       }
       cb();

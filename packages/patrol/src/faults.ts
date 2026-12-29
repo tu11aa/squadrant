@@ -2,7 +2,7 @@
 // is one record, so the list grows by faults, not by runs.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { patrolRoot, writeFileAtomicSync, type Fault, type FaultEntry, type FaultEvidence } from "@squadrant/shared";
+import { patrolRoot, reportDamaged, writeFileAtomicSync, type Fault, type FaultEntry, type FaultEvidence } from "@squadrant/shared";
 import { faultId, kindOf, placeOf } from "./fingerprint.js";
 import { countsAtOnce } from "./rules.js";
 
@@ -13,9 +13,10 @@ const ID = /^f-[0-9a-f]{10}$/;
 
 export interface Extra { lines?: string[]; version?: string }
 
-const readJson = <T>(file: string): T | undefined => { try { return JSON.parse(readFileSync(file, "utf-8")) as T; } catch { return undefined; } };
-
 export function createFaults(stateRoot: string) {
+  const readJson = <T>(file: string): T | undefined => {
+    try { return JSON.parse(readFileSync(file, "utf-8")) as T; } catch (e) { reportDamaged("patrol", file, e, { stateRoot }); return undefined; }
+  };
   const dir = join(patrolRoot(stateRoot), "faults");
   const file = (id: string) => join(dir, `${id}.json`);
   const evidenceDir = (id: string) => join(patrolRoot(stateRoot), "evidence", id);
@@ -43,14 +44,14 @@ export function createFaults(stateRoot: string) {
     get,
     all(): Fault[] {
       let names: string[];
-      try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { return []; }
+      try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* harmless: no fault was recorded yet */ return []; }
       return names.flatMap((n) => readJson<Fault>(join(dir, n)) ?? []);
     },
     /** Newest first. */
     evidence(id: string): FaultEvidence[] {
       if (!ID.test(id)) return [];
       let names: string[];
-      try { names = readdirSync(evidenceDir(id)).sort().reverse(); } catch { return []; }
+      try { names = readdirSync(evidenceDir(id)).sort().reverse(); } catch { /* harmless: this fault has no evidence folder yet */ return []; }
       return names.flatMap((n) => readJson<FaultEvidence>(join(evidenceDir(id), n)) ?? []);
     },
     /** One occurrence. */
@@ -71,6 +72,7 @@ export function createFaults(stateRoot: string) {
       const often = f.times.filter((t) => t > e.at - DAY_MS && t <= e.at).length >= 3;
       const counts = countsAtOnce(e) || often;
       // What is worth a look is no fault, however often it comes.
+      if (e.look) f.look = e.look;
       const open = e.look ? "look" as const : "fault" as const;
       if (f.state === "ignored") {
         if (f.count >= Math.max(f.ignored!.count * 2, f.ignored!.count + 3)) {
@@ -85,7 +87,7 @@ export function createFaults(stateRoot: string) {
         }
       } else if (f.state === "seen" && e.look) {
         f.state = "look";
-        f.history.push({ at: e.at, text: "worth a look: many cards hear the same" });
+        f.history.push({ at: e.at, text: e.look === "line" ? "worth a look: the same line in the log 500 times or more in a day" : "worth a look: many cards hear the same" });
       } else if (f.state === "seen" && counts) {
         f.state = "fault";
         f.history.push({ at: e.at, text: countsAtOnce(e) ? "a fault at the first time" : "a fault: three times within 24 hours" });

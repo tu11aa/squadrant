@@ -7,6 +7,7 @@
 //  - `-c` resume is project-wide, so a persisted session id is the only safe resume.
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { reportDamaged } from "@squadrant/shared";
 
 export interface CaptainAddress {
   /** The agent that was ACTUALLY launched (post `--agent` override). */
@@ -28,7 +29,8 @@ export function readCaptainAddress(stateRoot: string, project: string): CaptainA
   try {
     const parsed = JSON.parse(readFileSync(captainRecordPath(stateRoot, project), "utf-8")) as CaptainAddress;
     return parsed && typeof parsed.agent === "string" ? parsed : null;
-  } catch {
+  } catch (e) {
+    reportDamaged("captains", captainRecordPath(stateRoot, project), e, { project, stateRoot });
     return null;   // absent or malformed both mean "no recorded address"
   }
 }
@@ -41,7 +43,7 @@ export function writeCaptainAddress(stateRoot: string, project: string, addr: Ca
 
 /** realpath when it resolves, the input otherwise (a not-yet-existing dir is not fatal). */
 export function realpathOrSelf(p: string): string {
-  try { return realpathSync(p); } catch { return p; }
+  try { return realpathSync(p); } catch { /* harmless: a path that is not there is used as it is */ return p; }
 }
 
 /** True when both paths name the same directory after realpath normalization. */

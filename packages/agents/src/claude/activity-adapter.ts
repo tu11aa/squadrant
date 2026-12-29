@@ -12,6 +12,7 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { projectForPath } from "@squadrant/core";
+import { reportFault } from "@squadrant/shared";
 import type { ActivitySink, FileSignal, FloorVerdict, IdentitySignal, SessionActivityAdapter } from "@squadrant/core";
 import type { RuntimeLivenessRecord } from "@squadrant/shared";
 import { CLAUDE_SESSIONS_DIR } from "./registry.js";
@@ -38,7 +39,7 @@ export type SessionFileParse =
 /** Not a gate failure: a file in the sessions dir that is not a Claude session (e.g. squadrantd's own peer entry). */
 export const NOT_A_SESSION = "not a session";
 
-const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+const safeRealpath = (p: string): string => { try { return realpathSync(p); } catch { /* harmless: a path that is not there is used as it is */ return p; } };
 
 
 /**
@@ -50,7 +51,7 @@ export function parseClaudeSessionFile(fileName: string, raw: string, now: numbe
   const m = /^(\d+)\.json$/.exec(fileName);
   if (!m) return { ok: false, reason: "not a <pid>.json file" };
   let j: Record<string, unknown>;
-  try { j = JSON.parse(raw) as Record<string, unknown>; } catch { return { ok: false, reason: "torn write" }; }
+  try { j = JSON.parse(raw) as Record<string, unknown>; } catch { /* harmless: Claude may be writing it now; poll() tells of one that stays so */ return { ok: false, reason: "torn write" }; }
   if (j.kind === "daemon" || j.kind === "daemon-worker") return { ok: false, reason: NOT_A_SESSION };
   const identity = typeof j.sessionId === "string" && typeof j.procStart === "string"
     ? { agent: "claude", sessionId: j.sessionId, pid: parseInt(m[1], 10), procStart: normStart(j.procStart) }
@@ -99,11 +100,11 @@ function psField(field: "lstart" | "command", pid: number): string | undefined {
     // a +07:00 machine read every live captain as "reused"). TZ=UTC makes the two comparable.
     const out = execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000, env: { ...process.env, TZ: "UTC" } }).trim();
     return out || undefined;
-  } catch { return undefined; }
+  } catch { /* harmless: a process that has ended has no such field */ return undefined; }
 }
 
 function pidExists(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+  try { process.kill(pid, 0); return true; } catch (e) { /* harmless: an error is the answer: the process is gone */ return (e as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
 /** Two `lstart`-style strings (both UTC) name the same process instance. Unparsable ⇒ "same": never invent a death. */
@@ -157,6 +158,8 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
   private timer?: NodeJS.Timeout;
   private lastError: string | null = null;
   private gateReasons = new Map<string, string>();
+  /** The text that could not be parsed at the last poll, by file. */
+  private torn = new Map<string, string>();
   /** `<pid>:<procStart>` → role from argv. A process's argv never changes, so ps runs once per process. */
   private roles = new Map<string, "captain" | "crew" | undefined>();
   private readonly d: Required<Omit<ClaudeActivityAdapterDeps, "log">> & { log?: (m: string) => void };
@@ -206,22 +209,29 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
     for (const f of files) {
       if (!/^\d+\.json$/.test(f)) continue;
       let raw: string;
-      try { raw = this.d.readFile(f); } catch { continue; }
+      try { raw = this.d.readFile(f); } catch { /* harmless: its session ended since the folder was listed */ continue; }
       const parsed = parseClaudeSessionFile(f, raw, now);
       const pid = parseInt(f, 10);
       pids.add(pid);
       // A dead process's leftover file says nothing live, and must not lend its pid to a pane (cheap kill(pid,0)).
       if (this.d.probe(pid, null) === "dead") continue;
       if (!parsed.ok) {
+        // Damaged for good when the same text is there at the next poll.
+        if (parsed.reason === "torn write" && this.torn.get(f) === raw) reportFault({ area: "agents", what: "a session file of Claude cannot be parsed", first: false, once: f });
+        if (parsed.reason === "torn write") this.torn.set(f, raw);
+        // A session of the SDK has no status at all, and that is no news.
+        if (parsed.reason.startsWith('unrecognised status "')) reportFault({ area: "agents", what: `a session file of Claude has an ${parsed.reason}`, first: true, once: parsed.reason });
         if (parsed.reason !== "torn write" && parsed.reason !== NOT_A_SESSION) this.gateReasons.set(f, parsed.reason);
         // Hook fallback keeps the floor: the pid + start time are still good when the status is not (#1186 F5).
         if (parsed.identity) sink.applyIdentity(parsed.identity);
         continue;
       }
       this.gateReasons.delete(f);
+      this.torn.delete(f);
       if (sink.applyFile(parsed.signal) === "unbound") this.discover(parsed.signal, parsed.cwd);
     }
     for (const f of [...this.gateReasons.keys()]) if (!files.includes(f)) this.gateReasons.delete(f);
+    for (const f of [...this.torn.keys()]) if (!files.includes(f)) this.torn.delete(f);
     for (const k of [...this.roles.keys()]) if (!pids.has(parseInt(k, 10))) this.roles.delete(k);
     sink.sweep(now, this.d.probe);
   }
@@ -281,9 +291,9 @@ export function readClaudeLiveness(
   for (const f of files) {
     if (!/^\d+\.json$/.test(f)) continue;
     let raw: string;
-    try { raw = readFile(f); } catch { continue; }
+    try { raw = readFile(f); } catch { /* harmless: its session ended since the folder was listed */ continue; }
     let j: { cwd?: unknown; sessionId?: unknown; procStart?: unknown };
-    try { j = JSON.parse(raw); } catch { continue; }
+    try { j = JSON.parse(raw); } catch { /* harmless: Claude may be writing it now; the poll above tells of one that stays so */ continue; }
     if (typeof j.cwd !== "string" || typeof j.sessionId !== "string") continue;
     const pid = parseInt(f, 10);
     if (probe(pid, typeof j.procStart === "string" ? normStart(j.procStart) : null) !== "alive") continue;

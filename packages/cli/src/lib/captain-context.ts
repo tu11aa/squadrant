@@ -7,6 +7,7 @@ import { readClaudeContext } from "@squadrant/core";
 import type { ContextMeter } from "@squadrant/core";
 import { captainSessionDirs, readCaptainSessionRegistry } from "./captain-session-registry.js";
 import type { CaptainSessionRecord } from "./handoff-facts.js";
+import { reportPart } from "./cli-failure.js";
 
 /** Newest registered claude captain session for `project` whose transcript exists, else null. */
 export function captainSession(project: string): CaptainSessionRecord | null {
@@ -16,7 +17,8 @@ export function captainSession(project: string): CaptainSessionRecord | null {
       .filter((r) => r.agent === "claude" && r.transcriptPath && fs.existsSync(r.transcriptPath))
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
     return newest ?? null;
-  } catch {
+  } catch (error) {
+    reportPart("captains", "the session of a captain could not be looked up", error, { project });
     return null;
   }
 }
@@ -33,7 +35,8 @@ export function captainResumeSessionId(project: string, sideSessionIds: Readonly
     return readCaptainSessionRegistry(...captainSessionDirs(project, proj?.spokeVault))
       .filter((r) => r.agent === "claude" && !sideSessionIds.has(r.sessionId) && r.transcriptPath && fs.existsSync(r.transcriptPath))
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0]?.sessionId;
-  } catch {
+  } catch (error) {
+    reportPart("captains", "the session of a captain could not be looked up, so it starts a new one", error, { project });
     return undefined;
   }
 }

@@ -259,6 +259,7 @@ export function globalClaudeHooksInstalled(settingsPath = isolatedClaudeSettings
         (m?.matcher ?? "") === (matcher ?? "") && Array.isArray(m?.hooks) && m.hooks.some((h) => isInstalledHookCommand(h?.command, sub)));
     });
   } catch {
+    // harmless: the installer says in the log that it cannot be read, and the crew gets its own hooks
     return false;
   }
 }
@@ -464,6 +465,7 @@ function isCustomUpstream(baseUrl: unknown): boolean {
   try {
     return new URL(baseUrl).hostname.toLowerCase() !== "api.anthropic.com";
   } catch {
+    // harmless: not a URL, which the config check shows
     return false;
   }
 }

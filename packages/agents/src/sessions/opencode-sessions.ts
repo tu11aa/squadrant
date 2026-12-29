@@ -9,7 +9,7 @@
 // and are intentionally out of scope for this command.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { stateRoot as defaultStateRoot } from "@squadrant/shared";
+import { reportDamaged, stateRoot as defaultStateRoot } from "@squadrant/shared";
 import type { AgentSession } from "../drivers/types.js";
 
 
@@ -36,7 +36,7 @@ export function listOpencodeSessions(deps: OpencodeSessionListDeps = {}): AgentS
   try {
     projects = readdir(stateRoot);
   } catch {
-    return []; // no state dir yet — nothing recorded
+    return []; // harmless: no state dir yet — nothing recorded
   }
 
   const out: AgentSession[] = [];
@@ -44,7 +44,8 @@ export function listOpencodeSessions(deps: OpencodeSessionListDeps = {}): AgentS
     let rec: CaptainRecord;
     try {
       rec = JSON.parse(readFile(join(stateRoot, project, "captain.json"))) as CaptainRecord;
-    } catch {
+    } catch (e) {
+      reportDamaged("captains", join(stateRoot, project, "captain.json"), e, { project, stateRoot });
       continue; // absent or malformed both mean "no recorded captain"
     }
     if (!rec || rec.agent !== "opencode") continue;

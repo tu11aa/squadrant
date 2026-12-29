@@ -4,7 +4,7 @@ import {
   rmSync, statSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { reportFault, TERMINAL_STATES } from "@squadrant/shared";
+import { reportDamaged, reportFault, TERMINAL_STATES } from "@squadrant/shared";
 import type { TaskRecord } from "@squadrant/shared";
 
 export interface Store {
@@ -124,14 +124,14 @@ export function createStore(root: string): Store {
         .filter((n) => n.endsWith(".json"))
         .map((n) => {
           try { return JSON.parse(readFileSync(join(d, n), "utf-8")) as unknown; }
-          catch { return undefined; }
+          catch (e) { reportDamaged("crews", join(d, n), e, { stateRoot: root }); return undefined; }
         })
         .filter(isTaskRecord);
     },
     listAll() {
       if (!existsSync(root)) return [];
       return readdirSync(root)
-        .filter((p) => { try { return statSync(join(root, p)).isDirectory(); } catch { return false; } })
+        .filter((p) => { try { return statSync(join(root, p)).isDirectory(); } catch { /* harmless: the folder is gone since it was listed */ return false; } })
         .flatMap((p) => this.list(p));
     },
     quarantine(project, id) {

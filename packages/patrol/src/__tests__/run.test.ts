@@ -152,6 +152,31 @@ describe("one run", () => {
     expect(patrolStatus({ stateRoot: root, on: true, everyMinutes: 30, faults: createFaults(root).all().map((x) => withHeal(x, undefined)), limits: { healers: 1, perDay: 5 } })).toMatchObject({ open: 0, seen: 0, look: 1 });
   });
 
+  it("a repair that is done again and again is a fault, another line that repeats only worth a look", async () => {
+    const at = () => new Date(now).toISOString();
+    const log = (n: number, line: (i: number) => string) => fs.appendFileSync(deps.daemonLog, Array.from({ length: n }, (_, i) => `${line(i)}\n`).join(""));
+    log(1, () => "before the first look");
+    await step();
+    log(19, (i) => `[squadrant-cli] ${at()} restart-trigger action=plist-write (no restart) pid=${i}`);
+    log(499, (i) => `[squadrantd] ${at()} captain-channel: no session for project ${i}, falling back to pane`);
+    await step();
+    expect(faults()).toEqual([]);
+    log(3, (i) => `[squadrant-cli] ${at()} restart-trigger action=plist-write (no restart) pid=${i}`);
+    log(3, (i) => `[squadrantd] ${at()} captain-channel: no session for project ${i}, falling back to pane`);
+    await step();
+    await step();
+    expect(faults()).toEqual(["daemon fault 1", "daemon look 1"]);
+    expect(createFaults(root).all().map((f) => f.title).sort()).toEqual([
+      "the same log line 500 times within 24 hours: captain-channel: no session for project #, falling back to pane",
+      "the same repair 20 times within 24 hours: restart-trigger action=plist-write (no restart) pid=#",
+    ]);
+    // The next day it counts from the start, and it is the same record.
+    now += 24 * 60 * MIN;
+    log(20, (i) => `[squadrant-cli] ${at()} restart-trigger action=plist-write (no restart) pid=${i}`);
+    await step();
+    expect(faults()).toEqual(["daemon fault 2", "daemon look 1"]);
+  });
+
   it("tells a project's captain of a hung crew, once", async () => {
     crews = [{ id: "c1", name: "login", project: "flat", provider: "claude", mode: "interactive", state: "working", task: "x", createdAt: 0, lastHeartbeat: now - 90 * MIN, lastEvent: "x", heartbeatBudgetMs: 1, attempts: [] }];
     await step();

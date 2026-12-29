@@ -85,7 +85,7 @@ export const shutdownCommand = new Command("shutdown")
               await squadrantdCall({ kind: "event", project: proj, event: { type: "task.cancelled", id: task.id, reason: "captain shutdown" } });
             }
           }
-        } catch { /* best-effort — daemon miss must not block workspace close */ }
+        } catch { /* harmless: best-effort — daemon miss must not block workspace close */ }
       }
       for (const ws of squadrantWorkspaces) {
         try {
@@ -124,7 +124,7 @@ export const shutdownCommand = new Command("shutdown")
           await squadrantdCall({ kind: "event", project, event: { type: "task.cancelled", id: task.id, reason: "captain shutdown" } });
         }
       }
-    } catch { /* best-effort — daemon miss must not block workspace close */ }
+    } catch { /* harmless: best-effort — daemon miss must not block workspace close */ }
 
     const { failed } = await closeMatching(
       runtime,

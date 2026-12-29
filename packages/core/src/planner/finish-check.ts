@@ -55,7 +55,7 @@ async function baseOf(cwd: string, named?: string): Promise<{ name?: string; ahe
     return undefined;
   };
   if (named) return ahead(named);
-  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* none */ }
+  try { const b = (JSON.parse(readFileSync(join(cwd, ".squadrant", "verify.json"), "utf-8")) as { base?: unknown }).base; if (typeof b === "string" && b) { const hit = await ahead(b); if (hit) return hit; } } catch { /* harmless: a repository without this file names no base */ }
   const all = await Promise.all([...new Set([await defaultBranch(cwd), ...SHARED].filter((x): x is string => !!x))].map(ahead));
   const [near, next] = all.filter((x) => !!x).sort((a, b) => a.ahead - b.ahead);
   return near && next?.ahead === near.ahead ? { ahead: near.ahead } : near;
@@ -199,7 +199,7 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
     if (claim.prText) {
       const path = resolve(top, claim.prText);
       let title = "";
-      try { title = readFileSync(path, "utf-8").split("\n")[0].trim(); } catch { missing.push(`The pull request text ${path} cannot be read.`); }
+      try { title = readFileSync(path, "utf-8").split("\n")[0].trim(); } catch { /* harmless: the refusal says it to the session */ missing.push(`The pull request text ${path} cannot be read.`); }
       if (title) check.prText = path;
       else if (existsSync(path)) missing.push(`The pull request text ${path} has no title in its first line.`);
     } else if (i.workflow && !open && !(pr?.state === "merged" && pr.head === sha)) missing.push("No text for the pull request. Write a file with the title in the first line and the body below it, outside the worktree, and pass it as prText. Other people may read it.");

@@ -19,7 +19,7 @@ function tightenModeSync(p: string, expectedMode: number): void {
       }
     }
   } catch {
-    // Ignore errors (e.g., EPERM)
+    // harmless: a file system without modes, or a file of another user; the config still works
   }
 }
 
@@ -71,6 +71,6 @@ export function migrateConfigPermsSync(): void {
       }
     }
   } catch {
-    // Ignore
+    // harmless: the modes are tightened again at the next start
   }
 }

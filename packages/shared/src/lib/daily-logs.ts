@@ -85,6 +85,7 @@ export function getGitCommitsInRange(projectPath: string, since: string, until?:
     if (!output) return [];
     return output.split("\n").map((l) => l.trim()).filter(Boolean);
   } catch {
+    // harmless: a folder that is no repository has no commits
     return [];
   }
 }
@@ -102,6 +103,7 @@ export function getMergedPRsInRange(projectPath: string, since: string, until?: 
     if (!output) return [];
     return output.split("\n").map((l) => l.trim()).filter(Boolean);
   } catch {
+    // harmless: a folder that is no repository has no merges
     return [];
   }
 }

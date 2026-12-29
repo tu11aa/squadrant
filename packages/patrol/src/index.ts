@@ -3,6 +3,7 @@ export * from "./rules.js";
 export * from "./faults.js";
 export * from "./list.js";
 export * from "./refusals.js";
+export * from "./repeats.js";
 export * from "./sources.js";
 export * from "./hanging.js";
 export * from "./crew-hang.js";

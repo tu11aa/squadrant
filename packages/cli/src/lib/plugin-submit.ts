@@ -23,6 +23,7 @@ export async function pluginSubmitViaDaemon(
     const r = await call({ kind: "plugin-submit", target, text, label, ...(waitAnsweringMs ? { waitAnsweringMs } : {}) }, { timeoutMs });
     return (r as { sent?: boolean } | undefined)?.sent === true ? "sent" : "typed-ok";
   } catch (e) {
+    // harmless: the answer says whether it may be typed instead
     return isDeliveryUnknownError(e) ? "unknown" : "typed-ok";
   }
 }

@@ -502,8 +502,8 @@ export function createDaemon(deps: DaemonDeps) {
       const synthEvent: ControlEvent = { type: "task.warn", id: fresh.id, message };
       try {
         const p = deps.notify({ project: fresh.project, message, record: store.get(fresh.project, fresh.id) ?? fresh, event: synthEvent });
-        if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-      } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
+        if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+      } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
     };
 
     if (!deps.resendFirstTurn) {
@@ -522,7 +522,7 @@ export function createDaemon(deps: DaemonDeps) {
       // The reducer's task.first-turn.confirmed path is itself idempotent
       // (first occurrence only — #470), so calling it here is safe even if the
       // resend's own hook confirmation raced ahead of us.
-      try { await applyEvent(fresh.project, { type: "task.first-turn.confirmed", id: fresh.id }); } catch { /* best-effort */ }
+      try { await applyEvent(fresh.project, { type: "task.first-turn.confirmed", id: fresh.id }); } catch (error) { reportFault({ area: "crews", what: "a crew's first message arrived, and its record does not say so", error, project: fresh.project, task: fresh.id }); }
       fireNotify(`🔁 CREW FIRST-TURN AUTO-RESENT ${tag}: first turn had not landed after ${Math.round(undeliveredMs / 1000)}s — re-sent automatically.`);
     } else {
       reportFault({ area: "messages", what: "a crew's first message did not arrive, and sending it again failed", ...(error ? { error } : {}), project: fresh.project, task: fresh.id, first: true });
@@ -538,7 +538,7 @@ export function createDaemon(deps: DaemonDeps) {
           // and a pointer. Launchers and the cross-project notice get `full`, which
           // still carries the whole brief. Only a recorded brief is shrunk: if the
           // mailbox write failed, the record keeps the text rather than lose it.
-          const briefSeq = deps.recordDispatch ? await deps.recordDispatch(req.record).catch(() => undefined) : undefined;
+          const briefSeq = deps.recordDispatch ? await deps.recordDispatch(req.record).catch(() => /* harmless: the brief is on the crew's record as well */ undefined) : undefined;
           const full: TaskRecord = briefSeq !== undefined ? { ...req.record, briefSeq } : req.record;
           const record: TaskRecord = briefSeq !== undefined ? { ...full, task: taskTitle(full.task) } : full;
           store.put(record);
@@ -551,8 +551,8 @@ export function createDaemon(deps: DaemonDeps) {
             if (deps.notify) {
               try {
                 const r = deps.notify({ project: record.project, message: msg, record: full, event: { type: "task.started", id: record.id } });
-                if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => {});
-              } catch { /* swallowed — flaky notifier must not break dispatch */ }
+                if (r && typeof (r as Promise<void>).catch === "function") (r as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+              } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
             }
           }
           // A launch that throws settles the task failed. Pushed like any other
@@ -617,7 +617,7 @@ export function createDaemon(deps: DaemonDeps) {
           })();
           if (flightKey) {
             eventsInFlight.set(flightKey, run);
-            void run.then(() => eventsInFlight.delete(flightKey), () => eventsInFlight.delete(flightKey));
+            void run.then(() => eventsInFlight.delete(flightKey), () => /* harmless: only a cleanup; the failure goes to whoever sent the event */ eventsInFlight.delete(flightKey));
           }
           return run;
         }
@@ -711,8 +711,8 @@ export function createDaemon(deps: DaemonDeps) {
               if (deps.notify) {
                 try {
                   const p = deps.notify({ project: r.project, message, record: r, event: { type: "task.progress", id: r.id } as any });
-                  if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-                } catch {}
+                  if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+                } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
               }
             }
           }
@@ -756,8 +756,8 @@ export function createDaemon(deps: DaemonDeps) {
                 if (deps.notify) {
                   try {
                     const p = deps.notify({ project: r.project, message: msg, record: r, event: synthEvent });
-                    if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-                  } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
+                    if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+                  } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
                 }
               }
             } else {
@@ -773,10 +773,10 @@ export function createDaemon(deps: DaemonDeps) {
                 try {
                   const p = deps.notify({ project: r.project, message: msg, record: cancelled, event: synthEvent });
                   if (p && typeof (p as Promise<void>).catch === "function") {
-                    (p as Promise<void>).catch(() => {});
+                    (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
                   }
                 } catch {
-                  // swallowed — a flaky notifier must never trip the sweep
+                  // harmless: the delivery itself tells of a notice it cannot write
                 }
               }
               continue; // #378: skip remaining sweep body — stale `r` must not clobber just-written terminal state
@@ -818,8 +818,8 @@ export function createDaemon(deps: DaemonDeps) {
               const synthEvent: ControlEvent = { type: "task.blocked", id: r.id, reason: "renudge", question: r.question ?? "" };
               try {
                 const p = deps.notify({ project: r.project, message, record: r, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-              } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
+                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+              } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
             }
           }
         }
@@ -884,8 +884,8 @@ export function createDaemon(deps: DaemonDeps) {
             if (message) {
               try {
                 const p = deps.notify({ project: r.project, message, record: r, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-              } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
+                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+              } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
             }
           }
         }
@@ -922,8 +922,8 @@ export function createDaemon(deps: DaemonDeps) {
               const message = `CREW QUIET ${tag}: working ~${mins}min with no tool activity — likely deep thinking (no reply expected yet).`;
               try {
                 const p = deps.notify({ project: r.project, message, record: r, event: synthEvent });
-                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => {});
-              } catch { /* swallowed — a flaky notifier must never trip the sweep */ }
+                if (p && typeof (p as Promise<void>).catch === "function") (p as Promise<void>).catch(() => { /* harmless: the delivery itself tells of a notice it cannot write */ });
+              } catch { /* harmless: the delivery itself tells of a notice it cannot write */ }
             }
             continue;
           }

@@ -134,7 +134,7 @@ export function createStatusObserver(opts: StatusObserverOpts): StatusObserver {
     try {
       mkdirSync(opts.dir, { recursive: true });
       let size = 0;
-      try { size = statSync(logPath).size; } catch { /* no file yet */ }
+      try { size = statSync(logPath).size; } catch { /* harmless: no file yet */ }
       if (size >= INCIDENT_LOG_MAX_BYTES) {
         renameSync(logPath, prevLogPath);
         // Re-state what is still open so a rebuild never needs more than the last two files.
@@ -257,14 +257,14 @@ export function createStatusObserver(opts: StatusObserverOpts): StatusObserver {
 
   function readLog(path: string): { event: string; incident: Incident }[] {
     let raw = "";
-    try { raw = readFileSync(path, "utf8"); } catch { return []; }
+    try { raw = readFileSync(path, "utf8"); } catch { /* harmless: there is no log yet */ return []; }
     const out: { event: string; incident: Incident }[] = [];
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       try {
         const r = JSON.parse(line);
         if ((r.event === "open" || r.event === "close") && r.incident?.key) out.push(r);
-      } catch { /* bad line: skipped, never fatal */ }
+      } catch { /* harmless: Patrol tells of a damaged line in this file */ }
     }
     return out;
   }

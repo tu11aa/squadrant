@@ -52,6 +52,7 @@ export function createObsidianDriver(scope: WorkspaceScope): WorkspaceDriver {
         await fs.access(resolveInRoot(root, rel));
         return true;
       } catch {
+        // harmless: an error is the answer: it is not there
         return false;
       }
     },
@@ -60,6 +61,7 @@ export function createObsidianDriver(scope: WorkspaceScope): WorkspaceDriver {
       try {
         return await fs.readdir(resolveInRoot(root, rel));
       } catch {
+        // harmless: a folder that is not there has nothing in it
         return [];
       }
     },

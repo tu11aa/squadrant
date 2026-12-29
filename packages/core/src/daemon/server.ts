@@ -227,7 +227,7 @@ export function createServer(
       // A client arriving within the 5s window defuses any pending gate timer.
       cancelPromotionsFor(frame.taskId);
       // Immediately ack the attach so the client knows it's live.
-      try { conn.write(encodeFrame({ type: "reattached", taskId: frame.taskId })); } catch { /* ignore */ }
+      try { conn.write(encodeFrame({ type: "reattached", taskId: frame.taskId })); } catch { /* harmless: the client is gone already */ }
     },
     onAttachInbound: (_conn, frame) => {
       const f = frame as AttachInbound;

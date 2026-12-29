@@ -1,5 +1,6 @@
 import type { RuntimeDriver, PaneRef } from "../runtimes/types.js";
 import { DeferDelivery, SubmitUnconfirmed } from "@squadrant/core";
+import { reportFault } from "@squadrant/shared";
 
 /**
  * #332: daemon-side cmux access. The daemon (a launchd process, NOT a cmux
@@ -22,22 +23,24 @@ export class DaemonCmux {
       await this.driver.sendToSurface(surface, text, opts);
     } catch (e) {
       if (e instanceof DeferDelivery || e instanceof SubmitUnconfirmed) throw e;
+      // The caller goes on as if it was sent.
+      reportFault({ area: "cmux", what: "a text was not put into a pane, and is lost", error: e, first: true });
     }
   }
 
   async listSurfaces(workspaceId: string): Promise<PaneRef[]> {
     try { return await this.driver.listSurfaces(workspaceId); }
-    catch { return []; }
+    catch { /* harmless: the driver tells of cmux itself; a workspace that is gone has no tabs */ return []; }
   }
 
   async readScreen(ref: string): Promise<string | null> {
     try { return await this.driver.readScreen(ref); }
-    catch { return null; }
+    catch { /* harmless: null says that the screen cannot be read */ return null; }
   }
 
   async readPaneScreen(pane: PaneRef): Promise<string | null> {
     try { return await this.driver.readPaneScreen(pane); }
-    catch { return null; }
+    catch { /* harmless: null says that the screen cannot be read */ return null; }
   }
 
   async findWorkspaceId(name: string | readonly string[]): Promise<string | null> {
@@ -45,12 +48,13 @@ export class DaemonCmux {
       const ref = await this.driver.status(name);
       return ref?.id ?? null;
     } catch {
+      // harmless: null says that there is no such workspace now
       return null;
     }
   }
 
   async isAvailable(): Promise<boolean> {
     try { await this.driver.listSurfaces(""); return true; }
-    catch { return false; }
+    catch { /* harmless: an error is the answer: cmux is not reached */ return false; }
   }
 }

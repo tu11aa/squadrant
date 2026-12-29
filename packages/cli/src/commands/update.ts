@@ -14,11 +14,12 @@ import {
   fetchLatestRelease,
   isNewerVersion,
   isBelowMinSafe,
+  reportFault,
   stateRoot,
   type InstallManager,
   type ReleaseInfo,
 } from "@squadrant/shared";
-import type { ComponentHealth } from "@squadrant/core";
+import { isOnline, type ComponentHealth } from "@squadrant/core";
 import { queryHealth } from "./health-view.js";
 import { createDevelopBuilder, shortCommit, type BuildExec, type DevelopBuilder } from "../lib/develop-build.js";
 
@@ -93,26 +94,31 @@ export interface UpdateDeps {
   now: () => number;
   out: (line: string) => void;
   err: (line: string) => void;
+  /** An update that failed after it began. A refusal is none. */
+  failed?: (what: string, error?: unknown) => void;
 }
 
 export interface UpdateOpts { check?: boolean; dryRun?: boolean; force?: boolean; to?: string; develop?: boolean }
+
+const NOT_INSTALLED = "the new version could not be installed";
 
 type ReadyPlan = Extract<UpdatePlan, { ok: true }>;
 
 /** Installs, checks the installed version, restarts the daemon. False (and the reason on `err`) at the first step that fails. */
 function applyPlan(plan: ReadyPlan, expected: string, d: UpdateDeps): boolean {
   d.out(`installing squadrant ${expected}: ${plan.install.join(" ")}`);
-  try { d.exec(plan.install); } catch (e) { d.err(`update: install failed: ${(e as Error).message}`); return false; }
+  try { d.exec(plan.install); } catch (e) { d.err(`update: install failed: ${(e as Error).message}`); d.failed?.(NOT_INSTALLED, e); return false; }
 
   let installed = "";
-  try { installed = d.exec(plan.verify).trim(); } catch (e) { d.err(`update: could not run the installed squadrant: ${(e as Error).message}`); return false; }
+  try { installed = d.exec(plan.verify).trim(); } catch (e) { d.err(`update: could not run the installed squadrant: ${(e as Error).message}`); d.failed?.("the installed version does not run", e); return false; }
   if (installed.split("\n")[0].trim() !== expected) {
     d.err(`update: installed binary reports "${installed}", expected ${expected} — daemon NOT restarted. Check which squadrant is first on PATH.`);
+    d.failed?.("another squadrant is first on PATH after an update");
     return false;
   }
   d.out(`✔ installed ${installed}`);
 
-  try { d.exec(plan.heal); } catch (e) { d.err(`update: heal daemon failed: ${(e as Error).message}`); return false; }
+  try { d.exec(plan.heal); } catch (e) { d.err(`update: heal daemon failed: ${(e as Error).message}`); d.failed?.("the daemon could not be put on the new version", e); return false; }
   d.out(`✔ daemon restarted on ${expected}`);
   return true;
 }
@@ -140,7 +146,7 @@ async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number
   }
 
   let commit: string;
-  try { commit = d.develop.newest(); } catch (e) { d.err(`update: could not look up develop: ${(e as Error).message} — nothing was installed`); return 1; }
+  try { commit = d.develop.newest(); } catch (e) { d.err(`update: could not look up develop: ${(e as Error).message} — nothing was installed`); d.failed?.("the newest develop could not be looked up", e); return 1; }
   const short = shortCommit(commit);
   if (d.current.endsWith(`-dev.g${short}`)) { d.out(`already on develop ${short} (${d.current})`); return 0; }
 
@@ -161,7 +167,7 @@ async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number
   try {
     version = d.develop.build(commit);
     previous = d.develop.packInstalled(d.current);
-  } catch (e) { d.err(`update: could not build develop ${short}: ${(e as Error).message} — nothing was installed`); return 1; }
+  } catch (e) { d.err(`update: could not build develop ${short}: ${(e as Error).message} — nothing was installed`); d.failed?.("the newest develop could not be built", e); return 1; }
 
   // Asked again: a crew can start while the build runs.
   health = await d.health();
@@ -175,6 +181,7 @@ async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number
       return 0;
     }
     d.err("update: the daemon did not answer within 15 s of the restart");
+    d.failed?.("the daemon did not answer on the new version");
   }
 
   d.err(`update: ${version} does not work here — putting ${d.current} back`);
@@ -183,6 +190,7 @@ async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number
     d.out(`✔ back on ${d.current}`);
   } else {
     d.err(`update: could not put ${d.current} back. Run: ${back.install.join(" ")} && ${back.heal.join(" ")}`);
+    d.failed?.("the version before could not be put back");
   }
   return 1;
 }
@@ -224,6 +232,16 @@ export async function runUpdate(opts: UpdateOpts, d: UpdateDeps): Promise<number
   return 0;
 }
 
+/** The update, and what failed of it to Patrol. npm and git print why to the terminal, so the error itself does not say that there is no network. */
+export async function updateAndTell(opts: UpdateOpts, d: UpdateDeps, online: () => Promise<boolean> = isOnline): Promise<number> {
+  const failures: { what: string; error?: unknown }[] = [];
+  const code = await runUpdate(opts, { ...d, failed: (what, error) => failures.push({ what, error }) });
+  // A version that somebody typed may not exist: npm says so in the terminal, and it is no fault.
+  if (opts.to && failures[0]?.what === NOT_INSTALLED) return code;
+  if (failures.length && (await online())) for (const f of failures) reportFault({ area: "update", ...f, first: true, outside: true });
+  return code;
+}
+
 export const updateCommand = new Command("update")
   .description("Install the latest squadrant, restart the daemon on it, list captains to relaunch (never automatic)")
   .option("--check", "report current/latest/level/reason/minSafe only")
@@ -248,7 +266,7 @@ export const updateCommand = new Command("update")
         throw new Error(`${(e as Error).message}${tail ? `\n${tail}\n` : ""}`);
       }
     };
-    const code = await runUpdate(opts, {
+    const code = await updateAndTell(opts, {
       modulePath,
       current: installedVersion(modulePath),
       manager: detectInstallManager(modulePath),

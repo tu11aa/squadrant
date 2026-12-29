@@ -26,6 +26,7 @@ import { captainIdleVerdict, CAPTAIN_IDLE_POLLS } from "./captain-idle.js";
 import type { CaptainHold } from "./captain-hold.js";
 import type { PluginRoute } from "../plugin-control/types.js";
 import { moduleInputDefer } from "../plugin-control/input-defer.js";
+import { reportFault } from "@squadrant/shared";
 
 export const RESTART_IDLE_TIMEOUT_MS = 10 * 60_000;
 /** `/exit` typed → session ended. Past this the pid gets SIGTERM. */
@@ -171,6 +172,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
     job.error = reason;
     const text = `captain restart ${project} failed: ${reason}. Messages to the ${slotRoleOf(project)} stay held. Fix the cause, then run \`squadrant captain restart ${project}\` again (it skips the stop step once the old session is over).`;
     log(`captain-restart ${project}: FAILED — ${reason} (delivery stays held)`);
+    reportFault({ area: "captains", what: `a captain could not be restarted: ${reason}`, project, first: true });
     await deps.notify(project, text).catch((e: unknown) => log(`captain-restart ${project}: operator notice failed: ${(e as Error).message}`));
   }
 
@@ -208,7 +210,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       const waited = Math.round((job.idleDeadline - job.phaseAt) / 60_000);
       const text = `captain restart ${project}: gave up after ${waited} min — the ${slotRoleOf(project)} never went idle (last: ${job.lastReason ?? "busy"}). Nothing was restarted and delivery resumed; end the turn and run \`squadrant captain restart ${project}\` again.`;
       log(`captain-restart ${project}: ${text}`);
-      await deps.notify(project, text).catch(() => {});
+      await deps.notify(project, text).catch(() => { /* harmless: the daemon logs a notice that was not shown */ });
       return;
     }
     // A re-run (or a captain that crashed meanwhile) whose old session is already over: nothing to stop.
@@ -336,7 +338,7 @@ export function createCaptainRestart(deps: CaptainRestartDeps) {
       let line: string;
       try { line = await host.launchLine(project); } catch (e) { await fail(project, job, `could not build the launch command: ${(e as Error).message}`); return; }
       // The shell's own CMUX_* ids go stale after a workspace drag: export the live ones first.
-      const env = await host.paneEnv(surface).catch(() => undefined);
+      const env = await host.paneEnv(surface).catch(() => /* harmless: undefined says that the environment is not known */ undefined);
       if (!env) log(`captain-restart ${project}: could not resolve the surface's CMUX ids — launching with the shell's own`);
       const exports = env && Object.keys(env).length > 0
         ? `export ${Object.entries(env).map(([k, v]) => `${k}=${shellQuote(v)}`).join(" ")}; `

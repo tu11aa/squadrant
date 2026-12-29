@@ -23,6 +23,7 @@ export function createCodexDriver(): AgentDriver {
           ],
         };
       } catch {
+        // harmless: not installed is an answer of the probe
         return { installed: false, version: "", capabilities: [] };
       }
     },
@@ -42,12 +43,13 @@ export function createCodexDriver(): AgentDriver {
         const last = JSON.parse(lines[lines.length - 1]);
         return { status: "success", output: last.output || last.result || raw.trim() };
       } catch {
+        // harmless: plain words are an answer too
         return { status: "success", output: raw.trim() };
       }
     },
 
     async stop(pid: number): Promise<void> {
-      try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+      try { process.kill(pid, "SIGTERM"); } catch { /* harmless: the process is gone already */ }
     },
   };
 }

@@ -8,7 +8,7 @@ import { appendCaptainMessage } from "./mailbox.js";
 import { isSocketUnreachableError } from "./protocol.js";
 import { EXPLICIT_BLOCK_REASON } from "./state-machine.js";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
-import { TERMINAL_STATES, loadConfig, stateRoot, appliedKeyFor, writeFileAtomicSync, type PlannerClaim } from "@squadrant/shared";
+import { reportDamaged, TERMINAL_STATES, loadConfig, stateRoot, appliedKeyFor, writeFileAtomicSync, type PlannerClaim } from "@squadrant/shared";
 import { scanCitations, readBranchOnlyMessages, type CiteText } from "./knowledge/cite.js";
 import { applyEvidenceGate } from "./evidence-gate.js";
 import type { AuditSink } from "./knowledge/audit.js";
@@ -149,11 +149,11 @@ let keptN = 0;
 
 function readKept(root: string): { file: string; report: KeptReport }[] {
   let names: string[];
-  try { names = readdirSync(keptDir(root)).filter((f) => f.endsWith(".json")).sort(); } catch { return []; }
+  try { names = readdirSync(keptDir(root)).filter((f) => f.endsWith(".json")).sort(); } catch { /* harmless: no report was ever kept */ return []; }
   return names.flatMap((name) => {
     const file = join(keptDir(root), name);
     try { return [{ file, report: JSON.parse(readFileSync(file, "utf-8")) as KeptReport }]; }
-    catch { rmSync(file, { force: true }); return []; } // written atomically, so this is damage
+    catch (e) { reportDamaged("messages", file, e, { stateRoot: root }); rmSync(file, { force: true }); return []; } // written atomically, so this is damage
   });
 }
 
@@ -214,7 +214,7 @@ export async function runCrewSignal(
     try {
       await forwardRefusedSignal(project, taskId, name, signal, text, why);
     } catch {
-      /* the original refusal is the error to surface */
+      /* harmless: the original refusal is the error to surface */
     }
   };
   // The record can legitimately be missing (a dropped/pruned task id, #554 —
@@ -322,7 +322,7 @@ export const CHECK_TIMEOUT_MS = 90_000;
  */
 async function checkedByPlanner(signal: string, project: string | undefined, crewTaskId: string | undefined, claim: PlannerClaim, call: SignalCall): Promise<boolean> {
   if ((signal !== "done" && signal !== "review") || !project || !crewTaskId) return false;
-  try { if (loadConfig().projects[project]?.commander !== true) return false; } catch { return false; }
+  try { if (loadConfig().projects[project]?.commander !== true) return false; } catch { /* harmless: loadConfig tells of a config that cannot be read */ return false; }
   try {
     return ((await call({ kind: "planner-check", project, crewTaskId, ...claim }, { timeoutMs: CHECK_TIMEOUT_MS })) as { checked?: boolean }).checked === true;
   } catch (e) {

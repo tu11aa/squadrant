@@ -33,7 +33,7 @@ export function copyResult(docsRoot: string, t: PlannerTask): void {
   if (!f) return;
   let report = "";
   if (f.report) {
-    try { report = statSync(f.report).size <= MAX_REPORT ? `\n\n---\n\n${readFileSync(f.report, "utf-8")}` : ""; } catch { report = "\n\n(the report file could not be read)"; }
+    try { report = statSync(f.report).size <= MAX_REPORT ? `\n\n---\n\n${readFileSync(f.report, "utf-8")}` : ""; } catch { /* harmless: the copy says that the report could not be read */ report = "\n\n(the report file could not be read)"; }
   }
   write(join(taskDocsDir(docsRoot, t), "result.md"), [
     `# ${t.id} ${t.title}: result`, "", `${dayOf(f.at)} ${clock(f.at)}`, "", f.note,

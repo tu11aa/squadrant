@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import yaml from "js-yaml";
-import { USER_KB, userKbDir, type SquadrantConfig } from "@squadrant/shared";
+import { reportDamaged, USER_KB, userKbDir, type SquadrantConfig } from "@squadrant/shared";
 import {
   ARCHIVE_DIR, DROPPED_FILE, PROFILE_CORE_CAP, PROFILE_DIR, PROFILE_STYLE_CAP, PROPOSED_PROFILE_DIR, commitProfilePaths, ensureUserKb, loadProfile,
   profileWritePath, serializeTrait, splitFrontmatter, validateTrait, viewSizes, styleViewSizes, type LoadedTrait, type ProfileCommit, type Trait,
@@ -244,7 +244,7 @@ export function readDropped(root: string): DroppedEntry[] {
   try {
     const v = yaml.load(fs.readFileSync(path.join(root, PROFILE_DIR, DROPPED_FILE), "utf8"), { schema: yaml.JSON_SCHEMA });
     return Array.isArray(v) ? v.filter((e): e is DroppedEntry => typeof e?.source === "string" && typeof e?.hash === "string") : [];
-  } catch { return []; }
+  } catch (e) { reportDamaged("knowledge", path.join(root, PROFILE_DIR, DROPPED_FILE), e); return []; }
 }
 
 /** `review --drop`: a proposal leaves only {source, hash, reason, date} (P15); an active trait is archived. */
@@ -325,9 +325,9 @@ export function checkProfile(ctx: ProfileCtx, fix: boolean): { problems: string[
     uncommitted = gitRun(root, ["status", "--porcelain", "--untracked-files=all", "--", PROFILE_DIR])
       .split("\n").filter(Boolean).map((l) => l.slice(3))
       .filter((f) => !f.startsWith(`${PROFILE_DIR}/${PROPOSED_PROFILE_DIR}/`)).sort();
-  } catch { if (fs.existsSync(path.join(root, PROFILE_DIR))) problems.push(`${root} is not a git repo`); }
+  } catch { /* harmless: the list of problems says it */ if (fs.existsSync(path.join(root, PROFILE_DIR))) problems.push(`${root} is not a git repo`); }
   let ignore = "";
-  try { ignore = fs.readFileSync(path.join(root, ".gitignore"), "utf8"); } catch { /* missing */ }
+  try { ignore = fs.readFileSync(path.join(root, ".gitignore"), "utf8"); } catch { /* harmless: there is no such file yet */ }
   if (fs.existsSync(path.join(root, PROFILE_DIR)) && !ignore.split("\n").includes(`${PROFILE_DIR}/${PROPOSED_PROFILE_DIR}/`)) {
     problems.push(".gitignore does not ignore profile/_proposed/ (the next profile write restores it)");
   }

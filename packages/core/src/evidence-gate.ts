@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, loadProjectOverride, resolveVerifyGate, type VerifyGatePolicy } from "@squadrant/shared";
+import { reportDamaged, loadConfig, loadProjectOverride, resolveVerifyGate, type VerifyGatePolicy } from "@squadrant/shared";
 
 export type EvidenceVerdict =
   | { kind: "skipped" }
@@ -24,7 +24,9 @@ export function evidenceVerdict(cwd: string): EvidenceVerdict {
   try {
     const cfg = JSON.parse(readFileSync(join(repo, ".squadrant", "verify.json"), "utf8")) as { steps?: unknown };
     if (!Array.isArray(cfg.steps) || cfg.steps.length === 0) return { kind: "skipped" };
-  } catch {
+  } catch (e) {
+    // Without steps there is no gate, so a file that is there and says nothing must not pass in silence.
+    reportDamaged("done-steps", join(repo, ".squadrant", "verify.json"), e, { torn: true });
     return { kind: "skipped" };
   }
   const dir = join(repo, ".squadrant", "evidence");
@@ -44,6 +46,7 @@ export function evidenceVerdict(cwd: string): EvidenceVerdict {
     if (e.dirty) return { kind: "red", sha, detail: `evidence for HEAD ${sha.slice(0, 12)} was produced on a dirty tree` };
     return { kind: "green", sha };
   } catch {
+    // harmless: red is the answer, and it says why
     return { kind: "red", sha, detail: `evidence file for HEAD ${sha.slice(0, 12)} is unreadable` };
   }
 }
@@ -71,6 +74,7 @@ export function applyEvidenceGate(signal: string, o: { project?: string; cwd?: s
   try {
     policy = resolveVerifyGate(loadConfig().defaults.verifyGate, o.project ? loadProjectOverride(o.project) : {});
   } catch {
+    // harmless: loadConfig tells of a config that cannot be read
     policy = resolveVerifyGate(undefined, {});
   }
   if (policy === "off") return {};

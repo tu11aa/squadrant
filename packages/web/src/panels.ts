@@ -2,6 +2,7 @@
 // yields an error for its own tab and Home card, never for the rest.
 import { PANEL_CSS, type DashboardPanel, type PanelSummary } from "@squadrant/shared";
 import { esc } from "./esc.js";
+import { panelFailed } from "./page-faults.js";
 
 export const PANEL_TIMEOUT_MS = 3000;
 /** Longer than a read: an action that "timed out" is not cancelled. */
@@ -64,6 +65,7 @@ export function readSummaries(panels: readonly DashboardPanel[], ms: number): Pr
       try {
         return { ...base, summary: await guard(async () => checked(await p.summary()), ms) };
       } catch (err) {
+        if (errorStatus(err) === 500) panelFailed(p.title, "say how it is", err);
         return { ...base, error: errorText(err) };
       }
     }),

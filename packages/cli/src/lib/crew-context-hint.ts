@@ -40,5 +40,5 @@ export function checkCrewSend(
 
 /** Meter the crew's task (never throws; null when unmeasurable). */
 export function crewTokens(task: TaskRecord): number | null {
-  try { const m = meterTask(task); return m === "unknown" ? null : m.tokens; } catch { return null; }
+  try { const m = meterTask(task); return m === "unknown" ? null : m.tokens; } catch { /* harmless: null says that the context is not known */ return null; }
 }

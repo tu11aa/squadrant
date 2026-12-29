@@ -70,6 +70,7 @@ export async function probeCmux(run: ProbeRunners, timeoutMs = DEFAULT_TIMEOUT_M
     const ok = await withTimeout(run.probeCmuxBin(), timeoutMs);
     return ok ? { state: "alive" } : { state: "gone", detail: "cmux not reachable" };
   } catch {
+    // harmless: unknown is an answer of the probe, and it is shown
     return { state: "unknown" };
   }
 }
@@ -84,6 +85,7 @@ export async function probeAgentClis(
         const ok = await withTimeout(run.probeOnPath(cli), timeoutMs);
         return ok ? { cli, state: "alive" as const } : { cli, state: "gone" as const, detail: `${cli} not on PATH` };
       } catch {
+        // harmless: unknown is an answer of the probe, and it is shown
         return { cli, state: "unknown" as const };
       }
     }),
@@ -98,6 +100,7 @@ function vaultProbe(run: ProbeRunners, dir: string): Probe {
     if (!run.pathExists(join(dir, ".obsidian"))) return { state: "gone", detail: "no .obsidian/ (not a vault)" };
     return { state: "alive" };
   } catch {
+    // harmless: unknown is an answer of the probe, and it is shown
     return { state: "unknown" };
   }
 }
@@ -110,6 +113,7 @@ function spokeProbe(run: ProbeRunners, dir: string): Probe {
     if (!run.pathExists(dir)) return { state: "gone", detail: "spoke directory missing" };
     return { state: "alive" };
   } catch {
+    // harmless: unknown is an answer of the probe, and it is shown
     return { state: "unknown" };
   }
 }
@@ -138,6 +142,7 @@ export function probeProjectPaths(
         ? { project, path: p.path, state: "alive" as const }
         : { project, path: p.path, state: "gone" as const, detail: "project path missing" };
     } catch {
+      // harmless: unknown is an answer of the probe, and it is shown
       return { project, path: p.path, state: "unknown" as const };
     }
   });
@@ -158,6 +163,7 @@ export function probeSessions(run: ProbeRunners): Probe {
     if (hashes.length === 1) return { state: "alive" };
     return { state: "stale", detail: `template drift: ${hashes.length} distinct hashes` };
   } catch {
+    // harmless: unknown is an answer of the probe, and it is shown
     return { state: "unknown" };
   }
 }
@@ -184,6 +190,7 @@ export async function runExternalProbes(
     config = run.loadConfig();
     parseable = { state: "alive" };
   } catch {
+    // harmless: loadConfig tells of it, and the page shows it
     parseable = { state: "gone", detail: "config.json unparseable" };
   }
 
@@ -224,6 +231,7 @@ export function defaultProbeRunners(): ProbeRunners {
         try {
           execFile(resolveCmuxBin(), ["--version"], { timeout: 1500 }, (err) => resolve(!err));
         } catch {
+          // harmless: cmux cannot be started: the answer is no
           resolve(false);
         }
       }),

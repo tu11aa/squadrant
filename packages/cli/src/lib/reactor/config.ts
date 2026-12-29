@@ -23,12 +23,14 @@ export async function loadReactorOverride(name: string, root?: string): Promise<
   try {
     text = await fs.readFile(root === undefined ? projectConfigPath(name) : projectConfigPath(name, root), "utf8");
   } catch (err) {
+    // harmless: the reactor logs it and keeps what it knew
     return (err as NodeJS.ErrnoException).code === "ENOENT" ? {} : "invalid";
   }
   try {
     const parsed: unknown = JSON.parse(text);
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ProjectOverrideConfig) : "invalid";
   } catch {
+    // harmless: the reactor logs it and keeps what it knew
     return "invalid";
   }
 }

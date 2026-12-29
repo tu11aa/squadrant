@@ -34,7 +34,7 @@ export async function waitForCrewCompact(
   for (;;) {
     let holding = false;
     try { holding = ((await deps.call({ kind: "crew-compact-state", project, crew })) as { holding?: boolean } | undefined)?.holding === true; }
-    catch { return; } // no daemon, no hold — never block a send on a probe failure
+    catch { /* harmless: no daemon, no hold; a send is never held up by the question */ return; }
     if (!holding) return;
     if (!told) { deps.log?.(`crew ${crew} is compacting — waiting so your message lands after the compact`); told = true; }
     if (Date.now() > deadline) throw new Error(`Crew '${crew}' is still compacting after ${Math.round((deps.timeoutMs ?? 14 * 60_000) / 60_000)}m — message NOT sent; retry shortly.`);

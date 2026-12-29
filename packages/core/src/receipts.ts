@@ -24,6 +24,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { withFileLock } from "./file-lock.js";
+import { reportDamaged } from "@squadrant/shared";
 
 export type ReceiptStage = "queued" | "held" | "handed" | "acked" | "replied" | "expired";
 
@@ -83,7 +84,7 @@ export async function foldReceipts(stateRoot: string, project: string): Promise<
   for (const raw of buf.split("\n")) {
     if (!raw.trim()) continue;
     let l: ReceiptLine;
-    try { l = JSON.parse(raw) as ReceiptLine; } catch { continue; }
+    try { l = JSON.parse(raw) as ReceiptLine; } catch { /* harmless: a message without a receipt is offered again */ continue; }
     if (typeof l.seq !== "number" || !(l.stage in RANK)) continue;
     const cur = out.get(l.seq) ?? { seq: l.seq, stage: "queued" as ReceiptStage, handoffs: 0 };
     if (l.stage === "held") cur.held = true;
@@ -145,7 +146,7 @@ export async function readGeneration(stateRoot: string, project: string): Promis
   try {
     const g = JSON.parse(await fs.readFile(generationPath(stateRoot, project), "utf-8")) as Generation;
     return typeof g.generation === "string" && g.generation ? g : null;
-  } catch { return null; }
+  } catch (e) { reportDamaged("messages", generationPath(stateRoot, project), e, { project, stateRoot }); return null; }
 }
 
 /** Start a new generation (a new captain session id). Idempotent for the same id; returns whether it changed. */
@@ -298,14 +299,14 @@ export async function queuedFramedSeqs(transcriptPath: unknown): Promise<number[
       await fh.read(b, 0, b.length, start);
       buf = b.toString("utf-8");
     } finally { await fh.close(); }
-  } catch { return []; }
+  } catch { /* harmless: without a transcript nothing is known to wait in it */ return []; }
   const out: number[] = [];
   for (const raw of buf.split("\n")) {
     if (!raw.includes('"queued_command"')) continue;
     try {
       const a = (JSON.parse(raw) as { attachment?: { type?: unknown; prompt?: unknown } }).attachment;
       if (a?.type === "queued_command") out.push(...extractFramedSeqs(a.prompt));
-    } catch { /* a line cut by the tail window, or not JSON */ }
+    } catch { /* harmless: a line cut by the tail window, or not JSON */ }
   }
   return out;
 }

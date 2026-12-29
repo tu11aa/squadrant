@@ -29,7 +29,7 @@ export async function listSessions(
       const rows = (await res.json()) as unknown;
       if (Array.isArray(rows)) return rows as OpencodeSessionRow[];
     } catch {
-      // transport failure or bad JSON — try the next route
+      // harmless: transport failure or bad JSON — try the next route
     } finally {
       clearTimeout(t);
     }
@@ -75,6 +75,7 @@ function defaultPsOutput(): string {
   try {
     return execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf-8", timeout: 2000 });
   } catch {
+    // harmless: without a list of processes no session is found
     return "";
   }
 }
@@ -85,6 +86,7 @@ function defaultCwdOf(pid: number): string | null {
     const line = out.split("\n").find((l) => l.startsWith("n"));
     return line ? line.slice(1) : null;
   } catch {
+    // harmless: the process is gone since it was listed
     return null;
   }
 }

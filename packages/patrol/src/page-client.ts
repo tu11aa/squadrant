@@ -16,7 +16,7 @@ var drawn={};
 function put(id,html){if(drawn[id]===html)return false;drawn[id]=html;$(id).innerHTML=html;return true;}
 function seg(items,cur,attr){return '<span class="seg">'+items.map(function(x){return '<button type="button" class="'+(x[0]===cur?'on':'')+'" '+attr+'="'+x[0]+'">'+(x[2]?ic(x[2],14):'')+x[1]+'</button>';}).join('')+'</span>';}
 function sec(icn,t,right,body){return '<section class="sec"><h2>'+ic(icn,17)+t+'<span class="r lbl">'+(right||'')+'</span></h2>'+body+'</section>';}
-var NAMES={daemon:'Daemon',messages:'Messages',crews:'Crews',planner:'Planner','done-steps':'Done steps',hooks:'Hooks',commands:'Commands',patrol:'Patrol'};
+var NAMES={daemon:'Daemon',messages:'Messages',crews:'Crews',planner:'Planner','done-steps':'Done steps',hooks:'Hooks',commands:'Commands',patrol:'Patrol',captains:'Captains',gate:'Gate','plugin-control':'Plugin control',agents:'Agents',cmux:'cmux',github:'GitHub',telegram:'Telegram',router:'Router',knowledge:'Knowledge',documents:'Documents',dashboard:'Dashboard',config:'Config',update:'Update'};
 var STATE={fault:['hand','w','a fault','warn'],seen:['clock','o','seen','soft'],look:['eye','l','worth a look','soft'],repaired:['check','gr','repaired by script','good'],ignored:['x','o','ignored','soft'],
  fixing:['roll','l','being fixed',''],waits:['hand','w','waits for you','warn'],merged:['roll','l','fix merged','good'],healed:['check','gr','healed','good'],'no-fault':['x','o','no fault','soft'],elsewhere:['x','pu','solved elsewhere','soft'],left:['x','o','left as it is','soft']};
 /* What a healing is at; everything before it is through. */
@@ -38,7 +38,7 @@ function healing(){return (S.data&&S.data.status.healing)||{};}
 /* Is there a project here that heals? */
 function heals(){return !!healing().project;}
 function nextId(){return healing().next;}
-function tags(f,links){var s=STATE[f.stand];return '<span class="b">'+esc(NAMES[f.area]||f.area)+'</span><span class="b">'+f.count+(f.stand==='look'?' cards':f.count===1?' time':' times')+'</span>'+(f.stand==='fixing'||inLine(f)?'':'<span class="b '+s[3]+'">'+s[2]+'</span>')+(f.task?'<span class="b">seen on card '+esc(f.task)+'</span>':'')+f.projects.map(function(p){return '<span class="b soft">'+esc(p)+'</span>';}).join('')+healTags(f,links);}
+function tags(f,links){var s=STATE[f.stand];return '<span class="b">'+esc(NAMES[f.area]||f.area)+'</span><span class="b">'+f.count+(f.stand==='look'&&f.look!=='line'?' cards':f.stand==='look'?(f.count===1?' day':' days'):f.count===1?' time':' times')+'</span>'+(f.stand==='fixing'||inLine(f)?'':'<span class="b '+s[3]+'">'+s[2]+'</span>')+(f.task?'<span class="b">seen on card '+esc(f.task)+'</span>':'')+f.projects.map(function(p){return '<span class="b soft">'+esc(p)+'</span>';}).join('')+healTags(f,links);}
 /* A healer comes for it when it is its turn. A card that is stuck or was parked asks the operator itself. */
 function inLine(f){return f.stand==='fault'&&heals()&&(!f.asked||!!(f.heal&&f.heal.asked));}
 function hasRoad(f){return heals()&&(inLine(f)||(f.heal&&f.heal.task&&['fixing','merged','healed','waits'].indexOf(f.stand)>=0));}
@@ -48,8 +48,7 @@ function topHtml(st){
  return '<div><h1>Patrol</h1><p>'+esc(says)+'</p></div>'+seg([['faults','Faults','live'],['settings','Settings','sys']],S.view,'data-view')+'<span class="sp"></span>'+
  (st.on?'<span class="lbl runl">'+(S.running?'Looking at everything…':st.lastRun?'Last look '+hhmm(st.lastRun.at):'No run yet')+'</span><button type="button" class="btn pri" data-run'+(S.running?' disabled':'')+'>'+ic('play',14)+'Run now</button>':'')+
  '<span class="pt-on">'+(st.on?'On':'Off')+'<button type="button" class="sw'+(st.on?' on':'')+'" role="switch" aria-checked="'+st.on+'" aria-label="Patrol" data-sw></button></span>';}
-/* Only the modules that are watched are shown green; the rest of squadrant is not watched yet. */
-function partsHtml(st){return st.areas.filter(function(a){return NAMES[a.area]||a.open;}).map(function(a){return '<span class="part '+(a.open?'w':'g')+'"><i></i>'+esc(NAMES[a.area]||a.area)+(a.open?' <small>'+a.open+' open</small>':'')+'</span>';}).join('');}
+function partsHtml(st){return st.areas.map(function(a){return '<span class="part '+(a.open?'w':'g')+'"><i></i>'+esc(NAMES[a.area]||a.area)+(a.open?' <small>'+a.open+' open</small>':'')+'</span>';}).join('');}
 function says(){return S.find?'Searches all days, newest 50.':S.when==='range'?'At most 30 days.':'What is open always shows, whatever its day.';}
 function barHtml(){return '<label class="find">'+ic('funnel',15)+'<input id="find" type="search" placeholder="Search all faults: words, module, card, ticket" aria-label="Search faults" value="'+esc(S.find)+'"></label>'+seg([['day','Today'],['week','7 days'],['range','Range']],S.when,'data-when')+(S.when==='range'?'<span class="rng"><input type="date" id="from" aria-label="From" value="'+S.from+'" max="'+NOW+'"> to <input type="date" id="to" aria-label="To" value="'+S.to+'" max="'+NOW+'"></span>':'')+'<span class="lbl" id="says"></span>';}
 /* The yellow boxes: what the operator is asked, in words, with the answers that go through the board's own door. */
@@ -69,7 +68,7 @@ function listHtml(){var all=S.data.faults,st=S.data.status,at=function(){var a=[
  if(S.find&&!all.length)return '<div class="offb">Nothing found for "'+esc(S.find)+'".</div>';
  return (wait.length?'<div class="wait">'+wait.map(askBox).join('')+'</div>':'')+
   sec('live',heals()?'Patrol is on it':'Faults',heals()?esc(turns(st)):st.on&&healing().why?esc(healing().why):'',open.map(row).join('')||'<p class="hint">Nothing is open.</p>')+
-  (look.length?sec('eye','Worth a look','no fault: the same refusal on 3 cards or more in 7 days',look.map(row).join('')):'')+
+  (look.length?sec('eye','Worth a look','no fault: the same refusal on 3 cards or more in 7 days, or the same line in the log 500 times or more in a day',look.map(row).join('')):'')+
   (heals()||healed.length?sec('check','Healed','<button type="button" class="btn sm ghost" data-report>'+ic('report',13)+'Report file</button>',healed.map(row).join('')||'<p class="hint">Nothing in this time.</p>'):'')+
   sec('check','Repaired by script','',fixed.map(row).join('')||'<p class="hint">Nothing in this time.</p>')+
   (shut.length?sec('x','Ended without a fix','',shut.map(row).join('')):'')+

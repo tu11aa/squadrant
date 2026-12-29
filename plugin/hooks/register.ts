@@ -17,6 +17,20 @@ let reporter: ReturnType<typeof createStateReporter> | undefined
 // The captain run's pane threads (#1196); undefined in any other role.
 let threads: ThreadController | undefined
 
+interface Fault { what: string; error?: { name: string; message: string; stack?: string } }
+// Posts a fault to the daemon of the current module run, which gives it to Patrol. Unset: nobody is there to hear it.
+let postFault: ((f: Fault) => Promise<void>) | undefined
+const told = new Map<string, number>()
+/** Something here failed. Three times at most for one kind, as a tick or a render comes again and again. */
+const reportFault = (what: string, e?: unknown) => {
+  const n = (told.get(what) ?? 0) + 1
+  told.set(what, n)
+  if (n > 3) return
+  const error = e instanceof Error ? { name: e.name, message: e.message.slice(0, 300), stack: e.stack?.slice(0, 2000) } : e === undefined ? undefined : { name: 'Error', message: String(e).slice(0, 300) }
+  // harmless: the daemon is not reached, so there is nobody to tell
+  void postFault?.({ what, ...(error ? { error } : {}) }).catch(() => {})
+}
+
 const RETIRED = 'squadrant: this pane thread was parked or closed'
 /** A fork this run's pane threads hold, or held before a park, close or loss. */
 const owned = (agentId: string | undefined) => threads?.byAgent(agentId) !== undefined || threads?.isRetired(agentId) === true
@@ -42,8 +56,8 @@ export const register: Register = on => {
     try {
       reporter?.session(e.status, e.waitingFor)
       threads?.sessionState(e.status, e.waitingFor)
-    } catch {
-      // never throw out of a hook
+    } catch (err) {
+      reportFault('the state of the session was not taken', err)
     }
     return next(e)
   })
@@ -53,9 +67,9 @@ export const register: Register = on => {
     else {
       // Not awaited: a park posts to the daemon, and the fork's turn end must not wait on it.
       try {
-        void threads?.turnComplete(e.agentId, e.answer, e.reason).catch(() => {})
-      } catch {
-        // never throw out of a hook
+        void threads?.turnComplete(e.agentId, e.answer, e.reason).catch(err => reportFault('the end of a thread turn was not taken', err))
+      } catch (err) {
+        reportFault('the end of a thread turn was not taken', err)
       }
     }
     return next(e)
@@ -76,18 +90,20 @@ export const register: Register = on => {
     // In auto mode the classifier decides first, as for the main chat; tool.judge below draws what it leaves.
     const isAuto = (await $.state.get({ plugin: 'engine', key: 'mode' })).value === 'auto'
     return c.check({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal, askPane: askPaneOf($) }, verdict, isAuto)
-  }).catch(($, e, next) =>
-    owned(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
-  )
+  }).catch(($, e, next) => {
+    reportFault('the permission hook of the pane threads failed')
+    return owned(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e)
+  })
 
   on('tool.judge', { agentId: /./ }, async ($, e, next) => {
     const c = threads
     if (c?.isRetired(e.agentId)) return { decision: 'deny', reason: RETIRED }
     if (!c?.byAgent(e.agentId)) return next(e)
     return c.judged({ agentId: e.agentId!, tool: e.tool, input: e.input, signal: next.signal, askPane: askPaneOf($) }, await next(e))
-  }).catch(($, e, next) =>
-    owned(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e),
-  )
+  }).catch(($, e, next) => {
+    reportFault('the permission hook of the pane threads failed')
+    return owned(e.agentId) ? { decision: 'deny', reason: 'squadrant: the thread pane permission hook failed' } : next(e)
+  })
 
   // Observes a pane thread's calls: activity in its pane, and the actions its park lists. A retired fork's call never runs.
   on('tool.call', { agentId: /./ }, async ($, e, next) => {
@@ -105,16 +121,18 @@ export const register: Register = on => {
     }
     c.callEnded(e.agentId!, e.tool, args, { deny: ran.deny, isError: ran.isError })
     return ran
-  }).catch(($, e, next) =>
-    owned(e.agentId) && !next.called ? { deny: 'squadrant: the thread pane tool hook failed' } : next(e),
-  )
+  }).catch(($, e, next) => {
+    // After the call ran, its own error comes this way too: that one is the tool's.
+    if (!next.called) reportFault('the tool hook of the pane threads failed')
+    return owned(e.agentId) && !next.called ? { deny: 'squadrant: the thread pane tool hook failed' } : next(e)
+  })
 
   // A pane thread's report stays in its pane; so does a parked or closed one's last report.
   on('agent.report', async ($, e, next) => {
     try {
       if (owned(e.agentId)) return { consumed: 'squadrant: a pane thread answers in its pane' }
-    } catch {
-      // never throw out of a hook
+    } catch (err) {
+      reportFault('the report of a thread was not taken', err)
     }
     return next(e)
   })
@@ -126,8 +144,8 @@ export const register: Register = on => {
       if (c && t) return threadPane($, $.ui.resolve(e), c, t, { rows: e.props.scroll.bodyRows, columns: e.props.bodyColumns })
       const a = c?.askByPane(e.requestId)
       if (c && a) return askPane($.ui.resolve(e), c, a.thread, a.ask, e.props.bodyColumns)
-    } catch {
-      // never throw out of a hook
+    } catch (err) {
+      reportFault('a pane could not be drawn', err)
     }
     return next(e)
   })
@@ -136,8 +154,8 @@ export const register: Register = on => {
     try {
       const c = threads
       if (c && c.threads().length > 0) return threadBand($, $.ui.resolve(e), c)
-    } catch {
-      // never throw out of a hook
+    } catch (err) {
+      reportFault('the band of the threads could not be drawn', err)
     }
     return next(e)
   })
@@ -149,6 +167,7 @@ export const register: Register = on => {
       // The ended run's reporter must not post its old state with its old handle.
       reporter = undefined
       threads = undefined
+      postFault = undefined
     }
     return next(e)
   })
@@ -210,6 +229,7 @@ export const register: Register = on => {
           try {
             json = r.text ? JSON.parse(r.text) : undefined
           } catch {
+            // harmless: the caller sees no answer and says so
             json = undefined
           }
           return { status: r.status, json }
@@ -217,6 +237,10 @@ export const register: Register = on => {
       let handle: string | undefined
       const post = async (path: string, body: object) => {
         await request('POST', path, body)
+      }
+      told.clear()
+      postFault = async f => {
+        if (handle && !stopped()) await post('/v1/event?session=' + encodeURIComponent(handle), { kind: 'fault', ...f })
       }
       const posting = createStateReporter({
         // Only a 200 counts: a 404 (daemon restarted) is sent again after the re-hello.
@@ -253,6 +277,7 @@ export const register: Register = on => {
               },
               sleep: ms => new Promise<void>(r => $.clock.after(ms, () => r())),
               log: line => $.ui.log(line, { to: 'debug' }),
+              failed: reportFault,
               project: hello.project,
               send: (agentId, text) => $.session.send({ to: { agentId }, text }),
               postEvent,
@@ -268,8 +293,8 @@ export const register: Register = on => {
         }
         try {
           posting.input((await $.prompt.read()).text)
-        } catch {
-          // never throw out of a hook
+        } catch (err) {
+          reportFault('the input box could not be read', err)
         }
       })
       void runControlLoop({
@@ -278,7 +303,7 @@ export const register: Register = on => {
         onHello: (session, reply) => {
           handle = session
           posting.rehello()
-          if (panes && reply.threads?.length) void panes.reattach(reply.threads).catch(() => {})
+          if (panes && reply.threads?.length) void panes.reattach(reply.threads).catch(err => reportFault('the threads were not attached again', err))
         },
         handlers: {
           ...panes?.handlers,
@@ -292,6 +317,7 @@ export const register: Register = on => {
               return Object.assign(done, { cancel: () => timer?.cancel() })
             },
             postDropped: (id, reason) => {
+              // harmless: with the daemon gone there is no other way to it
               if (handle) void post('/v1/event?session=' + encodeURIComponent(handle), { kind: 'submit.dropped', id, reason }).catch(() => {})
             },
           }),
@@ -305,10 +331,12 @@ export const register: Register = on => {
         },
         sleep: ms => new Promise<void>(r => $.clock.after(ms, () => r())),
         log: () => {},
+        failed: reportFault,
         stopped,
-      }).catch(() => {})
-    } catch {
-      // never throw out of a hook
+      }).catch(err => reportFault('the module stopped listening', err))
+    } catch (err) {
+      // Before the first hello nobody hears it: the daemon then types, as without this module.
+      reportFault('the module did not start', err)
     }
     return started
   })

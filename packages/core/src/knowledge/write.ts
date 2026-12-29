@@ -227,7 +227,7 @@ export function checkKbRepo(kb: string, root: string): KbRepoCheck {
   const res: KbRepoCheck = { kb, root, notRepo: false, missingIgnores: [], trackedNeverCommitted: [], uncommitted: [] };
   if (!fs.existsSync(path.join(root, ".git"))) return { ...res, notRepo: true };
   let lines: string[] = [];
-  try { lines = fs.readFileSync(path.join(root, ".gitignore"), "utf8").split("\n").map((l) => l.trim()); } catch { /* none */ }
+  try { lines = fs.readFileSync(path.join(root, ".gitignore"), "utf8").split("\n").map((l) => l.trim()); } catch { /* harmless: there is no such file, and the check below says so */ }
   res.missingIgnores = KB_RUNTIME_IGNORES.filter((l) => !lines.includes(l));
   res.trackedNeverCommitted = gitRun(root, ["ls-files", "-z"]).split("\0").filter((f) => f && neverCommitted(f)).sort();
   res.uncommitted = changedPaths(root, []).filter((f) => !neverCommitted(f)).sort();

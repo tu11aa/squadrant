@@ -15,7 +15,7 @@ export interface Located { root: Root; rel: string; mode: "managed" | "linked"; 
 const inside = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 /** Resolves symlinks; for a path that does not exist, those of its nearest existing parent. */
 const real = (p: string): string => {
-  try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
+  try { return fs.realpathSync(p); } catch { /* harmless: a path that is not there yet; its parent is resolved */ return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
 };
 
 /** A root of kinds.yaml is linked wherever it is: nothing in it is ever on the delete list. */
@@ -58,7 +58,7 @@ export function freshItem(at: { location: string; project: string; mode: "manage
 
 /** A module names its files alike (result.md), so the document's own heading says what it is. */
 function headingOf(location: string): string | undefined {
-  try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(location, "utf8"))?.[1]; } catch { return undefined; }
+  try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(location, "utf8"))?.[1]; } catch { /* harmless: without a heading the file name is the title */ return undefined; }
 }
 
 function titleFrom(location: string, unit: "file" | "folder"): string {
@@ -71,7 +71,7 @@ function titleFrom(location: string, unit: "file" | "folder"): string {
 function hasFileTwin(folder: string): boolean {
   try {
     return fs.readdirSync(path.dirname(folder), { withFileTypes: true }).some((e) => e.isFile() && path.parse(e.name).name === path.basename(folder));
-  } catch { return false; } // only a title; never worth failing a scan
+  } catch { /* harmless: only a title; never worth failing a scan */ return false; }
 }
 
 function checkKind(kinds: Kinds, kind: string): void {
@@ -156,7 +156,7 @@ export function innerDocuments(ctx: Pick<Ctx, "store">, i: Item): Inner {
   if (i.unit !== "folder") return { files: [], total: 0 };
   const kept = ctx.store.getState(`inner:${i.id}`);
   if (kept) return JSON.parse(kept) as Inner;
-  try { return innerOf(listFiles(i.location)); } catch { return { files: [], total: 0 }; } // gone since
+  try { return innerOf(listFiles(i.location)); } catch { /* harmless: the folder is gone since the last scan */ return { files: [], total: 0 }; }
 }
 
 /** Registers a file, folder or URL, or updates the item already there. A path inside a folder item means that folder. */
@@ -275,7 +275,7 @@ export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project
       return Boolean(o.body) && i.unit === "file" && i.status === "current" && (i.size ?? 0) <= BODY_MAX
         && TEXT_EXT.has(path.extname(i.location).toLowerCase()) && has(fs.readFileSync(i.location, "utf8"));
     } catch {
-      return false; // gone or unreadable since the last scan
+      return false; // harmless: gone or unreadable since the last scan
     }
   };
   // A path from before a move, in full or from the workspace root on, still finds the document.

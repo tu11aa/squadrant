@@ -130,7 +130,7 @@ export class CmuxEventsBridge {
     const c = this.child;
     this.child = null;
     if (c) {
-      try { c.kill(); } catch { /* already gone */ }
+      try { c.kill(); } catch { /* harmless: it is gone already */ }
     }
   }
 
@@ -204,7 +204,7 @@ export class CmuxEventsBridge {
     try {
       f = JSON.parse(line);
     } catch {
-      return; // partial/non-JSON keepalive or ack we don't parse
+      return; // harmless: partial/non-JSON keepalive or ack we don't parse
     }
     // Only agent hook events; ignore ack/heartbeat and other categories.
     if (f?.type !== "event" || f.category !== "agent") return;

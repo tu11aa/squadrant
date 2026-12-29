@@ -12,7 +12,7 @@ const git = (cwd: string, ...args: string[]) => new Promise<string>((done, fail)
 
 /** Names of folders and files of the repository, without their endings: these words are public. */
 export async function ownWords(root: string): Promise<Set<string>> {
-  // Without an answer every name counts as private: it asks once too often.
+  // harmless: without an answer every name counts as private, so it asks once too often
   const out = await git(root, "ls-files").catch(() => "");
   return new Set(out.split("\n").flatMap((l) => l.toLowerCase().split("/").flatMap((p) => [p, p.replace(/\..*$/, "")])).filter(Boolean));
 }
@@ -21,6 +21,7 @@ export async function ownWords(root: string): Promise<Set<string>> {
 export async function lookAtFix(c: PlannerCheck, names: CleanNames): Promise<string[]> {
   let diff: string, patches: string, messages: string;
   try {
+    // harmless: a repository without a remote is held against its own base branch
     const base = await git(c.cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${c.base}^{commit}`).then(() => `origin/${c.base}`, () => c.base!);
     // Every commit is pushed, so what one of them added and a later one took away counts too.
     [diff, patches, messages] = await Promise.all([

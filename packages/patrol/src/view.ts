@@ -14,7 +14,7 @@ export interface PatrolStatus {
   offline?: true;
   open: number;
   seen: number;
-  /** No fault: the same refusal on many cards. */
+  /** No fault: the same refusal on many cards, or a log line that comes unusually often. */
   look: number;
   /** Healings that wait for the operator, and those that go on. */
   waits: number;

@@ -5,6 +5,7 @@
 // existing #535 boot/exit log lines in start.ts, which this extends).
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { reportDamaged } from "@squadrant/shared";
 
 export interface ExitMarker {
   ts: string;
@@ -46,10 +47,11 @@ export function consumeExitMarker(stateRoot: string, now: () => number = Date.no
   let marker: ExitMarker | null = null;
   try {
     marker = JSON.parse(readFileSync(p, "utf-8")) as ExitMarker;
-  } catch {
+  } catch (e) {
+    reportDamaged("daemon", p, e);
     marker = null;
   }
-  try { unlinkSync(p); } catch { /* best-effort */ }
+  try { unlinkSync(p); } catch { /* harmless: it is gone already, or the next start removes it */ }
   if (!marker) return { marker: null };
   const gapMs = Math.max(0, now() - new Date(marker.ts).getTime());
   return { marker, gapMs };
@@ -95,7 +97,8 @@ export function writeRunningMarker(stateRoot: string, marker: RunningMarker, log
 export function readRunningMarker(stateRoot: string): RunningMarker | null {
   try {
     return JSON.parse(readFileSync(runningMarkerPath(stateRoot), "utf-8")) as RunningMarker;
-  } catch {
+  } catch (e) {
+    reportDamaged("daemon", runningMarkerPath(stateRoot), e, { stateRoot });
     return null;
   }
 }

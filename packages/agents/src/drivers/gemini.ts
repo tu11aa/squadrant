@@ -16,6 +16,7 @@ export function createGeminiDriver(): AgentDriver {
           capabilities: ["auto_approve", "json_output", "streaming"],
         };
       } catch {
+        // harmless: not installed is an answer of the probe
         return { installed: false, version: "", capabilities: [] };
       }
     },
@@ -32,12 +33,13 @@ export function createGeminiDriver(): AgentDriver {
         const parsed = JSON.parse(raw.trim());
         return { status: "success", output: parsed.response || raw.trim() };
       } catch {
+        // harmless: plain words are an answer too
         return { status: "success", output: raw.trim() };
       }
     },
 
     async stop(pid: number): Promise<void> {
-      try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+      try { process.kill(pid, "SIGTERM"); } catch { /* harmless: the process is gone already */ }
     },
   };
 }

@@ -36,6 +36,7 @@ export function ensureClaudeApiKeyApproved(
   try {
     doc = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
   } catch {
+    // harmless: the caller gets the reason, and Claude asks for the key itself
     return {
       changed: false,
       reason: "~/.claude.json is not valid JSON — skipped routed-key pre-approval",
@@ -65,7 +66,7 @@ export function ensureClaudeApiKeyApproved(
     fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", { mode: fs.statSync(file).mode & 0o777 });
     fs.renameSync(tmp, file);
   } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* best-effort */ }
+    try { fs.unlinkSync(tmp); } catch { /* harmless: a leftover temporary file; the reason of the failure goes to the caller */ }
     return {
       changed: false,
       reason: `could not write ~/.claude.json: ${(e as Error).message} — the routed key may be refused as "Not logged in"`,

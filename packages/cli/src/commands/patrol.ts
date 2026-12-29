@@ -19,7 +19,7 @@ export function patrolActor(env: NodeJS.ProcessEnv = process.env): PlannerActor 
 }
 function who(o: Opts): Who {
   let project: string | undefined;
-  try { project = plannerProject(); } catch { /* not in a project: fine */ }
+  try { project = plannerProject(); } catch { /* harmless: not in a project, which is fine */ }
   return { by: patrolActor(), ...(project ? { project } : {}), ...(o.project ? { about: o.project } : {}) };
 }
 const print = (o: Opts, data: unknown, text: string) => console.log(o.json ? JSON.stringify(data, null, 2) : text);

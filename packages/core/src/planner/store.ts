@@ -8,7 +8,7 @@
 //   <plannerRoot>/goals/<scope>.json                 goals (the operator's documents)
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerPatrolCause, type PlannerPatrolView, type PlannerRunReport, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
+import { reportDamaged, writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerPatrolCause, type PlannerPatrolView, type PlannerRunReport, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
 
 export interface PlannerMeta {
   nextTask: number;
@@ -47,7 +47,7 @@ function segment(kind: string, s: unknown): string {
 }
 
 const readJson = <T>(file: string): T | undefined => {
-  try { return JSON.parse(readFileSync(file, "utf-8")) as T; } catch { return undefined; }
+  try { return JSON.parse(readFileSync(file, "utf-8")) as T; } catch (e) { reportDamaged("planner", file, e); return undefined; }
 };
 const writeJson = (file: string, v: unknown) => {
   mkdirSync(dirname(file), { recursive: true });
@@ -85,10 +85,10 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
 
   function readEvents(project: string): PlannerEvent[] {
     let raw: string;
-    try { raw = readFileSync(eventsFile(project), "utf-8"); } catch { return []; }
+    try { raw = readFileSync(eventsFile(project), "utf-8"); } catch (e) { reportDamaged("planner", eventsFile(project), e, { project }); return []; }
     const out: PlannerEvent[] = [];
     // A line cut short by a crash is skipped; the next append starts on a new line.
-    for (const line of raw.split("\n")) { if (line) { try { out.push(JSON.parse(line) as PlannerEvent); } catch { /* torn */ } } }
+    for (const line of raw.split("\n")) { if (line) { try { out.push(JSON.parse(line) as PlannerEvent); } catch { /* harmless: Patrol tells of a damaged line in this file */ } } }
     return out;
   }
 

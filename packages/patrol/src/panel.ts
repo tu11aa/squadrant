@@ -53,7 +53,7 @@ export function createPatrolPanel(d: PatrolPanelDeps): DashboardPanel {
         try {
           const f = d.fault(path.slice("fault/".length));
           return json(f.fault.heal?.merged && !f.fault.heal.end ? { ...f, undo: undoOf(f.fault.heal) } : f);
-        } catch { return null; /* harmless: no such fault, the page keeps what it shows */ }
+        } catch { /* harmless: no such fault, and the reader gets a 404 */ return null; }
       }
       return null;
     },

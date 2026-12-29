@@ -281,7 +281,7 @@ export function createPlanner(deps: PlannerDeps) {
     askCommander: (project, text) => forget(deps.toCommander(project, text), `asking the commander for a goal check in ${project}`),
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
-    reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { return false; } },
+    reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; } },
     settings: () => plannerSettings(deps.config()),
     healing: () => projects().some((p) => store.list(p).some((t) => t.fault && !hasEnded(t))),
   });
@@ -386,7 +386,7 @@ export function createPlanner(deps: PlannerDeps) {
   function exclusive(project: string, id: string, f: () => Promise<void>): Promise<void> {
     const k = key(project, id);
     const run = (busy.get(k) ?? Promise.resolve()).then(f);
-    const quiet: Promise<void> = run.catch(() => {}).then(() => { if (busy.get(k) === quiet) busy.delete(k); });
+    const quiet: Promise<void> = run.catch(() => { /* harmless: whoever asked for it got the failure */ }).then(() => { if (busy.get(k) === quiet) busy.delete(k); });
     busy.set(k, quiet);
     return run;
   }
@@ -866,11 +866,11 @@ export function createPlanner(deps: PlannerDeps) {
       const command = s.run ?? s.check;
       // A merged one counts only when this run merged it: on a branch that is used again it is an old one.
       const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
-      const before = command ? await host?.prOf(c.cwd).catch(() => undefined) : undefined;
+      const before = command ? await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
       if (stop.signal.aborted) return;
       if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal });
       keepReview();
-      const pr = await host?.prOf(c.cwd).catch(() => undefined);
+      const pr = await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
@@ -886,7 +886,7 @@ export function createPlanner(deps: PlannerDeps) {
       keepReview();
       const c = t.finished?.check;
       // Why a push, a check or a merge failed is often this: the base moved meanwhile.
-      const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
+      const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => /* harmless: the step itself failed, and that is told */ undefined) : undefined;
       if (stop.signal.aborted) return;
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
       // A step that broke, broke; a conflict found then is what stands in the way besides.
@@ -925,7 +925,7 @@ export function createPlanner(deps: PlannerDeps) {
   async function checkWork(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     const root = deps.config().projects[t.project].path;
     let workflow = true, pre = false, base: string | undefined;
-    try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* a file that cannot be read stops Done, not the report */ }
+    try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* harmless: a file that cannot be read stops Done, not the report */ }
     const parent = parentOf(t);
     return checkFinished({
       root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
@@ -963,7 +963,7 @@ export function createPlanner(deps: PlannerDeps) {
     if (!a || a === "unknown" || a === "ended" || a === "gone" || a === "starting") return;
     try {
       if (loadWorkflow(deps.docsRoot, project) !== undefined || !markAsked(deps.docsRoot, project)) return;
-    } catch { return; }
+    } catch { /* harmless: the board says that done.yaml cannot be read */ return; }
     forget(deps.toCommander(project, ASK_ABOUT_DONE), `asking about Done in ${project}`);
   }
 
@@ -977,11 +977,11 @@ export function createPlanner(deps: PlannerDeps) {
       for (const p of projects()) for (const t of store.list(p)) {
         if (t.stage === "dropped") continue;
         if (t.pr) {
-          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => undefined) : undefined;
+          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
           if (s) internal.prState(p, t.id, s);
         } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
-          const pr = await host.prOf(t.holder.cwd).catch(() => undefined);
+          const pr = await host.prOf(t.holder.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
           if (pr) internal.prFound(p, t.id, pr.url, pr.state, pr.draft);
         }
       }
@@ -991,7 +991,7 @@ export function createPlanner(deps: PlannerDeps) {
         if (hasEnded(t)) continue;
         for (const { url } of ticketsOf(t)) {
           if (!url.startsWith("https://github.com/")) continue;
-          if (!read.has(url)) read.set(url, host.issue!(url).catch(() => undefined));
+          if (!read.has(url)) read.set(url, host.issue!(url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined));
           const is = await read.get(url);
           if (is) internal.ticketRead(p, t.id, url, is);
         }
@@ -1014,7 +1014,7 @@ export function createPlanner(deps: PlannerDeps) {
     try {
       for (const p of only ? [only] : projects()) {
         let w: ReturnType<typeof loadWorkflow>;
-        try { w = loadWorkflow(deps.docsRoot, p); } catch { continue; }
+        try { w = loadWorkflow(deps.docsRoot, p); } catch { /* harmless: the board says that done.yaml cannot be read */ continue; }
         if (!w?.steps.length && !w?.pre?.length) continue;
         for (const t of store.list(p)) {
           const c = t.finished?.check;
@@ -1030,7 +1030,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** t57: what the project itself says runs on this machine. */
   function runningOf(project: string, root: string): Promise<string | undefined> {
     let command: string | undefined;
-    try { command = loadWorkflow(deps.docsRoot, project)?.running; } catch { /* said on the board */ }
+    try { command = loadWorkflow(deps.docsRoot, project)?.running; } catch { /* harmless: said on the board */ }
     if (!command) return Promise.resolve(undefined);
     return new Promise((done) => {
       execFile("/bin/sh", ["-c", command], { cwd: root, timeout: 20_000 }, (err, out) => {
@@ -1041,7 +1041,7 @@ export function createPlanner(deps: PlannerDeps) {
   }
   const mergeCommits = new Map<string, string>();
   async function mergeCommit(url: string): Promise<string | undefined> {
-    const known = mergeCommits.get(url) ?? await deps.host()?.mergeCommit?.(url).catch(() => undefined);
+    const known = mergeCommits.get(url) ?? await deps.host()?.mergeCommit?.(url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
     if (known) mergeCommits.set(url, known);
     return known;
   }

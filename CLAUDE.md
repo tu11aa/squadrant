@@ -30,7 +30,7 @@ Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon) · `di
 
 ## A new module reports its failures (Patrol)
 
-A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing says in a comment why it is harmless. Patrol is one switch for the machine; hanging work is its job in both planner modes. Its healer fixes a fault without asking only when the fix is safe: a file that stores data, approves something or starts the daemon belongs in the dangerous list (`packages/patrol/src/danger.ts`). How it works: [docs/reference.md](docs/reference.md#patrol); design: [`docs/specs/2026-12-28-patrol-design.md`](docs/specs/2026-12-28-patrol-design.md).
+A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing carries the comment `harmless: <why>` (three words or more); the test run fails on one that has neither. A file of ours that cannot be read: `reportDamaged`. A call that leaves this Mac: `outside: true`, so that an outage is no fault. Patrol is one switch for the machine; hanging work is its job in both planner modes. Its healer fixes a fault without asking only when the fix is safe: a file that stores data, approves something or starts the daemon belongs in the dangerous list (`packages/patrol/src/danger.ts`). How it works: [docs/reference.md](docs/reference.md#patrol); design: [`docs/specs/2026-12-28-patrol-design.md`](docs/specs/2026-12-28-patrol-design.md).
 
 ## Where data goes (#1295)
 

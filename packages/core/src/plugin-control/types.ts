@@ -56,7 +56,9 @@ export type PluginEvent =
   | { kind: "session"; status: "busy" | "waiting" | "idle"; waitingFor?: string }
   | { kind: "submit.dropped"; id: string; reason: string }
   | { kind: "thread.park"; threadId: string; agentId: string; decision: string }
-  | { kind: "thread.lost"; threadId: string; agentId: string; reason: string };
+  | { kind: "thread.lost"; threadId: string; agentId: string; reason: string }
+  /** Something in the module failed; the daemon tells Patrol. */
+  | { kind: "fault"; what: string; error?: { name: string; message: string; stack?: string } };
 
 /** Reply to POST /v1/event; `ok:false` is still HTTP 200. */
 export interface PluginEventReply {

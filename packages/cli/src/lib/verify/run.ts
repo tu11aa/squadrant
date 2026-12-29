@@ -18,7 +18,7 @@ export interface RunOptions {
 
 export function mergeBase(repo: string, base: string): string | null {
   for (const ref of [`origin/${base}`, base]) {
-    try { return git(repo, ["merge-base", ref, "HEAD"]); } catch { /* try next */ }
+    try { return git(repo, ["merge-base", ref, "HEAD"]); } catch { /* harmless: no such ref; the next one is tried */ }
   }
   return null;
 }

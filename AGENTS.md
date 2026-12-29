@@ -29,7 +29,7 @@ Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon) · `di
 
 ## A new module reports its failures (Patrol)
 
-A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing says in a comment why it is harmless. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. How it works: [docs/reference.md](docs/reference.md#patrol). A file that stores data, approves something or starts the daemon also belongs in Patrol's dangerous list (`packages/patrol/src/danger.ts`), so that its healers never change it without asking.
+A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing carries the comment `harmless: <why>` (three words or more); the test run fails on one that has neither. A file of ours that cannot be read: `reportDamaged`. A call that leaves this Mac: `outside: true`, so that an outage is no fault. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. How it works: [docs/reference.md](docs/reference.md#patrol). A file that stores data, approves something or starts the daemon also belongs in Patrol's dangerous list (`packages/patrol/src/danger.ts`), so that its healers never change it without asking.
 
 ## Where data goes (#1295)
 

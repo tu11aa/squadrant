@@ -68,6 +68,7 @@ const requestJson: RegistryRequest = (url, timeoutMs) =>
         try {
           resolve(JSON.parse(body));
         } catch {
+          // harmless: null counts as no answer, and the next check asks again
           resolve(null);
         }
       });
@@ -191,6 +192,7 @@ export async function fetchLatestRelease(
     try {
       return parseReleaseInfo(await requestFn(REGISTRY_URL, timeoutMs));
     } catch {
+      // harmless: no answer from npm; the next check asks again
       return null;
     }
   })();
@@ -256,6 +258,7 @@ export function readUpdateCheckState(statePath: string = UPDATE_CHECK_STATE_PATH
   try {
     return JSON.parse(fs.readFileSync(statePath, "utf-8"));
   } catch {
+    // harmless: only a cache; without it npm is asked again
     return undefined;
   }
 }
@@ -265,7 +268,7 @@ export function writeUpdateCheckState(state: UpdateCheckState, statePath: string
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + "\n");
   } catch {
-    // best-effort cache; a failed write just means we check again next run
+    // harmless: best-effort cache; a failed write just means we check again next run
   }
 }
 
@@ -307,6 +310,6 @@ export async function notifyIfUpdateAvailable(opts: {
     if (outcome.newState) writeState(outcome.newState, statePath);
     if (outcome.notice) write(outcome.notice);
   } catch {
-    // update notifications are best-effort and must never affect the CLI
+    // harmless: update notifications are best-effort and must never affect the CLI
   }
 }

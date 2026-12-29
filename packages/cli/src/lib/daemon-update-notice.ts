@@ -16,6 +16,7 @@ import {
   writeUpdateCheckState,
   type UpdateCheckState,
   type RegistryRequest,
+  reportFault, reportDamaged,
 } from "@squadrant/shared";
 import { notifyCaptainsOfDaemonRestart, type AppendCaptainMessageFn, type DaemonRestartNotifyDriver } from "./daemon-restart-broadcast.js";
 
@@ -30,7 +31,8 @@ export function readNotifiedVersion(stateRoot: string): string | null {
   try {
     const v = (JSON.parse(readConfigFileSync(notifiedPath(stateRoot))) as { version?: unknown }).version;
     return typeof v === "string" ? v : null;
-  } catch {
+  } catch (e) {
+    reportDamaged("update", notifiedPath(stateRoot), e, { stateRoot });
     return null;
   }
 }
@@ -72,7 +74,7 @@ export async function runDaemonUpdateCheck(opts: DaemonUpdateCheckOpts): Promise
     // may re-send once on the next tick; that is acceptable.
     const reached = await notifyCaptainsOfDaemonRestart(opts.version, opts.config, opts.driver, false, opts.appendCaptainMessage, outcome.notice);
     if (reached > 0) writeConfigFileSync(notifiedPath(opts.stateRoot), JSON.stringify({ version: state!.latestKnown }, null, 2) + "\n");
-  } catch {
-    // best-effort
+  } catch (error) {
+    reportFault({ area: "update", what: "the check for a new version failed", error, outside: true });
   }
 }

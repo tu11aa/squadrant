@@ -26,7 +26,7 @@ export function findLegacyKbs(cfg: SquadrantConfig): string[] {
 /** `git init` if the dir is not a repo yet (remote optional). Returns whether it ran. */
 export function ensureGitRepo(dir: string): boolean {
   if (fs.existsSync(path.join(dir, ".git"))) return false;
-  try { execFileSync("git", ["init", "-q", dir], { stdio: "ignore" }); return true; } catch { return false; }
+  try { execFileSync("git", ["init", "-q", dir], { stdio: "ignore" }); return true; } catch { /* harmless: false says that it is no repository, and the doctor shows it */ return false; }
 }
 
 /**
@@ -50,7 +50,7 @@ export function ensureKbGitignore(dir: string): boolean {
 export function ensureKbRuntimeIgnores(dir: string): boolean {
   const file = path.join(dir, ".gitignore");
   let text = "";
-  try { text = fs.readFileSync(file, "utf8"); } catch { /* none yet */ }
+  try { text = fs.readFileSync(file, "utf8"); } catch { /* harmless: there is no such file yet */ }
   const lines = text.split("\n").map((l) => l.trim());
   const missing = KB_RUNTIME_IGNORES.filter((l) => !lines.includes(l));
   if (!missing.length) return false;

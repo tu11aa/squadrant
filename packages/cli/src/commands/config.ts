@@ -89,7 +89,7 @@ function isStringField(key: string): boolean {
  *  keys may be set via WRITABLE_CONFIG_KEYS, so secrets can't be written remotely. */
 export function runConfigSet(key: string, value: string, configPath = DEFAULT_CONFIG_PATH): void {
   let parsed: unknown;
-  try { parsed = JSON.parse(value); } catch { parsed = value; }
+  try { parsed = JSON.parse(value); } catch { /* harmless: a plain word is a value too */ parsed = value; }
   if (typeof parsed !== "string" && isStringField(key)) parsed = value;
   const config = loadConfig(configPath) as unknown as Record<string, unknown>;
   const parts = key.split(".");

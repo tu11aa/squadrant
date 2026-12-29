@@ -17,6 +17,7 @@ function readPkgVersion(): string {
     const pkgPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
     return (JSON.parse(fs.readFileSync(pkgPath, "utf-8")).version as string) ?? "unknown";
   } catch {
+    // harmless: the version is shown as unknown
     return "unknown";
   }
 }
@@ -33,6 +34,7 @@ function readMetrics(metricsPath: string): Metrics {
   try {
     return JSON.parse(fs.readFileSync(metricsPath, "utf-8")) as Metrics;
   } catch {
+    // harmless: there are no numbers yet
     return {};
   }
 }

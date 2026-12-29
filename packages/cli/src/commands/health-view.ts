@@ -23,6 +23,7 @@ export async function queryHealth(project?: string): Promise<ComponentHealth[] |
     const reply = await sendRequest(SOCK, { kind: "health", project });
     return Array.isArray(reply) ? (reply as ComponentHealth[]) : [];
   } catch {
+    // harmless: null says that the daemon is not reached, and that is shown
     return null;
   }
 }

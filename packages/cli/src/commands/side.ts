@@ -142,7 +142,7 @@ export async function runSideAutoResume(project: string, log: (line: string) => 
   const records = listSideRecords(stateRoot(), project).filter((r) => !r.plannerTask);
   const open = records.filter((r) => r.state === "open");
   if (open.length === 0) return;
-  const tabs = new Set((await runSideList(project).catch(() => [])).map((s) => s.name));
+  const tabs = new Set((await runSideList(project).catch(() => /* harmless: no runtime, so no tab is known */ [])).map((s) => s.name));
   const running = new Set(open.filter((r) => r.sessionId && claudeSessionRuns(r.sessionId)).map((r) => r.name));
   for (const r of open.filter((x) => !tabs.has(x.name) && !x.sessionId)) {
     log(`side '${r.name}' is unfinished but its agent '${r.agent}' cannot be resumed — 'squadrant side done ${project} ${r.name}' to drop it`);
@@ -165,7 +165,7 @@ export async function runSideAutoResume(project: string, log: (line: string) => 
 /** `side list` lines: live tabs and unfinished sessions; `all` adds finished ones. */
 export async function sideListLines(project: string, all = false): Promise<string[]> {
   // No live captain workspace ⇒ no live tabs, but the records still list (that is when they matter).
-  const live = await runSideList(project).catch(() => []);
+  const live = await runSideList(project).catch(() => /* harmless: no runtime, so no tab is known */ []);
   return sideListRows(listSideRecords(stateRoot(), project).filter((r) => !r.plannerTask), live, all).map((r) => {
     const where = r.live ? `live (${r.surfaceId})` : "no tab";
     const state = r.state === "finished" ? `finished (${r.record?.finishedBy ?? "done"})` : r.state;

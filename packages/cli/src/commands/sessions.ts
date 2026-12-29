@@ -80,7 +80,7 @@ export async function collectSessions(
     try {
       for (const s of await driver.listSessions()) rows.push({ agent, ...s });
     } catch {
-      // A single driver's read failure must not blind the command to the rest.
+      // harmless: the list names the agent as one that cannot be read
       unsupported.push(agent);
     }
   }

@@ -77,7 +77,7 @@ export async function runHandoffFacts(project: string, deps: HandoffFactsDeps = 
   try {
     tasks = await (deps.fetchTasks ?? defaultFetchTasks)(project);
   } catch {
-    // Daemon unreachable or an injected source failed — degrade to no
+    // harmless: daemon unreachable or an injected source failed — degrade to no
     // live-crew data rather than fail the whole gather.
     tasks = [];
   }
@@ -89,7 +89,7 @@ export async function runHandoffFacts(project: string, deps: HandoffFactsDeps = 
   let openTabs: string[] = [];
   try {
     openTabs = await (deps.fetchOpenTabs ?? defaultFetchOpenTabs)(project);
-  } catch { /* no cmux / not launched — fall back to task state alone */ }
+  } catch { /* harmless: no cmux / not launched — fall back to task state alone */ }
 
   const live = gatherLiveRepoState(proj.path, fallbackBaseBranch, tasks, deps.runner ?? defaultCommandRunner, nowMs, deps.fetch ?? false, new Set(openTabs));
   const claudeMem = queryClaudeMem(deps.claudeMemDbPath ?? CLAUDE_MEM_DB_PATH, project);

@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { readConfigFileSync, writeConfigFileSync, resolveReadPath } from "@squadrant/shared";
+import { reportDamaged, readConfigFileSync, writeConfigFileSync, resolveReadPath } from "@squadrant/shared";
 
 export interface SessionRecord {
   lastLaunched: string; // YYYY-MM-DD
@@ -22,7 +22,8 @@ export function loadSessions(sessionsPath: string, legacyPath?: string): Session
   try {
     const readPath = legacyPath ? resolveReadPath(sessionsPath, legacyPath) : sessionsPath;
     return JSON.parse(readConfigFileSync(readPath)) as SessionsFile;
-  } catch {
+  } catch (e) {
+    reportDamaged("captains", sessionsPath, e);
     return { workspaces: {} };
   }
 }

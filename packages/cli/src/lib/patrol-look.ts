@@ -25,7 +25,7 @@ export const psText = () => out("ps", ["-A", "-o", "pid=,ppid=,pcpu=,command="])
 /** When a Claude session last wrote its conversation. The other agents keep no file that is known here. */
 export function claudeWroteAt(s: { sessionId?: string; cwd?: string; createdAt: number }): number | undefined {
   const file = crewTranscriptPath({ provider: "claude", ...s });
-  try { return file ? statSync(file).mtimeMs : undefined; } catch { return undefined; }
+  try { return file ? statSync(file).mtimeMs : undefined; } catch { /* harmless: there is no transcript yet */ return undefined; }
 }
 
 export const realLooks: PatrolLooks = {

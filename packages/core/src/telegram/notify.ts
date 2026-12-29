@@ -142,7 +142,7 @@ export async function runTelegramLink(opts: {
     try {
       await opts.client.deleteForumTopic?.(opts.cfg.supergroupId, topicId);
     } catch {
-      // Best-effort cleanup: a stray empty topic is cosmetic, a wrong registry
+      // harmless: best-effort cleanup: a stray empty topic is cosmetic, a wrong registry
       // entry is not — never fail the link over the delete.
     }
     return { topicId: winner, created: false };

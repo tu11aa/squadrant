@@ -20,7 +20,7 @@ export function ensureClaudeTrust(paths: string[], claudeJson: string = join(hom
   let added = 0;
   for (let attempt = 0; attempt < 3; attempt++) {
     let data: { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> };
-    try { data = JSON.parse(readFileSync(claudeJson, "utf8")); } catch { return added; }
+    try { data = JSON.parse(readFileSync(claudeJson, "utf8")); } catch { /* harmless: a file of Claude's own; Claude asks for the trust itself */ return added; }
     if (!data || typeof data !== "object" || Array.isArray(data)) return added;
     if (data.projects !== undefined && (typeof data.projects !== "object" || data.projects === null || Array.isArray(data.projects))) return added;
     const projects = (data.projects ??= {});
@@ -44,7 +44,7 @@ export function trustSpellings(dir: string): string[] {
 /** Drops the `projects` entries of `~/.claude.json` that live under `roots` (the trust `up` seeded, plus anything Claude recorded for the dev project). Every other key is left alone; the file is rewritten atomically, and only when something changed. */
 export function pruneClaudeProjects(roots: string[], claudeJson: string = join(homedir(), ".claude.json")): number {
   let data: { projects?: Record<string, unknown> };
-  try { data = JSON.parse(readFileSync(claudeJson, "utf8")); } catch { return 0; }
+  try { data = JSON.parse(readFileSync(claudeJson, "utf8")); } catch { /* harmless: a file of Claude's own; nothing is removed from it */ return 0; }
   const projects = data?.projects;
   if (!projects || typeof projects !== "object") return 0;
   const under = (k: string) => roots.some((r) => k === r || k.startsWith(r + sep));

@@ -22,6 +22,7 @@ export function workerEndpoint(home: string): { host: string; port: string } {
     const s = JSON.parse(fs.readFileSync(path.join(home, ".claude-mem", "settings.json"), "utf-8"));
     return { host: s.CLAUDE_MEM_WORKER_HOST || DEFAULT_HOST, port: String(s.CLAUDE_MEM_WORKER_PORT || DEFAULT_PORT) };
   } catch {
+    // harmless: without settings claude-mem uses its own defaults, and so do we
     return { host: DEFAULT_HOST, port: DEFAULT_PORT };
   }
 }
@@ -49,6 +50,7 @@ export function lastClaudeMemError(home: string): string | undefined {
     const errs = fs.readFileSync(path.join(dir, newest.f), "utf-8").split("\n").filter((l) => l.includes("[ERROR]"));
     return errs.at(-1)?.trim().slice(0, 200);
   } catch {
+    // harmless: no log of claude-mem, so no error of it to show
     return undefined;
   }
 }
@@ -88,6 +90,7 @@ export const defaultProbe = (): ClaudeMemProbe => ({
     try {
       return (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok;
     } catch {
+      // harmless: no answer is the answer: it does not run
       return false;
     }
   },
@@ -97,7 +100,7 @@ export const defaultProbe = (): ClaudeMemProbe => ({
 export function fixClaudeMem(p: Pick<ClaudeMemProbe, "home" | "env">, log: (s: string) => void): void {
   if (bunResolvable(p.home, p.env)) { log("Bun already present; nothing to install. Restart Claude Code so the worker starts."); return; }
   let hasBrew = true;
-  try { execFileSync("which", ["brew"], { stdio: "ignore" }); } catch { hasBrew = false; }
+  try { execFileSync("which", ["brew"], { stdio: "ignore" }); } catch { /* harmless: brew is not installed, and the doctor says so */ hasBrew = false; }
   if (!hasBrew) { log(`Homebrew not found; run it yourself: ${BUN_INSTALL_HINT}`); return; }
   log("Installing Bun: brew install oven-sh/bun/bun");
   execFileSync("brew", ["install", "oven-sh/bun/bun"], { stdio: "inherit" });

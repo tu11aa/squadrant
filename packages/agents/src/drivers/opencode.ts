@@ -17,6 +17,7 @@ export function createOpencodeDriver(): AgentDriver {
           capabilities: ["auto_approve", "json_output", "streaming", "model_routing"],
         };
       } catch {
+        // harmless: not installed is an answer of the probe
         return { installed: false, version: "", capabilities: [] };
       }
     },
@@ -46,12 +47,13 @@ export function createOpencodeDriver(): AgentDriver {
         const parsed = JSON.parse(raw.trim());
         return { status: "success", output: parsed.response || parsed.output || raw.trim() };
       } catch {
+        // harmless: plain words are an answer too
         return { status: "success", output: raw.trim() };
       }
     },
 
     async stop(pid: number): Promise<void> {
-      try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+      try { process.kill(pid, "SIGTERM"); } catch { /* harmless: the process is gone already */ }
     },
 
     // #669: captain-record-backed session introspection (read-only).
