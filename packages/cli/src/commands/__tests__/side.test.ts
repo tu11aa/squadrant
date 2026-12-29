@@ -126,6 +126,12 @@ vi.mock("../crew-control.js", () => ({
   sendCodexFirstTurn: vi.fn().mockResolvedValue(undefined),
 }));
 
+// No look at this machine's real claude sessions.
+vi.mock("../../lib/planner-host.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/planner-host.js")>()),
+  claudeSessionRuns: () => false,
+}));
+
 const existsSyncMock = vi.hoisted(() => vi.fn());
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -141,8 +147,11 @@ import {
   runSideSend,
   runSideList,
   runSideClose,
+  runSideAutoResume,
   buildSideFirstTurn,
 } from "../side.js";
+import { readSideRecord, writeSideRecord } from "@squadrant/core";
+import { noteSideSessionPrompt } from "../hooks.js";
 
 const baseConfig = {
   commandName: "command",
@@ -748,6 +757,54 @@ describe("runSideList / runSideClose / runSideSend", () => {
     listSurfaces.mockResolvedValue([]);
 
     await expect(runSideSend("brove", "side-99", "hi")).rejects.toThrow("not found");
+  });
+});
+
+describe("runSideAutoResume resumes a session by itself only once", () => {
+  beforeEach(() => {
+    stateDir = fsActual.mkdtempSync(path.join(os.tmpdir(), "side-state-"));
+    process.env.SQUADRANT_STATE_DIR = stateDir;
+    loadConfig.mockReturnValue(baseConfig);
+    status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
+    listSurfaces.mockReset().mockResolvedValue([]);
+    newPane.mockReset().mockResolvedValue({ workspaceId: "workspace:5", surfaceId: "surface:9" });
+    buildCommand.mockReset().mockReturnValue("claude");
+    existsSyncMock.mockReset().mockReturnValue(true);
+    readPaneScreen.mockReset().mockResolvedValue("");
+    watchClaudeSideBoot.mockReset().mockResolvedValue({ booted: true });
+    writeSideRecord(stateDir, {
+      name: "r1", project: "brove", role: "research", topic: "t", agent: "claude", cwd: "/tmp/brove",
+      sessionId: "11111111-2222-3333-4444-555555555555", state: "open",
+      createdAt: "2026-12-07T00:00:00.000Z", lastActiveAt: "2026-12-07T00:00:00.000Z",
+    });
+  });
+
+  afterEach(() => {
+    delete process.env.SQUADRANT_STATE_DIR;
+    fsActual.rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const launch = async () => {
+    const lines: string[] = [];
+    await runSideAutoResume("brove", (l) => lines.push(l));
+    return lines.join("\n");
+  };
+
+  it("leaves it closed at the next launch, until the operator types in it", async () => {
+    expect(await launch()).toContain("resumed side session");
+    expect(await launch()).toMatch(/'r1' is unfinished.*side resume brove r1.*side done brove r1/);
+    expect(newPane).toHaveBeenCalledTimes(1);
+
+    noteSideSessionPrompt("prompt-submit", { prompt: "keep going" }, { SQUADRANT_SIDE_PROJECT: "brove", SQUADRANT_SIDE_NAME: "r1" });
+    expect(await launch()).toContain("resumed side session");
+    expect(newPane).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not count a resume that failed", async () => {
+    newPane.mockRejectedValueOnce(new Error("no pane"));
+    expect(await launch()).toContain("not resumed: no pane");
+    expect(readSideRecord(stateDir, "brove", "r1")!.autoResumedAt).toBeUndefined();
+    expect(await launch()).toContain("resumed side session");
   });
 });
 
