@@ -1,16 +1,21 @@
 // t35: the mode is Manual unless the operator turns it up. On Manual a card's whole life is what it was before there was a mode.
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPlanner, taskPaneKey, type PlannerHost } from "@squadrant/core";
+import { createFaults } from "@squadrant/patrol";
 import { getDefaultConfig, type SquadrantConfig } from "@squadrant/shared";
 
 const OP = { role: "operator", via: "cli" };
 
 /** One captain card from start to done and a second phase that waits; everything that left the daemon, in order. */
-async function life(before: object[]) {
+async function life(before: object[], fault = false) {
   const dir = mkdtempSync(join(tmpdir(), "manual-"));
+  if (fault) {
+    mkdirSync(join(dir, "p")); writeFileSync(join(dir, "p", "package.json"), '{"name":"squadrant"}');
+    createFaults(join(dir, "state")).add({ at: 1, area: "hooks", what: "a hook failed", first: true });
+  }
   const out: string[] = [];
   let now = new Date(2026, 11, 23, 9).getTime();
   const up = new Set<string>();
@@ -81,6 +86,13 @@ describe("a patrol on Manual", () => {
     expect(after.map((e) => e.text).join("\n")).not.toMatch(/utomatic|is away/);
     expect(after.every((e) => e.by.role !== "operator")).toBe(true);
   });
+});
+
+it("a healer of Patrol's beside it changes nothing for a card that Patrol did not make (t58)", async () => {
+  const its = (m: Awaited<ReturnType<typeof life>>) => m.planner.events("shop", { task: "t1" }).map((e) => `${e.kind} ${e.by.role}/${e.by.via}: ${e.text}`);
+  const plain = await life([]), beside = await life([], true);
+  expect(beside.planner.board(["shop"]).tasks.filter((t) => t.fault)).toHaveLength(1);
+  expect(its(beside)).toEqual(its(plain));
 });
 
 it("no mode is in a new config", () => { expect(JSON.stringify(getDefaultConfig())).not.toMatch(/planner|automatic"/); });

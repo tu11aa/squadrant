@@ -1,6 +1,6 @@
 # Patrol: find faults in squadrant and heal them
 
-Date: 2026-12-28. Status: accepted. Part 1 is built. Issue #1371, epic #1375.
+Date: 2026-12-28. Status: accepted. Parts 1 and 2 are built. Issue #1371, epic #1375.
 
 ## Why
 
@@ -70,3 +70,14 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 - `@squadrant/patrol` imports `shared` only; the CLI host hands in the daemon, launchd, records and mailbox.
 - Hanging cards are looked for by the run and checked and repaired by the daemon, so the planner's records keep one writer.
 - How it behaves in detail: [reference](../reference.md#patrol).
+
+## Part 2 as built (2026-12-30)
+
+- The daemon heals, the run only collects: `heal.ts` ticks before automatic mode and before the notices. The rules (which fault is next, the dangerous list, what must not leave the machine, the brief, the report) are pure functions in `@squadrant/patrol`.
+- Two records per fault with one writer each: the fault (the run) and its healing (the daemon). What a reader sees is computed from both.
+- What `via: patrol` may do is held in the door, not in the part that heals: accept a plan that its healer calls safe, and say done when verify, the look at the changed files and the reviewer agree. A reviewer who does not say "safe" said no.
+- The card's title has no words of the fault, because the branch name is public. The check for private text stands before the ticket and before the first step that pushes, over every commit.
+- Five a day counts every healer that started, also one that found "no fault": with an exception, a run of false alarms could start any number of sessions.
+- A card that is stuck or was parked gets no healer by itself: the operator is asked on that card already.
+- A plan of a healer is not read by a second agent; the finished work is checked twice.
+- [Reference](../reference.md#healing-a-fault).

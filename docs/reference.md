@@ -65,7 +65,7 @@ guided first run — come back here when you need the details.
 | `squadrant task status` / `show <id>` / `add` / `start` / `done` / … | Task records of a project that runs the commander. `squadrant task --help` lists every verb. |
 | `squadrant goal add --day\|--week\|--month <text>` / `edit` / `carry` / `let-go` / `reach` / `order <id> 't1 t2 > t3'` / `start <id>` / `include` / `go` / `exclude <id>` / `list` / … | Goals of the day, the week and the month, and [the plan of a goal](#the-plan-of-a-goal-1342). |
 | `squadrant crew compact <project> <crew> [--keep <text>] [--cancel]` | Queue a `/compact` for a claude/opencode crew and return immediately; a `crew send` to it waits until the compact is done, from the moment the crew is idle (a busy or blocked crew's sends go through). See [Crew compact](#crew-compact-1051). |
-| `squadrant patrol <on\|off\|status\|list\|show\|report\|run\|ignore\|set>` | Faults of squadrant itself in one list, and the daemon kept running. See [Patrol](#patrol). |
+| `squadrant patrol <on\|off\|status\|list\|show\|report\|run\|ignore\|heal\|same\|set>` | Faults of squadrant itself in one list, healed when that is safe, and the daemon kept running. See [Patrol](#patrol). |
 | `squadrant dev up [--from <dir>] [--project <name>] [--build]` / `dev down` / `dev env` | Live-test a branch build on a throwaway daemon, off launchd. See [Dev daemon](#dev-daemon-squadrant-dev-1046). |
 | `squadrant status` | Show all project status (no Claude needed) |
 | `squadrant standup` | Daily standup summary (zero LLM tokens) |
@@ -1177,6 +1177,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 |---|---|
 | `defaults.planner.automatic.sessions` | 3 |
 | `defaults.planner.automatic.keepAwake` | `true` |
+| `defaults.patrolHealers`, `defaults.patrolHealsPerDay` | 1 and 5, see [healing a fault](#healing-a-fault) |
 | `defaults.patrolEveryMinutes` | 30 (the older `defaults.planner.patrol.everyMinutes` is still read) |
 
 ##### Hanging cards
@@ -1729,7 +1730,7 @@ All of it resolves through one helper, `stateRoot()` in `@squadrant/shared`, and
   _results/  _shared/   crew results, cross-project state
   rules-inject/         rules seen-set per session
   knowledge-schedule.json  liveness.json  sessions.json  …
-  patrol/               Patrol: inbox/, faults/, evidence/, run-state.json (see Patrol)
+  patrol/               Patrol: inbox/, faults/, evidence/, heals/, healing.json, run-state.json (see Patrol)
   logs/squadrantd.log   daemon log (launchd stdout/stderr) = logsRoot()
   .seeded-from-legacy   marker: the one-time legacy copy ran
 ```
@@ -1753,7 +1754,7 @@ Because the layout is flat, a project dir shares a namespace with those entries.
 
 ## Patrol
 
-Patrol collects every fault of squadrant itself once in one list and keeps the daemon running from outside. It heals nothing yet: no healer, no ticket, no card ([spec](specs/2026-12-28-patrol-design.md)). It is one switch for the machine, on unless `defaults.patrol` is `"off"`.
+Patrol collects every fault of squadrant itself once in one list, keeps the daemon running from outside, and starts a [healer](#healing-a-fault) for each fault that finds the cause and fixes it when that is safe ([spec](specs/2026-12-28-patrol-design.md)). It is one switch for the machine, on unless `defaults.patrol` is `"off"`.
 
 **A module tells of a failure** with `reportFault({ area, what, error?, project?, task? })` from `@squadrant/shared`: one small file in `<stateRoot>/patrol/inbox/`. It never throws, needs no daemon, does nothing while Patrol is off (and the first run after "on" starts at the end of every file, with an empty inbox), and is capped (5 of the same a minute in one process, 500 files in the inbox). `area` is one of `FAULT_AREAS`. `first: true` marks a lost message, a lost report or a failed step. Who calls it today: the last catch of every command (a programming or system error only; a plain sentence is an answer, not a fault; a hook stays fail-open and every error counts, a wrong argument is none, such as damaged JSON or a file name that does not exist; a signal lost because the daemon was away for a moment is one record for all of them, and counts at the third time), the hooks, the daemon's crash handlers and failed requests, and the places that lost a message, a report or a record without a word. The other places that swallow an error are not covered yet.
 
@@ -1780,9 +1781,48 @@ The daemon watches the run: none for 10 minutes while the machine was awake, and
 
 The daemon says which it was, on the event itself (`packages/core/src/planner/refused.ts`): `step` (its name), `broke` (what broke, in words) and `said` (what it said no to, one entry per thing). **Broke by itself** means: the time limit, a signal, a command that could not be started, an exit code of 126 or more, "The review was not made", `gh` without a login or without the right (HTTP 401, 403, 404), and any error around the step that is not one of squadrant's own refusals. Every other exit code is a refusal. The model API, the network or GitHub being away stays no fault. An event of an older daemon has none of these facts and is not counted. **The same refusal** is what the gate named, up to its first full stop or colon, or a step's name with the last line it printed, without ids, paths and numbers. A card counts once, for 7 days from the last time it heard it; a step whose words say that the network, GitHub or the model API was away does not count. Patrol remembers them in its run state (500 at most) and forgets them when it is switched off.
 
-**CLI and MCP.** `squadrant patrol on|off|status|list|show <fault>|report "<what>"|run|ignore <fault> "<why>"|set every <minutes>`; the reading ones take `--json`. The MCP tools `patrol_status` and `patrol_do` are given to commanders and captains. Every session may read, report and run; ignoring is the commander's, a captain's or the operator's; the switch and the limit are the operator's, or the commander's with the operator's words. An agent sees evidence of its own project in full, and of another project only the module, the kind and the times; naming another project changes nothing. A line of the daemon's log may name any project, so an agent gets only its module, kind and times too, and an error that belongs to no project without its message. These rights come from the session's environment (its project, without one, from its directory), like the planner's: they guard against mistakes, not against a hostile process.
+**CLI and MCP.** `squadrant patrol on|off|status|list|show <fault>|report "<what>"|run|ignore <fault> "<why>"|heal <fault>|same <fault> <ticket or card>|set every <minutes>|set healers <n>|set per-day <n>`, and for a healer `cause` and `tell-commander`; all take `--json`. The MCP tools `patrol_status` and `patrol_do` are given to commanders and captains. Every session may read, report and run; ignoring a fault, asking for its healer (`heal`) and joining it to a ticket or card (`same`) are the commander's, a captain's or the operator's; the switch and the limits are the operator's, or the commander's with the operator's words. A healer reads all of the fault it was started for. Any other agent sees evidence of its own project in full, and of another project only the module, the kind and the times; naming another project changes nothing. A line of the daemon's log may name any project, so an agent gets only its module, kind and times too, and an error that belongs to no project without its message. These rights come from the session's environment (its project, without one, from its directory), like the planner's: they guard against mistakes, not against a hostile process.
 
-**The tab** "Patrol" of `dashboard --web` shows the watched modules, the faults with their evidence, what is worth a look, a search and a time filter, "Run now", the switch and the limit.
+**The tab** "Patrol" of `dashboard --web` shows the watched modules; in boxes what waits for the operator, with the answers (accept the plan, do not fix: the same door as the board); what Patrol is on, with the way of each fault (Cause, Ticket, Plan, Fix, Merged, On this Mac) and why no healer starts now; what is healed, repaired by script, worth a look or ignored; one fault with its cause, fix, how to undo it, ticket, card, evidence and history, and "Heal this next"; a search and a time filter, "Run now", the switch, the limits and the dangerous list. A card opens from there on the board, and the "Patrol" badge of a card opens its fault. Where nothing is healed (below) it shows the faults alone.
+
+### Healing a fault
+
+The run only collects. The daemon (`packages/core/src/planner/heal.ts`, the rules in `@squadrant/patrol`) gives each fault one card and one healer: a captain in its own worktree, in the project squadrant itself is developed in (its `package.json` is named `squadrant`, with the commander on). Without such a project faults are shown and nothing is healed. It is the same on Manual and on Automatic.
+
+**A healer starts** for an open fault, and for one that a script repaired when it was the daemon that was restarted or the same repair was needed a second time. Not for `seen` and `look`, not for a card that is stuck or was parked (the operator is asked on that card already), and not for the card of a healer that hangs. "Heal this next" asks for any fault that is not ignored. It waits, and the tab and `patrol status` say why, while:
+
+| Reason | Limit |
+|---|---|
+| another healer is at work | `defaults.patrolHealers`, 1 (1 to 3). One whose card waits for the operator is not at work |
+| healers were started today | `defaults.patrolHealsPerDay`, 5 (0 to 20; 0: nothing is healed). Every one that started counts, whatever came of it and whoever asked |
+| the machine is full or overloaded, there is no network, the model API is in trouble, or the project's workspace is not open | the limit of sessions of [Automatic](#the-mode-who-decides); load above 2 per core; two sessions that failed on the API within 10 minutes hold new ones back for 30 |
+
+Order: asked for, then the daemon, then crews, captains, planner and done steps, then messages and hooks, then the rest; oldest first. A healer takes the next free place before a card of a goal does.
+
+**What it does.** Its card has the words of the fault, where the evidence is and the rules; the title is only `Fault f-…: <module>`, as the branch name comes from it. It looks for the same problem elsewhere, finds the cause with a failing test, and reports it: `squadrant patrol cause <fault> --is <kind> --title "…" --file <text>`.
+
+| `--is` | What follows |
+|---|---|
+| `found` | the daemon creates the ticket (or comments on the one that `same` joined), and the healer plans |
+| `not-found`, `not-ours` | the ticket says so; the card waits for the operator, and nothing is changed |
+| `no-fault` | no ticket; the card ends, and this fault starts no healer again unless somebody asks |
+| `fixed-already --commit <sha>` | taken only when the commit is in the base branch and not in the build that runs here; the card ends, and the fault is only counted until this machine has it |
+
+Then `report.plan-ready` with exactly one of `safe` and `danger`, each with its reason.
+
+**Who decides.** Patrol accepts a plan its healer calls safe, and says done only when it accepted that plan itself, verify was green, the changed files hit nothing of the dangerous list, and a fresh agent reviewed exactly this commit and called it safe too. The door holds this (`fault-card.ts`), for cards Patrol made and no others, and records it as `{ role: "daemon", via: "patrol" }`, never as the operator's word. Everything else waits for the operator and says why. As soon as they decide something about a fix (accept or change its plan, send it back, edit or merge the card, write to its session while it waits), it is theirs, and Patrol accepts and ends nothing there.
+
+**The dangerous list** (`danger.ts`; one hit is enough): 1 deletes or rewrites the operator's data or how it is stored; 2 changes who may approve or allow something; 3 touches how Patrol decides, how squadrant updates, or how the daemon is registered and started; 4 publishes, releases, force-pushes, spends money or handles secrets; 5 changes how something is meant to look or work; 6 adds a dependency; 7 no failing test or repeatable check proves the fix; 8 more than 300 changed lines without tests. The daemon checks 1 to 4, 6 and 8 by whole files and added lines, so it asks once too often rather than once too little; the reviewer is asked all eight and reads the whole fix every time. **When you add a file that stores data, approves something or starts the daemon, add it to the list there.**
+
+**Nothing private leaves the machine** (`clean.ts`). The text of a ticket is checked before it is created, and the branch name, every commit and the text of the pull request before the first step of `done.yaml` runs, so before any push: tokens, home folders, mail addresses, names of the other registered projects and their groups (not one that is also a file or folder of the repository). What is found is named, and nothing is published. It knows shapes and names, not every private fact.
+
+**When it does not work out.** A healer that gives up, or a step that fails for the fourth time in a row, ends the first attempt: Patrol sends the card back once. After the second one the card waits. A failure that only says that the network, GitHub or the model API was away is tried again after 10 minutes and counts as none.
+
+**After the merge** a ticket that Patrol made is closed with the pull request named; one that was there before gets a comment. The fault is *healed* when the build that runs here has the fix and 24 hours passed without it. If it happens again with the fix in place, the ticket and the card are open again and the card waits for the operator. With an older build it is only counted. Getting the build onto this machine is not part of this.
+
+**Who hears what.** The operator gets a notice only for a card that waits for them. The commander hears when a healer starts for a fault that hurts a card at work or after Patrol restarted the daemon, and what a healer sends it (`squadrant patrol tell-commander`). The report of a day is `~/squadrant/patrol/<date>.md`: every fix with its cause, pull request and how to undo it, what waits, what a script repaired, what is open, and one line for the month. A day without anything writes none, and the morning message has a short part.
+
+The record of a healing is `<stateRoot>/patrol/heals/<fault>.json`, written only by the daemon (the fault's own record only by the run and `ignore`); `patrol/healing.json` says why none starts now.
 
 **macOS only:** the run is a launchd job. On another system nothing starts it, so only `squadrant patrol run` collects and looks for hanging work.
 

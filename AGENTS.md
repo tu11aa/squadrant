@@ -18,7 +18,7 @@ Eight packages in a one-way DAG: `shared ◄ patrol ◄ core ◄ {agents, worksp
 |---|---|
 | `@squadrant/shared` | Config schema, types, constants — leaf, zero internal deps |
 | `@squadrant/workspace-catalog` | Document catalog behind `squadrant workspace` (imports `shared` only) |
-| `@squadrant/patrol` | Faults of squadrant and the run that keeps it running, `squadrant patrol` (imports `shared` only) |
+| `@squadrant/patrol` | Faults of squadrant, the run that keeps it running and the rules of its healers, `squadrant patrol` (imports `shared` only) |
 | `@squadrant/core` | Daemon, state-machine, protocol, `AgentDriver` interface |
 | `@squadrant/agents` | AI driver seam: claude / codex / opencode / gemini |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier drivers |
@@ -29,7 +29,7 @@ Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon) · `di
 
 ## A new module reports its failures (Patrol)
 
-A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing says in a comment why it is harmless. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. How it works: [docs/reference.md](docs/reference.md#patrol).
+A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing says in a comment why it is harmless. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. How it works: [docs/reference.md](docs/reference.md#patrol). A file that stores data, approves something or starts the daemon also belongs in Patrol's dangerous list (`packages/patrol/src/danger.ts`), so that its healers never change it without asking.
 
 ## Where data goes (#1295)
 

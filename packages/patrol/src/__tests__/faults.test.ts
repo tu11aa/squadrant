@@ -36,6 +36,10 @@ describe("fingerprint", () => {
     const of = (message: string) => crash({ error: { name: "TypeError", message, stack: "TypeError: x\n    at Command.<anonymous> (/x/dist/index.js:1:1)" } });
     expect(fingerprint(of("x is not a function"))).not.toBe(fingerprint(of("cannot read y of null")));
   });
+  it("tells two commands apart that crash in a nameless function on the same words", () => {
+    const of = (command: string) => crash({ area: "commands", what: `squadrant ${command} crashed`, error: { name: "TypeError", message: "Cannot read properties of undefined (reading 'trim')", stack: "TypeError: x\n    at Command.<anonymous> (/x/dist/index.js:1:1)" } });
+    expect(fingerprint(of("projects"))).not.toBe(fingerprint(of("gate")));
+  });
   it("differs by module, by kind and by place", () => {
     const other = crash();
     other.error!.stack = "TypeError: x\n    at writePayload (/x/dist/index.js:1:1)";
