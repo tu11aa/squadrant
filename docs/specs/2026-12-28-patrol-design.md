@@ -78,6 +78,7 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 - What `via: patrol` may do is held in the door, not in the part that heals: accept a plan that its healer calls safe, and say done when verify, the look at the changed files and the reviewer agree. A reviewer who does not say "safe" said no.
 - The card's title has no words of the fault, because the branch name is public. The check for private text stands before the ticket and before the first step that pushes, over every commit.
 - Five a day counts every healer that started, also one that found "no fault": with an exception, a run of false alarms could start any number of sessions.
+- The dangerous list names files with their rule, and any source file that nobody put on the plain list asks too. Three reviews in a row found another file that approves something and was missing: a list of what is dangerous is never complete.
 - A card that is stuck or was parked gets no healer by itself: the operator is asked on that card already.
 - A plan of a healer is not read by a second agent; the finished work is checked twice.
 - [Reference](../reference.md#healing-a-fault).

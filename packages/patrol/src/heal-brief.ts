@@ -33,6 +33,7 @@ export function healBrief(f: Fault, o: { stateRoot: string; ticket?: string }): 
     "   Title and text go to a PUBLIC ticket. Leave out: tokens, paths of a home folder (write ~), mail addresses, names of other projects, cards, people and what they work on, and when this machine was used, off or asleep. A check looks for the ones it knows and refuses the text; you look for the rest.",
     "4. Plan, small: the least change that removes the cause. Hold it against the dangerous list; one hit is enough:",
     ...DANGERS.map((d, i) => `   ${i + 1}. ${d}`),
+    "   Rules 1 to 4 go by whole files, listed in packages/patrol/src/danger.ts. A source file that is not on the plain list there is rule 2, however small the change.",
     "   Then report.plan-ready with either safe: \"<why none of the list>\" or danger: \"rule <n>: <why>\". A safe plan is accepted at once; a dangerous one waits for the operator. Be honest: the changed files are checked, and so is your verdict, by a reviewer who did not build it. A wrong \"safe\" only costs an attempt.",
     "   Build nothing before the plan is accepted.",
     "5. Build it test first, run 'squadrant verify', check it live on an isolated dev daemon (never the one in use), and report finished as in any task, with a text for the pull request. Do not push and open no pull request: the steps after your report do that.",

@@ -17,7 +17,7 @@ function world(o: { review?: string; sessions?: number } = {}) {
   x.git(x.root, "config", "user.name", "t"); x.git(x.root, "config", "user.email", "t@example.invalid");
   const put = (dir: string, file: string, text: string) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), text); };
   put(x.root, "package.json", '{"name":"squadrant"}');
-  put(x.root, "packages/core/src/gate.ts", "x\n"); put(x.root, "packages/web/src/a.ts", "x\n");
+  put(x.root, "packages/core/src/gate.ts", "x\n"); put(x.root, "packages/web/src/render.ts", "x\n");
   put(x.root, ".squadrant/verify.json", '{"steps":[{"name":"t","run":"true"}]}'); put(x.root, ".gitignore", ".squadrant/evidence\n");
   x.git(x.root, "add", "-A"); x.git(x.root, "commit", "-qm", "source");
   x.yaml(yaml(o.review ?? SAFE));
@@ -29,9 +29,9 @@ function world(o: { review?: string; sessions?: number } = {}) {
   const cardOf = (f: string) => cards().filter((t) => t.fault!.id === f).at(-1);
   const started = async (f: string) => { await x.until(() => !!cardOf(f), `a healer for ${f}`); const id = cardOf(f)!.id; await x.up(id, false); return id; };
   const by = (id: string) => ({ role: "captain", via: "cli", task: id });
-  const cause = (id: string, over: object = {}) => x.w.planner.heal.cause("alpha", by(id), { fault: x.card(id).fault!.id, is: "found", title: "readPayload has no check", text: "What happens, how to reproduce it, packages/web/src/a.ts:1.", ...over });
+  const cause = (id: string, over: object = {}) => x.w.planner.heal.cause("alpha", by(id), { fault: x.card(id).fault!.id, is: "found", title: "readPayload has no check", text: "What happens, how to reproduce it, packages/web/src/render.ts:1.", ...over });
   const plan = (id: string, over: object = { safe: "one line and a test" }) => x.act({ type: "report.plan-ready", id, note: "add the check", ...over }, x.cap(id));
-  const build = (id: string, file = "packages/web/src/a.ts", text = "fixed\n") => { put(join(x.dir, id), file, text); x.git(join(x.dir, id), "add", "-A"); x.git(join(x.dir, id), "commit", "-qm", "fix: the check"); };
+  const build = (id: string, file = "packages/web/src/render.ts", text = "fixed\n") => { put(join(x.dir, id), file, text); x.git(join(x.dir, id), "add", "-A"); x.git(join(x.dir, id), "commit", "-qm", "fix: the check"); };
   /** What `squadrant verify` leaves. */
   const evidence = (id: string) => { const wt = join(x.dir, id); put(wt, `.squadrant/evidence/${x.git(wt, "rev-parse", "HEAD")}.json`, '{"green":true}'); };
   /** The whole way of a safe fix. */
@@ -135,7 +135,7 @@ describe("a fault that somebody else goes on with, or that was healed", () => {
   it("one ticket GitHub refuses does not hold the news of another", async () => {
     const x = world();
     const a = await x.started(x.fault()); await x.fix(a); x.s.refuses = "issues/100"; await x.until(() => x.card(a).stage === "done");
-    const b = await x.started(x.fault({ what: "another" })); await x.fix(b, "packages/web/src/b.ts"); await x.until(() => x.card(b).stage === "done");
+    const b = await x.started(x.fault({ what: "another" })); await x.fix(b, "packages/web/src/shell.ts"); await x.until(() => x.card(b).stage === "done");
     await x.until(() => x.s.issues.filter((i) => i.startsWith("close ")).length === 1, "the other ticket closed");
     expect(x.s.issues.at(-1)).not.toContain("issues/100");
   });
@@ -311,7 +311,7 @@ describe("what a healer reports", () => {
     const id = await x.started(x.fault());
     await x.cause(id); await x.plan(id);
     await x.until(() => x.card(id).stage === "progress");
-    x.build(id, "packages/web/src/a.ts", "// as in blue-shop\n"); x.evidence(id);
+    x.build(id, "packages/web/src/render.ts", "// as in blue-shop\n"); x.evidence(id);
     await expect(x.report(id)).rejects.toThrow(/Something private is in the commits/);
     expect(x.card(id).finishing).toBeUndefined();
   });

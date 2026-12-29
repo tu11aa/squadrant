@@ -18,7 +18,7 @@ function repo() {
   };
   git("init", "-q", "-b", "develop");
   // What is in the base already is not this fix's.
-  commit({ "packages/web/src/a.ts": `// blue-shop ${HOME}\n`, "packages/core/src/gate.ts": "x\n" }, "init of blue-shop");
+  commit({ "packages/web/src/render.ts": `// blue-shop ${HOME}\n`, "packages/core/src/gate.ts": "x\n" }, "init of blue-shop");
   git("checkout", "-qb", "crew/t1-fault");
   const check = (over: Partial<PlannerCheck> = {}): PlannerCheck => ({ at: 0, code: true, cwd: dir, branch: "crew/t1-fault", base: "develop", sha: git("rev-parse", "HEAD"), ...over });
   return { dir, git, commit, look: (over?: Partial<PlannerCheck>) => lookAtFix(check(over), NAMES) };
@@ -27,7 +27,7 @@ function repo() {
 describe("the look at a fix before it is pushed", () => {
   it("finds nothing in an ordinary one", async () => {
     const r = repo();
-    r.commit({ "packages/web/src/a.ts": "const b = 1;\n" });
+    r.commit({ "packages/web/src/render.ts": "const b = 1;\n" });
     expect(await r.look()).toEqual([]);
   });
   it("says which of the dangerous list the changed files are", async () => {
@@ -37,9 +37,9 @@ describe("the look at a fix before it is pushed", () => {
   });
   it("refuses what is private in the code, also when a later commit took it away", async () => {
     const r = repo();
-    r.commit({ "packages/web/src/b.ts": `const p = "${HOME}";\n` });
+    r.commit({ "packages/web/src/shell.ts": `const p = "${HOME}";\n` });
     await expect(r.look()).rejects.toThrow(/a home folder/);
-    r.commit({ "packages/web/src/b.ts": "const p = 1;\n" });
+    r.commit({ "packages/web/src/shell.ts": "const p = 1;\n" });
     await expect(r.look()).rejects.toThrow(/what a later commit took away/);
   });
   it("refuses it in a commit message, the branch name and the pull request text", async () => {

@@ -63,24 +63,24 @@ describe("the dangerous list", () => {
       expect(rules(file(path)), path).toContain(rule);
     }
   });
-  it("lists every source file that grants, refuses, starts the daemon or holds a secret: a new one is added there, or named here with its reason", () => {
+  it("asks for a file that nobody has looked at: a new module, a script, the build, what agents are told", () => {
+    for (const p of ["packages/core/src/brand-new.ts", "packages/cli/src/lib/planner-hook.ts", "packages/core/src/peer-first-turn.ts", "packages/shared/src/provider-preset.ts", "scripts/x.sh", "tsup.config.ts", "templates/captain.md", "plugin/skills/gate/SKILL.md", "CLAUDE.md"]) {
+      expect(dangers(parseDiff(file(p))), p).toEqual([{ rule: 2, why: expect.stringContaining(p) }]);
+    }
+    expect(rules(file("docs/reference.md"), file("README.md"), file("packages/web/src/__tests__/new.test.ts"))).toEqual([]);
+  });
+  it("calls no file plain that holds a word of approving, launchd or a secret, but for these", () => {
     const root = join(import.meta.dirname, "../../../..");
     const HANDLES = new RegExp([
-      "dangerously", "bypassPermissions", "permission-?[mM]ode", "approvalPolicy", "sandbox", "permission\\.(?:asked|replied|updated)", "permissionDecision",
+      "dangerously", "bypassPermissions", "permission-?[mM]ode", "permissions:", "approvalPolicy", "sandbox", "permission\\.(?:asked|replied|updated)", "permissionDecision", "TrustDialog", "trustPanel",
       "approvedBy: ?[\"']", "formatApproval", "behavior: ?[\"'](?:allow|deny)", "allowedTools", "[\"'](?:accept|decline)[\"']", "role: ?[\"']operator[\"'], ?via",
       "[\"'`]launchctl[\"'`]", "botToken", "ANTHROPIC_(?:API_KEY|AUTH_TOKEN)",
     ].join("|"));
-    const DECIDES_NOTHING: Record<string, string> = {
-      "packages/patrol/src/page-client.ts": "the button only; the door decides who may accept",
-      "packages/workspace-catalog/src/panel.ts": "the sandbox of a document's frame",
-      "packages/shared/src/lib/canonical-source.ts": "a word in a comment",
-      "packages/shared/src/types/control.ts": "the type of the event",
-    };
     const files = readdirSync(join(root, "packages"), { recursive: true, encoding: "utf-8" }).filter((f) => /^[^/]+\/src\/.*\.tsx?$/.test(f) && !/__tests__|\.test\.ts$/.test(f)).map((f) => join("packages", f));
-    expect(files.length).toBeGreaterThan(300);
-    const hits = files.filter((f) => rules(file(f)).length === 0 && HANDLES.test(readFileSync(join(root, f), "utf-8")));
-    expect(hits.filter((f) => !DECIDES_NOTHING[f])).toEqual([]);
-    expect(Object.keys(DECIDES_NOTHING).filter((f) => !hits.includes(f)), "no longer needed").toEqual([]);
+    const plain = files.filter((f) => rules(file(f)).length === 0);
+    expect(plain.length).toBeGreaterThan(80);
+    // The button only: the door decides who may accept.
+    expect(plain.filter((f) => HANDLES.test(readFileSync(join(root, f), "utf-8")))).toEqual(["packages/patrol/src/page-client.ts"]);
   });
   it("sees a listed file that was moved away or deleted", () => {
     expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/g2.ts", "similarity index 100%", "rename from packages/core/src/gate.ts", "rename to packages/core/src/g2.ts"].join("\n"))).toEqual([2]);
@@ -88,14 +88,14 @@ describe("the dangerous list", () => {
   });
 
   it("rule 1: code that deletes, but not in a test", () => {
-    expect(rules(file("packages/cli/src/lib/x.ts", ["  rmSync(dir, { recursive: true });"]))).toEqual([1]);
-    expect(rules(file("packages/cli/src/lib/x.ts", ["  await fs.unlink(file);"]))).toEqual([1]);
+    expect(rules(file("packages/cli/src/commands/status.ts", ["  rmSync(dir, { recursive: true });"]))).toEqual([1]);
+    expect(rules(file("packages/cli/src/commands/status.ts", ["  await fs.unlink(file);"]))).toEqual([1]);
     expect(rules(file("packages/cli/src/__tests__/x.test.ts", ["  rmSync(dir, { recursive: true });"]))).toEqual([]);
-    expect(rules(file("packages/cli/src/lib/x.ts", ["const a = 1;"], ["  rmSync(dir);"]))).toEqual([]);
+    expect(rules(file("packages/cli/src/commands/status.ts", ["const a = 1;"], ["  rmSync(dir);"]))).toEqual([]);
   });
 
   it("rule 4: a line that publishes, forces a push or merges", () => {
-    for (const l of ["npm publish", "git push --force origin x", "git push -f", "gh release create v1", "git(['push', '--force-with-lease'])", "gh pr merge 3"]) expect(rules(file("scripts/x.sh", [l]))).toEqual([4]);
+    for (const l of ["npm publish", "git push --force origin x", "git push -f", "gh release create v1", "git(['push', '--force-with-lease'])", "gh pr merge 3"]) expect(rules(file("packages/cli/src/commands/status.ts", [l]))).toEqual([4]);
   });
 
   it("rule 6 a dependency, rule 4 the rest of package.json", () => {
@@ -106,7 +106,7 @@ describe("the dangerous list", () => {
 
   it("rule 8: more than 300 changed lines, tests left out", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => `const a${i} = 1;`);
-    expect(rules(file("packages/web/src/a.ts", many(300)), file("packages/web/src/__tests__/a.test.ts", many(900)))).toEqual([]);
-    expect(rules(file("packages/web/src/a.ts", many(200), many(101)))).toEqual([8]);
+    expect(rules(file("packages/web/src/render.ts", many(300)), file("packages/web/src/__tests__/a.test.ts", many(900)))).toEqual([]);
+    expect(rules(file("packages/web/src/render.ts", many(200), many(101)))).toEqual([8]);
   });
 });

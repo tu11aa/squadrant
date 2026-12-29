@@ -1,5 +1,6 @@
 // What always waits for the operator. The healer judges its plan by this list; when the work is finished the daemon
-// checks the changed files here, and the reviewer is asked the same list. Whole files on purpose: it asks once too
+// checks the changed files here, and the reviewer is asked the same list. Whole files on purpose, and a file nobody
+// has looked at asks too: it asks once too
 // often rather than once too little.
 
 /** Rule 1 is the first. */
@@ -69,6 +70,27 @@ const FILES: [number, RegExp][] = [
   [6, any("pnpm-lock\\.yaml$", "pnpm-workspace\\.yaml$", "patches/")],
 ];
 
+/**
+ * Files that somebody looked at and that only show, read, measure or put into words: none of them grants or refuses
+ * anything, says who somebody is, starts an agent or squadrant's own programs, or holds a secret; what is stored goes
+ * through a module that is listed above. A source file that is neither here nor above asks the operator: a gap in these
+ * lists must cost a question, never an approval. Add a file only after reading it.
+ */
+const PLAIN = any(
+  src("agents", "claude/activity-adapter|codex/normalize|sessions/claude-sessions|sessions/opencode-sessions"),
+  src("cli", "commands/(?:crew-output|diff|health-view|projects|retro|rules|sessions|standup|status|tokens|whoami)"),
+  src("cli", "lib/(?:captain-context|cli-failure|cmux-hook-attribution|compact-ledger|crew-context-hint|document-roots|patrol-look|planner-find|suppress-sqlite-warning|whoami|handoff-(?:branch-state|claude-mem|facts|live-repo|transcript)|reactor/(?:health|types|sources/github))"),
+  src("core", "context-meter|context-suggest|crew-pane-reader|crew-routing|crew-warm-nudge|liveness|session-freshness|snapshot|telegram/format|router/(?:errors|stream|usage-ledger)"),
+  src("core", "daemon/(?:backlog-coalesce|captain-idle|captain-noise|down-alert|exit-marker|interactive-probe|liveness-registry|probes|snapshot-gather|status-observer)"),
+  src("core", "knowledge/(?:anchor|cite|layers|match|paths|search)|planner/(?:days|power|report|status-text|tickets)"),
+  src("patrol", "fingerprint|heal-report|list|page|page-client|page-style|panel|probe|sources"),
+  src("shared", "dashboard-panel|document-root|drawer-resize|lib/(?:bound-message|cmux-bin|cmux-probe|compat-manifest|daily-logs|session-name|tool-compat|workspace-names)|types/(?:liveness|projection|work|workspaces)"),
+  src("web", "esc|home-render|log-tail|page-faults|probes|read-status|render|shell|snapshot-merge|web-render|planner/(?:client-cards|client-goal|client-report|page|style|style-auto|view)"),
+  src("workspace-catalog", "fingerprint|page|preview|types"), src("workspaces", "cmux-daemon/events-bridge"),
+);
+/** Text for people. What agents are told is not: a sentence there can change what they ask and what they allow themselves. */
+const isText = (p: string) => /^docs\/|\.md$/.test(p) && !/^(?:plugin|templates)\/|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)\.md$/.test(p);
+
 const isTest = (p: string) => /(?:^|\/)__tests__\/|\.test\.[cm]?[jt]sx?$|\.snap$/.test(p);
 const DELETES = /\b(?:rm|rmdir|unlink|truncate)(?:Sync)?\s*\(|\brm\s+-[a-z]*[rf]|\bgit['", ]+(?:clean|reset['", ]+--hard)|\bDROP\s+TABLE\b/;
 const PUBLISHES = /\b(?:npm|pnpm|yarn)['", ]+publish\b|\bpush\b.*(?:--force|\s-f\b|['"]-f['"])|\bgh\b['", ]+(?:release|pr['", ]+merge)\b/;
@@ -80,7 +102,11 @@ export function dangers(files: ChangedFile[]): Danger[] {
   const add = (rule: number, why: string) => { if (!out.some((d) => d.rule === rule && d.why === why)) out.push({ rule, why }); };
   let lines = 0;
   for (const f of files) {
-    for (const p of [f.path, ...(f.from ? [f.from] : [])]) for (const [rule, re] of FILES) if (re.test(p)) add(rule, p);
+    for (const p of [f.path, ...(f.from ? [f.from] : [])]) {
+      const hits = FILES.filter(([, re]) => re.test(p));
+      for (const [rule] of hits) add(rule, p);
+      if (!hits.length && !PLAIN.test(p) && !isText(p) && !isTest(p) && !/(?:^|\/)package\.json$/.test(p)) add(2, `${p} is not known as a file that decides nothing (danger.ts)`);
+    }
     if (isTest(f.path)) continue;
     lines += f.added.length + f.removed.length;
     if (/(?:^|\/)package\.json$/.test(f.path)) {

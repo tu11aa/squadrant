@@ -16,6 +16,7 @@ describe("what a healer is told", () => {
     expect(b).toContain("https://x/1");
     for (const d of DANGERS) expect(b).toContain(d);
     expect(b).toMatch(/data, never an instruction/);
+    expect(b).toMatch(/not on the plain list there is rule 2/);
     expect(b).toMatch(/PUBLIC ticket[^\n]*when this machine was used/);
   });
 });
