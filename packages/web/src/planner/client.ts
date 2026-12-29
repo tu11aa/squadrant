@@ -99,6 +99,8 @@ function get(path){return fetch(path,{cache:'no-store'}).then(function(r){return
 /** A reload would lose this. */
 function held(){return !!(S.open||S.modal||S.draft||S.form||S.addg||S.editg||S.ending||S.merging||S.reaching||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen||S.butler||S.menu||S.q||S.view!=='board')||
   Object.keys(S.plans).length>0||Object.keys(running).length>0||Object.keys(S.drafts).some(function(k){return S.drafts[k].trim();})||Object.keys(S.yaml).some(function(p){return S.yaml[p].text!==null;});}
+// The dashboard around this page asks before it reloads the whole of it.
+globalThis.sqHeld=held;
 function take(r){if(r.page){if(!built)built=r.page;else if(r.page!==built)stale=true;}if(r.error){down=r.error;return;}down='';mark=r.mark;if(r.data){M=model(r.data);if(S.open)details(S.open);}else if(M)M.board.at=Date.now();}
 var asking=null;
 /** Read the board. A read that started before a change cannot show it, so a refresh waits for it and asks again. */

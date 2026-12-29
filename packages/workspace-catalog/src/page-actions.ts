@@ -414,4 +414,6 @@ function after(s){
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
  b.onclick=async()=>{off();const r=u.also?await call("also",{id:u.id,projects:u.also}):u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
 ACT={openSort,sortingHtml,fileButtons,moreHtml,wireDrawer,restore,after};
+/* The dashboard asks before it reloads the whole page; a search is kept only by this page's own reload. */
+globalThis.sqHeld=()=>occupied()||!!st.q;
 `;

@@ -79,6 +79,20 @@ describe("startWebServer smoke", () => {
     expect(await fetchText(port, "/")).not.toContain('http-equiv="refresh"');
   });
 
+  it("names its build in the page, so a tab can tell a newer one from the ticks", async () => {
+    handle = await startWebServer({ port: 0, intervalMs: 60_000, sockPath: "/tmp/squadrant-nonexistent.sock", runners: fakeRunners() });
+    const built = /window\.sqBack\("([\w-]{20,})"\)/.exec(await fetchText(handle.port, "/"))?.[1];
+    expect(built).toBeTruthy();
+    const tick = await new Promise<string>((resolve, reject) => {
+      get({ host: "127.0.0.1", port: handle!.port, path: "/events" }, (res) => {
+        let body = "";
+        res.setEncoding("utf-8");
+        res.on("data", (c) => { body += c; if (body.includes('"build"')) { res.destroy(); resolve(body); } });
+      }).on("error", reject);
+    });
+    expect(tick).toContain(`"build":"${built}"`);
+  });
+
   it("returns 404 for unknown paths", async () => {
     handle = await startWebServer({
       port: 0,

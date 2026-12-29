@@ -740,12 +740,13 @@ export function renderContent(snap: FullSnapshot): string {
 }
 
 /** Pure. The per-tick SSE payload: re-rendered content + Home + the snapshot timestamp. */
-export function renderTickJson(snap: FullSnapshot, home: HomeData = NO_PANELS): string {
+export function renderTickJson(snap: FullSnapshot, home: HomeData = NO_PANELS, build = ""): string {
   return JSON.stringify({
     contentHtml: renderContent(snap),
     homeHtml: renderHome(snap, home),
     badges: panelBadges(home.panels),
     generatedAt: snap.generatedAt,
+    build,
   });
 }
 
@@ -1042,18 +1043,19 @@ const CLIENT_JS = `
   var es=new EventSource('/events');
   es.onopen=function(){conn.textContent='live';conn.className='conn live';led.className='led live';};
   es.onerror=function(){conn.textContent='reconnecting';conn.className='conn down';led.className='led down';};
-  es.onmessage=function(e){try{var d=JSON.parse(e.data);document.getElementById('content').innerHTML=d.contentHtml;generatedAt=d.generatedAt;tickAge();refresh();window.sqTick(d);}catch(_){}};
+  es.onmessage=function(e){try{var d=JSON.parse(e.data);window.sqBuild(d.build);document.getElementById('content').innerHTML=d.contentHtml;generatedAt=d.generatedAt;tickAge();refresh();window.sqTick(d);}catch(_){}};
   document.addEventListener('scroll',function(e){var v=e.target;if(v&&v.getAttribute&&v.getAttribute('data-log-view')!==null){logAutoscroll=v.scrollTop+v.clientHeight>=v.scrollHeight-6;logScrollSave=v.scrollTop;}},true);
   var les=new EventSource('/logs');
   les.onopen=function(){logConnected=true;renderLogs();};
   les.onerror=function(){logConnected=false;renderLogs();};
   les.onmessage=function(e){try{var d=JSON.parse(e.data);if(!logPaused)ingestLog(d&&d.lines);}catch(_){}};
+  window.sqSysHeld=function(){return !!(currentSearch||logPaused||Object.keys(expandedProjects).some(function(k){return expandedProjects[k];}));};
   refresh();tickAge();
 })();
 `.trim();
 
 /** Pure. The full HTML document for the initial GET / load (shell + content + SSE JS). */
-export function renderHtml(snap: FullSnapshot, opts: { port?: number; home?: HomeData } = {}): string {
+export function renderHtml(snap: FullSnapshot, opts: { port?: number; home?: HomeData; build?: string } = {}): string {
   const port = opts.port ? `:${opts.port}` : "";
   const home = opts.home ?? NO_PANELS;
   return [
@@ -1069,7 +1071,7 @@ export function renderHtml(snap: FullSnapshot, opts: { port?: number; home?: Hom
     `<div id="sys" hidden><div id="content">${renderContent(snap)}</div></div>`,
     `<iframe class="sh-frame" id="frame" title="panel" hidden></iframe>`,
     `</main>`,
-    `<script>${SHELL_JS}\nlet generatedAt=${snap.generatedAt};${CLIENT_JS}</script>`,
+    `<script>${SHELL_JS}\nlet generatedAt=${snap.generatedAt};${CLIENT_JS}\nwindow.sqBack(${JSON.stringify(opts.build ?? "")});</script>`,
     "</body></html>",
   ].join("");
 }
