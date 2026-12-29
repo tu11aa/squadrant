@@ -641,6 +641,8 @@ export function createPlanner(deps: PlannerDeps) {
     const crew = t.holder?.role !== "captain" && !!t.more && !!nudge;
     if ((t.holder?.role !== "captain" && !crew) || (t.stage !== "planning" && t.stage !== "progress")) return;
     if (turn?.waits || childAtWork(t)) { if (nudge?.silentAt) internal.silent(project, id, false); return; }
+    // A healer without a cause to fix reported all there is: its card waits for the operator.
+    if (t.fault && t.parked) return;
     if (t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
     if (t.setup || t.stopping || t.closing || t.messages.some((m) => m.state === "pending")) return;
     const a = factsOf(t).activity;

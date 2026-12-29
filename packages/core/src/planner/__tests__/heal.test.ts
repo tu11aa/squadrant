@@ -183,6 +183,10 @@ describe("what waits for the operator", () => {
     expect(x.heals.get(f)).toMatchObject({ waits: { kind: "no-cause" } });
     expect(x.git(join(x.dir, id), "rev-list", "--count", "develop..HEAD")).toBe("0");
     expect(x.s.operator).toHaveLength(1);
+    // It reported all there is: its session is not asked for more.
+    x.w.planner.stopped("alpha", { task: id, waits: false, at: x.s.now }); x.s.activity[taskPaneKey("alpha", id)] = "idle";
+    await x.tick(61_000); await x.tick(61_000);
+    expect(x.w.planner.events("alpha").filter((e) => e.kind === "report.asked-for")).toEqual([]);
     // One that waits is not at work: the next fault gets its healer.
     await x.started(x.fault({ what: "another one" }));
   });
