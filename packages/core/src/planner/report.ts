@@ -24,6 +24,8 @@ export interface ReportInput {
   waiting(t: PlannerTask): Pick<PlannerWaiting, "text" | "where"> | undefined;
   /** t63: when the next run began. What came at that moment or later is not of this run. */
   until?: number;
+  /** t63: the goals its report had when it ended. They stay, also one that was taken out of the run since. */
+  had?: string[];
   /** t63: put together from the log: what waited and what was left then is not known. */
   rebuilt?: true;
 }
@@ -47,7 +49,7 @@ const goalIdOf = (t: PlannerTask, tasks: PlannerTask[]) => (t.parent ? tasks.fin
  * go (or no plan) and an open card when it began, or got the go while it lasted. One that was finished before the run is
  * not among them, also when it got a new card since; neither is one whose go, given after the end, began the next run.
  */
-function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): PlannerGoal[] {
+function goalsOf({ run, until = Infinity, goals, tasks, events, had }: ReportInput): PlannerGoal[] {
   const touched = new Set(events.filter((e) => e.by.via === "automatic").map((e) => {
     const t = tasks.find((x) => x.project === e.project && x.id === e.task);
     return t ? goalIdOf(t, tasks) : e.goal;
@@ -56,7 +58,7 @@ function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): 
   const came = new Set(events.filter((e) => e.kind === "task.linked" || e.kind === "task.reopened").map((e) => `${e.project}/${e.task}`));
   const openThen = (t: PlannerTask) => t.createdAt < run.startedAt && !came.has(`${t.project}/${t.id}`);
   return goals.filter((g) => {
-    if (touched.has(g.id)) return true;
+    if (touched.has(g.id) || had?.includes(g.id)) return true;
     const go = g.run?.goAt ?? g.run?.noPlanAt;
     if (go === undefined || go >= (run.endedAt ?? until) || closedBefore(g)) return false;
     return tasks.some((t) => goalIdOf(t, tasks) === g.id && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt) && (go >= run.startedAt || openThen(t)));

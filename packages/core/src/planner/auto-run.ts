@@ -339,13 +339,14 @@ export function createAutoRun(deps: AutoRunDeps) {
     deps.log(`planner: ${what}: ${(error as Error).message}`);
     reportFault({ area: "planner", what, error, first: true });
   };
-  /** The run as it stands now; `until`: when the next one began. `waited`: say this of what waits, not what waits now. */
-  function reportOn(r: PlannerRunRecord, until?: number, waited?: PlannerRunReport["goals"][number]["waits"]): ReportInput {
-    const projects = inScope(r.scope);
+  /** The run as it stands now, with the goals it ended with; `until`: when the next one began. `asEnded`: with what waited when it ended, not what waits now. */
+  function reportOn(r: PlannerRunRecord, until?: number, asEnded = false): ReportInput {
+    const projects = inScope(r.scope), saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt);
+    const ended = saved?.run.endedAt === undefined ? undefined : saved.goals, waited = asEnded ? ended?.flatMap((g) => g.waits) : undefined;
     const tasks = projects.flatMap((p) => store.list(p));
     if (waited) for (const t of tasks) delete t.parked; // it is in `waited`
     return {
-      run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks, ...(until === undefined ? {} : { until }),
+      run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks, ...(until === undefined ? {} : { until }), ...(ended ? { had: ended.map((g) => g.id) } : {}),
       events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })),
       waiting: (t) => { if (!waited) return deps.view(t).waiting; const w = waited.find((x) => x.project === t.project && x.id === t.id); return w && { text: w.says, ...(w.where ? { where: w.where } : {}) }; },
     };
@@ -356,8 +357,7 @@ export function createAutoRun(deps: AutoRunDeps) {
    */
   function report(r: PlannerRunRecord, until?: number): string | undefined {
     try {
-      const saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt);
-      const i = reportOn(r, until, saved?.run.endedAt === undefined ? undefined : saved.goals.flatMap((g) => g.waits)), path = writeRunReport(deps.docsRoot, i);
+      const i = reportOn(r, until, true), path = writeRunReport(deps.docsRoot, i);
       store.putRun({ ...r, report: path });
       keepReport(reportData({ ...i, run: { ...i.run, report: path } }));
       return reportShort(reportOn(r, until), path);

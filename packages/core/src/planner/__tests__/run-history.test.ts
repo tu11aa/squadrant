@@ -114,6 +114,16 @@ describe("the runs that are kept", () => {
     await x.on(); await x.until(() => x.run()!.startedAt !== first, "the next run");
     expect(one(x, first).goals[0].waits.map((w) => w.says)).toEqual(["Delete t1?", "Delete t2?"]);
   });
+  it("keep a goal that was taken out of the run after it ended", async () => {
+    const x = setup({ sessions: 1 });
+    await x.goals("t1", "t2"); await x.on(); await x.up("t1");
+    await x.act({ type: "mode.set", mode: "manual" }); await ended(x); const first = x.run()!.startedAt;
+    expect(ids(history(x).last!)).toEqual(["g1", "g2"]); // the run did not come to g2
+    await x.act({ type: "goal.exclude", id: "g2" });
+    expect(ids(history(x).last!)).toEqual(["g1", "g2"]);
+    await x.on(); await x.until(() => x.run()!.startedAt !== first, "the next run");
+    expect(ids(one(x, first))).toEqual(["g1", "g2"]); expect(ids(history(x).last!)).toEqual(["g1"]);
+  });
   it("have a file each, also when two began in the same minute", () => {
     const docs = mkdtempSync(join(tmpdir(), "reports-")), minute = WED - (WED % 60_000);
     const write = (startedAt: number, pause: string, report?: string) => writeRunReport(docs, { run: { scope: SCOPE, project: "alpha", startedAt, ...(report ? { report } : {}) }, now: minute, goals: [], tasks: [], waiting: () => undefined,
