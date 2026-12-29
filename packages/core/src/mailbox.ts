@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { reportFault, boundForCaptain, type TaskRecord, type ControlEvent } from "@squadrant/shared";
+import { reportDamaged, reportFault, boundForCaptain, type TaskRecord, type ControlEvent } from "@squadrant/shared";
 import { foldReceipts, compactReceipts } from "./receipts.js";
 import { withFileLock } from "./file-lock.js";
 
@@ -55,7 +55,7 @@ async function listRotatedOldestFirst(stateRoot: string, project: string): Promi
   const dir = inboxDir(stateRoot);
   let entries: string[];
   try { entries = await fs.readdir(dir); }
-  catch { return []; }
+  catch { /* harmless: there is no mailbox yet */ return []; }
   const prefix = `${project}.log.`;
   return entries
     .filter((e) => e.startsWith(prefix) && /^\d+$/.test(e.slice(prefix.length)))
@@ -73,7 +73,7 @@ async function readMaxSeqFromFile(file: string): Promise<number> {
       try {
         const obj = JSON.parse(lines[i]) as MailboxEntry;
         return obj.seq;
-      } catch { continue; }
+      } catch { /* harmless: the delivery tells of a damaged line; the one before it is read */ continue; }
     }
     return 0;
   } catch (e) {
@@ -107,9 +107,9 @@ function withProjectLock<T>(stateRoot: string, project: string, fn: () => Promis
     return withFileLock(`${key}.lock`, fn);
   };
   const prev = projectLocks.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(locked);
+  const next = prev.catch(() => /* harmless: whoever waited for it got the failure */ undefined).then(locked);
   // Store a tail that does not reject so the chain never breaks on caller failure
-  projectLocks.set(key, next.catch(() => undefined));
+  projectLocks.set(key, next.catch(() => /* harmless: whoever waited for it got the failure */ undefined));
   return next;
 }
 
@@ -226,7 +226,8 @@ export async function readCursor(opts: CursorOpts): Promise<CursorState | null> 
   if (!buf.trim()) return null;
   try {
     return JSON.parse(buf) as CursorState;
-  } catch {
+  } catch (e) {
+    reportDamaged("messages", cursorPath(opts.stateRoot, opts.project, opts.subscriber), e, { project: opts.project, stateRoot: opts.stateRoot });
     return null;
   }
 }
@@ -282,7 +283,7 @@ export async function writeCursor(opts: CursorOpts & { lastAckedSeq: number }): 
     await fs.rename(tmp, dest);
   } catch (e) {
     // Best-effort cleanup so a failed rename doesn't leave the unique tmp behind.
-    await fs.unlink(tmp).catch(() => {});
+    await fs.unlink(tmp).catch(() => { /* harmless: only the temporary file; the failure is thrown below */ });
     throw e;
   }
 }
@@ -430,6 +431,7 @@ async function oldestEntryAgeMs(file: string): Promise<number> {
     const entry = JSON.parse(firstLine) as MailboxEntry;
     return Date.now() - new Date(entry.ts).getTime();
   } catch {
+    // harmless: no age without a first line; the delivery tells of a damaged one
     return 0;
   }
 }
@@ -471,7 +473,7 @@ export async function rotateIfNeeded(opts: RotateOpts): Promise<RotateResult> {
     await fs.writeFile(file, "", { encoding: "utf-8" });
     // #1177: settled receipts below the cursor read as legacy-acked; drop them so the fold stays small.
     const cur = await readCursor({ stateRoot: opts.stateRoot, project: opts.project, subscriber: "captain" });
-    await compactReceipts(opts.stateRoot, opts.project, cur?.lastAckedSeq ?? 0).catch(() => {});
+    await compactReceipts(opts.stateRoot, opts.project, cur?.lastAckedSeq ?? 0).catch((error) => reportFault({ area: "messages", what: "the receipts of read messages could not be tidied", error, project: opts.project }));
     return { rotated: true, from: file, to: `${file}.1` };
   });
 }

@@ -62,10 +62,10 @@ export async function waitPastTrustPanel(deps: TrustWatchDeps, ready: () => bool
     if (ready()) return true;
     if (deps.now() >= deadline) return false;
     if (!deps.statusOf() && deps.now() - lastTrustAnswer >= TRUST_ANSWER_COOLDOWN_MS) {
-      const screen = await deps.readScreen().catch(() => "");
+      const screen = await deps.readScreen().catch(() => /* harmless: an empty screen is looked at again */ "");
       if (screenShowsTrustPanel(screen)) {
         lastTrustAnswer = deps.now();
-        for (const key of trustPanelAcceptKeys(screen)) await deps.pressKey(key).catch(() => {});
+        for (const key of trustPanelAcceptKeys(screen)) await deps.pressKey(key).catch(() => { /* harmless: the screen is looked at again, and the panel is still there */ });
       }
     }
     await deps.sleep(pollMs);
@@ -83,7 +83,7 @@ export async function deliverFirstTurnViaPeer(message: string, deps: PeerFirstTu
   // Accepted/queued/held without an observed turn: wait for the hook receipt.
   const confirmDeadline = deps.now() + (deps.confirmGraceMs ?? DEFAULT_CONFIRM_GRACE_MS);
   for (;;) {
-    if (await deps.isConfirmed().catch(() => false)) return { kind: "delivered" };
+    if (await deps.isConfirmed().catch(() => /* harmless: not known to be confirmed; the next way is tried */ false)) return { kind: "delivered" };
     if (deps.now() >= confirmDeadline) return { kind: "unconfirmed" };
     await deps.sleep(pollMs);
   }

@@ -98,7 +98,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
 
   /** #1125/#1227: one captain mailbox line (best effort; absent notify ⇒ log only). */
   function tell(project: string, text: string): Promise<unknown> {
-    return Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+    return Promise.resolve(deps.notify?.(project, text)).catch(() => { /* harmless: the daemon logs a notice that was not shown */ });
   }
 
   /** True when the crew still has a live pane (the same lookup `crew compact` uses). */

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveHome, userKbDir, USER_KB, type SquadrantConfig } from "@squadrant/shared";
+import { reportDamaged, resolveHome, userKbDir, USER_KB, type SquadrantConfig } from "@squadrant/shared";
 import { ensureUserKb, loadProfile, profileWritePath, serializeTrait, splitFrontmatter, PROFILE_SUMMARY_MAX, PROPOSED_PROFILE_DIR, UPDATE_SUFFIX, type LoadedTrait, type Trait } from "./profile.js";
 import { readDropped, sha12 } from "./profile-write.js";
 import { appendAudit, type AuditSink } from "./audit.js";
@@ -65,10 +65,10 @@ function scanNative(cfg: SquadrantConfig, env: NodeJS.ProcessEnv, home: string):
   for (const dir of allowlistedDirs(cfg, home)) {
     const memDir = path.join(root, dir, "memory");
     let names: string[];
-    try { names = fs.readdirSync(memDir).filter((n) => n.endsWith(".md") && n !== "MEMORY.md").sort(); } catch { continue; }
+    try { names = fs.readdirSync(memDir).filter((n) => n.endsWith(".md") && n !== "MEMORY.md").sort(); } catch { /* harmless: this project has no notes */ continue; }
     for (const file of names) {
       let parsed: ReturnType<typeof splitFrontmatter>;
-      try { parsed = splitFrontmatter(fs.readFileSync(path.join(memDir, file), "utf8")); } catch { continue; }
+      try { parsed = splitFrontmatter(fs.readFileSync(path.join(memDir, file), "utf8")); } catch { /* harmless: a note without a usable head is nothing to take over */ continue; }
       if (!parsed) continue;
       const meta = parsed.fm.metadata as { type?: unknown } | undefined;
       const type = parsed.fm.type ?? meta?.type;
@@ -193,11 +193,11 @@ export async function maybeRunProfileBridge(o: BridgeRunOpts): Promise<BridgeRun
   const now = o.now?.() ?? new Date();
   if (!o.force) {
     let last = NaN;
-    try { last = Date.parse((JSON.parse(fs.readFileSync(stateFile, "utf8")) as { lastRun?: string }).lastRun ?? ""); } catch { /* never ran */ }
+    try { last = Date.parse((JSON.parse(fs.readFileSync(stateFile, "utf8")) as { lastRun?: string }).lastRun ?? ""); } catch (e) { reportDamaged("knowledge", stateFile, e, { stateRoot: o.stateRoot }); /* never ran */ }
     if (now.getTime() - last < PROFILE_BRIDGE_INTERVAL_MS) return { status: "throttled" };
   }
   bridgeInFlight = true;
-  const record = () => { try { fs.mkdirSync(o.stateRoot, { recursive: true }); fs.writeFileSync(stateFile, JSON.stringify({ lastRun: now.toISOString() })); } catch { /* cache only */ } };
+  const record = () => { try { fs.mkdirSync(o.stateRoot, { recursive: true }); fs.writeFileSync(stateFile, JSON.stringify({ lastRun: now.toISOString() })); } catch { /* harmless: only a cache; without it the bridge runs once more */ } };
   try {
     await new Promise((r) => setImmediate(r));
     const r = runProfileBridge(o);

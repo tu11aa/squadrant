@@ -3,6 +3,7 @@
 // After pickup the typed path never runs for the request, so a later failure is reported, not retyped.
 import { MAX_SUBMIT_TEXT, REGISTRY_CLOSED } from "./types.js";
 import type { PluginResult, PluginRoute, PluginTarget } from "./types.js";
+import { reportFault } from "@squadrant/shared";
 
 export type SubmitOutcome = { sent: true } | { sent: false; why: "off" | "not-answering" | "not-picked" | "error" };
 
@@ -78,7 +79,7 @@ export function createPluginSubmit(deps: {
 }) {
   return (target: PluginTarget, text: string, label: string, waitAnsweringMs?: number): Promise<SubmitOutcome> => {
     const project = target.role === "crew" ? deps.projectOfTask(target.taskId) : target.role === "captain" ? undefined : target.project;
-    const notify = project === undefined ? undefined : (t: string) => { void Promise.resolve(deps.notify(project, t)).catch(() => {}); };
+    const notify = project === undefined ? undefined : (t: string) => { void Promise.resolve(deps.notify(project, t)).catch((error) => reportFault({ area: "messages", what: "the captain was not told that a message is lost", error, project, first: true })); };
     const wait = waitAnsweringMs === undefined ? undefined : Math.min(waitAnsweringMs, MAX_WAIT_ANSWERING_MS);
     return offerSubmit(deps.route, target, text, { label, log: deps.log, notify, waitAnsweringMs: wait });
   };

@@ -43,6 +43,7 @@ export function readIndex(kb: string): { index: RuleIndex | null; problem?: stri
     if (!Array.isArray(index.rules)) return { index: null, problem: `index cache corrupt for kb '${kb}' (no rules array)` };
     return { index };
   } catch {
+    // harmless: only a cache; the caller says so and builds it again
     return { index: null, problem: `index cache corrupt for kb '${kb}' (invalid JSON)` };
   }
 }
@@ -52,7 +53,7 @@ export function legacyIndexHint(kbRoot: string, kb: string): string | undefined 
   let tracked = false;
   try {
     tracked = execFileSync("git", ["-C", kbRoot, "ls-files", "--", "index.json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim() !== "";
-  } catch { /* not a git repo */ }
+  } catch { /* harmless: the folder is not a git repository */ }
   if (tracked) return `squadrant knowledge doctor ${kb} --fix`;
   return fs.existsSync(path.join(kbRoot, "index.json")) ? `rm ${path.join(kbRoot, "index.json")}` : undefined;
 }

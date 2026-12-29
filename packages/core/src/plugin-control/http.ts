@@ -73,7 +73,7 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     }
   } catch {
-    /* harmless: client gone */
+    /* harmless: the client is gone already */
   }
 }
 

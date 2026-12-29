@@ -78,6 +78,7 @@ export function createIsCaptainAlive(sock: string): (project: string) => Promise
       const health = (await sendRequest(sock, { kind: "health", project }, 5000)) as ComponentHealth[];
       return captainAliveStateFromHealth(health ?? [], project);
     } catch {
+      // harmless: unknown is an answer of the probe
       return "unknown";
     }
   };

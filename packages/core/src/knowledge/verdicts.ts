@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { auditMachineId, type AuditSink } from "./audit.js";
+import { reportDamaged } from "@squadrant/shared";
 
 /** `SQUADRANT_VERDICTS_DIR` overrides the location (tests, relocated state). */
 export const defaultVerdictsDir = () => process.env.SQUADRANT_VERDICTS_DIR || path.join(os.homedir(), ".local", "state", "squadrant", "verdicts");
@@ -28,13 +29,13 @@ export function appendVerdict(kb: string, v: Record<string, unknown>, now: Date,
 
 const parse = (file: string): Record<string, unknown>[] => {
   try {
-    return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-  } catch { return []; }
+    return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch (e) { reportDamaged("knowledge", file, e); return []; } });
+  } catch (e) { reportDamaged("knowledge", file, e); return []; }
 };
 
 /** Every verdict for `kb`: all machines' files in the state dir, then the old `<kbRoot>/verdicts.jsonl`. */
 export function readVerdicts(kb: string, kbRoot: string, dir = defaultVerdictsDir()): Record<string, unknown>[] {
   let files: string[] = [];
-  try { files = fs.readdirSync(dir).filter((n) => VERDICT_FILE_RE.test(n)).sort(); } catch { /* none yet */ }
+  try { files = fs.readdirSync(dir).filter((n) => VERDICT_FILE_RE.test(n)).sort(); } catch { /* harmless: there are no verdicts yet */ }
   return [...files.flatMap((f) => parse(path.join(dir, f)).filter((v) => v.kb === kb)), ...parse(legacyVerdictsFile(kbRoot))];
 }

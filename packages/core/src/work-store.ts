@@ -19,7 +19,7 @@ import {
   mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, existsSync,
   rmSync, statSync,
 } from "node:fs";
-import { TERMINAL_WORK_STATES, type WorkItem, type WorkState } from "@squadrant/shared";
+import { reportDamaged, TERMINAL_WORK_STATES, type WorkItem, type WorkState } from "@squadrant/shared";
 
 /** done/cancelled items are deleted 30 days after closedAt (spec §4.4). */
 export const WORK_ITEM_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -77,7 +77,8 @@ export function createWorkStore(root: string = defaultWorkRoot()): WorkStore {
       if (!existsSync(f)) return undefined;
       try {
         return JSON.parse(readFileSync(f, "utf-8")) as WorkItem;
-      } catch {
+      } catch (e) {
+        reportDamaged("crews", f, e);
         return undefined; // corrupt file: caller sees "not found"
       }
     },
@@ -88,14 +89,14 @@ export function createWorkStore(root: string = defaultWorkRoot()): WorkStore {
         .filter((n) => n.endsWith(".json") && !n.endsWith(".json.tmp"))
         .map((n) => {
           try { return JSON.parse(readFileSync(join(d, n), "utf-8")) as WorkItem; }
-          catch { return undefined; }
+          catch (e) { reportDamaged("crews", join(d, n), e); return undefined; }
         })
         .filter((r): r is WorkItem => r !== undefined);
     },
     listAll() {
       if (!existsSync(root)) return [];
       return readdirSync(root)
-        .filter((p) => { try { return statSync(join(root, p)).isDirectory(); } catch { return false; } })
+        .filter((p) => { try { return statSync(join(root, p)).isDirectory(); } catch { /* harmless: the folder is gone since it was listed */ return false; } })
         .flatMap((p) => this.list(p));
     },
     delete(project, id) {

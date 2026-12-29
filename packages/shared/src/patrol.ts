@@ -135,13 +135,23 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 /** JSON.parse quotes what it could not read: that is content of a file or a message, and stays out. */
 const unquoted = (s: string) => s.replace(/, (?:\.\.\.)?"[\s\S]*?"(?:\.\.\.)? is not valid JSON/, ": it is not valid JSON");
 
+/** The arguments of a command may hold a message: only its first words stay. */
+function shortCommand(e: Error, s: string): string {
+  const { cmd, stderr } = e as Error & { cmd?: string; stderr?: unknown };
+  const said = /^Command failed: ([\s\S]*)$/.exec(e.message)?.[1];
+  if (said === undefined) return s;
+  const after = stderr ? String(stderr).trimEnd() : "";
+  const all = cmd ?? (after && said.trimEnd().endsWith(after) ? said.trimEnd().slice(0, -after.length).trimEnd() : said.split("\n")[0]);
+  return s.replace(all, all.split(/\s+/).slice(0, 3).join(" "));
+}
+
 function errorOf(e: unknown): FaultEntry["error"] {
   if (e === undefined || e === null) return undefined;
   if (!(e instanceof Error)) return { name: "Error", message: cut(String(e), 500) };
   const code = (e as NodeJS.ErrnoException).code;
   const cause = e.cause as NodeJS.ErrnoException | undefined;
   const why = cause && typeof cause === "object" ? [cause.code, cause.message].filter(Boolean).join(" ") : "";
-  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(unquoted(e.message), 500), ...(e.stack ? { stack: cut(unquoted(e.stack), 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
+  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(shortCommand(e, unquoted(e.message)), 500), ...(e.stack ? { stack: cut(shortCommand(e, unquoted(e.stack)), 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
 }
 
 const HOUR_MS = 3_600_000;

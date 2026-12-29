@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { dirname, join } from "node:path";
+import { reportDamaged } from "@squadrant/shared";
 
 export interface Suspension {
   from: number;
@@ -54,7 +55,7 @@ export function readOsSleepWake(): SleepWake | null {
   if (process.platform !== "darwin") return null;
   try {
     return parseSleepWake(execFileSync("sysctl", ["-n", "kern.sleeptime", "kern.waketime"], { timeout: 1000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
-  } catch { return null; }
+  } catch { /* harmless: a system that does not say when it slept */ return null; }
 }
 
 export interface SuspensionClockOpts {
@@ -105,7 +106,7 @@ export function createSuspensionClock(opts: SuspensionClockOpts = {}): Suspensio
     try {
       const raw = JSON.parse(readFileSync(opts.path, "utf8")) as { suspensions?: Suspension[] };
       list = (raw.suspensions ?? []).filter((s) => Number.isFinite(s.from) && Number.isFinite(s.to));
-    } catch { /* missing or corrupt: start empty */ }
+    } catch (e) { reportDamaged("daemon", opts.path, e); /* missing or corrupt: start empty */ }
   }
 
   function persist(): void {

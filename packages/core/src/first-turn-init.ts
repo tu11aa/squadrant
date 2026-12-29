@@ -87,6 +87,7 @@ export function readInitPrompt(stateRoot: string, project: string, taskId: strin
   try {
     return fs.readFileSync(initPromptPath(stateRoot, project, taskId), "utf8");
   } catch {
+    // harmless: the session had no first message in a file
     return undefined;
   }
 }

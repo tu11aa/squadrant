@@ -43,6 +43,7 @@ export async function lastWakeMs(): Promise<number | undefined> {
   try {
     return parseWakeTime((await execFileP("sysctl", ["-n", "kern.waketime"], { timeout: 2000 })).stdout);
   } catch {
+    // harmless: a system that does not say when it woke
     return undefined;
   }
 }

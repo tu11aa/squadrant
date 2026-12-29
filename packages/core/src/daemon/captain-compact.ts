@@ -159,7 +159,7 @@ export function createCaptainCompact(deps: CaptainCompactDeps) {
   });
   /** #1245: one captain mailbox line (best effort; absent notify ⇒ log only). */
   function tell(project: string, text: string): Promise<unknown> {
-    return Promise.resolve(deps.notify?.(project, text)).catch(() => {});
+    return Promise.resolve(deps.notify?.(project, text)).catch(() => { /* harmless: the daemon logs a notice that was not shown */ });
   }
   /** SessionStart(compact) arrived: the captain is compacted, whatever a module result says later. */
   const finished = new Set<string>();

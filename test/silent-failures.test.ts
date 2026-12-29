@@ -35,11 +35,13 @@ describe("what counts as silent", () => {
     ["says it in words", "try { a(); } catch { console.warn('a failed'); }"],
     ["answers with an error", "try { a(); } catch { res.writeHead(404).end(); }"],
     ["a promise that rejects", "a().catch(reject);"],
+    ["a promise that rejects another one", "new Promise((ok, no) => { a().then(ok, no); });"],
     ["a named handler that logs", "const lost = (e) => log(e); a().catch(lost);"],
     ["a handler that a function makes, and that logs", "const lost = (what) => (e) => log(what, e); a().catch(lost('x'));"],
     ["says inside why it is harmless", "try { a(); } catch { /* harmless: the file may be missing */ }"],
     ["says it on the line above", "// harmless: the client has gone\na().catch(() => {});"],
     ["says it in a comment of several lines above", "// harmless: the client has gone,\n// so nobody waits for this\na().catch(() => {});"],
+    ["says it where a named handler is handed over", "const end = () => stop(); a().then(end, /* harmless: both mean that it ended */ end);"],
     ["says it inside an expression", "a().catch(() => /* harmless: no answer means no */ false);"],
   ])("is not silent: %s", (_, src) => expect(silent(src)).toBe(0));
 });

@@ -1,6 +1,7 @@
 // Daemon interactive-block probe: moved from commands/notify-relay.ts so
 // daemon/probes.ts (core) can import it without a core→commands back-edge.
 import type { TaskRecord, ControlEvent } from "@squadrant/shared";
+import { reportFault } from "@squadrant/shared";
 
 // Entries older than this at session-start time are silently acked without
 // delivery — stale events from a prior session or dead crews.
@@ -200,7 +201,7 @@ export function createInteractiveProbe(deps: InteractiveProbeDeps): {
         const alive = deps.checkAlive ? await deps.checkAlive(rec) : "unknown";
         if (alive !== "gone") {
           const cls = verdict.errorClass ?? "other";
-          try { deps.onError?.(rec, cls, verdict.text); } catch { /* observer is best-effort */ }
+          try { deps.onError?.(rec, cls, verdict.text); } catch (error) { reportFault({ area: "agents", what: "an error seen on a crew's screen was not recorded", error, project: rec.project, task: rec.id }); }
           let w = warned.get(rec.id);
           if (!w || w.hb !== rec.lastHeartbeat) {
             w = { hb: rec.lastHeartbeat, classes: new Set() };

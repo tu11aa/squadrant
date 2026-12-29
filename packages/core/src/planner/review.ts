@@ -119,7 +119,7 @@ export function answerText(payload: string): string {
       const e = JSON.parse(l) as { item?: { type?: string; text?: string }; msg?: { type?: string; message?: string }; part?: { type?: string; text?: string } };
       const text = e.item?.type === "agent_message" ? e.item.text : e.msg?.type === "agent_message" ? e.msg.message : e.part?.type === "text" ? e.part.text : undefined;
       return text ? [text] : [];
-    } catch { return []; }
+    } catch { /* harmless: a line that is no event has nothing to say */ return []; }
   });
   return said.length ? said.join("\n") : payload;
 }
@@ -155,7 +155,7 @@ export function keptOf(output: string): Pick<PlannerLastReview, "card" | "findin
   try {
     const { card, findings, notes } = (JSON.parse(line) as { taskReview: Record<string, unknown> }).taskReview;
     return typeof card === "string" && typeof notes === "string" && Array.isArray(findings) && findings.every((f) => typeof f === "string") ? { card, findings, notes } : undefined;
-  } catch { return undefined; }
+  } catch { /* harmless: a line that is no result of a review */ return undefined; }
 }
 
 /** `answers`: one per part of the diff. The end of the output is what reaches the session when the step fails: its last line has the most serious finding. */

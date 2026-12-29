@@ -34,6 +34,7 @@ export function listItemFiles(dir: string): string[] {
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
     files = out.split("\0").filter(Boolean).map((r) => path.join(dir, r)).filter((f) => fs.existsSync(f));
   } catch {
+    // harmless: no repository; the folder is read instead
     files = walk(dir);
   }
   return files.filter((f) => f.endsWith(".md") && !skipped(dir, f)).sort();
@@ -149,7 +150,7 @@ export function kbLayers(cfg: SquadrantConfig, kb: string, env: NodeJS.ProcessEn
   const domains: readonly KbDomain[] = ["rules", "decisions", "wiki"];
   const layers: ReadLayer[] = [{ kb, level: "shared", root: path.join(root, "shared"), origin: `${kb}/shared`, domains }];
   let projects: string[] = [];
-  try { projects = fs.readdirSync(path.join(root, "projects"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch { /* none */ }
+  try { projects = fs.readdirSync(path.join(root, "projects"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch { /* harmless: there are no projects in it */ }
   for (const p of projects) layers.push({ kb, level: "project", project: p, root: path.join(root, "projects", p), origin: `${kb}/projects/${p}`, domains });
   return layers;
 }

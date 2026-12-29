@@ -2,7 +2,7 @@
 // Pure formatting / query cleaning / strength bar, plus a tiny per-session dedup store.
 import fs from "node:fs";
 import path from "node:path";
-import { kbPath, resolveHome, subscribedKbs, type KbDomain, type KbItem, type Rule, type SquadrantConfig } from "@squadrant/shared";
+import { reportDamaged, reportFault, kbPath, resolveHome, subscribedKbs, type KbDomain, type KbItem, type Rule, type SquadrantConfig } from "@squadrant/shared";
 import { itemHeadline, searchRules, LIVE_ITEM_STATUSES, type Matchable, type SearchHit } from "./search.js";
 import { resolveProjectRules } from "./layers.js";
 import { resolveReadSet } from "./items.js";
@@ -71,7 +71,7 @@ export function readSessionScores(cfg: SquadrantConfig, kbs: string[]): Map<stri
           out.set(x.itemId, { surfaced: x.surfaced!, cited: x.cited! });
         }
       }
-    } catch { /* no scores yet: today's order */ }
+    } catch (e) { reportDamaged("knowledge", scoresFile(kbPath(cfg, kb)), e); /* no scores yet: today's order */ }
   }
   return out;
 }
@@ -222,7 +222,7 @@ function promptText(prompt: string): string {
   const t = unwrapPeer(prompt);
   const m = BRIEF_POINTER_RE.exec(t) ?? FRAMED_BRIEF_POINTER_RE.exec(t);
   if (!m) return prompt;
-  try { return fs.readFileSync(m[1], "utf8").slice(0, MAX_PROMPT_CHARS * 2); } catch { return prompt; }
+  try { return fs.readFileSync(m[1], "utf8").slice(0, MAX_PROMPT_CHARS * 2); } catch { /* harmless: the prompt only looks like a path to a file */ return prompt; }
 }
 
 export function formatPromptContext(
@@ -289,7 +289,8 @@ export function readSeenRules(stateRoot: string, sessionId: string): Set<string>
   try {
     const ids = JSON.parse(fs.readFileSync(sessionFile(stateRoot, sessionId), "utf8")) as unknown;
     return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : []);
-  } catch {
+  } catch (e) {
+    reportDamaged("knowledge", sessionFile(stateRoot, sessionId), e, { torn: true, stateRoot });
     return new Set();
   }
 }
@@ -306,10 +307,10 @@ export function recordSeenRules(stateRoot: string, sessionId: string, ids: strin
 export function pruneSeenRules(stateRoot: string, now = Date.now()): void {
   const dir = injectStateDir(stateRoot);
   let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return; }
+  try { names = fs.readdirSync(dir); } catch { /* harmless: no session was shown a rule yet */ return; }
   for (const n of names) {
     const f = path.join(dir, n);
-    try { if (now - fs.statSync(f).mtimeMs > SEEN_TTL_MS) fs.unlinkSync(f); } catch { /* ignore */ }
+    try { if (now - fs.statSync(f).mtimeMs > SEEN_TTL_MS) fs.unlinkSync(f); } catch { /* harmless: somebody else removed it first */ }
   }
 }
 
@@ -321,7 +322,8 @@ export async function withBudget<T>(fn: () => T | Promise<T>, budgetMs = INJECT_
     const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); });
     const out = await Promise.race([Promise.resolve().then(fn), timeout]);
     return Date.now() - start > budgetMs ? null : out;
-  } catch {
+  } catch (error) {
+    reportFault({ area: "knowledge", what: "the rules for a prompt could not be looked up", error });
     return null;
   } finally {
     clearTimeout(timer);

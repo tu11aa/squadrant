@@ -1,7 +1,6 @@
 import type { RuntimeDriver, PaneRef } from "../runtimes/types.js";
 import { DeferDelivery, SubmitUnconfirmed } from "@squadrant/core";
 import { reportFault } from "@squadrant/shared";
-import { cmuxError } from "../runtimes/cmux.js";
 
 /**
  * #332: daemon-side cmux access. The daemon (a launchd process, NOT a cmux
@@ -25,7 +24,7 @@ export class DaemonCmux {
     } catch (e) {
       if (e instanceof DeferDelivery || e instanceof SubmitUnconfirmed) throw e;
       // The caller goes on as if it was sent.
-      reportFault({ area: "cmux", what: "a text was not put into a pane, and is lost", error: cmuxError(e), first: true });
+      reportFault({ area: "cmux", what: "a text was not put into a pane, and is lost", error: e, first: true });
     }
   }
 

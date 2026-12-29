@@ -48,6 +48,7 @@ async function listCaptainSurfaceTitles(
     const surfaces = await runtime.listSurfaces(captain.id);
     return surfaces.map((s) => s.title ?? "");
   } catch {
+    // harmless: null says that the tabs cannot be read
     return null;
   }
 }
@@ -92,6 +93,7 @@ export function createCrewPaneReader(
       if (!screen) return null;
       return screen.split(/\r?\n/).slice(-TAIL_LINES).join("\n");
     } catch {
+      // harmless: null says that the screen cannot be read
       return null;
     }
   };
@@ -117,6 +119,7 @@ export function createDirectSurfaceLivenessProbe(
         crewPaneTitle(rec.project, rec.name),
       );
     } catch {
+      // harmless: unknown is an answer of the probe
       return "unknown";
     }
   };
@@ -272,6 +275,7 @@ export function createDirectCrewPaneReader(
       if (!screen) return null;
       return screen.split(/\r?\n/).slice(-TAIL_LINES).join("\n");
     } catch {
+      // harmless: null says that the screen cannot be read
       return null;
     }
   };

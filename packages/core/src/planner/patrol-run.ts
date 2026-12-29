@@ -152,7 +152,7 @@ export function createPatrol(deps: PatrolDeps) {
     facts: (): { projects: string[]; facts: PatrolFacts } => ({ projects: deps.projects(), facts: known(deps.projects()) }),
     /** What a run found, project by project; one run after the other. */
     found(reported: Finding[], looked?: PatrolFacts): Promise<PatrolDone[]> {
-      const next = running.catch(() => {}).then(async () => {
+      const next = running.catch(() => { /* harmless: whoever asked for that run got the failure */ }).then(async () => {
         const out: PatrolDone[] = [];
         for (const p of deps.projects()) out.push(...await apply(p, reported.filter((f) => f.project === p), looked));
         return out;

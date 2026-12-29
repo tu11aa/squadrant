@@ -7,7 +7,7 @@ import { _resetReportCapForTest, stateRoot, type FaultEntry } from "@squadrant/s
 
 const cmux = vi.hoisted(() => ({ bin: "" }));
 vi.mock("@squadrant/shared", async (real) => ({ ...(await real<object>()), resolveCmuxBin: () => cmux.bin }));
-const { createCmuxDriver, cmuxError } = await import("../cmux.js");
+const { createCmuxDriver } = await import("../cmux.js");
 const { DaemonCmux } = await import("../../cmux-daemon/daemon-cmux.js");
 
 const patrol = join(stateRoot(), "patrol");
@@ -26,7 +26,7 @@ describe("what fails in cmux", () => {
     expect(await driver.list()).toEqual([]);
     expect(await driver.listSurfaces("workspace:1")).toEqual([]);
     expect(reports()).toMatchObject([
-      { area: "cmux", what: "cmux: the workspaces were not listed", first: false, error: { message: "internal error" } },
+      { area: "cmux", what: "cmux: the workspaces were not listed", first: false, error: { message: expect.stringMatching(/^Command failed: \S+ workspace list\ninternal error/) } },
       { area: "cmux", what: "cmux: the list of workspaces cannot be read", first: false },
       { area: "cmux", what: "cmux: the list of tabs cannot be read", first: false },
     ]);
@@ -46,8 +46,7 @@ describe("what fails in cmux", () => {
     const error = Object.assign(new Error("Command failed: cmux send --surface s SECRET WORDS\nbroken pipe"), { cmd: "cmux send --surface s SECRET WORDS" });
     const d = new DaemonCmux({ ...driver, sendToSurface: async () => { throw error; } });
     await d.send({ workspaceId: "w", surfaceId: "s", title: "" }, "SECRET WORDS");
-    expect(reports()).toMatchObject([{ area: "cmux", first: true, error: { message: "broken pipe" } }]);
+    expect(reports()).toMatchObject([{ area: "cmux", first: true, error: { message: "Command failed: cmux send --surface\nbroken pipe" } }]);
     expect(JSON.stringify(reports())).not.toContain("SECRET");
-    expect(cmuxError(error).stack).not.toContain("SECRET");
   });
 });

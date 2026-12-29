@@ -237,20 +237,12 @@ interface CmuxTreeJson {
 /** cmux is closed, or what was asked for is: an answer, and no failure. */
 const NOT_THERE = /ENOENT|not[_ ]found|no such|not running|connect|socket|refused|unknown (?:method|command)|method_not_found/i;
 
-/** The error of a cmux call without its arguments: they may hold a message. */
-export function cmuxError(error: unknown): Error {
-  if (error instanceof CmuxTimeoutError) return new Error(`cmux gave no answer within ${CMUX_TIMEOUT / 1000} seconds`);
-  const e = error as Error & { cmd?: string; code?: unknown };
-  const said = e.cmd ? e.message.replace(`Command failed: ${e.cmd}`, "").trim() || "cmux gave no reason" : e.message;
-  return Object.assign(new Error(said), { name: e.name, ...(typeof e.code === "string" ? { code: e.code } : {}) });
-}
-
 /**
  * A call that cmux did not answer although it runs, where the caller goes on as if there was nothing. It counts at the
  * third time: a busy machine is late now and then.
  */
 function cmuxFailed(what: string, cause: unknown): void {
-  const error = cmuxError(cause) as NodeJS.ErrnoException;
+  const error = cause as NodeJS.ErrnoException;
   if (!NOT_THERE.test(`${error.code ?? ""} ${error.message}`)) reportFault({ area: "cmux", what: `cmux: ${what}`, error, first: false });
 }
 

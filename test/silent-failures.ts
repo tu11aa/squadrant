@@ -10,7 +10,7 @@ const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
 /** A call that tells a person, a log or Patrol. */
 const TELLS = /(?:^|\.)(?:reportFault|report[A-Z]\w*|log[A-Z]?\w*|warn|error|info|reject)$|\bstderr\.write$/;
 /** An answer over HTTP. It tells the caller when its status says so. */
-const ANSWERS = /(?:^|\.)(?:writeHead|writeJson|send[A-Z]?\w*)$/;
+const ANSWERS = /(?:^|\.)(?:writeHead|writeJson|send[A-Z]?\w*|\w+Error)$/;
 
 export interface SilentPlace { file: string; line: number; text: string }
 
@@ -81,9 +81,16 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
   };
   const mentions = (n: ts.Node, caught: Set<string>): boolean => (ts.isIdentifier(n) && caught.has(n.text)) || (ts.forEachChild(n, (c) => mentions(c, caught) || undefined) ?? false);
 
+  /** The second parameter of the function that a `new Promise` runs, whatever it is called. */
+  const rejects = (h: ts.Node): boolean => {
+    for (let p: ts.Node | undefined = h.parent; p; p = p.parent) if (isHandler(p) && p.parameters[1]?.name.getText(sf) === h.getText(sf)) return ts.isNewExpression(p.parent) && p.parent.expression.getText(sf) === "Promise";
+    return false;
+  };
+
   const found: SilentPlace[] = [];
-  const check = (body: ts.Node, param: ts.Node | undefined, start: number): void => {
-    if (tells(body, param) || saysHarmless(body, start)) return;
+  /** `named`: where a handler that is written elsewhere is handed over; its reason may stand there. */
+  const check = (body: ts.Node, param: ts.Node | undefined, start: number, named?: ts.Node): void => {
+    if (tells(body, param) || saysHarmless(body, start) || (named && saysHarmless(named, start))) return;
     const line = sf.getLineAndCharacterOfPosition(start).line;
     found.push({ file, line: line + 1, text: lines[line].trim() });
   };
@@ -99,8 +106,8 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
         const fn = ts.isCallExpression(h) && written?.body && isHandler(written.body) ? written.body : written;
         const start = n.expression.name.getStart(sf);
         // A function from elsewhere is handed the error; what it does with it is seen where it is written.
-        if (fn?.body) check(fn.body, fn.parameters[0]?.name, start);
-        else if (!TELLS.test(h.getText(sf))) check(h, undefined, start);
+        if (fn?.body) check(fn.body, fn.parameters[0]?.name, start, h);
+        else if (!TELLS.test(h.getText(sf)) && !rejects(h)) check(h, undefined, start);
       }
     }
     ts.forEachChild(n, walk);

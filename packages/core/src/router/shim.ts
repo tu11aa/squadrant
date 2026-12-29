@@ -7,6 +7,7 @@ import { resolveProject } from "./auth.js";
 import { anthropicError } from "./errors.js";
 import { sanitizeRequest } from "./sanitize.js";
 import { createUsageTee, usageFromJson } from "./stream.js";
+import { reportFault } from "@squadrant/shared";
 
 /** Append an Anthropic path to a base URL without dropping a base path
  *  (https://opencode.ai/zen/go + /v1/messages => https://opencode.ai/zen/go/v1/messages). */
@@ -94,8 +95,8 @@ export function createRouterShim(opts: RouterShimOptions): RouterShim {
   function emitUsage(u: RouterUsage): void {
     try {
       opts.onUsage?.(u);
-    } catch {
-      /* best-effort */
+    } catch (error) {
+      reportFault({ area: "router", what: "the use of a model could not be counted", error });
     }
   }
 
@@ -150,7 +151,7 @@ export function createRouterShim(opts: RouterShimOptions): RouterShim {
         const parsedErr = JSON.parse(text) as { error?: { message?: string } };
         message = parsedErr.error?.message ?? message;
       } catch {
-        /* keep raw text */
+        /* harmless: the raw text is the message then */
       }
       if (upstreamRes.status >= 500) {
         upstreamReachable = false;
@@ -178,7 +179,7 @@ export function createRouterShim(opts: RouterShimOptions): RouterShim {
         try {
           res.end();
         } catch {
-          /* already closed */
+          /* harmless: the client is gone already */
         }
       });
       const tee = createUsageTee(project, emitUsage, model);
@@ -237,7 +238,8 @@ export function createRouterShim(opts: RouterShimOptions): RouterShim {
     // #772: Claude Code probes these when it does not recognize the model.
     // Serving them (never 404) stops the "issue with the selected model" error.
     if (req.method === "POST" && path === "/v1/messages/count_tokens") {
-      void handleCountTokens(req, res).catch(() => {
+      void handleCountTokens(req, res).catch((error) => {
+        reportFault({ area: "router", what: "the router could not count tokens", error });
         if (!res.headersSent) writeJson(res, 502, anthropicError(502, "api_error", "router internal error").body);
       });
       return;
@@ -286,7 +288,7 @@ export function createRouterShim(opts: RouterShimOptions): RouterShim {
       try {
         await starting;
       } catch {
-        /* ignore startup failure */
+        /* harmless: whoever started it got the failure */
       }
       const s = server;
       if (!s) return;

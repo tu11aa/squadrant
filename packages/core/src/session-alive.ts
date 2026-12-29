@@ -43,7 +43,7 @@ export function claimResume(sessionId: string, what: string, doing: "started" | 
     let held = true;
     const [pid, by = "resumed"] = fs.readFileSync(file, "utf-8").split(" ");
     // The claim of a process that died is stale.
-    try { process.kill(Number(pid), 0); } catch (e) { held = (e as NodeJS.ErrnoException).code === "EPERM"; }
+    try { process.kill(Number(pid), 0); } catch (e) { /* harmless: an error is the answer: the process is gone */ held = (e as NodeJS.ErrnoException).code === "EPERM"; }
     if (held) throw new Error(`${what} is being ${by} right now; wait for it.`);
     fs.writeFileSync(file, `${process.pid} ${doing}`);
   }

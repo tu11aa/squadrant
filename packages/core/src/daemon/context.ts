@@ -111,7 +111,7 @@ export interface SquadrantdOpts {
 
 export function defaultIsPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
-  catch (e: any) { return e?.code === "EPERM"; } // EPERM = alive but not ours; ESRCH = dead
+  catch (e: any) { /* harmless: an error is the answer: the process is gone */ return e?.code === "EPERM"; } // EPERM = alive but not ours; ESRCH = dead
 }
 
 // ── Shared state bag ──────────────────────────────────────────────────────────
