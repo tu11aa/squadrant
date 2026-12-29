@@ -293,10 +293,42 @@ describe("one goal in the drawer (t64)", () => {
     expect(open([goal()], [card("t1", mine)]).layer()).toContain("None yet.");
     const live = (id: string, o: object = {}) => card(id, { ...mine, checksGoal: true, stage: "done", column: "done", endedAt: 1, createdAt: Number(id.slice(1)), ...o });
     const row = (tasks: object[]) => /<div class="glive"[^]*?<form/.exec(open([goal()], tasks).layer())![0];
-    const two = row([live("t9", { liveDoc: "doc/alpha/t9/live-check", finished: { note: "16 of 17 hold.", at: 1, check: { liveCheck: "/x/report.md" } } }), live("t2")]);
+    const two = row([live("t9", { live: { href: "doc/alpha/t9/live-check" }, finished: { note: "16 of 17 hold.", at: 1, check: { liveCheck: "/x/report.md" } } }), live("t2")]);
     expect(two).toContain('data-openc="alpha/t9"');
-    expect(two).toContain('href="doc/alpha/t9/live-check">Open the report<');
+    expect(two).toMatch(/href="doc\/alpha\/t9\/live-check"[^>]*>[^]*?open the report</);
     expect(two).toContain("16 of 17 hold.");
     expect(row([live("t2", { finished: { note: "n", at: 1, check: { noLiveCheck: "nothing runs" } } })])).toMatch(/No live check was made: nothing runs/);
+  });
+});
+
+describe("the live check, one click away (t64)", () => {
+  const card = (o: object = {}) => ({ id: "t1", project: "alpha", title: "Build it", stage: "done", column: "done", light: "none", facts: [], createdAt: 1, updatedAt: 1, endedAt: 1, rollovers: 0, createdBy: { role: "operator" }, goal: "g1", goalId: "g1", ...o });
+  const finished = (check: object) => ({ finished: { note: "n", at: 1, for: "operator", check: { at: 1, code: true, ...check } } });
+  const live = { live: { href: "doc/alpha/t1/live-check" } };
+  const board = (o: object) => { const x = page([goal()], [card(o)]); x.P.V.when = x.P.V.colf.done = "any"; x.P.render(); return x.pl().slice(x.pl().indexOf('data-card="alpha/t1"')); };
+
+  it("is a link on the card that opens the report", () => {
+    expect(board({ ...live, ...finished({ liveCheck: "/x" }) })).toMatch(/<a target="_blank"[^>]*href="doc\/alpha\/t1\/live-check"[^>]*>[^]*?live check<\/a>/);
+  });
+  it("is there once, also while the card waits for the tick", () => {
+    const html = board({ stage: "finished", column: "waiting", endedAt: undefined, ...live, ...finished({ liveCheck: "/x", evidence: "green" }) });
+    expect(html).toContain("Finished, waits for your tick");
+    expect(html.match(/doc\/alpha\/t1\/live-check/g)).toHaveLength(1);
+  });
+  it("shows a folder without a page in Finder, and says when commits came after it", () => {
+    expect(board({ live: { ...live.live, folder: true }, ...finished({ liveCheck: "/x" }) })).toMatch(/data-act="reveal" data-id="alpha\/t1" data-href="doc\/alpha\/t1\/live-check"/);
+    expect(board({ ...live, ...finished({ liveCheck: "/x", liveCheckOlder: true }) })).toContain("older live check</a>");
+  });
+  it("says why there is none, and that one is gone; a card not finished says nothing", () => {
+    expect(board(finished({ noLiveCheck: "only docs" }))).toContain('title="only docs">no live check</span>');
+    expect(board(finished({ liveCheck: "/x/gone.md" }))).toContain("live check is gone");
+    expect(board({ stage: "progress", column: "progress", endedAt: undefined })).not.toContain("live check");
+  });
+  it("is on a goal automatic mode runs: none yet, its card, then its report", () => {
+    const run = { run: { at: 1, place: 0 } }, check = (o: object = {}) => card({ id: "t9", checksGoal: true, stage: "progress", column: "progress", endedAt: undefined, light: "working", ...o });
+    expect(page([goal()]).chip()).not.toContain("goal live check");
+    expect(page([goal(run)]).chip()).toContain("no goal live check yet");
+    expect(page([goal(run)], [check()]).chip()).toMatch(/<a href="#"[^>]*data-openc="alpha\/t9"[^>]*>[^]*?goal live check · /);
+    expect(page([goal(run)], [check({ live: { href: "doc/alpha/t9/live-check" } })]).chip()).toMatch(/href="doc\/alpha\/t9\/live-check"[^>]*>[^]*?goal live check<\/a>/);
   });
 });

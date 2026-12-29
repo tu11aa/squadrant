@@ -25,7 +25,7 @@ function saveGoal(g){var k=goalKey(g),o=goalDraft(g),a={type:'goal.edit',id:g.id
 function goalCard(g,c){var k=keyOf(c),L=lamp(c),open=g.state==='open';
  return '<div class="gc" data-openc="'+esc(k)+'" data-k="gc:'+esc(k)+'" tabindex="0"><b>'+num(c)+esc(c.title)+'</b><div class="bd"><span class="b p" style="--c:'+L[1]+'">'+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</span>'+
   (grp().projects.length>1?'<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>':'')+(c.due&&!ended(c)?'<span class="b'+(c.due<=M.board.today?' warn':'')+'" title="'+c.due+'">'+ic('clock',12)+dueText(c.due,M.board.today)+'</span>':'')+
-  prB(c)+autoMarks(c)+'<span class="gc-r">'+(open&&!ended(c)?'<select id="gp-'+esc(k)+'" data-phasesel="'+esc(k)+'" data-v="'+(phaseOf(M,c)||'')+'" aria-label="Phase of '+esc(c.id)+'">'+phaseOpts(g,phaseOf(M,c))+'</select>':'')+
+  prB(c)+liveB(c)+autoMarks(c)+'<span class="gc-r">'+(open&&!ended(c)?'<select id="gp-'+esc(k)+'" data-phasesel="'+esc(k)+'" data-v="'+(phaseOf(M,c)||'')+'" aria-label="Phase of '+esc(c.id)+'">'+phaseOpts(g,phaseOf(M,c))+'</select>':'')+
   (open&&c.stage!=='done'?btn('unlink',ic('x',13),{ghost:1,c:c,x:' title="Take it off this goal. The card stays on the board." aria-label="Take '+esc(c.id)+' off this goal"'}):'')+'</span></div>'+kidsHtml(c)+'</div>';}
 function goalCards(g){var L=linkedTo(M,g).sort(function(a,b){return a.createdAt-b.createdAt;}),on=L.filter(function(c){return c.column!=='dropped';}),gone=L.filter(function(c){return c.column==='dropped';});
  function sec(name,list){return list.length?'<div class="gsec">'+name+'</div>'+list.map(function(c){return goalCard(g,c);}).join(''):'';}
@@ -38,9 +38,9 @@ function addHtml(g){if(S.gadd===null)return '<div class="ga"><button type="butto
  return '<div class="gadd" data-k="gadd"><div class="dh"><input id="gq" type="search" class="search" data-v="'+esc(S.gadd)+'" value="'+esc(S.gadd)+'" placeholder="Search by number or title" aria-label="Search cards to add" autocomplete="off"><button type="button" class="btn sm ghost" data-gact="noaddc">Close the list</button></div><div class="mgl">'+
   (addable(g,S.gadd).map(function(c){var was=goalOf(M,c);return '<button type="button" class="mgr" data-k="ga:'+esc(keyOf(c))+'" data-act="linkto" data-id="'+esc(keyOf(c))+'"><span>'+num(c)+esc(c.title)+'</span><em>'+(was?'<span class="b p" style="--c:'+hz(was)[2]+'" title="It moves here from '+esc(was.id+' '+was.text)+'">'+ic('target',12)+'moves from '+esc(was.id)+'</span>':'')+esc(names(c.column))+'</em></button>';}).join('')||'<p class="lbl">'+(S.gadd.trim()?'No open card matches.':'Every open card is in this goal.')+'</p>')+'</div></div>';}
 
-/** Where the live check of the whole goal is: the newest card automatic mode made for it, and its report. */
-function goalLive(g){var c=linkedTo(M,g).filter(function(c){return c.checksGoal&&c.column!=='dropped';}).sort(function(a,b){return b.createdAt-a.createdAt;})[0],f=c&&c.finished,no=f&&f.check&&f.check.noLiveCheck,L=c&&lamp(c);
- return '<div class="glive" data-k="glive"><b>Live check of the whole goal</b>'+(c?'<div class="bd"><a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(keyOf(c))+'">'+esc(c.id)+' · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>'+(c.liveDoc?'<a class="btn sm" target="_blank" rel="noreferrer" href="'+esc(c.liveDoc)+'">Open the report</a>':'')+'</div>'+
+/** The live check of the whole goal in words: its card, its report, what it says. */
+function goalLive(g){var c=liveCardOf(g),f=c&&c.finished,no=f&&f.check&&f.check.noLiveCheck,L=c&&lamp(c);
+ return '<div class="glive" data-k="glive"><b>Live check of the whole goal</b>'+(c?'<div class="bd"><a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(keyOf(c))+'">'+esc(c.id)+' · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>'+(c.live?liveB(c,'open the report'):'')+'</div>'+
   (f?'<p>'+esc(no?'No live check was made: '+no:f.note)+'</p>':''):'<p>None yet. Automatic mode makes one when the other cards of a goal in its run are done.</p>')+'</div>';}
 
 function goalForm(g){var d=goalDraft(g),v=function(f){return d[f]===undefined?g[f]:d[f];},dirty=goalDirty(g),k=goalKey(g);

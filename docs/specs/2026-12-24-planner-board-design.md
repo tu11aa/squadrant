@@ -51,6 +51,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | An edited `done.yaml` is checked before it can be saved, and saved only over the text it was edited from | writing over a change made by hand or by a session meanwhile |
 | A search pauses every filter and looks at number and title only (t36) | filtering inside the filters: a card asked for by number would stay hidden |
 | A goal opens in the drawer (t64): one Save for text, period and last day; its cards are linked and taken off at once, with Undo | saving each field by itself: every change is a message to each session at work on the goal. The old form in the side bar had no room for the cards |
+| The live check is a link on the card and on the goal (t64), given by the page's server only when the file is there | leaving it under Documents in the drawer: three clicks, and the operator looks for it on every finished card |
 
 ## Not here
 

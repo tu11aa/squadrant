@@ -36,6 +36,12 @@ function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0
  return '<div class="band'+(long?' long':'')+'" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'" title="'+L[0]+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?(long?ago(at,S.now).replace('yesterday','1 d').replace(' days ago',' d').replace(' min',' m'):ago(at,S.now)):'')+'</span></div>';}
 /** Every issue the card names; a closed one says so. */
 function ticketsHtml(c){return (c.tickets||[]).map(function(t){var x=t.state==='closed';return '<a target="_blank" rel="noreferrer" href="'+esc(t.url)+'" class="b k ticket'+(x?' closed':'')+'" title="Ticket'+(t.state?', '+t.state:'')+': '+esc((t.title?t.title+', ':'')+t.url)+'">'+ic('ticket',12)+esc(t.key)+(x?' closed':'')+'</a>';}).join('');}
+/** The way to its live check, one click from the card; or why there is none. */
+function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOlder,l=c.live,t=ic('live',12)+(old?'older live check':label||'live check'),cls=' class="b k live'+(old?' old':'')+'" title="'+(old?'Commits came after it. ':'')+(l&&l.folder?'Show the folder of its live check in Finder':'Open the report of its live check')+'"';
+ if(l)return l.folder?'<a href="#"'+cls+' data-act="reveal" data-id="'+esc(keyOf(c))+'" data-href="'+esc(l.href)+'">'+t+'</a>':'<a target="_blank" rel="noreferrer" href="'+esc(l.href)+'"'+cls+'>'+t+'</a>';
+ return k.liveCheck?'<span class="b warn" title="'+esc(k.liveCheck)+' is not there">live check is gone</span>':k.noLiveCheck?'<span class="b" title="'+esc(k.noLiveCheck)+'">no live check</span>':'';}
+/** Its box "Finished" is shown: what was checked stands there. */
+function finBox(c){return c.finished&&!ended(c)&&!going(c)&&!c.more;}
 function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal '+esc(g.id+': '+g.text)+'">'+ic('target',12)+gnum(g)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
  if(phaseOf(M,c))o+='<span class="stp" title="Its place in the plan of the goal">phase '+phaseOf(M,c)+'</span>';
@@ -45,6 +51,7 @@ function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+
  o+=ticketsHtml(c);
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+(c.pr.draft?' draft':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+(c.pr.draft?'draft':esc(c.pr.state))+(u?'</a>':'</span>');}
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
+ if(!finBox(c))o+=liveB(c);
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
  (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
@@ -85,7 +92,7 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
  o+=parkedHtml(c);
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
- if(c.finished&&!ended(c)&&!going(c)&&!c.more)o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
+ if(finBox(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
  var fx=c.fixing;
  if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
@@ -97,10 +104,10 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  return o;}
 /** What squadrant found when the work was reported finished. */
 function checkHtml(c){var k=c.finished.check,o='';function b(cls,t,tip){o+='<span class="b '+cls+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(t)+'</span>';}
- if(!k)return doneRuns(c)?'<div class="bd">'+(b('warn','Its work was not checked'),o)+'</div>':'';
+ if(!k){if(doneRuns(c))b('warn','Its work was not checked');o+=liveB(c);return o?'<div class="bd">'+o+'</div>':'';}
  if(!k.code)b('soft','No code');
- else{if(k.evidence==='green')b('good','Evidence green',k.sha);if(k.ci==='green')b('good','CI green');
-  if(k.liveCheck)b(k.liveCheckOlder?'warn':'good',k.liveCheckOlder?'Older live check':'Live check',(k.liveCheckOlder?'Commits came after it. ':'')+k.liveCheck);if(k.noLiveCheck)b('warn','No live check');}
+ else{if(k.evidence==='green')b('good','Evidence green',k.sha);if(k.ci==='green')b('good','CI green');}
+ o+=liveB(c);
  return o?'<div class="bd">'+o+'</div>'+(k.noLiveCheck?'<p class="why">Why no live check: '+esc(k.noLiveCheck)+'</p>':''):'';}
 /** What Done would run for this card: its steps, or why they cannot run. Null: Done only marks it done. */
 function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c.project;})[0]||{},k=c.finished&&c.finished.check;
@@ -172,12 +179,17 @@ function phasesHtml(g){if(g.state!=='open'||!g.phases)return '';var go=runsItsel
 /** t57: the three facts about its work, for the operator who marks it reached. */
 function whereHtml(g){var w=g.state==='open'&&g.run&&g.run.where;if(!w)return '';
  return '<div class="gw" data-k="where">'+w.rows.map(function(r){return '<span class="b '+({yes:'good',part:'warn',no:'warn'}[r.state]||'')+'" title="'+esc(r.what+': '+r.says+' Looked up '+whenAt(w.at)+'.')+'">'+ic(r.state==='yes'?'check':r.state==='unknown'?'hand':'clock',11)+({Merged:'merged','In a build':'in a build'}[r.what]||'runs here')+' '+(r.state==='unknown'?'?':r.has+'/'+r.of)+'</span>';}).join('')+'</div>';}
+/** The newest card automatic mode made for the live check of the whole goal. */
+function liveCardOf(g){return linkedTo(M,g).filter(function(c){return c.checksGoal&&c.column!=='dropped';}).sort(function(a,b){return b.createdAt-a.createdAt;})[0];}
+/** Its report; its card while there is none; and for a goal automatic mode runs, that there is no such check. */
+function goalLiveB(g){var c=liveCardOf(g),L=c&&lamp(c);
+ return c?c.live?liveB(c,'goal live check'):'<a href="#" class="b k live" data-openc="'+esc(keyOf(c))+'" title="Open the card of its live check">'+ic('live',12)+'goal live check · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>':g.run?'<span class="b" title="Automatic mode makes it when the other cards are done">no goal live check'+(g.state==='open'?' yet':'')+'</span>':'';}
 function goalChip(g){var col=hz(g)[2],k=goalKey(g);
  var n=g.linked,d=g.done,done=g.state==='reached',late=g.leftOver,on=S.goal&&goalKey(S.goal)===k,all=!done&&g.allDone;
  function ga(act,label,pri){return '<button type="button" class="btn sm'+(pri?' pri':'')+'" data-gact="'+act+'" data-g="'+esc(k)+'">'+label+'</button>';}
  var acts=late?(all?ga('reach','Mark reached',1):'')+ga('carry','Carry over',!all)+ga('letgo','Let go')+(all?'':ga('reach','Mark reached')):all?ga('reach','Mark reached',1):'';
  return '<div class="goal'+(on?' on':'')+(late?' late':'')+(done?' done':'')+'" style="--c:'+col+'" data-goal="'+esc(k)+'" data-k="goal:'+esc(k)+'" draggable="'+!done+'" tabindex="0" role="button" aria-pressed="'+!!on+'" title="Click to show only its cards. Drag a card here, or drag this goal onto a card or another period."><b>'+(done?ic('check',13):'')+'<span>'+gnum(g)+esc(g.text)+'</span></b><button type="button" class="gx" data-openg="'+esc(k)+'" aria-label="Open goal '+esc(g.id)+'" title="Open it: text, dates, cards, history">'+ic('pen',13)+'</button><div class="gm">'+(goalDirty(g)?'<span class="b warn">not saved</span>':'')+goalMark(g)+'<span class="gbar"><i style="width:'+(n?Math.round(d/n*100):0)+'%"></i></span><span>'+(n?d+'/'+n+' cards':'no cards yet')+'</span><span>'+(done?'reached':goalLeft(g))+'</span>'+(g.carried?'<span class="b warn">'+ic('roll',11)+g.carried+'</span>':'')+'</div>'+
- (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+(!done&&g.run&&g.run.waitsUntil?'<div class="gm" title="Say go in Settings, to the commander or on the command line">Safer plan at '+hhmm(g.run.waitsUntil)+' without your go</div>':'')+phasesHtml(g)+whereHtml(g)+
+ (!late&&!done&&!n?'<div class="ga"><button type="button" class="btn sm" data-gact="plan" data-g="'+esc(k)+'" title="Creates a card in Planning for this goal. A captain writes the plan in phases.">Plan this goal</button></div>':'')+(!done&&g.run&&g.run.waitsUntil?'<div class="gm" title="Say go in Settings, to the commander or on the command line">Safer plan at '+hhmm(g.run.waitsUntil)+' without your go</div>':'')+phasesHtml(g)+whereHtml(g)+(goalLiveB(g)?'<div class="gw lv" data-k="live">'+goalLiveB(g)+'</div>':'')+
  (acts?'<div class="ga">'+acts+'</div>':'')+'</div>';}
 function goalsHtml(){
  if(V.fold)return '<aside class="goals fold" data-k="goals:fold" aria-label="Goals"><button type="button" class="btn sm ghost" data-gact="fold" title="Show goals" aria-label="Show goals">»</button>'+HZ.map(function(h){var n=goalsIn(M,V.group,h[0]).length;return '<button type="button" class="rail" style="--c:'+h[2]+'" data-gact="fold" title="'+h[1]+': '+n+(n===1?' goal':' goals')+'"><i></i>'+n+'</button>';}).join('')+'<button type="button" class="btn sm ghost" data-gact="back" title="Goal history" aria-label="Goal history">'+ic('clock',15)+'</button></aside>';

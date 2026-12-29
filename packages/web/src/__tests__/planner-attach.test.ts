@@ -17,6 +17,7 @@ writeFileSync(at("mock/.env"), "secret");
 writeFileSync(at("secret.txt"), "secret");
 symlinkSync(at("secret.txt"), at("mock/link.txt"));
 writeFileSync(at("notes.md"), "# notes");
+writeFileSync(at("checked.md"), "# checked");
 writeFileSync(at("run/review.html"), "<p>run</p>");
 writeFileSync(at("plan.md"), "plan");
 
@@ -30,7 +31,7 @@ const TASK = {
 
 function panelFor(task: object = TASK) {
   const panel = createPlannerPanel({
-    docsRoot: at("docs"), reveal: () => {}, documentAt: (p) => (p === at("notes.md") ? { kind: "research" } : undefined),
+    docsRoot: at("docs"), reveal: () => {}, documentAt: (p) => (p === at("notes.md") ? { kind: "research" } : p === at("checked.md") ? { kind: "live-check" } : undefined),
     call: async (req) => (req.kind === "planner-board" ? { at: 1, today: "2026-12-26", projects: [{ name: "alpha", scope: "project:alpha", commander: "idle" }], tasks: [task], goals: [], loose: [] } : []),
   });
   const get = async (path: string) => { const r = await panel.get!(path, new URLSearchParams()); return r && (r.contentType === "application/json" ? JSON.parse(String(r.body)) : { ...r, body: String(r.body) }); };
@@ -60,12 +61,14 @@ describe("the drawer", () => {
     expect(await docs({ note: "n", path: "gone.md", proto: "bare", at: 1 })).toBeUndefined();
     expect(await docs({ note: "n", proto: "mock/index.html", at: 1 })).toEqual({ proto: "doc/alpha/t1/proto/index.html" });
   });
-  it("the board gets where the live check of a whole goal opens, only for such a card and a file that is there (t64)", async () => {
-    const doc = async (liveCheck: string, o: object = { checksGoal: true }) => (await panelFor({ ...TASK, ...o, finished: { note: "n", at: 1, for: "operator", check: { at: 1, code: false, liveCheck } } }).get("data")).data.board.tasks[0].liveDoc;
-    expect(await doc(at("notes.md"))).toBe("doc/alpha/t1/live-check");
-    expect(await doc(at("bare"))).toBeUndefined();
-    expect(await doc(at("gone"))).toBeUndefined();
-    expect(await doc(at("notes.md"), {})).toBeUndefined();
+  it("the board gets where the live check of a card opens: the one it was reported with, else the newest on the card (t64)", async () => {
+    const live = async (o: object) => (await panelFor({ ...TASK, ...o }).get("data")).data.board.tasks[0].live;
+    const said = (liveCheck: string) => ({ finished: { note: "n", at: 1, for: "operator", check: { at: 1, code: true, liveCheck } } });
+    expect(await live(said(at("run")))).toEqual({ href: "doc/alpha/t1/live-check" });
+    expect(await live(said(at("bare")))).toEqual({ href: "doc/alpha/t1/live-check", folder: true });
+    expect(await live(said(at("gone")))).toBeUndefined();
+    expect(await live({})).toBeUndefined();
+    expect(await live({ files: [{ path: at("notes.md"), at: 1 }, { path: at("checked.md"), at: 2 }, { path: at("run"), at: 3 }] })).toEqual({ href: "doc/alpha/t1/file-1" });
   });
 });
 

@@ -40,8 +40,8 @@ export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPro
   last?: { from: string; state: string; at: number; reason?: string };
   /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
   planDocs?: { plan?: string; proto?: string };
-  /** The live check of a whole goal: where its report opens. Only when the file is there. */
-  liveDoc?: string;
+  /** Its live check: where the report opens, or the folder to show in Finder. Only when it is there. */
+  live?: { href: string; folder?: true };
 };
 export interface PlannerPageData {
   board: Omit<PlannerBoard, "tasks"> & { tasks: BoardCard[] };
@@ -51,11 +51,10 @@ export interface PlannerPageData {
   starts: { week: Day; month: Day };
 }
 
-function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, ...t }: PlannerCard): BoardCard {
+function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, ...t }: PlannerCard, live: BoardCard["live"]): BoardCard {
   const m = messages.filter((x) => !x.takenBack).at(-1);
   const docs = planDocs({ ...t, messages, text: _t });
-  const live = t.checksGoal && t.finished?.check?.liveCheck;
-  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(live && fileInfo(runPage(live)) ? { liveDoc: docHref(t, "live-check") } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
+  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(live ? { live } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
 }
 
 /** A folder is shown in Finder; anything else with an href opens in the browser. */
@@ -70,7 +69,7 @@ const TYPES: Record<string, string> = {
 const FOLDER_TYPES: Record<string, string> = { ...TYPES, ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": JSON_TYPE, ".mp3": "audio/mpeg", ".woff2": "font/woff2" };
 
 /** A live check is a report, or the folder of a run: then the page made for reading it. */
-const runPage = (path: string) => ["review.html", "index.html", "log.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
+const runPage = (path: string) => ["review.html", "index.html", "log.md", "report.md", "summary.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
 
 const named = (t: PlannerCard, p: string) => resolve(t.holder?.cwd ?? "/", p);
 
@@ -137,7 +136,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     const week = periodEnd("week", b.today);
     const weekday = new Date(`${b.today}T12:00:00`).getDay() || 7;
     return {
-      board: { ...b, tasks: b.tasks.map(slim) }, events: events.flat(),
+      board: { ...b, tasks: b.tasks.map((t) => slim(t, liveOf(t))) }, events: events.flat(),
       ends: { week, month: periodEnd("month", b.today) },
       starts: { week: addDays(b.today, 1 - weekday), month: `${b.today.slice(0, 8)}01` },
     };
@@ -210,6 +209,16 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       out.push(isFolder(d.location) ? { ...row, folder: true, path: d.location } : row);
     }
     return out;
+  }
+
+  /** The live check the work was reported with; before that, the newest one the session put on the card. */
+  function liveOf(t: PlannerCard): BoardCard["live"] {
+    const said = t.finished?.check?.liveCheck;
+    const put = said ? undefined : t.files?.filter((f) => kindOf(f.path) === "live-check").at(-1);
+    const path = said ?? put?.path;
+    if (!path) return undefined;
+    const href = docHref(t, put ? `file-${t.files!.indexOf(put)}` : "live-check"), page = runPage(path);
+    return fileInfo(page) ? { href } : isFolder(page) ? { href, folder: true } : undefined;
   }
 
   /** "unsorted" is the catalog saying that it does not know. */
