@@ -1,8 +1,11 @@
 // t63: a report lists the goals its run was for, and the reports of the last 30 days are kept as they were.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerRunHistory, PlannerRunReport } from "@squadrant/shared";
+import { writeRunReport } from "../report.js";
+import { WED } from "./helpers.js";
 import { setup } from "./run-world.js";
 
 type World = ReturnType<typeof setup>;
@@ -91,6 +94,16 @@ describe("the runs that are kept", () => {
     expect(one(x, first)).toEqual(was);
     expect(was.run).not.toHaveProperty("toldAt");
     expect(readFileSync(was.run.report!, "utf-8")).toContain("Delete t1?");
+  });
+  it("have a file each, also when two began in the same minute", () => {
+    const docs = mkdtempSync(join(tmpdir(), "reports-")), minute = WED - (WED % 60_000);
+    const write = (startedAt: number, pause: string, report?: string) => writeRunReport(docs, { run: { scope: SCOPE, project: "alpha", startedAt, ...(report ? { report } : {}) }, now: minute, goals: [], tasks: [], waiting: () => undefined,
+      events: [{ seq: 1, at: startedAt, project: "alpha", kind: "run.paused", text: pause, by: { role: "daemon", via: "automatic" } }] }).path;
+    const a = write(minute + 5000, "the first"), b = write(minute + 40_000, "the second");
+    expect(b).toBe(a.replace(".md", "-40.md"));
+    expect(write(minute + 5000, "the first again", a)).toBe(a); expect(write(minute + 40_000, "the second again", b)).toBe(b);
+    expect(readFileSync(a, "utf-8")).toContain("the first again"); expect(readFileSync(b, "utf-8")).toContain("the second again");
+    expect(readdirSync(join(docs, "alpha/runs"))).toHaveLength(2);
   });
   it("are there for 30 days", async () => {
     const { x, first } = await twoRuns();
