@@ -14,6 +14,8 @@ const TELLS = /(?:^|\.)(?:reportFault|report[A-Z]\w*|log[A-Z]?\w*|warn|error|inf
 /** An answer over HTTP. It tells the caller when its status says so. */
 const ANSWERS = /(?:^|\.)(?:writeHead|writeJson|send[A-Z]?\w*|\w+Error)$/;
 
+const COMPARES = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.InstanceOfKeyword]);
+
 export interface SilentPlace { file: string; line: number; text: string }
 
 type Handler = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
@@ -66,46 +68,61 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
     return harmless(lines.slice(from, at).join("\n"));
   };
 
+  /** The names that a parameter, a caught error or a declaration brings in. */
+  const bound = (n: ts.Node | undefined): string[] => {
+    if (!n) return [];
+    if (ts.isIdentifier(n)) return [n.text];
+    return ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n) ? n.elements.flatMap((e) => (ts.isBindingElement(e) ? bound(e.name) : [])) : [];
+  };
+  /** A name that stands for its value here: not the name of a property, nor in a type. */
+  const isValue = (n: ts.Node): n is ts.Identifier =>
+    ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n);
+  const mentions = (n: ts.Node, names: Set<string>): boolean => !ts.isTypeNode(n) && ((isValue(n) && names.has(n.text)) || (ts.forEachChild(n, (c) => mentions(c, names) || undefined) ?? false));
+
   /** Does the handler tell anybody? */
   const tells = (body: ts.Node, param: ts.Node | undefined): boolean => {
-    const caught = new Set<string>();
-    const bind = (n: ts.Node | undefined): void => {
-      if (!n) return;
-      if (ts.isIdentifier(n)) caught.add(n.text);
-      else if (ts.isObjectBindingPattern(n) || ts.isArrayBindingPattern(n)) n.elements.forEach((e) => ts.isBindingElement(e) && bind(e.name));
-    };
-    bind(param);
     let told = false;
-    /** `asks`: inside a condition or a comparison, where the error only decides. */
-    const visit = (n: ts.Node, asks: boolean): void => {
-      if (told) return;
-      // A handler inside this one tells of its own error, not of this one, unless it names it.
-      const inner = handlerAt(n);
-      if (inner) {
-        const own = inner.param ? inner.param.getText(sf) : "";
-        ts.forEachChild(n, (c) => { if (c !== inner.body && !isHandler(c)) visit(c, asks); });
-        if (!told && !caught.has(own) && mentions(inner.body, caught)) told = true;
+    /**
+     * `names`: what the caught error is called here, in this block. `asks`: inside a condition or a comparison, where it
+     * only decides. `own`: not inside another handler, which tells of its own error, unless it names this one.
+     */
+    const visit = (n: ts.Node, names: Set<string>, asks: boolean, own: boolean): void => {
+      if (told || ts.isTypeNode(n)) return;
+      const children = (within = names, asking = asks): void => ts.forEachChild(n, (c) => visit(c, within, asking, own));
+      /** Another scope, in which some names may mean something else. */
+      const enter = (inside: ts.Node, taken: string[], still: boolean): void => visit(inside, new Set([...names].filter((x) => !taken.includes(x))), asks, still);
+
+      if (ts.isCatchClause(n)) return enter(n.block, bound(n.variableDeclaration?.name), false);
+      const inner = handlerAt(n)?.body.parent;
+      if (inner && ts.isCallExpression(n)) {
+        for (const c of [n.expression, ...n.arguments]) if (c === inner) enter((c as Handler).body!, (c as Handler).parameters.flatMap((p) => bound(p.name)), false); else visit(c, names, asks, own);
         return;
       }
-      if (ts.isThrowStatement(n)) { told = true; return; }
-      if (ts.isIdentifier(n) && caught.has(n.text) && !asks && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) { told = true; return; }
-      if (ts.isCallExpression(n)) {
+      if (ts.isFunctionLike(n)) {
+        const inside = (n as ts.FunctionLikeDeclaration).body;
+        return inside && enter(inside, n.parameters.flatMap((p) => bound(p.name)), own);
+      }
+      if (ts.isBlock(n)) return children(new Set(names));
+      if (ts.isVariableDeclaration(n)) {
+        // Another name for the error or for a part of it, or its name for something else.
+        const alias = !!n.initializer && !isHandler(n.initializer) && mentions(n.initializer, names);
+        if (n.initializer && !alias) visit(n.initializer, names, asks, own);
+        for (const x of bound(n.name)) if (alias) names.add(x); else names.delete(x);
+        return;
+      }
+      if (isValue(n) && names.has(n.text) && !asks) { told = true; return; }
+      if (own && ts.isThrowStatement(n)) { told = true; return; }
+      if (own && ts.isCallExpression(n)) {
         const callee = n.expression.getText(sf).replace(/\?/g, "");
         if (TELLS.test(callee) || (ANSWERS.test(callee) && /\b[45]\d\d\b/.test(n.arguments.map((a) => a.getText(sf)).join()))) { told = true; return; }
       }
-      // Another name for the error, or for a part of it.
-      if (ts.isVariableDeclaration(n) && n.initializer && mentions(n.initializer, caught)) { bind(n.name); return; }
-      if (ts.isIfStatement(n) || ts.isWhileStatement(n)) { visit(n.expression, true); ts.forEachChild(n, (c) => { if (c !== n.expression) visit(c, asks); }); return; }
-      if (ts.isConditionalExpression(n)) { visit(n.condition, true); visit(n.whenTrue, asks); visit(n.whenFalse, asks); return; }
-      if (ts.isSwitchStatement(n)) { visit(n.expression, true); visit(n.caseBlock, asks); return; }
-      const compares = ts.isBinaryExpression(n) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.InstanceOfKeyword].includes(n.operatorToken.kind);
-      ts.forEachChild(n, (c) => visit(c, asks || compares));
+      const decides = ts.isIfStatement(n) || ts.isWhileStatement(n) || ts.isSwitchStatement(n) ? n.expression : ts.isConditionalExpression(n) ? n.condition : undefined;
+      if (decides) return ts.forEachChild(n, (c) => visit(c, names, asks || c === decides, own));
+      children(names, asks || (ts.isBinaryExpression(n) && COMPARES.has(n.operatorToken.kind)));
     };
-    // With an arrow function whose body is an expression, the body itself is what is looked at.
-    visit(body, false);
+    visit(body, new Set(bound(param)), false, true);
     return told;
   };
-  const mentions = (n: ts.Node, caught: Set<string>): boolean => (ts.isIdentifier(n) && caught.has(n.text)) || (ts.forEachChild(n, (c) => mentions(c, caught) || undefined) ?? false);
 
   /** The second parameter of the function that a `new Promise` runs, whatever it is called. */
   const rejects = (h: ts.Node): boolean => {
