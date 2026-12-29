@@ -50,7 +50,9 @@ const goalIdOf = (t: PlannerTask, tasks: PlannerTask[]) => (t.parent ? tasks.fin
  * not among them, also when it got a new card since; neither is one whose go, given after the end, began the next run.
  */
 function goalsOf({ run, until = Infinity, goals, tasks, events, had }: ReportInput): PlannerGoal[] {
-  const touched = new Set(events.filter((e) => e.by.via === "automatic").map((e) => {
+  // The last tick of a run may act just after `endedAt`; its entry in the log is written after that.
+  const over = events.find((e) => e.kind === "run.ended")?.at ?? Infinity;
+  const touched = new Set(events.filter((e) => e.by.via === "automatic" && e.at <= over).map((e) => {
     const t = tasks.find((x) => x.project === e.project && x.id === e.task);
     return t ? goalIdOf(t, tasks) : e.goal;
   }));
@@ -133,10 +135,12 @@ export function reportData(input: ReportInput): PlannerRunReport {
 
 /** t63: a run as one line of the list. */
 export function runRow({ run, goals }: PlannerRunReport): PlannerRunRow {
+  const shown = goals.flatMap((g): Partial<Row>[] => [...g.done, ...g.waits, ...g.rest, ...g.filed, ...g.decided, ...g.redone, ...g.unchecked, ...g.patrol, ...(g.live ? [g.live] : [])]);
+  const cards = new Map(shown.flatMap(({ project, id, title }) => (project && id && title ? [[`${project}/${id}`, { project, id, title }] as const] : [])));
   const n = (k: keyof PlannerRunRow["n"]) => goals.reduce((s, g) => s + g[k].length, 0);
   return {
     run, goals: goals.map((g) => ({ id: g.id, text: g.text, state: g.state, ...(g.live?.id ? { live: true as const } : {}), ...(g.check?.verdict ? { check: g.check.verdict } : {}) })),
-    cards: goals.flatMap((g) => [...g.done, ...g.waits, ...g.rest, ...g.filed].map(({ project, id, title }) => ({ project, id, title }))),
+    cards: [...cards.values()],
     n: { done: n("done"), decided: n("decided"), waits: n("waits"), rest: n("rest"), unchecked: n("unchecked"), redone: n("redone") },
   };
 }

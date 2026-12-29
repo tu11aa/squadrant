@@ -51,6 +51,17 @@ describe("the goals of a run", () => {
     await x.tick(120_000); await x.until(() => ids(history(x).last!).includes("g3"), "no plan");
     expect(history(x).last!.goals[2]).toMatchObject({ id: "g3", note: expect.stringContaining("No plan was made") });
   });
+  it("leaves out a goal that got no plan after the run had ended", async () => {
+    const x = setup({ waitMinutes: 1 });
+    await x.goals("t1"); await x.on(); await done(x, "t1"); await ended(x); const first = x.run()!.startedAt;
+    await x.act({ type: "goal.create", text: "Later", horizon: "week" }); await x.act({ type: "goal.include", id: "g2" });
+    await x.until(() => !!x.w.planner.board().goals.find((g) => g.id === "g2")!.run!.noPlanAt, "no plan");
+    expect(ids(history(x).last!)).toEqual(["g1"]);
+    await x.act({ type: "goal.check", id: "g1", verdict: "met", text: "all" }, { role: "commander", via: "mcp" });
+    expect(readFileSync(x.run()!.report!, "utf-8")).not.toContain("[g2]");
+    await goal(x, "g3", "t3"); await x.until(() => x.run()!.startedAt !== first, "the next run");
+    expect(ids(one(x, first))).toEqual(["g1"]);
+  });
   it("leaves out a goal finished before, also when it gets a new card, or one of its cards back, during or after the run", async () => {
     const { x } = await twoRuns();
     const spare = async (title: string) => { await x.act({ type: "task.create", title, difficulty: "hard", why: "x", goal: "g1", step: "2" }); };
@@ -133,6 +144,16 @@ describe("the runs that are kept", () => {
     expect(write(minute + 5000, "the first again", a)).toBe(a); expect(write(minute + 40_000, "the second again", b)).toBe(b);
     expect(readFileSync(a, "utf-8")).toContain("the first again"); expect(readFileSync(b, "utf-8")).toContain("the second again");
     expect(readdirSync(join(docs, "alpha/runs"))).toHaveLength(2);
+  });
+  it("name every card their report shows, for the search: the live check of the goal and a crew's card too", async () => {
+    const x = setup();
+    await x.goals("t1"); await x.on(); await x.up("t1");
+    const crew = (await x.act({ type: "task.create", title: "A crew's part", parent: "t1", step: "1" }, x.cap("t1"))).task!.id;
+    await x.act({ type: "report.decided", id: crew, choice: "The colour.", picked: "blue", why: "best" }, { role: "crew", via: "mcp", task: crew });
+    await x.report("t1"); await ended(x);
+    const live = x.s.live[0], cards = history(x).runs[0].cards.map((c) => c.id);
+    expect(history(x).last!.goals[0].live?.id).toBe(live);
+    expect([...cards].sort()).toEqual(["t1", crew, live].sort());
   });
   it("are there for 30 days", async () => {
     const { x, first } = await twoRuns();
