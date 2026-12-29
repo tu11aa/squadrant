@@ -212,11 +212,11 @@ export function reportShort(i: ReportInput, path: string): string {
   ].join("\n");
 }
 
-export function writeRunReport(docsRoot: string, i: ReportInput): { path: string; short: string } {
+export function writeRunReport(docsRoot: string, i: ReportInput): string {
   const named = runReportPath(docsRoot, i.run);
   // A run writes its own file again. One that began in the same minute as another gets the second in its name.
   const path = i.run.report ? join(dirname(named), basename(i.run.report)) : existsSync(named) ? named.replace(/\.md$/, `-${two(new Date(i.run.startedAt).getSeconds())}.md`) : named;
   mkdirSync(dirname(path), { recursive: true });
   writeFileAtomicSync(path, `${reportText(i).trimEnd()}\n`);
-  return { path, short: reportShort(i, path) };
+  return path;
 }

@@ -95,10 +95,29 @@ describe("the runs that are kept", () => {
     expect(was.run).not.toHaveProperty("toldAt");
     expect(readFileSync(was.run.report!, "utf-8")).toContain("Delete t1?");
   });
+  it("keep what waited at the end also when it is answered and no run follows: a goal check and the morning do not take it away", async () => {
+    const x = setup();
+    await x.goals("t1 t2"); await x.on(); await x.up("t1"); await x.up("t2");
+    for (const id of ["t1", "t2"]) await x.act({ type: "report.ask", id, question: `Delete ${id}?`, mustWait: true }, x.cap(id));
+    await ended(x); const first = x.run()!.startedAt;
+    await x.act({ type: "mode.set", mode: "manual" }); await x.act({ type: "task.answer", id: "t1", text: "yes" });
+    const said = () => (JSON.parse(readFileSync(join(kept(x), `${first}.json`), "utf-8")) as PlannerRunReport).goals[0].waits.map((w) => w.says);
+    await x.act({ type: "goal.check", id: "g1", verdict: "partly", text: "half" }, { role: "commander", via: "mcp" });
+    expect(said()).toEqual(["Delete t1?", "Delete t2?"]);
+    await x.tick(DAY);
+    expect(x.s.morning.at(-1)).toMatch(/1 waiting for you\.\n- t2 "Card 2": Delete t2\?/); expect(x.s.morning.at(-1)).not.toContain("Delete t1?");
+    expect(said()).toEqual(["Delete t1?", "Delete t2?"]);
+    expect(readFileSync(x.run()!.report!, "utf-8")).toMatch(/Delete t1\?[^]*Delete t2\?/);
+    // The page's last run is as it stands now.
+    expect(history(x).last!.goals[0].waits.map((w) => w.says)).toEqual(["Delete t2?"]);
+    expect(history(x).last!.goals[0].check).toEqual({ verdict: "partly", text: "half" });
+    await x.on(); await x.until(() => x.run()!.startedAt !== first, "the next run");
+    expect(one(x, first).goals[0].waits.map((w) => w.says)).toEqual(["Delete t1?", "Delete t2?"]);
+  });
   it("have a file each, also when two began in the same minute", () => {
     const docs = mkdtempSync(join(tmpdir(), "reports-")), minute = WED - (WED % 60_000);
     const write = (startedAt: number, pause: string, report?: string) => writeRunReport(docs, { run: { scope: SCOPE, project: "alpha", startedAt, ...(report ? { report } : {}) }, now: minute, goals: [], tasks: [], waiting: () => undefined,
-      events: [{ seq: 1, at: startedAt, project: "alpha", kind: "run.paused", text: pause, by: { role: "daemon", via: "automatic" } }] }).path;
+      events: [{ seq: 1, at: startedAt, project: "alpha", kind: "run.paused", text: pause, by: { role: "daemon", via: "automatic" } }] });
     const a = write(minute + 5000, "the first"), b = write(minute + 40_000, "the second");
     expect(b).toBe(a.replace(".md", "-40.md"));
     expect(write(minute + 5000, "the first again", a)).toBe(a); expect(write(minute + 40_000, "the second again", b)).toBe(b);

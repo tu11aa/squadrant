@@ -8,7 +8,7 @@ import { addDays, dayOf } from "./days.js";
 import type { TaskView } from "./engine.js";
 import { reviewOf, type PlanReviewResult } from "./plan-review.js";
 import type { Power, PowerState } from "./power.js";
-import { reportData, runReportPath, runRow, writeRunReport, type ReportInput } from "./report.js";
+import { reportData, reportShort, runReportPath, runRow, writeRunReport, type ReportInput } from "./report.js";
 import type { PlannerRunRecord, PlannerStore } from "./store.js";
 
 export interface AutoRunDeps {
@@ -339,9 +339,9 @@ export function createAutoRun(deps: AutoRunDeps) {
     deps.log(`planner: ${what}: ${(error as Error).message}`);
     reportFault({ area: "planner", what, error, first: true });
   };
-  /** `until`: when the next run began. Then the report keeps what waited when this one ended: the answers since are why the next one runs. */
-  function reportOn(r: PlannerRunRecord, until?: number): ReportInput {
-    const projects = inScope(r.scope), waited = until === undefined ? undefined : reportAt(r.scope, r.startedAt)?.goals.flatMap((g) => g.waits);
+  /** The run as it stands now; `until`: when the next one began. `waited`: say this of what waits, not what waits now. */
+  function reportOn(r: PlannerRunRecord, until?: number, waited?: PlannerRunReport["goals"][number]["waits"]): ReportInput {
+    const projects = inScope(r.scope);
     const tasks = projects.flatMap((p) => store.list(p));
     if (waited) for (const t of tasks) delete t.parked; // it is in `waited`
     return {
@@ -350,13 +350,17 @@ export function createAutoRun(deps: AutoRunDeps) {
       waiting: (t) => { if (!waited) return deps.view(t).waiting; const w = waited.find((x) => x.project === t.project && x.id === t.id); return w && { text: w.says, ...(w.where ? { where: w.where } : {}) }; },
     };
   }
-  /** Write the report; gives its short form. A report that cannot be written must not stop the tick. */
+  /**
+   * Write the report and keep it; gives the short form, which says how it stands now. What is written keeps what waited
+   * when the run ended, although it was answered since. A report that cannot be written must not stop the tick.
+   */
   function report(r: PlannerRunRecord, until?: number): string | undefined {
     try {
-      const i = reportOn(r, until), { path, short } = writeRunReport(deps.docsRoot, i);
+      const saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt);
+      const i = reportOn(r, until, saved?.run.endedAt === undefined ? undefined : saved.goals.flatMap((g) => g.waits)), path = writeRunReport(deps.docsRoot, i);
       store.putRun({ ...r, report: path });
       keepReport(reportData({ ...i, run: { ...i.run, report: path } }));
-      return short;
+      return reportShort(reportOn(r, until), path);
     } catch (e) { deps.log(`planner: the report of the run was not written: ${(e as Error).message}`); return undefined; }
   }
   /** t63: the report as it is now, for the list of runs. Older ones than the page can show go. */
