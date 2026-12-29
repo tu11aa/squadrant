@@ -126,7 +126,8 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       const e = json<PlannerEvent>(l);
       if (!e?.kind) continue;
       const of = { at: e.at, project, ...(e.task ? { task: e.task } : {}) };
-      if (e.task) for (const said of e.said ?? []) refusals.push({ at: e.at, said, project, task: e.task, text: e.text });
+      // A tool of a step often ends with an ordinary exit when the network is away; only all of its words say so.
+      if (e.task && !(e.step && isAway(e.text))) for (const said of e.said ?? []) refusals.push({ at: e.at, said, project, task: e.task, text: e.text });
       const still = stands(e);
       if (still) seen.push({ entry: { ...of, area: still.area, what: still.what, first: true }, ...(still.lines ? { lines: still.lines } : {}), ...version });
       const kind = PLANNER_FAILURES[e.kind];

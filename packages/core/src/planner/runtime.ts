@@ -808,7 +808,8 @@ export function createPlanner(deps: PlannerDeps) {
       const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
-      const happened = conflict ? { step: s.name, said: [headline(conflictSays(c!.base!, conflict))] } : whatHappened(e, s.name);
+      // A step that broke, broke; a conflict found then is what stands in the way besides.
+      const happened = { ...whatHappened(e, s.name), ...(conflict ? { said: [headline(conflictSays(c!.base!, conflict))] } : {}) };
       internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { happened, ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
       const now = store.get(project, id);
       if (now?.messages.some((m) => m.state === "pending")) wake(project, id);

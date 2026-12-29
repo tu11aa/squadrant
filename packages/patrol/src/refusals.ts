@@ -26,8 +26,11 @@ const card = (r: Refusal) => `${r.project}/${r.task}`;
 export function countRefusals(was: Refusal[], fresh: Refusal[], now: number): { kept: Refusal[]; many: Refusal[] } {
   const byCard = new Map<string, Refusal>();
   for (const r of [...was, ...fresh]) {
+    if (r.at <= now - WITHIN_MS) continue;
     const key = `${what(r)}|${card(r)}`;
-    if (r.at > now - WITHIN_MS && !byCard.has(key)) byCard.set(key, { ...r });
+    const before = byCard.get(key);
+    // Its newest one counts, and it is listed once as long as it goes on.
+    byCard.set(key, { ...(before && before.at > r.at ? before : r), ...(before?.told || r.told ? { told: true as const } : {}) });
   }
   const kept = [...byCard.values()].sort((a, b) => a.at - b.at).slice(-KEPT);
   const cards = new Map<string, number>();

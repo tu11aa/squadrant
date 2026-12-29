@@ -24,6 +24,13 @@ describe("the same refusal on many cards", () => {
     expect(runs([no("t1", "2 files are not committed"), no("t2", "14 files are not committed"), no("t3", "3 files are not committed")])[0]).toHaveLength(3);
     expect(runs([no("t1", "Review: a.ts is wrong"), no("t2", "Review: the list is empty"), no("t3", "Review: no test")])[0]).toEqual([]);
   });
+  it("the seven days of a card run from its last refusal", () => {
+    let kept: Refusal[] = [];
+    const on = (day: number, task: string) => { const r = countRefusals(kept, [no(task, undefined, NOW + day * DAY)], NOW + day * DAY); kept = r.kept; return r.many.map((x) => x.task); };
+    expect([on(0, "t1"), on(6, "t1"), on(8, "t2"), on(9, "t3")]).toEqual([[], [], [], ["t1", "t2", "t3"]]);
+    // Listed already, it is not listed again as long as it goes on.
+    expect([on(12, "t1"), on(18, "t1")]).toEqual([[], []]);
+  });
   it("counts seven days, and keeps no more", () => {
     expect(runs([no("t1", undefined, NOW - 7 * DAY - 1), no("t2"), no("t3")])[0]).toEqual([]);
     const many = Array.from({ length: 600 }, (_, i) => no(`t${i}`, `word${"a".repeat(i)}`, NOW - i));

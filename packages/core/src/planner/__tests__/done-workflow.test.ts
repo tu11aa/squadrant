@@ -877,6 +877,14 @@ describe("the history says if a step said no or broke (t81)", () => {
     await x.until(() => facts(x, "workflow.sent-back").length === 1);
     expect(facts(x, "workflow.sent-back")).toEqual([{ step: "Push", said: ["It conflicts with develop"] }]);
   });
+  it("a step that ran out of time broke, also when the base conflicts by then", async () => {
+    const x = setup();
+    x.workflow(`pre-done:\n  - name: Wait for CI\n    run: touch ${x.dir}/began; sleep 30\n    timeout: 1s\n`);
+    await x.work(); await x.report(); await x.until(() => existsSync(join(x.dir, "began")));
+    writeFileSync(join(x.root, "f"), "base"); x.git(x.root, "add", "-A"); x.git(x.root, "commit", "-qm", "someone else");
+    await x.sentBack();
+    expect(facts(x, "workflow.sent-back")).toEqual([{ step: "Wait for CI", broke: "not done after 1 s", said: ["It conflicts with develop"] }]);
+  });
   it("a report the gate refused", async () => {
     const x = setup(HANG); await x.work();
     await expect(x.act({ type: "report.finished", id: "t1", note: "n" }, x.cap())).rejects.toThrow("No live check");

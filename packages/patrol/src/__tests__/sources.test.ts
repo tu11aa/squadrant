@@ -90,6 +90,16 @@ describe("collect", () => {
     add(events(), ...["exit 1: The review was not made: claude did not answer: API Error: 529 busy", "exit 128: fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com"].map((broke) => event("workflow.sent-back", "x", { step: "Push", broke })));
     expect(run(first.cursors)).toMatchObject({ seen: [], refusals: [] });
   });
+  it("an outage that a tool answers with an ordinary exit is not counted as a refusal; what the gate names beside one is", () => {
+    const first = run();
+    add(events(),
+      event("workflow.sent-back", "Before review: Wait for CI failed: exit 1: error connecting to api.github.com / check your internet connection", { step: "Wait for CI", said: ["Wait for CI: check your internet connection"] }),
+      event("workflow.sent-back", "Before review: Push failed: exit 1: HTTP 502: Bad Gateway", { step: "Push", said: ["Push: HTTP 502: Bad Gateway"] }),
+      event("report.refused", "The local gate refused the report: No live check. GitHub could not say (error connecting to api.github.com).", { broke: "GitHub could not say (error connecting to api.github.com).", said: ["No live check"] }));
+    const r = run(first.cursors);
+    expect(r.seen).toEqual([]);
+    expect(r.refusals.map((x) => x.said)).toEqual(["No live check"]);
+  });
   it("steps that stopped leave a card that is stuck: a fault, also when the last one only said no", () => {
     const first = run();
     add(events(), event("workflow.failed", "Review by a fresh agent failed: exit 1: Review failed, 1 finding. Most serious: a.ts:1: wrong", { task: "t63", step: "Review by a fresh agent", said: ["Review by a fresh agent: Review failed, 1 finding"] }));
