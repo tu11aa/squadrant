@@ -7,6 +7,7 @@ import type { RuntimeDriver, SquadrantConfig } from "@squadrant/shared";
 import {
   runSideSpawn, runSideResume, runSideDone, runSideClose,
   readSideRecord, writeSideRecord, listSideRecords, noteSideHandoff, sidesToResume, sideListRows,
+  markSideAutoResumed, noteSidePrompt,
   type SideRecord, type SideSpawnDeps,
 } from "../side-session.js";
 
@@ -256,6 +257,20 @@ describe("auto-resume selection and list rows (#1065)", () => {
       rec({ name: "noid", sessionId: undefined }),
     ];
     expect(sidesToResume(rs, new Set(["live"])).map((r) => r.name)).toEqual(["open"]);
+  });
+
+  it("only a prompt the operator typed gives an auto-resumed session another auto-resume", () => {
+    writeSideRecord(stateDir, rec());
+    markSideAutoResumed(stateDir, "p", "r1");
+    for (const p of [
+      "📨 captain:p → side.send\nhi",
+      'Another Claude session sent a message:\n<cross-session-message from-name="x">\n📨 daemon → side.resume\ngo\n</cross-session-message>',
+      '<pasted_content id="1">\n📨 captain:p → side.send\nhi\n</pasted_content>',
+      "<task-notification>\ndone\n</task-notification>",
+    ]) noteSidePrompt(stateDir, "p", "r1", p);
+    expect(readSideRecord(stateDir, "p", "r1")!.autoResumedAt).toBeDefined();
+    noteSidePrompt(stateDir, "p", "r1", "keep going");
+    expect(readSideRecord(stateDir, "p", "r1")!.autoResumedAt).toBeUndefined();
   });
 
   it("lists live tabs and open records; --all adds finished; untracked live tabs still show", () => {

@@ -5,6 +5,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import type { PlannerWorkflowStep } from "@squadrant/shared";
+import { REVIEW_LINE } from "./review.js";
 
 export const DEFAULT_STEP_MS = 10 * 60_000;
 const UNIT = { s: 1000, m: 60_000, h: 3_600_000 } as const;
@@ -12,9 +13,10 @@ const UNIT = { s: 1000, m: 60_000, h: 3_600_000 } as const;
 /**
  * `pre`: what runs when the work passed the local gate, before the operator is asked to look at it (`pre-done:`).
  * `steps`: what runs when the operator said done (`done:`, or `steps:`, its old name). `base`: the branch the work
- * goes into, when squadrant should not work it out. Nothing in either: the file says "ignore".
+ * goes into, when squadrant should not work it out. `running` (t57): a command that prints the version or commit of the
+ * product that runs on this machine. Nothing in either: the file says "ignore".
  */
-export interface Workflow { base?: string; pre?: PlannerWorkflowStep[]; steps: PlannerWorkflowStep[] }
+export interface Workflow { base?: string; running?: string; pre?: PlannerWorkflowStep[]; steps: PlannerWorkflowStep[] }
 
 export const workflowPath = (docsRoot: string, project: string) => join(docsRoot, project, "done.yaml");
 
@@ -64,14 +66,15 @@ export function parseWorkflow(text: string, file: string): Workflow {
     const y = yaml.load(text) as Record<string, unknown> | null | undefined;
     if (!y || typeof y !== "object" || Array.isArray(y)) throw new Error("it must say 'pre-done:', 'done:' or 'workflow: ignore'");
     const lists = ["pre-done", "done", "steps"].filter((k) => y[k] !== undefined);
-    const unknown = Object.keys(y).filter((k) => !lists.includes(k) && k !== "workflow" && k !== "base");
-    if (unknown.length) throw new Error(`it does not know '${unknown[0]}'. Known: pre-done, done, base, workflow`);
+    const unknown = Object.keys(y).filter((k) => !lists.includes(k) && k !== "workflow" && k !== "base" && k !== "running");
+    if (unknown.length) throw new Error(`it does not know '${unknown[0]}'. Known: pre-done, done, base, running, workflow`);
     if (y.workflow !== undefined) {
       if (y.workflow !== "ignore") throw new Error("'workflow' can only be 'ignore'; list what to do under 'pre-done:' and 'done:'");
       if (lists.length) throw new Error(`it says both 'workflow: ignore' and '${lists[0]}:'`);
       return { steps: [] };
     }
     if (y.base !== undefined && (typeof y.base !== "string" || !/^[\w][\w./-]*$/.test(y.base))) throw new Error("'base' must be the name of a branch");
+    if (y.running !== undefined && (typeof y.running !== "string" || !y.running.trim())) throw new Error("'running' must be a command that prints the version or commit that runs here");
     if (y.steps !== undefined && y.done !== undefined) throw new Error("it says both 'steps:' and 'done:'; 'steps' is the old name of 'done'");
     if (!lists.length) throw new Error("it lists no steps: say 'pre-done:', 'done:' or 'workflow: ignore'");
     const list = (k: string) => {
@@ -81,7 +84,7 @@ export function parseWorkflow(text: string, file: string): Workflow {
       return l.map((s, i) => step(s, i + 1, k === "pre-done" ? "pre-done " : ""));
     };
     const pre = list("pre-done");
-    return { ...(pre ? { pre } : {}), steps: list("done") ?? list("steps") ?? [], ...(y.base ? { base: y.base as string } : {}) };
+    return { ...(pre ? { pre } : {}), steps: list("done") ?? list("steps") ?? [], ...(y.base ? { base: y.base as string } : {}), ...(y.running ? { running: y.running as string } : {}) };
   } catch (e) { throw new Error(`${file}: ${(e as Error).message.split("\n")[0]}`); }
 }
 
@@ -101,7 +104,7 @@ function lastWords(file: string): string {
   let text = "";
   try { text = readFileSync(file, "utf-8"); } catch { return ""; }
   // eslint-disable-next-line no-control-regex
-  const lines = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ "));
+  const lines = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ ") && !l.startsWith(REVIEW_LINE));
   const out = lines.slice(-4).join(" / ");
   return out.length > 400 ? `…${out.slice(-399)}` : out;
 }

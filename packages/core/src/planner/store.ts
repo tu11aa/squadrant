@@ -4,10 +4,11 @@
 //   <stateRoot>/_planner/<project>/events.jsonl      append-only log
 //   <stateRoot>/_planner/<project>/meta.json         counter, dismissed sessions, last daily runs
 //   <stateRoot>/_planner/_runs/<scope>.json          the last run of automatic mode
+//   <stateRoot>/_planner/_runs/<scope>/<started>.json  the reports of its runs, 30 days long (t63)
 //   <plannerRoot>/goals/<scope>.json                 goals (the operator's documents)
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerPatrolCause, type PlannerPatrolView, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
+import { writeFileAtomicSync, type Day, type PlannerEvent, type PlannerGoal, type PlannerModeView, type PlannerPatrolCause, type PlannerPatrolView, type PlannerRunReport, type PlannerRunView, type PlannerTask } from "@squadrant/shared";
 
 export interface PlannerMeta {
   nextTask: number;
@@ -30,8 +31,6 @@ export interface PlannerPatrolRecord {
   last?: PlannerPatrolView["last"];
   /** The last message to the commander. `seq`: its place in the mailbox, until it was seen whether it was taken. */
   sent?: { seq?: number; cards: { task: string; cause: PlannerPatrolCause }[] };
-  /** The sub-process that runs now, so that a daemon that comes back can end it. */
-  proc?: { pid: number; start: string };
 }
 
 /** A run as it is kept: what the board shows, and which mornings it was told on. */
@@ -61,6 +60,8 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
   const goalsFile = (scope: string) => join(roots.docsRoot, "goals", `${segment("scope", scope).replace(":", "-")}.json`);
 
   const runFile = (scope: string) => join(roots.stateRoot, "_planner", "_runs", `${segment("scope", scope).replace(":", "-")}.json`);
+  const reportsDir = (scope: string) => runFile(scope).replace(/\.json$/, "");
+  const reportFile = (scope: string, startedAt: number) => join(reportsDir(scope), `${startedAt}.json`);
 
   const cache = new Map<string, Map<string, PlannerTask>>();
   const lastSeq = new Map<string, number>();
@@ -91,6 +92,8 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
 
   const meta = (project: string): PlannerMeta => {
     const m = readJson<PlannerMeta>(metaFile(project));
+    // There was a third position, "patrol": hanging work is Patrol's now, in both modes.
+    if (m && (m.mode?.is as string) === "patrol") delete m.mode;
     const used = Math.max(0, ...[...load(project).keys()].map((id) => Number(id.slice(1)) || 0));
     return { dismissed: [], ...m, nextTask: Math.max(m?.nextTask ?? 1, used + 1) };
   };
@@ -112,6 +115,20 @@ export function createPlannerStore(roots: { stateRoot: string; docsRoot: string 
     patchMeta(project: string, patch: Partial<PlannerMeta>): void { writeJson(metaFile(project), { ...meta(project), ...patch }); },
     run: (scope: string): PlannerRunRecord | undefined => readJson<PlannerRunRecord>(runFile(scope)),
     putRun(r: PlannerRunRecord): void { writeJson(runFile(r.scope), r); },
+    /** Make the folder for the reports of a scope's runs. True when it was not there. */
+    startRunReports(scope: string): boolean { return mkdirSync(reportsDir(scope), { recursive: true }) !== undefined; },
+    /** When the runs began whose reports are kept, newest first. */
+    runReports: (scope: string): number[] => (existsSync(reportsDir(scope)) ? readdirSync(reportsDir(scope)) : []).flatMap((f) => (/^\d+\.json$/.test(f) ? [parseInt(f, 10)] : [])).sort((a, b) => b - a),
+    /** Undefined when it is not kept; throws when it is there and cannot be read. */
+    runReport(scope: string, startedAt: number): PlannerRunReport | undefined {
+      const file = reportFile(scope, startedAt);
+      if (!existsSync(file)) return undefined;
+      const r = readJson<PlannerRunReport>(file);
+      if (r?.run?.startedAt !== startedAt || !Array.isArray(r.goals)) throw new Error(`${file} cannot be read`);
+      return r;
+    },
+    putRunReport(r: PlannerRunReport): void { writeJson(reportFile(r.run.scope, r.run.startedAt), r); },
+    dropRunReport(scope: string, startedAt: number): void { rmSync(reportFile(scope, startedAt), { force: true }); },
     append(e: Omit<PlannerEvent, "seq">): PlannerEvent {
       const file = eventsFile(e.project);
       let seq = lastSeq.get(e.project);

@@ -47,13 +47,15 @@ describe.each([["task.done", "Done"], ["task.drop", "Dropped"]] as const)("%s wi
     expect(x.get("t1").closing).toMatchObject({ now: true });
   });
 
-  it("reopening takes the mark, and a close that has not happened yet, back", () => {
+  it("reopening takes the mark back; the session is closed with its worktree kept, as for every card in the backlog (#1318)", () => {
     for (const keep of [true, false]) {
       const x = ended(keep);
       x.act({ type: "task.reopen", id: "t1" });
-      expect(x.get("t1").closing).toBeUndefined();
+      expect(x.get("t1")).toMatchObject({ stage: "backlog", closing: { by: OP } });
       expect(x.get("t1").sessionKept).toBeUndefined();
       expect(x.get("t1").holder).toBeDefined();
+      x.act({ type: "task.start", id: "t1" });
+      expect(x.get("t1").closing).toBeUndefined();
     }
   });
 });

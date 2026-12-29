@@ -13,6 +13,7 @@ export type Theme = "light" | "dark";
 export interface PanelState {
   id: string;
   title: string;
+  icon?: DashboardPanel["icon"];
   summary?: PanelSummary;
   error?: string;
 }
@@ -59,7 +60,7 @@ export function sortPanels(panels: readonly DashboardPanel[]): DashboardPanel[] 
 export function readSummaries(panels: readonly DashboardPanel[], ms: number): Promise<PanelState[]> {
   return Promise.all(
     sortPanels(panels).map(async (p) => {
-      const base = { id: p.id, title: p.title };
+      const base = { id: p.id, title: p.title, ...(p.icon ? { icon: p.icon } : {}) };
       try {
         return { ...base, summary: await guard(async () => checked(await p.summary()), ms) };
       } catch (err) {

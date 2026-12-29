@@ -7,7 +7,7 @@ import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PrFacts } from "../finish-check.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
-import { statusText } from "../status-text.js";
+import { statusText, taskText } from "../status-text.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 /** A daemon's planner on a real repo with a worktree per task; steps are real commands. Only sessions and GitHub are played. */
@@ -20,11 +20,11 @@ function setup(steps?: string) {
   const file = join(dir, "docs/alpha/done.yaml");
   const workflow = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(file, y); };
   if (steps) workflow(steps);
-  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined };
+  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined, deaf: false };
   const host = {
     start: async () => {}, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string, m?: string) => { s.calls.push(`resume ${t}: ${m ?? ""}`); s.activity[taskPaneKey(p, t)] = "busy"; },
-    deliver: async (_p: string, t: string, _f: string, m: string) => { s.calls.push(`deliver ${t}: ${m}`); },
+    deliver: async (_p: string, t: string, _f: string, m: string) => { if (s.deaf) throw new Error("nobody listens"); s.calls.push(`deliver ${t}: ${m}`); },
     end: async (p: string, t: string) => { s.calls.push(`end ${t}`); s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; },
     prState: async () => s.pr?.state, prOf: async () => (s.pr ? { url: s.pr.url, state: s.pr.state, draft: !!(s as { draft?: boolean }).draft } : undefined), prFacts: async () => s.pr,
   } as unknown as PlannerHost;
@@ -58,8 +58,8 @@ function setup(steps?: string) {
   const events = (id = "t1") => w.planner.events("alpha", { task: id }).map((e) => `${e.kind}: ${e.text}`);
   /** A step failed and its session was told. */
   const sentBack = (id = "t1", n?: number) => until(() => !!card(id).fixing && !card(id).finishing && (n === undefined || card(id).fixing!.n === n));
-  /** The same step failed three times in a row, the session reporting finished in between: now it stays on the card, for the operator. */
-  const stuck = async (id = "t1") => { for (const n of [1, 2]) { await sentBack(id, n); await report(id); } await until(() => card(id).waiting?.kind === "workflow"); };
+  /** The same step failed four times in a row, the session reporting finished in between: now it stays on the card, for the operator. */
+  const stuck = async (id = "t1") => { for (const n of [1, 2, 3]) { await sentBack(id, n); await report(id); } await until(() => card(id).waiting?.kind === "workflow"); };
   return { dir, root, git, file, workflow, s, w, make, act, card, tick, until, cap, work, report, events, prText, sentBack, stuck };
 }
 const HANG = "steps:\n  - name: Wait\n    run: sleep 30\n";
@@ -132,7 +132,7 @@ describe("Done", () => {
     expect(x.s.operator.filter((m) => m.includes("is done: One, Two."))).toHaveLength(1);
     await x.until(() => x.s.calls.includes("end t1"));
   });
-  it("after three failures in a row shows the step that failed to the operator, and Try again goes on from it", async () => {
+  it("after four failures in a row shows the step that failed to the operator, and Try again goes on from it", async () => {
     const x = setup("steps:\n  - name: One\n    run: echo x >> ../one\n  - name: CI\n    run: test -f ../green || { echo red; exit 1; }\n");
     await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1", keepSessions: true });
     await x.stuck();
@@ -143,7 +143,7 @@ describe("Done", () => {
     await x.act({ type: "task.retry", id: "t1" });
     await x.until(() => x.card().stage === "done");
     // Each of the three runs began with One; Try again went on from CI.
-    expect(readFileSync(join(x.dir, "one"), "utf-8")).toBe("x\nx\nx\n");
+    expect(readFileSync(join(x.dir, "one"), "utf-8")).toBe("x\nx\nx\nx\n");
     expect(x.card().sessionKept).toBe(true);
     expect(x.card().fixing).toBeUndefined();
   });
@@ -205,7 +205,7 @@ describe("Done", () => {
     x.workflow("steps:\n  - name: One\n    run: echo 1 >> ../log\n  - name: Two\n    run: echo 2 >> ../log\n  - name: Three\n    run: echo 3 >> ../log\n");
     await x.act({ type: "task.retry", id: "t1" });
     await x.until(() => x.card().stage === "done");
-    expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("1\n1\n1\n2\n3\n");
+    expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("1\n1\n1\n1\n2\n3\n");
   });
   it("Try again never runs a step that was taken out of the file", async () => {
     const stopped = async () => { const x = setup("steps:\n  - name: One\n    run: 'true'\n  - name: Merge\n    run: echo merge >> ../log; exit 1\n"); await x.work(); await x.report(); await x.act({ type: "task.done", id: "t1" }); await x.stuck(); return x; };
@@ -217,7 +217,7 @@ describe("Done", () => {
     x.workflow("steps:\n  - name: One\n    run: 'true'\n");
     await x.act({ type: "task.retry", id: "t1" });
     await x.until(() => x.card().stage === "done");
-    expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("merge\nmerge\nmerge\n");
+    expect(readFileSync(join(x.dir, "log"), "utf-8")).toBe("merge\nmerge\nmerge\nmerge\n");
   });
   it("on a card that gave up starts clean", async () => {
     const x = setup(HANG); await x.work(); await x.report();
@@ -482,6 +482,8 @@ describe("the steps before review", () => {
     expect(told).toContain(join(x.dir, "state/_planner/alpha/runs/t1/pre-2.log"));
     expect(told).toContain("report finished again");
     expect(told).toContain("failure 1 in a row");
+    const log = (name: string) => read(x, `state/_planner/alpha/runs/t1/${name}`);
+    const first = log("pre-2.log");
     expect(statusText(x.w.planner.board())).toContain("solves what stopped before review: CI (failure 1 of 3)");
     await x.tick();
     expect(x.s.operator).toEqual([]);
@@ -489,9 +491,11 @@ describe("the steps before review", () => {
     await x.report();
     await x.until(() => x.card().waiting?.kind === "finished");
     expect(read(x, "pushed")).toBe("push\npush\n"); // from the start again
+    expect(log("pre-2.log")).toBe(first); // the retry kept what the failed try said
+    expect(log("pre-2-2.log")).toContain("green");
     expect(x.card().fixing).toBeUndefined();
   });
-  it("at the third failure in a row the operator decides, and Try again goes on from the step", async () => {
+  it("at the fourth failure in a row the operator decides, and Try again goes on from the step", async () => {
     const x = setup(PRE); await x.work(); await x.report();
     await x.stuck();
     expect(x.card()).toMatchObject({ column: "waiting", waiting: { kind: "workflow", text: "CI: exit 1: red" }, finishing: { phase: "pre" } });
@@ -501,8 +505,129 @@ describe("the steps before review", () => {
     touch(x, "green");
     await x.act({ type: "task.retry", id: "t1" });
     await x.until(() => x.card().waiting?.kind === "finished");
-    expect(read(x, "pushed")).toBe("push\npush\npush\n");
+    expect(read(x, "pushed")).toBe("push\npush\npush\npush\n");
     expect(x.card().fixing).toBeUndefined();
+  });
+  const toldOf = (x: ReturnType<typeof setup>, words: string) => x.s.calls.filter((c) => c.startsWith("deliver t1") && c.includes(words));
+  it("at the fourth its session is told to change nothing and to explain it, and the operator hears the choices (t65)", async () => {
+    const x = setup(PRE); await x.work(); await x.report();
+    await x.stuck();
+    await x.until(() => toldOf(x, "4th failure in a row").length > 0);
+    const told = toldOf(x, "4th failure in a row")[0];
+    for (const s of ["exit 1: red", "pre-2-4.log", "needs the operator's check", "Change no code"]) expect(told).toContain(s);
+    expect(toldOf(x, "Solve it in your worktree")).toHaveLength(3);
+    expect(x.s.operator.at(-1)).toContain("4th failure in a row. Say in its tab: fix it, try the step again, or stop");
+  });
+  it("a review that stops at the fourth offers to let the finding pass (t65)", async () => {
+    const x = setup(PRE.replace("- name: CI", "- name: CI\n    review: true")); await x.work(); await x.report();
+    await x.stuck(); await x.tick();
+    expect(x.s.operator.at(-1)).toContain("fix it, let this finding pass, or stop");
+    await x.until(() => toldOf(x, "let this finding pass").length > 0);
+  });
+  it("the card says so when the session could not be told of the fourth failure (t65)", async () => {
+    const x = setup(PRE); await x.work(); await x.report();
+    for (const n of [1, 2, 3]) { await x.sentBack("t1", n); await x.until(() => toldOf(x, `failure ${n} in a row`).length > 0); if (n < 3) await x.report(); }
+    x.s.deaf = true;
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    await x.until(() => !!x.card().op?.failed);
+    expect(x.card().op).toMatchObject({ what: "message", failed: "nobody listens" });
+  });
+  it("a closed session is opened again to explain the fourth failure (t65)", async () => {
+    const x = setup(PRE); await x.work(); await x.report();
+    for (const n of [1, 2, 3]) { await x.sentBack("t1", n); if (n < 3) await x.report(); }
+    await x.until(() => toldOf(x, "failure 3 in a row").length > 0);
+    x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+    await x.report();
+    await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("4th failure in a row")));
+  });
+  /** A review that prints what the test wrote into ../answer, and passes when ../green is there. */
+  const REVIEWED = (more = "    review: true\n") => `pre-done:\n  - name: Review\n${more}    run: cat ../answer; test -f ../green\n`;
+  const answer = (x: ReturnType<typeof setup>, kept: unknown, rest: string) => writeFileSync(join(x.dir, "answer"), `${kept ? `${JSON.stringify({ taskReview: kept })}\n` : ""}${rest}\n`);
+  it("the card keeps what a completed review left, with the commit it read, and one that was not made changes nothing (t65)", async () => {
+    const x = setup(REVIEWED()); const wt = await x.work();
+    const first = x.git(wt, "rev-parse", "HEAD");
+    answer(x, { card: "c1", findings: ["f:1: wrong"], notes: "f is all" }, "- f:1: wrong\nReview failed, 1 finding. Most serious: f:1: wrong");
+    await x.report(); await x.sentBack("t1", 1);
+    expect(x.card().lastReview).toMatchObject({ sha: first, card: "c1", findings: ["f:1: wrong"], notes: "f is all" });
+    expect(x.card().fixing!.reason).toBe("exit 1: - f:1: wrong / Review failed, 1 finding. Most serious: f:1: wrong");
+    writeFileSync(join(wt, "f"), "fixed"); x.git(wt, "commit", "-qam", "fix");
+    answer(x, undefined, "The review was not made: no agent.");
+    await x.report(); await x.sentBack("t1", 2);
+    expect(x.card().lastReview).toMatchObject({ sha: first });
+    answer(x, { card: 5, findings: "none" }, "odd");
+    await x.report(); await x.sentBack("t1", 3);
+    expect(x.card().lastReview).toMatchObject({ sha: first });
+    answer(x, { card: "c1", findings: [], notes: "f is fixed" }, "Review passed"); touch(x, "green");
+    await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().lastReview).toMatchObject({ sha: x.git(wt, "rev-parse", "HEAD"), findings: [], notes: "f is fixed" });
+    expect(taskText(x.card(), x.w.planner.board(), [])).toContain(`Reviewed up to commit ${x.git(wt, "rev-parse", "HEAD").slice(0, 8)}: nothing found`);
+  });
+  it("only the step that is the review can leave one (t65)", async () => {
+    const x = setup(REVIEWED("")); await x.work();
+    answer(x, { card: "c1", findings: [], notes: "" }, "ok"); touch(x, "green");
+    await x.report(); await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().lastReview).toBeUndefined();
+  });
+  it("after the operator's answer the count starts again; without one every later failure is told too (t65)", async () => {
+    const x = setup(PRE); await x.work(); await x.report(); await x.stuck();
+    await x.report(); // on its own, without a word of the operator
+    await x.until(() => toldOf(x, "5th failure in a row").length > 0);
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    await more(x, "fix it");
+    await x.act({ type: "task.edit", id: "t1", title: "Fix it" }, x.cap());
+    await x.report(); // in the same turn
+    await x.sentBack("t1", 1);
+  });
+  /** The same, with a first step that runs until the test lets it go. */
+  const HELD = PRE.replace("run: echo push", "run: until test -f ../go; do sleep 0.05; done; echo push");
+  /** The operator types in the captain's tab and its turn begins. */
+  const more = async (x: ReturnType<typeof setup>, words: string) => { x.s.now += 1000; x.w.planner.prompted("alpha", { task: "t1", text: words }); x.s.activity[taskPaneKey("alpha", "t1")] = "busy"; await x.tick(); };
+  const idle = async (x: ReturnType<typeof setup>) => { x.s.activity[taskPaneKey("alpha", "t1")] = "idle"; x.s.at[taskPaneKey("alpha", "t1")] = x.s.now; await x.tick(15_000); await new Promise((r) => setTimeout(r, 300)); };
+  it("hold while the session is on the operator's words, and go on when nothing changed (#1318)", async () => {
+    const x = setup(HELD); await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[0].state === "running");
+    await more(x, "what does it push?");
+    expect(x.card()).toMatchObject({ column: "progress", finishing: { phase: "pre" } });
+    touch(x, "green"); touch(x, "go");
+    for (let i = 0; i < 40; i++) await x.tick();
+    expect(x.card().finishing!.steps[1].state).toBe("waiting");
+    await idle(x);
+    await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.events()).toContain("task.waits-again: Nothing changed: it waits for the operator again, as before");
+  });
+  it("end when the work went on meanwhile, and a report in that same turn is taken (#1318)", async () => {
+    const x = setup(HELD); const wt = await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[0].state === "running");
+    await more(x, "also g");
+    writeFileSync(join(wt, "g"), "g"); x.git(wt, "add", "-A"); x.git(wt, "commit", "-qm", "more");
+    await idle(x);
+    await x.until(() => !x.card().finished);
+    expect(x.card()).toMatchObject({ column: "progress" }); expect(x.card().finishing).toBeUndefined();
+    await expect(x.report()).rejects.toThrow("also g");
+    await x.act({ type: "task.edit", id: "t1", title: "Fix it and g" }, x.cap());
+    touch(x, "green"); touch(x, "go");
+    await x.report();
+    await more(x, "and h");
+    await x.act({ type: "task.edit", id: "t1", title: "Fix it, g and h" }, x.cap());
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "finished");
+    expect(x.card().title).toBe("Fix it, g and h");
+  });
+  it("that stopped for good are the operator's again after a plain question, and are gone when the work changed (#1318)", async () => {
+    const x = setup(PRE); const wt = await x.work(); await x.report(); await x.stuck(); await x.tick();
+    const notices = x.s.operator.length;
+    await more(x, "what is red?");
+    expect(x.card().column).toBe("progress");
+    await idle(x);
+    await x.until(() => x.card().waiting?.kind === "workflow");
+    await x.tick();
+    expect(x.s.operator).toHaveLength(notices);
+    await more(x, "then take the other tool");
+    writeFileSync(join(wt, "g"), "g");
+    await idle(x);
+    await x.until(() => !x.card().finishing);
+    expect(x.card().finished).toBeUndefined(); expect(x.card().fixing).toBeUndefined();
   });
   it("show the pull request they opened as a draft, until it is merged", async () => {
     const x = setup("pre-done:\n  - name: Open\n    run: 'true'\ndone:\n  - name: Merge\n    run: 'true'\n"); await x.work();

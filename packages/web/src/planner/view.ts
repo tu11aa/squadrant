@@ -12,10 +12,10 @@ function dayOf(ms){var d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth(
 function noon(day){var p=day.split('-');return new Date(+p[0],p[1]-1,+p[2],12);}
 function days(from,to){return Math.round((noon(to)-noon(from))/864e5);}
 function addDay(day,n){var d=noon(day);d.setDate(d.getDate()+n);return dayOf(d.getTime());}
-/** Steps of the project run for it, before review or of Done: it stands in the column it moves to and is not there yet. */
-function going(c){return !!c.finishing;}
+/** Steps of the project run for it, before review or of Done: it stands in the column it moves to and is not there yet. With more, its session is at work again and they hold (#1318). */
+function going(c){return !!c.finishing&&!c.more;}
 /** On its way to another column, with no step stopped: such a card does not count in the column yet. */
-function moving(c){var r=c.setup||c.finishing;return !!r&&!r.steps.some(function(s){return s.state==='failed';});}
+function moving(c){var r=c.setup||(!c.more&&c.finishing);return !!r&&!r.steps.some(function(s){return s.state==='failed';});}
 function ended(c){return (c.column==='done'&&!going(c))||c.column==='dropped';}
 
 /** The data of one read, with what the page looks up all the time. */
@@ -106,6 +106,8 @@ function hiddenWaiting(m,v,o,col){
   }).length;
 }
 
+/** t57: automatic mode has a fresh agent read the plan before it accepts it. */
+function underReview(c){var r=c.planReview;return !!r&&c.stage==='planning'&&!!c.plan&&!c.plan.acceptedAt&&!c.more&&r.plan===c.plan.at&&(r.state==='running'||r.state==='missed');}
 /** The one light: its words, its colour, and if it is alive. */
 function lamp(c){
   if(c.setup){
@@ -113,7 +115,7 @@ function lamp(c){
     return f?[f.key==='pickup'?'Cannot pick up':'Interrupted','var(--crit)']:['Being set up','var(--f-unsorted)'];
   }
   if(c.column==='done')return going(c)?['Finishing','var(--f-plans)',1]:['Done','var(--good)'];
-  if(c.column==='dropped')return ['Dropped','var(--f-unsorted)'];
+  if(c.column==='dropped')return [c.mergedInto?'Merged':'Dropped','var(--f-unsorted)'];
   if(c.op&&c.op.what==='compact'&&!c.op.failed)return ['Compacting','var(--f-plans)',1];
   if(c.waiting){
     if(c.waiting.kind==='finished')return ['Review','var(--f-records)'];
@@ -122,15 +124,16 @@ function lamp(c){
     if(c.waiting.kind==='parked')return ['Parked','var(--warn)'];
     if(c.waiting.kind==='gave-up')return ['Gave up','var(--crit)'];
   }
-  if(c.finishing&&c.finishing.phase==='pre')return ['Before review','var(--f-plans)',1];
+  if(underReview(c))return ['Plan in review','var(--f-plans)',1];
+  if(c.finishing&&c.finishing.phase==='pre'&&!c.more)return ['Before review','var(--f-plans)',1];
   if(c.fixing&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];
-  if(c.finished&&c.finished.for==='captain'&&c.light!=='working')return ['With its captain','var(--f-records)'];
+  if(c.finished&&c.finished.for==='captain'&&c.light!=='working'&&!c.more)return ['With its captain','var(--f-records)'];
   return {none:['No session','var(--f-unsorted)'],starting:['Starting','var(--f-plans)',1],working:['Working','var(--f-plans)',1],idle:['Idle','var(--f-unsorted)'],
     needs:['Needs you','var(--warn)'],stalled:['Stalled','var(--serious)'],failed:['Failed','var(--crit)'],closed:['Closed, can resume','var(--f-tools)']}[c.light];
 }
 /** How a child counts in the bar of its parent. */
-function childState(s){return s.column==='backlog'?'todo':s.column==='done'?'done':s.finished?'review':s.waiting||s.question?'blocked':'working';}
+function childState(s){return s.column==='backlog'?'todo':s.column==='done'?'done':s.finished&&!s.more?'review':s.waiting||s.question?'blocked':'working';}
 
 function dueText(day,today){
   var n=days(today,day);
@@ -157,6 +160,26 @@ function movesOf(c){
   return MOVES[c.column].filter(function(to){return !(c.column==='waiting'&&to==='progress'&&c.waiting&&(c.waiting.kind==='question'||c.waiting.kind==='dialog'))&&!(c.column==='backlog'&&to==='planning'&&c.parent);});
 }
 
+/** The first ticket both cards name. */
+function sameTicket(a,b){var t=(a.tickets||[]).filter(function(x){return (b.tickets||[]).some(function(y){return y.url===x.url;});})[0];return t&&t.key;}
+/** What a card can be merged with: open cards of its project on its level, those with the same ticket first. */
+function mergeable(m,c,q){
+  return m.board.tasks.filter(function(x){return x.project===c.project&&x.id!==c.id&&(x.parent||'')===(c.parent||'')&&x.stage!=='done'&&x.stage!=='dropped'&&(!q.trim()||matches(x,q));})
+    .sort(function(a,b){return !!sameTicket(c,b)-!!sameTicket(c,a)||b.updatedAt-a.updatedAt;});
+}
+/** Which of two cards stays unless the operator swaps them: the one that was started, else the older one. */
+function staysFirst(a,b){var x=a.column!=='backlog',y=b.column!=='backlog';return x!==y?x:a.createdAt<b.createdAt;}
+/** What the card that stays gets, in words. */
+function mergeGets(m,from,to){
+  var out=['the text of '+from.id+' under its own'],has=(to.tickets||[]).map(function(t){return t.url;}),fresh=(from.tickets||[]).filter(function(t){return has.indexOf(t.url)<0;}).map(function(t){return t.key;});
+  if(fresh.length)out.push((fresh.length>1?'the tickets ':'the ticket ')+fresh.join(' '));
+  if((from.links||[]).length||(from.files||[]).length||(from.related||[]).length||from.pr)out.push('its links and files');
+  if(from.doneWhen)out.push('its "done when" line');
+  if(from.goal&&!to.goal)out.push('its goal');
+  if(from.due&&(!to.due||from.due<to.due))out.push('its due date');
+  return out;
+}
+
 var NOTE={'question.asked':'ask','question.passed-up':'ask','plan.ready':'plan','report.finished':'done','task.done':'done','goal.reached':'done','goal.all-done':'ask','goal.phase-ready':'ask','task.parked':'ask',
   'setup.failed':'error','session.failed':'error','workflow.failed':'error','session.close-failed':'error','chat.failed':'error','report.gave-up':'error','message.not-delivered':'error'};
 /** The event as one sentence that says who: "crew invoice-pdf finished: ...". */
@@ -172,7 +195,7 @@ function notes(m){
     var c=e.task&&m.by[e.project+'/'+e.task],k=NOTE[e.kind]||'info';
     // A question for its captain is not one for the operator.
     if(e.kind==='question.asked'&&c&&c.parent)k='info';
-    return {kind:k,text:sentence(e,c),at:e.at,seq:e.seq,project:e.project,card:c&&keyOf(c),by:e.by,mine:e.by.role==='operator'};
+    return {kind:k,text:sentence(e,c),at:e.at,seq:e.seq,project:e.project,card:c&&keyOf(c),goal:e.goal,by:e.by,mine:e.by.role==='operator'};
   });
   m.board.tasks.forEach(function(c){
     if(c.waiting&&(c.waiting.kind==='dialog'||c.waiting.kind==='lost'))out.push({kind:c.waiting.kind==='dialog'?'ask':'error',text:(c.holder?c.holder.role+' '+c.holder.name:'A session')+(c.waiting.kind==='dialog'?' has a dialog open: ':' stopped: ')+c.waiting.text,at:c.waiting.since,project:c.project,card:keyOf(c),by:{role:'daemon'}});

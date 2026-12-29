@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { boundForCaptain, type TaskRecord, type ControlEvent } from "@squadrant/shared";
+import { reportFault, boundForCaptain, type TaskRecord, type ControlEvent } from "@squadrant/shared";
 import { foldReceipts, compactReceipts } from "./receipts.js";
 import { withFileLock } from "./file-lock.js";
 
@@ -293,6 +293,8 @@ interface ReadFromCursorOpts {
   fromSeq: number;
 }
 
+const damaged = new Set<string>();
+
 export async function* readFromCursor(opts: ReadFromCursorOpts): AsyncIterable<MailboxEntry> {
   // Order: oldest rotated first (.3 → .2 → .1), then current.
   const rotated = await listRotatedOldestFirst(opts.stateRoot, opts.project);
@@ -310,7 +312,13 @@ export async function* readFromCursor(opts: ReadFromCursorOpts): AsyncIterable<M
       let entry: MailboxEntry;
       try {
         entry = JSON.parse(line) as MailboxEntry;
-      } catch {
+      } catch (error) {
+        // The same line is read again and again: told once by each process.
+        const key = `${file}\n${line}`;
+        if (!damaged.has(key)) {
+          damaged.add(key);
+          reportFault({ area: "messages", what: "a damaged line in the mailbox was skipped", error, project: opts.project, first: true }, { stateRoot: opts.stateRoot });
+        }
         continue;
       }
       if (entry.seq >= opts.fromSeq) yield entry;

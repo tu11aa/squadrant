@@ -161,11 +161,11 @@ const OPEN = { SQUADRANT_SIDE_SESSION: "1", SQUADRANT_SIDE_PROJECT: "shop", SQUA
 
 it("has tools to read with and to file a task, the records only where the commander runs, and never a crew", () => {
   const list = (env: object) => mcpToolList(env as never);
-  expect(list(OPEN).map((t) => t.name)).toEqual(["planner_status", "planner_task", "planner_events", "planner_do", "status", "rules_search"]);
+  expect(list(OPEN).map((t) => t.name)).toEqual(["planner_status", "planner_task", "planner_find", "planner_events", "planner_do", "status", "rules_search", "patrol_status", "patrol_do"]);
   const does = list(OPEN).find((t) => t.name === "planner_do")!.description;
   expect(does).toContain("task.create");
   expect(does).not.toMatch(/report\.|task\.done|session\.take/);
-  expect(list({ ...OPEN, SQUADRANT_SIDE_PROJECT: "calm" }).map((t) => t.name)).toEqual(["status", "rules_search"]);
+  expect(list({ ...OPEN, SQUADRANT_SIDE_PROJECT: "calm" }).map((t) => t.name)).toEqual(["status", "rules_search", "patrol_status", "patrol_do"]);
   expect(list({ ...OPEN, SQUADRANT_SIDE_ROLE: undefined })).toEqual([]); // a research session
   expect(list({ ...OPEN, SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "captain" }).map((t) => t.name)).toContain("crew_spawn");
 });

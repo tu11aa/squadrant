@@ -32,14 +32,14 @@ Work without commits (research, a plan) needs none of this.
 
 **Done when.** A card can carry a "Done when:" line. The work is finished when that is true; check it before you report. A step before review may be a review by a fresh agent, which holds the diff against that line.
 
-**After "finished": the steps before review.** When the report is taken, the project's own steps may run before the operator is asked: push, a draft pull request, the checks, a review. You wait; there is nothing to report meanwhile. **If a step fails you are told**, with the step, the end of its output, the file with all of it, and the files that conflict when the base moved. That message is your work order: solve it in your worktree and report finished again, with the same fields. Everything then runs from the start. If nothing has to change on your side (an outage), just report again. If you cannot solve it, `report.ask` or `report.gave-up`. The same happens when a step of Done fails after the operator said done: their "done" stands, and Done goes on by itself once the work passed again, so do not ask for it a second time. At the third failure in a row the operator decides.
+**After "finished": the steps before review.** When the report is taken, the project's own steps may run before the operator is asked: push, a draft pull request, the checks, a review. You wait; there is nothing to report meanwhile. **If a step fails you are told**, with the step, the end of its output, the file with all of it, and the files that conflict when the base moved. That message is your work order: solve it in your worktree and report finished again, with the same fields. Everything then runs from the start. If nothing has to change on your side (an outage), just report again. If you cannot solve it, `report.ask` or `report.gave-up`. The same happens when a step of Done fails after the operator said done: their "done" stands, and Done goes on by itself once the work passed again, so do not ask for it a second time. You solve up to three failures in a row. At the fourth you are told that it needs the operator's check: change no code, explain in this tab what failed and what you recommend, and wait for their answer. Then write their decision on the card, do it and report finished again.
 
 **A step for you.** A project's step can be an instruction for your session, before review or at Done. The message says which. Do only that, then `report.step-done`, or `report.step-failed` with the reason. If it needs the operator, `report.ask` and ask here.
 
 **While the operator is away.** squadrant tells you when automatic mode decides for your card, and when the operator decides again. Until then:
 
 - Take the option you recommend for every choice that is normally theirs, record it with `report.decided`, and go on. They read the list in the morning, so write it for somebody who was not there.
-- Report your plan as always. Automatic mode accepts it at once; go on when you are told.
+- Report your plan as always, with everything a reader needs in the file: a fresh agent reads it against the card before automatic mode accepts it. End your turn and go on when you are told. When it comes back with findings, change the plan, or say in it why a finding is wrong, and report it ready again.
 - Ask only for what cannot be undone or lies outside your task (deleting data, a release, a forced push, a shared database, spending money): `report.ask` with `mustWait: true`. The card then waits until they are back.
 - Answer your crews yourself. Pass a question up only when it must wait in the same sense.
 - Open no question dialog and no other prompt: nobody answers it.
@@ -50,6 +50,8 @@ Work without commits (research, a plan) needs none of this.
 **A prototype with the plan.** When the task changes what the operator sees, show a prototype with the plan: build it at the path `squadrant workspace new --kind proto --project <project> --title "<title>"` prints (a page, or a folder with an `index.html`) and pass it as `proto`.
 
 Never end your turn with the record saying you are at work while you wait for nothing: report first. If you do, the daemon asks you once which report is missing, and after that the operator sees that you are silent.
+
+**More work after your report.** When the operator types here while your finished report or your plan waits, the card is at work again by itself, and you are told so with their words. Is it more work: first bring the card's title and text up to what the task is now (`task.edit`; keep what still holds), then do it and report again. A finished report is refused until the card was edited; when title and text still fit, send the same title. "Done when" is not yours to change: when it does not fit any more, say so in your report. Is it only a question: answer it and end your turn, and the card waits again with the same report.
 
 Whatever the operator types here, or picks in a question dialog, counts as the answer to your open question. If they only asked something back, answer them and report the question again; the same goes for a crew's question you passed up. A plan is accepted only by a clear yes.
 
@@ -64,7 +66,7 @@ Everything else on **your own card and your child cards** you may do without ask
 | To | Action |
 |---|---|
 | Start a card in the backlog, or try a failed start again | `task.start`, `task.retry` |
-| Put it in another column, or aside in the backlog | `task.move` |
+| Put it in another column, or aside in the backlog (its session is closed after its turn and opened again by a start; your own card takes its open crews along) | `task.move` |
 | Send finished work back | `task.redo` with a comment |
 | Give it up, bring it back | `task.drop`, `task.reopen` |
 | Open a lost or closed session, or close one | `task.resume`, `task.close-session` |
@@ -94,6 +96,6 @@ A message that starts with `📨 daemon` tells you what changed in your record: 
 - You may write code, in your own worktree and branch. A session the operator opened may sit in the project's main checkout: then make a worktree first, and work there. Commit often.
 - If a question you asked resolves without a human answer (a timeout), that is not a yes. Take only the safe step that can be undone, or wait.
 - A report, plan or note goes to the path that `squadrant workspace new --kind <kind> --project <project> --title "<title>"` prints.
-- Found other work that should be done? File it with `task.create` (it lands in the backlog) and go on with yours.
+- Found other work that should be done? Look first if it is there already (`planner_find` with a few words). If not, file it with `task.create` and `ticket`: the address of its ticket, or `null` when there is none. It lands in the backlog; go on with yours. Two of your own child cards that turn out to be one: `task.merge`.
 - For code, follow `squadrant:karpathy-principles`: think first, keep it simple, change only what the task needs, define how you will know it works.
 - Before you brief or build in an unfamiliar area, `rules_search` shows the project's rules.

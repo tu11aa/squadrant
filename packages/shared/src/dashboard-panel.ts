@@ -13,6 +13,10 @@
 //  - To change something, a page calls fetch("act", { method: "POST",
 //    headers: { "Content-Type": "application/json" }, body }) with body
 //    {"action": "...", "input": ...} and shows the answer's `message`.
+//  - The dashboard reloads the whole page after an update. While something on
+//    your page is open or typed, set window.sqHeld to a function that returns
+//    true, and it waits. window.sqKeep, when set, is called just before the
+//    reload, to save what the page restores by itself.
 //  - A deep link (PanelNeed.path) arrives as location.hash without the "#".
 
 export interface PanelFigure {
@@ -73,6 +77,8 @@ export interface DashboardPanel {
   /** URL-safe: lowercase letters, digits and "-". */
   id: string;
   title: string;
+  /** The icon of its tab and Home card; a document when not named. */
+  icon?: "shield";
   /** Tabs and Home cards sort by this, lowest first. */
   order: number;
   summary(): PanelSummary | Promise<PanelSummary>;

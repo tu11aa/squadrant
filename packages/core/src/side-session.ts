@@ -33,6 +33,7 @@ import { roleEnvPrefix } from "./router/env.js";
 import { SIDE_SESSION_ENV } from "./permission-gate.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
 import { frameMessage, frameFirstTurn } from "./squadrant-message.js";
+import { isTypedPrompt } from "./knowledge/inject.js";
 import { sideStateDir, writeSideInitPrompt } from "./first-turn-init.js";
 import { deliverToSession, isSidePinned, markSidePinned, prepareSessionSocket, sideSocketPath, type SessionDelivery, type SessionDeliveryDeps } from "./session-delivery.js";
 
@@ -124,6 +125,8 @@ export interface SideRecord {
   state: SideState;
   createdAt: string;
   lastActiveAt: string;
+  /** squadrant reopened it by itself, and nobody has typed in it since: no launch reopens it again. */
+  autoResumedAt?: string;
   finishedAt?: string;
   finishedBy?: SideFinishedBy;
 }
@@ -185,9 +188,24 @@ export function noteSideHandoff(stateRoot: string, project: string, from: string
   return markSideFinished(stateRoot, project, from.slice("side:".length), "handoff");
 }
 
-/** Unfinished side sessions that auto-resume can bring back: open, with a session to resume that no agent runs. */
+/** Unfinished side sessions auto-resume can reopen: open, with a session to resume that no agent runs. */
 export function sidesToResume(records: SideRecord[], running: ReadonlySet<string>): SideRecord[] {
   return records.filter((r) => r.state === "open" && !running.has(r.name) && !!r.sessionId);
+}
+
+/** Note that auto-resume reopened this session; the next launch leaves it closed. */
+export function markSideAutoResumed(stateRoot: string, project: string, name: string, now: Date = new Date()): void {
+  const rec = readSideRecord(stateRoot, project, name);
+  if (rec) writeSideRecord(stateRoot, { ...rec, autoResumedAt: now.toISOString() });
+}
+
+/** A prompt the operator typed puts the session in use again: it gets one more automatic resume. */
+export function noteSidePrompt(stateRoot: string, project: string, name: string, prompt: string): void {
+  if (!isTypedPrompt(prompt)) return;
+  const rec = readSideRecord(stateRoot, project, name);
+  if (!rec?.autoResumedAt) return;
+  const { autoResumedAt: _, ...inUse } = rec;
+  writeSideRecord(stateRoot, { ...inUse, lastActiveAt: new Date().toISOString() });
 }
 
 export interface SideListRow {

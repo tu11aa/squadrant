@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, openSync, writeSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { daemonLogPath, logsRoot, isolatedConfigDir } from "@squadrant/shared";
+import { daemonLogPath, logsRoot, isolatedConfigDir, loadConfig, patrolOn, reportFault } from "@squadrant/shared";
+import { installPatrolJob, PATROL_LABEL, removePatrolJob } from "@squadrant/patrol";
 import { logRestartTrigger } from "./restart-trigger.js";
 
 export const LABEL = "com.squadrant.daemon";
@@ -190,6 +191,10 @@ export function buildDaemonPath(shellPath: string): string {
  * headless `spawn` failed `ENOENT` in the real deployment (shell tests + fake
  * spawn hid it). We bake the installing process's PATH into the plist so the
  * daemon and its spawned crew children resolve the provider binaries.
+ *
+ * ProcessType (t47): unset means "Standard", which launchd runs at a lower CPU
+ * priority than anything started from a terminal. While tests and builds filled
+ * the machine the daemon answered later than its callers wait, and looked down.
  */
 export function renderPlist(nodeBin: string, daemonEntry: string, pathEnv = ""): string {
   const logPath = daemonLogPath(); // #983 6a: XDG state, was ~/.config/squadrant
@@ -204,6 +209,7 @@ export function renderPlist(nodeBin: string, daemonEntry: string, pathEnv = ""):
   <dict><key>PATH</key><string>${xmlEscape(pathEnv)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>StandardErrorPath</key><string>${xmlEscape(logPath)}</string>
   <key>StandardOutPath</key><string>${xmlEscape(logPath)}</string>
@@ -361,12 +367,12 @@ function computeDaemonDrift(nodeBin: string): DaemonDrift {
 /**
  * Pure: why the plist drifted, for the restart attribution line. `version` =
  * same install path with a different `<name>@<version>` segment, `path` = a
- * different daemon entry or node binary, `plist` = env-only (PATH) change.
+ * different daemon entry or node binary, `plist` = anything else in it (PATH, priority).
  */
 export function describeDrift(drift: Pick<DaemonDrift, "current" | "desired" | "changed" | "programChanged">): string {
   if (!drift.changed) return "none";
   if (drift.current === null) return "plist missing";
-  if (!drift.programChanged) return "plist (PATH/env only)";
+  if (!drift.programChanged) return "plist (settings only)";
   const was = parseProgramArgs(drift.current);
   const now = parseProgramArgs(drift.desired);
   if (!was || !now) return "path (program args unparseable)";
@@ -375,6 +381,33 @@ export function describeDrift(drift: Pick<DaemonDrift, "current" | "desired" | "
     return `${kind} (entry ${was.daemonEntry} -> ${now.daemonEntry})`;
   }
   return `path (node ${was.nodeBin} -> ${now.nodeBin})`;
+}
+
+/**
+ * Patrol's job goes where the daemon's goes: it runs the patrol.js beside the registered squadrantd.js, so a worktree
+ * or a second install never takes it over. No daemon registered, or Patrol off: no job.
+ */
+export function syncPatrolJob(): void {
+  if (process.platform !== "darwin" || isolatedConfigDir()) return;
+  const dir = dirname(plistPath());
+  let on = true;
+  try { on = patrolOn(loadConfig()); } catch { /* an unreadable config leaves it on */ }
+  const daemon = existsSync(plistPath()) ? readFileSync(plistPath(), "utf-8") : "";
+  const program = parseProgramArgs(daemon);
+  const script = program ? join(dirname(program.daemonEntry), "patrol.js") : "";
+  if (!on || !program || !existsSync(script)) return removePatrolJob({ dir, label: PATROL_LABEL });
+  const path = /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(daemon)?.[1];
+  installPatrolJob({ dir, label: PATROL_LABEL, nodeBin: program.nodeBin, script, env: { PATH: xmlUnescape(path ?? "") }, log: join(logsRoot(), "patrol.log") });
+}
+
+/** After the daemon is registered: a failure here must not stop the daemon from being looked after. */
+function patrolWithDaemon(): void {
+  try {
+    syncPatrolJob();
+  } catch (e) {
+    process.stderr.write(`[squadrant] Patrol's job could not be set up: ${(e as Error).message}\n`);
+    reportFault({ area: "patrol", what: "Patrol's launchd job could not be set up", error: e, first: true });
+  }
 }
 
 /**
@@ -428,15 +461,24 @@ export function parseLaunchctlStderrPath(printOutput: string): string | null {
   return m ? m[1].trim() : null;
 }
 
+/** What launchd made of ProcessType when it loaded the service: `daemon` (none set), `interactive`, … */
+export function parseLaunchctlSpawnType(printOutput: string): string | null {
+  const m = printOutput.match(/^\s*spawn type = (\S+)/m);
+  return m ? m[1] : null;
+}
+
+/** `launchctl print` of the service, or "" if not loaded. */
+function printLoadedService(target: string): string {
+  try {
+    return execFileSync("launchctl", ["print", target], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
+}
+
 /** The daemon log path launchd is currently writing, or null if not loaded. */
 export function loadedDaemonLogPath(target: string): string | null {
-  try {
-    return parseLaunchctlStderrPath(
-      execFileSync("launchctl", ["print", target], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }),
-    );
-  } catch {
-    return null;
-  }
+  return parseLaunchctlStderrPath(printLoadedService(target));
 }
 
 /**
@@ -600,7 +642,7 @@ export function isReadOnlyCrewCommand(argv: readonly string[]): boolean {
  *
  * #1268: `workspace` works on the document catalog only, and the daemon itself starts its daily reconcile.
  */
-export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace"]);
+export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace", "patrol"]);
 
 /** Pure: is this process a Claude hook? Those skip every startup step (they run on every tool call). */
 export function isHookInvocation(argv: readonly string[]): boolean {
@@ -716,6 +758,7 @@ export function ensureDaemon(
       );
     }
     applyDaemonDrift(drift);
+    patrolWithDaemon();
   } catch (e) {
     // daemon ensure is best-effort (still don't throw); CLI fails loud on socket miss
     process.stderr.write(`[squadrant] warn: ensureDaemon failed (${e instanceof Error ? e.message : e})\n`);
@@ -787,14 +830,18 @@ export function reregisterDaemon(
     // already start the new instance — see forceKickstartAndVerify's #751 note.
     const pidBeforeReconcile = getDaemonPid(drift.target);
     // #983 6a: launchd only re-reads StandardErrorPath on bootstrap, so a
-    // service still logging to the pre-move path needs the bootout too.
-    const loadedLog = loadedDaemonLogPath(drift.target);
+    // service still logging to the pre-move path needs the bootout too. The
+    // same goes for ProcessType (t47).
+    const loaded = printLoadedService(drift.target);
+    const loadedLog = parseLaunchctlStderrPath(loaded);
     const logMoved = loadedLog !== null && loadedLog !== daemonLogPath();
+    const loadedType = parseLaunchctlSpawnType(loaded);
+    const typeChanged = loadedType !== null && loadedType !== "interactive";
     logRestartTrigger(
       "reregister+kickstart-k",
-      `heal daemon; drift=${describeDrift(drift)}${logMoved ? `; log moved ${loadedLog} -> ${daemonLogPath()}` : ""}`,
+      `heal daemon; drift=${describeDrift(drift)}${logMoved ? `; log moved ${loadedLog} -> ${daemonLogPath()}` : ""}${typeChanged ? `; process type ${loadedType} -> interactive` : ""}`,
     );
-    reconcilePlistAndService({ ...drift, programChanged: drift.programChanged || logMoved });
+    reconcilePlistAndService({ ...drift, programChanged: drift.programChanged || logMoved || typeChanged });
     const result = forceKickstartAndVerify(drift.target, { ...kickstartOpts, pidBefore: pidBeforeReconcile });
     if (!result.restarted) {
       throw new Error(
@@ -802,6 +849,7 @@ export function reregisterDaemon(
         `\`launchctl kickstart -k ${drift.target}\` ran but the pid never changed`,
       );
     }
+    patrolWithDaemon();
     return result;
   } finally {
     releaseDaemonLock();

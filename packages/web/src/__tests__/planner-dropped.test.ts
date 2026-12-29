@@ -116,18 +116,21 @@ describe("the PR and the worktree of a card", () => {
   });
 });
 
-describe("the ticket of a card", () => {
-  it("is a link on the card and in its drawer", () => {
-    const url = "https://github.com/o/r/issues/12";
-    const { P, pl, layer } = page([card("t1", { ticket: { url, key: "#12" } })]);
-    expect(pl()).toContain('href="' + url + '"');
+describe("the tickets of a card", () => {
+  it("are all links on the card and in its drawer; a closed one says so", () => {
+    const url = "https://github.com/o/r/issues/12", two = "https://linear.app/acme/issue/ENG-4";
+    const { P, pl, layer } = page([card("t1", { tickets: [{ url, key: "#12", title: "Export <b>", state: "closed" }, { url: two, key: "ENG-4" }] }), card("t2", { tickets: [{ url, key: "#12" }] })]);
+    expect(pl()).toContain('href="' + url + '" class="b k ticket closed" title="Ticket, closed: Export &lt;b&gt;, ' + url + '"');
+    expect(pl()).toContain('href="' + two + '" class="b k ticket"');
     P.openCard("alpha/t1");
+    expect(layer()).toMatch(/<dt>Tickets<\/dt><dd><a [^>]*>#12 Export &lt;b&gt;<\/a> <span class="lbl">closed<\/span><br><a [^>]*>https:\/\/linear/);
+    P.openCard("alpha/t2");
     expect(layer()).toContain("<dt>Ticket</dt>");
     expect(layer()).not.toContain("<dt>Links</dt>");
   });
   it("has the other links of the card below it in the drawer", () => {
     const url = "https://github.com/o/r/issues/12", more = "https://github.com/o/r/pull/8";
-    const { P, layer } = page([card("t1", { ticket: { url, key: "#12" }, links: [{ url, at: 1 }, { url: more, title: "Second PR", at: 2 }] })]);
+    const { P, layer } = page([card("t1", { tickets: [{ url, key: "#12" }], links: [{ url, at: 1 }, { url: more, title: "Second PR", at: 2 }] })]);
     P.openCard("alpha/t1");
     expect(layer()).toMatch(/<dt>Links<\/dt><dd><a [^>]*href="https:\/\/github.com\/o\/r\/pull\/8">Second PR<\/a><\/dd>/);
   });

@@ -1,74 +1,12 @@
 // t35: automatic mode on a real repo with real steps, tick by tick. Only the sessions, GitHub, the clock and the Mac are played.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
-import type { SessionActivity } from "../../session-activity.js";
-import type { PowerState } from "../power.js";
-import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
+import { taskPaneKey } from "../runtime.js";
 import { statusText } from "../status-text.js";
-import { crewRecord, OP, WED } from "./helpers.js";
+import { crewRecord } from "./helpers.js";
+import { setup, YAML } from "./run-world.js";
 
-const YAML = "base: develop\npre-done:\n  - name: Review\n    run: \"true\"\n    review: true\ndone:\n  - name: Ship\n    run: echo $SQUADRANT_TASK >> ../shipped\n";
-
-function setup(o: { sessions?: number; keepAwake?: boolean } = {}) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "auto-")));
-  const root = join(dir, "p");
-  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  mkdirSync(root); git(root, "init", "-q", "-b", "develop"); git(root, "commit", "-q", "--allow-empty", "-m", "init");
-  const yaml = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(join(dir, "docs/alpha/done.yaml"), y); };
-  yaml(YAML);
-  const s = {
-    now: WED, starts: [] as string[], sent: [] as string[], operator: [] as string[], commander: [] as string[], morning: [] as string[], awake: false, battery: { onBattery: false, percent: 80 } as PowerState,
-    activity: {} as Record<string, SessionActivity["activity"]>, crews: {} as Record<string, TaskRecord>,
-  };
-  const host = {
-    start: async (_p: string, t: string) => { s.starts.push(t); }, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
-    resume: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "busy"; }, deliver: async (_p: string, t: string, _f: string, m: string) => { s.sent.push(`${t}: ${m}`); },
-    end: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; }, prState: async () => undefined, prOf: async () => undefined, prFacts: async () => undefined,
-  } as unknown as PlannerHost;
-  const config = { projects: { alpha: { path: root, captainName: "c", commander: true } }, defaults: { planner: { automatic: o } } } as unknown as SquadrantConfig;
-  const make = () => createPlanner({
-    stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), config: () => config, now: () => s.now, log: () => {}, crew: (_p, id) => s.crews[id],
-    activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
-    bind: () => {}, host: () => host, intoRole: () => {}, toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: (_p, t) => { s.morning.push(t); }, crewTier: () => "alert_only",
-    power: { can: true, keep: (on) => { s.awake = on; }, read: async () => s.battery },
-  });
-  const w = { planner: make() };
-  const act = (a: object, by: object = OP) => { s.now += 1000; return w.planner.door("alpha", a, by); };
-  const card = (id: string) => w.planner.board().tasks.find((t) => t.id === id)!;
-  const run = () => w.planner.board().runs?.[0];
-  const tick = async (ms = 1000) => { s.now += ms; w.planner.tick(); await new Promise((r) => setTimeout(r, 3)); };
-  const until = async (ok: () => boolean, what = "it") => { for (let i = 0; i < 400; i++) { if (ok()) return; await tick(); } throw new Error(`${what} did not happen: ${JSON.stringify(w.planner.board().tasks.map((t) => [t.id, t.column, t.waiting, t.parked, t.setup]))}`); };
-  const cap = (id: string) => ({ role: "captain", via: "mcp", task: id });
-  /** The session squadrant opened comes up in a worktree of its own. */
-  const up = async (id: string, code = true) => {
-    await until(() => s.starts.includes(id), `the start of ${id}`);
-    const wt = join(dir, id);
-    git(root, "worktree", "add", "-q", "-b", `crew/${id}`, wt);
-    if (code) { writeFileSync(join(wt, id), id); git(wt, "add", "-A"); git(wt, "commit", "-qm", id); }
-    w.planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: `s-${id}`, cwd: wt });
-    s.activity[taskPaneKey("alpha", id)] = "busy";
-    w.planner.prompted("alpha", { task: id, text: "📨 daemon → side.open" });
-  };
-  const prText = join(dir, "pr.md"); writeFileSync(prText, "feat: it\n\nWhy.\n");
-  const report = (id: string) => act({ type: "report.finished", id, note: `built ${id}`, noLiveCheck: "a test", prText }, cap(id));
-  const events = () => w.planner.events("alpha");
-  /** Goals of cards, by title, each in the run with its go. */
-  const goals = async (...plans: string[]) => {
-    const n = Math.max(...plans.join(" ").match(/\d+/g)!.map(Number));
-    for (let i = 1; i <= n; i++) await act({ type: "task.create", title: `Card ${i}`, difficulty: "hard", why: "x" });
-    for (const [i, plan] of plans.entries()) {
-      await act({ type: "goal.create", text: `Goal ${i + 1}`, horizon: "week" });
-      await act({ type: "goal.order", id: `g${i + 1}`, order: plan });
-      await act({ type: "goal.include", id: `g${i + 1}`, go: true });
-    }
-  };
-  const on = () => act({ type: "mode.set", mode: "automatic" });
-  return { dir, s, w, make, act, card, run, tick, until, cap, up, report, events, goals, on, yaml };
-}
 
 describe("a run", () => {
   it("goes from the go to the report with no word of the operator", async () => {
@@ -97,10 +35,11 @@ describe("a run", () => {
     expect(x.card("t4").stage).toBe("done"); expect(x.s.starts).not.toContain("t3"); expect(x.s.awake).toBe(false);
     expect(readFileSync(join(x.dir, "p/../shipped"), "utf-8").trim()).toBe("t1");
 
-    const text = readFileSync(x.run()!.report!, "utf-8");
-    expect(text.match(/^#{2,3} .*$/gm)).toEqual(["## Goal: Goal 1 [g1]", "### Done", "### Decided for you", "### Waiting for you", "### Not started, or still at work", "### Not checked", "### Goal check", "## Goal: Goal 2 [g2]", "### Done", "### Not checked", "### Goal check"]);
+    await x.w.planner.lookWhere();
+    const text = readFileSync(x.run()!.report!, "utf-8").replace(/looked up .*/, "looked up");
+    expect(text.match(/^#{2,3} .*$/gm)).toEqual(["## Goal: Goal 1 [g1]", "### Done", "### Decided for you", "### Waiting for you", "### Not started, or still at work", "### Not checked", "### Live check of the whole goal", "### Where the work is, looked up", "### Goal check, read by an agent", "## Goal: Goal 2 [g2]", "### Done", "### Not checked", "### Goal check, read by an agent"]);
     expect(text).toContain('- t1 "Card 1". Done did: Ship');
-    expect(text).toContain('- t1 "Card 1": its plan was accepted: this way (/plan.md)');
+    expect(text).toContain('- t1 "Card 1": its plan was accepted after a review by claude opus: this way (/plan.md)');
     expect(text).toContain('- t1 "Card 1": The colour. Picked: blue. Why: it is the brand\'s. To undo: change one line.');
     expect(text).toMatch(/- t2 "Card 2": Delete the old table\? Answer in/);
     expect(text).toContain('- t3 "Card 3": in the backlog, phase 2');
@@ -118,8 +57,25 @@ describe("a run", () => {
     expect(x.s.operator.join("\n")).not.toMatch(/has a plan ready|can start/);
   });
 
-  it("does on Manual and on Patrol exactly nothing of it", async () => {
-    for (const mode of [undefined, "patrol"]) {
+  it("says in the report which step failed, how often the work went back and which cards a session filed", async () => {
+    const x = setup();
+    x.yaml("base: develop\npre-done:\n  - name: Review\n    run: test -f ../ok || { touch ../ok; echo found a leak; exit 1; }\n    review: true\n");
+    await x.goals("t1"); await x.on(); await x.up("t1");
+    await x.act({ type: "task.create", title: "A later fix", ticket: null }, x.cap("t1"));
+    await x.act({ type: "task.create", title: "My own idea" });
+    await x.report("t1");
+    await x.until(() => !!x.card("t1").fixing, "the send back");
+    await x.report("t1");
+    await x.until(() => !!x.run()?.endedAt, "the end of the run");
+
+    const text = readFileSync(x.run()!.report!, "utf-8");
+    expect(text).toMatch(/### Failed and sent back\n\n- t1 "Card 1": sent back 1 time\n  - Before review: Review failed: .*found a leak/);
+    expect(text).toContain('### Cards the sessions filed\n\n- t2 "A later fix": filed by t1');
+    expect(text).not.toContain("My own idea");
+  });
+
+  it("does on Manual exactly nothing of it", async () => {
+    for (const mode of [undefined, "manual"]) {
       const x = setup();
       await x.goals("t1 > t2"); if (mode) await x.act({ type: "mode.set", mode });
       await x.tick(); await x.tick();

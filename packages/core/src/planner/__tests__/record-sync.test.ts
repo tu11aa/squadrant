@@ -28,7 +28,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     start: (p, t) => step("start", `start ${t}`),
     resume: (p, t, m) => step("resume", `resume ${t}: ${m ?? ""}`),
     deliver: (p, t, from, text) => step("deliver", `deliver ${t}: ${text}`),
-    close: (p, t) => step("close", `close ${t}`),
+    close: async (p, t) => { await step("close", `close ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; },
     end: async (p, t) => { await step("end", `end ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; return `Closed the session of ${t}`; },
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
@@ -132,6 +132,18 @@ describe("a captain that ends its turn without a report", () => {
     x.crewUp("t2");
     turnEnds(x);
     await wait(x, 10);
+    expect(nudges(x)).toEqual([]);
+  });
+
+  it("is left alone while its crew is called stalled in a long command", async () => {
+    const x = setup();
+    await hard(x);
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: CAPTAIN });
+    x.crewUp("t2");
+    x.s.crews["crew-t2"] = { ...x.s.crews["crew-t2"]!, state: "stalled" };
+    turnEnds(x);
+    await wait(x, 10);
+    expect(x.task("t2").light).toBe("stalled");
     expect(nudges(x)).toEqual([]);
   });
 

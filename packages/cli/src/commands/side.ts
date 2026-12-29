@@ -32,6 +32,7 @@ import {
   sideListRows,
   openCaptainName,
   sidesToResume,
+  markSideAutoResumed,
   type SideRecord,
   type SideSessionLaunch,
   type SideSpawnDeps,
@@ -132,8 +133,8 @@ export function runSideDone(project: string, name: string): SideRecord {
 
 /**
  * #1065: `squadrant launch <project>` (re)created the captain workspace — resume every
- * unfinished side session whose agent is not running. Opt out with
- * `defaults.sideAutoResume: false`. One failure never stops the others.
+ * unfinished side session whose agent is not running, once: not again until the operator
+ * has typed in it. Opt out with `defaults.sideAutoResume: false`. One failure never stops the others.
  */
 export async function runSideAutoResume(project: string, log: (line: string) => void): Promise<void> {
   if (loadConfig().defaults.sideAutoResume === false) return;
@@ -147,8 +148,13 @@ export async function runSideAutoResume(project: string, log: (line: string) => 
     log(`side '${r.name}' is unfinished but its agent '${r.agent}' cannot be resumed — 'squadrant side done ${project} ${r.name}' to drop it`);
   }
   for (const r of sidesToResume(records, running)) {
+    if (r.autoResumedAt) {
+      log(`side '${r.name}' is unfinished and was already resumed once — 'squadrant side resume ${project} ${r.name}' to reopen it, or 'squadrant side done ${project} ${r.name}' to finish it`);
+      continue;
+    }
     try {
       const pane = await runSideResume(project, r.name);
+      markSideAutoResumed(stateRoot(), project, r.name);
       log(`✔ resumed side session '${pane.title}' (${r.role})`);
     } catch (e) {
       log(`✘ side '${r.name}' not resumed: ${(e as Error).message}`);

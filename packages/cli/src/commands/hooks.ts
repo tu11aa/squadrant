@@ -11,9 +11,10 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS } from "@squadrant/core";
+import { sendRequest, readUndelivered, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS, noteSidePrompt } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
-import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir } from "@squadrant/shared";
+import { reportLostSignal } from "../lib/cli-failure.js";
+import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir, reportFault } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "../lib/handoff-facts.js";
 import { adoptWorkspaceRegistry, appendCaptainSession, appendCaptainSessionEnd, captainSessionDir } from "../lib/captain-session-registry.js";
@@ -286,6 +287,21 @@ async function readStdinJson(): Promise<unknown> {
   try { return JSON.parse(stdin); } catch { return undefined; }
 }
 
+/** A side session's prompt: one the operator typed earns it another automatic resume. */
+export function noteSideSessionPrompt(sub: string, payload: unknown, env: NodeJS.ProcessEnv): void {
+  const { SQUADRANT_SIDE_PROJECT: project, SQUADRANT_SIDE_NAME: name } = env;
+  const prompt = (payload as { prompt?: unknown } | null | undefined)?.prompt;
+  if (sub !== "prompt-submit" || !project || !name || typeof prompt !== "string") return;
+  try {
+    noteSidePrompt(stateRoot(), project, name, prompt);
+  } catch (error) {
+    reportFault({ area: "hooks", what: "a side session's record was not updated after a prompt", error });
+  }
+}
+
+/** The event an answer of the planner hook belongs to; every other one of its texts comes at a session start. */
+const PLANNER_HOOK_EVENT: Record<string, string | undefined> = { "prompt-submit": "UserPromptSubmit", "dialog-answered": "PostToolUse" };
+
 export function hooksCommand(): Command {
   const hooks = new Command("hooks")
     .description("(internal) receive lifecycle hook events from agent processes");
@@ -344,6 +360,8 @@ export function hooksCommand(): Command {
       // is reported by the gate, which knows whether the dialog actually stays up.
       if (sub !== "permission-request") await reportSessionActivity(sub, payload);
 
+      noteSideSessionPrompt(sub, payload, process.env);
+
       // #899: inject Rules KB context first, for every claude session (captain,
       // crew, plain). Await the write so a later process.exit can't truncate it.
       let rulesOut = await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project });
@@ -367,7 +385,7 @@ export function hooksCommand(): Command {
         } catch { /* best-effort */ }
       }
       // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
-      rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon));
+      rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
       if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
 
       // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env
@@ -465,8 +483,9 @@ export function hooksCommand(): Command {
 
       try {
         await sendToSock({ kind: "event", project, event: ev });
-      } catch {
+      } catch (error) {
         // Daemon down: do NOT block claude. Hook contract requires exit 0.
+        if (ev.type !== "task.progress") reportLostSignal({ area: "hooks", what: `a crew's signal was lost: ${ev.type}`, error, project, task: taskId, first: true });
       }
       process.exit(0);
     });

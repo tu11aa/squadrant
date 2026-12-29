@@ -13,6 +13,7 @@
   },
   "references": [
     { "path": "../shared" },
+    { "path": "../patrol" },
     { "path": "../core" },
     { "path": "../agents" },
     { "path": "../workspaces" },

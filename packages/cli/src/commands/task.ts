@@ -9,9 +9,9 @@ import {
 } from "@squadrant/shared";
 import { addDays, dayOf, eventsText, goalLine, loadWorkflow, phaseLines, plannerActionHelp, statusText, taskText, workflowPath } from "@squadrant/core";
 import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerDo, plannerEvents, plannerProject } from "../lib/planner-client.js";
-import { lookForHanging } from "../lib/planner-patrol.js";
+import { plannerFind } from "../lib/planner-find.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
-import { taskReview } from "../lib/task-review.js";
+import { planReview, taskReview } from "../lib/task-review.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -64,16 +64,21 @@ verb(taskCommand, "add <title>", "Save a task in the backlog; --start opens a se
   type: "task.create" as const, title: a[0],
   text: o.text || o.textFile ? await resolveTextInput({ positional: s(o, "text"), filePath: s(o, "textFile"), label: "text" }) : undefined,
   due: s(o, "due") && dayArg(s(o, "due")!), ...HARD(o), ...planned(o), start: o.start ? true : undefined, goal: s(o, "goal"), parent: s(o, "parent"), step: s(o, "step"),
+  ticket: s(o, "ticket") === "none" ? null : s(o, "ticket"), split: o.split ? true : undefined,
 }) as PlannerAction, [
   ["--text <text>", "the whole task, when the title is not enough"], ["--text-file <path>", "read it from a file ('-' for stdin)"], ["--due <day>", "today, tomorrow or YYYY-MM-DD"], ...HARD_OPTIONS,
   ["--start", "start now (without --hard or --easy the commander judges first)"], ["--goal <id>", "link it to a goal"], ["--parent <id>", "make it a child task"], ["--step <n>", "its step in the parent's plan, e.g. 2.1, or its phase in the plan of its goal, e.g. 2"], ...PLANNED_OPTIONS,
+  ["--ticket <address>", "the ticket it is for, or 'none': an agent has to say it (look first: task find)"], ["--split", "another open card has that ticket too, on purpose"],
 ]);
+taskCommand.command("find <words...>").description("Look before you make a card: cards of the project and GitHub issues of its repository that could be the same work").option(...PROJECT)
+  .action(async (words: string[], o: Opts) => { console.log(await plannerFind(plannerProject(s(o, "project")), words.join(" "))); });
 verb(taskCommand, "edit <id>", "Change a task's title, text, difficulty or step", (a, o) => given({ type: "task.edit" as const, id: a[0], title: s(o, "title"), text: s(o, "text"), difficulty: HARD(o).difficulty, step: s(o, "step") === "none" ? null : s(o, "step"), ...planned(o) }),
   [...PLANNED_OPTIONS, ["--title <text>", "new title"], ["--text <text>", "new text"], HARD_OPTIONS[0], HARD_OPTIONS[1], ["--step <n>", "its step in the parent's plan, or its phase in the plan of its goal; 'none' takes it out"]]);
 /** What was named for `task attach`: a web address, a card of the project, or a file or folder (`./t3` for a file called t3). */
 export const attached = (what: string): { url: string } | { card: string } | { path: string } =>
   (/^https?:\/\/\S+$/.test(what) ? { url: what } : /^t\d+$/.test(what) ? { card: what } : { path: resolve(what) });
 verb(taskCommand, "attach <id> <what>", "Put something on a card: a web address (ticket, pull request, page), a related card (t34), or a file or folder", (a, o) => given({ type: "task.attach" as const, id: a[0], ...attached(a[1]), title: s(o, "title") }), [["--title <text>", "what it is"]]);
+verb(taskCommand, "merge <id> <into>", "Two cards about the same work become one: <into> gets the text, links and files of <id>, which is dropped", (a) => ({ type: "task.merge", id: a[0], into: a[1] }));
 verb(taskCommand, "judge <id>", "Say if a task is hard or easy, and why", (a, o) => { const h = HARD(o); if (!h.difficulty || !h.why) throw new Error("pass --hard or --easy, and --why"); return { type: "task.judge", id: a[0], difficulty: h.difficulty, why: h.why }; }, [...HARD_OPTIONS]);
 verb(taskCommand, "start <id>", "Start a backlog task: with the captain or crew that held it, else a captain when it is hard, a crew when it is easy", (a, o) => given({ type: "task.start" as const, id: a[0], as: o.captain ? "captain" as const : o.crew ? "crew" as const : undefined }), [["--captain", "with a captain"], ["--crew", "with a crew"]]);
 verb(taskCommand, "retry <id>", "Try the step that failed again", (a) => ({ type: "task.retry", id: a[0] }));
@@ -100,7 +105,7 @@ verb(taskCommand, "decided <id> <choice>", "(captain, crew) A choice you made fo
 }, [["--picked <text>", "what you picked"], ["--why <text>", "why"], ["--undo <text>", "how the operator takes it back"]]);
 verb(taskCommand, "park <id> <reason>", "Automatic mode leaves this card alone until you do something with it", (a) => ({ type: "task.park", id: a[0], reason: a[1] }));
 verb(taskCommand, "tell <id> <text>", "A message to the card's live session, from the commander or you (a closed one: resume it with the message)", (a) => ({ type: "task.tell", id: a[0], text: a[1] }));
-verb(taskCommand, "patrol", "Run a patrol now: hanging work is looked for and repaired (not on Manual)", () => ({ type: "patrol.run" }));
+verb(taskCommand, "patrol", "Run Patrol now: hanging work is looked for and repaired", () => ({ type: "patrol.run" }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
 verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
   ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder or report of the live check"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
@@ -192,13 +197,8 @@ const hidden = (usage: string, run: (project: string, id: string, extra: string)
     if (typeof out === "string") await new Promise<void>((r) => process.stdout.write(`${out}\n`, () => r()));
     process.exit(0);
   });
-// t35: one patrol's looking. It prints one line the daemon reads.
-taskCommand.command("_patrol <projects...>", { hidden: true }).action(async (projects: string[]) => {
-  if (!process.env[PLANNER_INTERNAL_ENV]) throw new Error("only the daemon runs this; use 'squadrant task patrol'");
-  const line = JSON.stringify(await lookForHanging(projects));
-  await new Promise<void>((r) => process.stdout.write(`${line}\n`, () => r()));
-  process.exit(0);
-});
+// t57: a fresh agent reads the plan of one card. The daemon reads the line.
+hidden("_review-plan <project> <id>", async (p, id) => JSON.stringify({ planReview: await planReview(p, id) }));
 hidden("_start <project> <id>", startTaskSession);
 hidden("_resume <project> <id>", async (p, id) => resumeTaskSession(p, id, (await readStdin()) || undefined));
 hidden("_deliver <project> <id> <from>", async (p, id, from) => deliverToTask(p, id, from === "operator" ? "daemon" : from, await readStdin()));
@@ -234,7 +234,7 @@ verb(goalCommand, "exclude <id>", "Take a goal out of the run; what is at work g
 verb(goalCommand, "plan <id> [title]", "Start a captain to plan a goal", async (a, o) => {
   const g = (await plannerBoard([plannerProject(s(o, "project"))])).goals.find((x) => x.id === a[0]);
   if (!g) throw new Error(`no goal '${a[0]}'`);
-  return { type: "task.create", title: a[1] ?? g.text, text: `Plan this goal with the operator, then build it: ${g.text}`, difficulty: "hard", why: "a goal is planned first", start: true, goal: g.id };
+  return { type: "task.create", title: a[1] ?? g.text, text: `Plan this goal with the operator, then build it: ${g.text}`, difficulty: "hard", why: "a goal is planned first", start: true, goal: g.id, ticket: null };
 });
 goalCommand.command("list").description("Goals with their progress and their plan; --all adds the closed ones and every change").option(...PROJECT).option("--all", "with closed goals and history").option("--json", "as data")
   .action(async (o: Opts) => {
@@ -268,7 +268,7 @@ for (const on of [true, false]) {
       if (on) console.log("  The old captain's open work does not move by itself: finish it or write it down as tasks first (squadrant task add).");
     });
 }
-verb(commanderCommand, "mode <mode>", "Who decides in this project: manual (you), patrol (you; hanging work is repaired) or automatic (squadrant, for the goals of the run)", (a) => ({ type: "mode.set", mode: a[0] as never }));
+verb(commanderCommand, "mode <mode>", "Who decides in this project: manual (you) or automatic (squadrant, for the goals of the run; needs Patrol on)", (a) => ({ type: "mode.set", mode: a[0] as never }));
 verb(commanderCommand, "add-review", "Put the standard review step under 'pre-done:' of the project's done.yaml (Automatic needs one)", () => ({ type: "workflow.add-review" }));
 commanderCommand.command("status").description("Which projects run the commander").action(() => {
   for (const [name, p] of Object.entries(loadConfig().projects)) console.log(`${name}: ${p.commander ? "on" : "off"}`);

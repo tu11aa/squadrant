@@ -23,7 +23,7 @@ function planned() {
 describe("done when, and what the planner is not sure of", () => {
   it("is set at create and edit, removed with null, and reaches the brief", () => {
     const x = world();
-    x.act({ type: "task.create", title: "A list", doneWhen: "It shows at most 10 rows", unsure: UNSURE }, CMD);
+    x.act({ type: "task.create", title: "A list", doneWhen: "It shows at most 10 rows", unsure: UNSURE, ticket: null }, CMD);
     expect(x.get("t1")).toMatchObject({ doneWhen: "It shows at most 10 rows", unsure: UNSURE });
     expect(taskBrief(x.get("t1"))).toMatch(/Done when: It shows at most 10 rows[^]*not sure[^]*no limit was named[^]*at most 10 rows/);
     x.act({ type: "task.edit", id: "t1", doneWhen: null, unsure: null });

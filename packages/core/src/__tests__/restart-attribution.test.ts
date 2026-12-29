@@ -5,6 +5,8 @@
 // must write one attribution line BEFORE it touches launchctl.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+// Patrol's job follows the daemon's; its own launchctl calls are tested in @squadrant/patrol.
+vi.mock("@squadrant/patrol", () => ({ installPatrolJob: vi.fn(), removePatrolJob: vi.fn(), PATROL_LABEL: "com.squadrant.patrol" }));
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -81,7 +83,7 @@ describe("ensureDaemon attribution", () => {
   it("logs a PATH-only plist rewrite as a no-restart action", () => {
     plistOnDisk = renderPlist(NODE, thisEntry(), "/old/path");
     ensureDaemon(NODE, { caller: "squadrantdCall fallback" });
-    expect(order[0]).toBe("trigger plist-write (no restart) | ensureDaemon squadrantdCall fallback; drift=plist (PATH/env only)");
+    expect(order[0]).toBe("trigger plist-write (no restart) | ensureDaemon squadrantdCall fallback; drift=plist (settings only)");
     expect(order.some((l) => l.startsWith("launchctl bootout"))).toBe(false);
   });
 

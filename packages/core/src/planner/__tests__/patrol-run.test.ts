@@ -4,21 +4,22 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SquadrantConfig } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
-import { reportText } from "../report.js";
+import { reportData, reportText } from "../report.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { OP, WED } from "./helpers.js";
 
 const MIN = 60_000;
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
-const until = async (ok: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (!ok()) { if (Date.now() > end) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 20)); } };
-/** The sub-process is played by a shell line that prints what it was told to find. */
-const prints = (found: object[]) => `printf '%s\\n' '${JSON.stringify({ findings: found, facts: { cards: {} } })}'`;
+/** Patrol's run is played by the list of what it found. */
+const prints = (found: object[]) => found;
 const f = (cause: string, task = "t1") => ({ project: "alpha", task, cause, says: "seen", since: 0 });
 
-function setup(o: { root?: string; limitSeconds?: number } = {}) {
-  const root = o.root ?? mkdtempSync(join(tmpdir(), "planner-patrol-"));
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), "planner-patrol-"));
   const s = {
-    now: WED, command: prints([]), commands: [] as string[], calls: [] as string[], operator: [] as string[], commander: [] as string[], taken: true,
+    now: WED, command: prints([]), ran: 0, calls: [] as string[], operator: [] as string[], commander: [] as string[], taken: true,
+    /** The commander is being compacted: a message to it waits. */
+    compacting: undefined as Promise<unknown> | undefined,
     activity: { "captain:alpha": "idle" } as Record<string, SessionActivity["activity"]>,
   };
   const host: PlannerHost = {
@@ -26,14 +27,15 @@ function setup(o: { root?: string; limitSeconds?: number } = {}) {
     deliver: async (_p, t, from, text) => { s.calls.push(`deliver ${t} ${from}: ${text}`); }, close: async () => {}, end: async () => "closed",
     pick: async (_p, t, opt) => { s.calls.push(`pick ${t} ${opt}`); }, prState: async () => undefined, prOf: async () => undefined,
     sessions: () => [], notice: async () => {}, options: async () => [], showTab: async () => {},
-    patrolCommand: (projects) => { s.commands.push(projects.join(" ")); return s.command; },
+    patrolNow: () => { s.ran++; },
   };
-  const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true } }, defaults: { planner: { patrol: { limitSeconds: o.limitSeconds ?? 20 } } } } as unknown as SquadrantConfig;
+  const config = { projects: { alpha: { path: "/w/alpha", captainName: "c", commander: true } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
     stateRoot: join(root, "state"), docsRoot: join(root, "docs"), config: () => config, now: () => s.now, log: () => {},
     crew: () => undefined, activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now - 5 * MIN } : undefined),
     bind: () => {}, host: () => host, intoRole: () => {},
     toCommander: async (_p, t) => { s.commander.push(t); return s.commander.length; }, commanderTook: async () => s.taken,
+    wakeCommander: async (_p, t) => { await s.compacting; s.commander.push(t); return s.commander.length; },
     toOperator: (_p, _id, t) => { s.operator.push(t); }, morning: () => {}, crewTier: () => "alert_only",
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
@@ -49,71 +51,19 @@ function setup(o: { root?: string; limitSeconds?: number } = {}) {
     return id;
   };
   const told = () => s.commander.filter((t) => t.startsWith("Patrol"));
-  /** One patrol, to its end. */
-  const run = async () => { const at = s.commands.length; await act({ type: "patrol.run" }); await until(() => s.commands.length > at && !patrol()?.running); await flush(); };
+  /** What one run of Patrol hands back. */
+  const run = async () => { s.now += 1000; await planner.patrolFindings(s.command as never); await flush(); };
   return { s, planner, tick, act, card, run, patrol, root, told };
 }
-const on = (x: ReturnType<typeof setup>, mode = "patrol") => x.act({ type: "mode.set", mode });
+const on = (x: ReturnType<typeof setup>, mode = "manual") => x.act({ type: "mode.set", mode });
 const events = (x: ReturnType<typeof setup>, kind: string) => x.planner.events("alpha").filter((e) => e.kind === kind);
 
-describe("when a patrol runs", () => {
-  it("never on Manual, and nothing about it is on the board", async () => {
-    const x = setup();
-    await x.card();
-    await x.tick(2 * 60 * MIN);
-    expect(x.s.commands).toEqual([]);
-    expect(x.planner.board().patrol).toBeUndefined();
-  });
-
-  it("every 30 minutes, not in the first minute of the daemon, and kept over a restart", async () => {
+describe("Run now", () => {
+  it("asks the host for a run", async () => {
     const x = setup();
     await on(x);
-    await x.tick();
-    expect(x.s.commands).toEqual([]);
-    await x.tick(MIN);
-    await until(() => !x.patrol()?.running);
-    expect(x.s.commands).toEqual(["alpha"]);
-    await x.tick(10 * MIN);
-    expect(x.s.commands).toHaveLength(1);
-    expect(x.patrol()!.next! - x.patrol()!.at!).toBe(30 * MIN);
-    const y = setup({ root: x.root });
-    y.s.now = x.s.now;
-    await y.tick(2 * MIN);
-    expect(y.s.commands).toEqual([]);
-    await y.tick(20 * MIN);
-    expect(y.s.commands).toEqual(["alpha"]);
-    await until(() => !y.patrol()?.running);
-  });
-});
-
-describe("the sub-process", () => {
-  it("that hangs is killed at its limit, never runs twice, and holds no tick back", async () => {
-    const x = setup({ limitSeconds: 1 });
-    await on(x);
-    x.s.command = "sleep 30";
     await x.act({ type: "patrol.run" });
-    await x.tick();
-    expect(x.patrol()!.running).toBe(true);
-    await x.act({ type: "patrol.run" });
-    await x.tick();
-    expect(x.s.commands).toHaveLength(1);
-    x.s.command = prints([]);
-    await until(() => events(x, "patrol.failed").length > 0);
-    expect(x.patrol()!.last!.failed).toMatch(/not done after/);
-  });
-
-  it("that fails three times in a row gives one notice", async () => {
-    const x = setup();
-    await on(x);
-    x.s.command = "echo garbage";
-    for (let i = 0; i < 4; i++) await x.run();
-    expect(events(x, "patrol.failed")).toHaveLength(4);
-    expect(x.s.operator.filter((t) => t.includes("patrol"))).toHaveLength(1);
-    expect(x.patrol()!.last!.failed).toBeTruthy();
-    x.s.command = prints([]);
-    await x.run();
-    expect(x.patrol()!.last).toEqual({ found: 0, repaired: 0, left: [] });
-    expect(x.told()).toEqual([]);
+    expect(x.s.ran).toBe(1);
   });
 });
 
@@ -137,22 +87,12 @@ describe("GitHub updates and the commander", () => {
   });
 });
 
-describe("a wake and a dialog", () => {
-  it("patrols at once when the machine slept past one", async () => {
-    const x = setup();
-    await on(x);
-    await x.tick();
-    await x.run();
-    await x.tick(8 * 60 * MIN);
-    expect(x.s.commands).toHaveLength(2);
-    await until(() => !x.patrol()?.running);
-  });
-
-  it("times a dialog from when the daemon first saw it", async () => {
+describe("a dialog", () => {
+  it("is timed from when the daemon first saw it", async () => {
     const x = setup();
     await x.card();
     await on(x);
-    x.s.command = prints([f("dialog")]);
+    x.s.command = [f("dialog")];
     x.s.activity[taskPaneKey("alpha", "t1")] = "waiting";
     await x.tick();
     await x.run();
@@ -170,10 +110,10 @@ describe("the report of a run", () => {
     const e = (seq: number, kind: "patrol.repaired" | "session.asked", text: string, who: ReturnType<typeof by>) => ({ seq, at: WED + seq, project: "alpha", task: "t1", kind, text, by: who });
     const goal = { id: "g1", scope: "project:alpha", text: "Ship", horizon: "week" as const, deadline: "2026-12-31", state: "open" as const, createdAt: 0, carried: 0, history: [], run: { at: 1, place: 1, goAt: 2, by: { role: "operator" as const, via: "cli" as const } } };
     const task = { id: "t1", project: "alpha", title: "Login", text: "x", stage: "progress" as const, goal: "g1", createdAt: 0, updatedAt: 0, createdBy: { role: "operator" as const, via: "cli" as const }, rollovers: 0, messages: [] };
-    const text = reportText({
+    const text = reportText(reportData({
       run: { scope: "project:alpha", project: "alpha", startedAt: WED }, now: WED + 1000, goals: [goal], tasks: [task], waiting: () => undefined,
       events: [e(1, "patrol.repaired", "Patrol: asked its session for the missing report", by("daemon", "patrol")), e(2, "session.asked", "Told captain \"t1\": where are you?", by("commander", "mcp"))],
-    });
+    }));
     expect(text).toMatch(/### Patrol\n\n- t1 "Login": asked its session for the missing report\.\n- t1 "Login": the commander: Told captain "t1": where are you\?/);
   });
 });
@@ -226,6 +166,24 @@ describe("what a patrol does with its findings", () => {
     await x.tick(); await x.tick(2 * MIN);
   };
 
+  it("answers the run at once while the commander is being compacted, and tells it once", async () => {
+    const x = setup();
+    await x.card();
+    await on(x);
+    await tried(x);
+    let compacted = () => {};
+    x.s.compacting = new Promise<void>((ok) => { compacted = ok; });
+    x.s.now += 1000;
+    const look = () => Promise.race([x.planner.patrolFindings(x.s.command as never), new Promise((ok) => setTimeout(() => ok("still waiting"), 200))]);
+    expect(await look()).toMatchObject([{ task: "t1", cause: "no-report", repaired: false }]);
+    expect(await look()).toMatchObject([{ task: "t1", cause: "no-report" }]);
+    expect(x.told()).toEqual([]);
+    compacted();
+    await flush();
+    expect(x.told()).toHaveLength(1);
+    await x.run();
+    expect(x.told()).toHaveLength(1);
+  });
   it("parks them in Automatic when the commander did not take the message", async () => {
     const x = setup();
     await x.card();
@@ -238,8 +196,8 @@ describe("what a patrol does with its findings", () => {
     expect(x.planner.task("alpha", "t1")!.parked).toMatchObject({ reason: "the commander was not there to look", by: { role: "daemon", via: "patrol" } });
   });
 
-  it("parks a card that still hangs after the commander looked, so that it does not hold the run for good; on Patrol it stays listed", async () => {
-    for (const mode of ["patrol", "automatic"]) {
+  it("parks a card that still hangs after the commander looked, so that it does not hold the run for good; on Manual it stays listed", async () => {
+    for (const mode of ["manual", "automatic"]) {
       const x = setup();
       await x.card();
       if (mode === "automatic") await inRun(x); else await on(x);
@@ -252,8 +210,8 @@ describe("what a patrol does with its findings", () => {
     }
   });
 
-  it("parks them at once in Automatic when the commander's session does not run, and only lists them on Patrol", async () => {
-    for (const mode of ["patrol", "automatic"]) {
+  it("parks them at once in Automatic when the commander's session does not run, and only lists them on Manual", async () => {
+    for (const mode of ["manual", "automatic"]) {
       const x = setup();
       await x.card();
       if (mode === "automatic") await inRun(x); else await on(x);

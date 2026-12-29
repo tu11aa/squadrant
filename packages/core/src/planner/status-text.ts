@@ -1,7 +1,8 @@
 // #1298: "where am I?" in plain text, built only from the board. The commander reads it out; it knows nothing else.
 import type { PlannerBoard, PlannerCard, PlannerEvent, PlannerGoalView, PlannerPhase } from "@squadrant/shared";
 import { dayOf, sayDay, sayDaysLeft } from "./days.js";
-import { tabOf } from "./board.js";
+import { FIX_TRIES, moreWork, tabOf } from "./board.js";
+import { planInReview } from "./plan-review.js";
 
 export function sayAge(ms: number): string {
   const min = Math.max(0, Math.round(ms / 60_000));
@@ -37,7 +38,8 @@ export function goalLine(g: PlannerGoalView, today: string): string {
   const all = g.state === "open" && g.allDone ? `; ${ALL_DONE}` : "";
   const at = g.state === "open" ? g.phases?.find((p) => p.state !== "through") : undefined;
   const phase = at ? `, ${ofPhases(g, at.n)} ${PHASE[at.state]}` : "";
-  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${all}`;
+  const where = g.state === "open" && g.run?.where ? `; ${g.run.where.rows.map((r) => `${r.what.toLowerCase()} ${r.state === "unknown" ? "not known" : `${r.has} of ${r.of}`}`).join(", ")}` : "";
+  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${where}${all}`;
 }
 
 function head(t: PlannerCard, b: PlannerBoard): string {
@@ -56,7 +58,7 @@ function running(t: PlannerCard, b: PlannerBoard, depth: number): string[] {
 /** What a task that is in work is doing, in words. */
 function notes(t: PlannerCard): string {
   return [...new Set([
-    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
+    t.setup ? moving(t)! : t.waiting ? `waits for you: ${waitSays(t)}` : t.question ? "asked its captain" : planInReview(t) ? "its plan is being reviewed" : moreWork(t) ? `${LIGHT[t.light]}, on what you wrote` : t.finishing ? moving(t)! : t.fixing && !t.finished ? fixingNow(t) : t.finished ? "finished, its captain checks it" : t.op?.what === "compact" && !t.op.failed ? DOING.compact : LIGHT[t.light],
     ...t.facts.flatMap((f) => { const s = saysFact(t, f); return s ? [s] : []; }),
     ...(t.children ? [`${t.children.done + t.children.finished} of ${t.children.total} child tasks finished`] : []),
   ])].join(", ");
@@ -76,7 +78,7 @@ export function moving(t: Pick<PlannerCard, "setup" | "finishing">): string | un
 }
 const FIXING = { pre: "before review", done: "of Done", review: "while it waited for you" } as const;
 /** "solves what stopped before review: Wait for CI (failure 1 of 3)" */
-const fixingNow = (t: PlannerCard) => { const f = t.fixing!; return `solves what stopped ${FIXING[f.phase]}: ${f.step} (failure ${f.n} of 3)${t.doneWord ? "; Done goes on after this" : ""}`; };
+const fixingNow = (t: PlannerCard) => { const f = t.fixing!; return `solves what stopped ${FIXING[f.phase]}: ${f.step} (failure ${f.n} of ${FIX_TRIES})${t.doneWord ? "; Done goes on after this" : ""}`; };
 /** What squadrant found when the work was reported finished. */
 export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
   const c = t.finished?.check;
@@ -91,7 +93,7 @@ export function checkLines(t: Pick<PlannerCard, "finished">): string[] {
 
 const section = (name: string, lines: string[], n = lines.length) => (lines.length ? [`${name} (${n})`, ...lines, ""] : []);
 
-const MODE = { manual: "Manual", patrol: "Patrol", automatic: "Automatic" } as const;
+const MODE = { manual: "Manual", automatic: "Automatic" } as const;
 /** t35: the mode and where its run is; nothing for a project on manual. */
 function modeLines(b: PlannerBoard, p: PlannerBoard["projects"][number]): string[] {
   if (!p.mode) return [];
@@ -132,6 +134,9 @@ export function statusText(b: PlannerBoard): string {
       return `  ${head(t, b)}: ${s.reason} Step: ${s.key}. Retry, or put it back in the backlog.`;
     })));
 
+    const over = open.filter((t) => t.tickets?.length && t.tickets.every((k) => k.state === "closed"));
+    out.push(...section("Open, though every ticket on it is closed: done, or drop it?", over.map((t) => `  ${head(t, b)}: ${t.tickets!.map((k) => k.key).join(", ")}`)));
+
     const tops = open.filter((t) => !t.parent && t.stage !== "backlog" && !stuck.includes(t));
     out.push(...section("In work", tops.flatMap((t) => running(t, b, 0)), tops.length));
 
@@ -170,7 +175,8 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(goal ? [`Goal: ${goalLine(goal, b.today)}`] : []), ...(t.due ? [`Due: ${t.due}${t.rollovers ? ` (moved past its date ${t.rollovers}×)` : ""}`] : []),
     ...(t.doneWhen ? [`Done when: ${t.doneWhen}`] : []), ...(t.unsure ? [`Not sure: ${t.unsure.why}. Reading: ${t.unsure.reading}`] : []),
     ...(t.tells ? [`Its session is told: ${t.tells}`] : []),
-    ...(t.ticket ? [`Ticket: ${t.ticket.url}`] : []), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
+    ...(t.mergedInto ? [`Merged into ${t.mergedInto}; its text, links and files are there`] : []),
+    ...(t.tickets ?? []).map((k) => `Ticket: ${k.url}${k.state ? ` (${k.state})` : ""}${k.title ? ` ${k.title}` : ""}`), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
     ...(t.links?.length ? ["Attached:", ...t.links.map((l) => `  ${l.title ? `${l.title}: ` : ""}${l.url}`)] : []),
     ...(t.relatedCards ?? []).map((r) => `Related: ${r.id} ${r.title} (${r.column})`),
     ...(t.files?.length ? ["Files:", ...t.files.map((f) => `  ${f.title ? `${f.title}: ` : ""}${f.path}`)] : []),
@@ -179,8 +185,10 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.plan?.handoff ? [`Handoff from planning: ${t.plan.handoff}`] : []),
     ...(t.op ? [`${t.op.failed ? "Failed" : "Under way"}: ${DOING[t.op.what]}, asked by the ${t.op.by.via === "commander" ? "operator through the commander" : t.op.by.role}${t.op.failed ? `. ${t.op.failed}` : ""}`] : []),
     ...(t.closing?.failed ? [`Failed: closing its session. ${t.closing.failed}`] : []),
+    ...(t.more ? [`The operator gave it more since it last waited for them: ${t.more.words}${t.finished ? ". The finished report below is the one before that" : ""}`] : []),
     ...(t.finished ? [`Finished: ${t.finished.note}${t.finished.report ? ` (${t.finished.report})` : ""}`, ...checkLines(t).map((l) => `  ${l}`)] : []),
     ...(t.finishing ? [t.finishing.phase === "pre" ? "Its steps before review are being carried out:" : "Done is being carried out:", ...t.finishing.steps.map((s) => `  ${s.name}: ${s.state}${s.reason ? `, ${s.reason}` : ""}`)] : []),
+    ...(t.lastReview ? [`Reviewed up to commit ${t.lastReview.sha.slice(0, 8)}: ${t.lastReview.findings.length ? `${t.lastReview.findings.length} found` : "nothing found"}`] : []),
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
     ...(t.parked ? [`Parked: ${t.parked.reason}. Automatic mode leaves it alone until the operator does something with it`] : []),
     ...(t.decided?.length ? ["Decided for the operator:", ...t.decided.map((d) => `  ${oneLine(d.choice)} Picked: ${oneLine(d.picked)}. Why: ${oneLine(d.why)}${d.undo ? ` To undo: ${oneLine(d.undo)}` : ""}`)] : []),

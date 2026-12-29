@@ -32,12 +32,16 @@ const OPTIONS_FRESH_MS = 25_000;
 const OPTIONS_WAIT_MS = 2_000;
 const JSON_TYPE = "application/json";
 const MAX_SERVED = 64 * 1024 * 1024;
+/** Names the page's styles and script: an open tab that reads another name is older than this dashboard. */
+const PAGE = createHash("sha1").update(renderPlannerPage("")).digest("base64url");
 
 /** A card as the board draws it. The drawer reads the whole record of one task. */
-export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt"> & {
+export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt" | "lastReview"> & {
   last?: { from: string; state: string; at: number; reason?: string };
   /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
   planDocs?: { plan?: string; proto?: string };
+  /** Its live check: where the report opens, or the folder to show in Finder. Only when it is there. */
+  live?: { href: string; folder?: true };
 };
 export interface PlannerPageData {
   board: Omit<PlannerBoard, "tasks"> & { tasks: BoardCard[] };
@@ -47,10 +51,10 @@ export interface PlannerPageData {
   starts: { week: Day; month: Day };
 }
 
-function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, ...t }: PlannerCard): BoardCard {
+function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, ...t }: PlannerCard, live: BoardCard["live"]): BoardCard {
   const m = messages.filter((x) => !x.takenBack).at(-1);
   const docs = planDocs({ ...t, messages, text: _t });
-  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
+  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(live ? { live } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
 }
 
 /** A folder is shown in Finder; anything else with an href opens in the browser. */
@@ -65,7 +69,7 @@ const TYPES: Record<string, string> = {
 const FOLDER_TYPES: Record<string, string> = { ...TYPES, ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": JSON_TYPE, ".mp3": "audio/mpeg", ".woff2": "font/woff2" };
 
 /** A live check is a report, or the folder of a run: then the page made for reading it. */
-const runPage = (path: string) => ["review.html", "index.html", "log.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
+const runPage = (path: string) => ["review.html", "index.html", "log.md", "report.md", "summary.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
 
 const named = (t: PlannerCard, p: string) => resolve(t.holder?.cwd ?? "/", p);
 
@@ -77,7 +81,7 @@ function protoPage(t: PlannerCard): string | undefined {
 }
 
 /** Where the board asks for a document of a card. */
-const docHref = (t: PlannerCard, name: string) => `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`;
+const docHref = (t: Pick<PlannerCard, "project" | "id">, name: string) => `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`;
 const protoHref = (t: PlannerCard, page: string) => docHref(t, `proto/${encodeURIComponent(basename(page))}`);
 
 function planDocs(t: PlannerCard): BoardCard["planDocs"] {
@@ -132,7 +136,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     const week = periodEnd("week", b.today);
     const weekday = new Date(`${b.today}T12:00:00`).getDay() || 7;
     return {
-      board: { ...b, tasks: b.tasks.map(slim) }, events: events.flat(),
+      board: { ...b, tasks: b.tasks.map((t) => slim(t, liveOf(t))) }, events: events.flat(),
       ends: { week, month: periodEnd("month", b.today) },
       starts: { week: addDays(b.today, 1 - weekday), month: `${b.today.slice(0, 8)}01` },
     };
@@ -142,7 +146,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
   async function read(have: string | null): Promise<string> {
     const d = await data();
     const mark = createHash("sha1").update(JSON.stringify({ ...d, board: { ...d.board, at: 0 } })).digest("base64url");
-    return JSON.stringify(have === mark ? { mark } : { mark, data: d });
+    return JSON.stringify(have === mark ? { mark, page: PAGE } : { mark, page: PAGE, data: d });
   }
 
   async function card(project: string, id: string): Promise<PlannerCard | undefined> {
@@ -207,6 +211,16 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     return out;
   }
 
+  /** The live check the work was reported with; before that, the newest one the session put on the card. */
+  function liveOf(t: PlannerCard): BoardCard["live"] {
+    const said = t.finished?.check?.liveCheck;
+    const put = said ? undefined : t.files?.filter((f) => kindOf(f.path) === "live-check").at(-1);
+    const path = said ?? put?.path;
+    if (!path) return undefined;
+    const href = docHref(t, put ? `file-${t.files!.indexOf(put)}` : "live-check"), page = runPage(path);
+    return fileInfo(page) ? { href } : isFolder(page) ? { href, folder: true } : undefined;
+  }
+
   /** "unsorted" is the catalog saying that it does not know. */
   function kindOf(path: string): string {
     // No catalog, or one that cannot be read: it is a file.
@@ -254,7 +268,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
 
     async page() {
       // A daemon that does not answer is shown on the page, which goes on asking.
-      const first = await read(null).catch((e: Error) => JSON.stringify({ error: e.message }));
+      const first = await read(null).catch((e: Error) => JSON.stringify({ error: e.message, page: PAGE }));
       return renderPlannerPage(first);
     },
 
@@ -263,7 +277,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       if (path === "data") return json(await read(query.get("have")));
       const [what, project, id, name, ...rest] = path.split("/");
       if (what === "settings" && project && id === undefined) return json(await deps.call({ kind: "planner-settings", project }));
-      if (what === "report" && project && id === undefined) return json(await deps.call({ kind: "planner-run-report", scope: decodeURIComponent(project) }));
+      if (what === "report" && project && name === undefined && (id === undefined || /^\d+$/.test(id))) return json(await deps.call({ kind: "planner-run-report", scope: decodeURIComponent(project), ...(id ? { at: Number(id) } : {}) }));
       if (!project || !id || (rest.length && !(what === "doc" && name === "proto"))) return null;
       if (what !== "task" && what !== "doc" && what !== "dialog" && what !== "unsaved") return null;
       const t = await card(project, id);

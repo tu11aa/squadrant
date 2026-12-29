@@ -14,6 +14,7 @@ export interface HomeData {
 const PATHS = {
   home: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',
   panel: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  shield: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   system: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
   info: '<circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3 19c1-3.5 3.5-5 6-5s5 1.5 6 5M15 15c2.5 0 4.5 1.2 5.5 4"/>',
   attention: '<path d="M4 6h16M7 12h10M10 18h4"/>',
@@ -136,7 +137,7 @@ function panelCard(p: PanelState): string {
   const body = p.error !== undefined
     ? `<div class="h-err">${icon("error", 16)}<span>The panel failed: ${esc(p.error)}. Open the tab to retry.</span></div>`
     : cardBody(p.summary!);
-  return `<button class="h-box h-mod${level === "error" ? " err" : ""}" data-go="panel:${esc(p.id)}"><div class="h-hd">${icon("panel")}${esc(p.title)}<span class="h-go">Open</span></div>${body}</button>`;
+  return `<button class="h-box h-mod${level === "error" ? " err" : ""}" data-go="panel:${esc(p.id)}"><div class="h-hd">${icon(p.icon ?? "panel")}${esc(p.title)}<span class="h-go">Open</span></div>${body}</button>`;
 }
 
 function systemCard(sys: System | null): string {

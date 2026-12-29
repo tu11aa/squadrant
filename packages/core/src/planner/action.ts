@@ -8,15 +8,16 @@ type Fields = Record<string, Kind>;
 const HARDNESS = ["hard", "easy"] as const;
 const SESSION = ["captain", "crew"] as const;
 const HORIZON = ["day", "week", "month"] as const;
-const MODE = ["manual", "patrol", "automatic"] as const;
+const MODE = ["manual", "automatic"] as const;
 const VERDICT = ["met", "partly", "not met"] as const;
 const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"] as const;
 
 /** Every action and its fields; a name ending in `?` is optional. */
 const SHAPES: Record<PlannerAction["type"], Fields> = {
-  "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string", "doneWhen?": "nullable-text", "unsure?": "unsure" },
+  "task.create": { title: "string", "text?": "text", "due?": "day", "difficulty?": HARDNESS, "why?": "string", "start?": "bool", "goal?": "string", "parent?": "string", "step?": "string", "doneWhen?": "nullable-text", "unsure?": "unsure", "ticket?": "nullable-line", "split?": "bool" },
   "task.edit": { id: "string", "title?": "string", "text?": "text", "difficulty?": HARDNESS, "step?": "nullable-line", "doneWhen?": "nullable-text", "unsure?": "unsure" },
   "task.attach": { id: "string", "url?": "string", "card?": "string", "path?": "string", "title?": "string" },
+  "task.merge": { id: "string", into: "string" },
   "task.judge": { id: "string", difficulty: HARDNESS, why: "string" },
   "task.start": { id: "string", "as?": SESSION },
   "task.retry": { id: "string" },

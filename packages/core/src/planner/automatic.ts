@@ -2,14 +2,16 @@
 import type { PlannerGoal, PlannerTask, PlannerWaiting } from "@squadrant/shared";
 import { hasEnded, inSetup, phaseOf } from "./board.js";
 import type { TaskView } from "./engine.js";
+import { planInReview, planStep } from "./plan-review.js";
 
 /** How often it answers one card before the operator has to look: a session that goes on asking does not get further. */
 export const MAX_ANSWERS = 3;
 export const AUTO_ANSWER = "Take the option you recommend, and go on.";
 /** t35: built on the planner's reading and finished: only the operator says if that is what they meant. */
-export const waitsForThem = (t: PlannerTask) => !!t.unsure && !!t.finished && !t.finishing;
+export const waitsForThem = (t: PlannerTask) => !!t.unsure && !!t.finished && !t.finishing && !t.more;
 
 export interface AutoInput {
+  now: number;
   /** The goals of one scope that may go, in the order of the run. */
   goals: PlannerGoal[];
   /** Every task of the scope. */
@@ -17,7 +19,7 @@ export interface AutoInput {
   view(t: PlannerTask): TaskView;
   automatic(project: string): boolean;
 }
-export type AutoStep = { project: string; task: string } & ({ do: "accept" | "answer" | "done" | "start" } | { do: "park"; reason: string });
+export type AutoStep = { project: string; task: string } & ({ do: "review" | "accept" | "answer" | "done" | "start" } | { do: "park"; reason: string });
 export interface AutoPlan {
   /** The first goal in which something can still move without the operator. Only its cards are started. */
   active?: PlannerGoal;
@@ -54,20 +56,22 @@ export function autoPlan(i: AutoInput): AutoPlan {
   return { ...(active ? { active } : {}), steps };
 }
 
-type Decision = { do: "accept" | "answer" | "done" } | { do: "park"; reason: string };
+type Decision = { do: "review" | "accept" | "answer" | "done" } | { do: "park"; reason: string };
 /** What a card that was started needs from the operator now, decided for them. What only a patrol can solve is not here. */
 function decide(t: PlannerTask, i: AutoInput): Decision | undefined {
   if (t.stage === "backlog" || inSetup(t)) return undefined;
   const w = i.view(t).waiting;
+  // Its review runs or is tried again: the card waits for nobody then.
+  if (!w && planInReview(t)) return planStep(t, i.now);
   const park = (reason: string): Decision => ({ do: "park", reason });
   // Its captain passed the question on and was told to do so only for what must wait.
   const kid = i.tasks.find((c) => c.project === t.project && c.parent === t.id && !hasEnded(c) && c.question?.for === "operator"
     && (t.operatorPrompt?.at ?? 0) <= (c.question.passedUpAt ?? c.question.askedAt));
   if (kid) return park(`its crew ${kid.id} "${kid.title}" asks: ${kid.question!.text}`);
-  const rules: Partial<Record<PlannerWaiting["kind"], () => Decision>> = {
+  const rules: Partial<Record<PlannerWaiting["kind"], () => Decision | undefined>> = {
     question: () => (t.question!.mustWait ? park(t.question!.text)
       : (t.autoAnswers ?? 0) >= MAX_ANSWERS ? park(`it asked again after ${MAX_ANSWERS} automatic answers: ${t.question!.text}`) : { do: "answer" }),
-    plan: () => ({ do: "accept" }),
+    plan: () => planStep(t, i.now),
     finished: () => ({ do: "done" }),
     "gave-up": () => park(`its session gave up: ${w!.text}`),
     workflow: () => park(w!.text),

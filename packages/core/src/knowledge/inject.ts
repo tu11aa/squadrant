@@ -195,6 +195,12 @@ export function isSystemPrompt(prompt: string): boolean {
   return /^(⚠|🗒|CREW [A-Z]|Another Claude session sent a message)/u.test(t) || t.includes("<cross-session-message");
 }
 
+/** Did a person type this prompt? squadrant's messages are framed, and Claude Code marks its own. */
+export function isTypedPrompt(prompt: string): boolean {
+  return !/^(📨|<cross-session-message|<task-notification|\[SYSTEM NOTIFICATION)/u.test(unwrapPeer(prompt))
+    && !prompt.trimStart().startsWith("Another Claude session sent a message");
+}
+
 /** Strip the claude peer preamble, the cross-session envelope open tag, and Claude Code's wrapper
  *  around a large paste (a pane delivery is a bracketed paste, #1124); returns the framed text. */
 function unwrapPeer(prompt: string): string {

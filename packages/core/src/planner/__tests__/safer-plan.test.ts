@@ -8,7 +8,7 @@ const UNSURE = { why: "w", reading: "r" };
 const FINISHED = { note: "n", at: 1, for: "operator" as const };
 function plan(tasks: PlannerTask[], safer = true, waiting: Record<string, "finished" | "question"> = {}) {
   const goal = { id: "g1", state: "open", run: { at: 1, place: 0, goAt: 1, ...(safer ? { saferSince: 1 } : {}), by: { role: "operator", via: "cli" } } } as unknown as PlannerGoal;
-  return autoPlan({ goals: [goal], tasks, automatic: () => true, view: (t) => ({ light: "idle", column: "progress", ...(waiting[t.id] ? { waiting: { kind: waiting[t.id], text: "x", since: 1 } } : {}) }) });
+  return autoPlan({ now: 1, goals: [goal], tasks, automatic: () => true, view: (t) => ({ light: "idle", column: "progress", ...(waiting[t.id] ? { waiting: { kind: waiting[t.id], text: "x", since: 1 } } : {}) }) });
 }
 const starts = (p: ReturnType<typeof plan>) => p.steps.filter((s) => s.do === "start").map((s) => s.task);
 

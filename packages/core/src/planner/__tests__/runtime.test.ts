@@ -11,11 +11,11 @@ import { crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
-function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
+function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-")), reopenAgainMs = 4) {
   const s = {
     root, now: WED, calls: [] as string[], operator: [] as string[], operatorTab: [] as (string | undefined)[], commander: [] as string[], morning: [] as string[], intoRole: [] as string[],
     activity: {} as Record<string, SessionActivity["activity"]>, activityAt: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>,
-    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
+    gate: undefined as Promise<void> | undefined, fail: {} as Partial<Record<"start" | "deliver" | "resume" | "end", string>>, hang: false, pr: "open" as "open" | "merged", issue: "open" as "open" | "closed", branchPr: undefined as "open" | "merged" | undefined, sessions: [] as ReturnType<PlannerHost["sessions"]>,
   };
   const step = async (what: "start" | "deliver" | "resume" | "close" | "pick" | "end", line: string) => {
     s.calls.push(line);
@@ -28,10 +28,11 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     start: (p, t) => step("start", `start ${t}`),
     resume: (p, t, m) => step("resume", `resume ${t}: ${m ?? ""}`),
     deliver: (p, t, from, text) => step("deliver", `deliver ${t}: ${text}`),
-    close: (p, t) => step("close", `close ${t}`),
+    close: async (p, t) => { await step("close", `close ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; },
     end: async (p, t) => { await step("end", `end ${t}`); s.activity[taskPaneKey(p, t)] = s.activity[`crew:crew-${t}`] = "ended"; return `Closed the session of ${t}`; },
     pick: (p, t, o) => step("pick", `pick ${t} ${o}`),
     prState: async () => s.pr,
+    issue: async (url) => { s.calls.push(`issue ${url}`); if (url.endsWith("/9")) throw new Error("no"); return { title: "The orders export", state: s.issue }; },
     prOf: async (cwd) => (s.branchPr && cwd === "/w/alpha/.worktrees/t1" ? { url: "https://github.com/x/y/pull/9", state: s.branchPr } : undefined),
     sessions: () => s.sessions,
     notice: async () => {},
@@ -45,7 +46,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-rt-"))) {
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.activityAt[k] ?? s.now } : undefined),
     bind: (k) => { s.activity[k] = "idle"; s.calls.push(`bind ${k}`); }, host: () => host, intoRole: (_p, t) => { s.intoRole.push(t); },
     toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, id, t) => { s.operator.push(t); s.operatorTab.push(id); }, morning: (_p, t) => { s.morning.push(t); },
-    crewTier: () => "alert_only", reopenAgainMs: 4,
+    crewTier: () => "alert_only", reopenAgainMs,
   });
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
   const act = async (a: object, by: object = OP) => { s.now += 1000; const r = planner.act("alpha", a, by); await flush(); return r; };
@@ -207,13 +208,12 @@ describe("starting", () => {
 describe("starting a card whose session was closed (#1325)", () => {
   const pane = taskPaneKey("alpha", "t1");
   /** In the backlog, its session closed; `s.activity` still says "ended" when it is started again. */
-  async function closedInBacklog() {
-    const a = setup();
+  async function closedInBacklog(reopenAgainMs?: number) {
+    const a = setup(undefined, reopenAgainMs);
     await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");
     a.s.activity[pane] = "idle";
-    await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick(); await a.tick();
-    a.s.activity[pane] = "ended";
-    await a.act({ type: "task.close-session", id: "t1" }); await a.tick();
+    await a.act({ type: "task.move", id: "t1", to: "backlog" }); await a.tick();
+    expect(a.s.calls.at(-1)).toBe("close t1");
     expect(a.task("t1")).toMatchObject({ column: "backlog", light: "closed" });
     a.s.calls.length = 0;
     return a;
@@ -276,7 +276,7 @@ describe("starting a card whose session was closed (#1325)", () => {
     await vi.waitFor(() => expect(a.task("t1").setup!.steps.find((x) => x.key === "start")).toMatchObject({ state: "failed", reason: "claude did not come up" }));
     expect(starts()).toBe(4);
     // one that works on the way is not a failure
-    const b = await closedInBacklog();
+    const b = await closedInBacklog(200); // time to mend it before the next try, also on a busy machine
     b.s.fail.start = "request timed out";
     await b.act({ type: "task.move", id: "t1", to: "planning" });
     delete b.s.fail.start;
@@ -286,11 +286,11 @@ describe("starting a card whose session was closed (#1325)", () => {
   });
 
   it("a dropped card is not reopened any more", async () => {
-    const a = await closedInBacklog();
+    const a = await closedInBacklog(200); // time to drop it before the next try, also on a busy machine
     a.s.fail.start = "claude did not come up";
     await a.act({ type: "task.move", id: "t1", to: "planning" });
     await a.act({ type: "task.drop", id: "t1" });
-    await new Promise((r) => { setTimeout(r, 40); });
+    await new Promise((r) => { setTimeout(r, 300); });
     expect(a.s.calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
   });
 });
@@ -402,15 +402,16 @@ describe("messages to a session", () => {
     expect(a.task("t1").messages.at(-1)!.state).toBe("delivered");
   });
 
-  it("a session asked to stop is stopped once its turn after the message has ended", async () => {
+  it("a session asked to stop is stopped and closed once its turn after the message has ended", async () => {
     const a = await running();
     await a.act({ type: "task.move", id: "t1", to: "backlog" });
     await a.tick(); await a.tick();
     expect(a.task("t1").facts).toContain("stopping");
+    expect(a.s.calls).not.toContain("close t1");
     a.s.activity[taskPaneKey("alpha", "t1")] = "idle";
     await a.tick();
-    expect(a.task("t1")).toMatchObject({ stage: "backlog", facts: [] });
-    expect(a.s.calls.some((c) => c.startsWith("close"))).toBe(false);
+    expect(a.task("t1")).toMatchObject({ stage: "backlog", facts: [], light: "closed" });
+    expect(a.s.calls.filter((c) => c === "close t1")).toHaveLength(1);
   });
 });
 
@@ -665,6 +666,20 @@ describe("the operator's day", () => {
     expect(a.s.morning[0]).toMatch(/carry over or let go\? \(1\)\n  g1 "Ship it"/);
   });
 
+  it("reads the GitHub tickets of open cards with the pull requests, each address once a round (#1327)", async () => {
+    const a = setup();
+    const gh = (n: number) => `https://github.com/x/y/issues/${n}`;
+    await a.act({ type: "task.create", title: "A", text: `${gh(1)} ${gh(9)} https://linear.app/acme/issue/ENG-4` });
+    await a.act({ type: "task.create", title: "B", text: gh(1) });
+    await a.act({ type: "task.create", title: "Over", text: gh(2) });
+    await a.act({ type: "task.done", id: "t3" });
+    await a.planner.checkPrs();
+    expect(a.s.calls.filter((c) => c.startsWith("issue"))).toEqual([`issue ${gh(1)}`, `issue ${gh(9)}`]);
+    expect(a.task("t2").tickets).toEqual([{ url: gh(1), key: "#1", title: "The orders export", state: "open" }]);
+    expect(a.task("t1").tickets?.map((k) => k.state)).toEqual(["open", undefined, undefined]);
+    a.s.issue = "closed"; await a.planner.checkPrs();
+    expect(a.task("t1").tickets?.[0].state).toBe("closed");
+  });
   it("says when a PR was merged and nobody reported", async () => {
     const a = setup();
     await a.act({ type: "task.create", title: "A", start: true, difficulty: "hard" }); await a.captainUp("t1");

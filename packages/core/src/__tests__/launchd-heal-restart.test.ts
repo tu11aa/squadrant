@@ -7,6 +7,8 @@
 // changed before reporting success.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+// Patrol's job follows the daemon's; its own launchctl calls are tested in @squadrant/patrol.
+vi.mock("@squadrant/patrol", () => ({ installPatrolJob: vi.fn(), removePatrolJob: vi.fn(), PATROL_LABEL: "com.squadrant.patrol" }));
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -257,6 +259,29 @@ describe("reregisterDaemon (#729 — heal daemon must never claim success on a n
     const verbs = vi.mocked(execFileSync).mock.calls
       .filter((c) => c[0] === "launchctl").map((c) => (c[1] as string[])[0]);
     expect(verbs).not.toContain("bootout");
+  });
+
+  // t47: like the log path, the priority is read only when the job is loaded.
+  it.each([["daemon (3)", true], ["interactive (4)", false]])("loaded with spawn type %s: boots out = %s", (type, reload) => {
+    const thisEntry = daemonEntryPath();
+    let printCalls = 0;
+    mockExecFileSync((cmd, args) => {
+      if (cmd === "which") throw new Error("not found");
+      if (cmd === "launchctl" && args[0] === "print") {
+        printCalls += 1;
+        return `\tstderr path = ${daemonLogPath()}\n\tspawn type = ${type}\n\tpid = ${printCalls === 1 ? 111 : 222}\n`;
+      }
+      if (cmd === "launchctl") return "";
+      return undefined;
+    });
+    stubMatchingPlist(thisEntry);
+
+    reregisterDaemon(process.execPath, { pollAttempts: 3, pollDelayMs: 1 });
+
+    const verbs = vi.mocked(execFileSync).mock.calls
+      .filter((c) => c[0] === "launchctl").map((c) => (c[1] as string[])[0]);
+    expect(verbs.includes("bootout")).toBe(reload);
+    if (reload) expect(verbs.indexOf("bootout")).toBeLessThan(verbs.indexOf("bootstrap"));
   });
 
   it("throws (never reports success) when the plist matches AND the pid does not change", () => {

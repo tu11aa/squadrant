@@ -17,6 +17,7 @@ import {
 import type { SyncHubResult } from "@squadrant/web";
 import { createWorkspacePanel, documentAt, documentsBy, revealFile } from "@squadrant/workspace-catalog";
 import { documentRoots } from "../lib/document-roots.js";
+import { patrolPanel } from "../lib/patrol-panel.js";
 import { sendRequest } from "@squadrant/core";
 import { runWorkspaceReconcile } from "../lib/workspace-tick.js";
 import { squadrantdCall } from "./crew-control.js";
@@ -91,7 +92,7 @@ export interface DashboardWebInput {
 }
 
 /** Module panels shown by `dashboard --web`, one tab each. */
-const PANELS: DashboardPanel[] = [createWorkspacePanel(() => runWorkspaceReconcile(CLI), documentRoots), createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy, documentAt, reveal: revealFile })];
+const PANELS: DashboardPanel[] = [createWorkspacePanel(() => runWorkspaceReconcile(CLI), documentRoots), createPlannerPanel({ call: (req) => sendRequest(SOCK, req, req.kind === "planner-tab" ? 25_000 : undefined), documentsBy, documentAt, reveal: revealFile }), patrolPanel({ cliBin: CLI, reveal: revealFile })];
 
 /**
  * Start the localhost-only observability web dashboard. Separate process from

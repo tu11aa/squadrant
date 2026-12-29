@@ -1,30 +1,67 @@
 // t35: `squadrant task review`, the step before review: a fresh agent without a tab reads the card and the diff.
+// t57: the same agent reads a plan before automatic mode accepts it.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runHeadless } from "@squadrant/agents";
-import { answerText, notMade, reviewPrompt, reviewResult, type TaskReviewResult } from "@squadrant/core";
-import { loadConfig, resolveRoleEnv, type PlannerCard } from "@squadrant/shared";
+import { answerText, cardDigest, notMade, planReviewPrompt, planReviewResult, readCrewResumeInfo, type PlanReviewResult, reviewedBy, reviewerFor, type ReviewBefore, reviewPrompt, reviewResult, splitDiff, stillPassed, type TaskReviewResult } from "@squadrant/core";
+import { loadConfig, resolveRoleEnv, type PlannerCard, type PlannerLastReview, type RoleAssignment, type SquadrantConfig } from "@squadrant/shared";
 import { plannerBoard } from "./planner-client.js";
 
 /** Under the step's 20 minutes, so that the step says why it stopped. */
 const AGENT_MS = 18 * 60_000;
+/** That many agents read one large diff at the same time; a larger one is not reviewed. */
+const MAX_PARTS = 8;
 
 export interface ReviewDeps {
   env: NodeJS.ProcessEnv;
   cwd: string;
   card(project: string, id: string): Promise<PlannerCard | undefined>;
+  /** The words of the card's goal. */
+  goal(project: string, id: string): Promise<string | undefined>;
+  defaults(): SquadrantConfig["defaults"];
+  /** What a crew was started with, as far as it was recorded. */
+  crewStart(project: string, crewTaskId: string): Pick<RoleAssignment, "model" | "backend"> | undefined;
   timeoutMs?: number;
 }
-const real = (): ReviewDeps => ({ env: process.env, cwd: process.cwd(), card: async (p, id) => (await plannerBoard([p])).tasks.find((t) => t.id === id) });
+const real = (): ReviewDeps => ({ env: process.env, cwd: process.cwd(), card: async (p, id) => (await plannerBoard([p])).tasks.find((t) => t.id === id), goal: async (p, id) => (await plannerBoard([p])).goals.find((g) => g.id === id)?.text, defaults: () => loadConfig().defaults, crewStart: (p, id) => readCrewResumeInfo(p, id) });
 
-function diffOf(cwd: string, base: string, sha: string): string {
-  const git = (...a: string[]) => execFileSync("git", ["-C", cwd, ...a], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+/** The agent and model of the session that holds the card, as far as squadrant knows them. */
+function builderOf(t: PlannerCard, project: string, d: ReviewDeps): RoleAssignment | undefined {
+  const h = t.holder;
+  if (!h) return undefined;
+  const { roles, models } = d.defaults();
+  const configured = h.role === "captain" ? roles?.captain : h.role === "crew" ? roles?.crew : undefined;
+  const role = configured?.agent === h.agent ? configured : undefined;
+  const crew = h.crewTaskId ? d.crewStart(project, h.crewTaskId) : undefined;
+  // Only a captain is sure to run its role's model: a crew can be given another, and not every one records it.
+  const model = crew?.model ?? h.model ?? (h.role === "captain" ? role?.model ?? models?.captain : undefined);
+  const backend = crew?.backend ?? role?.backend;
+  return { agent: h.agent, ...(model ? { model } : {}), ...(backend ? { backend } : {}), ...(role?.env ? { env: role.env } : {}) };
+}
+
+/**
+ * What the review reads. The whole work; or, when an earlier review read it up to a commit that is still in the branch,
+ * only the files of this work that changed since (t65). After a rebase that commit is gone, and everything is read again.
+ */
+function diffOf(cwd: string, base: string, sha: string, last: PlannerLastReview | undefined, card: string): { diff: string; before?: ReviewBefore } {
+  const run = (dir: string, a: string[]) => execFileSync("git", ["-C", dir, "-c", "core.quotepath=off", "--literal-pathspecs", ...a], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  const root = run(cwd, ["rev-parse", "--show-toplevel"]).trim(); // paths are named from here
+  const git = (...a: string[]) => run(root, a);
+  const diff = (range: string, files: string[] = []) => git("diff", "--src-prefix=a/", "--dst-prefix=b/", range, ...(files.length ? ["--", ...files] : []));
+  const names = (range: string) => git("diff", "--name-only", "--no-renames", "-z", range).split("\0").filter(Boolean);
   // The base as the remote has it, when there is one.
   let ref = base;
   try { git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`); ref = `origin/${base}`; } catch { /* no remote */ }
-  return git("diff", `${ref}...${sha}`);
+  try { if (last) git("merge-base", "--is-ancestor", last.sha, sha); } catch { last = undefined; }
+  if (!last) return { diff: diff(`${ref}...${sha}`) };
+  const own = new Set(names(`${ref}...${sha}`));
+  const files = names(`${last.sha}..${sha}`).filter((f) => own.has(f));
+  return {
+    diff: files.length ? diff(`${last.sha}..${sha}`, files) : "",
+    before: { sha: last.sha, findings: last.findings, notes: last.notes, gone: names(`${ref}...${last.sha}`).filter((f) => !own.has(f)), cardChanged: last.card !== card },
+  };
 }
 
 /** The plan note and the file it names. */
@@ -36,9 +73,7 @@ function planOf(t: PlannerCard): string | undefined {
   return [t.plan.note, file].filter(Boolean).join("\n\n") || undefined;
 }
 
-async function ask(prompt: string, d: ReviewDeps): Promise<string> {
-  const roles = loadConfig().defaults.roles;
-  const role = roles?.reviewer ?? roles?.crew ?? { agent: "claude" };
+async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps, stop?: AbortSignal): Promise<string> {
   // The reviewer is nobody in squadrant: no task, no crew, no role.
   const env = { ...Object.fromEntries(Object.entries(d.env).filter(([k]) => !k.startsWith("SQUADRANT_"))), ...resolveRoleEnv(role.env) };
   let answer: string | undefined, failed: string | undefined;
@@ -50,10 +85,33 @@ async function ask(prompt: string, d: ReviewDeps): Promise<string> {
   });
   let late = false;
   const timer = setTimeout(() => { late = true; run.kill(); }, d.timeoutMs ?? AGENT_MS);
-  try { await run.result; } finally { clearTimeout(timer); }
+  const end = () => { run.kill(); };
+  stop?.addEventListener("abort", end, { once: true });
+  try { await run.result; } finally { clearTimeout(timer); stop?.removeEventListener("abort", end); }
   if (late) throw new Error(`${role.agent} did not answer in ${Math.round((d.timeoutMs ?? AGENT_MS) / 60_000)} minutes`);
   if (failed !== undefined || answer === undefined) throw new Error(`${role.agent} did not answer: ${(failed ?? "no output").slice(-200)}`);
   return answer;
+}
+
+const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided });
+/** One fresh agent per prompt, at the same time. When one gives no answer, the others are ended too. */
+async function review(prompts: string[], t: PlannerCard, project: string, d: ReviewDeps): Promise<{ answers: string[]; by: string }> {
+  const builder = builderOf(t, project, d);
+  const role = reviewerFor(d.defaults().roles, builder);
+  const stop = new AbortController();
+  try {
+    return { answers: await Promise.all(prompts.map(async (p) => answerText(await ask(p, role, d, stop.signal)))), by: reviewedBy(role, builder) };
+  } finally { stop.abort(); }
+}
+
+/** The plan that waits on a card, read by a fresh agent in the folder its session works in. */
+export async function planReview(project: string, id: string, d: ReviewDeps = real()): Promise<PlanReviewResult> {
+  const t = await d.card(project, id);
+  if (!t?.plan) throw new Error(`${id} has no plan that waits`);
+  const goal = t.goalId ? await d.goal(project, t.goalId) : undefined;
+  const plan = [planOf(t), t.plan.handoff && `Handoff to the building: ${t.plan.handoff}`].filter(Boolean).join("\n\n");
+  const { answers, by } = await review([planReviewPrompt({ card: { ...cardOf(t), plan }, ...(goal ? { goal } : {}), ...(t.planReview?.findings ? { before: t.planReview.findings } : {}), tag: randomBytes(6).toString("hex") })], t, project, d);
+  return planReviewResult(answers[0], by);
 }
 
 export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResult> {
@@ -62,10 +120,18 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
   try {
     const t = await d.card(project, id);
     if (!t) return notMade(`there is no task ${id} in ${project}`);
-    const diff = diffOf(d.cwd, base, sha);
-    const plan = planOf(t);
-    const prompt = reviewPrompt({ card: { id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, plan, decided: t.decided }, diff, base, tag: randomBytes(6).toString("hex") });
-    return reviewResult(answerText(await ask(prompt, d)));
+    const digest = cardDigest(t);
+    const { diff, before } = diffOf(d.cwd, base, sha, t.lastReview, digest);
+    if (before && !diff && !before.gone.length && !before.findings.length && !before.cardChanged) return stillPassed(before, digest);
+    const parts = splitDiff(diff);
+    if (parts.length > MAX_PARTS) return notMade(`the diff is too large, ${diff.length} characters in ${parts.length} parts, and at most ${MAX_PARTS} are read. Split the work, or ask the operator`);
+    const card = { ...cardOf(t), plan: planOf(t) };
+    const prompts = parts.map((p, i) => reviewPrompt({
+      card, diff: p.diff, base, tag: randomBytes(6).toString("hex"), ...(before ? { before } : {}),
+      ...(parts.length > 1 ? { part: { n: i + 1, of: parts.length, others: parts.flatMap((o) => (o === p ? [] : o.files)) } } : {}),
+    }));
+    const { answers, by } = await review(prompts, t, project, d);
+    return reviewResult(answers, by, digest);
   } catch (e) {
     return notMade((e as Error).message);
   }

@@ -4,7 +4,7 @@ import {
   rmSync, statSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { TERMINAL_STATES } from "@squadrant/shared";
+import { reportFault, TERMINAL_STATES } from "@squadrant/shared";
 import type { TaskRecord } from "@squadrant/shared";
 
 export interface Store {
@@ -50,6 +50,9 @@ function isTaskRecord(r: unknown): r is TaskRecord {
     && typeof rec.project === "string" && rec.project.length > 0;
 }
 
+/** Told once by each process, not on every read. */
+const damaged = new Set<string>();
+
 export function createStore(root: string): Store {
   const rootResolved = resolve(root);
 
@@ -72,7 +75,8 @@ export function createStore(root: string): Store {
     if (!existsSync(f)) return undefined;
     try {
       return JSON.parse(readFileSync(f, "utf-8")) as TaskRecord;
-    } catch {
+    } catch (error) {
+      if (!damaged.has(f)) { damaged.add(f); reportFault({ area: "crews", what: "a damaged crew record could not be read", error, project, task: id, first: true }, { stateRoot: root }); }
       return undefined; // corrupt file: caller handles (Task 6)
     }
   };

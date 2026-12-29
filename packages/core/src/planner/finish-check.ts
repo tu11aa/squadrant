@@ -16,6 +16,8 @@ export interface FinishInput {
   root: string;
   /** A captain's crew: the live check and the pull request are its captain's. */
   child: boolean;
+  /** t57: the card is the live check of its goal: what it saw counts, whatever lies in its worktree. */
+  checksGoal?: boolean;
   claim: PlannerClaim;
   policy: VerifyGatePolicy;
   /** Does the project run steps of its own, before review or at Done? Only then is a pull request's text needed. `base`: what its file names. */
@@ -76,6 +78,13 @@ export async function movedSince(c: PlannerCheck, o: { commits?: boolean } = {})
   return !files ? "git could not read it" : files.length ? "it has files that are not committed" : undefined;
 }
 
+/** #1318: is there work that the check did not see? Git that cannot be read says nothing. */
+export async function workChanged(c: PlannerCheck): Promise<boolean> {
+  if (!c.sha || !existsSync(c.cwd)) return false;
+  const [sha, files] = await Promise.all([git(c.cwd, "rev-parse", "HEAD"), uncommitted(c.cwd)]);
+  return (!!sha && sha !== c.sha) || !!files?.length;
+}
+
 /** What the base and the branch both changed. `ref`: the base as it was merged, the remote's when there is one. */
 export interface Conflict { ref: string; files: string[] }
 
@@ -111,9 +120,23 @@ function writtenAt(path: string): number {
   return Math.max(st.mtimeMs, ...readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => statSync(join(path, e.name)).mtimeMs));
 }
 
+/** Why a report is not taken: everything that is missing, for the session and for the card. */
+export class NotFinished extends Error {
+  constructor(readonly missing: string[]) { super(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`); }
+}
+
+const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
+const notThere = (path: string) => `The live check ${path} does not exist.`;
+
 export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const { claim } = i;
   const cwd = claim.worktree ? resolve(claim.worktree) : i.cwd ?? i.root;
+  if (i.checksGoal) {
+    const path = claim.liveCheck && resolve(cwd, claim.liveCheck);
+    if (path && !existsSync(path)) throw new NotFinished([notThere(path)]);
+    if (!path && !claim.noLiveCheck) throw new NotFinished([NO_LIVE_CHECK]);
+    return { at: i.now, code: false, cwd, ...(path ? { liveCheck: path } : { noLiveCheck: claim.noLiveCheck }) };
+  }
   if (claim.worktree) {
     const [mine, its] = await Promise.all([i.root, cwd].map((d) => git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")));
     if (!its || its !== mine) throw new Error(`refused: ${cwd} is no worktree of this project`);
@@ -127,7 +150,7 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const onShared = !detached && await shared(top, branch, base?.name);
   // What lies in the project's own checkout may be anyone's: files, and commits on a branch that others use too.
   const ahead = base ? base.ahead : 1;
-  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top };
+  if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top, ...(own ? { sha } : {}) };
 
   const missing: string[] = [];
   if (!files) missing.push("git could not read the worktree.");
@@ -149,14 +172,14 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   if (!i.child) {
     if (claim.liveCheck) {
       const path = resolve(top, claim.liveCheck);
-      if (!existsSync(path)) missing.push(`The live check ${path} does not exist.`);
+      if (!existsSync(path)) missing.push(notThere(path));
       else {
         check.liveCheck = path;
         const committed = Number(await git(top, "log", "-1", "--format=%ct")) * 1000;
         if (committed > writtenAt(path) + 1000) check.liveCheckOlder = true;
       }
     } else if (claim.noLiveCheck) check.noLiveCheck = claim.noLiveCheck;
-    else missing.push("No live check. Run the changed product and pass the folder or report of that run as liveCheck. If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.");
+    else missing.push(NO_LIVE_CHECK);
 
     let pr: PrFacts | undefined;
     try { pr = await i.prOf(top); } catch (e) { if (!i.pre) missing.push(`${(e as Error).message}. Try again in a moment.`); }
@@ -176,6 +199,6 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
       else if (existsSync(path)) missing.push(`The pull request text ${path} has no title in its first line.`);
     } else if (i.workflow && !open && !(pr?.state === "merged" && pr.head === sha)) missing.push("No text for the pull request. Write a file with the title in the first line and the body below it, outside the worktree, and pass it as prText. Other people may read it.");
   }
-  if (missing.length) throw new Error(`Not recorded as finished yet:\n${missing.map((m) => `- ${m}`).join("\n")}\nThen report finished again.`);
+  if (missing.length) throw new NotFinished(missing);
   return check;
 }

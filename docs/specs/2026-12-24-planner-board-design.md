@@ -29,6 +29,7 @@ No front-end framework and no build step: the page is one HTML document with its
 | Decision | Instead of |
 |---|---|
 | The page keeps no stage, holder or goal state. It asks every 2 seconds with a mark of what it has and gets nothing while nothing changed | a second store, or a push channel from the daemon |
+| After a dashboard update an open tab loads the new page by itself. While anything is open or typed it says "New version" and waits (each read names the page's build) | a reload button, which would drop typed text |
 | A redraw patches the page in place, by key. The drawer, typed text, focus and scroll stay; while a card is dragged nothing is redrawn | replacing the HTML, which loses all of them |
 | A refused move is sent to the door and its own sentence is shown. The page only colours the column while dragging | the rules a second time in the page |
 | The board's filter starts on "Everything" | "This week": most tasks have no due date, and running work would be invisible at first sight |
@@ -49,9 +50,11 @@ No front-end framework and no build step: the page is one HTML document with its
 | The settings and the report are read when they are looked at, not with every read of the board | a board that carries a file and a report nobody looks at |
 | An edited `done.yaml` is checked before it can be saved, and saved only over the text it was edited from | writing over a change made by hand or by a session meanwhile |
 | A search pauses every filter and looks at number and title only (t36) | filtering inside the filters: a card asked for by number would stay hidden |
+| A goal opens in the drawer (t64): one Save for text, period and last day; its cards are linked and taken off at once, with Undo | saving each field by itself: every change is a message to each session at work on the goal. The old form in the side bar had no room for the cards |
+| The live check is a link on the card and on the goal (t64), given by the page's server only when the file is there | leaving it under Documents in the drawer: three clicks, and the operator looks for it on every finished card |
 
 ## Not here
 
-- What happens while a session and the board disagree. The operator's move is saved, the session gets an ordinary message, the card shows if it arrived. The rest is a design of its own.
+- What happens while a session and the board disagree. The operator's move is saved, the session gets an ordinary message, the card shows if it arrived. The rest is [a design of its own](2026-12-28-agents-and-board-in-step-design.md).
 - Starting the dashboard with the daemon.
 - More than one user.

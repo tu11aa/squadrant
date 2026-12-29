@@ -1,4 +1,4 @@
-// t35: the Settings and Report views, the mode button and the marks of automatic mode, on a played page.
+// t35: the Settings view, the mode button and the marks of automatic mode, on a played page.
 import { describe, expect, it } from "vitest";
 import { DRAWER_RESIZE_SCRIPT, PLANNER_MOVES, PLANNER_STAYS } from "@squadrant/shared";
 import { CARD_SCRIPT } from "../planner/client-cards.js";
@@ -13,7 +13,9 @@ const goal = (id: string, o: object = {}) => ({ id, scope: "group:shop", text: `
 const FILE = { path: "/docs/alpha/done.yaml", text: "done:\n  - run: x\n", pre: [], done: [{ name: "x" }] };
 const SETS = { settings: { sessions: 3, waitMinutes: 15, keepAwake: true, patrolMinutes: 30 }, mac: true, power: { onBattery: false, percent: 90 }, file: FILE };
 
-function page(o: { projects?: object[]; tasks?: object[]; goals?: object[]; more?: object; sets?: object; report?: object; reply?: (a: Any) => object } = {}) {
+const WHERE = { at: NOW, rows: [{ what: "Merged", has: 2, of: 2, state: "yes", says: "In develop: t1, t2." }, { what: "In a build", has: 1, of: 2, state: "part", says: "In v1: t1." }, { what: "Running on this machine", has: 0, of: 2, state: "unknown", says: "Not known." }] };
+
+function page(o: { projects?: object[]; tasks?: object[]; goals?: object[]; more?: object; sets?: object; reply?: (a: Any) => object } = {}) {
   const board = { at: NOW, today: "2026-12-24", projects: o.projects ?? [{ name: "alpha", scope: "group:shop", commander: "idle" }], tasks: o.tasks ?? [], goals: o.goals ?? [], loose: [], ...o.more };
   const el = (x: object = {}): Any => ({ childNodes: [], focus() {}, ...x });
   const els: Record<string, Any> = { pl: el(), layer: el(), toast: el({ appendChild() {} }), data: el({ textContent: JSON.stringify({ mark: "1", data: { board, events: [], ends: {}, starts: {} } }) }) };
@@ -24,7 +26,7 @@ function page(o: { projects?: object[]; tasks?: object[]; goals?: object[]; more
   const fetch = (path: string, q?: Any) => {
     if (path === "act") { const b = JSON.parse(q.body); sent.push(b.action === "do" ? b.input : { [b.action]: b.input }); return json(o.reply?.(b) ?? { ok: true, message: "ok" }); }
     asked.push(path);
-    return json(path.startsWith("settings/") ? sets : path.startsWith("report/") ? o.report ?? { run: null } : { mark: "1" });
+    return json(path.startsWith("settings/") ? sets : { mark: "1" });
   };
   const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
   const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,render,setView,setMode,XACTS,setNum,goalAt};`)(...Object.values(env)) as Any;
@@ -51,10 +53,11 @@ describe("the switch beside the title", () => {
 
 describe("the mode", () => {
   it("is set for the shown project, and a click on the one that is on does nothing", async () => {
-    const x = page({ projects: [{ name: "alpha", scope: "group:shop", commander: "idle" }, { name: "beta", scope: "group:shop", commander: "idle", mode: { is: "patrol", at: 1, by: {} } }] });
+    const x = page({ projects: [{ name: "alpha", scope: "group:shop", commander: "idle" }, { name: "beta", scope: "group:shop", commander: "idle", mode: { is: "automatic", at: 1, by: {} } }] });
     await x.open(); x.P.setMode("manual"); expect(x.sent).toEqual([]);
-    x.P.S.setp = "beta"; x.P.render(); expect(x.part("mode")).toMatch(/class="mode on"[^>]*data-mode="patrol"/);
-    x.P.setMode("automatic"); await x.rest(); expect(x.sent).toEqual([{ project: "beta", action: { type: "mode.set", mode: "automatic" } }]);
+    x.P.S.setp = "beta"; x.P.render(); expect(x.part("mode")).toMatch(/class="mode on"[^>]*data-mode="automatic"/);
+    expect(x.part("mode")).not.toContain('data-mode="patrol"');
+    x.P.setMode("manual"); await x.rest(); expect(x.sent).toEqual([{ project: "beta", action: { type: "mode.set", mode: "manual" } }]);
   });
   it("offers the review step when Automatic is refused for the want of one, and switches on after it", async () => {
     let has = false;
@@ -109,12 +112,17 @@ describe("the numbers", () => {
   });
 });
 
-describe("the patrol", () => {
-  it("runs on a click, not on Manual, and shows the last one", async () => {
-    const x = page(); await x.open(); expect(x.part("patrol")).toMatch(/off[^]*data-xact="patrol"[^>]* disabled/);
-    const y = page({ projects: [{ name: "alpha", scope: "group:shop", commander: "idle", mode: { is: "patrol", at: 1, by: {} } }], more: { patrol: { alpha: { at: NOW, next: NOW + 1_800_000, last: { found: 2, repaired: 1, left: [{ task: "t7", cause: "dialog", says: "a dialog is <open>" }] } } } } });
-    await y.open(); expect(y.part("patrol")).toMatch(/Last patrol: [^]*2 findings[^]*next at[^]*t7[^]*a dialog is &lt;open&gt;/);
-    y.P.XACTS.patrol(); await y.rest(); expect(y.sent[0].action).toEqual({ type: "patrol.run" });
+describe("Patrol", () => {
+  it("has a tab of its own: the settings say whether it is on and lead there", async () => {
+    const x = page(); await x.open();
+    expect(x.part("patrol")).toMatch(/>on<\/span>[^]*data-xact="openpatrol"/);
+    expect(x.part("patrol")).not.toMatch(/Run now|Every/);
+    const y = page({ more: { patrolOff: true } }); await y.open(); expect(y.part("patrol")).toContain(">off</span>");
+  });
+  it("is what Automatic needs: the refusal says so", async () => {
+    const x = page({ more: { patrolOff: true }, reply: () => ({ ok: false, message: "Automatic needs Patrol on, and Patrol is off." }) });
+    await x.open(); x.P.setMode("automatic"); await x.rest();
+    expect(x.part("mode")).toMatch(/Automatic needs Patrol[^]*data-xact="openpatrol"[^]*Stay on Manual/);
   });
 });
 
@@ -136,12 +144,16 @@ describe("done.yaml", () => {
   it("names the reason when the file cannot be used", async () => { const x = page({ sets: { file: { ...FILE, error: "done.yaml: it lists <no> steps" } } }); await x.open(); expect(x.part("done")).toMatch(/cannot be used[^]*lists &lt;no&gt; steps/); });
 });
 
-describe("the report", () => {
-  it("says so when there was no run, and lists one per goal", async () => {
-    const x = page(); await x.open("report"); expect(x.html()).toContain("There was no run yet");
-    const it1 = { project: "alpha", id: "t1", title: "card <1>" };
-    const y = page({ tasks: [card("t1")], report: { run: { scope: "group:shop", project: "alpha", startedAt: NOW - 1000, endedAt: NOW, report: "/r.md" }, pauses: [], goals: [{ id: "g1", text: "goal", state: "open", done: [{ ...it1, pr: { url: "https://x/pull/1", number: 1, state: "merged" }, did: "Merge" }], decided: [{ ...it1, choice: "Colour", picked: "blue", why: "best", undo: "one line" }], waits: [], rest: [], unchecked: [{ ...it1, says: "no live check" }], check: { verdict: "partly", text: "half" } }] } });
-    await y.open("report"); const h = y.html();
-    expect(h).toMatch(/<b>1<\/b><span>card done<\/span>[^]*<b>1<\/b><span>choice made for you/); expect(h).toMatch(/card &lt;1&gt;[^]*#1 merged[^]*Merge/); expect(h).toMatch(/Picked<\/dt><dd>blue[^]*Undo<\/dt><dd>one line/); expect(h).toMatch(/partly[^]*half/); expect(h).toContain("The goal is not marked reached: that is yours.");
+describe("the goal on the board (t57)", () => {
+  it("shows where its work is beside 'Mark reached', and nothing when it was never looked up", () => {
+    const run = { at: 1, place: 0, goAt: 1, by: {} };
+    const x = page({ goals: [goal("g1", { allDone: true, done: 1, run: { ...run, where: WHERE } }), goal("g2", { run })] });
+    expect(x.html()).toMatch(/class="gw"[^]*merged 2\/2[^]*in a build 1\/2[^]*runs here \?[^]*Mark reached/);
+    expect(x.html().match(/class="gw"/g)).toHaveLength(1);
+  });
+  it("a plan that is being read says so and does not ask for a yes", () => {
+    const t = card("t1", { stage: "planning", column: "planning", light: "idle", plan: { note: "x", at: 5 }, planReview: { plan: 5, state: "running", at: 6, failed: 0, missed: 0 } });
+    expect(page({ tasks: [t] }).html()).toContain("Plan in review");
+    expect(page({ tasks: [{ ...t, planReview: undefined }] }).html()).not.toContain("Plan in review");
   });
 });

@@ -1,11 +1,14 @@
 // t35: carries out what automatic.ts decides, keeps the record of the run, and holds starts back when the machine or
 // the model API cannot take more. Everything it changes goes through the door, as the daemon and marked automatic.
-import type { PlannerAction, PlannerGoal, PlannerGoalView, PlannerRunReport, PlannerRunView, PlannerSettings, PlannerTask, SessionLight } from "@squadrant/shared";
+import { existsSync } from "node:fs";
+import { reportFault, type PlannerAction, type PlannerGoal, type PlannerGoalView, type PlannerRunHistory, type PlannerRunReport, type PlannerRunView, type PlannerSettings, type PlannerTask, type SessionLight } from "@squadrant/shared";
 import { AUTO_ANSWER, autoPlan, type AutoStep } from "./automatic.js";
 import { hasEnded, inSetup, phaseOf } from "./board.js";
+import { addDays, dayOf } from "./days.js";
 import type { TaskView } from "./engine.js";
+import { reviewOf, type PlanReviewResult } from "./plan-review.js";
 import type { Power, PowerState } from "./power.js";
-import { reportData, writeRunReport, type ReportInput } from "./report.js";
+import { reportData, reportShort, runReportPath, runRow, sinceEnd, writeRunReport, type ReportInput } from "./report.js";
 import type { PlannerRunRecord, PlannerStore } from "./store.js";
 
 export interface AutoRunDeps {
@@ -25,6 +28,13 @@ export interface AutoRunDeps {
   saferRuns(project: string, goalId: string): PlannerGoal | undefined;
   noPlan(project: string, goalId: string): void;
   checkAsked(project: string, goalId: string): void;
+  /** t57: a fresh agent reads the plan of this card. Rejects when none could be asked. */
+  reviewPlan(t: PlannerTask, stop: AbortSignal): Promise<PlanReviewResult>;
+  planReviewing(project: string, id: string): void;
+  planReviewed(project: string, id: string, plan: number, r: PlanReviewResult): void;
+  planReviewOff(project: string, id: string): void;
+  /** All work of the goal is done: make the card that checks it live as a whole. */
+  checkGoalLive(project: string, goalId: string, c: { title: string; text: string; doneWhen: string; step: string }): void;
   askCommander(project: string, text: string): void;
   power?: Power;
   toOperator(project: string, task: string | undefined, text: string): void;
@@ -34,24 +44,52 @@ const API_WITHIN_MS = 10 * 60_000;
 const API_PAUSE_MS = 30 * 60_000;
 const POWER_EVERY_MS = 60_000;
 const LOW_BATTERY = 20;
+/** Today and the 29 days before it. */
+const REPORT_DAYS = 30;
 /** Of the session itself, not of the API: a longer pause changes nothing about these. */
 const ITS_OWN = /invalid_request|max_output_tokens/i;
 /** "stalled": a crew that is some minutes in one command, a test run for example. */
 const AT_WORK: readonly SessionLight[] = ["starting", "working", "stalled"];
 
+/** The work of a goal; the card that checks it live as a whole is not part of it. */
+const workOf = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped" && !t.checksGoal);
+const basesOf = (cards: PlannerTask[]) => [...new Set(cards.flatMap((t) => t.finished?.check?.base ?? []))].join(", ") || "the project's default branch";
+/** Where the code of a card is, as the records say it. */
+const codeOf = (t: PlannerTask): string => {
+  const branch = t.finished?.check?.branch;
+  return t.pr?.state === "merged" ? `merged (${t.pr.url})` : branch ? `on branch ${branch}${t.pr ? `, ${t.pr.url}` : ""}, not known to be merged` : "without code of its own";
+};
+
+/** The card for the one live check of a goal. */
+export function liveCheckCard(g: PlannerGoal, cards: PlannerTask[], project: string): { title: string; text: string; doneWhen: string; step: string } {
+  const line = (t: PlannerTask) => `- ${t.project === project ? "" : `${t.project}/`}${t.id} "${t.title}": ${codeOf(t)}.${t.doneWhen ? ` Done when: ${t.doneWhen}` : ""}${t.finished?.check?.liveCheck ? ` Its own live check: ${t.finished.check.liveCheck}` : ""}`;
+  return {
+    title: `Live check of the whole goal ${g.id}`,
+    step: String(Math.max(0, ...cards.map((t) => phaseOf(t) ?? 0)) + 1),
+    doneWhen: "Every \"done when\" line of the goal's cards was tried on the running product, with all of them in it, and the report says which hold and which do not, with evidence.",
+    text: [
+      `All cards of the goal "${g.text}" [${g.id}] are done. Each was checked alone; you check them together, on the running product. Automatic mode made this card.`,
+      "", ...cards.map(line), "",
+      `Your worktree was cut from ${basesOf(cards)}. First make sure that the work of every card is in it (git fetch, git log). Merge a branch that is missing into your worktree, locally, and say so in the report.`,
+      "Then run the product from this worktree, isolated from the one that is in use, the way this project does its live checks (skill squadrant:live-check). Try every \"done when\" line, and what the cards do to each other.",
+      "Change no code, push nothing and open no pull request. For each defect you find file a card (look first if there is one) and name it in the report.",
+      "Save the evidence outside the worktree: ask 'squadrant workspace new --kind live-check' for the place. Report finished with it, also when something does not hold: squadrant crew signal done \"<which lines hold, which do not>\" --live-check <folder or report>. When nothing can be run here, say why with --live-check-skipped \"<reason>\".",
+    ].join("\n"),
+  };
+}
+
 /** What the commander is asked: the goal, the "done when" lines, and where the work is. */
 function checkAsk(g: PlannerGoal, cards: PlannerTask[], project: string): string {
   const line = (t: PlannerTask) => {
-    const branch = t.finished?.check?.branch;
-    const where = t.pr?.state === "merged" ? `merged (${t.pr.url})` : branch ? `on branch ${branch}${t.pr ? `, ${t.pr.url}` : ""}, not known to be merged` : "without code of its own";
+    const where = codeOf(t);
+    const live = t.checksGoal && t.finished ? ` It says: ${t.finished.note}${t.finished.check?.liveCheck ? ` (${t.finished.check.liveCheck})` : ""}` : "";
     const state = t.stage === "done" ? "done" : t.finished ? "built, waits for the operator" : "not finished";
-    return `- ${t.project === project ? "" : `${t.project}/`}${t.id} "${t.title}": ${state}, ${where}.${t.doneWhen ? ` Done when: ${t.doneWhen}` : ""}`;
+    return `- ${t.project === project ? "" : `${t.project}/`}${t.id} "${t.title}": ${state}, ${where}.${live || (t.doneWhen ? ` Done when: ${t.doneWhen}` : "")}`;
   };
-  const bases = [...new Set(cards.flatMap((t) => t.finished?.check?.base ?? []))];
   return [
     `Goal check for "${g.text}" [${g.id}]: nothing in it can move any more. Start a subagent that checks the combined result against the goal and the "done when" lines. It reads; it changes nothing.`,
     ...cards.map(line),
-    `Base branch: ${bases.join(", ") || "the project's default branch"}. Where a card is not merged, read its branch.`,
+    `Base branch: ${basesOf(cards)}. Where a card is not merged, read its branch. Whether it is merged, in a build and running here is looked up by squadrant and shown beside your answer; do not judge that.`,
     `Report what it found with planner_do, action {"type":"goal.check","id":"${g.id}","verdict":"met" or "partly" or "not met","text":"what is missing, or why it is met"}. Do not mark the goal reached: that is the operator's.`,
   ].join("\n");
 }
@@ -124,6 +162,7 @@ export function createAutoRun(deps: AutoRunDeps) {
   function actionOf(s: AutoStep): PlannerAction {
     const t = store.get(s.project, s.task)!;
     switch (s.do) {
+      case "review": throw new Error("a review is not an action"); // carry() starts it
       case "accept": return { type: "task.accept-plan", id: t.id };
       case "answer": return { type: "task.answer", id: t.id, text: AUTO_ANSWER, ...(t.question ? { askedAt: t.question.askedAt } : {}) };
       case "park": return { type: "task.park", id: t.id, reason: s.reason };
@@ -134,13 +173,44 @@ export function createAutoRun(deps: AutoRunDeps) {
       case "start": return { type: "task.start", id: t.id, ...(t.difficulty || (t.holder && t.holder.role !== "session") ? {} : { as: "captain" as const }) };
     }
   }
-  const DOING = { accept: "accept its plan", answer: "answer its question", done: "mark it done", start: "start it", park: "park it" } as const;
+  const DOING = { review: "have its plan reviewed", accept: "accept its plan", answer: "answer its question", done: "mark it done", start: "start it", park: "park it" } as const;
   function carry(s: AutoStep): void {
+    if (s.do === "review") { review(store.get(s.project, s.task)!); return; }
     try { deps.act(s.project, actionOf(s)); } catch (e) {
       const why = (e as Error).message;
       deps.log(`planner: automatic mode could not ${DOING[s.do]}: ${s.project}/${s.task}: ${why}`);
       // The same refusal would come with every tick: a person looks at it once.
       if (s.do !== "park") carry({ project: s.project, task: s.task, do: "park", reason: `automatic mode could not ${DOING[s.do]}: ${why}` });
+    }
+  }
+
+  // ── the review of a plan (t57) ─────────────────────────────────────────────
+
+  /** The reviews that run, by card. */
+  const reviews = new Map<string, { plan: number; stop: AbortController }>();
+  function review(t: PlannerTask): void {
+    const { project, id } = t, key = `${project}/${id}`, plan = t.plan!.at;
+    if (reviews.has(key)) return; // one of an earlier plan is being stopped
+    const run = { plan, stop: new AbortController() };
+    reviews.set(key, run);
+    deps.planReviewing(project, id);
+    deps.reviewPlan(store.get(project, id)!, run.stop.signal)
+      .catch((e: Error): PlanReviewResult => ({ state: "missed", findings: [e.message.slice(0, 300)] }))
+      .then((r) => { if (!run.stop.signal.aborted) deps.planReviewed(project, id, plan, r); })
+      .catch((e: Error) => deps.log(`planner: the plan review of ${key}: ${e.message}`))
+      .finally(() => reviews.delete(key));
+  }
+  /** A review nobody waits for any more: the plan is another one, or automatic mode does not decide for the card now. */
+  function stopReviews(): void {
+    for (const p of deps.projects()) for (const t of store.list(p)) {
+      const r = reviewOf(t);
+      if (r?.state !== "running" && r?.state !== "missed") continue;
+      const g = store.goals(deps.scopeOf(p)).find((x) => x.id === t.goal);
+      if (!automatic(p) || g?.state !== "open" || !g.run?.goAt || t.stage !== "planning") deps.planReviewOff(p, t.id);
+    }
+    for (const [key, run] of reviews) {
+      const i = key.lastIndexOf("/"), t = store.get(key.slice(0, i), key.slice(i + 1)), r = t && reviewOf(t);
+      if (r?.state !== "running" || r.plan !== run.plan) run.stop.abort();
     }
   }
 
@@ -174,13 +244,28 @@ export function createAutoRun(deps: AutoRunDeps) {
     return counting;
   }
 
+  /** A goal whose work is all done, some of it code, gets a card that checks it live as a whole; again when more work was done after that. */
+  function liveChecks(goals: PlannerGoal[], tasks: PlannerTask[], on: string[]): boolean {
+    let made = false;
+    for (const g of goals) {
+      const work = workOf(g, tasks), code = work.filter((t) => t.finished?.check?.code);
+      const project = code.find((t) => on.includes(t.project))?.project;
+      if (!project || !work.every((t) => t.stage === "done")) continue;
+      const last = Math.max(...work.map((t) => t.endedAt ?? 0));
+      if (tasks.some((t) => t.goal === g.id && t.checksGoal && (!hasEnded(t) || t.createdAt >= last))) continue;
+      deps.checkGoalLive(project, g.id, liveCheckCard(g, work, project));
+      made = true;
+    }
+    return made;
+  }
+
   /** Once per goal of the run, when nothing in it that ran can move any more (spec: goal check). */
   function goalChecks(goals: PlannerGoal[], tasks: PlannerTask[], on: string[]): void {
     for (const g of goals) {
       if (g.run!.checkAsked) continue;
       const cards = tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
       if (!cards.some((t) => t.stage === "done" || t.finished)) continue;
-      const own = autoPlan({ goals: [g], tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      const own = autoPlan({ now: deps.now(), goals: [g], tasks, view: deps.view, automatic: (p) => on.includes(p) });
       if (own.active || own.steps.length) continue;
       const project = cards.find((t) => on.includes(t.project))?.project;
       if (!project) continue;
@@ -193,6 +278,7 @@ export function createAutoRun(deps: AutoRunDeps) {
 
   function tick(): void {
     const now = deps.now();
+    stopReviews();
     let active: PlannerRunView | undefined;
     let counting = false;
     for (const scope of scopes()) {
@@ -200,14 +286,18 @@ export function createAutoRun(deps: AutoRunDeps) {
       const on = inScope(scope).filter(automatic);
       const was = store.run(scope);
       if (!on.length && (!was || was.endedAt)) continue;
-      const goals = goalsThatGo(scope), tasks = inScope(scope).flatMap((p) => store.list(p));
-      const plan = autoPlan({ goals, tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      const read = () => ({ goals: goalsThatGo(scope), tasks: inScope(scope).flatMap((p) => store.list(p)) });
+      let { goals, tasks } = read();
+      // Before the rules look: the run goes on with the new card.
+      if (liveChecks(goals, tasks, on)) ({ goals, tasks } = read());
+      const plan = autoPlan({ now, goals, tasks, view: deps.view, automatic: (p) => on.includes(p) });
       // Before the run is recorded as over: its report says that the check is out.
       goalChecks(goals, tasks, on);
       const run = keep(scope, on, was, plan.active, plan.steps.length > 0, now);
       if (run && !run.endedAt) active ??= run;
       const starts = plan.steps.filter((s) => s.do === "start");
-      for (const s of plan.steps) if (s.do !== "start") carry(s);
+      // A reviewer is a call of the model API too.
+      for (const s of plan.steps) if (s.do !== "start" && !(s.do === "review" && now < pausedUntil)) carry(s);
       if (!starts.length || now < pausedUntil || low()) continue;
       for (const s of starts.slice(0, Math.max(0, deps.settings().sessions - atWork()))) carry(s);
     }
@@ -225,6 +315,8 @@ export function createAutoRun(deps: AutoRunDeps) {
         store.putRun(next);
         return next;
       }
+      // What the operator said since it ended still belongs to the run before; from here on nothing does.
+      if (was) report(was, now);
       const r: PlannerRunRecord = { scope, project: on[0], startedAt: now, active: active.id };
       store.putRun(r);
       event(r, "run.started", `Automatic mode begins with the goal ${active.id}: ${active.text}`);
@@ -233,6 +325,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     if (!was || was.endedAt || more) return was;
     const { active: _a, pausedUntil: _p, pausedWhy: _w, ...rest } = was;
     const r: PlannerRunRecord = { ...rest, endedAt: now };
+    rebuild(scope); // before it is over: a run that is over when reports are first kept was not reported by this version
     store.putRun(r);
     event(r, "run.ended", on.length ? "Nothing in the run can move without the operator" : "The mode was turned down");
     const said = report(r);
@@ -240,20 +333,82 @@ export function createAutoRun(deps: AutoRunDeps) {
     return store.run(scope);
   }
 
-  function reportOn(r: PlannerRunView): ReportInput {
+  // ── the reports ────────────────────────────────────────────────────────────
+
+  const viewOf = ({ toldAt: _t, ...view }: PlannerRunRecord): PlannerRunView => view;
+  const fault = (what: string, error: unknown) => {
+    deps.log(`planner: ${what}: ${(error as Error).message}`);
+    reportFault({ area: "planner", what, error, first: true });
+  };
+  /** What the report of a run is made from; `until`: when the next one began. */
+  function inputOf(r: PlannerRunRecord, until?: number): ReportInput {
     const projects = inScope(r.scope);
     return {
-      run: r, now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)),
-      events: projects.flatMap((p) => store.events(p, { since: r.startedAt })), waiting: (t) => deps.view(t).waiting,
+      run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)), ...(until === undefined ? {} : { until }),
+      events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })), waiting: (t) => deps.view(t).waiting,
     };
   }
-  /** Write the report; gives its short form. A report that cannot be written must not stop the tick. */
-  function report(r: PlannerRunRecord): string | undefined {
+  /** A run that is over keeps what was saved when it ended (`sinceEnd`); `now`: with what waits at this moment. */
+  function reportOn(r: PlannerRunRecord, o: { until?: number; now?: boolean } = {}): PlannerRunReport {
+    rebuild(r.scope);
+    const saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt), i = inputOf(r, o.until);
+    return saved?.run.endedAt === undefined ? reportData(i) : sinceEnd(saved, i, o.now);
+  }
+  /** Keep the report and write its file; gives the short form, which says what waits now. A report that fails must not stop the tick. */
+  function report(r: PlannerRunRecord, until?: number): string | undefined {
     try {
-      const { path, short } = writeRunReport(deps.docsRoot, reportOn(r));
-      store.putRun({ ...r, report: path });
-      return short;
-    } catch (e) { deps.log(`planner: the report of the run was not written: ${(e as Error).message}`); return undefined; }
+      const data = reportOn(r, { until }), path = (data.rebuilt ? undefined : fileOf(data)) ?? r.report;
+      keepReport(path ? { ...data, run: { ...data.run, report: path } } : data);
+      if (path) store.putRun({ ...r, report: path });
+      return reportShort(reportOn(r, { until, now: true }), path ?? "its file could not be written");
+    } catch (e) { fault("the report of a run was not made", e); return undefined; }
+  }
+  /** Never for a report that was put together afterwards: the file of that time knows more. */
+  function fileOf(r: PlannerRunReport): string | undefined {
+    try { return writeRunReport(deps.docsRoot, r); } catch (e) { fault("the file of a run report was not written", e); return undefined; }
+  }
+  /** The verdict on a goal that came only after the next run had begun: the run that asked for it says it. */
+  function lateVerdict(last: PlannerRunRecord, goalId: string): void {
+    const run = store.goals(last.scope).find((g) => g.id === goalId)?.run;
+    if (!run?.check || run.checkAsked === undefined || run.checkAsked >= last.startedAt) return;
+    const asked = run.checkAsked, at = store.runReports(last.scope).find((x) => x <= asked), r = at === undefined ? undefined : reportAt(last.scope, at);
+    const g = r?.goals.find((x) => x.id === goalId);
+    if (!r || !g) return;
+    g.check = { verdict: run.check.verdict, text: run.check.text.replace(/\s+/g, " ").trim() };
+    if (!r.rebuilt) fileOf(r);
+    keepReport(r);
+  }
+  /** t63: the report as it is now, for the list of runs. Older ones than the page can show go. */
+  function keepReport(r: PlannerRunReport): void {
+    const { scope } = r.run;
+    try {
+      store.putRunReport(r);
+      for (const at of store.runReports(scope)) if (!recent(at)) store.dropRunReport(scope, at);
+    } catch (e) { fault("the report of a run could not be kept", e); }
+  }
+  const recent = (at: number) => dayOf(at) > addDays(dayOf(deps.now()), -REPORT_DAYS);
+  function reportAt(scope: string, startedAt: number): PlannerRunReport | undefined {
+    try { return store.runReport(scope, startedAt); } catch (e) { fault("a kept run report cannot be read", e); return undefined; }
+  }
+  /** Once per scope: the runs from before reports were kept, from the log. The last one is among them only when it is over. */
+  function rebuild(scope: string): void {
+    try {
+      const last = store.run(scope);
+      if (!last || !store.startRunReports(scope)) return;
+      // What waits now is all that is known of what waited then; cards made since are not its own.
+      if (last.endedAt !== undefined) store.putRunReport({ ...reportData(inputOf(last, last.endedAt + 1000)), rebuilt: true });
+      const projects = inScope(scope), tasks = projects.flatMap((p) => store.list(p)), goals = store.goals(scope);
+      const events = projects.flatMap((p) => store.events(p, { until: last.startedAt })).sort((a, b) => a.at - b.at);
+      const starts = events.filter((e) => e.kind === "run.started");
+      starts.forEach((s, n) => {
+        if (!recent(s.at)) return;
+        // What the first tick of a run did is in the log just before its start.
+        const since = s.at - 1000, until = starts[n + 1] ? starts[n + 1].at - 1000 : last.startedAt;
+        const its = events.filter((e) => e.at >= since && e.at < until), run: PlannerRunView = { scope, project: s.project, startedAt: s.at, endedAt: its.find((e) => e.kind === "run.ended")?.at ?? until };
+        const path = runReportPath(deps.docsRoot, run);
+        store.putRunReport(reportData({ run: { ...run, ...(existsSync(path) ? { report: path } : {}) }, now: deps.now(), goals, tasks, events: its, until, rebuilt: true, waiting: () => undefined }));
+      });
+    } catch (e) { fault("the earlier runs could not be put together from the log", e); }
   }
 
   return {
@@ -262,17 +417,24 @@ export function createAutoRun(deps: AutoRunDeps) {
       const w = waitsFor(g);
       return w && g.run ? { ...g, run: { ...g.run, waitsUntil: w.until } } : g;
     },
-    /** A goal check came in: the report of the scope's last run says it too. */
-    rewrite(project: string): void {
+    /** News for the report of the scope's last run; `checked`: the goal whose check came in. */
+    rewrite(project: string, checked?: string): void {
       const r = store.run(deps.scopeOf(project));
-      if (r) report(r);
+      if (!r) return;
+      report(r);
+      if (checked) lateVerdict(r, checked);
     },
-    /** The last run of a scope as it stands now, for the page. */
-    reportOf(scope: string): PlannerRunReport | undefined {
+    /** For the page: the last run of a scope as it stands now, and the line of every run that is kept. */
+    reportsOf(scope: string): PlannerRunHistory {
       const r = store.run(scope);
-      if (!r) return undefined;
-      const { toldAt: _t, ...view } = r;
-      return reportData(reportOn(view));
+      if (!r) return { last: null, runs: [] };
+      const last = reportOn(r, { now: true });
+      return { last, runs: [last, ...store.runReports(scope).filter((at) => at !== r.startedAt && recent(at)).flatMap((at) => reportAt(scope, at) ?? [])].map(runRow) };
+    },
+    /** One run in full; undefined when it is not kept. */
+    reportOf(scope: string, startedAt: number): PlannerRunReport | undefined {
+      const r = store.run(scope);
+      return r?.startedAt === startedAt ? reportOn(r, { now: true }) : reportAt(scope, startedAt);
     },
     /** For the morning message: the run since the last morning, once. */
     morning(project: string): string | undefined {
@@ -284,7 +446,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     },
     /** Does the operator have nothing to start here? Then no notice asks them to. */
     startsItself: (project: string, g: PlannerGoal) => !!g.run?.goAt && automatic(project),
-    runs: (wanted: string[]): PlannerRunView[] => wanted.flatMap((s) => { const r = store.run(s); if (!r) return []; const { toldAt: _t, ...view } = r; return [view]; }),
-    stop: () => deps.power?.keep(false),
+    runs: (wanted: string[]): PlannerRunView[] => wanted.flatMap((s) => { const r = store.run(s); return r ? [viewOf(r)] : []; }),
+    stop: () => { for (const r of reviews.values()) r.stop.abort(); deps.power?.keep(false); },
   };
 }

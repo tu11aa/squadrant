@@ -26,11 +26,11 @@ export type PlannerRole = "operator" | "commander" | "captain" | "crew" | "sessi
 export type PlannerVia = "cli" | "mcp" | "commander" | "tab" | "board" | "daemon" | "automatic" | "patrol";
 
 /**
- * t35, per project. `manual`: the operator decides everything. `patrol`: hanging work is looked for and repaired too.
- * `automatic`: patrol, and the daemon decides for the goals of the run. Absent on the record means manual.
+ * t35, per project. `manual`: the operator decides everything. `automatic`: the daemon decides for the goals of the
+ * run. Absent on the record means manual. Hanging work is Patrol's, a switch of its own, in both.
  */
-export type PlannerMode = "manual" | "patrol" | "automatic";
-export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "patrol", "automatic"];
+export type PlannerMode = "manual" | "automatic";
+export const PLANNER_MODES: readonly PlannerMode[] = ["manual", "automatic"];
 
 export interface PlannerActor {
   role: PlannerRole;
@@ -201,13 +201,34 @@ export interface PlannerRepair { n: number; at: number; told?: number }
 
 /** One finding of the last patrol that the scripts could not solve. */
 export interface PlannerPatrolLeft { task: string; cause: PlannerPatrolCause; says: string }
-/** t35: the patrol of one project. `failed`: why the last one gave no findings. */
+/** t35: the patrol of one project. */
 export interface PlannerPatrolView {
   at?: number;
   next?: number;
-  running?: true;
-  last?: { found: number; repaired: number; left: PlannerPatrolLeft[]; failed?: string };
+  last?: { found: number; repaired: number; left: PlannerPatrolLeft[] };
 }
+
+/**
+ * t57: a fresh agent reads a plan before automatic mode accepts it. `plan`: the `at` of the plan it read. `failed` and
+ * `missed` count over the plans of the card, until one is accepted or the operator does something with it.
+ */
+export interface PlannerPlanReview {
+  plan: number;
+  /** `missed`: the reviewer gave no answer; it is asked again. `operator`: only they may accept this one. */
+  state: "running" | "passed" | "failed" | "missed" | "operator";
+  at: number;
+  failed: number;
+  missed: number;
+  /** Which agent and model. */
+  by?: string;
+  findings?: string[];
+}
+
+/**
+ * t65: what the last review of the work that was completed left for the next one, which reads only what changed since
+ * `sha`. `card`: digest of the card's text it was held against; `notes`: what it read and found in order.
+ */
+export interface PlannerLastReview { sha: string; at: number; card: string; findings: string[]; notes: string }
 
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
@@ -237,6 +258,7 @@ export interface PlannerTask {
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
   plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
+  planReview?: PlannerPlanReview;
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
   checked?: PlannerCheck;
@@ -245,10 +267,11 @@ export interface PlannerTask {
   gate?: { text: string; at: number };
   /**
    * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
-   * (`review`): the task's session was told and solves it. `n`: failures in a row; at 3 the operator decides. Gone
+   * (`review`): the task's session was told and solves it. `n`: failures in a row; after 3 the operator decides, and the failed step stays in `finishing`. Gone
    * when the steps are through.
    */
   fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };
+  lastReview?: PlannerLastReview;
   /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
   doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
@@ -262,11 +285,20 @@ export interface PlannerTask {
   /** t35: when the work is finished, in the operator's words. */
   doneWhen?: string;
   unsure?: PlannerUnsure;
+  /** t57: this card is the live check of its whole goal, made by automatic mode when the other cards were done. */
+  checksGoal?: true;
   /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
   preLeft?: true;
+  /**
+   * #1318: the operator gave its session something while the card waited for them (finished, a plan, a stopped step).
+   * What it waits with is kept, and the card is at work until the daemon has seen if anything changed. `words`: the
+   * last ones, at `at`; `edited`: when the session last brought title and text up to them; `told`: the hook said so.
+   * After the report was taken back it stays until the next one, which needs the edit.
+   */
+  more?: { at: number; words: string; edited?: number; told?: true };
   /** Asked to stop at a safe point; cleared when its session's turn ends. */
   stopping?: { at: number };
-  /** The task ended: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
+  /** The task ended, or went back to the backlog: its session is closed when its turn is over. `now`: the operator said not to wait. `failed`: it could not be closed. */
   closing?: { at: number; now?: boolean; failed?: string; by?: PlannerActor };
   op?: PlannerOp;
   pr?: PlannerPr;
@@ -276,6 +308,10 @@ export interface PlannerTask {
   files?: { path: string; title?: string; at: number }[];
   /** Ids of cards of the same project that are related to this one. Both records hold the link; it orders and blocks nothing. */
   related?: string[];
+  /** #1327: title and state of its GitHub issues as last read, by address. */
+  ticketState?: Record<string, { title: string; state: "open" | "closed" }>;
+  /** #1327: this card was dropped because its work went into that one. */
+  mergedInto?: string;
   messages: PlannerMessage[];
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
@@ -295,6 +331,8 @@ export interface PlannerTask {
   endedAt?: number;
   /** The parent this child was dropped with: reopening that parent brings it back (#1303). */
   droppedWith?: string;
+  /** The captain's card this one went to the backlog with (#1318): that captain is told when it starts again. */
+  asideWith?: string;
   /** What a drop ended, kept so that "Undo" can put the card back (#1303). `withdrawn`: ids of the messages it stopped. */
   beforeDrop?: Pick<PlannerTask, "stage" | "finished" | "gaveUp" | "question" | "setup" | "stopping" | "op" | "preLeft"> & { withdrawn: string[] };
   /** It ended and the operator kept its session open: "Close session" closes it later (#1305). */
@@ -315,10 +353,15 @@ export interface PlannerGoalRun {
   /** The wait was over and there was no plan to run. */
   noPlanAt?: number;
   checkAsked?: number;
+  where?: PlannerWhere;
   check?: { verdict: PlannerVerdict; text: string; at: number };
   /** Only on the board: when the safer plan starts. */
   waitsUntil?: number;
 }
+/** t57: where the work of a goal's cards is, as last looked up. */
+export interface PlannerWhere { at: number; rows: PlannerWhereRow[] }
+/** One of the three facts over all cards of a goal, in words. `state`: unknown when none is there and some could not be looked up. */
+export interface PlannerWhereRow { what: "Merged" | "In a build" | "Running on this machine"; has: number; of: number; state: "yes" | "part" | "no" | "unknown"; says: string }
 export type PlannerVerdict = "met" | "partly" | "not met";
 
 export interface PlannerGoal {
@@ -355,20 +398,20 @@ export interface PlannerEvent {
 }
 
 export type PlannerEventKind =
-  | "task.created" | "task.edited" | "task.attached" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
-  | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped"
+  | "task.created" | "task.edited" | "task.attached" | "task.merged" | "task.ticket" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
+  | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped" | "task.more" | "task.waits-again"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
   | "session.started" | "session.closed" | "session.close-failed" | "session.resumed" | "session.asked" | "session.compacted" | "session.failed" | "session.ended" | "session.taken" | "session.dismissed"
   | "question.asked" | "question.passed-up" | "question.answered"
-  | "plan.ready" | "plan.accepted" | "plan.revise"
-  | "report.finished" | "report.gave-up" | "report.refused"
+  | "plan.ready" | "plan.accepted" | "plan.revise" | "plan.reviewed"
+  | "report.finished" | "report.gave-up" | "report.refused" | "report.taken-back"
   | "workflow.started" | "workflow.step" | "workflow.failed" | "workflow.sent-back"
   | "message.delivered" | "message.not-delivered"
   | "pr.open" | "pr.merged" | "pr.closed"
   | "goal.created" | "goal.edited" | "goal.moved" | "goal.carried" | "goal.let-go" | "goal.reached" | "goal.deleted" | "goal.reopened" | "goal.all-done" | "goal.phase-ready"
   | "chat.asked" | "chat.answered" | "chat.failed"
-  | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
+  | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.live-check" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
   | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved"
   | "patrol.ran" | "patrol.repaired" | "patrol.failed";
@@ -379,14 +422,19 @@ export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText
 // ── the one door ─────────────────────────────────────────────────────────────
 
 export type PlannerAction =
-  // anyone may file a task; `start` runs the setup steps
-  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string; doneWhen?: string | null; unsure?: PlannerUnsure | null }
+  /**
+   * Anyone may file a task; `start` runs the setup steps. `ticket`: its address, or null for "looked, there is none"; an
+   * agent has to say one of them for a card without a parent (#1327). `split`: another open card has that ticket too, on purpose.
+   */
+  | { type: "task.create"; title: string; text?: string; due?: Day; difficulty?: PlannerDifficulty; why?: string; start?: boolean; goal?: string; parent?: string; step?: string; doneWhen?: string | null; unsure?: PlannerUnsure | null; ticket?: string | null; split?: boolean }
   | { type: "task.edit"; id: string; title?: string; text?: string; difficulty?: PlannerDifficulty; step?: string | null; doneWhen?: string | null; unsure?: PlannerUnsure | null }
   /**
    * Put something on the card: exactly one of `url` (made for the task; the first pull request becomes the card's PR),
    * `card` (a related card of the project) or `path` (an absolute file or folder on this machine).
    */
   | { type: "task.attach"; id: string; url?: string; card?: string; path?: string; title?: string }
+  /** #1327: `id` goes into `into`, which gets its text, links and files; `id` is dropped with its record unchanged. */
+  | { type: "task.merge"; id: string; into: string }
   | { type: "task.judge"; id: string; difficulty: PlannerDifficulty; why: string }
   | { type: "task.start"; id: string; as?: "captain" | "crew" }
   | { type: "task.retry"; id: string }
@@ -517,9 +565,11 @@ export interface PlannerCard extends PlannerTask {
   lastActivityAt?: number;
   /** The git worktree its session works or worked in, while there is no PR and the folder is still on disk. */
   worktree?: string;
-  /** The first issue link in the title or the text, else among the attached links: GitHub, ClickUp, Linear or Jira. */
-  ticket?: { url: string; key: string };
+  /** Every GitHub, ClickUp, Linear and Jira issue link in the title, the text and the attached links. Computed, never stored. */
+  tickets?: PlannerTicket[];
 }
+/** `title` and `state` are known for GitHub issues once the daemon has read them. */
+export interface PlannerTicket { url: string; key: string; title?: string; state?: "open" | "closed" }
 
 /**
  * One phase of a goal's plan. `through`: each card is finished or done. `ready`: every phase before it is
@@ -583,6 +633,8 @@ export interface PlannerBoard {
   runs?: PlannerRunView[];
   /** t35: per project; absent on Manual. */
   patrol?: Record<string, PlannerPatrolView>;
+  /** Patrol is switched off for this machine: Automatic cannot be chosen. */
+  patrolOff?: true;
 }
 export interface PlannerReportRow { project: string; id: string; title: string }
 type Says = PlannerReportRow & { says: string };
@@ -590,18 +642,37 @@ type Says = PlannerReportRow & { says: string };
 export interface PlannerRunReport {
   run: PlannerRunView;
   at: number;
+  /** t63: put together from the log, after the fact: what waited for the operator then is not known. */
+  rebuilt?: true;
   pauses: string[];
   goals: {
     id: string; text: string; state: PlannerGoalState; note?: string;
-    done: (PlannerReportRow & { pr?: { url: string; state: string; number?: number }; did?: string })[];
-    /** `plan`: an accepted plan; else a choice its session recorded. */
-    decided: (PlannerReportRow & { at: number; plan?: string } & Partial<Omit<PlannerDecision, "at">>)[];
+    done: (PlannerReportRow & { at?: number; pr?: { url: string; state: string; number?: number }; did?: string })[];
+    /** `plan`: an accepted plan (`review`: who read it before); else a choice its session recorded. */
+    decided: (PlannerReportRow & { at: number; plan?: string; review?: string } & Partial<Omit<PlannerDecision, "at">>)[];
     waits: (Says & { where?: string })[];
     rest: Says[]; unchecked: Says[]; patrol: Says[];
+    /** Cards with a step that failed, or whose work was sent back; `what`: each of those in words. */
+    redone: (PlannerReportRow & { sentBack: number; what: string[] })[];
+    /** Cards that a session of one of the goal's cards created (crews' own cards are not among them). */
+    filed: Says[];
+    /** t57: the live check of the whole goal. `evidence`: the folder or report of the run. */
+    live?: Partial<PlannerReportRow> & { says: string; evidence?: string };
+    where?: PlannerWhere;
     /** Without a verdict it was asked for and is not there yet. */
     check?: { verdict?: PlannerVerdict; text: string };
   }[];
 }
+
+/** t63: one run in the list of runs. `cards`: for the search; `n`: how many rows each section of its report has. */
+export interface PlannerRunRow {
+  run: PlannerRunView;
+  goals: { id: string; text: string; state: PlannerGoalState; live?: true; check?: PlannerVerdict }[];
+  cards: PlannerReportRow[];
+  n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone", number>;
+}
+/** The last run as it stands now, and every run of the last 30 days, the last one too, newest first. */
+export interface PlannerRunHistory { last: PlannerRunReport | null; runs: PlannerRunRow[] }
 
 /** t35: the numbers of automatic mode and the patrol; one set for the machine. */
 export interface PlannerSettings { sessions: number; waitMinutes: number; keepAwake: boolean; patrolMinutes: number }
@@ -651,3 +722,14 @@ export function plannerScope(project: string, group?: string): string {
 }
 
 export const captainTabTitle = (project: string, name: string): string => `⚓ ${project}:${name}`;
+
+// ── small rules over a task, read by the daemon and by Patrol ───────────────
+export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === "done" || t.stage === "dropped";
+/** Is it being set up, with no step failed? */
+export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
+/** The step of the Done workflow that its session works on now. */
+export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
+/** The review of the plan that waits now; one of an earlier plan does not count for it. */
+export const reviewOf = (t: PlannerTask): PlannerPlanReview | undefined => (t.planReview?.plan === t.plan?.at ? t.planReview : undefined);
+/** Its plan waits and the review of it runs or is tried again: nothing is asked of the operator, nor of its session. */
+export const planInReview = (t: PlannerTask): boolean => t.stage === "planning" && !!t.plan && !t.plan.acceptedAt && !t.more && !t.parked && ["running", "missed"].includes(reviewOf(t)?.state ?? "");

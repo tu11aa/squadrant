@@ -36,6 +36,12 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
   if (!p) throw new Error("this daemon keeps no task records");
   const ok = { ok: true };
   switch (m.kind) {
+    // ── Patrol's run: what only the daemon knows, and what it found (checked here again before a repair) ──
+    case "patrol-facts": return p.patrolFacts();
+    case "patrol-findings": {
+      if (!Array.isArray(m.findings)) throw new Error("patrol-findings: 'findings' must be a list");
+      return p.patrolFindings(m.findings as Parameters<typeof p.patrolFindings>[0], m.facts as Parameters<typeof p.patrolFindings>[1]);
+    }
     case "planner-board": {
       if (m.projects !== undefined && !(Array.isArray(m.projects) && m.projects.every((x) => typeof x === "string"))) throw new Error("planner-board: 'projects' must be a list of names");
       return p.board(m.projects as string[] | undefined);
@@ -44,7 +50,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-check": return p.checkCrew(text(m, "project"), text(m, "crewTaskId"), { liveCheck: optional(m, "liveCheck"), noLiveCheck: optional(m, "noLiveCheck"), prText: optional(m, "prText"), worktree: optional(m, "worktree") });
     case "planner-events": return p.events(text(m, "project"), { since: number(m, "since"), until: number(m, "until"), task: optional(m, "task"), goal: optional(m, "goal"), limit: number(m, "limit") });
     case "planner-settings": return p.settings(text(m, "project"));
-    case "planner-run-report": return p.runReport(text(m, "scope"));
+    case "planner-run-report": return p.runReport(text(m, "scope"), number(m, "at"));
     case "planner-check-workflow": return p.checkWorkflow(text(m, "project"), typeof m.text === "string" ? m.text : "");
     case "planner-tab": return p.tab(text(m, "project"), text(m, "task"), m.show === true ? "show" : "options");
     case "planner-log": return { path: p.writeLog(text(m, "project"), parseDay(text(m, "day"))) };
@@ -58,7 +64,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
     case "planner-resume-wait": return p.resumeWait(text(m, "project"), text(m, "crewTaskId"));
     // ── hooks ──
     case "planner-prompted": p.prompted(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId"), text: typeof m.text === "string" ? m.text : "" }); return ok;
-    case "planner-inbox": p.drain(); return ok;
+    case "planner-inbox": return p.drain(optional(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId") }) ?? ok;
     case "planner-remind": return p.remind(text(m, "project"), { task: optional(m, "task"), crewTaskId: optional(m, "crewTaskId") }) ?? null;
     default: throw new Error(`unknown request '${String(m.kind)}'`);
   }

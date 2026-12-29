@@ -25,11 +25,13 @@ The file decides what reaches other people. Write it only after a clear yes to t
 5. **Write it** to the path from step 1 and check it: `squadrant task workflow --project <project>`. It reads the file and runs nothing. Never run a step to try it out.
 6. Say what is set, and that this skill changes it later.
 
+`running: <command>` beside the lists is optional and runs nothing at Done: it prints the version or commit of the product that runs on this machine, so that the board and the report of Automatic can say if a goal's work runs here. Propose it only when such a command exists.
+
 "Nothing" for both is a file with one line, `workflow: ignore`. It is usually there already. A list that is left out runs nothing.
 
 ## Which list a step belongs to
 
-- **`pre-done:`** what should be true before the operator spends time on the work, and what finds problems early: push, a draft pull request, the wait for CI, a review by a script or an agent. When a step fails, the task's session is told and solves it; the operator is not asked.
+- **`pre-done:`** what should be true before the operator spends time on the work, and what finds problems early: push, a draft pull request, the wait for CI, a review by a script or an agent. When a step fails, the task's session is told and solves it; the operator is not asked, unless it is the fourth failure in a row.
 - **`done:`** what only the operator's "done" may cause: marking the pull request ready, merging, asking a person for a review. Keep it short: after the steps before review it should take seconds.
 - With steps before review the local gate no longer looks at the pull request or its checks; these steps do. So a project that has CI should wait for it in `pre-done:`.
 
@@ -38,7 +40,7 @@ The file decides what reaches other people. Write it only after a clear yes to t
 - `run` for everything a command can do. `session` only for what needs a skill or judgement, with a `check` that proves the result.
 - Every command must be safe to run twice: after a failure all steps before review run again from the start, and "Try again" repeats the step that failed. Open a pull request only if none is open.
 - Nobody can answer a command. No prompts, no editors.
-- The review by a fresh agent is one standard step, `squadrant commander add-review --project <project>` (the operator's word). It runs `squadrant task review`, first under `pre-done:`, marked `review: true`; Automatic mode does not switch on without such a step. Its agent and model: `defaults.roles.reviewer` in the config, else the crew's.
+- The review by a fresh agent is one standard step, `squadrant commander add-review --project <project>` (the operator's word). It runs `squadrant task review`, first under `pre-done:`, marked `review: true`; Automatic mode does not switch on without such a step. Its agent and model: `defaults.roles.reviewer` in the config, else those that built the work, else the crew's; the verdict names them.
 - A step that reviews exits with an error when it has findings and prints them: the end of what it printed is what the session gets.
 - Variables in double quotes, always: `"$SQUADRANT_PR_TITLE"`. They hold text other people and agents wrote.
 - Merge with `--match-head-commit "$SQUADRANT_SHA"`, so that only the checked commit can go in. A draft must be marked ready first: `test "$(gh pr view --json isDraft --jq .isDraft)" = false || gh pr ready`.
