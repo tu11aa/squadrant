@@ -1,5 +1,6 @@
 // The dashboard's Patrol tab. Everything it reads and does is handed in by the CLI host.
 import type { DashboardPanel, PanelActResult, PanelResponse, PanelSummary } from "@squadrant/shared";
+import { undoOf } from "./heal-report.js";
 import type { HealedFault } from "./heals.js";
 import type { ListQuery } from "./list.js";
 import { renderPatrolPage } from "./page.js";
@@ -49,7 +50,10 @@ export function createPatrolPanel(d: PatrolPanelDeps): DashboardPanel {
         return json({ status: d.status(), faults: d.list(q) });
       }
       if (path.startsWith("fault/")) {
-        try { return json(d.fault(path.slice("fault/".length))); } catch { return null; }
+        try {
+          const f = d.fault(path.slice("fault/".length));
+          return json(f.fault.heal?.merged && !f.fault.heal.end ? { ...f, undo: undoOf(f.fault.heal) } : f);
+        } catch { return null; /* harmless: no such fault, the page keeps what it shows */ }
       }
       return null;
     },

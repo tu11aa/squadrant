@@ -6,7 +6,7 @@ import { REPORT_SCRIPT } from "./client-report.js";
 
 export const CARD_SCRIPT = String.raw`
 var ICONS={
- up:'<path d="M6 14l6-6 6 6"/>',down:'<path d="M6 10l6 6 6-6"/>',
+ shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',up:'<path d="M6 14l6-6 6 6"/>',down:'<path d="M6 10l6 6 6-6"/>',
  flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
  funnel:'<path d="M4 6h16M7 12h10M10 18h4"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
  inbox:'<path d="M4 13l2-8h12l2 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',play:'<path d="M7 5l12 7-12 7z"/>',hand:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/>',check:'<path d="M5 12l5 5 9-10"/>',
@@ -42,7 +42,9 @@ function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOl
  return k.liveCheck?'<span class="b warn" title="'+esc(k.liveCheck)+' is not there">live check is gone</span>':k.noLiveCheck?'<span class="b" title="'+esc(k.noLiveCheck)+'">no live check</span>':'';}
 /** Its box "Finished" is shown: what was checked stands there. */
 function finBox(c){return c.finished&&!ended(c)&&!going(c)&&!c.more;}
-function badges(c){var o='<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
+/** Patrol made this card for a fault: the badge opens it there. */
+function faultB(c){return c.fault?'<a href="#" class="b k patrol" data-openf="'+esc(c.fault.id)+'" title="Patrol made this card for the fault '+esc(c.fault.id)+'. Open the fault">'+ic('shield',12)+'Patrol'+(c.fault.attempt>1?' · second attempt':'')+'</a>':'';}
+function badges(c){var o=faultB(c)+'<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal '+esc(g.id+': '+g.text)+'">'+ic('target',12)+gnum(g)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
  if(phaseOf(M,c))o+='<span class="stp" title="Its place in the plan of the goal">phase '+phaseOf(M,c)+'</span>';
  if(c.holder)o+='<span class="b" title="'+esc(holderName(c)+(c.holder.sessionId?', session '+c.holder.sessionId:''))+'">'+ic(c.holder.role==='captain'?'cap':'crew',12)+esc(c.holder.role+' · '+(c.holder.model||c.holder.agent))+'</span>';
@@ -92,7 +94,7 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
   '<div class="acts" style="margin-top:0">'+(on&&d.picked?'<span class="b soft">picked: '+esc(d.picked)+'</span>':opts.length?opts.map(function(x,i){return btn('pick',esc(x),{c:c,x:' data-i="'+i+'"'});}).join(''):btn('tab','Go to its tab',{c:c}))+'</div></div>';}
  o+=parkedHtml(c);
  if(w&&w.kind==='plan'&&w.text)o+='<div class="q fin"><div class="who">'+ic('plan',13)+'Plan ready</div><p style="margin:0">'+esc(w.text)+'</p>'+planBtns(c)+'</div>';
- if(finBox(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.finished.note)+'</p>'+checkHtml(c)+'</div>';
+ if(finBox(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.fault&&w&&w.kind==='finished'?w.text:c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
  var fx=c.fixing;
  if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
