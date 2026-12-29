@@ -15,6 +15,8 @@ export interface PlannerMeta {
   /** Sessions the operator said to ignore. */
   dismissed: string[];
   lastMorning?: Day;
+  /** When that message was written: the next one tells what came after it. */
+  lastMorningAt?: number;
   lastEvening?: Day;
   /** Every day before this one has its final daily log. */
   closedUpTo?: Day;

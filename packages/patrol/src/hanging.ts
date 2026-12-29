@@ -75,11 +75,13 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
     // Every project with the commander, on Manual too: a repair decides nothing.
     const mode = p.mode?.is ?? "manual";
     if (mode === "automatic" && paused.has(p.scope)) continue;
-    if (mode === "automatic" && !(t.goalId && inRun.has(t.goalId))) continue;
     const parent = t.parent ? board.tasks.find((c) => c.project === t.project && c.id === t.parent) : undefined;
+    // A healer's card belongs to no goal, and is Patrol's in both modes.
+    const healer = !!(parent ?? t).fault;
+    if (mode === "automatic" && !healer && !(t.goalId && inRun.has(t.goalId))) continue;
     // A backlog card has no session that could hang; a parked one is left alone, with its crews.
     if ((t.stage !== "planning" && t.stage !== "progress") || t.parked || (parent?.parked && !hasEnded(parent))) continue;
-    const found = look(t, board, mode, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
+    const found = look(t, board, healer ? "automatic" : mode, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
     if (found) out.push({ project: t.project, task: t.id, ...found });
   }
   return out;
@@ -89,7 +91,7 @@ type Seen = Pick<Finding, "cause" | "says" | "since">;
 
 /** How close to the end of a session a closing of squadrant's own explains it. */
 const OURS_MS = 5 * 60_000;
-/** While the operator decides: a session that was closed through squadrant stays closed. On Automatic closing one by hand parks the card. */
+/** While the operator decides: a session that was closed through squadrant stays closed. On Automatic, and for a healer, closing one by hand parks the card. */
 const byHand = (t: PlannerCard, mode: PlannerMode) => mode !== "automatic" && t.light === "closed" && t.closedAt !== undefined && (!t.end || Math.abs(t.end.at - t.closedAt) < OURS_MS);
 
 function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFacts, awakeSince: number, now: number): Seen | undefined {

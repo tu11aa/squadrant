@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DANGERS, dangers, parseDiff } from "../index.js";
 
@@ -62,6 +62,14 @@ describe("the dangerous list", () => {
       expect(existsSync(join(root, path)), path).toBe(true);
       expect(rules(file(path)), path).toContain(rule);
     }
+  });
+  it("lists every source file that holds permission flags, launchd or a secret: a new one has to be added", () => {
+    const root = join(import.meta.dirname, "../../../..");
+    const files = readdirSync(join(root, "packages"), { recursive: true, encoding: "utf-8" }).filter((f) => /^[^/]+\/src\/.*\.tsx?$/.test(f) && !/__tests__|\.test\.ts$/.test(f)).map((f) => join(root, "packages", f));
+    expect(files.length).toBeGreaterThan(300);
+    const missing = files.map((f) => relative(root, f)).filter((f) => rules(file(f)).length === 0
+      && /dangerously|bypassPermissions|--permission-mode|["'`]launchctl["'`]|botToken|ANTHROPIC_(?:API_KEY|AUTH_TOKEN)/.test(readFileSync(join(root, f), "utf-8")));
+    expect(missing).toEqual([]);
   });
   it("sees a listed file that was moved away or deleted", () => {
     expect(rules(["diff --git a/packages/core/src/gate.ts b/packages/core/src/g2.ts", "similarity index 100%", "rename from packages/core/src/gate.ts", "rename to packages/core/src/g2.ts"].join("\n"))).toEqual([2]);

@@ -53,16 +53,16 @@ const FILES: [number, RegExp][] = [
     src("shared", "config|project-config|workspace|lib/fs-atomic|lib/state-paths"), src("core", "store|work-store|planner/store|planner/records|knowledge/store|knowledge/migrate"),
     src("workspace-catalog", "store|retention"), src("cli", "commands/migrate|lib/migrate-kb|lib/ref-sweep"), `${P}workspaces/src/native-hooks/`)],
   [2, any(
-    src("core", "gate|auto-gate|permission-gate|evidence-gate|daemon/gates|crew-answer|telegram/(?:auth|bridge|control|commands|bot-commands)"),
+    src("core", "gate|auto-gate|permission-gate|evidence-gate|daemon/gates|crew-answer|crew-spawn|captain-router|telegram/(?:auth|bridge|control|commands|bot-commands)"),
     src("core", "planner/(?:engine|action|requests|runtime|automatic|auto-run|plan-review|review|review-step|finish-check|refused|workflow|settings|fault-card|fault-gate)"),
-    src("agents", "interactive/claude|claude/api-key-approval"), src("cli", "commands/gate|commands/gate-opencode-run|lib/planner-client|lib/claude-trust|lib/task-review|lib/verify/.*"),
+    src("agents", "interactive/claude|claude/api-key-approval|claude/peer-wire|drivers/(?:claude|launch-cmd|types)"), src("patrol", "hanging"), src("cli", "commands/(?:gate|gate-opencode-run|launch|side|thread|crew)|lib/per-crew-settings|lib/planner-client|lib/claude-trust|lib/task-review|lib/verify/.*"),
     "plugin/hooks/", "\\.squadrant/", "\\.claude/")],
   [3, any(
     src("core", "launchd|restart-daemon|restart-trigger|daemon/(?:start|server|planner|patrol-watch)|planner/heal|planner/patrol-run"),
     src("shared", "patrol"),
-    src("cli", "patrol|squadrantd|commands/update|lib/planner-host|lib/develop-build|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
-    src("patrol", "keep|launchd|run|queue|danger|clean|rules|faults|heals|heal-brief"))],
-  [4, any("\\.github/", "\\.npmrc$", src("core", "router/auth|telegram/auth"), src("cli", "lib/claude-auth"))],
+    src("cli", "patrol|squadrantd|index|commands/(?:update|heal|dev)|lib/planner-host|lib/develop-build|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
+    src("patrol", "hanging|keep|launchd|run|queue|danger|clean|rules|faults|heals|heal-brief"))],
+  [4, any("\\.github/", "\\.npmrc$", src("core", "router/(?:auth|credentials|env|service|shim|types)|telegram/(?:auth|setup|client|notify)"), src("cli", "lib/claude-auth|commands/telegram"))],
   [6, any("pnpm-lock\\.yaml$", "pnpm-workspace\\.yaml$", "patches/")],
 ];
 

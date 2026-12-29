@@ -1110,9 +1110,9 @@ export function createPlanner(deps: PlannerDeps) {
       }
       if (hm >= (times?.eveningAt ?? DEFAULT_TIMES.evening) && meta.lastEvening !== today) { writeLog(p, today); store.patchMeta(p, { lastEvening: today }); }
       if (hm >= (times?.morningAt ?? DEFAULT_TIMES.morning) && meta.lastMorning !== today) {
-        store.patchMeta(p, { lastMorning: today });
+        store.patchMeta(p, { lastMorning: today, lastMorningAt: now });
         // The day the project was switched on has had its morning.
-        const ran = auto.morning(p), healed = healer.morning(p, now - 86_400_000);
+        const ran = auto.morning(p), healed = healer.morning(p, meta.lastMorningAt ?? now - 86_400_000);
         if (meta.lastMorning) deps.morning(p, `Good morning.\n\n${ran ? `${ran}\n\n` : ""}${healed ? `${healed}\n\n` : ""}${statusText(board([p]))}`);
       }
     }

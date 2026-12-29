@@ -1793,7 +1793,7 @@ The run only collects. The daemon (`packages/core/src/planner/heal.ts`, the rule
 
 | Reason | Limit |
 |---|---|
-| another healer is at work | `defaults.patrolHealers`, 1 (1 to 3). One whose card waits for the operator is not at work |
+| another healer is at work | `defaults.patrolHealers`, 1 (1 to 3). One whose card waits for the operator is not at work. A lost session, an open dialog or a start that failed holds the place until the rules for [hanging cards](#hanging-cards) solved it; when they cannot, the card is parked, on Manual too |
 | healers were started today | `defaults.patrolHealsPerDay`, 5 (0 to 20; 0: nothing is healed). Every one that started counts, whatever came of it and whoever asked |
 | the machine is full or overloaded, there is no network, the model API is in trouble, or the project's workspace is not open | the limit of sessions of [Automatic](#the-mode-who-decides); load above 2 per core; two sessions that failed on the API within 10 minutes hold new ones back for 30 |
 
@@ -1816,7 +1816,7 @@ Then `report.plan-ready` with exactly one of `safe` and `danger`, each with its 
 
 **Nothing private leaves the machine** (`clean.ts`). The text of a ticket is checked before it is created, and the branch name, every commit and the text of the pull request before the first step of `done.yaml` runs, so before any push: tokens, home folders, mail addresses, names of the other registered projects and their groups (not one that is also a file or folder of the repository). What is found is named, and nothing is published. It knows shapes and names, not every private fact.
 
-**When it does not work out.** A healer that gives up, or a step that fails for the fourth time in a row, ends the first attempt: Patrol sends the card back once. After the second one the card waits. A failure that only says that the network, GitHub or the model API was away is tried again after 10 minutes and counts as none.
+**When it does not work out.** A healer that gives up, or a step that fails for the fourth time in a row, ends the first attempt: Patrol sends the card back once. After the second one the card waits. A failure that only says that the network, GitHub or the model API was away is tried again after 10 minutes, three times per attempt, and counts as none. A merge that fails goes back to the healer like any step; the fourth time in a row, or cut off by a daemon that stopped, it is the operator's, as it may have merged.
 
 **After the merge** a ticket that Patrol made is closed with the pull request named; one that was there before gets a comment. The fault is *healed* when the build that runs here has the fix and 24 hours passed without it. If it happens again with the fix in place, the ticket and the card are open again and the card waits for the operator. With an older build it is only counted. Getting the build onto this machine is not part of this.
 

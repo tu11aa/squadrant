@@ -952,7 +952,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         }
         effect("close");
         // Its session would be missed, and opened again.
-        if (isAuto(t)) t.parked = { at: deps.now(), reason: "its session was closed by hand", by };
+        if (isAuto(t) || t.fault) t.parked = { at: deps.now(), reason: "its session was closed by hand", by };
         save(t, "session.asked", `Asked to close ${holderSays(t)}`, by);
         return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
       }
@@ -1113,7 +1113,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (t.fixing && !o.stay) t.fixing.n = n;
     stepOff(t, "the step failed");
     // Patrol sends the first attempt at a fault back itself.
-    const over = o.stay || (t.fault && !t.fault.yours && t.fault.attempt < 2) ? undefined : overLimit(t);
+    const over = o.stay || (t.fault && !t.fault.yours && t.fault.attempt < 2 && t.finishing?.phase === "pre") ? undefined : overLimit(t);
     if (over && t.holder) message(t, "redo", "daemon", [
       `A step for ${t.id} failed: "${s.name}". This is the ${over.failure}. It needs the operator's check.`,
       reason,
@@ -1179,7 +1179,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     const word = t.doneWord;
     if (word && t.preLeft && startLeft(t)) return;
     delete t.doneWord;
-    if (!word) { delete t.fixing; return; }
+    // Patrol says done again after each time its Done failed: those failures are in a row, or it would go round for ever.
+    if (!word) { if (!(t.fault && t.fixing?.phase === "done")) delete t.fixing; return; }
     let steps: PlannerWorkflowStep[] = [];
     // With a file that cannot be used any more the operator is asked again.
     try { steps = deps.workflow?.(t.project)?.steps ?? []; } catch { delete t.fixing; return; }

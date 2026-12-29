@@ -1,7 +1,7 @@
 // Healing: each fault of squadrant gets one card and one healer, one after the other, on Manual and on Automatic.
 // Patrol's run only collects; this part of the daemon decides which fault is next, accepts what is safe, says done for
 // it, and keeps the record of each healing. What it may do to a card is held by the door (fault-card.ts), not here.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   createFaults, createHeals, HEALED_WHEN, healBrief, healReport, healShort, healStateFile, healTitle, isAway, isHealing, nextHeal, privateIn, privateSays, startedOn,
@@ -9,7 +9,7 @@ import {
 } from "@squadrant/patrol";
 import { isFaultCause, patrolRoot, reportFault, writeFileAtomicSync, type Fault, type PlannerAction, type PlannerActor, type PlannerTask } from "@squadrant/shared";
 import { hasEnded } from "./board.js";
-import { dayOf } from "./days.js";
+import { addDays, dayOf } from "./days.js";
 import type { TaskView } from "./engine.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import type { PlannerStore } from "./store.js";
@@ -65,6 +65,10 @@ const REPORT_EVERY_MS = 30_000;
 /** A step that only failed because the other side was away is tried again after this. */
 const AWAY_AGAIN_MS = 10 * 60_000;
 const AWAY_TRIES = 3;
+/** What only the operator ends. Any other waiting may pass by itself. */
+const STANDS: ReadonlySet<string> = new Set(["question", "plan", "finished", "gave-up", "workflow", "parked"]);
+/** A step of Done stopped: it may have merged, so nobody but the operator goes on. */
+const doneStopped = (t: PlannerTask): boolean => !!t.finishing && t.finishing.phase !== "pre";
 const HEALED_MS = 24 * 3_600_000;
 const MAX_TITLE = 120;
 
@@ -83,10 +87,14 @@ export function createHealer(deps: HealerDeps) {
     written.set(h.fault, JSON.stringify(h));
   }
   const cardOf = (h: Heal | undefined): PlannerTask | undefined => (h?.task ? deps.store.get(h.project, h.task) : undefined);
-  /** Healers at work: a card that waits for the operator is not, and neither is one they put aside in the backlog. */
+  /**
+   * Healers at work: a card that waits for the operator is not, and neither is one they put aside in the backlog. A lost
+   * session, a dialog or a start that failed holds the place until the rules for hanging cards solved it or parked it.
+   */
   const atWorkIn = (project: string) => deps.store.list(project).filter((t) => {
     if (!t.fault || t.parent || (t.stage !== "planning" && t.stage !== "progress")) return false;
-    return !deps.view(t).waiting || goesOn(t);
+    const w = deps.view(t).waiting;
+    return !w || !STANDS.has(w.kind) || goesOn(t);
   }).length;
 
   // ── one healing ────────────────────────────────────────────────────────────
@@ -112,7 +120,7 @@ export function createHealer(deps: HealerDeps) {
     if (!w || t.fault!.yours) return;
     if (w.kind === "plan" && !whyNotAccept(t)) tryIt(h, `plan:${w.since}`, () => deps.act(t.project, { type: "task.accept-plan", id: t.id }), `plan accepted by Patrol, safe: ${t.plan!.safe}`);
     else if (w.kind === "finished" && !whyNotDone(t)) tryIt(h, `done:${w.since}`, () => deps.act(t.project, { type: "task.done", id: t.id }), "finished and safe: Patrol said done");
-    else if (w.kind === "gave-up" || w.kind === "workflow") {
+    else if ((w.kind === "gave-up" || w.kind === "workflow") && !doneStopped(t)) {
       const why = t.gaveUp?.reason ?? t.finishing?.steps.find((s) => s.state === "failed")?.reason ?? w.text;
       if (isAway(why) && (h.away ?? 0) < AWAY_TRIES) {
         if (now - w.since < AWAY_AGAIN_MS || deps.held(h.project)) return;
@@ -123,12 +131,20 @@ export function createHealer(deps: HealerDeps) {
   }
   /** Will Patrol go on with this card by itself, so that nobody has to be told? */
   function goesOn(t: PlannerTask): boolean {
-    if (!t.fault || t.fault.yours || !deps.on()) return false;
+    if (!t.fault || t.fault.yours || !deps.on() || doneStopped(t)) return false;
     const w = deps.view(t).waiting;
     // Its words can say "offline" about the cause too: after some tries it is a failure like any other.
     return (w?.kind === "gave-up" || w?.kind === "workflow") && isAway(t.gaveUp?.reason ?? w.text) && (known.get(t.fault.id)?.away ?? 0) < AWAY_TRIES;
   }
 
+  const looksUp = new Set<string>();
+  function merged(h: Heal, t: PlannerTask, now: number): void {
+    h.step = "merged";
+    h.merged = { at: now, sha: t.finished!.check!.sha!, ...(t.pr?.state === "merged" ? { pr: t.pr.url } : {}), fix: t.finished!.note };
+    const by = h.merged.pr ?? `commit ${h.merged.sha!.slice(0, 8)}`;
+    if (h.ticket) (h.owed ??= []).push({ do: h.ticket.made ? "close" : "comment", text: `Fixed and merged: ${by}`, at: now });
+    put(h, `merged: ${by}`);
+  }
   function follow(h: Heal, now: number): void {
     let t = cardOf(h);
     if (!t) { h.end = { at: now, is: "dropped", text: "its card is gone" }; put(h, h.end.text); return; }
@@ -142,21 +158,26 @@ export function createHealer(deps: HealerDeps) {
     }
     if (t.stage === "done") {
       delete h.waits;
-      if (!t.finished?.check?.code) { h.end = { at: now, is: "dropped", text: "its card was ended without a fix" }; put(h, h.end.text); return; }
-      h.step = "merged";
-      h.merged = { at: now, ...(t.finished.check.sha ? { sha: t.finished.check.sha } : {}), ...(t.pr ? { pr: t.pr.url } : {}), fix: t.finished.note };
-      const by = t.pr?.url ?? `commit ${t.finished.check.sha?.slice(0, 8)}`;
-      if (h.ticket) (h.owed ??= []).push({ do: h.ticket.made ? "close" : "comment", text: `Fixed and merged: ${by}`, at: now });
-      put(h, `merged: ${by}`);
+      const c = t.finished?.check, no = (text: string) => { h.end = { at: now, is: "dropped", text }; put(h, text); };
+      if (!c?.code || !c.sha) no("its card was ended without a fix");
+      else if (t.pr?.state === "merged") merged(h, t, now);
+      // The operator can end a card without its workflow: only what is in the base is merged.
+      else if (!looksUp.has(h.fault)) {
+        looksUp.add(h.fault);
+        const its = t;
+        void deps.where(t.project, { sha: c.sha }).then((w) => { if (w.merged) merged(h, its, deps.now()); else no("its card was ended, and its work is not known to be merged"); })
+          .catch(failed(`look if the fix of ${h.fault} is merged`)).finally(() => looksUp.delete(h.fault));
+      }
       return;
     }
     h.attempts = t.fault!.attempt;
     h.step = !h.cause ? "cause" : !h.ticket ? "ticket" : t.stage === "planning" ? "plan" : "fix";
     if (t.plan && (t.plan.safe || t.plan.danger)) h.verdict = { ...(t.plan.safe ? { safe: t.plan.safe } : {}), ...(t.plan.danger ? { danger: t.plan.danger } : {}) };
     const w = deps.view(t).waiting;
-    if (!w || goesOn(t)) delete h.waits;
+    if (!w || !STANDS.has(w.kind) || goesOn(t)) delete h.waits;
     else {
-      const kind = w.kind === "parked" ? h.back ? "back" : (t.fault!.cause === "not-found" ? "no-cause" : t.fault!.cause === "not-ours" ? "not-ours" : "other") : KIND[w.kind] ?? "other";
+      const failed = w.kind === "gave-up" || w.kind === "workflow";
+      const kind = failed && (t.fault!.attempt < 2 || t.fault!.yours || doneStopped(t)) ? "other" : w.kind === "parked" ? h.back ? "back" : (t.fault!.cause === "not-found" ? "no-cause" : t.fault!.cause === "not-ours" ? "not-ours" : "other") : KIND[w.kind] ?? "other";
       if (h.waits?.text !== w.text || h.waits.kind !== kind) h.waits = { at: w.since, kind, text: w.text };
     }
     put(h);
@@ -274,15 +295,26 @@ export function createHealer(deps: HealerDeps) {
   // ── the report ─────────────────────────────────────────────────────────────
 
   let reportAt = 0, reported = "";
-  function writeReport(now: number): void {
+  /** When something last came to an end on this day: a file older than that does not name it. */
+  const lastOn = (day: string): number => Math.max(0, ...[...known.values()].flatMap((h) => [h.merged?.at, h.healed, h.end?.at]).filter((at): at is number => at !== undefined && dayOf(at) === day));
+  function writeReport(now: number, day: string): void {
     if (!deps.reports) return;
-    const text = healReport({ faults: faults.all(), heals: [...known.values()], now });
+    const text = healReport({ faults: faults.all(), heals: [...known.values()], now, day }), file = join(deps.reports, `${day}.md`);
     const same = text.replace(/^Written .*$/m, "");
     // A quiet day leaves no file.
-    if (!text.includes("\n## ") || same === reported) return;
+    if (!text.includes("\n## ") || (day === dayOf(now) && same === reported)) return;
     mkdirSync(deps.reports, { recursive: true });
-    writeFileSync(join(deps.reports, `${dayOf(now)}.md`), text);
-    reported = same;
+    writeFileSync(file, text);
+    if (day === dayOf(now)) reported = same;
+  }
+  /** Today's, and yesterday's once more when a fix came after its last writing. */
+  function writeReports(now: number): void {
+    const yesterday = addDays(dayOf(now), -1), last = lastOn(yesterday);
+    if (deps.reports && last) {
+      const file = join(deps.reports, `${yesterday}.md`);
+      if (!existsSync(file) || statSync(file).mtimeMs < last) { writeReport(now, yesterday); utimesSync(file, new Date(), new Date(Math.max(last, Date.now()))); }
+    }
+    writeReport(now, dayOf(now));
   }
 
   // ── the ticking part ───────────────────────────────────────────────────────
@@ -300,7 +332,7 @@ export function createHealer(deps: HealerDeps) {
     }
     if (now - whereAt >= WHERE_EVERY_MS && !looking) { whereAt = now; looking = true; void afterMerge(now).catch(failed("look where the fixes are")).finally(() => { looking = false; }); }
     if (now - owedAt >= OWED_EVERY_MS && !paying && [...known.values()].some((h) => h.owed?.length)) { owedAt = now; paying = true; void payOwed().catch(failed("tell GitHub about a fix")).finally(() => { paying = false; }); }
-    if (now - reportAt >= REPORT_EVERY_MS) { reportAt = now; try { writeReport(now); } catch (e) { failed("write its report")(e); } }
+    if (now - reportAt >= REPORT_EVERY_MS) { reportAt = now; try { writeReports(now); } catch (e) { failed("write its report")(e); } }
   }
 
   // ── what sessions ask for ──────────────────────────────────────────────────

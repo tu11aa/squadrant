@@ -38,11 +38,13 @@ function healing(){return (S.data&&S.data.status.healing)||{};}
 /* Is there a project here that heals? */
 function heals(){return !!healing().project;}
 function nextId(){return healing().next;}
-function tags(f,links){var s=STATE[f.stand];return '<span class="b">'+esc(NAMES[f.area]||f.area)+'</span><span class="b">'+f.count+(f.stand==='look'?' cards':f.count===1?' time':' times')+'</span>'+(f.stand==='fixing'||(f.stand==='fault'&&heals())?'':'<span class="b '+s[3]+'">'+s[2]+'</span>')+(f.task?'<span class="b">seen on card '+esc(f.task)+'</span>':'')+f.projects.map(function(p){return '<span class="b soft">'+esc(p)+'</span>';}).join('')+healTags(f,links);}
-function hasRoad(f){return heals()&&(f.stand==='fault'||(f.heal&&f.heal.task&&['fixing','merged','healed','waits'].indexOf(f.stand)>=0));}
-function row(f){var s=f.stand==='fault'&&heals()?['clock','o']:STATE[f.stand];return '<button type="button" class="fr '+s[1]+'" data-open="'+f.id+'"><span class="fic">'+ic(s[0],19)+'</span><span><span class="t">'+esc(f.title.split('\n')[0])+'</span><span class="m">'+tags(f)+'</span></span><span>'+(hasRoad(f)?roadHtml(f):'')+'</span><span class="when">'+esc(when(f.lastAt))+'</span></button>';}
+function tags(f,links){var s=STATE[f.stand];return '<span class="b">'+esc(NAMES[f.area]||f.area)+'</span><span class="b">'+f.count+(f.stand==='look'?' cards':f.count===1?' time':' times')+'</span>'+(f.stand==='fixing'||inLine(f)?'':'<span class="b '+s[3]+'">'+s[2]+'</span>')+(f.task?'<span class="b">seen on card '+esc(f.task)+'</span>':'')+f.projects.map(function(p){return '<span class="b soft">'+esc(p)+'</span>';}).join('')+healTags(f,links);}
+/* A healer comes for it when it is its turn. A card that is stuck or was parked asks the operator itself. */
+function inLine(f){return f.stand==='fault'&&heals()&&(!f.asked||!!(f.heal&&f.heal.asked));}
+function hasRoad(f){return heals()&&(inLine(f)||(f.heal&&f.heal.task&&['fixing','merged','healed','waits'].indexOf(f.stand)>=0));}
+function row(f){var s=inLine(f)?['clock','o']:STATE[f.stand];return '<button type="button" class="fr '+s[1]+'" data-open="'+f.id+'"><span class="fic">'+ic(s[0],19)+'</span><span><span class="t">'+esc(f.title.split('\n')[0])+'</span><span class="m">'+tags(f)+'</span></span><span>'+(hasRoad(f)?roadHtml(f):'')+'</span><span class="when">'+esc(when(f.lastAt))+'</span></button>';}
 function topHtml(st){
- var says=!st.on?'Off. Nobody looks for faults.':(!st.open?'No open fault.':heals()?[st.waits?st.waits+(st.waits===1?' fault waits':' faults wait')+' for you':'',st.fixing?st.fixing+(st.fixing===1?' is':' are')+' being fixed':'',st.open-st.waits-st.fixing?(st.open-st.waits-st.fixing)+' in line':''].filter(Boolean).join(', ')+'.':st.open+(st.open===1?' fault is':' faults are')+' open.')+(st.offline?' No network: hanging work waits.':'')+(st.seen?' '+st.seen+' seen, not often enough to count.':'')+(st.look?' '+st.look+' worth a look.':'');
+ var says=!st.on?'Off. Nobody looks for faults.':(!st.open?'No open fault.':heals()?[st.waits?st.waits+(st.waits===1?' fault waits':' faults wait')+' for you':'',st.fixing?st.fixing+(st.fixing===1?' is':' are')+' being fixed':'',st.line?st.line+' in line':'',st.asked?st.asked+(st.asked===1?' stands on a card that asks':' stand on cards that ask')+' you already':''].filter(Boolean).join(', ')+'.':st.open+(st.open===1?' fault is':' faults are')+' open.')+(st.offline?' No network: hanging work waits.':'')+(st.seen?' '+st.seen+' seen, not often enough to count.':'')+(st.look?' '+st.look+' worth a look.':'');
  return '<div><h1>Patrol</h1><p>'+esc(says)+'</p></div>'+seg([['faults','Faults','live'],['settings','Settings','sys']],S.view,'data-view')+'<span class="sp"></span>'+
  (st.on?'<span class="lbl runl">'+(S.running?'Looking at everything…':st.lastRun?'Last look '+hhmm(st.lastRun.at):'No run yet')+'</span><button type="button" class="btn pri" data-run'+(S.running?' disabled':'')+'>'+ic('play',14)+'Run now</button>':'')+
  '<span class="pt-on">'+(st.on?'On':'Off')+'<button type="button" class="sw'+(st.on?' on':'')+'" role="switch" aria-checked="'+st.on+'" aria-label="Patrol" data-sw></button></span>';}
@@ -51,14 +53,14 @@ function partsHtml(st){return st.areas.filter(function(a){return NAMES[a.area]||
 function says(){return S.find?'Searches all days, newest 50.':S.when==='range'?'At most 30 days.':'What is open always shows, whatever its day.';}
 function barHtml(){return '<label class="find">'+ic('funnel',15)+'<input id="find" type="search" placeholder="Search all faults: words, module, card, ticket" aria-label="Search faults" value="'+esc(S.find)+'"></label>'+seg([['day','Today'],['week','7 days'],['range','Range']],S.when,'data-when')+(S.when==='range'?'<span class="rng"><input type="date" id="from" aria-label="From" value="'+S.from+'" max="'+NOW+'"> to <input type="date" id="to" aria-label="To" value="'+S.to+'" max="'+NOW+'"></span>':'')+'<span class="lbl" id="says"></span>';}
 /* The yellow boxes: what the operator is asked, in words, with the answers that go through the board's own door. */
-var ASKS={danger:['hand','w','Dangerous fix: waits for your yes'],'no-cause':['q','r','Cause not found: nothing is fixed'],'not-ours':['x','pu','Not in squadrant: nothing is fixed'],question:['q','w','Its healer asks you'],failed:['hand','r','Two attempts did not work'],back:['roll','r','The fault is back although its fix runs here'],other:['hand','w','Its card needs you']};
+var ASKS={danger:['hand','w','Dangerous fix: waits for your yes'],'no-cause':['q','r','Cause not found: nothing is fixed'],'not-ours':['x','pu','Not in squadrant: nothing is fixed'],question:['q','w','Its healer asks you'],failed:['hand','r','Two attempts did not work: nothing is merged'],back:['roll','r','The fault is back although its fix runs here'],other:['hand','w','Its card needs you']};
 function askBox(f){var h=f.heal,w=h.waits,k=ASKS[w.kind]||ASKS.other,plan=w.kind==='danger'&&h.step==='plan',hd=w.kind==='danger'&&!plan?'Fixed, and waits for your yes':k[2];
  var why=w.text.split('. Waits for you: ');
  return '<div class="wc '+k[1]+'" data-k="'+f.id+'"><div class="hd">'+ic(k[0],15)+hd+'</div><h3>'+esc(f.title.split('\n')[0])+'</h3><p>'+esc(cut(why[0],320))+(why[1]?'<br><b>'+esc(cut(why[1].charAt(0).toUpperCase()+why[1].slice(1),320))+'</b>':'')+'</p><div class="acts">'+
  '<button type="button" class="btn sm'+(plan?'':' pri')+'" data-card="'+esc(h.project+'/'+h.task)+'">'+(plan?'Look at the plan':'Open the card')+'</button>'+
  (plan?'<button type="button" class="btn sm pri" data-accept="'+f.id+'">Accept the plan</button>':'')+
  (h.ticket&&/^https:\/\//.test(h.ticket.url)?'<a class="btn sm" target="_blank" rel="noreferrer" href="'+esc(h.ticket.url)+'">Ticket '+num(h.ticket.url)+'</a>':'')+
- '<button type="button" class="btn sm ghost" data-leave="'+f.id+'">'+(w.kind==='danger'?'Do not fix':'Leave it as it is')+'</button><button type="button" class="btn sm ghost" data-open="'+f.id+'">Details</button></div></div>';}
+ '<button type="button" class="btn sm ghost" data-leave="'+f.id+'">'+(S.leave===f.id?'Sure? Its card is dropped':w.kind==='danger'?'Do not fix':'Leave it as it is')+'</button><button type="button" class="btn sm ghost" data-open="'+f.id+'">Details</button></div></div>';}
 function cut(s,n){return s.length>n?s.slice(0,n-1)+'…':s;}
 function turns(st){var L=st.limits,n=healing().today||0;return (L.healers===1?'one healer':L.healers+' healers')+' at a time, '+n+' of '+L.perDay+' today'+(healing().why&&healing().why!=='another healer is at work'?'. None starts now: '+healing().why:'');}
 var ORDER={fixing:0,merged:1,fault:2,seen:3};
@@ -116,12 +118,13 @@ function detail(){if(!S.open)return;var id=S.open;fetch('fault/'+id).then(functi
 function act(action,input){return fetch('act',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action,input:input||{}})}).then(function(r){return r.json();}).then(function(r){return r;},function(){return {ok:false,message:'The dashboard did not answer.'};});}
 function done(r){say(r.message);load();detail();}
 document.addEventListener('click',function(e){var t=e.target.closest?e.target:e.target.parentNode,q=function(a){var x=t.closest('['+a+']');return x&&(x.getAttribute(a)||'1');},v;
+ if(S.leave&&!q('data-leave')){S.leave=null;draw();}
  if(v=q('data-open')){S.open=v;S.detail=null;return detail();}
  if(v=q('data-evidence'))return act('evidence',{fault:v}).then(done);
  if(v=q('data-card')){if(window.parent!==window&&window.parent.sqGo)return window.parent.sqGo('panel:planner',v);return say('The card is '+v+' on the board of the dashboard.');}
  if(v=q('data-heal'))return act('heal',{fault:v}).then(done);
  if(v=q('data-accept'))return act('accept',{fault:v}).then(done);
- if(v=q('data-leave')){if(S.leave!==v){S.leave=v;t.closest('button').textContent='Sure? Its card is dropped';return;}S.leave=null;return act('leave',{fault:v}).then(done);}
+ if(v=q('data-leave')){if(S.leave!==v){S.leave=v;return draw();}S.leave=null;draw();return act('leave',{fault:v}).then(done);}
  if(q('data-report'))return act('report').then(done);
  if(v=q('data-ignore'))return act('ignore',{fault:v,why:$('why').value}).then(done);
  if(t.closest('.drawer')&&!t.closest('.x'))return;
@@ -137,7 +140,7 @@ var typing;
 document.addEventListener('input',function(e){if(e.target.id==='find'){S.find=e.target.value;$('says').textContent=says();clearTimeout(typing);typing=setTimeout(load,200);}});
 /* the other end follows, so the range is never longer than 30 days or upside down */
 document.addEventListener('change',function(e){var id=e.target.id,v=e.target.value;
- if(e.target.getAttribute('data-limit')){var set={};set[id]=Number(v);return act('set',set).then(function(r){if(!r.ok)drawn.list=undefined;done(r);});}
+ if(e.target.getAttribute('data-limit')){var set={};if(v===''||!e.target.checkValidity()){say('A whole number from '+e.target.min+' to '+e.target.max+'.');e.target.value=(id==='every'?S.data.status.everyMinutes:S.data.status.limits[id]);return;}set[id]=Number(v);return act('set',set).then(function(r){if(!r.ok)drawn.list=undefined;done(r);});}
  if((id!=='from'&&id!=='to')||!v)return;if(v>NOW)v=NOW;S[id]=v;
  if(id==='from'){if(S.to<v)S.to=v;if(S.to>plus(v,29))S.to=plus(v,29);}else{if(S.from>v)S.from=v;if(S.from<plus(v,-29))S.from=plus(v,-29);}
  $('from').value=S.from;$('to').value=S.to;load();});

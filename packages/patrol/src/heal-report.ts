@@ -11,7 +11,8 @@ const clock = (at: number) => { const d = new Date(at); return `${two(d.getHours
 const line = (s: string) => s.replace(/\s+/g, " ").trim();
 const plural = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-export interface ReportInput { faults: Fault[]; heals: Heal[]; now: number }
+/** `day`: the day it is about; today when left out. */
+export interface ReportInput { faults: Fault[]; heals: Heal[]; now: number; day?: string }
 
 const nameOf = (faults: Map<string, Fault>, h: Heal) => { const f = faults.get(h.fault); return `${line(f?.title ?? "a fault that is not on record any more").slice(0, 160)} (${h.fault})`; };
 /** How to take a merged fix back. */
@@ -34,7 +35,7 @@ function month({ faults, heals, now }: ReportInput): string {
 /** The whole file of one day. */
 export function healReport(i: ReportInput): string {
   const of = new Map(i.faults.map((f) => [f.id, f]));
-  const today = dayName(i.now), on = (at: number | undefined) => at !== undefined && dayName(at) === today;
+  const today = i.day ?? dayName(i.now), on = (at: number | undefined) => at !== undefined && dayName(at) === today;
   const fixed = i.heals.filter((h) => !h.end && (on(h.merged?.at) || on(h.healed)));
   const waits = i.heals.filter((h) => h.waits);
   const ended = i.heals.filter((h) => on(h.end?.at));

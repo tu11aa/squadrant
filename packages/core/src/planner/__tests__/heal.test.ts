@@ -59,6 +59,7 @@ describe("a fault that is safe to fix", () => {
     expect(x.s.operator).toEqual([]);
     expect(x.s.issues[0]).toMatch(/^create \[patrol\] readPayload has no check\n[\s\S]*fault `f-/);
     expect(x.s.issues.join()).not.toContain("blue-shop");
+    await x.until(() => !!x.heals.get(f)!.merged, "the look where it is");
     await x.tick(61_000); await x.tick(61_000);
     expect(x.s.issues.at(-1)).toMatch(/^close https:\/\/github\.com\/o\/r\/issues\/100 Fixed and merged/);
     const report = readFileSync(join(x.dir, "patrol", "2026-12-23.md"), "utf-8");
@@ -71,7 +72,7 @@ describe("a fault that is safe to fix", () => {
     const x = world();
     const f = x.fault(), id = await x.started(f);
     await x.fix(id);
-    await x.until(() => x.card(id).stage === "done");
+    await x.until(() => !!x.heals.get(f)!.merged);
     await x.tick(301_000); await x.tick();
     expect(x.heals.get(f)!.here).toBeUndefined();
     // It happened again, but this machine does not have the fix yet: only counted.
@@ -133,11 +134,98 @@ describe("a fault that somebody else goes on with, or that was healed", () => {
   });
   it("one ticket GitHub refuses does not hold the news of another", async () => {
     const x = world();
-    const a = await x.started(x.fault()); await x.fix(a); await x.until(() => x.card(a).stage === "done");
+    const a = await x.started(x.fault()); await x.fix(a); x.s.refuses = "issues/100"; await x.until(() => x.card(a).stage === "done");
     const b = await x.started(x.fault({ what: "another" })); await x.fix(b, "packages/web/src/b.ts"); await x.until(() => x.card(b).stage === "done");
-    x.s.refuses = "issues/100";
     await x.until(() => x.s.issues.filter((i) => i.startsWith("close ")).length === 1, "the other ticket closed");
     expect(x.s.issues.at(-1)).not.toContain("issues/100");
+  });
+});
+
+describe("a healer that hangs", () => {
+  it("holds the place while a session is lost or a dialog is open, and frees it when the rules for hanging cards gave up", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    const second = x.fault({ what: "another one" });
+    x.s.activity[taskPaneKey("alpha", id)] = "waiting"; // a dialog
+    await x.tick(6000); await x.tick(6000);
+    expect(x.card(id).waiting?.kind).toBe("dialog");
+    expect(x.cardOf(second)).toBeUndefined();
+    expect(x.heals.get(f)!.waits).toBeUndefined();
+    // No script answers a dialog: the card is parked, on Manual too.
+    for (let i = 0; i < 4; i++) await x.tick(4 * 60_000);
+    await x.w.planner.patrolFindings([{ project: "alpha", task: id, cause: "dialog", says: "a dialog is open", since: 0 }]);
+    expect(x.card(id)).toMatchObject({ column: "waiting", parked: { reason: expect.stringMatching(/its healer hangs: a dialog is open/) } });
+    await x.until(() => !!x.cardOf(second), "the next healer");
+  });
+  it("whose session the operator closed is parked and frees the place", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.act({ type: "task.close-session", id });
+    x.s.activity[taskPaneKey("alpha", id)] = "ended";
+    expect(x.card(id).parked?.reason).toBe("its session was closed by hand");
+    await x.started(x.fault({ what: "another one" }));
+  });
+});
+
+describe("a Done of Patrol's that fails", () => {
+  it("is told to its healer three times; the fourth time in a row the operator decides, and no second attempt begins", async () => {
+    const x = world();
+    x.yaml(yaml(SAFE).replace(/run: git .*\n$/, "run: echo no merge today; exit 1\n"));
+    const id = await x.started(x.fault());
+    await x.fix(id);
+    for (let i = 1; i <= 3; i++) { await x.until(() => x.card(id).fixing?.n === i && !x.card(id).finished, `failure ${i}`); await x.report(id); }
+    await x.until(() => x.card(id).waiting?.kind === "workflow", "the fourth");
+    await x.tick(); await x.tick();
+    expect(x.card(id)).toMatchObject({ fault: { attempt: 1 }, waiting: { kind: "workflow" } });
+    expect(x.heals.get(x.card(id).fault!.id)!.waits!.kind).toBe("other");
+    expect(x.s.operator.length).toBeGreaterThan(0);
+  }, 20_000);
+  it("cut off by a daemon that stopped is the operator's: it may have merged", async () => {
+    const x = world();
+    x.yaml(yaml(SAFE).replace(/run: git .*\n$/, "run: sleep 30\n"));
+    const id = await x.started(x.fault());
+    await x.fix(id);
+    await x.until(() => x.card(id).finishing?.phase === undefined && x.card(id).finishing?.steps[0].state === "running", "the merge under way");
+    x.w.planner.stop();
+    x.w.planner = x.make(); x.w.planner.boot();
+    await x.tick(); await x.tick(601_000); await x.tick();
+    expect(x.card(id)).toMatchObject({ fault: { attempt: 1 }, waiting: { kind: "workflow" } });
+    expect(x.card(id).messages.some((m) => /another way/.test(m.text))).toBe(false);
+  }, 20_000);
+});
+
+describe("what counts as merged", () => {
+  it("not a card the operator ended without its workflow: no ticket is closed for it", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id, "packages/core/src/gate.ts");
+    await x.until(() => x.card(id).waiting?.kind === "finished");
+    await x.act({ type: "task.done", id, noWorkflow: true });
+    await x.until(() => !!x.heals.get(f)!.end, "the end");
+    expect(x.heals.get(f)).toMatchObject({ end: { is: "dropped", text: expect.stringContaining("not known to be merged") } });
+    await x.tick(61_000); await x.tick();
+    expect(x.s.issues.filter((i) => i.startsWith("close "))).toEqual([]);
+  });
+  it("a fix merged after the last report of its day is written into that day", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.tick(31_000); // the report of today is written, without the fix
+    await x.fix(id);
+    x.s.now = new Date(2026, 11, 23, 23, 59, 40).getTime();
+    for (let i = 0; i < 1000 && !x.heals.get(f)!.merged; i++) await x.tick(1);
+    expect(x.heals.get(f)!.merged).toBeDefined();
+    const file = join(x.dir, "patrol", "2026-12-23.md");
+    const { utimesSync } = await import("node:fs"); utimesSync(file, new Date(2026, 11, 23, 23, 59, 30), new Date(2026, 11, 23, 23, 59, 30));
+    x.s.now = new Date(2026, 11, 24, 0, 0, 20).getTime(); await x.tick(); await x.tick(31_000);
+    expect(readFileSync(file, "utf-8")).toMatch(/# Patrol, 2026-12-23[\s\S]*## Fixed/);
+  });
+  it("the morning message tells what came after the last one, however long ago that was", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    x.s.now = new Date(2026, 11, 24, 8, 31).getTime(); await x.tick(); // the first message
+    await x.fix(id); await x.until(() => !!x.heals.get(f)!.merged);
+    x.s.now = new Date(2026, 11, 26, 11).getTime(); await x.tick();
+    expect(x.s.morning.at(-1)).toMatch(/Fixed by Patrol:/);
   });
 });
 
@@ -272,7 +360,7 @@ describe("what a healer reports", () => {
     expect(x.s.issues).toEqual([expect.stringMatching(/^comment https:\/\/github\.com\/o\/r\/issues\/7 /)]);
     await x.plan(id); await x.until(() => x.card(id).stage === "progress");
     x.build(id); x.evidence(id); await x.report(id);
-    await x.until(() => x.card(id).stage === "done");
+    await x.until(() => !!x.heals.get(f)!.merged);
     await x.tick(61_000); await x.tick();
     // Not Patrol's own ticket: it gets the news and stays open.
     expect(x.s.issues.at(-1)).toMatch(/^comment .*issues\/7 Fixed and merged/);

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPatrolPanel, renderPatrolPage, type PatrolPanelDeps, type PatrolStatus } from "../index.js";
 
-const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, waits: 1, fixing: 0, limits: { healers: 1, perDay: 5 }, areas: [{ area: "hooks", open: 2 }] };
+const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, waits: 1, fixing: 0, line: 1, asked: 0, limits: { healers: 1, perDay: 5 }, areas: [{ area: "hooks", open: 2 }] };
 const deps = (over: Partial<PatrolPanelDeps> = {}): PatrolPanelDeps => ({
   status: () => status, list: vi.fn(() => []), fault: () => { throw new Error("no fault"); }, act: vi.fn(async () => ({ ok: true, message: "done" })), ...over,
 });

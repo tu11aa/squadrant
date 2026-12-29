@@ -1,5 +1,6 @@
 // What the tab, the CLI and MCP read: Patrol's state, and one fault as a reader may see it.
 import { FAULT_AREAS, type Fault, type FaultArea, type FaultEvidence } from "@squadrant/shared";
+import { wantsHealer } from "./queue.js";
 import type { HealedFault, HealState } from "./heals.js";
 import { readRunState } from "./run.js";
 
@@ -18,6 +19,10 @@ export interface PatrolStatus {
   /** Healings that wait for the operator, and those that go on. */
   waits: number;
   fixing: number;
+  /** Faults that get a healer when it is their turn. */
+  line: number;
+  /** Open faults on a card that asks the operator already: no healer by itself. */
+  asked: number;
   limits: { healers: number; perDay: number };
   healing?: HealState;
   /** The modules of squadrant with their open faults. */
@@ -31,7 +36,7 @@ export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: 
   return {
     on: o.on, everyMinutes: o.everyMinutes,
     ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}), ...(state?.offline ? { offline: true as const } : {}),
-    open: open.length, seen: at("seen").length, look: at("look").length, waits: at("waits").length, fixing: at("fixing").length,
+    open: open.length, seen: at("seen").length, look: at("look").length, waits: at("waits").length, fixing: at("fixing").length, line: o.faults.filter((f) => wantsHealer(f, f.heal)).length, asked: at("fault").filter((f) => f.asked && !f.heal?.asked).length,
     limits: o.limits, ...(o.healing ? { healing: o.healing } : {}),
     areas: FAULT_AREAS.map((area) => ({ area, open: open.filter((f) => f.area === area).length })),
   };
