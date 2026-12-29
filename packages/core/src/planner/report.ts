@@ -65,7 +65,7 @@ function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): 
     if (touched.has(g.id)) return true;
     const go = g.run?.goAt ?? g.run?.noPlanAt;
     if (go === undefined || go >= (run.endedAt ?? until) || closedBefore(g)) return false;
-    return tasks.some((t) => goalIdOf(t, tasks) === g.id && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt) && (go >= run.startedAt || openThen(t)));
+    return tasks.some((t) => t.goal === g.id && !t.parent && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt) && (go >= run.startedAt || openThen(t)));
   })
     .sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
 }
@@ -160,9 +160,10 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
     goals: saved.goals.map((g) => {
       const goal = i.goals.find((x) => x.id === g.id), were = [...g.waits, ...g.rest];
       const more = were.flatMap((x) => doneNow(x) ?? []).filter((t) => !t.checksGoal);
-      const open = were.flatMap((x) => { const t = cardOf(x); return t && !hasEnded(t) ? [t] : []; }), held = new Map(open.map((t) => [t, waitRow(t, i.waiting)]));
-      const checked = g.live?.id ? doneNow(g.live) : undefined, still = were.filter((x) => !doneNow(x)).map((x) => x.id);
-      const live = checked?.finished ? liveOf([], checked, () => undefined) : !g.live?.id && more.length && (g.live || more.some((t) => t.finished?.check?.code)) ? { says: notMade(still) } : undefined;
+      const checker = g.live?.id ? cardOf(g.live) : undefined; // the card of the live check may have been at work: it is in neither list then
+      const open = [...new Set([...were.map(cardOf), checker])].flatMap((t) => (t && !hasEnded(t) ? [t] : [])), held = new Map(open.map((t) => [t, waitRow(t, i.waiting)]));
+      const still = were.filter((x) => !doneNow(x)).map((x) => x.id);
+      const live = checker && (checker.finished || (now && !hasEnded(checker))) ? liveOf([], checker, (t) => held.get(t)?.says) : !g.live?.id && more.length && (g.live || more.some((t) => t.finished?.check?.code)) ? { says: notMade(still) } : undefined;
       const where = goal?.run?.where, check = checkOf(goal, i);
       return {
         ...g, state: goal?.state ?? g.state,

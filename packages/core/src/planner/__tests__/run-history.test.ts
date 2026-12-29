@@ -51,6 +51,14 @@ describe("the goals of a run", () => {
     await x.tick(120_000); await x.until(() => ids(history(x).last!).includes("g3"), "no plan");
     expect(history(x).last!.goals[2]).toMatchObject({ id: "g3", note: expect.stringContaining("No plan was made") });
   });
+  it("leaves out a finished goal of which only a crew's card is open still", async () => {
+    const x = setup();
+    await x.goals("t1"); await x.on(); await x.up("t1");
+    const crew = (await x.act({ type: "task.create", title: "A crew's part", parent: "t1", step: "1" }, x.cap("t1"))).task!.id;
+    await x.report("t1"); await ended(x); expect(x.card("t1").stage).toBe("done"); expect(x.card(crew).stage).not.toBe("done");
+    await x.tick(3_600_000); await goal(x, "g2", "t4"); await x.up("t4");
+    expect(ids(history(x).last!)).toEqual(["g2"]);
+  });
   it("leaves out the goal a card was moved to while the run lasted, and has the one it left", async () => {
     const x = setup();
     await x.goals("t1"); await x.act({ type: "goal.create", text: "Another", horizon: "week" }); await x.on(); await x.up("t1");
@@ -158,6 +166,21 @@ describe("the runs that are kept", () => {
     expect(history(x).last!.goals[0].live!.says).toBe("Not made: it comes when all cards are done. Not done: t2");
     await x.act({ type: "mode.set", mode: "manual" }); await x.act({ type: "task.done", id: "t2", noWorkflow: true });
     expect(history(x).last!.goals[0]).toMatchObject({ done: [{ id: "t1" }, { id: "t2" }], waits: [], live: { says: "Not made" } });
+  });
+  it("follow the live check of the goal that was at work when the mode was turned down", async () => {
+    const x = setup(); x.s.playLive = false;
+    await x.goals("t1"); await x.on(); await done(x, "t1"); await x.until(() => x.s.live.length > 0, "the live check"); const id = x.s.live[0]; await x.up(id, false);
+    await x.act({ type: "mode.set", mode: "manual" }); await ended(x);
+    const last = () => history(x).last!.goals[0], file = () => readFileSync(x.run()!.report!, "utf-8");
+    expect(last()).toMatchObject({ waits: [], live: { id, says: "Not made yet: at work" } });
+    await x.act({ type: "report.ask", id, question: "Which port?" }, x.cap(id));
+    expect(last()).toMatchObject({ waits: [{ id, says: "Which port?" }], live: { says: "Not made yet: Which port?" } });
+    await x.act({ type: "task.answer", id, text: "7878" }); const evidence = join(x.dir, "seen"); mkdirSync(evidence);
+    await x.act({ type: "report.finished", id, note: "every line holds", liveCheck: evidence }, x.cap(id));
+    expect(last()).toMatchObject({ waits: [{ id }], live: { id, says: "every line holds", evidence } });
+    await x.act({ type: "goal.check", id: "g1", verdict: "met", text: "all" }, { role: "commander", via: "mcp" });
+    expect(file()).toMatch(/every line holds[^]*met: all/); // the file has the result, and not that it waits now
+    expect(file()).not.toContain("Waiting for you");
   });
   it("get a corrected verdict in the run that asked for it, not in an older one", async () => {
     const { x, first } = await twoRuns(); const second = x.run()!.startedAt;
