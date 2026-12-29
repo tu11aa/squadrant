@@ -4,13 +4,18 @@ export const GOAL_SCRIPT = String.raw`
 // ── one goal ──
 function gnum(g){return '<span class="num">'+esc(g.id)+'</span> ';}
 function endOf(h){return h==='day'?M.board.today:M.ends[h];}
-/** What was changed in the form and is not saved: only the fields that differ from the goal. */
-function goalDraft(g){var d=S.gd[goalKey(g)]||{},o={};['text','horizon','deadline'].forEach(function(f){if(d[f]!==undefined&&(f==='text'?d[f].trim():d[f])!==g[f])o[f]=d[f];});return o;}
+/** What was changed in the form and is not saved: the fields that differ from the goal. With another period the day goes along, also when it is the goal's present one: without it the daemon would take the end of the period. */
+function goalDraft(g){var d=S.gd[goalKey(g)]||{},o={};['text','horizon','deadline'].forEach(function(f){if(d[f]!==undefined&&((f==='text'?d[f].trim():d[f])!==g[f]||(f==='deadline'&&o.horizon)))o[f]=d[f];});return o;}
+/** Forget what is as the goal has it, and a day that only came with a period: else it would come back as a change when the goal is changed elsewhere. */
+function pruneDraft(g){var k=goalKey(g),d=S.gd[k];if(!d)return;
+ if(d.text!==undefined&&d.text.trim()===g.text)delete d.text;if(d.horizon===g.horizon)delete d.horizon;
+ if(!d.horizon&&(!d.picked||d.deadline===g.deadline)){delete d.deadline;delete d.picked;}
+ if(!Object.keys(d).length)delete S.gd[k];}
 function goalDirty(g){return Object.keys(goalDraft(g)).length>0;}
 /** The period brings its own last day along, until a day was picked by hand. */
 function typeGoal(g,f,v){var k=goalKey(g),d=S.gd[k]=S.gd[k]||{};d[f]=v;
  if(f==='deadline')d.picked=true;
- if(f==='horizon'&&!d.picked){if(v===g.horizon)delete d.deadline;else d.deadline=endOf(v);}
+ if(f==='horizon'&&!d.picked)d.deadline=endOf(v);
  render();}
 function saveGoal(g){var k=goalKey(g),o=goalDraft(g),a={type:'goal.edit',id:g.id};
  if(!Object.keys(o).length)return;

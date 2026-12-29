@@ -21,7 +21,7 @@ function page(goals: object[], tasks: object[] = [], reply: (a: Any) => object =
     return Promise.resolve({ ok: true, json: () => Promise.resolve(path === "act" ? reply(sent.at(-1)) : { mark: "1" }) });
   };
   const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
-  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,M:function(){return M;},render,ACTS,GACTS,goalChip,goalAt,openCard,openGoal,closeOne,typeGoal,saveGoal,goalDirty,linked,held};`)(...Object.values(env)) as Any;
+  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,M:function(){return M;},render,ACTS,GACTS,goalChip,goalAt,openCard,openGoal,closeOne,typeGoal,saveGoal,goalDirty,linked,held,take};`)(...Object.values(env)) as Any;
   const chip = () => P.goalChip(P.goalAt("group:shop/g1")) as string;
   const buttons = () => [...chip().matchAll(/<button[^>]*data-gact="(carry|letgo|reach|plan)"[^>]*>/g)].map((m) => `${m[1]}${/\bpri\b/.test(m[0]) ? "!" : ""}`);
   const settle = () => new Promise((r) => setImmediate(r));
@@ -212,6 +212,31 @@ describe("one goal in the drawer (t64)", () => {
     expect(x.P.goalDirty(x.g())).toBe(false);
     x.P.typeGoal(x.g(), "deadline", "2026-12-29"); x.P.typeGoal(x.g(), "horizon", "week");
     expect(x.P.S.gd[G]).toMatchObject({ horizon: "week", deadline: "2026-12-29" });
+  });
+
+  it("saves a day picked after the period, also when it is the goal's present one", async () => {
+    const x = open([goal({ horizon: "week", deadline: "2026-12-27" })]);
+    x.P.typeGoal(x.g(), "horizon", "month"); x.P.typeGoal(x.g(), "deadline", "2026-12-27");
+    expect(x.layer()).toMatch(/id="gd-day"[^>]*value="2026-12-27"/);
+    x.P.saveGoal(x.g()); await x.settle();
+    expect(x.sent).toEqual([{ type: "goal.edit", id: "g1", horizon: "month", deadline: "2026-12-27" }]);
+    expect(x.P.S.gd).toEqual({});
+  });
+
+  it("forgets what was typed back, so that a change made elsewhere is not undone", () => {
+    const x = open([goal({ horizon: "week", deadline: "2026-12-27" })]);
+    for (const [f, there, back] of [["text", "Other", "Ship"], ["horizon", "month", "week"], ["deadline", "2026-12-25", "2026-12-27"]]) {
+      x.P.typeGoal(x.g(), f, there); x.P.typeGoal(x.g(), f, back);
+      expect(x.P.S.gd, f).toEqual({});
+    }
+  });
+
+  it("forgets a draft that the goal has caught up with, and the day that came with it", () => {
+    const x = open([goal({ horizon: "week", deadline: "2026-12-27" })]);
+    x.P.typeGoal(x.g(), "horizon", "month"); x.P.typeGoal(x.g(), "text", "Mine");
+    x.P.take({ mark: "2", data: { board: { ...x.P.M().board, goals: [goal({ horizon: "month", deadline: "2026-12-30" })] }, events: [], ends: {}, starts: {} } }); x.P.render();
+    expect(x.P.S.gd).toEqual({ [G]: { text: "Mine" } });
+    expect(x.layer()).toMatch(/id="gd-day"[^>]*value="2026-12-30"/);
   });
 
   it("sends no empty text or day", () => {

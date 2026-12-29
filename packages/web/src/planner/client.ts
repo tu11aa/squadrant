@@ -61,7 +61,7 @@ function render(){
   if(!S.bp||grp().projects.indexOf(S.bp)<0)S.bp=grp().projects[0];
   if(S.open){if(!M.by[S.open]){S.open=null;S.stack=[];}else see(S.open);}
   if(S.gop&&!goalAt(S.gop)){S.gop=null;S.stack=[];}
-  Object.keys(S.gd).forEach(function(k){if((goalAt(k)||{}).state!=='open')delete S.gd[k];});
+  Object.keys(S.gd).forEach(function(k){var g=goalAt(k);if(!g||g.state!=='open')delete S.gd[k];else pruneDraft(g);});
   if(S.ending&&(!M.by[S.ending.key]||ended(M.by[S.ending.key])))S.ending=null;
   if(S.merging){if(!M.by[S.merging.key]||ended(M.by[S.merging.key]))S.merging=null;else if(S.merging.other&&(!M.by[S.merging.other]||ended(M.by[S.merging.other])))S.merging.other=null;}
   if(S.planOf&&(goalAt(S.planOf)||{}).state!=='open')S.planOf=null;
