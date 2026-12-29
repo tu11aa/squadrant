@@ -125,6 +125,7 @@ function attempt<T>(unreadable: string[], p: string, fn: () => T): T | undefined
   try {
     return fn();
   } catch (e) {
+    // harmless: what cannot be read goes back to the caller in `unreadable`
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(p); // ENOENT: gone while we looked
     return undefined;
   }

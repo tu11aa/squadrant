@@ -3,8 +3,8 @@
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Refusal } from "./refusals.js";
-import { isAway, notAFault } from "./rules.js";
-import { patrolInbox, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
+import { isAway, notAFault, outsideAway } from "./rules.js";
+import { patrolInbox, reportDamaged, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
 export type Cursors = Record<string, { ino: number; at: number }>;
@@ -13,6 +13,8 @@ export interface Collected {
   seen: Seen[];
   /** A gate or a step that did its job and said no to the work: its session solves that. */
   refusals: Refusal[];
+  /** New log lines that say nothing of a failure; they are counted (repeats.ts). */
+  plain: { at: number; text: string; line: string; area: FaultArea }[];
   cursors: Cursors;
   /** Call when the records are written: only then the inbox is emptied. */
   done(): void;
@@ -59,6 +61,12 @@ const LOG_TWICE = [
   /planner: reopening \S+ failed \(.*\); trying again/,
   /planner: the commander of \S+ was not told what the patrol found/,
   /mailbox append failed project=/,
+  /plugin-control: (?:unexpected|cannot listen on) /,
+  /telegram (?:outbound|raw push) failed project=/,
+  /captain-restart \S+: FAILED/,
+  /router service start failed: /,
+  /dashboard: stopped \(/,
+  /workspace reconcile failed \(exit /,
 ];
 /** Whole shapes that are no fault of ours: a delivery that worked, a notice that says what failed, a pane showing an error. */
 const LOG_NOT_OURS = [
@@ -71,7 +79,7 @@ const LOG_AREAS: [RegExp, FaultArea][] = [
   [/plugin.?control/i, "plugin-control"], [/mailbox|deliver/i, "messages"], [/knowledge|bridge/i, "knowledge"],
   [/dashboard/i, "dashboard"], [/cmux/i, "cmux"], [/config/i, "config"], [/workspace|catalog/i, "documents"],
 ];
-const LOG_LINE = /^\[squadrantd\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
+const LOG_LINE = /^\[squadrant(?:d|-cli)\] (\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/;
 
 export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cursors; now: number; version?: string }): Collected {
   // Before the first run there is history nobody asked about: start at its end.
@@ -85,7 +93,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
   /** The new complete lines of a file, and the ones before them for context. */
   function lines(file: string): { fresh: string[]; before: string[] } {
     let fd: number;
-    try { fd = openSync(file, "r"); } catch { return { fresh: [], before: [] }; }
+    try { fd = openSync(file, "r"); } catch (e) { reportDamaged("patrol", file, e, { stateRoot: o.stateRoot }); return { fresh: [], before: [] }; }
     try {
       const { size, ino } = fstatSync(fd);
       const was = cursors[file];
@@ -103,27 +111,31 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       closeSync(fd);
     }
   }
-  const json = <T>(l: string): T | undefined => { try { return JSON.parse(l) as T; } catch { return undefined; } };
+  const json = <T>(l: string, area: FaultArea, what: string): T | undefined => {
+    try { return JSON.parse(l) as T; } catch { /* harmless: it is put into the list here, not lost */ seen.push({ entry: { at: o.now, area, what, first: true }, ...version }); return undefined; }
+  };
 
   // ── the inbox ──
   const inbox = patrolInbox(o.stateRoot);
   let names: string[] = [];
-  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* nothing was reported yet */ }
+  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* harmless: nothing was reported yet */ }
   for (const n of names) {
     const file = join(inbox, n);
     read.push(file);
-    const entry = json<FaultEntry>(readFileSync(file, "utf-8"));
-    if (entry?.area && entry.what) seen.push({ entry, ...version });
-    else seen.push({ entry: { at: o.now, area: "patrol", what: "a damaged report in the inbox of Patrol" }, ...version });
+    const damaged = "a damaged report in the inbox of Patrol";
+    const entry = json<FaultEntry>(readFileSync(file, "utf-8"), "patrol", damaged);
+    if (!entry) continue;
+    if (entry.area && entry.what) { if (!outsideAway(entry)) seen.push({ entry, ...version }); }
+    else seen.push({ entry: { at: o.now, area: "patrol", what: damaged }, ...version });
   }
 
   // ── the planner's failures ──
   const planner = join(o.stateRoot, "_planner");
   let projects: string[] = [];
-  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* no commander anywhere */ }
+  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* harmless: no commander anywhere */ }
   for (const project of projects) {
     for (const l of lines(join(planner, project, "events.jsonl")).fresh) {
-      const e = json<PlannerEvent>(l);
+      const e = json<PlannerEvent>(l, "planner", "a damaged line in the events of the task records");
       if (!e?.kind) continue;
       const of = { at: e.at, project, ...(e.task ? { task: e.task } : {}) };
       // A tool of a step often ends with an ordinary exit when the network is away; only all of its words say so.
@@ -140,7 +152,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
 
   // ── incidents ──
   for (const l of lines(join(o.stateRoot, "status", "incidents.jsonl")).fresh) {
-    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l);
+    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l, "agents", "a damaged line in the incidents");
     const i = e?.incident;
     if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
     if (notAFault(`${i.reason ?? ""} ${i.message ?? ""}`)) continue;
@@ -150,18 +162,22 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
 
   // ── the daemon log ──
   const log = lines(o.daemonLog);
+  const plain: Collected["plain"] = [];
   let taken = 0;
   log.fresh.forEach((l, i) => {
-    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
-    taken++;
     const m = LOG_LINE.exec(l);
     const what = m ? m[2] : l;
+    const at = m ? Date.parse(m[1]) : o.now;
+    const area = LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon";
+    if (!LOG_FAILURE.test(l) && !notAFault(l) && !/^\s/.test(l)) plain.push({ at, text: what, line: l, area });
+    if (!LOG_FAILURE.test(l) || LOG_HARMLESS.test(l) || notAFault(l) || [...LOG_NOT_OURS, ...LOG_TWICE].some((re) => re.test(l)) || (/Command failed: gh /.test(l) && notAFault(log.fresh[i + 1] ?? "")) || taken >= MAX_LOG_FAULTS) return;
+    taken++;
     seen.push({
-      entry: { at: m ? Date.parse(m[1]) : o.now, area: LOG_AREAS.find(([re]) => re.test(what))?.[1] ?? "daemon", what: what.slice(0, 500), raw: true },
+      entry: { at, area, what: what.slice(0, 500), raw: true },
       lines: [...log.before, ...log.fresh.slice(0, i)].slice(-5).concat(log.fresh.slice(i, i + 6)),
       ...version,
     });
   });
 
-  return { seen, refusals, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
+  return { seen, refusals, plain, cursors, done: () => { for (const f of read) rmSync(f, { force: true }); } };
 }

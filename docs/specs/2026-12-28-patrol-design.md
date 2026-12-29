@@ -70,3 +70,11 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 - `@squadrant/patrol` imports `shared` only; the CLI host hands in the daemon, launchd, records and mailbox.
 - Hanging cards are looked for by the run and checked and repaired by the daemon, so the planner's records keep one writer.
 - How it behaves in detail: [reference](../reference.md#patrol).
+
+## Part 3 as built
+
+- Every handler that catches an error tells it or carries `harmless: <why>`; the test run finds new ones with the TypeScript parser. A list of allowed files or counts was not taken: it says nothing about the reason, and goes stale.
+- A report says itself when it counts (`first` true, left out, false) and that its call left this Mac (`outside`). Outages are dropped in the run, in one place, and only for such calls: a daemon that crashed on `ECONNRESET` still crashed.
+- What can only be told once (per process, day or outage) counts at the first time, or it never would.
+- Lines of the log that repeat are counted by two fixed numbers, a repair 20 and any other line 500 times in 24 hours. They fit a real log of 70 days, where the most frequent ordinary line comes 129 times a day; statistics would add nothing.
+- An entry under `projects` that is no project is left out in memory and stays in the file: it is the operator's to repair.

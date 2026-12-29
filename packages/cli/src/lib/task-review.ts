@@ -53,8 +53,8 @@ function diffOf(cwd: string, base: string, sha: string, last: PlannerLastReview 
   const names = (range: string) => git("diff", "--name-only", "--no-renames", "-z", range).split("\0").filter(Boolean);
   // The base as the remote has it, when there is one.
   let ref = base;
-  try { git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`); ref = `origin/${base}`; } catch { /* no remote */ }
-  try { if (last) git("merge-base", "--is-ancestor", last.sha, sha); } catch { last = undefined; }
+  try { git("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}`); ref = `origin/${base}`; } catch { /* harmless: no such branch on the remote; the local one is used */ }
+  try { if (last) git("merge-base", "--is-ancestor", last.sha, sha); } catch { /* harmless: the last review was of other commits, so all is read */ last = undefined; }
   if (!last) return { diff: diff(`${ref}...${sha}`) };
   const own = new Set(names(`${ref}...${sha}`));
   const files = names(`${last.sha}..${sha}`).filter((f) => own.has(f));
@@ -69,7 +69,7 @@ function planOf(t: PlannerCard): string | undefined {
   if (!t.plan) return undefined;
   let file = "";
   // A plan that cannot be read is reviewed without.
-  if (t.plan.path) try { file = readFileSync(resolve(t.holder?.cwd ?? "/", t.plan.path), "utf-8"); } catch { /* gone */ }
+  if (t.plan.path) try { file = readFileSync(resolve(t.holder?.cwd ?? "/", t.plan.path), "utf-8"); } catch { /* harmless: the plan is gone, and the review reads the card alone */ }
   return [t.plan.note, file].filter(Boolean).join("\n\n") || undefined;
 }
 

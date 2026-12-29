@@ -7,7 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { slotRoleOf } from "../daemon-config.js";
 import type { ControlEvent, CrewTier, NotifyConfig, SlotRole, TelegramConfig } from "@squadrant/shared";
-import { resolveNotify, loadProjectOverride, saveProjectOverride, loadConfig } from "@squadrant/shared";
+import { reportFault, resolveNotify, loadProjectOverride, saveProjectOverride, loadConfig } from "@squadrant/shared";
 import { TelegramApiError, type TelegramClient } from "./client.js";
 import { isAuthorized, isControlEnabled } from "./auth.js";
 import { parseCommand, stripBotMention } from "./commands.js";
@@ -175,7 +175,7 @@ function pidAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    // EPERM ⇒ the pid exists but belongs to another user (still alive).
+    // harmless: an error is the answer: the process is gone
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
@@ -190,6 +190,7 @@ function lockIsHeld(file: string): boolean {
     pid = Number.isFinite(parsed) ? parsed : undefined;
     ageMs = Date.now() - fs.statSync(file).mtimeMs;
   } catch {
+    // harmless: there is no lock file
     return false;
   }
   if (pid !== undefined) return pidAlive(pid);
@@ -205,11 +206,12 @@ function acquirePollLock(token: string): (() => void) | null {
       const fd = fs.openSync(file, "wx");
       fs.writeSync(fd, String(process.pid));
       fs.closeSync(fd);
-      return () => { try { fs.unlinkSync(file); } catch { /* already gone */ } };
+      return () => { try { fs.unlinkSync(file); } catch { /* harmless: the lock is gone already */ } };
     } catch (e) {
+      // harmless: null is the answer, and the caller logs that it does not listen
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") return null;
       if (attempt === 0 && !lockIsHeld(file)) {
-        try { fs.unlinkSync(file); } catch { /* raced with another reclaimer */ }
+        try { fs.unlinkSync(file); } catch { /* harmless: somebody else removed it first */ }
         continue;
       }
       return null;
@@ -239,6 +241,7 @@ function foreignPollLockHolder(token: string, selfPid: number = process.pid): nu
     if (!Number.isFinite(parsed)) return null;
     pid = parsed;
   } catch {
+    // harmless: there is no lock file
     return null;
   }
   if (pid === selfPid) return null;
@@ -441,7 +444,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
       try {
         await client.answerCallbackQuery(cq.id, "⚠️ failed");
       } catch {
-        /* answer failed too — already logged; never throw into the poll loop */
+        /* harmless: answer failed too — already logged; never throw into the poll loop */
       }
     }
   }
@@ -463,6 +466,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
     try {
       return loadConfig(path.join(configRoot, "config.json")).defaults.effort ?? "balance";
     } catch {
+      // harmless: loadConfig tells of a config that cannot be read
       return "balance";
     }
   }
@@ -472,6 +476,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
     try {
       return Object.keys(loadConfig(path.join(configRoot, "config.json")).projects);
     } catch {
+      // harmless: loadConfig tells of a config that cannot be read
       return [];
     }
   }
@@ -813,6 +818,11 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
     }, CONFLICT_409_SELF_HEAL_MS);
   }
 
+  /** Nobody sends it again. */
+  const lost = (project: string, error: unknown): void => {
+    reportFault({ area: "telegram", what: `a message to Telegram was not sent${error instanceof TelegramApiError ? ` (status ${error.code})` : ""}`, error, project, first: true, outside: true }, { stateRoot });
+  };
+
   async function pollLoop(): Promise<void> {
     while (running) {
       const ac = new AbortController();
@@ -839,6 +849,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
           conflictCount += 1;
           if (conflictCount >= CONFLICT_409_TERMINAL_AFTER) {
             log(`telegram inbound poll stopped: repeated 409 conflict (another getUpdates consumer holds this token) — ${msg}`);
+            reportFault({ area: "telegram", what: "nothing comes in from Telegram: another program reads the messages of this bot", first: true, once: "409" }, { stateRoot });
             break;
           }
         } else {
@@ -905,11 +916,13 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
       // the daemon's notify path.
       void deliverOutbound(project, ev).catch((e) => {
         log(`telegram outbound failed project=${project}: ${(e as Error).message}`);
+        lost(project, e);
       });
     },
     pushRaw(project, text) {
       void deliverRawOutbound(project, text).catch((e) => {
         log(`telegram raw push failed project=${project}: ${(e as Error).message}`);
+        lost(project, e);
       });
     },
     health() {

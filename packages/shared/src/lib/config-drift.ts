@@ -151,6 +151,7 @@ export function detectDrift(user: SquadrantConfig, def: SquadrantConfig): DriftI
     try {
       void new URL(router.baseUrl);
     } catch {
+      // harmless: the drift list shows it to the operator
       items.push({ path: "defaults.router.baseUrl", kind: "invalid", severity: "warn", current: router.baseUrl, note: "not an absolute URL" });
     }
     if (router.port !== undefined && (!Number.isInteger(router.port) || router.port < 0 || router.port > 65535)) {

@@ -24,7 +24,7 @@ export function createAttach(ctx: DaemonContext): AttachHandlers {
     if (!conns) return;
     const wire = encodeFrame(f);
     for (const conn of conns) {
-      try { conn.write(wire); } catch { /* client gone; onAttachClose will clean up */ }
+      try { conn.write(wire); } catch { /* harmless: client gone; onAttachClose will clean up */ }
     }
   }
 

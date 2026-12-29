@@ -30,6 +30,30 @@ describe("collect", () => {
     expect(run(first.cursors).seen).toEqual([]);
   });
 
+  describe("a call that left this Mac", () => {
+    const report = (error: unknown, over: object = {}) => {
+      const first = run();
+      reportFault({ area: "telegram", what: "a message could not be sent", error, outside: true, first: true, ...over }, { stateRoot: root });
+      return run(first.cursors).seen.length;
+    };
+    const caused = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ${code} 1.2.3.4:443`), { code }) });
+    it.each([
+      ["no network", caused("ENOTFOUND")], ["a reset", Object.assign(new Error("read"), { code: "ECONNRESET" })], ["nobody listens", caused("ECONNREFUSED")],
+      ["our own time-out", new DOMException("The operation was aborted due to timeout", "TimeoutError")], ["an aborted request", new DOMException("This operation was aborted", "AbortError")],
+      ["a rate limit", new Error("Too Many Requests: retry after 12")], ["429", new Error("HTTP 429")], ["529", new Error("API Error: 529 overloaded")],
+      ["5xx", new Error("Telegram answered with status 502")], ["git without a network", new Error("ssh: Could not resolve hostname github.com")], ["npm without a network", new Error("npm error network request failed")],
+    ])("is no fault with %s", (_, error) => expect(report(error)).toBe(0));
+    it.each([["a wrong token", new Error("HTTP 401: Unauthorized")], ["a bad request", new Error("HTTP 400: Bad Request: chat not found")], ["a crash", new TypeError("x is not a function")]])("stays one with %s", (_, error) => expect(report(error)).toBe(1));
+    it("is meant when it does not say that it left", () => expect(report(caused("ECONNRESET"), { outside: undefined })).toBe(1));
+  });
+
+  it("a damaged line in the events or the incidents is a fault of its module", () => {
+    const first = run();
+    add(events(), "{torn", event("task.done", "done"));
+    add(incidents(), "{torn");
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, s.entry.first])).toEqual([["planner", true], ["agents", true]]);
+  });
+
   it("keeps the inbox until it is told the records are written", () => {
     reportFault({ area: "hooks", what: "stop failed" }, { stateRoot: root });
     expect(run().seen).toHaveLength(1);

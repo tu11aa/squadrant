@@ -113,7 +113,7 @@ export function validateTrait(t: Partial<Trait>, fileSlug: string): string[] {
 
 function loadDir(dir: string, out: LoadedTrait[], errors: ProfileLoad["errors"]): void {
   let names: string[];
-  try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".md")).sort(); } catch { return; }
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith(".md")).sort(); } catch { /* harmless: there is no such folder yet */ return; }
   for (const n of names) {
     const file = path.join(dir, n);
     try {
@@ -201,7 +201,7 @@ export function ensureUserKb(cfg: SquadrantConfig, env: NodeJS.ProcessEnv = proc
   fs.mkdirSync(path.join(root, PROFILE_DIR), { recursive: true });
   const ignore = path.join(root, ".gitignore");
   let text = "";
-  try { text = fs.readFileSync(ignore, "utf8"); } catch { /* new */ }
+  try { text = fs.readFileSync(ignore, "utf8"); } catch { /* harmless: there is no such file yet */ }
   const fresh = !fs.existsSync(path.join(root, ".git"));
   if (fresh) gitRun(root, ["init", "-q"]);
   if (!text.split("\n").includes(GITIGNORE_LINE)) {

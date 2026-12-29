@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { stateRoot } from "@squadrant/shared";
 import { describe, it, expect, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -94,6 +97,31 @@ describe("ClaudeActivityAdapter.poll", () => {
     const { t, a } = mk({ "7.json": file({ status: "busy" }) });
     a.poll();
     expect(t.get("captain:p")).toMatchObject({ sessionId: "S1", pid: 7, activity: "busy", source: "session-file" });
+  });
+
+  it("tells Patrol of a session file that stays unreadable, not of one that is being written", () => {
+    const inbox = path.join(stateRoot(), "patrol", "inbox");
+    const told = () => (fs.existsSync(inbox) ? fs.readdirSync(inbox).length : 0);
+    const files: Record<string, string> = { "7.json": '{"sess' };
+    const { a } = mk(files);
+    a.poll();
+    files["7.json"] = '{"sessionId": "S1", "pr';
+    a.poll();
+    files["7.json"] = file();
+    a.poll();
+    expect(told()).toBe(0);
+    files["7.json"] = '{"sess';
+    a.poll();
+    a.poll();
+    a.poll();
+    expect(told()).toBe(1);
+    // A `claude -p` run writes no status, ever.
+    files["7.json"] = JSON.stringify({ ...(JSON.parse(file()) as object), status: undefined });
+    a.poll();
+    expect(told()).toBe(1);
+    files["7.json"] = file({ status: "dreaming" });
+    a.poll();
+    expect(told()).toBe(2);
   });
 
   it("does not discover a session that is not a captain of a registered project", () => {

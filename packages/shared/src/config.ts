@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import chalk from "chalk";
 import { readConfigFileSync, writeConfigFileSync, migrateConfigPermsSync } from "./lib/config-io.js";
+import { reportFault } from "./patrol.js";
 import type { KnowledgeKbConfig } from "./knowledge.js";
 
 export interface ProjectConfig {
@@ -512,6 +513,13 @@ export class ConfigUnreadableError extends Error {
   }
 }
 
+const isEntry = (x: unknown): boolean => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** The config is handed in: reading it again would come back to this place. */
+function tell(what: string, configPath: string, config: () => SquadrantConfig, error?: unknown): void {
+  reportFault({ area: "config", what, ...(error ? { error } : {}), first: true, once: `${configPath}|${what}` }, { config });
+}
+
 /** Returns the defaults only when the file does not exist; otherwise throws ConfigUnreadableError. */
 export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
   migrateConfigPermsSync();
@@ -524,6 +532,12 @@ export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
     config.commandName ??= fallback.commandName;
     config.hubVault ??= fallback.hubVault;
     config.projects ??= {};
+    // One entry that is no project must not take the daemon and every command with it. It stays in the file (saveConfig).
+    for (const [name, entry] of Object.entries(config.projects)) {
+      if (isEntry(entry)) continue;
+      delete config.projects[name];
+      tell(`the entry '${name}' under projects in config.json is no project and is left out`, configPath, () => config);
+    }
     config.defaults ??= fallback.defaults;
 
     // Backward compat: migrate models → roles if roles not set
@@ -553,12 +567,13 @@ export function loadConfig(configPath = DEFAULT_CONFIG_PATH): SquadrantConfig {
             "Edit defaults.crewRouting in ~/.config/squadrant/config.json or use the squadrant:add-pick-crew-rule skill.",
           ),
         );
-      } catch { /* a read-only config still loads; the backfill stays in memory */ }
+      } catch { /* harmless: a read-only config still loads, and the backfill stays in memory */ }
     }
 
     return config;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return getDefaultConfig();
+    tell("config.json cannot be read or parsed", configPath, () => { throw e; }, e);
     throw new ConfigUnreadableError(configPath, e);
   }
 }
@@ -568,12 +583,21 @@ export function saveConfig(
   configPath = DEFAULT_CONFIG_PATH,
 ): void {
   // Never write over a file we could not parse (it may hold the operator's only copy of their projects).
+  let before: Record<string, unknown> = {};
   try {
-    JSON.parse(readConfigFileSync(configPath));
+    before = (JSON.parse(readConfigFileSync(configPath)) as { projects?: Record<string, unknown> } | null)?.projects ?? {};
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new ConfigUnreadableError(configPath, e);
   }
-  writeConfigFileSync(configPath, JSON.stringify(config, null, 2) + "\n");
+  // What loadConfig left out is the operator's to repair.
+  const leftOut = Object.entries(before).filter(([name, entry]) => !isEntry(entry) && !(name in config.projects));
+  const all = leftOut.length ? { ...config, projects: { ...config.projects, ...Object.fromEntries(leftOut) } } : config;
+  try {
+    writeConfigFileSync(configPath, JSON.stringify(all, null, 2) + "\n");
+  } catch (e) {
+    tell("config.json could not be saved", configPath, () => config, e);
+    throw e;
+  }
 }
 
 export function resolveHome(p: string): string {

@@ -2,12 +2,13 @@
 // from others is handed in and nothing of it goes through the daemon unless the daemon answers.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { patrolInbox, patrolRoot, writeFileAtomicSync, type FaultEntry, type PlannerPatrolCause, type TaskRecord } from "@squadrant/shared";
+import { patrolInbox, patrolRoot, reportDamaged, writeFileAtomicSync, type FaultEntry, type PlannerPatrolCause, type TaskRecord } from "@squadrant/shared";
 import { crewFindings, type CrewFacts, type CrewFinding } from "./crew-hang.js";
 import { createFaults } from "./faults.js";
 import { keepRunning, type KeepState } from "./keep.js";
 import { isOverloaded, type Probe } from "./probe.js";
 import { countRefusals, type Refusal } from "./refusals.js";
+import { countRepeats, type Repeats } from "./repeats.js";
 import { collect, type Cursors } from "./sources.js";
 
 export interface Hanging { project: string; task: string; cause: string; says: string; repaired: boolean }
@@ -58,6 +59,8 @@ export interface RunState {
   told: string[];
   /** What said no to the work of the last days. */
   refusals?: Refusal[];
+  /** How often each kind of log line came. */
+  repeats?: Repeats;
   last: { at: number; ms: number; found: number; did: string[] };
 }
 
@@ -78,10 +81,10 @@ const hangs = (cause: string) => `a card hangs: ${CAUSES[cause as PlannerPatrolC
 const stateFile = (root: string) => join(patrolRoot(root), "run-state.json");
 export const runLockFile = (root: string): string => join(patrolRoot(root), "run.lock");
 export function readRunState(root: string): RunState | undefined {
-  try { return JSON.parse(readFileSync(stateFile(root), "utf-8")) as RunState; } catch { return undefined; }
+  try { return JSON.parse(readFileSync(stateFile(root), "utf-8")) as RunState; } catch (e) { reportDamaged("patrol", stateFile(root), e, { stateRoot: root }); return undefined; }
 }
 
-function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { return false; } }
+function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { /* harmless: an error is the answer: the process is gone */ return false; } }
 
 /** Never two at once. */
 function lock(root: string): (() => void) | undefined {
@@ -92,8 +95,9 @@ function lock(root: string): (() => void) | undefined {
       writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
       return () => rmSync(file, { force: true });
     } catch {
+      // harmless: there is a lock already, and whether its run still lives is looked at here
       let held: { pid: number; at: number } | undefined;
-      try { held = JSON.parse(readFileSync(file, "utf-8")) as { pid: number; at: number }; } catch { /* damaged: stale */ }
+      try { held = JSON.parse(readFileSync(file, "utf-8")) as { pid: number; at: number }; } catch { /* harmless: a damaged lock counts as a stale one */ }
       if (held && Date.now() - held.at < LOCK_MS && alive(held.pid)) return undefined;
       rmSync(file, { force: true });
     }
@@ -106,7 +110,7 @@ function lock(root: string): (() => void) | undefined {
  * the time off counts for the daemon, the crews or the late run.
  */
 export function forgetRun(root: string, now = Date.now()): void {
-  rmSync(patrolInbox(root), { recursive: true, force: true });
+  for (const d of [patrolInbox(root), join(patrolRoot(root), "told")]) rmSync(d, { recursive: true, force: true });
   if (!existsSync(stateFile(root))) return;
   const was = readRunState(root);
   const state: RunState = { at: now, awakeSince: now, told: was?.told ?? [], last: was?.last ?? { at: now, ms: 0, found: 0, did: [] } };
@@ -130,7 +134,7 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
 async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   const started = d.now();
   const was = readRunState(d.stateRoot);
-  const asked = d.online().catch(() => true);
+  const asked = d.online().catch(() => /* harmless: when nobody can say, it counts as online */ true);
   const faults = createFaults(d.stateRoot);
   const did: string[] = [];
   let found = 0;
@@ -190,14 +194,18 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   // ── collecting ──
   let cursors = was?.cursors;
   let refusals = was?.refusals ?? [];
+  let repeats = was?.repeats ?? {};
   await part("read the faults", async () => {
     const c = collect({ stateRoot: d.stateRoot, daemonLog: d.daemonLog, ...(cursors ? { cursors } : {}), now: d.now(), ...(d.version ? { version: d.version } : {}) });
     for (const s of c.seen) { faults.add(s.entry, { ...(s.lines ? { lines: s.lines } : {}), ...(s.version ? { version: s.version } : {}) }); found++; }
     const { kept, many } = countRefusals(refusals, c.refusals, d.now());
-    for (const r of many) add({ area: "done-steps", what: `the same refusal on many cards: ${r.said}`, project: r.project, task: r.task, look: true }, r.at, [`card ${r.task}: ${r.text}`]);
+    for (const r of many) add({ area: "done-steps", what: `the same refusal on many cards: ${r.said}`, project: r.project, task: r.task, look: "cards" }, r.at, [`card ${r.task}: ${r.text}`]);
+    const lines = countRepeats(repeats, c.plain);
+    for (const r of lines.often) add({ area: r.area, what: r.what, raw: true, ...(r.repair ? { first: true } : { look: "line" as const }) }, r.at, [r.line]);
     c.done();
     cursors = c.cursors;
     refusals = kept;
+    repeats = lines.kept;
   });
 
   // ── hanging work ──
@@ -245,7 +253,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   }
 
   const at = d.now();
-  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, ...(refusals.length ? { refusals } : {}), last: { at, ms: at - started, found, did } };
+  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, ...(refusals.length ? { refusals } : {}), ...(Object.keys(repeats).length ? { repeats } : {}), last: { at, ms: at - started, found, did } };
   writeFileAtomicSync(stateFile(d.stateRoot), JSON.stringify(state), 0o600);
   return { found, did };
 }

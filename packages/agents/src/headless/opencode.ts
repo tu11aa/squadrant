@@ -22,6 +22,7 @@ export const opencodeHeadless: HeadlessAdapter = {
       const payload = typeof j.result === "string" ? j.result : JSON.stringify(j.result ?? stdout);
       return { outcome: "done", sessionId: j.sessionID ?? j.session_id, payload };
     } catch {
+      // harmless: opencode prints one event per line, so the whole text is the answer
       return { outcome: "done", parseWarning: true, payload: stdout };
     }
   },

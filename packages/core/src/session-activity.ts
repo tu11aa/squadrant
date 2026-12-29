@@ -21,6 +21,7 @@
 //   4. After a daemon restart every session reads `unknown` until a fresh signal;
 //      only `waiting` and the last error are restored.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
+import { reportFault, reportDamaged } from "@squadrant/shared";
 
 export type Activity = "starting" | "busy" | "idle" | "waiting" | "ended" | "gone" | "unknown";
 export type ActivitySource = "session-file" | "hook" | "pid-floor" | "restored";
@@ -149,7 +150,7 @@ export class ActivityTracker implements ActivitySink {
 
   constructor(opts: TrackerOpts = {}) {
     this.path = opts.path;
-    this.readFile = opts.readFile ?? ((p) => { try { return readFileSync(p, "utf-8"); } catch { return undefined; } });
+    this.readFile = opts.readFile ?? ((p) => { try { return readFileSync(p, "utf-8"); } catch { /* harmless: nothing was saved yet */ return undefined; } });
     this.writeFile = opts.writeFile ?? ((p, c) => { writeFileSync(`${p}.tmp`, c); renameSync(`${p}.tmp`, p); });
     this.busyStaleMs = opts.busyStaleMs ?? DEFAULT_BUSY_STALE_MS;
     this.onGone = opts.onGone;
@@ -179,12 +180,12 @@ export class ActivityTracker implements ActivitySink {
           at: waiting ? r.at : 0,
         });
       }
-    } catch { /* corrupt file: start empty */ }
+    } catch (e) { reportDamaged("agents", this.path, e); /* corrupt file: start empty */ }
   }
 
   private persist(): void {
     if (!this.path) return;
-    try { this.writeFile(this.path, JSON.stringify([...this.panes.values()])); } catch { /* best-effort */ }
+    try { this.writeFile(this.path, JSON.stringify([...this.panes.values()])); } catch (error) { reportFault({ area: "agents", what: "what the sessions do could not be saved", error, once: this.path }); }
   }
 
   // ── reads ─────────────────────────────────────────────────────────────────
@@ -313,7 +314,7 @@ export class ActivityTracker implements ActivitySink {
     const same = (["pid", "procStart", "activity", "waitingFor", "backgroundWork", "source", "at"] as const).every((k) => next[k] === pane[k]);
     if (!same) { this.panes.set(pane.paneKey, next); this.persist(); }
     if (pane.activity === "waiting" && next.activity === "busy") {
-      try { this.onAnswered?.(next); } catch { /* observer must never break a file signal */ }
+      try { this.onAnswered?.(next); } catch (error) { reportFault({ area: "agents", what: "a session's answer was not taken in", error }); /* observer must never break a file signal */ }
     }
     return "applied";
   }
@@ -376,7 +377,7 @@ export class ActivityTracker implements ActivitySink {
         };
         this.panes.set(p.paneKey, dead);
         changed = true;
-        try { this.onGone?.(dead); } catch { /* observer must never break the floor */ }
+        try { this.onGone?.(dead); } catch (error) { reportFault({ area: "agents", what: "the end of a session was not taken in", error }); /* observer must never break the floor */ }
         continue;
       }
       if (p.activity === "busy" && p.source === "hook" && !this.fileDriven.has(p.paneKey) && now - p.at > this.busyStaleMs) {

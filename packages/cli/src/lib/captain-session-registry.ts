@@ -8,7 +8,7 @@
 // writes to it lives in commands/hooks.ts (SessionStart, captain role only).
 import fs from "node:fs";
 import path from "node:path";
-import { isolatedConfigDir, stateRoot, workspacePath } from "@squadrant/shared";
+import { reportDamaged, isolatedConfigDir, stateRoot, workspacePath } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "./handoff-facts.js";
 import { SESSION_WINDOW_MS } from "./handoff-facts.js";
 
@@ -30,6 +30,7 @@ export function adoptWorkspaceRegistry(project: string): void {
   try {
     fs.renameSync(legacy, claimed); // claimed first, so two sessions starting at once do not both copy it
   } catch {
+    // harmless: there is no old list, or another session took it over
     return;
   }
   const dir = captainSessionDir(project), text = fs.readFileSync(claimed, "utf-8");
@@ -65,8 +66,8 @@ export function readCaptainSessionRegistry(...dirs: string[]): CaptainSessionRec
           // the latest end wins (resumed sessions end again)
           if (rec.endedAt && !(ends.get(rec.sessionId)! > rec.endedAt)) ends.set(rec.sessionId, rec.endedAt);
         } else records.push(rec);
-      } catch {
-        // skip corrupt line
+      } catch (e) {
+        reportDamaged("captains", file, e, { torn: true }); // skip the line
       }
     }
   }

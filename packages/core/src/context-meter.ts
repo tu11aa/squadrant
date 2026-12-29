@@ -42,6 +42,7 @@ export function parseTranscriptLine(rawLine: string): ParsedTranscriptLine {
   try {
     obj = JSON.parse(line);
   } catch {
+    // harmless: the first line of a tail may be cut
     return none;
   }
   const entry = obj as {
@@ -106,7 +107,7 @@ function compactBoundaryTokens(line: string): number | null {
     if (e.type !== "system" || e.subtype !== "compact_boundary") return null;
     const post = e.compactMetadata?.postTokens;
     return typeof post === "number" && post > 0 ? post : 0;
-  } catch { return null; }
+  } catch { /* harmless: the first line of a tail may be cut */ return null; }
 }
 
 /** Pure. Latest usable assistant call in `lines` (oldest→newest). A `/compact` boundary newer than the last call
@@ -141,7 +142,7 @@ const cache = new Map<string, { mtimeMs: number; size: number; reading: ContextM
  *  found or TAIL_MAX_BYTES is hit. Never throws. */
 export function readClaudeContext(transcriptPath: string): ContextMeter {
   let st: fs.Stats;
-  try { st = fs.statSync(transcriptPath); } catch { return "unknown"; }
+  try { st = fs.statSync(transcriptPath); } catch { /* harmless: a session without a transcript: its context is not known */ return "unknown"; }
   const hit = cache.get(transcriptPath);
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.reading;
 
@@ -169,9 +170,10 @@ export function readClaudeContext(transcriptPath: string): ContextMeter {
       if (len >= st.size || want >= TAIL_MAX_BYTES) break;
     }
   } catch {
+    // harmless: its context is not known, and that is what is shown
     reading = "unknown";
   } finally {
-    if (fd !== null) { try { fs.closeSync(fd); } catch { /* best-effort */ } }
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* harmless: it is only read, and closed when the process ends */ } }
   }
   cache.set(transcriptPath, { mtimeMs: st.mtimeMs, size: st.size, reading });
   return reading;
@@ -195,7 +197,7 @@ export function crewTranscriptPath(task: MeterableTask, projectsDir: string = cl
   if (!task.cwd) return null;
   // Claude files it under the folder's real path (#1320); the written one when that has none.
   let real = task.cwd;
-  try { real = fs.realpathSync(task.cwd); } catch { /* the folder is gone */ }
+  try { real = fs.realpathSync(task.cwd); } catch { /* harmless: the folder is gone, and its path is used as it is */ }
   for (const cwd of new Set([real, task.cwd])) {
     const p = transcriptIn(path.join(projectsDir, escapeClaudeProjectPath(cwd)), task);
     if (p) return p;
@@ -207,7 +209,7 @@ export function crewTranscriptPath(task: MeterableTask, projectsDir: string = cl
       const p = path.join(projectsDir, d, `${task.sessionId}.jsonl`);
       if (fs.existsSync(p)) return p;
     }
-  } catch { /* no transcripts at all */ }
+  } catch { /* harmless: there are no transcripts at all */ }
   return null;
 }
 
@@ -224,7 +226,7 @@ function transcriptIn(dir: string, task: MeterableTask): string | null {
       const m = fs.statSync(p).mtimeMs;
       if (m >= (task.createdAt ?? 0) && (!best || m > best.m)) best = { p, m };
     }
-  } catch { return null; }
+  } catch { /* harmless: there is no folder with transcripts */ return null; }
   return best?.p ?? null;
 }
 

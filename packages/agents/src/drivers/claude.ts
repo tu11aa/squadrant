@@ -27,6 +27,7 @@ export function createClaudeDriver(): AgentDriver {
           ],
         };
       } catch {
+        // harmless: not installed is an answer of the probe
         return { installed: false, version: "", capabilities: [] };
       }
     },
@@ -126,6 +127,7 @@ export function createClaudeDriver(): AgentDriver {
         const last = JSON.parse(lines[lines.length - 1]);
         return { status: "success", output: last.result || last.content || raw.trim() };
       } catch {
+        // harmless: plain words are an answer too
         return { status: "success", output: raw.trim() };
       }
     },
@@ -134,7 +136,7 @@ export function createClaudeDriver(): AgentDriver {
       try {
         process.kill(pid, "SIGTERM");
       } catch {
-        // process may already be gone
+        // harmless: process may already be gone
       }
     },
 

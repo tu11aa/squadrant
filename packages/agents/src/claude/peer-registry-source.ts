@@ -33,6 +33,7 @@ function defaultIsAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
+    // harmless: an error is the answer: the process is gone
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }

@@ -67,7 +67,7 @@ function readRoleTemplates(opts: UserSourceOptions): string {
   for (const { file, heading } of ROLE_TEMPLATES) {
     const full = path.join(opts.pkgRoot, "templates", file);
     let body = "";
-    try { body = reader(full); } catch { continue; }
+    try { body = reader(full); } catch { /* harmless: a package without this template has no such section */ continue; }
     sections.push(`${heading}\n\n${body.trim()}`);
   }
   return sections.join("\n\n");

@@ -36,7 +36,7 @@ type Call = (req: unknown, opts?: { timeoutMs?: number }) => Promise<unknown>;
 export async function notePlannerClosing(project: string, crewTaskId?: string): Promise<void> {
   if (!commanderOn(project)) return;
   keepHookEntry(stateRoot(), { project, ...(crewTaskId ? { crewTaskId } : {}), kind: "closing", at: Date.now() });
-  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => { /* harmless: the entry is on disk, and the daemon looks by itself */ });
 }
 
 /** A card that was ended may be closing this crew's session and worktree right now; a resume goes after that. */
@@ -44,7 +44,7 @@ export async function waitForPlannerClosing(project: string, crewTaskId: string,
   if (!commanderOn(project)) return;
   // The daemon gives a closing 60 s.
   for (let waited = 0; waited < 90_000; waited += pollMs) {
-    const r = (await call({ kind: "planner-resume-wait", project, crewTaskId }).catch(() => undefined)) as { wait?: boolean } | undefined;
+    const r = (await call({ kind: "planner-resume-wait", project, crewTaskId }).catch(() => /* harmless: without the daemon there is nothing to wait for */ undefined)) as { wait?: boolean } | undefined;
     if (!r?.wait) return;
     await new Promise((done) => setTimeout(done, pollMs));
   }

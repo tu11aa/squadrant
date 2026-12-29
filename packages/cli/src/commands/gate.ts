@@ -44,6 +44,7 @@ import {
   getDefaultConfig,
   type GateMode,
   type SquadrantConfig,
+  reportFault,
 } from "@squadrant/shared";
 import type { ControlEvent } from "@squadrant/shared";
 import { deriveTranscriptPath, mapClaudeHookToEvent } from "@squadrant/agents";
@@ -110,7 +111,7 @@ async function runAutoGateClaudeHook(o: {
     const parsed = JSON.parse(out) as { hookSpecificOutput?: { decision?: { behavior?: unknown } } };
     if (parsed?.hookSpecificOutput?.decision?.behavior === "deny") decision = "deny";
   } catch {
-    // Defensive only — formatClaudeHookOutput always emits well-formed JSON.
+    // harmless: only for the log line; what Claude gets is written already
   }
   o.log(`gate auto-gate ${decision}`);
   return { decision, tier: 2, reason: "auto-gate" };
@@ -220,7 +221,7 @@ export async function runGatePermissionRequest(deps: GateHookDeps): Promise<Gate
 
 /** Never throws: the activity report must not block or fail the hook. */
 async function reportWaiting(deps: GateHookDeps): Promise<void> {
-  try { await deps.reportWaiting?.(); } catch { /* best-effort */ }
+  try { await deps.reportWaiting?.(); } catch (error) { reportLostSignal({ area: "gate", what: "that a session waits for a permission was not told", error }); }
 }
 
 const DEFAULT_EVENT = "permission-request";
@@ -343,14 +344,14 @@ export function gateCommand(): Command {
       try {
         for await (const chunk of process.stdin) stdin += chunk as string;
       } catch {
-        /* ignore */
+        /* harmless: the input was closed, and what came before is read */
       }
       let payload: unknown = undefined;
       if (stdin.trim()) {
         try {
           payload = JSON.parse(stdin);
-        } catch {
-          /* ignore malformed */
+        } catch (error) {
+          reportFault({ area: "gate", what: "Claude gave a hook an input that cannot be read", error, first: false });
         }
       }
 

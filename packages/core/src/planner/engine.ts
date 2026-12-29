@@ -1114,7 +1114,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function startLeft(t: PlannerTask): boolean {
     delete t.preLeft;
     let pre: PlannerWorkflowStep[] | undefined;
-    try { pre = preSteps(t.project, "left"); } catch { return false; }
+    try { pre = preSteps(t.project, "left"); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; }
     if (!pre?.length || !t.holder) return false;
     t.finishing = { at: deps.now(), by: DAEMON, phase: "pre", only: "left", steps: waitingSteps(pre) };
     save(t, "workflow.started", `Before Done, what was left out before review: ${pre.map((s) => s.name).join(", ")}`, DAEMON);
@@ -1128,7 +1128,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     let pre: PlannerWorkflowStep[] | undefined, all: PlannerWorkflowStep[] | undefined;
     const only = localOnly(t) ? "review" as const : undefined;
     // A file that cannot be read stops Done, not the report; the board says why.
-    try { all = deps.workflow?.(t.project)?.pre; pre = preSteps(t.project, only); } catch { return false; }
+    try { all = deps.workflow?.(t.project)?.pre; pre = preSteps(t.project, only); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; }
     // t35: an unsure card stays on the machine; the other steps wait for the operator's word.
     if (only && (all?.length ?? 0) > (pre?.length ?? 0)) t.preLeft = true; else delete t.preLeft;
     if (!pre?.length) return false;
@@ -1144,7 +1144,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (!word) { delete t.fixing; return; }
     let steps: PlannerWorkflowStep[] = [];
     // With a file that cannot be used any more the operator is asked again.
-    try { steps = deps.workflow?.(t.project)?.steps ?? []; } catch { delete t.fixing; return; }
+    try { steps = deps.workflow?.(t.project)?.steps ?? []; } catch { /* harmless: the board says that done.yaml cannot be read */ delete t.fixing; return; }
     if (!steps.length) { endAsDone(t, word.by, word.keepSessions); return; }
     t.finishing = { at: deps.now(), by: word.by, ...(word.keepSessions ? { keepSessions: true } : {}), steps: waitingSteps(steps) };
     save(t, "workflow.started", `Done goes on, as it was said before: ${steps.map((s) => s.name).join(", ")}`, word.by);

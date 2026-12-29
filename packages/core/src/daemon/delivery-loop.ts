@@ -230,7 +230,7 @@ function logEntry(log: ((msg: string) => void) | undefined, project: string, e: 
 export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
   const now = deps.now();
   let records: RuntimeLivenessRecord[] = [];
-  try { records = await deps.liveness(); } catch { return; } // runtime unreachable → leave registry as-is
+  try { records = await deps.liveness(); } catch { /* harmless: the runtime is not reached; what is known stays as it is */ return; }
   const seen = new Set<string>();
 
   // #565: cmux's own store can degrade a session's launchCommand (observed live:
@@ -504,11 +504,11 @@ export function createDelivery(
     const host = ctx.captainRestartHost;
     let sock: string | undefined;
     // The command workspace is no captain (its name is no socket filename): nothing to gate there.
-    try { sock = project === cfg.commandName ? undefined : host?.captainSocket(project); } catch { sock = undefined; }
+    try { sock = project === cfg.commandName ? undefined : host?.captainSocket(project); } catch { /* harmless: without its socket it counts as started */ sock = undefined; }
     if (host && sock && await host.socketLive(sock)) {
       const g = await readGeneration(stateRoot, project);
       let born: number | undefined;
-      try { born = statSync(sock).birthtimeMs; } catch { /* unreadable: treat the socket as established */ }
+      try { born = statSync(sock).birthtimeMs; } catch { /* harmless: unreadable: treat the socket as established */ }
       const started = g ? (g.startedAt ?? Date.parse(g.since)) : undefined;
       if (!g || (born !== undefined && Number.isFinite(started) && born > started!)) {
         const since = sessionWaitSince.get(project) ?? now;

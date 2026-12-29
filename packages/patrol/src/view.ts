@@ -12,7 +12,7 @@ export interface PatrolStatus {
   offline?: true;
   open: number;
   seen: number;
-  /** No fault: the same refusal on many cards. */
+  /** No fault: the same refusal on many cards, or a log line that comes unusually often. */
   look: number;
   /** The modules of squadrant with their open faults. */
   areas: { area: FaultArea; open: number }[];

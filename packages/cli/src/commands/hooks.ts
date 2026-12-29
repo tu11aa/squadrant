@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { sendRequest, readUndelivered, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS, noteSidePrompt } from "@squadrant/core";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
-import { reportLostSignal } from "../lib/cli-failure.js";
+import { reportPart, reportLostSignal } from "../lib/cli-failure.js";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir, reportFault } from "@squadrant/shared";
 import type { ControlEvent, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { CaptainSessionRecord } from "../lib/handoff-facts.js";
@@ -129,8 +129,9 @@ function recordCaptainSessionStart(payload: unknown): void {
 
     adoptWorkspaceRegistry(project);
     appendCaptainSession(captainSessionDir(project), record);
-  } catch {
-    // Best-effort — a registry-write failure must never block the session.
+  } catch (error) {
+    reportPart("captains", "a captain's session was not recorded, so it cannot be gone on with", error, { first: true });
+    // A registry-write failure must never block the session.
   }
 }
 
@@ -144,7 +145,7 @@ function recordCaptainSessionEnd(payload: unknown): void {
     if (!project || !config.projects[project]) return;
     adoptWorkspaceRegistry(project);
     appendCaptainSessionEnd(captainSessionDir(project), sessionId, new Date().toISOString());
-  } catch { /* best-effort */ }
+  } catch (error) { reportPart("captains", "the end of a captain's session was not recorded", error); }
 }
 
 /** #1015: best-effort — a daemon that is down simply contributes no ledger. */
@@ -157,10 +158,11 @@ export async function compactLedgerContext(project: string): Promise<string> {
     const projPath = loadConfig().projects[project]?.path ?? process.cwd();
     const tasks = (await sendRequest(SOCK, { kind: "list", project })) as TaskRecord[];
     // Crews that signalled done but still have a tab are waiting on this captain — keep them.
-    const openTabs = await runCrewList(project).then((l) => new Set(l.map((c) => c.name))).catch(() => new Set<string>());
+    const openTabs = await runCrewList(project).then((l) => new Set(l.map((c) => c.name))).catch(() => /* harmless: no runtime, so no tab is known */ new Set<string>());
     const crews = gatherLiveCrews(tasks, defaultCommandRunner, projPath, openTabs);
     return renderLiveLedger(crews, await readUndelivered(stateRoot(), project));
-  } catch {
+  } catch (error) {
+    reportPart("captains", "a captain did not get the list of its crews back after a compact", error);
     return "";
   }
 }
@@ -260,7 +262,7 @@ export function preToolUseGuard(
 ): ReturnType<typeof decideCaptainMemoryWrite> {
   const p = payload as { tool_name?: unknown; tool_input?: unknown } | undefined;
   let ukb: string;
-  try { ukb = userKbDir(loadCfg(), env); } catch { ukb = userKbDir(undefined, env); }
+  try { ukb = userKbDir(loadCfg(), env); } catch { /* harmless: loadConfig tells of a config that cannot be read */ ukb = userKbDir(undefined, env); }
   return decideCaptainMemoryWrite(typeof p?.tool_name === "string" ? p.tool_name : "", p?.tool_input, env, home, ukb);
 }
 
@@ -282,9 +284,9 @@ function denyPreToolUse(reason: string | undefined): never {
 
 async function readStdinJson(): Promise<unknown> {
   let stdin = "";
-  try { for await (const chunk of process.stdin) stdin += chunk as string; } catch { /* ignore */ }
+  try { for await (const chunk of process.stdin) stdin += chunk as string; } catch { /* harmless: the input was closed, and what came before is read */ }
   if (!stdin.trim()) return undefined;
-  try { return JSON.parse(stdin); } catch { return undefined; }
+  try { return JSON.parse(stdin); } catch (error) { reportFault({ area: "hooks", what: "Claude gave a hook an input that cannot be read", error, first: false }); return undefined; }
 }
 
 /** A side session's prompt: one the operator typed earns it another automatic resume. */
@@ -316,10 +318,10 @@ export function hooksCommand(): Command {
       let stdin = "";
       try {
         for await (const chunk of process.stdin) stdin += chunk as string;
-      } catch { /* ignore */ }
+      } catch { /* harmless: the input was closed, and what came before is read */ }
       let payload: unknown = undefined;
       if (stdin.trim()) {
-        try { payload = JSON.parse(stdin); } catch { /* ignore malformed */ }
+        try { payload = JSON.parse(stdin); } catch (error) { reportFault({ area: "hooks", what: "Claude gave a hook an input that cannot be read", error, first: false }); }
       }
 
       // #982: the profile hook is its own command and emits nothing else (no rules, no lifecycle event).
@@ -351,7 +353,7 @@ export function hooksCommand(): Command {
       // #1109: the captain-ops core is its own command and emits nothing else.
       if (sub === CAPTAIN_CORE_HOOK_SUB) {
         let out = "";
-        try { out = captainCoreHookOutput(payload, process.env, opts.project ?? resolveCurrentProject(loadConfig())); } catch { /* fail-open */ }
+        try { out = captainCoreHookOutput(payload, process.env, opts.project ?? resolveCurrentProject(loadConfig())); } catch (error) { reportPart("captains", "a captain did not get its playbook back", error); }
         if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
         process.exit(0);
       }
@@ -375,14 +377,14 @@ export function hooksCommand(): Command {
             // #1015: the daemon's live crew ledger + undelivered mailbox, then lift the delivery
             // hold — in that order, so nothing is typed into the box before the context is out.
             rulesOut = appendAdditionalContext(rulesOut, await compactLedgerContext(project));
-            await sendToSock({ kind: "captain-compact-done", project }).catch(() => {});
+            await sendToSock({ kind: "captain-compact-done", project }).catch((error) => reportLostSignal({ area: "hooks", what: "the end of a compact was not told to the daemon", error, project }));
           }
           // #1051: a crew's session just finished a compact — lift the hold `crew send` waits on.
           const crewTaskId = process.env.SQUADRANT_CREW_TASK_ID;
           if (crewTaskId && (payload as { source?: unknown } | null)?.source === "compact") {
-            await sendToSock({ kind: "crew-compact-done", taskId: crewTaskId }).catch(() => {});
+            await sendToSock({ kind: "crew-compact-done", taskId: crewTaskId }).catch((error) => reportLostSignal({ area: "hooks", what: "the end of a compact was not told to the daemon", error, task: crewTaskId }));
           }
-        } catch { /* best-effort */ }
+        } catch (error) { reportPart("captains", "a captain did not get its handoff back after a compact", error); }
       }
       // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
       rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
@@ -473,7 +475,7 @@ export function hooksCommand(): Command {
       // daemon so the SessionStart(compact) that follows can close the turn. Auto-compacts are skipped.
       if (sub === "pre-compact") {
         if ((payload as { trigger?: unknown } | null)?.trigger === "manual") {
-          await sendToSock({ kind: "crew-compact-begin", project, taskId }).catch(() => {});
+          await sendToSock({ kind: "crew-compact-begin", project, taskId }).catch((error) => reportLostSignal({ area: "hooks", what: "the start of a compact was not told to the daemon", error, project, task: taskId }));
         }
         process.exit(0);
       }

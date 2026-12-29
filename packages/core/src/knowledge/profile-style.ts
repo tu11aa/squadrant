@@ -4,7 +4,7 @@
 // No style traits for the role ⇒ the role file path is returned unchanged (launch args byte-identical). Fail-open.
 import fs from "node:fs";
 import path from "node:path";
-import { CONFIG_DIR, loadConfig, userKbDir, type SquadrantConfig } from "@squadrant/shared";
+import { reportFault, CONFIG_DIR, loadConfig, userKbDir, type SquadrantConfig } from "@squadrant/shared";
 import { loadProfile, styleText, type Trait } from "./profile.js";
 
 export const STYLE_DIR = "styled-prompts";
@@ -72,7 +72,8 @@ export function styledPromptFile(roleFile: string, role: string, o: StyledPrompt
     fs.writeFileSync(tmp, `${text}${text.endsWith("\n") ? "" : "\n"}\n${renderStyleBlock(traits)}`);
     fs.renameSync(tmp, out);
     return out;
-  } catch {
+  } catch (error) {
+    reportFault({ area: "knowledge", what: "a session starts without the operator's style", error });
     return roleFile;
   }
 }

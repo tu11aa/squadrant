@@ -43,6 +43,8 @@ export interface ControllerDeps {
   sleep(ms: number): Promise<void>;
   /** A line for the debug log. */
   log?(line: string): void;
+  /** Something here failed that nobody else tells of. */
+  failed?(what: string, error: unknown): void;
   /** The captain's project, for the CLI command the pane suggests. */
   project?: string;
   /** The daemon's reply to the event; a lost reply throws. */
@@ -126,7 +128,7 @@ export function createThreadController(d: ControllerDeps) {
   const endAsk = (threadId: string, askId: string, closePane: boolean) => {
     const had = answers.delete(askId);
     set(resolveAsk(list, threadId, askId));
-    if (had && closePane) d.closeAskPane(askId, "deny").catch(() => {});
+    if (had && closePane) d.closeAskPane(askId, "deny").catch((e) => d.failed?.("the pane of an ask was not closed", e));
   };
 
   const decider = makeAskDecider({
@@ -147,6 +149,7 @@ export function createThreadController(d: ControllerDeps) {
       }
     },
     withdraw: (ask) => endAsk(ask.threadId, ask.id, true),
+    failed: (what, e) => d.failed?.(what, e),
   });
 
   /** Denies the thread's pending asks and takes their cards and panes down now. */
@@ -178,7 +181,7 @@ export function createThreadController(d: ControllerDeps) {
     try {
       await d.closePane(paneIdOf(threadId));
     } catch {
-      /* the pane may already be gone */
+      /* harmless: the pane may already be gone */
     }
   };
 
@@ -238,7 +241,7 @@ export function createThreadController(d: ControllerDeps) {
       try {
         pretty = JSON.stringify(JSON.parse(decision), null, 2);
       } catch {
-        /* keep it as it is */
+        /* harmless: keep it as it is */
       }
       const cmd = "squadrant thread park " + (d.project ?? "<project>") + " " + t.id + " --decision-file -";
       set(say(say(setStatus(list, t.id, "idle"), t.id, {
@@ -329,7 +332,7 @@ export function createThreadController(d: ControllerDeps) {
       answers.delete(askId);
       set(resolveAsk(list, threadId, askId));
       // Closing the ask's pane with the answer ends the hook waiting on it.
-      d.closeAskPane(askId, picked).catch(() => {});
+      d.closeAskPane(askId, picked).catch((e) => d.failed?.("the answer to an ask did not reach its hook", e));
     },
 
     callStarted(agentId: string, tool: string, input: unknown) {
@@ -416,7 +419,7 @@ export function createThreadController(d: ControllerDeps) {
         try {
           await d.openPane({ paneId: paneIdOf(r.threadId), title: threadTitle(r.topic), focus: false });
         } catch {
-          /* the band reopens it */
+          /* harmless: the band reopens it */
         }
       }
     },

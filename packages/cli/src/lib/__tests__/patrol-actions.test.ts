@@ -38,7 +38,7 @@ const titles = (by: PlannerActor, project?: string) => patrolList({}, { by, proj
 describe("what a reader sees", () => {
   it("what is worth a look stands apart from the open faults (t81)", () => {
     expect(statusLines(patrolState(d, { by: OP }))).toContain("3 open faults, 0 seen. By module");
-    createFaults(root).add({ at: now, area: "done-steps", what: "the same refusal on many cards: No live check", project: "alpha", look: true });
+    createFaults(root).add({ at: now, area: "done-steps", what: "the same refusal on many cards: No live check", project: "alpha", look: "cards" });
     expect(statusLines(patrolState(d, { by: OP }))).toContain("3 open faults, 0 seen, 1 worth a look. By module: daemon 1, crews 1, hooks 1.");
     expect(patrolList({ state: "look" }, { by: OP }, d).map(faultLine)).toEqual([expect.stringMatching(/done-steps +worth a look +1× .*the same refusal on many cards: No live check/)]);
   });

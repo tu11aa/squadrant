@@ -29,6 +29,7 @@ function readBriefFile(stateRoot: string, rec: Pick<TaskRecord, "id" | "project"
   try {
     return fs.readFileSync(briefPath(stateRoot, rec.project, rec.id), "utf8");
   } catch {
+    // harmless: this crew has no brief in a file
     return undefined;
   }
 }
@@ -51,7 +52,7 @@ export async function readTaskBrief(
       const e = await readMailboxEntry(stateRoot, rec.project, rec.briefSeq);
       const brief = e?.taskId === rec.id && e.kind === "task.dispatched" ? e.payload?.brief : undefined;
       if (typeof brief === "string") return { text: brief, source: "mailbox" };
-    } catch { /* fall through to the record */ }
+    } catch { /* harmless: fall through to the record */ }
   }
   return { text: rec.task, source: "record" };
 }

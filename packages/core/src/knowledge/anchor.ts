@@ -22,7 +22,7 @@ function gitFiles(root: string): string[] | null {
   try {
     const out = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
     return out.split("\0").filter(Boolean).sort();
-  } catch { return null; }
+  } catch { /* harmless: no repository; the folder is read instead */ return null; }
 }
 
 function* repoFiles(root: string, maxFiles: number): Generator<string> {
@@ -40,7 +40,7 @@ function* repoFiles(root: string, maxFiles: number): Generator<string> {
   while (stack.length) {
     const dir = stack.pop()!;
     let ents: fs.Dirent[];
-    try { ents = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? 1 : -1)); } catch { continue; }
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? 1 : -1)); } catch { /* harmless: the folder is gone since it was listed */ continue; }
     for (const ent of ents) {
       if (ent.isDirectory()) { if (!SKIP_DIRS.has(ent.name)) stack.push(path.join(dir, ent.name)); }
       else if (ent.isFile() && CODE_EXT.has(path.extname(ent.name))) {
@@ -63,7 +63,7 @@ function scanRepo(root: string, maxFiles: number): ScannedFile[] {
       const text = fs.readFileSync(file, "utf8");
       const rel = path.relative(root, file).split(path.sep).join("/");
       out.push({ rel, text, hay: `${path.relative(root, file)}\n${text}`.toLowerCase() });
-    } catch { continue; }
+    } catch { /* harmless: the file is gone since it was listed */ continue; }
   }
   return out;
 }

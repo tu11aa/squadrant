@@ -368,7 +368,7 @@ describe("runCrewSpawn", () => {
       await runCrewSpawn({ project: PROJECT, task: "fix the bug" }, config, deps);
 
       // #1064: resume.json (launch params for `crew resume`) and the #1311 start claim are the only files written — no spill.
-      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => String(c[0])).filter((f) => !f.includes("/resuming/")).map((f) => path.basename(f))).toEqual(["resume.json"]);
+      expect(vi.mocked(nodefs.writeFileSync).mock.calls.map((c) => String(c[0])).filter((f) => !f.includes("/resuming/") && !f.includes("/patrol/")).map((f) => path.basename(f))).toEqual(["resume.json"]);
       expect(deps.sendFirstTurn).toHaveBeenCalledWith(
         expect.anything(),
         expect.stringContaining("fix the bug"),

@@ -151,13 +151,14 @@ export class OpencodeHttpChannel implements ControlChannel {
       try {
         res = await this.request(`http://127.0.0.1:${port}${path}`, { method: "GET" });
       } catch {
-        return undefined; // server unreachable — caller maps this to gone
+        return undefined; // harmless: server unreachable — caller maps this to gone
       }
       if (!res.ok) continue;
       let sessions: OpencodeSession[];
       try {
         sessions = (await res.json()) as OpencodeSession[];
       } catch {
+        // harmless: another version answers at the other address, which is asked next
         continue;
       }
       if (!Array.isArray(sessions) || sessions.length === 0) continue;

@@ -108,6 +108,7 @@ function extractMessages(tailText: string): { lastUserMessage: string | null; la
     try {
       obj = JSON.parse(line) as TranscriptLine;
     } catch {
+      // harmless: the last line may be half written
       continue;
     }
     if (obj.type === "user" && typeof obj.message?.content === "string") {

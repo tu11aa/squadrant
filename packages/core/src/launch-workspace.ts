@@ -3,7 +3,7 @@
 // injected as closures; core only imports from @squadrant/shared.
 
 import type { RuntimeDriver, WorkspaceRef } from "@squadrant/shared";
-import { findTitled, isolatedSessionEnvPrefix, isSlotTabTitle } from "@squadrant/shared";
+import { reportFault, findTitled, isolatedSessionEnvPrefix, isSlotTabTitle } from "@squadrant/shared";
 import { shouldStartFresh, recordSession } from "./session-freshness.js";
 import { boundedLaunchLine } from "./launch-line.js";
 import { isDaemonSocketLive } from "./protocol.js";
@@ -62,7 +62,7 @@ export async function deliverStartupPrompt(
   const pollMs = opts.pollMs ?? 1_000;
   const maxAttempts = opts.maxAttempts ?? 3;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const read = async () => runtime.readScreen(refId).catch(() => "");
+  const read = async () => runtime.readScreen(refId).catch(() => /* harmless: an empty screen is looked at again */ "");
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // Phase 1 — wait out cold init (poll, don't guess with a fixed delay).
@@ -83,7 +83,7 @@ export async function deliverStartupPrompt(
     // Phase 2 — deliver. We send on "idle" (input-ready) and, as a non-hanging
     // fallback, on a "loading" timeout (e.g. a non-Claude agent whose chrome we
     // don't recognize) so a launch is never left silently without its prompt.
-    await runtime.send(refId, prompt).catch(() => { /* best-effort */ });
+    await runtime.send(refId, prompt).catch((error) => reportFault({ area: "captains", what: "the first message of a captain could not be sent; it is tried again", error, first: false }));
 
     // Phase 3 — confirm by whether the surface CHANGED, not by re-matching a
     // working-spinner. The old guard re-sent "while still idle", relying on

@@ -25,6 +25,7 @@ import {
   captainTabTitle,
   workspaceTitle,
   workspaceTitles,
+  reportDamaged,
 } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
 import { claimResume, clearForReopen } from "./session-alive.js";
@@ -136,7 +137,8 @@ const SIDE_RECORD_FILE = "record.json";
 export function readSideRecord(stateRoot: string, project: string, name: string): SideRecord | undefined {
   try {
     return JSON.parse(fs.readFileSync(path.join(sideStateDir(stateRoot, project, name), SIDE_RECORD_FILE), "utf-8")) as SideRecord;
-  } catch {
+  } catch (e) {
+    reportDamaged("captains", path.join(sideStateDir(stateRoot, project, name), SIDE_RECORD_FILE), e, { project, stateRoot });
     return undefined;
   }
 }
@@ -156,13 +158,14 @@ export function listSideRecords(stateRoot: string, project: string): SideRecord[
   try {
     names = fs.readdirSync(dir);
   } catch {
+    // harmless: there is no side session yet
     return [];
   }
   const out: SideRecord[] = [];
   for (const n of names) {
     try {
       out.push(JSON.parse(fs.readFileSync(path.join(dir, n, SIDE_RECORD_FILE), "utf-8")) as SideRecord);
-    } catch { /* no record (pre-#1065 session) or corrupt */ }
+    } catch (e) { reportDamaged("captains", path.join(dir, n, SIDE_RECORD_FILE), e, { project, stateRoot }); /* no record (pre-#1065 session) or corrupt */ }
   }
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
@@ -379,7 +382,7 @@ async function launchSideTab(
   // boot watcher is the only signal that the queued init prompt is being submitted.
   // A resume runs it too: it answers a folder-trust panel the same way.
   const booted = deps.watchBoot && (o.initPath || o.session?.kind === "resume")
-    ? await deps.watchBoot(pane).then((b) => b.booted, () => false)
+    ? await deps.watchBoot(pane).then((b) => b.booted, () => /* harmless: not booted is the answer, and it is looked at below */ false)
     : false;
   let warning: string | undefined;
   if (o.firstTurn !== undefined && !(booted && o.initPath)) {
@@ -449,7 +452,7 @@ async function spawnSide(
   // A finished session's dir (record, init.md, socket marker) never carries over to a new one.
   try {
     fs.rmSync(sideStateDir(root, input.project, name), { recursive: true, force: true });
-  } catch { /* unwritable state dir: the writes below report it */ }
+  } catch { /* harmless: the writes below throw when the folder cannot be written */ }
 
   // Debug sessions run in an isolated scratch git worktree so instrumentation
   // edits never touch the captain's checkout. Research sessions share the root
@@ -603,7 +606,7 @@ async function sideTab(runtime: RuntimeDriver, workspaceId: string, project: str
   const want = isOpenCaptain(rec) ? sideRecordTitle(rec!) : sideTitleFor(project, name);
   const find = async (ws: string) => (await runtime.listSurfaces(ws)).find((s) => s.title === want);
   const own = isOpenCaptain(rec) ? rec!.pane : undefined;
-  const pane = (await find(workspaceId)) ?? (own && own.workspaceId !== workspaceId ? await find(own.workspaceId).catch(() => undefined) : undefined);
+  const pane = (await find(workspaceId)) ?? (own && own.workspaceId !== workspaceId ? await find(own.workspaceId).catch(() => /* harmless: its workspace is gone, and its tab with it */ undefined) : undefined);
   if (!pane) {
     throw new Error(
       `Side session '${name}' not found for ${project}. Run 'squadrant side list ${project}'.`,
@@ -633,7 +636,7 @@ export async function runSideList(
   const open = listSideRecords(stateRoot(), project).filter((r) => r.state === "open" && isOpenCaptain(r));
   const captains = new Map(open.map((r) => [sideRecordTitle(r), r.name]));
   // One that joined in a tab of another workspace is only there.
-  for (const ws of new Set(open.flatMap((r) => (r.pane && r.pane.workspaceId !== workspaceId ? [r.pane.workspaceId] : [])))) surfaces.push(...(await runtime.listSurfaces(ws).catch(() => [])).filter((s) => captains.has(s.title ?? "")));
+  for (const ws of new Set(open.flatMap((r) => (r.pane && r.pane.workspaceId !== workspaceId ? [r.pane.workspaceId] : [])))) surfaces.push(...(await runtime.listSurfaces(ws).catch(() => /* harmless: its workspace is gone, and its tabs with it */ [])).filter((s) => captains.has(s.title ?? "")));
   return surfaces
     .filter((s) => s.title && (isSideTitle(project, s.title) || captains.has(s.title)))
     .map((s) => ({

@@ -163,7 +163,7 @@ export const ASK_ABOUT_DONE = `This project has no Done workflow yet: nothing ru
 
 export function writeReadme(docsRoot: string): void {
   const file = join(docsRoot, "README.md");
-  try { if (readFileSync(file, "utf-8") === README) return; } catch { /* not there */ }
+  try { if (readFileSync(file, "utf-8") === README) return; } catch { /* harmless: it is not there yet and is written below */ }
   mkdirSync(docsRoot, { recursive: true });
   writeFileAtomicSync(file, README);
 }

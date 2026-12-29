@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { SquadrantConfig } from "@squadrant/shared";
-import { resolveHome } from "@squadrant/shared";
+import { reportFault, resolveHome } from "@squadrant/shared";
 import type { ProjectStatus } from "./read-status.js";
 
 export interface SyncHubResult {
@@ -55,7 +55,7 @@ export function syncHub(deps: SyncHubDeps): SyncHubResult[] {
     try {
       writeFile(hubPath, buildMirrorMarkdown(s));
       out.push({ project: s.project, hubPath });
-    } catch { /* best-effort */ }
+    } catch (error) { reportFault({ area: "dashboard", what: "the state of a project could not be written to the hub", error, project: s.project }); }
   }
   return out;
 }

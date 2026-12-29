@@ -61,11 +61,11 @@ function selfPackageRoot(): string {
 }
 
 function isAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch { return false; }
+  try { process.kill(pid, 0); return true; } catch { /* harmless: an error is the answer: the process is gone */ return false; }
 }
 
 function readPid(root: string): number | undefined {
-  try { return Number(readFileSync(join(root, "daemon.pid"), "utf8").trim()) || undefined; } catch { return undefined; }
+  try { return Number(readFileSync(join(root, "daemon.pid"), "utf8").trim()) || undefined; } catch { /* harmless: this dev daemon was never started */ return undefined; }
 }
 
 /** The lines to `eval` so `squadrant` in that shell is the dev build talking to the dev daemon. */
@@ -151,10 +151,10 @@ async function down(opts: { root?: string }): Promise<number> {
     const cfg = JSON.parse(readFileSync(join(root, "config.json"), "utf8")) as { projects?: Record<string, { captainName: string }> };
     const runtime = createCmuxDriver();
     for (const [name, p] of Object.entries(cfg.projects ?? {})) {
-      const ws = await runtime.status(workspaceTitles(name, p)).catch(() => null);
+      const ws = await runtime.status(workspaceTitles(name, p)).catch(() => /* harmless: its workspace is closed already */ null);
       if (ws) await runtime.stop(ws.id).catch((e) => err(`dev down: could not close '${ws.name}': ${(e as Error).message}`));
     }
-  } catch { /* no config — nothing to close */ }
+  } catch { /* harmless: no config of a dev daemon, so nothing to close */ }
   const pid = readPid(root);
   if (pid && isAlive(pid)) {
     process.kill(pid, "SIGTERM");

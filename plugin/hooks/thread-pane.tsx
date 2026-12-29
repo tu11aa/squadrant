@@ -89,11 +89,11 @@ export function threadPane($: EngineInterface, els: Els, c: ThreadController, t:
         submitLabel="send"
         autoFocus
         onInput={value => c.setDraft(t.id, value)}
-        onSubmit={value => void c.submit(t.id, value).catch(() => {})}
+        onSubmit={value => void c.submit(t.id, value).catch(() => { /* harmless: the pane shows what was not sent */ })}
       />
       <Box>
         <Button key="park" label="Park decision" onPress={() => c.parkFromPane(t.id)} />
-        <Button key="hide" label="Hide pane" onPress={() => $.ui.close({ id: t.paneId }).catch(() => {})} />
+        <Button key="hide" label="Hide pane" onPress={() => $.ui.close({ id: t.paneId }).catch(() => { /* harmless: the pane is closed already */ })} />
       </Box>
     </Box>
   )
@@ -108,7 +108,7 @@ export function threadBand($: EngineInterface, els: Els, c: ThreadController) {
       <Box>
         <Text color="magenta">Threads: </Text>
         {open.map(t => (
-          <Button key={'show-' + t.id} plain onPress={() => $.ui.open({ id: t.paneId, title: threadTitle(t.topic), focus: true }).catch(() => {})}>
+          <Button key={'show-' + t.id} plain onPress={() => $.ui.open({ id: t.paneId, title: threadTitle(t.topic), focus: true }).catch(() => { /* harmless: the operator sees no pane and presses again */ })}>
             {clip(t.topic, 30)} <Text dimColor>{t.status}</Text>
           </Button>
         ))}

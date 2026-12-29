@@ -19,6 +19,11 @@ describe("detectDrift \u2014 missing", () => {
     expect(paths).toContain("defaults.worktreeDir");
   });
 
+  it("is not stopped by an entry under projects that is no project", () => {
+    const cfg = { ...getDefaultConfig(), projects: { broken: null } } as never;
+    expect(() => detectDrift(cfg, getDefaultConfig())).not.toThrow();
+  });
+
   it("does NOT flag user-data sections as drift", () => {
     const u = userConfig();
     const items = detectDrift(u, getDefaultConfig());

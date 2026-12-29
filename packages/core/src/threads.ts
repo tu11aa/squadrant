@@ -10,7 +10,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isolatedSessionEnvPrefix, type PaneRef, type RuntimeDriver } from "@squadrant/shared";
+import { reportDamaged, isolatedSessionEnvPrefix, type PaneRef, type RuntimeDriver } from "@squadrant/shared";
 import { shellQuote } from "./crew-protocol.js";
 import { spillOversizedFirstTurn } from "./first-turn-spill.js";
 import { appendCaptainMessage } from "./mailbox.js";
@@ -105,7 +105,7 @@ export function listThreads(stateRoot: string, project: string): ThreadRecord[] 
     if (!f.endsWith(".json")) continue;
     try {
       out.push(JSON.parse(fs.readFileSync(path.join(dir, f), "utf-8")) as ThreadRecord);
-    } catch { /* skip corrupt */ }
+    } catch (e) { reportDamaged("captains", path.join(dir, f), e, { project }); }
   }
   return out.sort((a, b) => a.forkedAt.localeCompare(b.forkedAt));
 }
@@ -253,6 +253,7 @@ function newestArchived(dir: string): { written_at?: string; session?: Record<st
   try {
     files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
   } catch {
+    // harmless: nothing was archived yet
     return null;
   }
   const byMtime = files
@@ -261,7 +262,7 @@ function newestArchived(dir: string): { written_at?: string; session?: Record<st
   for (const { f } of byMtime) {
     try {
       return JSON.parse(fs.readFileSync(path.join(dir, f), "utf-8"));
-    } catch { /* corrupt — next */ }
+    } catch (e) { reportDamaged("captains", path.join(dir, f), e); }
   }
   return null;
 }
@@ -412,7 +413,7 @@ async function spawnThreadTab(rec: ThreadRecord, launch: ThreadLaunch, firstTurn
     direction: "tab",
     title: threadTitleFor(rec.project, rec.id),
   });
-  const preLaunchScreen = await deps.runtime.readPaneScreen(pane).catch(() => "");
+  const preLaunchScreen = await deps.runtime.readPaneScreen(pane).catch(() => /* harmless: without a screen to compare with, only the new one counts */ "");
   const env = `${isolatedSessionEnvPrefix()}SQUADRANT_ROLE=thread SQUADRANT_THREAD_ID=${rec.id} SQUADRANT_THREAD_PROJECT=${shellQuote(rec.project)}`;
   const socketPath = threadSocketPath(rec.project, rec.id);
   prepareSessionSocket(socketPath);
@@ -517,7 +518,7 @@ export async function parkThread(
     }
   }
   const seq = await appendCaptainMessage({ stateRoot: deps.stateRoot, project, text: formatDecisionMessage(rec, decision), source: "cli", from: `thread:${rec.id}` });
-  if (surfaceId && deps.runtime && deps.workspaceId) await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => {});
+  if (surfaceId && deps.runtime && deps.workspaceId) await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => { /* harmless: the tab is closed already */ });
   return { thread: rec, seq };
 }
 
@@ -582,7 +583,7 @@ export async function closeThread(
   delete rec.surfaceId;
   writeThread(deps.stateRoot, rec);
   if (surfaceId && deps.runtime && deps.workspaceId) {
-    await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => {});
+    await deps.runtime.closePane({ workspaceId: deps.workspaceId, surfaceId }).catch(() => { /* harmless: the tab is closed already */ });
   }
   return rec;
 }

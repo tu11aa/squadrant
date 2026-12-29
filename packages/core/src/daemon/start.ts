@@ -37,7 +37,8 @@ import { projectHealth, deriveCaptainState, type ComponentHealth } from "../live
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
-  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, isolatedConfigDir, patrolOn, legacyDaemonLogPath, resolveReadPath } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, isolatedConfigDir, patrolOn, legacyDaemonLogPath, resolveReadPath,
+  } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
@@ -625,7 +626,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       stateRoot, now: () => Date.now(),
       on: () => patrolOn(loadConfigOrLastGood()),
       off: () => forgetRun(stateRoot),
-      registered: () => { try { launchctl(["print", job]); return true; } catch { return false; } },
+      registered: () => { try { launchctl(["print", job]); return true; } catch { /* harmless: an error is the answer: it is not registered */ return false; } },
       start: () => { try { launchctl(["kickstart", job]); } catch (e) { log(`patrol could not be started: ${(e as Error).message}`); } },
     });
     patrolTimer = setInterval(() => watch.tick(), 60_000);
@@ -645,7 +646,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     rotationTick = async () => {
       try {
         let entries: string[];
-        try { entries = await readdir(inboxPath); } catch { return; }
+        try { entries = await readdir(inboxPath); } catch { /* harmless: nothing was ever put into the inbox */ return; }
         const projects = new Set(
           entries.filter((e) => e.endsWith(".log")).map((e) => e.slice(0, -".log".length)),
         );
@@ -694,13 +695,13 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       if (suspensionTimer) clearInterval(suspensionTimer);
       observer?.flush(true);
       if (rotationTimer) clearInterval(rotationTimer);
-      try { ctx.cmuxEventsBridge.stop(); } catch { /* best-effort */ }
-      try { ctx.telegramBridge?.stop(); } catch { /* best-effort */ }
-      try { ctx.codexDriver.stop?.(); } catch { /* best-effort */ }
+      try { ctx.cmuxEventsBridge.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+      try { ctx.telegramBridge?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+      try { ctx.codexDriver.stop?.(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       for (const kill of ctx.activeHeadlessKills) kill();
       try { await abandonCompacts?.(); } catch (e) { log(`compact notices on stop failed: ${(e as Error).message}`); }
-      try { await pluginControl?.close(); } catch { /* best-effort */ }
-      try { await ctx.routerService?.stop(); } catch { /* best-effort */ }
+      try { await pluginControl?.close(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+      try { await ctx.routerService?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       return new Promise<void>((resolve) => server.close(() => { log(`exit-complete pid=${process.pid}`); resolve(); }));
     },
     tickDelivery: deliveryTick,

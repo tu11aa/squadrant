@@ -9,12 +9,13 @@ export { buildStatusRequest, buildSignalRequest, runCrewSignal, logSignalCitatio
 import type { ProjectUsage } from "@squadrant/core";
 import { formatContext, meterTask, readTaskBrief } from "@squadrant/core";
 import type { ControlEvent, Mode, Provider, TaskRecord } from "@squadrant/shared";
-import { DAEMON_SOCK_PATH, TERMINAL_STATES, loadConfig, stateRoot, crewBranch, resolveWorktreeBase, resolveTextInput } from "@squadrant/shared";
+import { reportFault, DAEMON_SOCK_PATH, TERMINAL_STATES, loadConfig, stateRoot, crewBranch, resolveWorktreeBase, resolveTextInput } from "@squadrant/shared";
 import { mapClaudeHookToEvent } from "@squadrant/agents";
 import { filterTasks, formatCompactTasks } from "./crew-output.js";
 import { crewAttachCommand } from "./crew-attach.js";
 import { crewChatCommand } from "./crew-chat.js";
 import { runCrewSend } from "./crew.js";
+import { reportLostSignal } from "../lib/cli-failure.js";
 
 const SOCK = DAEMON_SOCK_PATH;
 
@@ -187,7 +188,7 @@ export async function renderCrewTasks(
   // an unknown-verb round trip for the common non-router case).
   let usage: ProjectUsage | undefined;
   if (compact && loadConfig().defaults.router) {
-    const u = (await squadrantdCall({ kind: "router-usage", project }).catch(() => null)) as ProjectUsage | null;
+    const u = (await squadrantdCall({ kind: "router-usage", project }).catch(() => /* harmless: the line is shown without the use of the model */ null)) as ProjectUsage | null;
     usage = u ?? undefined;
   }
   // #1015: live context per non-terminal task ("unknown" where it can't be measured).
@@ -227,6 +228,7 @@ function defaultGetCommitSubject(cwd: string): string {
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch {
+    // harmless: no repository or no commit: there is no subject to show
     return "";
   }
 }
@@ -258,13 +260,13 @@ function defaultInspectBranch(cwd: string, branch: string, base: string): Branch
     execFileSync(cmd, args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const prs = JSON.parse(run("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "url,state,headRefOid"]) || "[]") as
     Array<{ url: string; state: string; headRefOid?: string }>;
-  const out = (args: string[]) => { try { return run("git", args); } catch { return undefined; } };
+  const out = (args: string[]) => { try { return run("git", args); } catch { /* harmless: undefined says that git has no answer */ return undefined; } };
   out(["fetch", "origin", branch]);
   const remoteAhead = out(["rev-list", "--count", `origin/${branch}..${branch}`]);
   let aheadOfBase = 1; // unknown → assume work exists, i.e. the normal path
-  try { run("git", ["fetch", "origin", base]); } catch { /* offline: fall back to the local ref */ }
+  try { run("git", ["fetch", "origin", base]); } catch { /* harmless: offline; the local ref is used */ }
   for (const ref of [`origin/${base}`, base]) {
-    try { aheadOfBase = Number(run("git", ["rev-list", "--count", `${ref}..${branch}`])); break; } catch { /* try next ref */ }
+    try { aheadOfBase = Number(run("git", ["rev-list", "--count", `${ref}..${branch}`])); break; } catch { /* harmless: no such ref; the next one is tried */ }
   }
   const merged = prs.find((p) => p.state === "MERGED");
   return {
@@ -518,7 +520,7 @@ export function addControlPlaneCrewCommands(crew: Command): void {
       let stdin = "";
       try {
         for await (const chunk of process.stdin) stdin += chunk;
-      } catch { /* ignore */ }
+      } catch { /* harmless: the input was closed, and what came before is read */ }
       // #782: the PermissionRequest event is owned by the global permission gate
       // (`squadrant gate claude permission-request` → commands/gate.ts), which is
       // reconciled into ~/.claude/settings.json on every daemon boot. Emitting a
@@ -526,13 +528,14 @@ export function addControlPlaneCrewCommands(crew: Command): void {
       if (event === "PermissionRequest") { process.exit(0); }
       let payload: unknown = undefined;
       if (stdin.trim()) {
-        try { payload = JSON.parse(stdin); } catch { /* ignore malformed */ }
+        try { payload = JSON.parse(stdin); } catch (error) { reportFault({ area: "hooks", what: "Claude gave a hook an input that cannot be read", error, first: false }); }
       }
       const ev = mapClaudeHookToEvent(event, payload, taskId);
       if (!ev) { process.exit(0); }
       try {
         await squadrantdCall({ kind: "event", project, event: ev });
-      } catch {
+      } catch (error) {
+        if (ev.type !== "task.progress") reportLostSignal({ area: "hooks", what: `a crew's signal was lost: ${ev.type}`, error, project, task: taskId, first: true });
         // Daemon down: do NOT block Claude. Hook contract requires exit 0;
         // a non-zero exit would block the conversation.
       }

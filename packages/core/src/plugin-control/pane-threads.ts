@@ -46,8 +46,8 @@ export const NO_AGENT_RECORDED = "pane thread has no agent recorded";
 const locks = new Map<string, Promise<unknown>>();
 /** Serialise work per project/thread so a double park delivers once. */
 function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const run = (locks.get(key) ?? Promise.resolve()).then(fn, fn);
-  const tail = run.catch(() => undefined);
+  const run = (locks.get(key) ?? Promise.resolve()).then(fn, /* harmless: only waits its turn; whoever asked before got the failure */ fn);
+  const tail = run.catch(() => /* harmless: whoever asked for it got the failure */ undefined);
   locks.set(key, tail);
   void tail.then(() => { if (locks.get(key) === tail) locks.delete(key); });
   return run;
@@ -155,7 +155,7 @@ function offerClose(project: string, id: string, deps: Pick<PaneThreadDeps, "rou
   void deps.route.offer({ role: "captain", project }, { verb: "thread.close", args: { threadId: id } }).then(
     (o) => {
       if (!o.picked) { deps.log(`thread ${id}: close not sent to the module (${o.why})`); return; }
-      void o.result.then((r) => { if (r.status !== "done") deps.log(`thread ${id}: module could not close the agent (${r.reason ?? r.status})`); }, () => {});
+      void o.result.then((r) => { if (r.status !== "done") deps.log(`thread ${id}: module could not close the agent (${r.reason ?? r.status})`); }, () => { /* harmless: the module is gone, and its agent with it */ });
     },
     (e: unknown) => deps.log(`thread ${id}: close offer failed (${(e as Error).message})`),
   );
@@ -232,6 +232,7 @@ export function threadEventHandler(deps: Omit<PaneThreadDeps, "workspaceDir"> & 
     try {
       rec = readThread(deps.stateRoot, ev.project, ev.threadId);
     } catch {
+      // harmless: the caller is told that there is no such thread
       return { ok: false, reason: "no such thread" };
     }
     if (isOpenPane(rec) && rec.agentId === undefined) return { ok: false, reason: NO_AGENT_RECORDED };

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { FAULT_AREAS } from "@squadrant/shared";
 import { createPatrolPanel, renderPatrolPage, type PatrolPanelDeps, type PatrolStatus } from "../index.js";
 
 const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, areas: [{ area: "hooks", open: 2 }] };
@@ -24,6 +25,21 @@ describe("the Patrol tab", () => {
     const what = new Function("esc", `${fn}; return whatHappens;`)((s: string) => s) as (f: { title: string }) => string;
     expect(what({ title: "one line" })).toBe("");
     expect(what({ title: "first\nsecond" })).toBe("<dt>What happens</dt><dd>first\nsecond</dd>");
+  });
+  it("has a name for every module of squadrant, and shows them all", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
+    const names = new Function(`${/var NAMES=.*/.exec(script)![0]}; return NAMES;`)() as Record<string, string>;
+    expect(Object.keys(names).sort()).toEqual([...FAULT_AREAS].sort());
+    const parts = new Function("NAMES", "esc", `${/function partsHtml.*/.exec(script)![0]}; return partsHtml;`)(names, String) as (s: object) => string;
+    expect(parts({ areas: FAULT_AREAS.map((area) => ({ area, open: 0 })) }).match(/class="part g"/g)).toHaveLength(21);
+  });
+  it("counts cards or days, by what is worth a look", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
+    const tags = new Function("esc", `${/var NAMES=.*/.exec(script)![0]}\n${/var STATE=.*/.exec(script)![0]}\n${/function tags.*/.exec(script)![0]}; return tags;`)(String) as (f: object) => string;
+    const f = { area: "daemon", state: "look", count: 3, projects: [] };
+    expect(tags(f)).toContain(">3 cards<");
+    expect(tags({ ...f, look: "line" })).toContain(">3 days<");
+    expect(tags({ ...f, state: "fault" })).toContain(">3 times<");
   });
   it("counts the open faults on its tab", async () => {
     expect(await createPatrolPanel(deps()).summary()).toMatchObject({ level: "attention", badge: 2 });

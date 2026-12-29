@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { PoolEvent, SourceEvent } from "./types.js";
+import { reportDamaged } from "@squadrant/shared";
 
 export const POOL_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 
@@ -16,21 +17,21 @@ async function readRaw(file: string): Promise<string> {
   }
 }
 
-function parse(raw: string): PoolEvent[] {
+function parse(raw: string, file: string): PoolEvent[] {
   const out: PoolEvent[] = [];
   for (const line of raw.split("\n")) {
     if (!line) continue;
     try {
       out.push(JSON.parse(line) as PoolEvent);
-    } catch {
-      // torn or corrupt line: skip
+    } catch (e) {
+      reportDamaged("github", file, e, { torn: true }); // skip the line
     }
   }
   return out;
 }
 
 export async function readPool(stateRoot: string, source: string): Promise<PoolEvent[]> {
-  return parse(await readRaw(poolPath(stateRoot, source)));
+  return parse(await readRaw(poolPath(stateRoot, source)), poolPath(stateRoot, source));
 }
 
 const metaPath = (stateRoot: string, source: string) =>
@@ -40,7 +41,8 @@ async function readMetaHead(stateRoot: string, source: string): Promise<number> 
   try {
     const meta = JSON.parse(await fs.readFile(metaPath(stateRoot, source), "utf8")) as { head?: number };
     return typeof meta.head === "number" ? meta.head : 0;
-  } catch {
+  } catch (e) {
+    reportDamaged("github", metaPath(stateRoot, source), e, { stateRoot });
     return 0;
   }
 }
@@ -66,7 +68,7 @@ export async function appendEvents(
     raw = raw.slice(0, raw.lastIndexOf("\n") + 1);
     await fs.truncate(file, Buffer.byteLength(raw));
   }
-  const existing = parse(raw);
+  const existing = parse(raw, file);
   const seen = new Set(existing.map((e) => e.id));
   let seq = Math.max(await readMetaHead(stateRoot, source), maxSeq(existing));
   const added: PoolEvent[] = [];

@@ -57,13 +57,13 @@ const TEXT_EXT = new Set([".md", ".yaml", ".yml"]);
 function subdirs(dir: string): string[] {
   try {
     return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name));
-  } catch { return []; }
+  } catch { /* harmless: there is no such folder */ return []; }
 }
 
 /** Every text file under dir (recursive, symlinks not followed). */
 function textFiles(dir: string): string[] {
   let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { /* harmless: there is no such folder */ return []; }
   return entries.flatMap((e) => {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) return SKIP_DIRS.has(e.name) ? [] : textFiles(full);
@@ -72,10 +72,10 @@ function textFiles(dir: string): string[] {
 }
 
 function archivedHandoffs(dir: string): string[] {
-  try { return fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => path.join(dir, f)); } catch { return []; }
+  try { return fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => path.join(dir, f)); } catch { /* harmless: there is no such folder */ return []; }
 }
 
-const isFile = (f: string) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
+const isFile = (f: string) => { try { return fs.statSync(f).isFile(); } catch { /* harmless: no such path is no file */ return false; } };
 
 const kbRoot = (home: string) => path.join(home, DEFAULT_KB_ROOT.replace(/^~\//, ""));
 /** Each KB repo: the dirs under ~/squadrant/kb, the `_user` KB and every configured KB path. */
@@ -245,7 +245,7 @@ function commitKbRewrites(swept: SweptFile[], repos: string[], message: string):
   for (const [repo, files] of originals) {
     const rels = [...files.keys()].map((f) => path.relative(repo, f));
     let ignored = new Set<string>();
-    try { ignored = new Set(gitRun(repo, ["check-ignore", "--", ...rels]).split("\n").filter(Boolean)); } catch { /* exit 1: none ignored */ }
+    try { ignored = new Set(gitRun(repo, ["check-ignore", "--", ...rels]).split("\n").filter(Boolean)); } catch { /* harmless: git says so when none of them is ignored */ }
     const clean: string[] = [];
     const left: string[] = [];
     for (const [file, before] of files) {
@@ -253,7 +253,7 @@ function commitKbRewrites(swept: SweptFile[], repos: string[], message: string):
       if (ignored.has(rel)) continue;
       if (rel.split("/").includes("_proposed")) { left.push(rel); continue; } // proposals are never committed (D7)
       let head: string | null = null;
-      try { head = gitRun(repo, ["show", `HEAD:${rel}`]); } catch { /* untracked */ }
+      try { head = gitRun(repo, ["show", `HEAD:${rel}`]); } catch { /* harmless: the file is not in the repository yet */ }
       (head === before ? clean : left).push(rel);
     }
     if (clean.length) {

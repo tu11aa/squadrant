@@ -80,7 +80,7 @@ export class CodexInteractiveDriver {
     // say() can await it (see dispatchByTask / issue #212). Cleared once the
     // thread is mapped (or dispatch failed), after which say() reads the map.
     const p = this.runDispatch(rec);
-    this.dispatchByTask.set(rec.id, p.then(() => {}, () => {}));
+    this.dispatchByTask.set(rec.id, p.then(() => {}, () => { /* harmless: only a gate to wait at; the failure itself is thrown below */ }));
     try {
       await p;
     } finally {
@@ -165,7 +165,7 @@ export class CodexInteractiveDriver {
     try {
       await this.client?.archiveThread(tid);
     } catch {
-      // Best-effort: the app-server may already be gone. The maps are cleared
+      // harmless: best-effort: the app-server may already be gone. The maps are cleared
       // regardless so a daemon restart won't try to reattach a dead thread.
     }
   }

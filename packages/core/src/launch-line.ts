@@ -25,6 +25,7 @@ export function boundedLaunchLine(line: string, dir: string = join(stateRoot(), 
     sweepStale(dir);
     writeFileSync(file, `${line}\n`, { mode: 0o600 });
   } catch {
+    // harmless: the whole line is typed instead, as before
     return line; // unwritable state dir: type the line as before rather than fail the spawn
   }
   const q = shellQuote(file);
@@ -35,6 +36,6 @@ export function boundedLaunchLine(line: string, dir: string = join(stateRoot(), 
 function sweepStale(dir: string): void {
   const cutoff = Date.now() - 3_600_000;
   for (const f of readdirSync(dir)) {
-    try { if (statSync(join(dir, f)).mtimeMs < cutoff) rmSync(join(dir, f), { force: true }); } catch { /* raced */ }
+    try { if (statSync(join(dir, f)).mtimeMs < cutoff) rmSync(join(dir, f), { force: true }); } catch { /* harmless: somebody else removed it first */ }
   }
 }

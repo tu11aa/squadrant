@@ -43,40 +43,40 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/headless-launcher.ts:44
   - packages/agents/src/opencode/sse-bridge.ts:146
   - packages/agents/src/opencode/sse-bridge.ts:298
-  - packages/core/src/crew-spawn.ts:1284
+  - packages/core/src/crew-spawn.ts:1286
   - packages/core/src/daemon/reduce.ts:553
   - packages/core/src/daemon/reduce.ts:637
-  - packages/core/src/daemon/start.ts:133
-  - packages/core/src/daemon/start.ts:137
+  - packages/core/src/daemon/start.ts:134
+  - packages/core/src/daemon/start.ts:138
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:58
-  - packages/agents/src/interactive/claude.ts:678
-  - packages/agents/src/interactive/claude.ts:711
-  - packages/agents/src/interactive/claude.ts:738
+  - packages/agents/src/interactive/claude.ts:681
+  - packages/agents/src/interactive/claude.ts:714
+  - packages/agents/src/interactive/claude.ts:741
   - packages/cli/src/commands/hooks.ts:59
   - packages/cli/src/commands/hooks.ts:61
-  - packages/cli/src/squadrantd.ts:575
-  - packages/cli/src/squadrantd.ts:606
+  - packages/cli/src/squadrantd.ts:578
+  - packages/cli/src/squadrantd.ts:609
   - packages/core/src/daemon/reduce.ts:713
-  - packages/core/src/daemon/start.ts:302
+  - packages/core/src/daemon/start.ts:303
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
 - `task.blocked`
-  - packages/agents/src/interactive/claude.ts:672
-  - packages/agents/src/interactive/claude.ts:700
-  - packages/agents/src/interactive/claude.ts:721
-  - packages/cli/src/squadrantd.ts:578
-  - packages/cli/src/squadrantd.ts:609
+  - packages/agents/src/interactive/claude.ts:675
+  - packages/agents/src/interactive/claude.ts:703
+  - packages/agents/src/interactive/claude.ts:724
+  - packages/cli/src/squadrantd.ts:581
+  - packages/cli/src/squadrantd.ts:612
   - packages/core/src/auto-gate.ts:100
   - packages/core/src/crew-signal.ts:70
-  - packages/core/src/daemon/interactive-probe.ts:236
+  - packages/core/src/daemon/interactive-probe.ts:237
   - packages/core/src/daemon/reduce.ts:818
 - `task.review`
   - packages/core/src/crew-signal.ts:74
 - `task.done`
   - packages/agents/src/headless-launcher.ts:94
-  - packages/cli/src/commands/crew-control.ts:340
+  - packages/cli/src/commands/crew-control.ts:342
   - packages/cli/src/commands/task.ts:91
   - packages/core/src/crew-signal.ts:64
   - packages/core/src/planner/auto-run.ts:171
@@ -92,8 +92,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/crew.ts:213
   - packages/core/src/crew-signal.ts:76
   - packages/core/src/crew-spawn.ts:436
-  - packages/core/src/crew-spawn.ts:1111
-  - packages/core/src/daemon/interactive-probe.ts:231
+  - packages/core/src/crew-spawn.ts:1113
+  - packages/core/src/daemon/interactive-probe.ts:232
   - packages/core/src/daemon/reduce.ts:566
   - packages/core/src/daemon/reduce.ts:957
 - `task.session`
@@ -102,24 +102,24 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:34
 - `task.turn.completed`
   - packages/agents/src/codex/normalize.ts:42
-  - packages/agents/src/interactive/claude.ts:683
-  - packages/agents/src/interactive/claude.ts:705
+  - packages/agents/src/interactive/claude.ts:686
+  - packages/agents/src/interactive/claude.ts:708
   - packages/agents/src/opencode/sse-bridge.ts:242
-  - packages/cli/src/squadrantd.ts:573
-  - packages/cli/src/squadrantd.ts:604
+  - packages/cli/src/squadrantd.ts:576
+  - packages/cli/src/squadrantd.ts:607
   - packages/core/src/daemon/reduce.ts:852
-  - packages/core/src/daemon/start.ts:553
+  - packages/core/src/daemon/start.ts:554
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
-  - packages/agents/src/interactive/claude.ts:692
+  - packages/agents/src/interactive/claude.ts:695
 - `task.delta`
   - packages/agents/src/codex/normalize.ts:56
   - packages/agents/src/codex/normalize.ts:67
 - `task.input.requested`
   - packages/agents/src/codex/driver.ts:261
-  - packages/agents/src/interactive/claude.ts:664
-  - packages/agents/src/interactive/claude.ts:708
+  - packages/agents/src/interactive/claude.ts:667
+  - packages/agents/src/interactive/claude.ts:711
   - packages/core/src/events/to-control-event.ts:37
 - `task.approval.requested`
   - packages/agents/src/codex/driver.ts:253
@@ -128,8 +128,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reattached`
   - packages/agents/src/codex/driver.ts:222
 - `task.reopened`
-  - packages/core/src/crew-spawn.ts:1105
-  - packages/core/src/crew-spawn.ts:1277
+  - packages/core/src/crew-spawn.ts:1107
+  - packages/core/src/crew-spawn.ts:1279
   - packages/core/src/daemon/planner.ts:66
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:862
@@ -140,7 +140,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/delivery-loop.ts:353
   - packages/core/src/daemon/reduce.ts:920
 - `task.warn`
-  - packages/core/src/daemon/interactive-probe.ts:217
+  - packages/core/src/daemon/interactive-probe.ts:218
   - packages/core/src/daemon/reduce.ts:502
 - `task.timeout`
   - packages/core/src/daemon/reduce.ts:765
@@ -149,24 +149,24 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.cancelled`
   - packages/cli/src/commands/shutdown.ts:85
   - packages/cli/src/commands/shutdown.ts:124
-  - packages/core/src/crew-spawn.ts:1516
+  - packages/core/src/crew-spawn.ts:1518
 - `task.first-turn.confirmed`
-  - packages/agents/src/interactive/claude.ts:743
+  - packages/agents/src/interactive/claude.ts:746
   - packages/cli/src/commands/hooks.ts:65
-  - packages/core/src/crew-spawn.ts:899
-  - packages/core/src/crew-spawn.ts:985
+  - packages/core/src/crew-spawn.ts:901
+  - packages/core/src/crew-spawn.ts:987
   - packages/core/src/daemon/reduce.ts:525
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
-  - packages/agents/src/interactive/claude.ts:732
-  - packages/cli/src/squadrantd.ts:568
-  - packages/cli/src/squadrantd.ts:599
-  - packages/cli/src/squadrantd.ts:776
+  - packages/agents/src/interactive/claude.ts:735
+  - packages/cli/src/squadrantd.ts:571
+  - packages/cli/src/squadrantd.ts:602
+  - packages/cli/src/squadrantd.ts:779
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
-  - packages/cli/src/commands/crew-control.ts:130
+  - packages/cli/src/commands/crew-control.ts:131
 - `crew.takeover.ended`
-  - packages/cli/src/commands/crew-control.ts:136
+  - packages/cli/src/commands/crew-control.ts:137
 
 ## Known zero-producer variants (allowlisted)
 

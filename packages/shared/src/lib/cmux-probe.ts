@@ -57,6 +57,7 @@ export async function probeCmuxDaemonDirect(opts: ProbeOpts = {}): Promise<Probe
   try {
     return classifyProbe(await run());
   } catch {
+    // harmless: unknown is an answer of the probe, and it is shown
     return "unknown";
   }
 }
@@ -120,7 +121,7 @@ async function orphanProbe(timeoutMs: number): Promise<ProbeRawResult> {
         try {
           return JSON.parse(readFileSync(resultFile, "utf-8")) as ProbeRawResult;
         } catch {
-          // partial write — fall through and retry
+          // harmless: partial write — fall through and retry
         }
       }
       await sleep(100);

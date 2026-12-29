@@ -78,10 +78,10 @@ export class ClaudeReceiptListener {
   }
 
   stop(): void {
-    try { this.server?.close(); } catch { /* best-effort */ }
+    try { this.server?.close(); } catch { /* harmless: it was never opened, or is closed already */ }
     // close() does not remove the socket FILE. Without this, every process that
     // ever bound one left a squadrantd-<pid>.sock behind in the shared directory.
-    try { this.deps.unlinkStale?.(this.deps.socketPath); } catch { /* best-effort */ }
+    try { this.deps.unlinkStale?.(this.deps.socketPath); } catch { /* harmless: the next start removes a stale socket */ }
     this.server = undefined;
     this.waiters.clear();
   }

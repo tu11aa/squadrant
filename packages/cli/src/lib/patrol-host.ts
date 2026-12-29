@@ -33,6 +33,7 @@ export function launchdJob(label: string): DaemonJob {
   try {
     return readJob(execFileSync("launchctl", ["print", target(label)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }));
   } catch {
+    // harmless: an error is the answer: it is not registered
     return { registered: false };
   }
 }
@@ -61,8 +62,8 @@ function underWay(): boolean {
   try {
     const pid = Number(readFileSync(daemonLockPath(), "utf-8"));
     if (pid > 0) { process.kill(pid, 0); return true; }
-  } catch { /* nobody holds it */ }
-  try { return updating(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { return false; }
+  } catch { /* harmless: nobody holds the lock */ }
+  try { return updating(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { /* harmless: without a list of processes no update is seen */ return false; }
 }
 
 /**
@@ -77,7 +78,7 @@ export const playedLoad = (env: NodeJS.ProcessEnv, isolated: boolean): number | 
 
 /** One name looked up, 3 seconds at most: with no answer the agents reach nothing either. */
 export const hasNetwork = (ask: () => Promise<unknown> = () => lookup("github.com")): Promise<boolean> =>
-  Promise.race([ask().then(() => true, () => false), new Promise<boolean>((ok) => { setTimeout(() => ok(false), 3000).unref(); })]);
+  Promise.race([ask().then(() => true, () => /* harmless: no answer means that there is no network */ false), new Promise<boolean>((ok) => { setTimeout(() => ok(false), 3000).unref(); })]);
 
 /** A notice that needs no daemon and no cmux. A dev run writes it down instead of showing it on the operator's screen. */
 function notice(text: string): Promise<void> {
@@ -103,14 +104,14 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
     ...(o.version ? { version: o.version } : {}),
     now: () => Date.now(),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
-    on: () => { try { return patrolOn(loadConfig()); } catch { return true; } },
-    everyMs: () => { try { return patrolEveryMinutes(loadConfig()) * 60_000; } catch { return 30 * 60_000; } },
+    on: () => { try { return patrolOn(loadConfig()); } catch { /* harmless: a config that cannot be read leaves Patrol on, and is a fault of its own */ return true; } },
+    everyMs: () => { try { return patrolEveryMinutes(loadConfig()) * 60_000; } catch { /* harmless: a config that cannot be read is a fault of its own */ return 30 * 60_000; } },
     daemon: {
       job: () => (label ? launchdJob(label) : { registered: false }),
       answers: () => probeDaemon(async () => {
         try { await call({ kind: "patrol-ping" }, 10_000); return "answered"; }
         // Any answer at all, also "unknown request" from an older daemon, is a sign of life.
-        catch (e) { return isSocketUnreachableError(e) ? "silent" : /timed? ?out/i.test((e as Error).message) ? "timeout" : "answered"; }
+        catch (e) { /* harmless: no answer is what is asked for here */ return isSocketUnreachableError(e) ? "silent" : /timed? ?out/i.test((e as Error).message) ? "timeout" : "answered"; }
       }),
       load: () => ({ load: playedLoad(env, isolatedConfigDir() !== null) ?? loadavg()[0]!, cores: availableParallelism() }),
       busy: underWay,
@@ -129,7 +130,7 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
     async crews(): Promise<TaskRecord[]> {
       // The process of each session, for "does anything under it still work". The daemon knows; without it, none.
       ps = await psText();
-      const activity = await call({ kind: "activity" }).catch(() => []) as { paneKey: string; pid?: number }[];
+      const activity = await call({ kind: "activity" }).catch(() => /* harmless: a daemon that is down is seen by the look before this one */ []) as { paneKey: string; pid?: number }[];
       pids = new Map(activity.flatMap((a) => (a.pid ? [[a.paneKey.replace(/^crew:/, ""), a.pid] as const] : [])));
       const projects = loadConfig().projects;
       return createStore(root).listAll().filter((r) => projects[r.project] && !projects[r.project].commander && !TERMINAL_STATES.has(r.state));

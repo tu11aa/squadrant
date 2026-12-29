@@ -46,7 +46,7 @@ export function createPatrolPanel(d: PatrolPanelDeps): DashboardPanel {
         return json({ status: d.status(), faults: d.list(q) });
       }
       if (path.startsWith("fault/")) {
-        try { return json(d.fault(path.slice("fault/".length))); } catch { return null; }
+        try { return json(d.fault(path.slice("fault/".length))); } catch { /* harmless: no such fault, and the reader gets a 404 */ return null; }
       }
       return null;
     },

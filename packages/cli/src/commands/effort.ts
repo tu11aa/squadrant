@@ -11,6 +11,7 @@ import {
   DEFAULT_CONFIG_PATH,
   stateRoot as defaultStateRoot,
   workspaceTitles,
+  reportFault,
 } from "@squadrant/shared";
 import type { SquadrantConfig, Effort } from "@squadrant/shared";
 import { appendCaptainMessage } from "@squadrant/core";
@@ -89,6 +90,7 @@ function canonical(p: string): string {
   try {
     return fs.realpathSync(p);
   } catch {
+    // harmless: a path that is not there is used as it is
     return path.resolve(p);
   }
 }
@@ -133,8 +135,9 @@ export async function notifyCaptainsOfEffort(
       if (ref) {
         await append(projName, notice);
       }
-    } catch {
-      // individual project captain unreachable — skip
+    } catch (error) {
+      reportFault({ area: "messages", what: "a captain was not told of the new effort", error, project: projName, first: true });
+      // the others are told all the same
     }
   }
 }

@@ -94,7 +94,7 @@ export async function runCrewAnswer(
   // no capability, no match, no pending dialog, a refused reply — falls through.
   const match = runtime.findDialog && runtime.answerDialog ? await deps.dialogMatch?.() : undefined;
   if (match) {
-    const dialog = await runtime.findDialog!(match).catch(() => undefined);
+    const dialog = await runtime.findDialog!(match).catch(() => /* harmless: without a dialog from the runtime the keys are used */ undefined);
     if (dialog) {
       const log = deps.log ?? (() => {});
       const options: ModalOption[] = dialog.options.map((o) => ({ ...o, highlighted: false }));
@@ -105,12 +105,13 @@ export async function runCrewAnswer(
         target = resolveOption(options, option);
         if (opts?.expect && !target.label.toLowerCase().includes(opts.expect.toLowerCase())) target = undefined;
       } catch {
+        // harmless: no such option there; the keys look at the screen again
         target = undefined;
       }
       if (target) {
         await deps.confirm?.();
         log(`→ answering ${target.index}. "${target.label}" via the runtime (no keystrokes)`);
-        const ok = await runtime.answerDialog!(dialog, opts?.text ? { text: opts.text } : { label: target.label }).catch(() => false);
+        const ok = await runtime.answerDialog!(dialog, opts?.text ? { text: opts.text } : { label: target.label }).catch(() => /* harmless: the line below says it was not applied, and the keys are used */ false);
         if (ok) return { selected: target, closed: true };
       }
       log("runtime answer not applied — falling back to keystrokes");

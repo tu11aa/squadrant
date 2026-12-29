@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { _resetReportCapForTest, stateRoot } from "@squadrant/shared";
 import { createPluginRegistry, BadRequest, UnknownSession } from "../registry.js";
 import { MAX_SUBMIT_TEXT, REGISTRY_CLOSED, RESULT_TIMEOUT_MS, type PluginHello } from "../types.js";
 
@@ -346,6 +349,24 @@ describe("plugin-control registry", () => {
       await expect(r.event(session, { kind: "input", state: "typing" } as never)).rejects.toThrow(BadRequest);
       await expect(r.event(session, { kind: "session", status: "sleeping" } as never)).rejects.toThrow(BadRequest);
       await expect(r.event("nope", { kind: "input", state: "draft" })).rejects.toThrow(UnknownSession);
+    });
+
+    it("a fault of the module is told to Patrol, and so is a request that is never answered", async () => {
+      const inbox = path.join(stateRoot(), "patrol", "inbox");
+      fs.rmSync(inbox, { recursive: true, force: true });
+      _resetReportCapForTest();
+      const r = make();
+      const { session } = r.hello(crewHello({ project: "demo" }));
+      await r.event(session, { kind: "fault", what: "a pane could not be drawn", error: { name: "TypeError", message: "x is null" } });
+      await expect(r.event(session, { kind: "fault" } as never)).rejects.toThrow(BadRequest);
+      const poll = r.next(session);
+      void r.offer(target, req);
+      r.ack(session, (await poll)!.id);
+      await vi.advanceTimersByTimeAsync(RESULT_TIMEOUT_MS);
+      expect(fs.readdirSync(inbox).sort().map((f) => JSON.parse(fs.readFileSync(path.join(inbox, f), "utf-8")) as object)).toMatchObject([
+        { area: "plugin-control", project: "demo", what: "in a Claude session (crew): a pane could not be drawn", error: { name: "TypeError", message: "x is null" } },
+        { area: "plugin-control", project: "demo", what: "a request was picked up in a Claude session and never answered: compact" },
+      ]);
     });
 
     it("submit.dropped settles dropped once, only for a request this handle picked", async () => {

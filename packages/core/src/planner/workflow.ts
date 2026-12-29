@@ -103,7 +103,7 @@ export function markAsked(docsRoot: string, project: string): boolean {
 /** The last lines a command printed. */
 function lastLines(file: string): string[] {
   let text = "";
-  try { text = readFileSync(file, "utf-8"); } catch { return []; }
+  try { text = readFileSync(file, "utf-8"); } catch { /* harmless: the command wrote no output */ return []; }
   // eslint-disable-next-line no-control-regex
   return text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ ") && !l.startsWith(REVIEW_LINE)).slice(-4);
 }
@@ -125,12 +125,12 @@ export interface CommandRun {
 
 /** When this process started, as `ps` says it; empty when it is not there. A pid alone may be someone else's by now. */
 function startOf(pid: number): string {
-  try { return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim(); } catch { return ""; }
+  try { return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim(); } catch { /* harmless: the process is gone already */ return ""; }
 }
 /** End a command an earlier daemon left behind, with what it started. Only when it is still that very process. */
 export function endLeftover(proc: { pid: number; start: string }): boolean {
   if (!proc.start || startOf(proc.pid) !== proc.start) return false;
-  try { process.kill(-proc.pid, "SIGKILL"); return true; } catch { return false; }
+  try { process.kill(-proc.pid, "SIGKILL"); return true; } catch { /* harmless: the process is gone already */ return false; }
 }
 
 /** Run one command in a shell of its own. Resolves on exit 0; rejects with the end of its output, as `Refused` when it said no to the work. Nobody is there to answer it. */
@@ -148,7 +148,7 @@ export function runCommand(command: string, o: CommandRun): Promise<void> {
     if (child.pid && o.onStart) o.onStart({ pid: child.pid, start: startOf(child.pid) });
     let why = "";
     // The whole group: what the shell started ends with it.
-    const kill = (sig: NodeJS.Signals) => { try { process.kill(-child.pid!, sig); } catch { /* gone */ } };
+    const kill = (sig: NodeJS.Signals) => { try { process.kill(-child.pid!, sig); } catch { /* harmless: the process is gone already */ } };
     let hard: NodeJS.Timeout | undefined;
     const end = (reason: string) => { if (why) return; why = reason; kill("SIGTERM"); hard = setTimeout(() => kill("SIGKILL"), 3000); };
     const minutes = Math.round(o.timeoutMs / 6000) / 10;

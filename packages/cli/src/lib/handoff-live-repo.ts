@@ -47,6 +47,7 @@ function tryRun(runner: CommandRunner, cmd: string, args: string[], cwd: string)
   try {
     return runner.run(cmd, args, cwd);
   } catch {
+    // harmless: null says that git or gh has no answer
     return null;
   }
 }
@@ -71,6 +72,7 @@ function gatherGhRepoInfo(runner: CommandRunner, projectPath: string): GhRepoInf
     if (!parsed.defaultBranchRef) return null;
     return { nameWithOwner: parsed.nameWithOwner, defaultBranch: parsed.defaultBranchRef.name };
   } catch {
+    // harmless: the handoff says that GitHub was not read
     return null;
   }
 }
@@ -87,6 +89,7 @@ function gatherOpenPRs(runner: CommandRunner, projectPath: string): LiveOpenPR[]
     const parsed = JSON.parse(out) as Array<{ number: number; title: string; headRefName: string }>;
     return parsed.map((pr) => ({ number: pr.number, title: pr.title, headRefName: pr.headRefName }));
   } catch {
+    // harmless: the handoff says that GitHub was not read
     return [];
   }
 }
@@ -155,6 +158,7 @@ function readFetchAgeMs(projectPath: string, now: number): number | null {
     const stat = fs.statSync(path.join(projectPath, ".git", "FETCH_HEAD"));
     return Math.max(0, now - stat.mtime.getTime());
   } catch {
+    // harmless: nothing was ever fetched here
     return null;
   }
 }

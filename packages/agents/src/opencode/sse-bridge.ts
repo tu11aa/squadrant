@@ -207,7 +207,7 @@ export class OpencodeSseBridge {
         }
       }
     } finally {
-      try { await reader.cancel(); } catch { /* already closed */ }
+      try { await reader.cancel(); } catch { /* harmless: the stream is closed already */ }
     }
   }
 
@@ -232,7 +232,7 @@ export class OpencodeSseBridge {
     try {
       json = JSON.parse(line);
     } catch {
-      return; // partial/non-JSON keepalive line
+      return; // harmless: partial/non-JSON keepalive line
     }
     if (json?.type === "session.idle") {
       // turnId is informational for opencode (no per-turn id on the bus); use

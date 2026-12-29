@@ -56,7 +56,7 @@ export function createPluginThread(deps: PluginThreadDeps): PluginThread {
         return { picked: false, why: offer.why };
       }
       // The decision arrives later as a thread.park event; a failed result is only logged.
-      void offer.result.then((r) => { if (r.status !== "done") deps.log(`plugin-control: thread ${id} park refused (${r.reason ?? r.status})`); }, () => {});
+      void offer.result.then((r) => { if (r.status !== "done") deps.log(`plugin-control: thread ${id} park refused (${r.reason ?? r.status})`); }, () => { /* harmless: the module is gone, and its thread with it */ });
       return { picked: true };
     },
   };
