@@ -7,7 +7,7 @@ import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunReport, patrolOn, patrolEveryMinutes } from "@squadrant/shared";
+  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes } from "@squadrant/shared";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
@@ -457,7 +457,7 @@ export function createPlanner(deps: PlannerDeps) {
     }
     if (e.kind === "patrol") { deps.host()?.patrolNow?.(); return; }
     if (e.kind === "notice") { deps.toOperator(e.project, undefined, e.text); return; }
-    if (e.kind === "report") { auto.rewrite(e.project); return; }
+    if (e.kind === "report") { auto.rewrite(e.project, e.goal); return; }
     const { project, task: id } = e;
     const host = deps.host();
     switch (e.kind) {
@@ -1205,8 +1205,12 @@ export function createPlanner(deps: PlannerDeps) {
       const p = need(project), power = await deps.power?.read();
       return { settings: plannerSettings(deps.config()), mac: !!deps.power?.can, ...(power ? { power } : {}), file: workflowView(deps.docsRoot, p) };
     },
-    /** The last run of a goal scope, for the Report view. */
-    runReport: (scope: string): PlannerRunReport | { run: null } => (projects().some((p) => scopeOf(p) === scope) ? auto.reportOf(scope) : undefined) ?? { run: null },
+    /** For the Report view: the runs of a goal scope, or the one that began at `at`. */
+    runReport(scope: string, at?: number): PlannerRunHistory | PlannerRunReport | { run: null } {
+      const known = projects().some((p) => scopeOf(p) === scope);
+      if (at === undefined) return known ? auto.reportsOf(scope) : { last: null, runs: [] };
+      return (known ? auto.reportOf(scope, at) : undefined) ?? { run: null };
+    },
     checkWorkflow: (project: unknown, text: string) => { need(project); return { message: checkWorkflowText(text) }; },
     task: (project: unknown, id: string): PlannerTask | undefined => store.get(need(project), id),
     /** What the board asks about the tab of one task: the options of its open dialog, or to bring it to the front. */

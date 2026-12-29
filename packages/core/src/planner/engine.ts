@@ -29,7 +29,7 @@ export type PlannerEffect =
   | { kind: "patrol"; project: string }
   /** t35: a notice for the operator; the report of the run is to be written again. */
   | { kind: "notice"; project: string; text: string }
-  | { kind: "report"; project: string };
+  | { kind: "report"; project: string; goal: string };
 
 /** `background`: its session is idle and something it started still runs. */
 export interface TaskView { light: SessionLight; column: PlannerColumn; waiting?: PlannerWaiting; background?: boolean }
@@ -1559,7 +1559,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (!g.run) throw new Error(`goal ${g.id} is not in the run`);
         g.run.check = { verdict: a.verdict, text: a.text, at: deps.now() };
         saveGoal(project, g, "goal.checked", `Goal check: ${a.verdict}. ${a.text}`, by);
-        effects.push({ kind: "report", project });
+        effects.push({ kind: "report", project, goal: g.id });
         return { message: "Recorded. It is in the report of the run. The goal is not marked reached: that is the operator's.", goal: g };
       }
       case "goal.start": {

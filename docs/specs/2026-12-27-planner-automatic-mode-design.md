@@ -19,7 +19,7 @@ It has failed when one of these is true, even if it works: an automatic decision
 | The review by a fresh agent | `planner/review.ts`, `cli/src/lib/task-review.ts` (`squadrant task review`) |
 | The review of a plan before it is accepted (t57) | `planner/plan-review.ts`, the same CLI file (`task _review-plan`) |
 | Merged, in a build, running here (t57) | `planner/where.ts` |
-| The report, as a file and as data | `planner/report.ts` |
+| The report, as a file and as data | `planner/report.ts`; the runs that are kept: `auto-run.ts`, `store.ts`; on the page: `web/src/planner/client-report.ts` |
 | Settings and `done.yaml` from the board | `planner/settings.ts`, `review-step.ts`, `web/src/planner/client-auto.ts` |
 | Keeping the machine awake | `planner/power.ts` |
 
@@ -47,6 +47,8 @@ It has failed when one of these is true, even if it works: an automatic decision
 | The commander may turn a dialog down, never grant one | an agent approving what another agent asks |
 | One session cap for the machine, over all projects | one per project: the overload is the machine's |
 | Trouble with the model API pauses new starts for 30 minutes | using up every retry on a usage limit |
+| A report lists the goals its run was for: touched by automatic mode while it lasted, or with a go and still open (t63) | every goal that ever had a go: a goal finished in the morning stood in the report of the evening |
+| Each run's report is saved as data when the run ends and kept for 30 days; after that only what came of the run is added: a card done, a verdict, where the work is (t63) | computing an old run from today's records: its cards have moved on; reading the old report files back: they are text |
 | Only the operator marks a goal reached; the door refuses it from the daemon (t57). The checks are evidence beside the button | closing the place where the operator reads the report |
 
 ## Not here

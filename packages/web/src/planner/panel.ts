@@ -265,7 +265,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
       if (path === "data") return json(await read(query.get("have")));
       const [what, project, id, name, ...rest] = path.split("/");
       if (what === "settings" && project && id === undefined) return json(await deps.call({ kind: "planner-settings", project }));
-      if (what === "report" && project && id === undefined) return json(await deps.call({ kind: "planner-run-report", scope: decodeURIComponent(project) }));
+      if (what === "report" && project && name === undefined && (id === undefined || /^\d+$/.test(id))) return json(await deps.call({ kind: "planner-run-report", scope: decodeURIComponent(project), ...(id ? { at: Number(id) } : {}) }));
       if (!project || !id || (rest.length && !(what === "doc" && name === "proto"))) return null;
       if (what !== "task" && what !== "doc" && what !== "dialog" && what !== "unsaved") return null;
       const t = await card(project, id);

@@ -29,6 +29,7 @@ function setup(o: { tasks?: object[]; projects?: object[]; fail?: string } = {})
         case "planner-board": return { ...board, at: Date.now() };
         case "planner-events": return [{ seq: 1, at: 1, project: "alpha", task: "t1", kind: "task.created", text: "Created: One", by: TASK.createdBy }];
         case "planner-tab": if (s.tabFails) throw new Error(s.tabFails); return { options: s.options };
+        case "planner-run-report": return { asked: req.at ?? "all" };
         case "planner-do": return { message: "t1 is done.", task: TASK };
       }
       throw new Error(`unexpected ${String(req.kind)}`);
@@ -78,6 +79,12 @@ describe("reading", () => {
     const x = setup();
     writeFileSync(join(x.docsRoot, "outside.md"), "no");
     for (const p of ["doc/alpha/t1/plan", "doc/alpha/t1/result", "doc/alpha/t1/../../outside.md", "doc/alpha/t9/brief", "doc/alpha/t1/__proto__", "task/alpha/t1/x", "etc/passwd", "task"]) expect(await x.get(p), p).toBeNull();
+  });
+  it("t63: the runs of a scope, and one of them by the time it began", async () => {
+    const x = setup();
+    expect(await x.get("report/group%3Ashop")).toEqual({ asked: "all" }); expect(x.last()).toEqual({ kind: "planner-run-report", scope: "group:shop" });
+    expect(await x.get("report/group%3Ashop/17")).toEqual({ asked: 17 });
+    for (const p of ["report/s/..", "report/s/1x", "report/s/17/more"]) expect(await x.get(p)).toBeNull();
   });
   it("Home gets the count of the cards that wait, and nothing else", async () => {
     expect(await setup().panel.summary()).toEqual({ level: "attention", badge: 1, lines: ["1 card waits for you."], needs: [{ level: "attention", text: "Cards wait for you", count: 1 }] });

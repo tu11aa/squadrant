@@ -1,12 +1,14 @@
 // t35: carries out what automatic.ts decides, keeps the record of the run, and holds starts back when the machine or
 // the model API cannot take more. Everything it changes goes through the door, as the daemon and marked automatic.
-import type { PlannerAction, PlannerGoal, PlannerGoalView, PlannerRunReport, PlannerRunView, PlannerSettings, PlannerTask, SessionLight } from "@squadrant/shared";
+import { existsSync } from "node:fs";
+import { reportFault, type PlannerAction, type PlannerGoal, type PlannerGoalView, type PlannerRunHistory, type PlannerRunReport, type PlannerRunView, type PlannerSettings, type PlannerTask, type SessionLight } from "@squadrant/shared";
 import { AUTO_ANSWER, autoPlan, type AutoStep } from "./automatic.js";
 import { hasEnded, inSetup, phaseOf } from "./board.js";
+import { addDays, dayOf } from "./days.js";
 import type { TaskView } from "./engine.js";
 import { reviewOf, type PlanReviewResult } from "./plan-review.js";
 import type { Power, PowerState } from "./power.js";
-import { reportData, writeRunReport, type ReportInput } from "./report.js";
+import { reportData, reportShort, runReportPath, runRow, sinceEnd, writeRunReport, type ReportInput } from "./report.js";
 import type { PlannerRunRecord, PlannerStore } from "./store.js";
 
 export interface AutoRunDeps {
@@ -42,6 +44,8 @@ const API_WITHIN_MS = 10 * 60_000;
 const API_PAUSE_MS = 30 * 60_000;
 const POWER_EVERY_MS = 60_000;
 const LOW_BATTERY = 20;
+/** Today and the 29 days before it. */
+const REPORT_DAYS = 30;
 /** Of the session itself, not of the API: a longer pause changes nothing about these. */
 const ITS_OWN = /invalid_request|max_output_tokens/i;
 /** "stalled": a crew that is some minutes in one command, a test run for example. */
@@ -311,6 +315,8 @@ export function createAutoRun(deps: AutoRunDeps) {
         store.putRun(next);
         return next;
       }
+      // What the operator said since it ended still belongs to the run before; from here on nothing does.
+      if (was) report(was, now);
       const r: PlannerRunRecord = { scope, project: on[0], startedAt: now, active: active.id };
       store.putRun(r);
       event(r, "run.started", `Automatic mode begins with the goal ${active.id}: ${active.text}`);
@@ -319,6 +325,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     if (!was || was.endedAt || more) return was;
     const { active: _a, pausedUntil: _p, pausedWhy: _w, ...rest } = was;
     const r: PlannerRunRecord = { ...rest, endedAt: now };
+    rebuild(scope); // before it is over: a run that is over when reports are first kept was not reported by this version
     store.putRun(r);
     event(r, "run.ended", on.length ? "Nothing in the run can move without the operator" : "The mode was turned down");
     const said = report(r);
@@ -326,20 +333,82 @@ export function createAutoRun(deps: AutoRunDeps) {
     return store.run(scope);
   }
 
-  function reportOn(r: PlannerRunView): ReportInput {
+  // ── the reports ────────────────────────────────────────────────────────────
+
+  const viewOf = ({ toldAt: _t, ...view }: PlannerRunRecord): PlannerRunView => view;
+  const fault = (what: string, error: unknown) => {
+    deps.log(`planner: ${what}: ${(error as Error).message}`);
+    reportFault({ area: "planner", what, error, first: true });
+  };
+  /** What the report of a run is made from; `until`: when the next one began. */
+  function inputOf(r: PlannerRunRecord, until?: number): ReportInput {
     const projects = inScope(r.scope);
     return {
-      run: r, now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)),
-      events: projects.flatMap((p) => store.events(p, { since: r.startedAt })), waiting: (t) => deps.view(t).waiting,
+      run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)), ...(until === undefined ? {} : { until }),
+      events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })), waiting: (t) => deps.view(t).waiting,
     };
   }
-  /** Write the report; gives its short form. A report that cannot be written must not stop the tick. */
-  function report(r: PlannerRunRecord): string | undefined {
+  /** A run that is over keeps what was saved when it ended (`sinceEnd`); `now`: with what waits at this moment. */
+  function reportOn(r: PlannerRunRecord, o: { until?: number; now?: boolean } = {}): PlannerRunReport {
+    rebuild(r.scope);
+    const saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt), i = inputOf(r, o.until);
+    return saved?.run.endedAt === undefined ? reportData(i) : sinceEnd(saved, i, o.now);
+  }
+  /** Keep the report and write its file; gives the short form, which says what waits now. A report that fails must not stop the tick. */
+  function report(r: PlannerRunRecord, until?: number): string | undefined {
     try {
-      const { path, short } = writeRunReport(deps.docsRoot, reportOn(r));
-      store.putRun({ ...r, report: path });
-      return short;
-    } catch (e) { deps.log(`planner: the report of the run was not written: ${(e as Error).message}`); return undefined; }
+      const data = reportOn(r, { until }), path = (data.rebuilt ? undefined : fileOf(data)) ?? r.report;
+      keepReport(path ? { ...data, run: { ...data.run, report: path } } : data);
+      if (path) store.putRun({ ...r, report: path });
+      return reportShort(reportOn(r, { until, now: true }), path ?? "its file could not be written");
+    } catch (e) { fault("the report of a run was not made", e); return undefined; }
+  }
+  /** Never for a report that was put together afterwards: the file of that time knows more. */
+  function fileOf(r: PlannerRunReport): string | undefined {
+    try { return writeRunReport(deps.docsRoot, r); } catch (e) { fault("the file of a run report was not written", e); return undefined; }
+  }
+  /** The verdict on a goal that came only after the next run had begun: the run that asked for it says it. */
+  function lateVerdict(last: PlannerRunRecord, goalId: string): void {
+    const run = store.goals(last.scope).find((g) => g.id === goalId)?.run;
+    if (!run?.check || run.checkAsked === undefined || run.checkAsked >= last.startedAt) return;
+    const asked = run.checkAsked, at = store.runReports(last.scope).find((x) => x <= asked), r = at === undefined ? undefined : reportAt(last.scope, at);
+    const g = r?.goals.find((x) => x.id === goalId);
+    if (!r || !g) return;
+    g.check = { verdict: run.check.verdict, text: run.check.text.replace(/\s+/g, " ").trim() };
+    if (!r.rebuilt) fileOf(r);
+    keepReport(r);
+  }
+  /** t63: the report as it is now, for the list of runs. Older ones than the page can show go. */
+  function keepReport(r: PlannerRunReport): void {
+    const { scope } = r.run;
+    try {
+      store.putRunReport(r);
+      for (const at of store.runReports(scope)) if (!recent(at)) store.dropRunReport(scope, at);
+    } catch (e) { fault("the report of a run could not be kept", e); }
+  }
+  const recent = (at: number) => dayOf(at) > addDays(dayOf(deps.now()), -REPORT_DAYS);
+  function reportAt(scope: string, startedAt: number): PlannerRunReport | undefined {
+    try { return store.runReport(scope, startedAt); } catch (e) { fault("a kept run report cannot be read", e); return undefined; }
+  }
+  /** Once per scope: the runs from before reports were kept, from the log. The last one is among them only when it is over. */
+  function rebuild(scope: string): void {
+    try {
+      const last = store.run(scope);
+      if (!last || !store.startRunReports(scope)) return;
+      // What waits now is all that is known of what waited then; cards made since are not its own.
+      if (last.endedAt !== undefined) store.putRunReport({ ...reportData(inputOf(last, last.endedAt + 1000)), rebuilt: true });
+      const projects = inScope(scope), tasks = projects.flatMap((p) => store.list(p)), goals = store.goals(scope);
+      const events = projects.flatMap((p) => store.events(p, { until: last.startedAt })).sort((a, b) => a.at - b.at);
+      const starts = events.filter((e) => e.kind === "run.started");
+      starts.forEach((s, n) => {
+        if (!recent(s.at)) return;
+        // What the first tick of a run did is in the log just before its start.
+        const since = s.at - 1000, until = starts[n + 1] ? starts[n + 1].at - 1000 : last.startedAt;
+        const its = events.filter((e) => e.at >= since && e.at < until), run: PlannerRunView = { scope, project: s.project, startedAt: s.at, endedAt: its.find((e) => e.kind === "run.ended")?.at ?? until };
+        const path = runReportPath(deps.docsRoot, run);
+        store.putRunReport(reportData({ run: { ...run, ...(existsSync(path) ? { report: path } : {}) }, now: deps.now(), goals, tasks, events: its, until, rebuilt: true, waiting: () => undefined }));
+      });
+    } catch (e) { fault("the earlier runs could not be put together from the log", e); }
   }
 
   return {
@@ -348,17 +417,24 @@ export function createAutoRun(deps: AutoRunDeps) {
       const w = waitsFor(g);
       return w && g.run ? { ...g, run: { ...g.run, waitsUntil: w.until } } : g;
     },
-    /** A goal check came in: the report of the scope's last run says it too. */
-    rewrite(project: string): void {
+    /** News for the report of the scope's last run; `checked`: the goal whose check came in. */
+    rewrite(project: string, checked?: string): void {
       const r = store.run(deps.scopeOf(project));
-      if (r) report(r);
+      if (!r) return;
+      report(r);
+      if (checked) lateVerdict(r, checked);
     },
-    /** The last run of a scope as it stands now, for the page. */
-    reportOf(scope: string): PlannerRunReport | undefined {
+    /** For the page: the last run of a scope as it stands now, and the line of every run that is kept. */
+    reportsOf(scope: string): PlannerRunHistory {
       const r = store.run(scope);
-      if (!r) return undefined;
-      const { toldAt: _t, ...view } = r;
-      return reportData(reportOn(view));
+      if (!r) return { last: null, runs: [] };
+      const last = reportOn(r, { now: true });
+      return { last, runs: [last, ...store.runReports(scope).filter((at) => at !== r.startedAt && recent(at)).flatMap((at) => reportAt(scope, at) ?? [])].map(runRow) };
+    },
+    /** One run in full; undefined when it is not kept. */
+    reportOf(scope: string, startedAt: number): PlannerRunReport | undefined {
+      const r = store.run(scope);
+      return r?.startedAt === startedAt ? reportOn(r, { now: true }) : reportAt(scope, startedAt);
     },
     /** For the morning message: the run since the last morning, once. */
     morning(project: string): string | undefined {
@@ -370,7 +446,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     },
     /** Does the operator have nothing to start here? Then no notice asks them to. */
     startsItself: (project: string, g: PlannerGoal) => !!g.run?.goAt && automatic(project),
-    runs: (wanted: string[]): PlannerRunView[] => wanted.flatMap((s) => { const r = store.run(s); if (!r) return []; const { toldAt: _t, ...view } = r; return [view]; }),
+    runs: (wanted: string[]): PlannerRunView[] => wanted.flatMap((s) => { const r = store.run(s); return r ? [viewOf(r)] : []; }),
     stop: () => { for (const r of reviews.values()) r.stop.abort(); deps.power?.keep(false); },
   };
 }

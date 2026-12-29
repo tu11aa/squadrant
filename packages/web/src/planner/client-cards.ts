@@ -1,6 +1,7 @@
 // #1269: the markup of the Planner page: cards, drawers, the goals sidebar, dialogs. Every function returns a string
 // from the state S and the model M (client.ts, view.ts). Plain text to the build.
 import { AUTO_SCRIPT } from "./client-auto.js";
+import { REPORT_SCRIPT } from "./client-report.js";
 
 export const CARD_SCRIPT = String.raw`
 var ICONS={
@@ -300,4 +301,4 @@ function butlerHtml(){var g=grp(),p=S.bp;
  (L.length?L.map(function(m){return m.kind==='chat.asked'?'<div class="say me">'+esc(m.text)+'</div>':'<div class="say it">'+linked(m.text,p)+'</div>';}).join(''):'<div class="say it">I keep the cards of '+esc(p)+'. Ask me where you are, or tell me what to start.</div>')+
  (!butlerUp(p)?'<div class="lbl">The commander of '+esc(p)+' is not running'+(open?'; it reads this when it starts':'')+'. Start it: squadrant launch '+esc(p)+'</div>':open?'<div class="lbl">The commander is reading.</div>':'')+
  '</div><div class="bu-q">'+['Where am I?','What waits for me?','What did I finish today?'].map(function(q){return '<button type="button" class="btn sm" data-ask="'+q+'">'+q+'</button>';}).join('')+'</div><form class="bu-in" id="buf"><input id="bui" data-k="bui:'+esc(p)+'" data-draft="chat:'+esc(p)+'" value="'+esc(S.drafts['chat:'+p]||'')+'" aria-label="Message to the commander" placeholder="Ask, or say what to start" autocomplete="off"><button class="btn pri" aria-label="Send">'+ic('send',15)+'</button></form></section>';}
-` + AUTO_SCRIPT;
+` + AUTO_SCRIPT + REPORT_SCRIPT;
