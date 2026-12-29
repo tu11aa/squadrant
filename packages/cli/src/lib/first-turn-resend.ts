@@ -7,6 +7,6 @@ export async function resendFirstTurnViaModule(
   pluginSubmit: ((target: PluginTarget, text: string, label: string) => Promise<{ sent: boolean }>) | undefined,
   typed: () => Promise<{ delivered: boolean }>,
 ): Promise<{ delivered: boolean }> {
-  const out = await pluginSubmit?.({ role: "crew", taskId: rec.id }, message, `${rec.project}:${rec.name}`).catch(() => undefined);
+  const out = await pluginSubmit?.({ role: "crew", taskId: rec.id }, message, `${rec.project}:${rec.name}`).catch(() => /* harmless: typed into the pane, as without the module */ undefined);
   return out?.sent ? { delivered: true } : typed();
 }

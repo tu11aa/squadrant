@@ -70,7 +70,7 @@ export function verifyCommand(): Command {
       try {
         const repo = toplevel(opts.repo);
         let cfgBase: string | undefined;
-        try { cfgBase = loadVerifyConfig(repo).base; } catch { /* risk works without verify.json */ }
+        try { cfgBase = loadVerifyConfig(repo).base; } catch { /* harmless: risk works without verify.json */ }
         const files = changedFiles(repo, opts.base ?? cfgBase ?? "develop");
         const map = loadRiskMap(repo);
         const r = assessRisk(map, files);

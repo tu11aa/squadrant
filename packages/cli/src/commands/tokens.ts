@@ -229,6 +229,7 @@ async function readdirSafe(dir: string): Promise<string[]> {
   try {
     return await fs.promises.readdir(dir);
   } catch {
+    // harmless: there is no such folder, so nothing to count
     return [];
   }
 }

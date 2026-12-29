@@ -38,8 +38,7 @@ import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
   stateRoot as defaultStateRoot, pluginControlSocketPath, resolvePluginControlMode, workspacePath, workspaceTitle, daemonLogPath, isolatedConfigDir, patrolOn, legacyDaemonLogPath, resolveReadPath,
-  reportFault,
-} from "@squadrant/shared";
+  } from "@squadrant/shared";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
@@ -361,10 +360,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     if (ctx.routerService) {
       void ctx.routerService.start()
         .then(() => log(`router: listening ${ctx.routerService!.url()}`))
-        .catch((e) => {
-          log(`router service start failed: ${(e as Error).message}`);
-          reportFault({ area: "router", what: "the router did not start, so no session can use another model", error: e, first: true });
-        });
+        .catch((e) => log(`router service start failed: ${(e as Error).message}`));
     }
 
     // #348: cmux socket auto-config on boot.

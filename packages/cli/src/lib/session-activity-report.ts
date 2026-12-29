@@ -8,6 +8,7 @@ import type { HookEvent, HookSignal } from "@squadrant/core";
 import { loadConfig, DAEMON_SOCK_PATH } from "@squadrant/shared";
 import { summarizeToolInput } from "@squadrant/agents";
 import { thisHookIsChildClaude } from "./captain-own-session.js";
+import { reportPart } from "./cli-failure.js";
 
 /** Hook sub-command → the activity event it reports (#1178). */
 const ACTIVITY_HOOK_EVENTS: Record<string, HookEvent> = {
@@ -86,5 +87,5 @@ export async function reportSessionActivity(sub: string, payload: unknown): Prom
     const signal = buildActivityHookSignal(sub, payload, process.env, captainProject, Date.now());
     if (!signal) return;
     await withBudget(() => sendRequest(DAEMON_SOCK_PATH, { kind: "session-activity", signal }), ACTIVITY_REPORT_BUDGET_MS);
-  } catch { /* hook contract: never block the session */ }
+  } catch (error) { reportPart("hooks", "what a session does was not told to the daemon", error); /* never block the session */ }
 }

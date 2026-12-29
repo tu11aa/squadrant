@@ -330,7 +330,7 @@ export const initCommand = new Command("init")
       const cfg = loadConfig();
       const first = Object.keys(cfg.projects)[0];
       if (first) launchTarget = first;
-    } catch { /* config may not exist if init just created it */ }
+    } catch { /* harmless: config may not exist if init just created it */ }
 
     console.log(chalk.bold.green("\n  ✔ You are ready!\n"));
     console.log(`     Run: ${chalk.cyan(`squadrant launch ${launchTarget}`)}\n`);

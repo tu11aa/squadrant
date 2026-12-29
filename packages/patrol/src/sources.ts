@@ -65,6 +65,8 @@ const LOG_TWICE = [
   /telegram (?:outbound|raw push) failed project=/,
   /captain-restart \S+: FAILED/,
   /router service start failed: /,
+  /dashboard: stopped \(/,
+  /workspace reconcile failed \(exit /,
 ];
 /** Whole shapes that are no fault of ours: a delivery that worked, a notice that says what failed, a pane showing an error. */
 const LOG_NOT_OURS = [

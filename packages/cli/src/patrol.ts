@@ -16,7 +16,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }, LIMIT_MS);
   let version: string | undefined;
-  try { version = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf-8")) as { version?: string }).version; } catch { /* a copy on its own */ }
+  try { version = (JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf-8")) as { version?: string }).version; } catch { /* harmless: a copy on its own */ }
   await runPatrol(patrolDeps({ ...(version ? { version } : {}) }), { now: process.argv.includes("--now") });
   clearTimeout(limit);
 }

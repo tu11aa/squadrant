@@ -42,7 +42,7 @@ function unregisterSenderIdentity(): void {
   try {
     fs.unlinkSync(registryEntryPath());
   } catch {
-    // absent is the normal case after a failed write or a prior clean exit
+    // harmless: absent is the normal case after a failed write or a prior clean exit
   }
 }
 
@@ -78,7 +78,7 @@ function registerSenderIdentity(socketPath: string): void {
     // hard kills, where no handler can run.
     process.on("exit", unregisterSenderIdentity);
   } catch {
-    // anonymous wrapper is the pre-#711 behaviour — acceptable degradation
+    // harmless: anonymous wrapper is the pre-#711 behaviour — acceptable degradation
   }
 }
 
@@ -103,7 +103,7 @@ export async function sharedReceiptListener(): Promise<ClaudeReceiptListener> {
     createServer: (h) => createServer(h),
     // A UDS path is not cleaned up when a process is killed, so our own leftover
     // must never be the reason we refuse to start.
-    unlinkStale: (p) => { try { fs.unlinkSync(p); } catch { /* absent is the normal case */ } },
+    unlinkStale: (p) => { try { fs.unlinkSync(p); } catch { /* harmless: absent is the normal case */ } },
     log: (m) => console.error(chalk.dim(m)),
   });
   // Cache only AFTER a successful bind (#712). Assigning `shared` before start()
@@ -131,7 +131,7 @@ export function createCliReceiptListener(opts: { pid?: number; dir?: string } = 
   return new ClaudeReceiptListener({
     socketPath: `${dir}/squadrantd-cli-${opts.pid ?? process.pid}.sock`,
     createServer: (h) => createServer(h),
-    unlinkStale: (p) => { try { fs.unlinkSync(p); } catch { /* absent is the normal case */ } },
+    unlinkStale: (p) => { try { fs.unlinkSync(p); } catch { /* harmless: absent is the normal case */ } },
     log: (m) => console.error(chalk.dim(m)),
   });
 }
@@ -163,12 +163,12 @@ export interface CaptainSocketDeps {
 }
 
 const pidExists = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+  try { process.kill(pid, 0); return true; } catch (e) { /* harmless: an error is the answer: the process is gone */ return (e as NodeJS.ErrnoException).code === "EPERM"; }
 };
 const readSessions = () => {
   try {
     return parseRegistryDir(fs.readdirSync(CLAUDE_SESSIONS_DIR), (n) => fs.readFileSync(join(CLAUDE_SESSIONS_DIR, n), "utf8"));
-  } catch { return []; }
+  } catch { /* harmless: no folder: no Claude session was ever started here */ return []; }
 };
 
 /**

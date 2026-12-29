@@ -121,7 +121,7 @@ export async function runCrewSpawn(
       : { kind: "planner-start-ok", project: input.project, task: t.id });
     return pane;
   } catch (e) {
-    if (!internal) await squadrantdCall({ kind: "planner-start-failed", project: input.project, task: t.id, reason: (e as Error).message }).catch(() => {});
+    if (!internal) await squadrantdCall({ kind: "planner-start-failed", project: input.project, task: t.id, reason: (e as Error).message }).catch(() => { /* harmless: the failure itself is thrown below */ });
     throw e;
   }
 }
@@ -163,7 +163,7 @@ async function spawnCrew(
       ? {
           sendFirstTurnPeer: (o: { pane: PaneRef; taskId: string; project: string; messagingSocketPath: string; message: string }) =>
             sendClaudeFirstTurnViaPeer(runtime, o, async () =>
-              (await squadrantdCall(buildStatusRequest(o.project, o.taskId)).catch(() => undefined)) as TaskRecord | undefined),
+              (await squadrantdCall(buildStatusRequest(o.project, o.taskId)).catch(() => /* harmless: asked again until the time is up */ undefined)) as TaskRecord | undefined),
         }
       : {}),
     // #1246: before the pane, the crew's in-session module (waits for it to say hello).
@@ -178,7 +178,7 @@ async function spawnCrew(
     // "first turn not delivered" — swallow errors (offline/unreachable daemon)
     // so this optional check never itself breaks the spawn.
     getTaskRecord: async (p, id) =>
-      (await squadrantdCall(buildStatusRequest(p, id)).catch(() => undefined)) as TaskRecord | undefined,
+      (await squadrantdCall(buildStatusRequest(p, id)).catch(() => /* harmless: asked again until the time is up */ undefined)) as TaskRecord | undefined,
     isAgentInstalled: (name) => commandExists(name),
     onRouteSkipped: (route, fallback) =>
       console.log(
@@ -210,7 +210,7 @@ async function spawnCrew(
   });
   const pane = await spawned.catch(async (e: Error) => {
     // #1298: a crew that never opened must not read as one that is starting, or its task could never be retried.
-    if (opts.plannerTask && dispatched) await squadrantdCall({ kind: "event", project: input.project, event: { type: "task.failed", id: dispatched.id, error: e.message } }).catch(() => {});
+    if (opts.plannerTask && dispatched) await squadrantdCall({ kind: "event", project: input.project, event: { type: "task.failed", id: dispatched.id, error: e.message } }).catch(() => { /* harmless: the failure itself is thrown below */ });
     throw e;
   });
   return { ...pane, ...(dispatched ? { task: dispatched } : {}) };
@@ -313,17 +313,17 @@ export async function runCrewSend(project: string, name: string, message: string
 /** The crew's task record must not take the answer that is about to be typed into its dialog for the operator's. */
 async function noteCrewAnswer(project: string, name: string): Promise<void> {
   if (!commanderOn(project)) return;
-  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+  const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => /* harmless: without the daemon the tabs are all that is known */ [])) as TaskRecord[];
   const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
   if (!task) return;
   keepHookEntry(stateRoot(), { project, crewTaskId: task.id, kind: "carried", at: Date.now() });
-  await squadrantdCall({ kind: "planner-inbox" }).catch(() => {});
+  await squadrantdCall({ kind: "planner-inbox" }).catch(() => { /* harmless: the entry is on disk, and the daemon looks by itself */ });
 }
 
 /** #1298: the crew's task record learns that its captain answered (or sent work back). Kept on disk first: a daemon that is down gets it later. */
 export async function noteCaptainSent(project: string, nameOrId: string, text: string, sentAt = Date.now(), call: (req: unknown) => Promise<unknown> = squadrantdCall): Promise<void> {
   if (process.env[PLANNER_INTERNAL_ENV] || !commanderOn(project)) return;
-  const tasks = (await call({ kind: "list", project }).catch(() => undefined)) as TaskRecord[] | undefined;
+  const tasks = (await call({ kind: "list", project }).catch(() => /* harmless: undefined is told to the captain below */ undefined)) as TaskRecord[] | undefined;
   const task = tasks && (tasks.find((t) => t.id === nameOrId) ?? findCrewTask(tasks, nameOrId));
   if (tasks && !task) return;
   keepHookEntry(stateRoot(), { project, ...(task ? { crewTaskId: task.id } : { crew: nameOrId }), kind: "sent", text, by: plannerActor("cli"), at: sentAt });
@@ -338,7 +338,7 @@ export async function runCrewRead(project: string, name: string): Promise<string
 export async function runCrewClose(project: string, name: string, opts?: { force?: boolean; keepWorktree?: boolean }): Promise<void> {
   const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
   if (commanderOn(project)) {
-    const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+    const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => /* harmless: without the daemon the tabs are all that is known */ [])) as TaskRecord[];
     const task = tasks.find((t) => t.id === name) ?? findCrewTask(tasks, name);
     if (task) await notePlannerClosing(project, task.id);
   }
@@ -372,7 +372,7 @@ export async function runCrewAnswer(
       readModalOptions: (pane) => readModalOptions(runtime, pane),
       // #918: only claude has a structured answer path; others keep keystrokes.
       dialogMatch: async () => {
-        const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => [])) as TaskRecord[];
+        const tasks = (await squadrantdCall({ kind: "list", project }).catch(() => /* harmless: without the daemon the tabs are all that is known */ [])) as TaskRecord[];
         const t = resolveApproveTarget(tasks, name);
         if (!t || t.provider !== "claude" || !(t.sessionId || t.cwd)) return undefined;
         return { agentSessionId: t.sessionId, cwd: t.cwd };
@@ -431,7 +431,7 @@ export async function buildCrewSpawnInput(
 export async function crewListLines(project: string): Promise<string[]> {
   const crews = await runCrewList(project);
   if (crews.length === 0) return [];
-  const tasks = await squadrantdCall({ kind: "list", project }).catch(() => []) as TaskRecord[];
+  const tasks = await squadrantdCall({ kind: "list", project }).catch(() => /* harmless: without the daemon the tabs are all that is known */ []) as TaskRecord[];
   const active: any[] = [];
   const held: any[] = [];
   for (const c of crews) {
@@ -480,11 +480,12 @@ export async function crewSendGuard(project: string, name: string, opts?: { noCo
     if (!task) return undefined;
     check = checkCrewSend(project, name, task, crewTokens(task), budget, { noCompact: opts?.noCompact, alreadyWarned: fs.existsSync(warnedMarker(task.id)) });
   } catch {
+    // harmless: only a guard against a full session; the send itself goes on
     return undefined;
   }
   if (check.refuse) throw new Error(check.refuse);
   if (check.warned) {
-    try { fs.mkdirSync(path.dirname(warnedMarker(check.warned)), { recursive: true }); fs.writeFileSync(warnedMarker(check.warned), ""); } catch { /* best-effort */ }
+    try { fs.mkdirSync(path.dirname(warnedMarker(check.warned)), { recursive: true }); fs.writeFileSync(warnedMarker(check.warned), ""); } catch { /* harmless: only a mark that the warning was given; it comes once more */ }
   }
   return check.hint;
 }

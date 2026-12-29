@@ -276,6 +276,7 @@ export async function runDiff(project: string, crewArg: string | undefined, opts
       try {
         return execFileSync("git", ["-C", cwd, "diff", "--stat", `${b}...HEAD`], { encoding: "utf-8" });
       } catch {
+        // harmless: the diff is shown without its summary
         return "";
       }
     });

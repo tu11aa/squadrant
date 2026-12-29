@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { mergeClaudeHooks } from "@squadrant/agents";
+import { reportDamaged } from "@squadrant/shared";
 
 /**
  * Bash permission allowlist for crews running under `--permission-mode
@@ -213,7 +214,8 @@ export function writePerCrewSettingsLocal(o: {
     // found") before parsing the user's existing settings.
     const raw = healStaleCockpitRefs(readFileSync(file, "utf-8"));
     existing = JSON.parse(raw);
-  } catch {
+  } catch (e) {
+    reportDamaged("hooks", file, e);
     // File doesn't exist or isn't valid JSON — start fresh
   }
   const withHooks = mergeClaudeHooks(existing, o.hookCmd ?? "squadrant crew _hook", { globalHooks: o.globalHooks });
@@ -277,6 +279,7 @@ export function readGlobalOpencodeModel(configPath: string = DEFAULT_GLOBAL_OPEN
     const parsed = JSON.parse(readFileSync(configPath, "utf-8"));
     return typeof parsed.model === "string" ? parsed.model : undefined;
   } catch {
+    // harmless: without a config of its own opencode picks the model
     return undefined;
   }
 }

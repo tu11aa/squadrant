@@ -131,6 +131,7 @@ async function captainWorkspaceOrNull(project: string) {
   try {
     return await resolveCaptainWorkspace(project);
   } catch {
+    // harmless: null says that the captain has no open workspace
     return null;
   }
 }

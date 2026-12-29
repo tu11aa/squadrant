@@ -32,7 +32,9 @@ import { runHeadless, CodexInteractiveDriver, OpencodeSseBridge, CodexAppServerS
 import { CmuxEventsBridge, DaemonCmux, NativeHookSource, resendCrewFirstTurn, RuntimeRegistry } from "@squadrant/workspaces";
 import {
   loadConfig, reportFault, resolveCaptainChannelMode, TERMINAL_STATES, DAEMON_SOCK_PATH, CONFIG_DIR, DEFAULT_CONFIG_PATH,
-  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles } from "@squadrant/shared";
+  stateRoot as defaultStateRoot, legacyStateDir, seedStateFromLegacy, isolatedConfigDir, linkEntrySkills, runtimeDir, slotTabTitles, workspaceTitles,
+  reportDamaged,
+} from "@squadrant/shared";
 import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
@@ -58,7 +60,7 @@ function readPkgVersion(): string {
   try {
     const pkgPath = join(dirname(SELF_PATH), "..", "package.json");
     return (JSON.parse(readFileSync(pkgPath, "utf-8")).version as string) ?? "unknown";
-  } catch { return "unknown"; }
+  } catch { /* harmless: the version is shown as unknown */ return "unknown"; }
 }
 const PKG_VERSION = readPkgVersion();
 
@@ -123,6 +125,7 @@ function buildTelegramBridge(
         const parsed = JSON.parse(readFileSync(DEFAULT_CONFIG_PATH, "utf8")) as { projects?: Record<string, unknown> };
         return Object.keys(parsed.projects ?? {});
       } catch {
+        // harmless: undefined means that no link is removed
         return undefined;
       }
     },
@@ -301,7 +304,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
       try {
         const cfg = JSON.parse(readFileSync(join(stateRoot, rec.project, taskId, "opencode.json"), "utf8"));
         return cfg?.permission?.bash === "ask" && cfg?.permission?.edit === "ask";
-      } catch { return false; }
+      } catch (e) { reportDamaged("gate", join(stateRoot, rec.project, taskId, "opencode.json"), e, { stateRoot, project: rec.project }); return false; }
     },
     log,
   });
@@ -720,11 +723,11 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
 
   const origStop = h.stop.bind(h);
   h.stop = async (reason?: string) => {
-    try { nativeHookSource.stop(); } catch { /* best-effort */ }
-    try { codexAppServerSource.stop(); } catch { /* best-effort */ }
-    try { claudePeerRegistrySource.stop(); } catch { /* best-effort */ }
-    try { claudeActivityAdapter.stop(); } catch { /* best-effort */ }
-    try { eventsSource.stop(); } catch { /* best-effort */ }
+    try { nativeHookSource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { codexAppServerSource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { claudePeerRegistrySource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { claudeActivityAdapter.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
+    try { eventsSource.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
     return origStop(reason);
   };
 
@@ -816,7 +819,7 @@ export function isMonorepoCheckout(scriptPath: string, dirExists: (p: string) =>
 export function isLinkedWorktree(
   scriptPath: string,
   statFile: (p: string) => { isFile: boolean } | undefined = (p) => {
-    try { return { isFile: statSync(p).isFile() }; } catch { return undefined; }
+    try { return { isFile: statSync(p).isFile() }; } catch { /* harmless: no such path is no worktree */ return undefined; }
   },
 ): boolean {
   const dotGit = join(dirname(resolve(scriptPath)), "..", ".git");

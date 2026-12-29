@@ -820,7 +820,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
 
   /** Nobody sends it again. */
   const lost = (project: string, error: unknown): void => {
-    reportFault({ area: "telegram", what: `a message to Telegram was not sent${error instanceof TelegramApiError ? ` (status ${error.code})` : ""}`, error, project, first: true, outside: true });
+    reportFault({ area: "telegram", what: `a message to Telegram was not sent${error instanceof TelegramApiError ? ` (status ${error.code})` : ""}`, error, project, first: true, outside: true }, { stateRoot });
   };
 
   async function pollLoop(): Promise<void> {
@@ -849,7 +849,7 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
           conflictCount += 1;
           if (conflictCount >= CONFLICT_409_TERMINAL_AFTER) {
             log(`telegram inbound poll stopped: repeated 409 conflict (another getUpdates consumer holds this token) — ${msg}`);
-            reportFault({ area: "telegram", what: "nothing comes in from Telegram: another program reads the messages of this bot", first: true, once: "409" });
+            reportFault({ area: "telegram", what: "nothing comes in from Telegram: another program reads the messages of this bot", first: true, once: "409" }, { stateRoot });
             break;
           }
         } else {

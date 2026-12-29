@@ -5,10 +5,12 @@ import { projectTopics, reactorEnabledFor, reactorIntervalMs } from "./config.js
 import { deleteCursorFile, deliverProject, readCursorFile } from "./delivery.js";
 import { isOnline, measureSpan, type SpanClock } from "@squadrant/core";
 import { markOffline, offlineRecoveryEvent, restartClocks, readHealth, updateHealth, writeHealth } from "./health.js";
+import { isAway } from "@squadrant/patrol";
 import { runMigration } from "./migrate.js";
 import { appendEvents, compactPool } from "./pool.js";
 import { realGh } from "./sources/github.js";
 import type { ReactorSource, SourceError } from "./types.js";
+import { reportFault } from "@squadrant/shared";
 
 export interface ReactorTickOpts {
   stateRoot: string;
@@ -206,6 +208,12 @@ export async function runReactorTick(o: ReactorTickOpts): Promise<void> {
         intervalMs,
         liveCount: live.length,
       });
+      for (const [topic, t] of Object.entries(h.next.topics)) {
+        // In the words of its log line, so that both are one fault. An outage of the other side is none.
+        if (t.alerted && !health.topics[topic]?.alerted && t.kind !== "rate_limit" && !isAway(t.lastError)) {
+          reportFault({ area: "github", what: `reactor:${s.id}: ${topic === "*" ? "" : `${topic}: `}${t.lastError.split("\n")[0]}`, first: true, outside: true }, { stateRoot: o.stateRoot });
+        }
+      }
       const back = offlineRecoveryEvent(health, now, { source: s.id, label: s.label });
       if (back) h.events.push(back);
       // Events before the health file: their ids come from it, so a crash in between re-emits the same ids.

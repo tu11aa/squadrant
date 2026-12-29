@@ -291,7 +291,7 @@ export function tryAcquireDaemonLock(): boolean {
         unlinkSync(lp);
       } else {
         try { process.kill(pid, 0); }
-        catch { /* harmless: its process is gone, so the lock is taken over */ unlinkSync(lp); } // ESRCH → process dead, steal the lock
+        catch { /* harmless: its process is gone, so the lock is taken over */ unlinkSync(lp); }
       }
     } catch { /* harmless: read/parse/unlink error — fall through to O_EXCL attempt */ }
   }

@@ -1,6 +1,7 @@
 // `squadrant workspace reconcile` in a process of its own: the daemon's daily run (#1268) and the dashboard's check (#1337).
 import { execFile, spawn } from "node:child_process";
 import { catalogExists, openStore, RECONCILE_STATE_KEY } from "@squadrant/workspace-catalog";
+import { reportFault } from "@squadrant/shared";
 
 export const RECONCILE_EVERY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,7 +50,11 @@ export function createWorkspaceTick(cli: string, log: (m: string) => void): () =
       spawn: () => {
         const child = spawn(process.execPath, [cli, "workspace", "reconcile"], { stdio: "ignore", detached: true });
         child.on("error", (e) => log(`workspace reconcile did not start: ${e.message}`));
-        child.on("exit", (code) => { if (code) log(`workspace reconcile failed (exit ${code}); run it by hand to see why: squadrant workspace reconcile`); });
+        child.on("exit", (code) => {
+          if (!code) return;
+          log(`workspace reconcile failed (exit ${code}); run it by hand to see why: squadrant workspace reconcile`);
+          reportFault({ area: "documents", what: "the daily look at the documents failed; run it by hand to see why: squadrant workspace reconcile", first: true });
+        });
         child.unref();
       },
     });

@@ -230,7 +230,7 @@ function logEntry(log: ((msg: string) => void) | undefined, project: string, e: 
 export async function runLivenessTick(deps: LivenessTickDeps): Promise<void> {
   const now = deps.now();
   let records: RuntimeLivenessRecord[] = [];
-  try { records = await deps.liveness(); } catch { /* harmless: the runtime is not reached; what is known stays as it is */ return; } // runtime unreachable → leave registry as-is
+  try { records = await deps.liveness(); } catch { /* harmless: the runtime is not reached; what is known stays as it is */ return; }
   const seen = new Set<string>();
 
   // #565: cmux's own store can degrade a session's launchCommand (observed live:

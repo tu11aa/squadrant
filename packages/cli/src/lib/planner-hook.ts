@@ -4,6 +4,7 @@ import { keepHookEntry, withBudget, type PlannerHookEntry } from "@squadrant/cor
 import { stateRoot } from "@squadrant/shared";
 import { commanderOn } from "./planner-client.js";
 import { toolCalls } from "./workspace-hook.js";
+import { reportPart } from "./cli-failure.js";
 
 const BUDGET_MS = 1500;
 /** The starts after which the model may no longer know its task. */
@@ -48,7 +49,7 @@ function madeLinks(transcript: unknown): { url: string; at: number }[] {
       const url = gh ? new RegExp(`^https://\\S+/${gh === "pr" ? "pull" : "issues"}/\\d+$`, "m").exec(out)?.[0] : MADE_URL.exec(out)?.[0];
       return url ? [{ url, at: c.start }] : [];
     });
-  } catch { return []; }
+  } catch { /* harmless: without a transcript no link is found in it */ return []; }
 }
 
 /** Returns text for the session's context, "" when there is none. */
@@ -90,6 +91,6 @@ export async function plannerHook(
       return typeof text === "string" ? text : "";
     }
     if (sub === "session-start" && p.source === "compact" && env.SQUADRANT_COMMANDER === "1") return "Your context was compacted. You keep nothing in it: call planner_status before you answer anything about the project.";
-  } catch { /* a hook never holds a session up */ }
+  } catch (error) { reportPart("planner", "a hook of a session with a task failed", error); /* a hook never holds a session up */ }
   return "";
 }

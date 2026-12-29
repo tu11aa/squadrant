@@ -52,7 +52,7 @@ describe("a command that fails", () => {
 
   it("a hook stays fail-open and every error counts there", () => {
     for (const args of [["hooks", "claude", "stop"], ["crew", "_hook", "post-tool-use"], ["gate", "claude", "permission-request"]]) {
-      expect(run(args, new Error("plain"))).toMatchObject({ code: 0, reported: [{ area: "hooks", first: true }] });
+      expect(run(args, new Error("plain"))).toMatchObject({ code: 0, reported: [{ area: args[0] === "gate" ? "gate" : "hooks", first: true }] });
     }
     expect(run(["gate", "mode", "on"], new Error("plain"))).toMatchObject({ code: 1, reported: [] });
   });

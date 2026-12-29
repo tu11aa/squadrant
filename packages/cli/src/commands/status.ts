@@ -15,7 +15,7 @@ export async function queryActivity(): Promise<ActivityRow[] | null> {
   try {
     const reply = await sendRequest(SOCK, { kind: "activity" });
     return Array.isArray(reply) ? (reply as ActivityRow[]) : [];
-  } catch { return null; }
+  } catch { /* harmless: null says that the daemon is not reached, and that is shown */ return null; }
 }
 
 function colorActivity(a: SessionActivity["activity"]): string {
@@ -127,7 +127,7 @@ export const statusCommand = new Command("status")
     try {
       const w = cachedMinSafeWarning({ config, currentVersion: installedVersion() });
       if (w) console.log(chalk.yellow(`\n${w}`));
-    } catch { /* best-effort */ }
+    } catch { /* harmless: only a hint about another version */ }
 
     console.log(chalk.bold("\nProject Status\n"));
     console.log(chalk.dim(`  ${"PROJECT".padEnd(18)} WORKSPACE`));

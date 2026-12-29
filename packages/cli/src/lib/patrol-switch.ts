@@ -2,8 +2,9 @@
 // daemon down. Used by the CLI, the MCP tool and the tab.
 import { createPlannerStore, syncPatrolJob } from "@squadrant/core";
 import { forgetRun } from "@squadrant/patrol";
-import { loadConfig, patrolOn, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
+import { reportFault, loadConfig, patrolOn, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
 import { plannerDo } from "./planner-client.js";
+import { reportPart } from "./cli-failure.js";
 
 export interface SwitchDeps {
   config(): SquadrantConfig;
@@ -57,7 +58,7 @@ export const realSwitch: SwitchDeps = {
     return Object.entries(loadConfig().projects).filter(([name, p]) => p.commander && store.meta(name).mode?.is === "automatic").map(([name]) => name);
   },
   // With the daemon down it puts them on Manual itself when it is back: it finds Patrol off.
-  toManual: async (project, by) => { await plannerDo(project, { type: "mode.set", mode: "manual" }, by).catch(() => {}); },
+  toManual: async (project, by) => { await plannerDo(project, { type: "mode.set", mode: "manual" }, by).catch((error) => reportPart("planner", "a project was not put on Manual with Patrol off", error, { first: true, project })); },
   sync: () => syncPatrolJob(),
   forget: () => forgetRun(stateRoot()),
 };

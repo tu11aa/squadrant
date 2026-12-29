@@ -208,7 +208,7 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
           try {
             const reset = await api.rateLimitReset();
             if (reset) err.retryAfter = reset; // none: a secondary limit, retried next tick
-          } catch { /* retryAfter stays omitted */ }
+          } catch { /* harmless: retryAfter stays omitted */ }
         }
         return err;
       };
@@ -236,7 +236,7 @@ export function createGithubSource(api: GhApi = realGh, log: (m: string) => void
           const openNums = new Set(open.map((p) => String(p.number)));
           const finals: Record<string, PrFinal | undefined> = {};
           for (const num of Object.keys(old.prs)) {
-            if (!openNums.has(num)) finals[num] = await api.final(topic, Number(num)).catch(() => undefined);
+            if (!openNums.has(num)) finals[num] = await api.final(topic, Number(num)).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
           }
           const r = diffPrs(topic, old, open, finals, me);
           events.push(...r.events);

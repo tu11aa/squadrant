@@ -55,7 +55,7 @@ export function buildCaptainRestartHost(o: {
     async inputState(surface) {
       const s = await runtime.inputState?.(surface);
       if (s === "empty" || s === "draft" || s === "dialog") return s;
-      const text = parseDraftFromScreen(await runtime.readPaneScreen(surface).catch(() => ""));
+      const text = parseDraftFromScreen(await runtime.readPaneScreen(surface).catch(() => /* harmless: an empty screen has no draft in it */ ""));
       return text === null ? undefined : text ? "draft" : "empty";
     },
     movedAway(socket) {

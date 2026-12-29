@@ -1,5 +1,5 @@
 // packages/core/src/router/service.ts
-import type { RouterConfig } from "@squadrant/shared";
+import { reportFault, type RouterConfig } from "@squadrant/shared";
 import { mintToken } from "./auth.js";
 import { createRouterShim } from "./shim.js";
 import { createUsageLedger, type ProjectUsage } from "./usage-ledger.js";
@@ -89,7 +89,12 @@ export function createRouterService(
 
   return {
     async start() {
-      await shim.start();
+      try {
+        await shim.start();
+      } catch (error) {
+        reportFault({ area: "router", what: "the router did not start, so no session can use another model", error, first: true });
+        throw error;
+      }
       started = true;
     },
     async stop() {

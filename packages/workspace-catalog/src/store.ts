@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
-import { workspaceRoot } from "@squadrant/shared";
+import { reportFault, workspaceRoot } from "@squadrant/shared";
 import type { CatalogEvent, EventType, Item, ItemFilter } from "./types.js";
 
 /**
@@ -64,6 +64,12 @@ type Row = Record<string, string | number | null>;
 const toRow = (i: Item): Row => ({ ...i, missing: i.missing ? 1 : 0, inbox: i.inbox ? 1 : 0, meta: JSON.stringify(i.meta) });
 const toItem = (r: Row): Item => ({ ...r, missing: r.missing === 1, inbox: r.inbox === 1, meta: JSON.parse(r.meta as string) }) as unknown as Item;
 
+/** SQLite's own words for a file that is damaged (11) or is no database (26). */
+function tellDamaged(dir: string, e: unknown): void {
+  const { errcode } = e as { errcode?: number };
+  if (errcode !== undefined && [11, 26].includes(errcode & 0xff)) reportFault({ area: "documents", what: "the catalog of the documents is damaged", error: e, first: true, once: dir });
+}
+
 /** Two processes that create the catalog together: SQLite refuses this switch at once, without honouring busy_timeout. */
 function useWal(db: DatabaseSyncType, busyMs: number): void {
   const until = Date.now() + busyMs;
@@ -113,10 +119,16 @@ export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; b
     }
   };
 
-  if (!o.readOnly) {
-    useWal(db, o.busyMs ?? 5000);
-    db.exec("PRAGMA synchronous=NORMAL");
-    transaction(() => db.exec(SCHEMA));
+  try {
+    if (o.readOnly) db.exec("SELECT 1 FROM sqlite_master");
+    else {
+      useWal(db, o.busyMs ?? 5000);
+      db.exec("PRAGMA synchronous=NORMAL");
+      transaction(() => db.exec(SCHEMA));
+    }
+  } catch (e) {
+    tellDamaged(dir, e);
+    throw e;
   }
 
   const insertItem = o.readOnly ? null : db.prepare(`INSERT INTO items (${COLUMNS.join(",")}) VALUES (${COLUMNS.map((c) => ":" + c).join(",")})`);

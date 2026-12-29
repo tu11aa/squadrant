@@ -3,6 +3,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { reportFault, reportDamaged } from "@squadrant/shared";
 
 export const DASHBOARD_DEFAULT_PORT = 7878;
 /** The child's exit code for "the port is in use". */
@@ -34,7 +35,8 @@ const statePath = (stateRoot: string) => join(stateRoot, "dashboard.json");
 export function readDashboardState(stateRoot: string): DashboardState | null {
   try {
     return JSON.parse(readFileSync(statePath(stateRoot), "utf-8")) as DashboardState;
-  } catch {
+  } catch (e) {
+    reportDamaged("dashboard", statePath(stateRoot), e, { stateRoot, torn: true });
     return null;
   }
 }
@@ -82,6 +84,7 @@ export function createDashboardSupervisor(d: {
     failures = now() - startedAt > MAX_WAIT_MS ? 1 : failures + 1;
     notBefore = now() + Math.min(DASHBOARD_TICK_MS * 2 ** (failures - 1), MAX_WAIT_MS);
     record({ status, port: port!, detail });
+    if (status === "failing") reportFault({ area: "dashboard", what: "the dashboard stopped by itself", error: new Error(detail) });
     once(status === "port-taken"
       ? `dashboard: port ${port} is taken, so the page is not served. Stop the other program or set defaults.dashboardPort; retrying.`
       : `dashboard: stopped (${detail}); starting it again`);

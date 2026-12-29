@@ -8,7 +8,7 @@ import { execSync, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
-import { loadConfig, isolatedConfigDir, runtimeDir, stateRoot as defaultStateRoot, sessionsPath, legacySessionsPath, resolveHome, ensureWorkspace, resolveCaptainChannelMode, captainSessionName, slotRole, slotTabTitles, workspaceTitle, workspaceTitles, type SlotRole, parseThinkingLevel, isBackendMode, THINKING_LEVELS } from "@squadrant/shared";
+import { reportFault, loadConfig, isolatedConfigDir, runtimeDir, stateRoot as defaultStateRoot, sessionsPath, legacySessionsPath, resolveHome, ensureWorkspace, resolveCaptainChannelMode, captainSessionName, slotRole, slotTabTitles, workspaceTitle, workspaceTitles, type SlotRole, parseThinkingLevel, isBackendMode, THINKING_LEVELS } from "@squadrant/shared";
 import type { BackendMode, ModelRoutingConfig, ThinkingLevel } from "@squadrant/shared";
 import { ensureClaudeTrust, trustSpellings } from "../lib/claude-trust.js";
 import {
@@ -122,6 +122,7 @@ export function isOpencodeCaptainDir(dir: string): boolean {
     execFileSync("git", ["-C", dir, "rev-parse", "--verify", "HEAD"], { stdio: "ignore" });
     return true;
   } catch {
+    // harmless: no commit there yet, so opencode knows no project
     return false;
   }
 }
@@ -513,7 +514,7 @@ export const launchCommand = new Command("launch")
                 stateRoot, project: projectName, port: captainPort, directory: realpathOrSelf(cwd), launchedAt,
                 sessionId: opencodeResumeSessionId,
                 log: (m) => console.error(chalk.yellow(`  ⚠ ${m}`)),
-              }).catch(() => {});
+              }).catch((error) => reportFault({ area: "captains", what: "where an opencode captain listens was not saved, so messages do not reach it", error, project: projectName, first: true }));
             } else if (role === "captain") {
               // Claude (and any other agent): mark the launch so the daemon knows
               // the captain was squadrant-launched.

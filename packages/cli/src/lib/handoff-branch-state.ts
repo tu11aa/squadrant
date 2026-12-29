@@ -18,6 +18,7 @@ function tryRun(runner: CommandRunner, cmd: string, args: string[], cwd: string)
   try {
     return runner.run(cmd, args, cwd);
   } catch {
+    // harmless: null says that git has no answer
     return null;
   }
 }
