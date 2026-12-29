@@ -72,11 +72,11 @@ describe("a fault that is safe to fix", () => {
     const f = x.fault(), id = await x.started(f);
     await x.fix(id);
     await x.until(() => x.card(id).stage === "done");
-    await x.tick(61_000); await x.tick();
+    await x.tick(301_000); await x.tick();
     expect(x.heals.get(f)!.here).toBeUndefined();
     // It happened again, but this machine does not have the fix yet: only counted.
     x.fault();
-    await x.tick(61_000);
+    await x.tick(301_000); await x.tick();
     expect(x.heals.get(f)).toMatchObject({ step: "merged" });
     x.s.running = x.git(x.root, "rev-parse", "develop");
     await x.until(() => !!x.heals.get(f)!.here);
@@ -213,7 +213,7 @@ describe("what a healer reports", () => {
     x.s.running = old;
     await say(sha);
     expect(x.card(id).stage).toBe("dropped");
-    x.fault(); await x.tick(61_000); await x.tick(6000);
+    x.fault(); await x.tick(301_000); await x.tick(6000);
     expect(x.cards()).toHaveLength(1); // only counted
     x.s.running = sha;
     await x.until(() => !!x.heals.get(f)!.here);
@@ -261,6 +261,12 @@ describe("the limits", () => {
     expect(x.cards()).toHaveLength(1);
     expect(x.cards()[0].title).toMatch(/daemon$/);
     expect(JSON.parse(readFileSync(join(x.state, "patrol", "healing.json"), "utf-8"))).toMatchObject({ atWork: 1, today: 1, why: "another healer is at work" });
+  });
+  it("a card the operator put aside in the backlog holds no place", async () => {
+    const x = world();
+    const id = await x.started(x.fault());
+    await x.act({ type: "task.move", id, to: "backlog" });
+    await x.started(x.fault({ what: "another one" }));
   });
   it("five a day, whatever comes of them, also when a person asks; the next day goes on", async () => {
     const x = world();

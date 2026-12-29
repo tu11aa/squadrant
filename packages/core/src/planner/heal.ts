@@ -57,7 +57,8 @@ export interface HealerDeps {
 }
 
 const LOOK_EVERY_MS = 5_000;
-const WHERE_EVERY_MS = 60_000;
+/** Each look fetches; how a build gets here takes longer than this. */
+const WHERE_EVERY_MS = 5 * 60_000;
 const OWED_EVERY_MS = 60_000;
 const REPORT_EVERY_MS = 30_000;
 /** A step that only failed because the other side was away is tried again after this. */
@@ -80,7 +81,11 @@ export function createHealer(deps: HealerDeps) {
     written.set(h.fault, JSON.stringify(h));
   }
   const cardOf = (h: Heal | undefined): PlannerTask | undefined => (h?.task ? deps.store.get(h.project, h.task) : undefined);
-  const openCards = (project: string) => deps.store.list(project).filter((t) => t.fault && !t.parent && !hasEnded(t));
+  /** Healers at work: a card that waits for the operator is not, and neither is one they put aside in the backlog. */
+  const atWorkIn = (project: string) => deps.store.list(project).filter((t) => {
+    if (!t.fault || t.parent || (t.stage !== "planning" && t.stage !== "progress")) return false;
+    return !deps.view(t).waiting || goesOn(t);
+  }).length;
 
   // ── one healing ────────────────────────────────────────────────────────────
 
@@ -215,7 +220,7 @@ export function createHealer(deps: HealerDeps) {
 
   function startNext(project: string, now: number): void {
     const all = faults.all();
-    const atWork = openCards(project).filter((t) => { const w = deps.view(t).waiting; return !w || goesOn(t); }).length;
+    const atWork = atWorkIn(project);
     const { healers, perDay } = deps.limits();
     const q = nextHeal({ faults: all, heals: [...known.values()], now, atWork, healers, perDay, ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
     if (q.next) start(project, q.next, now);
@@ -385,7 +390,7 @@ export function createHealer(deps: HealerDeps) {
     const h: Heal = { fault: f.id, project, attempts: 0, step: "cause", starts: was?.starts ?? [], history: was?.history ?? [], ...(was?.ticket ? { ticket: was.ticket } : {}), asked: { at: now, by: by.role } };
     put(h, `asked for next by ${by.role === "operator" ? "the operator" : `the ${by.role}`}`);
     lookAt = 0;
-    const q = nextHeal({ faults: faults.all(), heals: [...known.values()], now, atWork: openCards(project).filter((t) => !deps.view(t).waiting).length, ...deps.limits(), ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
+    const q = nextHeal({ faults: faults.all(), heals: [...known.values()], now, atWork: atWorkIn(project), ...deps.limits(), ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
     return { message: q.why ? `${f.id} is next in line. It waits: ${q.why}.` : `${f.id} is next: its healer starts now.` };
   }
 
