@@ -115,6 +115,13 @@ describe("ClaudeActivityAdapter.poll", () => {
     a.poll();
     a.poll();
     expect(told()).toBe(1);
+    // A `claude -p` run writes no status, ever.
+    files["7.json"] = JSON.stringify({ ...(JSON.parse(file()) as object), status: undefined });
+    a.poll();
+    expect(told()).toBe(1);
+    files["7.json"] = file({ status: "dreaming" });
+    a.poll();
+    expect(told()).toBe(2);
   });
 
   it("does not discover a session that is not a captain of a registered project", () => {

@@ -314,8 +314,10 @@ export function pruneSeenRules(stateRoot: string, now = Date.now()): void {
   }
 }
 
-/** Run `fn` under a hard budget: a throw, a timeout, or an overrun all yield null. */
-export async function withBudget<T>(fn: () => T | Promise<T>, budgetMs = INJECT_BUDGET_MS): Promise<T | null> {
+const notLookedUp = (error: unknown): void => { reportFault({ area: "knowledge", what: "the rules for a prompt could not be looked up", error }); };
+
+/** Run `fn` under a hard budget: a throw, a timeout, or an overrun all yield null. `failed` hears of a throw. */
+export async function withBudget<T>(fn: () => T | Promise<T>, budgetMs = INJECT_BUDGET_MS, failed: (error: unknown) => void = notLookedUp): Promise<T | null> {
   const start = Date.now();
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -323,7 +325,7 @@ export async function withBudget<T>(fn: () => T | Promise<T>, budgetMs = INJECT_
     const out = await Promise.race([Promise.resolve().then(fn), timeout]);
     return Date.now() - start > budgetMs ? null : out;
   } catch (error) {
-    reportFault({ area: "knowledge", what: "the rules for a prompt could not be looked up", error });
+    failed(error);
     return null;
   } finally {
     clearTimeout(timer);

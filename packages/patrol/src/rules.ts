@@ -13,7 +13,7 @@ const NETWORK_AWAY = new RegExp([
   "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT", "ECONNRESET", "fetch failed",
   "network is unreachable", "could not resolve host", "no such host", "no route to host", "error connecting to", "failed to connect to", "unable to connect",
   "\\bconnection error\\b", "connection (?:timed out|reset by peer)", "operation timed out", "i/o timeout", "TLS handshake timeout", "SSL_ERROR_SYSCALL",
-  "\\bHTTP 5\\d\\d\\b", "returned error: 5\\d\\d\\b", "API Error: 5\\d\\d\\b",
+  "\\bHTTP 5\\d\\d\\b", "returned error: 5\\d\\d\\b", "API Error: 5\\d\\d\\b", "\\bupstream 5\\d\\d\\b", "\\bfailed \\(5\\d\\d\\)",
 ].join("|"), "i");
 /** The same words about something on this machine are ours. */
 const LOCAL = /\.sock\b|\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]|\bsquadrantd\b(?!\])|\bcmux\b/i;

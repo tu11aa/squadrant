@@ -5,7 +5,7 @@
 // Crew-bound delivery (`crew send`, a CLI-side path) asks `holdsCrew` and waits while a compact is
 // queued or running, so a message sent meanwhile lands after the compact, never inside its summary.
 import { loadConfigOrLastGood } from "../daemon-config.js";
-import { TERMINAL_STATES, targetTitles } from "@squadrant/shared";
+import { reportFault, TERMINAL_STATES, targetTitles } from "@squadrant/shared";
 import type { PaneRef, TaskRecord } from "@squadrant/shared";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
 import { DeferDelivery, DraftStability, SubmitUnconfirmed } from "../delivery/defer-delivery.js";
@@ -98,7 +98,7 @@ export function createCrewCompact(deps: CrewCompactDeps) {
 
   /** #1125/#1227: one captain mailbox line (best effort; absent notify ⇒ log only). */
   function tell(project: string, text: string): Promise<unknown> {
-    return Promise.resolve(deps.notify?.(project, text)).catch(() => { /* harmless: the daemon logs a notice that was not shown */ });
+    return Promise.resolve(deps.notify?.(project, text)).catch((error) => reportFault({ area: "messages", what: "a captain was not told how the compact of a crew went", error, project, first: true }));
   }
 
   /** True when the crew still has a live pane (the same lookup `crew compact` uses). */

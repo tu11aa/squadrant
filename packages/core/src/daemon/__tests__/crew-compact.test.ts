@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { stateRoot } from "@squadrant/shared";
 // #1051: crew compact types /compact only into an idle crew pane, holds `crew send` meanwhile, and refuses what it cannot compact.
 import { describe, it, expect, vi } from "vitest";
 import type { TaskRecord } from "@squadrant/shared";
@@ -234,6 +237,16 @@ describe("crew compact", () => {
     h.c.holdsCrew("demo", "crew-1");
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatch(/^CREW COMPACT UNCONFIRMED \[demo:crew-1\]/);
+  });
+
+  it("a notice that did not reach the captain is told to Patrol", async () => {
+    const inbox = path.join(stateRoot(), "patrol", "inbox");
+    fs.rmSync(inbox, { recursive: true, force: true });
+    const h = harness({ task: { state: "working" }, notify: async () => { throw new Error("disk full"); } });
+    await h.c.request("demo", "crew-1");
+    h.task.state = "cancelled";
+    await h.c.tick();
+    expect(fs.readdirSync(inbox).map((f) => JSON.parse(fs.readFileSync(path.join(inbox, f), "utf-8")) as object)).toMatchObject([{ area: "messages", first: true, project: "demo" }]);
   });
 
   it("tells the captain when a queued compact is dropped because the crew ended", async () => {

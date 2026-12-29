@@ -10,6 +10,9 @@ import { ClaudeActivityAdapter } from "../packages/agents/src/claude/activity-ad
 import { claudeHeadless } from "../packages/agents/src/headless/claude.js";
 import { updateAndTell, type UpdateDeps } from "../packages/cli/src/commands/update.js";
 import { cliFailure } from "../packages/cli/src/lib/cli-failure.js";
+import { plannerHook } from "../packages/cli/src/lib/planner-hook.js";
+import { reportSessionActivity } from "../packages/cli/src/lib/session-activity-report.js";
+import { sendRequest } from "../packages/core/src/protocol.js";
 import { runReactorTick } from "../packages/cli/src/lib/reactor/tick.js";
 import { consumeExitMarker } from "../packages/core/src/daemon/exit-marker.js";
 import { evidenceVerdict } from "../packages/core/src/evidence-gate.js";
@@ -80,8 +83,8 @@ const github = async (message: string) => {
   }
 };
 
-const update = (message: string, online = true) => updateAndTell({ to: "9.9.9" }, {
-  modulePath: "/usr/local/lib/node_modules/squadrant/dist/index.js", current: "0.1.0", manager: "npm", fetchRelease: async () => null, health: async () => [],
+const update = (message: string, online = true, to?: string) => updateAndTell({ ...(to ? { to } : {}) }, {
+  modulePath: "/usr/local/lib/node_modules/squadrant/dist/index.js", current: "0.1.0", manager: "npm", fetchRelease: async () => ({ version: "9.9.9", level: "normal" }), health: async () => [],
   exec: () => { throw new Error(message); }, develop: {} as UpdateDeps["develop"], sleep: async () => {}, now: () => 0, out: log, err: log,
 }, async () => online);
 
@@ -159,6 +162,7 @@ describe("an outage is no fault", () => {
     ["github", (m) => github(m)],
     ["update", (m) => update(m)],
     ["agents: an answer in plain words", (m) => claudeHeadless.parseResult(`API Error: ${m}`, 0 as never)],
+    ["the lines of the daemon log about it", (m) => put(daemonLog, ["telegram inbound poll failed: telegram getUpdates failed (502): Bad Gateway", 'router upstream 503: {"type":"error","error":{"message":"no capacity"}}', `telegram inbound poll failed: ${m}`].flatMap((l) => [l, l, l]).map((l) => `[squadrantd] 2027-01-02T00:00:00.000Z ${l}\n`).join(""))],
     ["knowledge: a pass that is due", (m) => put(daemonLog, `[squadrantd] 2027-01-02T00:00:00.000Z knowledge schedule error (demo): git failed: ${m}\n`)],
     ["router: the caller gets the answer", async (m) => {
       const s = createRouterService({ kind: "openrouter", baseUrl: "https://example.com", apiKey: "k", port: 0 } as never, ["demo"], { log, fetch: (async () => { throw new TypeError(m); }) as never });
@@ -170,6 +174,25 @@ describe("an outage is no fault", () => {
     }],
   ])("%s", async (_, call) => {
     for (const m of OUTAGES) await call(m);
+    expect(look()).toEqual([]);
+  });
+  it("nor is a hook while the daemon is away for a moment", async () => {
+    process.env.SQUADRANT_CREW_TASK_ID = "t1";
+    process.env.SQUADRANT_CREW_PROJECT = "demo";
+    try {
+      const env = { SQUADRANT_SIDE_PROJECT: "demo", SQUADRANT_PLANNER_TASK: "t1", SQUADRANT_PLANNER_ROLE: "captain" } as NodeJS.ProcessEnv;
+      for (let i = 0; i < 3; i++) {
+        await reportSessionActivity("stop", { session_id: "s", cwd: tmp });
+        await plannerHook("prompt-submit", { prompt: "x" }, env, (m) => sendRequest(join(tmp, "no.sock"), m as never), () => true, root);
+      }
+    } finally {
+      delete process.env.SQUADRANT_CREW_TASK_ID;
+      delete process.env.SQUADRANT_CREW_PROJECT;
+    }
+    expect(look()).toEqual([]);
+  });
+  it("nor is a version that does not exist", async () => {
+    await update("Command failed: npm i -g squadrant@99.0.0", true, "99.0.0");
     expect(look()).toEqual([]);
   });
   it("nor is an update without a network, whatever npm said", async () => {

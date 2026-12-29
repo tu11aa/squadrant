@@ -110,7 +110,7 @@ function lock(root: string): (() => void) | undefined {
  * the time off counts for the daemon, the crews or the late run.
  */
 export function forgetRun(root: string, now = Date.now()): void {
-  rmSync(patrolInbox(root), { recursive: true, force: true });
+  for (const d of [patrolInbox(root), join(patrolRoot(root), "told")]) rmSync(d, { recursive: true, force: true });
   if (!existsSync(stateFile(root))) return;
   const was = readRunState(root);
   const state: RunState = { at: now, awakeSince: now, told: was?.told ?? [], last: was?.last ?? { at: now, ms: 0, found: 0, did: [] } };

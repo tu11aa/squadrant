@@ -150,9 +150,13 @@ function errorOf(e: unknown): FaultEntry["error"] {
   if (!(e instanceof Error)) return { name: "Error", message: cut(String(e), 500) };
   const code = (e as NodeJS.ErrnoException).code;
   const cause = e.cause as NodeJS.ErrnoException | undefined;
-  const why = cause && typeof cause === "object" ? [cause.code, cause.message].filter(Boolean).join(" ") : "";
+  const why = cause && typeof cause === "object" ? unquoted([cause.code, cause.message].filter(Boolean).join(" ")) : "";
   return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(shortCommand(e, unquoted(e.message)), 500), ...(e.stack ? { stack: cut(shortCommand(e, unquoted(e.stack)), 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
 }
+
+/** Errors that were reported here. Whoever gets one of them later need not tell of it again. */
+const reported = new WeakSet<object>();
+export const wasReported = (error: unknown): boolean => typeof error === "object" && error !== null && reported.has(error);
 
 const HOUR_MS = 3_600_000;
 function toldLately(key: string, root?: string): boolean {
@@ -171,6 +175,7 @@ function toldLately(key: string, root?: string): boolean {
  * Gives whether it was saved.
  */
 export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: () => SquadrantConfig } = {}): boolean {
+  if (typeof r.error === "object" && r.error !== null) reported.add(r.error);
   try {
     let on = true;
     try { on = patrolOn((o.config ?? loadConfig)()); } catch { /* harmless: a config that cannot be read is itself a reason to collect */ }

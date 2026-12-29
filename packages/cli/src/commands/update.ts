@@ -100,12 +100,14 @@ export interface UpdateDeps {
 
 export interface UpdateOpts { check?: boolean; dryRun?: boolean; force?: boolean; to?: string; develop?: boolean }
 
+const NOT_INSTALLED = "the new version could not be installed";
+
 type ReadyPlan = Extract<UpdatePlan, { ok: true }>;
 
 /** Installs, checks the installed version, restarts the daemon. False (and the reason on `err`) at the first step that fails. */
 function applyPlan(plan: ReadyPlan, expected: string, d: UpdateDeps): boolean {
   d.out(`installing squadrant ${expected}: ${plan.install.join(" ")}`);
-  try { d.exec(plan.install); } catch (e) { d.err(`update: install failed: ${(e as Error).message}`); d.failed?.("the new version could not be installed", e); return false; }
+  try { d.exec(plan.install); } catch (e) { d.err(`update: install failed: ${(e as Error).message}`); d.failed?.(NOT_INSTALLED, e); return false; }
 
   let installed = "";
   try { installed = d.exec(plan.verify).trim(); } catch (e) { d.err(`update: could not run the installed squadrant: ${(e as Error).message}`); d.failed?.("the installed version does not run", e); return false; }
@@ -234,6 +236,8 @@ export async function runUpdate(opts: UpdateOpts, d: UpdateDeps): Promise<number
 export async function updateAndTell(opts: UpdateOpts, d: UpdateDeps, online: () => Promise<boolean> = isOnline): Promise<number> {
   const failures: { what: string; error?: unknown }[] = [];
   const code = await runUpdate(opts, { ...d, failed: (what, error) => failures.push({ what, error }) });
+  // A version that somebody typed may not exist: npm says so in the terminal, and it is no fault.
+  if (opts.to && failures[0]?.what === NOT_INSTALLED) return code;
   if (failures.length && (await online())) for (const f of failures) reportFault({ area: "update", ...f, first: true, outside: true });
   return code;
 }

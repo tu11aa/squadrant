@@ -2,8 +2,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { _resetReportCapForTest, stateRoot, type DashboardPanel, type FaultEntry } from "@squadrant/shared";
-import { FAULT_SCRIPT, withFaults } from "../page-faults.js";
+import { _resetReportCapForTest, reportFault, stateRoot, type DashboardPanel, type FaultEntry } from "@squadrant/shared";
+import { FAULT_SCRIPT, panelFailed, withFaults } from "../page-faults.js";
 import { startWebServer, type WebServerHandle } from "../web-server.js";
 
 const patrol = join(stateRoot(), "patrol");
@@ -32,6 +32,15 @@ describe("failures of the dashboard reach Patrol", () => {
 
   it("a panel that throws, and not one whose daemon is down", () => {
     expect(reports()).toMatchObject([{ area: "dashboard", what: "the Broken tab could not say how it is", error: { message: "a table is missing" } }]);
+    clear();
+  });
+
+  it("a query of the catalog that fails, but not a catalog that is busy or has told of itself", () => {
+    const sqlite = (errcode: number) => Object.assign(new Error(`sqlite ${errcode}`), { code: "ERR_SQLITE_ERROR", errcode });
+    const damaged = sqlite(26);
+    reportFault({ area: "documents", what: "the catalog of the documents is damaged", error: damaged });
+    for (const e of [sqlite(5), damaged, sqlite(1)]) panelFailed("Documents", "say how it is", e);
+    expect(reports().map((r) => [r.area, r.error?.message])).toEqual([["documents", "sqlite 26"], ["dashboard", "sqlite 1"]]);
     clear();
   });
 

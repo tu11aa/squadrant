@@ -78,6 +78,8 @@ export function captainProjectForHook(
 }
 
 /** Fire-and-forget (budgeted) report to the daemon. Never throws; a down daemon just means no report. */
+const untold = (error: unknown): void => reportPart("hooks", "what a session does was not told to the daemon", error);
+
 export async function reportSessionActivity(sub: string, payload: unknown): Promise<void> {
   try {
     let captainProject: string | null | undefined;
@@ -86,6 +88,6 @@ export async function reportSessionActivity(sub: string, payload: unknown): Prom
     }
     const signal = buildActivityHookSignal(sub, payload, process.env, captainProject, Date.now());
     if (!signal) return;
-    await withBudget(() => sendRequest(DAEMON_SOCK_PATH, { kind: "session-activity", signal }), ACTIVITY_REPORT_BUDGET_MS);
-  } catch (error) { reportPart("hooks", "what a session does was not told to the daemon", error); /* never block the session */ }
+    await withBudget(() => sendRequest(DAEMON_SOCK_PATH, { kind: "session-activity", signal }), ACTIVITY_REPORT_BUDGET_MS, untold);
+  } catch (error) { untold(error); /* never block the session */ }
 }

@@ -1,14 +1,14 @@
 // What fails in the dashboard, told to Patrol: a panel that throws, and a script error in a page that is open in a browser.
-import { isCrash, reportFault } from "@squadrant/shared";
+import { isCrash, reportFault, wasReported } from "@squadrant/shared";
 
 /**
  * A panel could not do its part. A message for the operator, a slow answer or a daemon that is down is no fault of the
  * dashboard: `strict` is for what a person asked for, where only a crash is one.
  */
 export function panelFailed(title: string, what: string, error: unknown, strict = false): void {
-  // The catalog tells of its own database.
   const { syscall, errcode } = (error ?? {}) as NodeJS.ErrnoException & { errcode?: number };
-  if (syscall === "connect" || errcode !== undefined || (strict && !isCrash(error))) return;
+  // SQLite 5: another process writes at this moment. A catalog that does not open has told of it already.
+  if (syscall === "connect" || errcode === 5 || wasReported(error) || (strict && !isCrash(error))) return;
   reportFault({ area: "dashboard", what: `the ${title} tab could not ${what}`, error, once: `${title}|${what}|${error instanceof Error ? error.message : ""}` });
 }
 

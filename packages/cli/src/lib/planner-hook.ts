@@ -53,6 +53,8 @@ function madeLinks(transcript: unknown): { url: string; at: number }[] {
 }
 
 /** Returns text for the session's context, "" when there is none. */
+const broke = (error: unknown): void => reportPart("planner", "a hook of a session with a task failed", error);
+
 export async function plannerHook(
   sub: string, payload: unknown, env: NodeJS.ProcessEnv, call: (req: unknown) => Promise<unknown>, on: (project: string) => boolean = commanderOn,
   root: string = stateRoot(),
@@ -71,7 +73,7 @@ export async function plannerHook(
         keepHookEntry(root, { ...mine, at: Date.now(), ...e } as PlannerHookEntry);
         // Words that just reached the session may need an answer from the record (#1318); an older daemon has none.
         const words = e.kind === "prompted" || e.kind === "answered";
-        const says = await withBudget(() => call({ kind: "planner-inbox", ...(words ? mine : {}) }), BUDGET_MS);
+        const says = await withBudget(() => call({ kind: "planner-inbox", ...(words ? mine : {}) }), BUDGET_MS, broke);
         return words && typeof says === "string" ? says : "";
       };
       if (schedules) return await report({ kind: "scheduled", text: p.tool_input!.prompt as string });
@@ -87,10 +89,10 @@ export async function plannerHook(
         return await report({ kind: "stopped", waits: running(p.background_tasks) || running(p.session_crons) });
       }
       if (!REMIND_AFTER.has(String(p.source))) return "";
-      const text = await withBudget(() => call({ kind: "planner-remind", ...mine }), BUDGET_MS);
+      const text = await withBudget(() => call({ kind: "planner-remind", ...mine }), BUDGET_MS, broke);
       return typeof text === "string" ? text : "";
     }
     if (sub === "session-start" && p.source === "compact" && env.SQUADRANT_COMMANDER === "1") return "Your context was compacted. You keep nothing in it: call planner_status before you answer anything about the project.";
-  } catch (error) { reportPart("planner", "a hook of a session with a task failed", error); /* a hook never holds a session up */ }
+  } catch (error) { broke(error); /* a hook never holds a session up */ }
   return "";
 }

@@ -4,8 +4,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
-/** `harmless: ` and a reason of at least three words, in a comment. */
-const HARMLESS = /(?:\/\/|\/\*|^\s*\*).*?\bharmless:\s*\w\S*(?:\s+\S+)*?(?:\s+\w\S*){2}/m;
+/** A block comment, or lines of `//` that follow each other. */
+const COMMENT = /\/\*[\s\S]*?\*\/|\/\/.*(?:\n\s*\/\/.*)*/g;
+/** `harmless:` and a reason of at least three words, inside one comment. */
+const harmless = (text: string): boolean => (text.match(COMMENT) ?? []).some((c) => (/\bharmless:([\s\S]*)/.exec(c)?.[1].replace(/\*\/$/, "").match(/[^\s/*]*\w[^\s/*]*/g) ?? []).length >= 3);
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
 /** A call that tells a person, a log or Patrol. */
 const TELLS = /(?:^|\.)(?:reportFault|report[A-Z]\w*|log[A-Z]?\w*|warn|error|info|reject)$|\bstderr\.write$/;
@@ -16,6 +18,13 @@ export interface SilentPlace { file: string; line: number; text: string }
 
 type Handler = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
 const isHandler = (n: ts.Node): n is Handler => ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n);
+
+/** What `.catch(…)` or the second place of `.then(…)` is given. */
+function handedTo(n: ts.Node): ts.Expression | undefined {
+  if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression)) return undefined;
+  const name = n.expression.name.text;
+  return name === "catch" && n.arguments.length === 1 ? n.arguments[0] : name === "then" && n.arguments.length === 2 ? n.arguments[1] : undefined;
+}
 
 export function silentPlaces(file: string, src: string): SilentPlace[] {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : undefined);
@@ -28,24 +37,33 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
   };
   names(sf);
 
+  /** The body of a handler written at this node, and the name of its error. */
+  const handlerAt = (n: ts.Node): { body: ts.Node; param?: ts.Node } | undefined => {
+    if (ts.isCatchClause(n)) return { body: n.block, param: n.variableDeclaration?.name };
+    const h = handedTo(n);
+    return h && isHandler(h) && h.body ? { body: h.body, param: h.parameters[0]?.name } : undefined;
+  };
+
   /** The text of a handler without the handlers inside it: their reason is not its own. */
   const ownText = (n: ts.Node): string => {
-    let text = src.slice(n.pos, n.end);
+    let text = "", at = n.pos;
     const cut = (c: ts.Node): void => {
-      if (ts.isCatchClause(c)) text = text.replace(src.slice(c.block.pos, c.block.end), "");
-      else ts.forEachChild(c, cut);
+      const inner = handlerAt(c)?.body;
+      if (!inner) return ts.forEachChild(c, cut);
+      text += src.slice(at, inner.pos);
+      at = inner.end;
     };
     ts.forEachChild(n, cut);
-    return text;
+    return text + src.slice(at, n.end);
   };
 
   /** In a comment inside the node, or in the comment that ends on the line above it. */
   const saysHarmless = (n: ts.Node, start: number): boolean => {
-    if (HARMLESS.test(ownText(n))) return true;
+    if (harmless(ownText(n))) return true;
     const at = sf.getLineAndCharacterOfPosition(start).line;
-    let from = at - 1;
-    while (from > 0 && COMMENT_LINE.test(lines[from]) && COMMENT_LINE.test(lines[from - 1])) from--;
-    return HARMLESS.test(lines.slice(Math.max(0, from), at).join("\n"));
+    let from = at;
+    while (from > 0 && COMMENT_LINE.test(lines[from - 1])) from--;
+    return harmless(lines.slice(from, at).join("\n"));
   };
 
   /** Does the handler tell anybody? */
@@ -61,6 +79,14 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
     /** `asks`: inside a condition or a comparison, where the error only decides. */
     const visit = (n: ts.Node, asks: boolean): void => {
       if (told) return;
+      // A handler inside this one tells of its own error, not of this one, unless it names it.
+      const inner = handlerAt(n);
+      if (inner) {
+        const own = inner.param ? inner.param.getText(sf) : "";
+        ts.forEachChild(n, (c) => { if (c !== inner.body && !isHandler(c)) visit(c, asks); });
+        if (!told && !caught.has(own) && mentions(inner.body, caught)) told = true;
+        return;
+      }
       if (ts.isThrowStatement(n)) { told = true; return; }
       if (ts.isIdentifier(n) && caught.has(n.text) && !asks && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) { told = true; return; }
       if (ts.isCallExpression(n)) {
@@ -97,8 +123,7 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
   const walk = (n: ts.Node): void => {
     if (ts.isCatchClause(n)) check(n.block, n.variableDeclaration?.name, n.getStart(sf));
     else if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
-      const name = n.expression.name.text;
-      const h = name === "catch" && n.arguments.length === 1 ? n.arguments[0] : name === "then" && n.arguments.length === 2 ? n.arguments[1] : undefined;
+      const h = handedTo(n);
       if (h) {
         const named = ts.isCallExpression(h) ? h.expression : h;
         const written = isHandler(h) ? h : ts.isIdentifier(named) ? functions.get(named.text) : undefined;

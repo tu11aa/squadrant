@@ -219,7 +219,8 @@ export class ClaudeActivityAdapter implements SessionActivityAdapter {
         // Damaged for good when the same text is there at the next poll.
         if (parsed.reason === "torn write" && this.torn.get(f) === raw) reportFault({ area: "agents", what: "a session file of Claude cannot be parsed", first: false, once: f });
         if (parsed.reason === "torn write") this.torn.set(f, raw);
-        if (parsed.reason.startsWith("unrecognised status")) reportFault({ area: "agents", what: `a session file of Claude has an ${parsed.reason}`, first: true, once: parsed.reason });
+        // A session of the SDK has no status at all, and that is no news.
+        if (parsed.reason.startsWith('unrecognised status "')) reportFault({ area: "agents", what: `a session file of Claude has an ${parsed.reason}`, first: true, once: parsed.reason });
         if (parsed.reason !== "torn write" && parsed.reason !== NOT_A_SESSION) this.gateReasons.set(f, parsed.reason);
         // Hook fallback keeps the floor: the pid + start time are still good when the status is not (#1186 F5).
         if (parsed.identity) sink.applyIdentity(parsed.identity);
