@@ -3,7 +3,7 @@
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Refusal } from "./refusals.js";
-import { notAFault } from "./rules.js";
+import { isAway, notAFault } from "./rules.js";
 import { patrolInbox, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
@@ -40,8 +40,8 @@ const PLANNER_FAILURES: Partial<Record<PlannerEvent["kind"], { area: FaultArea; 
 function stands(e: PlannerEvent): { area: FaultArea; what: string; lines?: string[] } | undefined {
   switch (e.kind) {
     case "workflow.failed": return { area: "done-steps", what: `a card is stuck: ${e.step ?? "a step"} did not pass`, lines: [`card ${e.task}: ${e.text}`] };
-    case "workflow.sent-back": return e.broke && !notAFault(e.broke) ? { area: "done-steps", what: `${e.step ? `${e.step} failed` : "A step failed"}: ${e.broke}` } : undefined;
-    case "report.refused": return e.broke && !notAFault(e.broke) ? { area: "done-steps", what: `The local gate could not check the work: ${e.broke}` } : undefined;
+    case "workflow.sent-back": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `${e.step ? `${e.step} failed` : "A step failed"}: ${e.broke}` } : undefined;
+    case "report.refused": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `The local gate could not check the work: ${e.broke}` } : undefined;
     // What a patrol parks is in the list as hanging.
     case "task.parked": return e.by.via === "automatic" && !e.step ? { area: "planner", what: `a card was parked: ${e.text.replace(/^Parked: /, "").slice(0, 200)}` } : undefined;
     default: return undefined;

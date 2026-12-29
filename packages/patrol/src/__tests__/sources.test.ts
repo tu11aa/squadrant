@@ -80,6 +80,11 @@ describe("collect", () => {
     ]);
     expect(r.refusals.map((x) => x.said)).toEqual(["No live check"]);
   });
+  it("a step that ran out of time is a fault whatever it had printed", () => {
+    const first = run();
+    add(events(), event("workflow.sent-back", "x", { step: "Tests", broke: "not done after 10 min: 2 tests failed / telegram is off" }));
+    expect(run(first.cursors).seen.map((s) => s.entry.what)).toEqual(["Tests failed: not done after 10 min: 2 tests failed / telegram is off"]);
+  });
   it("the model API, the network or GitHub away broke nothing of ours", () => {
     const first = run();
     add(events(), ...["exit 1: The review was not made: claude did not answer: API Error: 529 busy", "exit 128: fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com"].map((broke) => event("workflow.sent-back", "x", { step: "Push", broke })));
