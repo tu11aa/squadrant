@@ -95,7 +95,7 @@ export function renderDeck(panels: PanelState[], port: string): string {
     tab("system", "system", "System", `<span id="sys-name"></span> ▾`),
     `<div class="sh-menu" id="sys-menu" hidden>${SYSTEM_TABS.map(([id, label]) => `<button data-go="system:${id}">${label}</button>`).join("")}</div>`,
     `</div></nav>`,
-    `<div class="sh-status"><span class="conn" id="conn">connecting</span><span id="updated"></span><span>${esc(port)}</span></div>`,
+    `<div class="sh-status"><span id="newer" hidden>New version. This page reloads once nothing is open or typed.</span><span class="conn" id="conn">connecting</span><span id="updated"></span><span>${esc(port)}</span></div>`,
     `<div class="sh-theme" role="group" aria-label="Theme">`,
     `<button data-theme-set="system" title="Follow the system setting">${icon("auto", 14)}Auto</button>`,
     `<button data-theme-set="light">${icon("sun", 14)}Light</button>`,
@@ -106,7 +106,7 @@ export function renderDeck(panels: PanelState[], port: string): string {
 
 export const SHELL_JS = `
 (function(){
-  var opened=0;
+  var opened=0,at='home',build='';
   var home=document.getElementById('home'),sys=document.getElementById('sys'),frame=document.getElementById('frame'),menu=document.getElementById('sys-menu');
   function stored(){try{return localStorage.getItem('sq-theme')||'system';}catch(e){return 'system';}}
   var theme=stored();
@@ -115,7 +115,8 @@ export const SHELL_JS = `
   function applyTheme(){setClass(document.documentElement);themeFrame();document.querySelectorAll('[data-theme-set]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-theme-set')===theme);});}
   function greet(){var h=new Date().getHours();var el=home.querySelector('[data-greet]');if(el)el.textContent=h<12?'Good morning':h<18?'Good afternoon':'Good evening';}
   function go(target,path){
-    var at=target.indexOf(':'),kind=at<0?target:target.slice(0,at),id=at<0?'':target.slice(at+1);
+    var cut=target.indexOf(':'),kind=cut<0?target:target.slice(0,cut),id=cut<0?'':target.slice(cut+1);
+    at=target;
     home.hidden=kind!=='home';sys.hidden=kind!=='system';frame.hidden=kind!=='panel';
     if(kind==='panel'){
       var tab=document.querySelector('.sh-tab[data-go="'+target+'"]');frame.title=tab?tab.textContent:id;
@@ -137,6 +138,28 @@ export const SHELL_JS = `
     var inner=t.closest('#content [data-tab]');if(inner)document.getElementById('sys-name').textContent=': '+inner.textContent;
   });
   frame.addEventListener('load',themeFrame);
+  /** A reload would lose this. Panels say so with their own window.sqHeld. */
+  function held(){
+    if(!menu.hidden||(window.sqSysHeld&&window.sqSysHeld()))return true;
+    if(frame.hidden)return false;
+    // A panel that cannot answer is waited for: leaving its tab frees the reload.
+    try{var h=frame.contentWindow.sqHeld;return !!(h&&h());}catch(e){return true;}
+  }
+  /** The server's build, with every tick: a newer one loads the whole page again, on the same tab. */
+  window.sqBuild=function(b){
+    var newer=b!==build;document.getElementById('newer').hidden=!newer;
+    if(!newer||held())return;
+    var tab=at.indexOf('system')===0?document.querySelector('#content [data-tab].on'):null;
+    try{sessionStorage.setItem('sq-tab',tab?'system:'+tab.getAttribute('data-tab'):at);}catch(e){} // storage off: the reload lands on Home
+    try{var k=!frame.hidden&&frame.contentWindow.sqKeep;if(k)k();}catch(e){} // the panel loses only its filters and view
+    location.reload();
+  };
+  /** Once, when every script of the page is in place. */
+  window.sqBack=function(b){
+    build=b;var t=null;
+    try{t=sessionStorage.getItem('sq-tab');sessionStorage.removeItem('sq-tab');}catch(e){} // storage off: stay on Home
+    if(t&&t!=='home'&&document.querySelector('[data-go="'+t+'"]'))go(t);
+  };
   window.sqTick=function(d){
     home.innerHTML=d.homeHtml;greet();
     Object.keys(d.badges).forEach(function(id){var b=document.querySelector('[data-badge="'+id+'"]');if(b)b.innerHTML=d.badges[id];});

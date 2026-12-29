@@ -6,9 +6,11 @@
 // pushes the result to every connected browser. Crash-isolated from the daemon
 // (separate PID, read-only socket client) and bound to 127.0.0.1 with no auth.
 // Zero new deps: Node's built-in `http` + `EventSource` on the client.
+import { createHash } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sendRequest } from "@squadrant/core";
 import { daemonLogPath, legacyDaemonLogPath, resolveReadPath, workspaceRoot, type DashboardPanel } from "@squadrant/shared";
 import type { DaemonSnapshot } from "@squadrant/core";
@@ -56,6 +58,8 @@ export interface WebServerOpts {
   panelTimeoutMs?: number;
   /** For a panel's act(). Defaults to 30 seconds. */
   actTimeoutMs?: number;
+  /** Names this build; an open page that reads another name reloads. Defaults to a hash of the running file. */
+  build?: string;
 }
 
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
@@ -97,6 +101,8 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
   const actMs = opts.actTimeoutMs ?? ACT_TIMEOUT_MS;
   const prioritiesPath = opts.prioritiesPath ?? join(workspaceRoot(), "priorities.md");
   let home: HomeData = { panels: [], priorities: null };
+  // Built, this file is the whole CLI bundle (tsup, no splitting), so every panel's page is covered.
+  const build = opts.build ?? createHash("sha1").update(readFileSync(fileURLToPath(import.meta.url))).digest("base64url");
 
   async function tick(): Promise<void> {
     const daemon = await querySnapshot(opts.sockPath);
@@ -106,7 +112,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
     ]);
     home = { panels: states, priorities: readPriorities(prioritiesPath) };
     latest = mergeSnapshot(daemon, external, now());
-    const payload = `data: ${renderTickJson(latest, home)}\n\n`;
+    const payload = `data: ${renderTickJson(latest, home, build)}\n\n`;
     for (const res of clients) {
       try { res.write(payload); } catch { /* client gone; pruned on close */ }
     }
@@ -132,7 +138,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(latest ? renderHtml(latest, { port: opts.port, home }) : STARTING_HTML);
+      res.end(latest ? renderHtml(latest, { port: opts.port, home, build }) : STARTING_HTML);
       return;
     }
     if (req.url === "/events") {
@@ -142,7 +148,7 @@ export async function startWebServer(opts: WebServerOpts): Promise<WebServerHand
         Connection: "keep-alive",
       });
       res.write("retry: 3000\n\n");
-      if (latest) res.write(`data: ${renderTickJson(latest, home)}\n\n`);
+      if (latest) res.write(`data: ${renderTickJson(latest, home, build)}\n\n`);
       clients.add(res);
       req.on("close", () => clients.delete(res));
       return;

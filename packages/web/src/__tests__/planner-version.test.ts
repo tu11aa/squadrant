@@ -59,6 +59,14 @@ describe("an open board after an update", () => {
     expect(reloads()).toBe(0);
   });
 
+  it("tells the dashboard around it whether something is typed", () => {
+    const { P } = page();
+    const held = (globalThis as Any).sqHeld as () => boolean;
+    expect(held()).toBe(false);
+    P.S.q = "parser";
+    expect(held()).toBe(true);
+  });
+
   it("is named the same in the page and in every read, also when the daemon does not answer", async () => {
     const panel = createPlannerPanel({ call: () => Promise.reject(new Error("down")), reveal() {} });
     const html = String(await panel.page());
