@@ -1,0 +1,124 @@
+// t63: a report lists the goals its run was for, and the reports of the last 30 days are kept as they were.
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { PlannerRunHistory, PlannerRunReport } from "@squadrant/shared";
+import { setup } from "./run-world.js";
+
+type World = ReturnType<typeof setup>;
+const SCOPE = "project:alpha", DAY = 86_400_000;
+const history = (x: World) => x.w.planner.runReport(SCOPE) as PlannerRunHistory;
+const one = (x: World, at: number) => x.w.planner.runReport(SCOPE, at) as PlannerRunReport;
+const ids = (r: { goals: { id: string }[] }) => r.goals.map((g) => g.id);
+const kept = (x: World) => join(x.dir, "state/_planner/_runs/project-alpha");
+const ended = (x: World) => x.until(() => !!x.run()?.endedAt, "the end of the run");
+const done = async (x: World, id: string) => { await x.up(id); await x.report(id); await x.until(() => x.card(id).stage === "done", `${id} done`); };
+/** The next goal, with one new card, in the run and with its go. */
+const goal = async (x: World, id: string, card: string) => {
+  await x.act({ type: "task.create", title: `Card ${card}`, difficulty: "hard", why: "x" });
+  await x.act({ type: "goal.create", text: `Goal ${id}`, horizon: "week" });
+  await x.act({ type: "goal.order", id, order: card });
+  await x.act({ type: "goal.include", id, go: true });
+};
+/** g1 is done in a first run; g2 in one that began an hour later. */
+async function twoRuns() {
+  const x = setup();
+  await x.goals("t1"); await x.on(); await done(x, "t1"); await ended(x);
+  const first = x.run()!.startedAt;
+  await x.tick(3_600_000);
+  await goal(x, "g2", "t3"); await done(x, "t3"); await ended(x);
+  return { x, first };
+}
+
+describe("the goals of a run", () => {
+  it("are those it was for: a goal finished in an earlier run is in none of its forms", async () => {
+    const { x, first } = await twoRuns();
+    const { last, runs } = history(x);
+    expect(ids(last!)).toEqual(["g2"]);
+    expect(runs.map((r) => [r.run.startedAt, ids(r)])).toEqual([[x.run()!.startedAt, ["g2"]], [first, ["g1"]]]);
+    const text = readFileSync(x.run()!.report!, "utf-8");
+    expect(text).toContain("[g2]"); expect(text).not.toContain("[g1]");
+    expect(x.s.operator.filter((o) => o.startsWith("Automatic mode, ")).at(-1)).toMatch(/: 1 done, /);
+  });
+  it("has a goal with a go that the run did not come to, and one that got no plan", async () => {
+    const x = setup({ sessions: 1, waitMinutes: 1 });
+    await x.goals("t1", "t2"); await x.act({ type: "goal.create", text: "Later", horizon: "week" }); await x.act({ type: "goal.include", id: "g3" });
+    await x.on(); await x.up("t1");
+    expect(ids(history(x).last!)).toEqual(["g1", "g2"]);
+    await x.tick(120_000); await x.until(() => ids(history(x).last!).includes("g3"), "no plan");
+    expect(history(x).last!.goals[2]).toMatchObject({ id: "g3", note: expect.stringContaining("No plan was made") });
+  });
+  it("leaves out a goal that was reached before, also when a card of it is still open", async () => {
+    const x = setup();
+    await x.goals("t1 t2"); await x.on(); await x.up("t1"); await x.up("t2");
+    for (const id of ["t1", "t2"]) await x.act({ type: "report.ask", id, question: "May I?", mustWait: true }, x.cap(id));
+    await ended(x); await x.act({ type: "goal.reach", id: "g1", withOpen: true }); await x.tick(60_000);
+    await goal(x, "g2", "t3"); await x.up("t3");
+    expect(ids(history(x).last!)).toEqual(["g2"]);
+  });
+});
+
+describe("the runs that are kept", () => {
+  it("say what they said, whatever happened to their cards later; what came before the next run is in them", async () => {
+    const x = setup();
+    await x.goals("t1 t2", "t3"); await x.on(); await x.up("t1"); await x.up("t2");
+    for (const id of ["t1", "t2"]) await x.act({ type: "report.ask", id, question: `Delete ${id}?`, mustWait: true }, x.cap(id));
+    await done(x, "t3"); await ended(x); const first = x.run()!.startedAt;
+    expect(history(x).runs[0]).toMatchObject({ n: { done: 1, waits: 2 } });
+    // One card is finished by the operator's word, the other is answered: that begins the next run.
+    await x.act({ type: "task.done", id: "t2", noWorkflow: true }); await x.until(() => x.card("t2").stage === "done", "t2 done");
+    await x.act({ type: "task.answer", id: "t1", text: "yes" });
+    await x.until(() => x.run()!.startedAt !== first, "the next run");
+    const was = one(x, first);
+    expect(was.goals[0].waits).toEqual([expect.objectContaining({ id: "t1", says: "Delete t1?" })]);
+    expect(was.goals[0].done.map((d) => d.id)).toEqual(["t2"]); expect(was.goals[0].done[0].at).toBeGreaterThan(was.run.endedAt!);
+    expect(one(x, x.run()!.startedAt).goals.flatMap((g) => g.done)).toEqual([]);
+    await x.report("t1"); await x.until(() => x.card("t1").stage === "done", "t1 done"); await ended(x);
+    expect(one(x, first)).toEqual(was);
+    expect(was.run).not.toHaveProperty("toldAt");
+    expect(readFileSync(was.run.report!, "utf-8")).toContain("Delete t1?");
+  });
+  it("are there for 30 days", async () => {
+    const { x, first } = await twoRuns();
+    const file = join(kept(x), `${first}.json`), r = JSON.parse(readFileSync(file, "utf-8"));
+    const put = (days: number) => { const at = x.s.now - days * DAY; writeFileSync(join(kept(x), `${at}.json`), JSON.stringify({ ...r, run: { ...r.run, startedAt: at } })); return at; };
+    const old = put(31), recent = put(29);
+    expect(history(x).runs.map((l) => l.run.startedAt)).toEqual([x.run()!.startedAt, first, recent]);
+    await x.act({ type: "goal.check", id: "g2", verdict: "met", text: "all there" }, { role: "commander", via: "mcp" });
+    expect(readdirSync(kept(x))).toContain(`${recent}.json`); expect(readdirSync(kept(x))).not.toContain(`${old}.json`);
+    expect(one(x, old)).toEqual({ run: null });
+    expect(history(x).last!.goals[0].check).toEqual({ verdict: "met", text: "all there" });
+  });
+  it("one that is damaged does not hide the others", async () => {
+    const { x, first } = await twoRuns();
+    writeFileSync(join(kept(x), `${first}.json`), "{ torn");
+    expect(history(x).runs.map((r) => ids(r))).toEqual([["g2"]]);
+    expect(one(x, first)).toEqual({ run: null });
+  });
+});
+
+describe("the runs from before reports were kept", () => {
+  it("are put together from the log once, each with its own goals, and say so", async () => {
+    const { x, first } = await twoRuns();
+    const second = x.run()!.startedAt;
+    await x.tick(3_600_000); await goal(x, "g3", "t5"); await x.up("t5");
+    rmSync(kept(x), { recursive: true });
+    const { last, runs } = history(x);
+    expect(runs.map(ids)).toEqual([["g3"], ["g2"], ["g1"]]); expect(ids(last!)).toEqual(["g3"]);
+    const old = one(x, runs[2].run.startedAt);
+    expect(Math.abs(old.run.startedAt - first)).toBeLessThan(1000); expect(Math.abs(runs[1].run.startedAt - second)).toBeLessThan(1000);
+    expect(old).toMatchObject({ rebuilt: true, goals: [{ id: "g1", waits: [], rest: [] }] });
+    expect(old.goals[0].done.map((d) => d.id)).toEqual(["t1"]); expect(old.goals[0].live?.id).toBe("t2");
+    expect(old.run.endedAt).toBeLessThan(second);
+    // Only once: what is gone stays gone.
+    for (const f of readdirSync(kept(x))) rmSync(join(kept(x), f));
+    expect(history(x).runs.map(ids)).toEqual([["g3"]]);
+  });
+  it("on a machine that had no run there is nothing, and nothing is written", async () => {
+    const x = setup(); await x.goals("t1"); await x.tick();
+    expect(history(x)).toEqual({ last: null, runs: [] });
+    expect(() => readdirSync(join(x.dir, "state/_planner/_runs"))).toThrow();
+    mkdirSync(join(x.dir, "state/_planner/_runs"), { recursive: true });
+    expect(x.w.planner.runReport("project:other", 5)).toEqual({ run: null });
+  });
+});

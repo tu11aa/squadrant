@@ -1,7 +1,7 @@
 // t35: what the operator reads after a run of automatic mode, built from the events and the records.
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeFileAtomicSync, type PlannerEvent, type PlannerGoal, type PlannerReportRow, type PlannerRunReport, type PlannerRunView, type PlannerTask, type PlannerWaiting } from "@squadrant/shared";
+import { writeFileAtomicSync, type PlannerEvent, type PlannerGoal, type PlannerReportRow, type PlannerRunReport, type PlannerRunRow, type PlannerRunView, type PlannerTask, type PlannerWaiting } from "@squadrant/shared";
 import { hasEnded, phaseOf } from "./board.js";
 import { dayOf } from "./days.js";
 import { reviewOf } from "./plan-review.js";
@@ -19,30 +19,63 @@ export interface ReportInput {
   /** The goals of the scope, whatever their state. */
   goals: PlannerGoal[];
   tasks: PlannerTask[];
-  /** Of every project of the scope, since the run began. */
+  /** Of every project of the scope, since the run began (and before `until`). */
   events: PlannerEvent[];
-  waiting(t: PlannerTask): PlannerWaiting | undefined;
+  waiting(t: PlannerTask): Pick<PlannerWaiting, "text" | "where"> | undefined;
+  /** t63: when the next run began. What came at that moment or later is not of this run. */
+  until?: number;
+  /** t63: put together from the log: what waited and what was left then is not known. */
+  rebuilt?: true;
 }
 
 export const runReportPath = (docsRoot: string, r: PlannerRunView) => join(docsRoot, r.project, "runs", `${dayOf(r.startedAt)}-${clock(r.startedAt).replace(":", "")}.md`);
 
+/** The card as it was when the next run began, as far as its record still tells. */
+function asOf(t: PlannerTask, until: number): PlannerTask {
+  const later = (at: number | undefined) => at !== undefined && at >= until;
+  const { endedAt, finished, ...rest } = t;
+  return {
+    ...rest, ...(t.decided ? { decided: t.decided.filter((d) => !later(d.at)) } : {}), ...(finished && !later(finished.at) ? { finished } : {}),
+    ...(later(endedAt) ? { stage: "progress" as const } : endedAt === undefined ? {} : { endedAt }),
+  };
+}
+
+const goalIdOf = (t: PlannerTask, tasks: PlannerTask[]) => (t.parent ? tasks.find((p) => p.project === t.project && p.id === t.parent) : t)?.goal;
+
+/**
+ * t63: the goals a run was for: those in which automatic mode did something while it lasted, and those that had their
+ * go (or no plan) before it ended and still had an open card. One that was finished before the run is not among them,
+ * and neither is one whose go, given after its end, began the next run.
+ */
+function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): PlannerGoal[] {
+  const touched = new Set(events.filter((e) => e.by.via === "automatic").map((e) => {
+    const t = tasks.find((x) => x.project === e.project && x.id === e.task);
+    return t ? goalIdOf(t, tasks) : e.goal;
+  }));
+  const had = (at: number | undefined) => at !== undefined && at < (run.endedAt ?? until);
+  const closedBefore = (g: PlannerGoal) => g.state !== "open" && (g.history.at(-1)?.at ?? 0) < run.startedAt;
+  return goals.filter((g) => touched.has(g.id) || ((had(g.run?.goAt) || had(g.run?.noPlanAt)) && !closedBefore(g)
+    && tasks.some((t) => goalIdOf(t, tasks) === g.id && t.stage !== "dropped" && (!hasEnded(t) || (t.endedAt ?? 0) >= run.startedAt))))
+    .sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
+}
+
 type Row = PlannerReportRow;
 /** Everything the report says, for the file and for the page. */
-export function reportData(i: ReportInput): PlannerRunReport {
-  const { run } = i;
+export function reportData(input: ReportInput): PlannerRunReport {
+  const { run, until = Infinity, rebuilt } = input;
+  const i = until === Infinity ? input : { ...input, tasks: input.tasks.filter((t) => t.createdAt < until).map((t) => asOf(t, until)) };
+  const inRun = (at: number | undefined) => at !== undefined && at >= run.startedAt && at < until;
   const row = (t: PlannerTask): Row => ({ project: t.project, id: t.id, title: t.title });
   const of = (t: PlannerTask) => i.events.filter((e) => e.project === t.project && e.task === t.id);
-  const goalOf = (t: PlannerTask) => (t.parent ? i.tasks.find((p) => p.project === t.project && p.id === t.parent) : t)?.goal;
-  const touched = new Set(i.tasks.filter((t) => of(t).some((e) => e.by.via === "automatic")).map(goalOf));
-  const goals = i.goals.filter((g) => g.run?.goAt || g.run?.noPlanAt || touched.has(g.id)).sort((a, b) => (a.run?.place ?? 99) - (b.run?.place ?? 99));
+  const goalOf = (t: PlannerTask) => goalIdOf(t, i.tasks);
   return {
-    run, at: i.now, pauses: i.events.filter((e) => e.kind === "run.paused").map((e) => `${clock(e.at)} ${line(e.text)}`),
-    goals: goals.map((goal) => {
+    run, at: i.now, ...(rebuilt ? { rebuilt } : {}), pauses: i.events.filter((e) => e.kind === "run.paused").map((e) => `${clock(e.at)} ${line(e.text)}`),
+    goals: goalsOf(i).map((goal) => {
       const all = i.tasks.filter((t) => goalOf(t) === goal.id && t.stage !== "dropped"), cards = all.filter((t) => !t.parent);
       const own = i.tasks.filter((t) => goalOf(t) === goal.id);
       const work = cards.filter((t) => !t.checksGoal);
       const done = work.filter((t) => t.stage === "done" && (t.endedAt ?? 0) >= run.startedAt);
-      const open = cards.filter((t) => !hasEnded(t));
+      const open = rebuilt ? [] : cards.filter((t) => !hasEnded(t));
       const waits = open.flatMap((t): { t: PlannerTask; says: string; where?: string }[] => {
         const w = i.waiting(t);
         if (!w) return t.parked ? [{ t, says: t.parked.reason }] : [];
@@ -58,11 +91,11 @@ export function reportData(i: ReportInput): PlannerRunReport {
         done: done.map((t) => {
           const steps = of(t).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []);
           const did = [steps.length ? `Done did: ${steps.join(", ")}` : "", t.pr?.state === "merged" ? "To undo: revert that pull request" : ""].filter(Boolean).join(". ");
-          return { ...row(t), ...(t.pr ? { pr: { url: t.pr.url, state: t.pr.state, ...(t.pr.number ? { number: t.pr.number } : {}) } } : {}), ...(did ? { did } : {}) };
+          return { ...row(t), at: t.endedAt!, ...(t.pr ? { pr: { url: t.pr.url, state: t.pr.state, ...(t.pr.number ? { number: t.pr.number } : {}) } } : {}), ...(did ? { did } : {}) };
         }),
         decided: [
-          ...cards.filter((t) => of(t).some((e) => e.kind === "plan.accepted" && e.by.via === "automatic") && t.plan)
-            .map((t) => ({ ...row(t), at: t.plan!.acceptedAt ?? 0, plan: `${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}`, ...(reviewOf(t)?.state === "passed" ? { review: reviewOf(t)!.by ?? "a fresh agent" } : {}) })),
+          ...cards.filter((t) => t.plan).flatMap((t) => of(t).filter((e) => e.kind === "plan.accepted" && e.by.via === "automatic").slice(-1)
+            .map((e) => ({ ...row(t), at: e.at, plan: `${line(t.plan!.note)}${t.plan!.path ? ` (${t.plan!.path})` : ""}`, ...(reviewOf(t)?.state === "passed" ? { review: reviewOf(t)!.by ?? "a fresh agent" } : {}) }))),
           ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ ...row(t), ...d }))),
         ].sort((a, b) => a.at - b.at),
         waits: waits.map(({ t, says, where }) => ({ ...row(t), says: line(says), ...(where ? { where } : {}) })),
@@ -84,10 +117,20 @@ export function reportData(i: ReportInput): PlannerRunReport {
           return t && !t.parent ? [{ ...row(t), says: `filed by ${e.by.task}` }] : [];
         }),
         ...(live ? { live: { ...(live.t ? row(live.t) : {}), says: line(live.says), ...(live.evidence ? { evidence: live.evidence } : {}) } } : {}),
-        ...(where ? { where } : {}),
-        ...(check ? { check: { verdict: check.verdict, text: line(check.text) } } : checkAsked ? { check: { text: "Not made: the commander has not answered." } } : {}),
+        ...(where && where.at < until ? { where } : {}),
+        ...(check && inRun(check.at) ? { check: { verdict: check.verdict, text: line(check.text) } } : inRun(checkAsked) ? { check: { text: "Not made: the commander has not answered." } } : {}),
       };
     }),
+  };
+}
+
+/** t63: a run as one line of the list. */
+export function runRow({ run, goals }: PlannerRunReport): PlannerRunRow {
+  const n = (k: keyof PlannerRunRow["n"]) => goals.reduce((s, g) => s + g[k].length, 0);
+  return {
+    run, goals: goals.map((g) => ({ id: g.id, text: g.text, state: g.state, ...(g.live?.id ? { live: true as const } : {}), ...(g.check?.verdict ? { check: g.check.verdict } : {}) })),
+    cards: goals.flatMap((g) => [...g.done, ...g.waits, ...g.rest, ...g.filed].map(({ project, id, title }) => ({ project, id, title }))),
+    n: { done: n("done"), decided: n("decided"), waits: n("waits"), rest: n("rest"), unchecked: n("unchecked"), redone: n("redone") },
   };
 }
 

@@ -642,10 +642,12 @@ type Says = PlannerReportRow & { says: string };
 export interface PlannerRunReport {
   run: PlannerRunView;
   at: number;
+  /** t63: put together from the log, after the fact: what waited for the operator then is not known. */
+  rebuilt?: true;
   pauses: string[];
   goals: {
     id: string; text: string; state: PlannerGoalState; note?: string;
-    done: (PlannerReportRow & { pr?: { url: string; state: string; number?: number }; did?: string })[];
+    done: (PlannerReportRow & { at?: number; pr?: { url: string; state: string; number?: number }; did?: string })[];
     /** `plan`: an accepted plan (`review`: who read it before); else a choice its session recorded. */
     decided: (PlannerReportRow & { at: number; plan?: string; review?: string } & Partial<Omit<PlannerDecision, "at">>)[];
     waits: (Says & { where?: string })[];
@@ -661,6 +663,16 @@ export interface PlannerRunReport {
     check?: { verdict?: PlannerVerdict; text: string };
   }[];
 }
+
+/** t63: one run in the list of runs. `cards`: for the search; `n`: how many rows each section of its report has. */
+export interface PlannerRunRow {
+  run: PlannerRunView;
+  goals: { id: string; text: string; state: PlannerGoalState; live?: true; check?: PlannerVerdict }[];
+  cards: PlannerReportRow[];
+  n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone", number>;
+}
+/** The last run as it stands now, and every run of the last 30 days, the last one too, newest first. */
+export interface PlannerRunHistory { last: PlannerRunReport | null; runs: PlannerRunRow[] }
 
 /** t35: the numbers of automatic mode and the patrol; one set for the machine. */
 export interface PlannerSettings { sessions: number; waitMinutes: number; keepAwake: boolean; patrolMinutes: number }
