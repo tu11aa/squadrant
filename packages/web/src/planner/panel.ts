@@ -40,6 +40,8 @@ export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPro
   last?: { from: string; state: string; at: number; reason?: string };
   /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
   planDocs?: { plan?: string; proto?: string };
+  /** The live check of a whole goal: where its report opens. Only when the file is there. */
+  liveDoc?: string;
 };
 export interface PlannerPageData {
   board: Omit<PlannerBoard, "tasks"> & { tasks: BoardCard[] };
@@ -52,7 +54,8 @@ export interface PlannerPageData {
 function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, ...t }: PlannerCard): BoardCard {
   const m = messages.filter((x) => !x.takenBack).at(-1);
   const docs = planDocs({ ...t, messages, text: _t });
-  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
+  const live = t.checksGoal && t.finished?.check?.liveCheck;
+  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(live && fileInfo(runPage(live)) ? { liveDoc: docHref(t, "live-check") } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
 }
 
 /** A folder is shown in Finder; anything else with an href opens in the browser. */
@@ -79,7 +82,7 @@ function protoPage(t: PlannerCard): string | undefined {
 }
 
 /** Where the board asks for a document of a card. */
-const docHref = (t: PlannerCard, name: string) => `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`;
+const docHref = (t: Pick<PlannerCard, "project" | "id">, name: string) => `doc/${encodeURIComponent(t.project)}/${t.id}/${name}`;
 const protoHref = (t: PlannerCard, page: string) => docHref(t, `proto/${encodeURIComponent(basename(page))}`);
 
 function planDocs(t: PlannerCard): BoardCard["planDocs"] {

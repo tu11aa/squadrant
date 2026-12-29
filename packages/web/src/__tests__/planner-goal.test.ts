@@ -13,7 +13,7 @@ function page(goals: object[], tasks: object[] = [], reply: (a: Any) => object =
   const board = { at: 1, today: "2026-12-23", projects: [{ name: "alpha", scope: "group:shop", commander: "idle" }], tasks, goals, loose: [] };
   const el = (o: object = {}): Any => ({ childNodes: [], focus() {}, ...o });
   const toast = el({ textContent: "", hidden: true, button: undefined as Any, appendChild(this: Any, b: Any) { this.button = b; } });
-  const els: Record<string, Any> = { pl: el(), layer: el(), toast, data: el({ textContent: JSON.stringify({ mark: "1", data: { board, events: [], ends: {}, starts: {} } }) }) };
+  const els: Record<string, Any> = { pl: el(), layer: el(), toast, data: el({ textContent: JSON.stringify({ mark: "1", data: { board, events: [], ends: { week: "2026-12-27", month: "2026-12-31" }, starts: {} } }) }) };
   const sent: Any[] = [];
   const document = { getElementById: (id: string) => els[id] ?? null, createElement: (tag: string) => (tag === "button" ? { style: {} } : { content: { childNodes: [] } }), addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, activeElement: null, body: {}, documentElement: { clientWidth: 1200 } };
   const fetch = (path: string, o?: Any) => {
@@ -21,12 +21,14 @@ function page(goals: object[], tasks: object[] = [], reply: (a: Any) => object =
     return Promise.resolve({ ok: true, json: () => Promise.resolve(path === "act" ? reply(sent.at(-1)) : { mark: "1" }) });
   };
   const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
-  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,M:function(){return M;},render,GACTS,goalChip,goalAt};`)(...Object.values(env)) as Any;
+  const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,V,M:function(){return M;},render,ACTS,GACTS,goalChip,goalAt,openCard,openGoal,closeOne,typeGoal,saveGoal,goalDirty,linked,held};`)(...Object.values(env)) as Any;
   const chip = () => P.goalChip(P.goalAt("group:shop/g1")) as string;
   const buttons = () => [...chip().matchAll(/<button[^>]*data-gact="(carry|letgo|reach|plan)"[^>]*>/g)].map((m) => `${m[1]}${/\bpri\b/.test(m[0]) ? "!" : ""}`);
   const settle = () => new Promise((r) => setImmediate(r));
   return { P, pl: () => els.pl.__html as string, layer: () => els.layer.__html as string, chip, buttons, toast, sent, settle };
 }
+
+const G = "group:shop/g1";
 
 describe("Mark reached on a goal", () => {
   it.each([
@@ -38,10 +40,10 @@ describe("Mark reached on a goal", () => {
     expect(page([goal(o)]).buttons()).toEqual(want);
   });
 
-  it("is in the edit form of every open goal", () => {
+  it("is in the drawer of every open goal", () => {
     const x = page([goal()]);
-    x.P.S.editg = "group:shop/g1";
-    expect(x.chip()).toContain('data-gact="reach"');
+    x.P.openGoal(G);
+    expect(x.layer()).toContain('data-gact="reach"');
   });
 
   it("counts a goal with all its tasks done in what waits for you", () => {
@@ -52,7 +54,7 @@ describe("Mark reached on a goal", () => {
     const x = page([goal({ linked: 1 })], [], (a) => (a.withOpen ? { ok: true, message: "Goal reached." } : { ok: true, message: "Not marked reached.", open: ['t1 "Build it"'] }));
     x.P.GACTS.reach(x.P.goalAt("group:shop/g1"));
     await x.settle();
-    expect(x.layer()).toContain('aria-label="Mark &quot;Ship&quot; reached?"');
+    expect(x.layer()).toContain('aria-label="Mark g1 &quot;Ship&quot; reached?"');
     expect(x.layer()).toContain("&quot;Build it&quot;");
     expect(x.toast.hidden).toBe(true);
     expect(x.sent).toEqual([{ type: "goal.reach", id: "g1" }]);
@@ -61,11 +63,11 @@ describe("Mark reached on a goal", () => {
 
 describe("the goal of a done card", () => {
   const done = { id: "t1", project: "alpha", title: "T", stage: "done", column: "done", light: "none", facts: [], createdAt: 1, updatedAt: 1, endedAt: 1, rollovers: 0, createdBy: { role: "operator" }, goal: "g1", goalId: "g1" };
-  it("is plain text, with no picker", () => {
+  it("has no picker, only its code and the way to it", () => {
     const x = page([goal()], [done]);
     x.P.S.open = "alpha/t1";
     x.P.render();
-    expect(x.layer()).toMatch(/<dt>Goal<\/dt><dd><span class="b p"[^>]*>[^]*?Ship<\/span><\/dd>/);
+    expect(x.layer()).toMatch(/<dt>Goal<\/dt><dd><span class="b p"[^>]*>[^]*?<span class="num">g1<\/span> Ship<\/span> <button[^>]*data-openg="group:shop\/g1">Open g1<\/button><\/dd>/);
     expect(x.layer()).not.toContain("data-goalsel");
   });
 });
@@ -160,5 +162,131 @@ describe("a closed goal on the board", () => {
     const x = page([goal({ state: "let-go" })]);
     x.P.GACTS.back();
     expect(x.layer()).toMatch(/data-gact="reopen" data-g="group:shop\/g1">Reopen</);
+  });
+});
+
+describe("the code of a goal (t64)", () => {
+  const card = { id: "t1", project: "alpha", title: "Build it", stage: "backlog", column: "backlog", light: "none", facts: [], createdAt: 1, updatedAt: 1, rollovers: 0, createdBy: { role: "operator" }, goal: "g1", goalId: "g1" };
+  const code = '<span class="num">g1</span>';
+
+  it("is on the goal, on its cards, in the pickers and in the history", () => {
+    const x = page([goal(), goal({ id: "g2", text: "Old", state: "reached" })], [card]);
+    expect(x.chip()).toContain(code);
+    expect(x.pl()).toMatch(/title="Goal g1: Ship">[^]*?<span class="num">g1<\/span> Ship</);
+    x.P.openCard("alpha/t1");
+    expect(x.layer()).toMatch(/<option value="[^"]*g1" selected>g1 · Ship<\/option>/);
+    x.P.closeOne(); x.P.GACTS.back();
+    expect(x.layer()).toContain('<span class="num">g2</span> Old');
+  });
+
+  it("opens the goal where the commander names it, and stays text for one that does not exist", () => {
+    expect(page([goal()], [card]).P.linked("t1 is for g1, not g9", "alpha")).toBe(
+      '<a href="#" data-openc="alpha/t1" title="Build it">t1</a> is for <a href="#" data-openg="group:shop/g1" title="Ship">g1</a>, not g9');
+  });
+});
+
+describe("one goal in the drawer (t64)", () => {
+  const card = (id: string, o: object = {}) => ({ id, project: "alpha", title: `Card ${id}`, stage: "backlog", column: "backlog", light: "none", facts: [], createdAt: 1, updatedAt: 1, rollovers: 0, createdBy: { role: "operator" }, ...o });
+  const mine = { goal: "g1", goalId: "g1" };
+  const open = (goals: object[], tasks: object[] = []) => { const x = page(goals, tasks); x.P.openGoal(G); return { ...x, g: () => x.P.goalAt(G) }; };
+
+  it("saves only what was changed, as one action", async () => {
+    const x = open([goal({ horizon: "week", deadline: "2026-12-27" })]);
+    expect(x.layer()).toMatch(/id="gd-save" disabled/);
+    x.P.saveGoal(x.g());
+    expect(x.sent).toEqual([]);
+    x.P.typeGoal(x.g(), "text", " Ship it "); x.P.typeGoal(x.g(), "deadline", "2026-12-26");
+    expect(x.layer()).not.toMatch(/id="gd-save" disabled/);
+    x.P.saveGoal(x.g());
+    await x.settle();
+    expect(x.sent).toEqual([{ type: "goal.edit", id: "g1", text: "Ship it", deadline: "2026-12-26" }]);
+    expect(x.P.S.gd).toEqual({});
+  });
+
+  it("a period brings its last day, but not over a day that was picked", () => {
+    const x = open([goal()]);
+    x.P.typeGoal(x.g(), "horizon", "month");
+    expect(x.P.S.gd[G]).toMatchObject({ horizon: "month", deadline: "2026-12-31" });
+    x.P.typeGoal(x.g(), "horizon", "day");
+    expect(x.P.goalDirty(x.g())).toBe(false);
+    x.P.typeGoal(x.g(), "deadline", "2026-12-29"); x.P.typeGoal(x.g(), "horizon", "week");
+    expect(x.P.S.gd[G]).toMatchObject({ horizon: "week", deadline: "2026-12-29" });
+  });
+
+  it("sends no empty text or day", () => {
+    const x = open([goal()]);
+    x.P.typeGoal(x.g(), "text", "  "); x.P.saveGoal(x.g());
+    x.P.GACTS.undraft(x.g()); x.P.typeGoal(x.g(), "deadline", ""); x.P.saveGoal(x.g());
+    expect(x.sent).toEqual([]);
+  });
+
+  it("keeps what was typed when it closes, says so on the goal, and keeps it when the save is refused", async () => {
+    const x = page([goal()], [], () => ({ ok: false, message: "no" }));
+    x.P.openGoal(G); x.P.typeGoal(x.P.goalAt(G), "text", "Ship it"); x.P.closeOne();
+    expect(x.layer()).not.toContain("gd-text");
+    expect(x.chip()).toContain("not saved");
+    expect(x.P.held()).toBeTruthy(); // a new version does not reload the page over it
+    x.P.saveGoal(x.P.goalAt(G)); await x.settle();
+    x.P.openGoal(G);
+    expect(x.layer()).toContain('data-v="Ship it"');
+  });
+
+  it("lists its cards by phase, and the dropped ones apart", () => {
+    const plan = [{ n: 1, state: "running", cards: [{ project: "alpha", id: "t1", title: "Card t1", through: false, startable: false }] }];
+    const x = open([goal({ phases: plan })], [card("t1", { ...mine, step: "1" }), card("t2", mine), card("t3", { ...mine, stage: "dropped", column: "dropped" }), card("t4")]);
+    const at = ["Phase 1 ·", 'data-k="gc:alpha/t1"', "Not in the plan · 1", 'data-k="gc:alpha/t2"', "Dropped · 1", 'data-k="gc:alpha/t3"'].map((t) => x.layer().indexOf(t));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(0);
+    expect(x.layer()).not.toContain("alpha/t4");
+  });
+
+  it("takes a card off, and Undo brings back the goal and the phase", async () => {
+    const x = open([goal()], [card("t1", { ...mine, step: "2" })]);
+    x.P.ACTS.unlink(x.P.M().by["alpha/t1"]);
+    await x.settle();
+    x.toast.button.onclick();
+    await x.settle();
+    expect(x.sent).toEqual([{ type: "task.link", goal: null, id: "t1" }, { type: "task.link", goal: "g1", id: "t1" }, { type: "task.edit", step: "2", id: "t1" }]);
+  });
+
+  it("has no way off for a done card: it keeps its goal (#1310)", () => {
+    const x = open([goal({ linked: 1, done: 1 })], [card("t1", { ...mine, stage: "done", column: "done", endedAt: 1 })]);
+    expect(x.layer()).toContain('data-k="gc:alpha/t1"');
+    expect(x.layer()).not.toMatch(/data-act="unlink"|data-phasesel/);
+  });
+
+  it("offers the open cards of the group to add, those without a goal first, and says which move", async () => {
+    const x = open([goal(), goal({ id: "g2", text: "Other" })], [card("t1", mine), card("t2", { goal: "g2", goalId: "g2" }), card("t3"), card("t4", { stage: "done", column: "done", endedAt: 1 }), card("t5", { parent: "t3" })]);
+    x.P.GACTS.addc(x.g());
+    expect([...x.layer().matchAll(/data-act="linkto" data-id="([^"]+)"/g)].map((m) => m[1])).toEqual(["alpha/t3", "alpha/t2"]);
+    expect(x.layer()).toContain("moves from g2");
+    x.P.ACTS.linkto(x.P.M().by["alpha/t2"]);
+    await x.settle();
+    expect(x.sent).toEqual([{ type: "task.link", goal: "g1", id: "t2" }]);
+  });
+
+  it("opens a card over it, and closing the card brings the goal back", () => {
+    const x = open([goal()], [card("t1", mine)]);
+    x.P.openCard("alpha/t1", true);
+    expect(x.layer()).toContain("Back to g1 Ship");
+    x.P.closeOne();
+    expect(x.layer()).toContain("gd-text");
+  });
+
+  it("only reads a goal that is closed", () => {
+    const x = open([goal({ state: "reached" })], [card("t1", mine)]);
+    expect(x.layer()).toContain('data-gact="reopen"');
+    expect(x.layer()).not.toMatch(/gd-text|data-act="unlink"|data-gact="addc"|data-phasesel/);
+  });
+
+  it("says where the live check of the whole goal is: none, the newest card, its report, or why there was none", () => {
+    expect(open([goal()], [card("t1", mine)]).layer()).toContain("None yet.");
+    const live = (id: string, o: object = {}) => card(id, { ...mine, checksGoal: true, stage: "done", column: "done", endedAt: 1, createdAt: Number(id.slice(1)), ...o });
+    const row = (tasks: object[]) => /<div class="glive"[^]*?<form/.exec(open([goal()], tasks).layer())![0];
+    const two = row([live("t9", { liveDoc: "doc/alpha/t9/live-check", finished: { note: "16 of 17 hold.", at: 1, check: { liveCheck: "/x/report.md" } } }), live("t2")]);
+    expect(two).toContain('data-openc="alpha/t9"');
+    expect(two).toContain('href="doc/alpha/t9/live-check">Open the report<');
+    expect(two).toContain("16 of 17 hold.");
+    expect(row([live("t2", { finished: { note: "n", at: 1, check: { noLiveCheck: "nothing runs" } } })])).toMatch(/No live check was made: nothing runs/);
   });
 });

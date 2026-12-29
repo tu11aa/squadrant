@@ -60,6 +60,13 @@ describe("the drawer", () => {
     expect(await docs({ note: "n", path: "gone.md", proto: "bare", at: 1 })).toBeUndefined();
     expect(await docs({ note: "n", proto: "mock/index.html", at: 1 })).toEqual({ proto: "doc/alpha/t1/proto/index.html" });
   });
+  it("the board gets where the live check of a whole goal opens, only for such a card and a file that is there (t64)", async () => {
+    const doc = async (liveCheck: string, o: object = { checksGoal: true }) => (await panelFor({ ...TASK, ...o, finished: { note: "n", at: 1, for: "operator", check: { at: 1, code: false, liveCheck } } }).get("data")).data.board.tasks[0].liveDoc;
+    expect(await doc(at("notes.md"))).toBe("doc/alpha/t1/live-check");
+    expect(await doc(at("bare"))).toBeUndefined();
+    expect(await doc(at("gone"))).toBeUndefined();
+    expect(await doc(at("notes.md"), {})).toBeUndefined();
+  });
 });
 
 describe("serving the prototype's folder", () => {

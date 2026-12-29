@@ -101,7 +101,6 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .rail i{width:10px;height:10px;border-radius:3px;background:var(--c);display:block}
 .gx{position:absolute;top:5px;right:5px;border:0;background:none;color:var(--ink3);padding:3px;border-radius:6px;display:grid;place-items:center}
 .gx:hover{background:var(--s2);color:var(--ink)}
-.goal select{border:1px solid var(--line);border-radius:7px;background:var(--s1);padding:2px 6px;font-size:12px}
 .gnote{display:flex;gap:8px;align-items:center;margin-bottom:10px;padding:6px 10px;border-radius:10px;background:color-mix(in srgb,var(--c) 12%,var(--s1));border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));font-size:13px;flex-wrap:wrap}
 .gnote button{margin-left:auto}
 .h-count{font:700 12px/1 var(--round);background:var(--s2);border-radius:8px;padding:3px 7px;color:var(--ink)}
@@ -238,5 +237,13 @@ a.b{text-decoration:none;cursor:pointer}a.b:hover{text-decoration:underline;bord
 .drawer a.item{color:inherit;text-decoration:none}.drawer button.item{width:100%;border-width:1px 0 0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.drawer button.item:first-child{border-top:0}.drawer a.item:hover b,.drawer button.item:hover b{text-decoration:underline}
 .drawer input[type=date]{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:2px 8px;margin-left:6px}
 .drawer:focus{outline:0}
+/* one goal in the drawer (t64) */
+.glive{margin:14px 0 0;font-size:12.5px}.glive .bd{margin-top:6px;align-items:center}.glive p{margin:6px 0 0;color:var(--ink2);overflow-wrap:anywhere}
+.gdf{margin:16px 0 0}.gdf textarea{min-height:0}.drawer .gdf input[type=date]{margin-left:0;padding:8px 10px;border-radius:9px}.drawer .gdf select{padding:8px 10px;border-radius:9px;height:39px}
+.gc{border:1px solid var(--line);border-radius:11px;padding:9px 11px;margin:7px 0;cursor:pointer}.gc:hover{border-color:var(--ink3)}
+.gc>b{display:block;font:650 14px/1.35 var(--round);margin-bottom:6px;overflow-wrap:anywhere}
+.gc-r{margin-left:auto;display:flex;gap:2px;align-items:center}.drawer .gc select{font-size:12px;padding:2px 6px}
+.gadd .mgl{margin:0 0 12px}.gadd .dh{margin:0 0 8px}.gadd .search{flex:1}
+.item b a .num{text-decoration:none}.b .num{font-size:11px;margin-right:0}
 .hid{border:0;font-size:12px;color:var(--warn-text);background:color-mix(in srgb,var(--warn) 24%,transparent);border-radius:8px;padding:4px 9px;margin:0 12px 8px;align-self:flex-start;text-align:left;font-weight:650}
 `;
