@@ -515,14 +515,9 @@ export class ConfigUnreadableError extends Error {
 
 const isEntry = (x: unknown): boolean => typeof x === "object" && x !== null && !Array.isArray(x);
 
-/** What Patrol was told of a config file, once per process: every command and every hook reads it. */
-const told = new Set<string>();
+/** The config is handed in: reading it again would come back to this place. */
 function tell(what: string, configPath: string, config: () => SquadrantConfig, error?: unknown): void {
-  const key = `${configPath}|${what}`;
-  if (told.has(key)) return;
-  told.add(key);
-  // The config is handed in: reading it here again would come back to this place.
-  reportFault({ area: "config", what, ...(error ? { error } : {}), first: true }, { config });
+  reportFault({ area: "config", what, ...(error ? { error } : {}), first: true, once: `${configPath}|${what}` }, { config });
 }
 
 /** Returns the defaults only when the file does not exist; otherwise throws ConfigUnreadableError. */

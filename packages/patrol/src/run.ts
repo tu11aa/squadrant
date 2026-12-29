@@ -2,7 +2,7 @@
 // from others is handed in and nothing of it goes through the daemon unless the daemon answers.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { patrolInbox, patrolRoot, writeFileAtomicSync, type FaultEntry, type PlannerPatrolCause, type TaskRecord } from "@squadrant/shared";
+import { patrolInbox, patrolRoot, reportDamaged, writeFileAtomicSync, type FaultEntry, type PlannerPatrolCause, type TaskRecord } from "@squadrant/shared";
 import { crewFindings, type CrewFacts, type CrewFinding } from "./crew-hang.js";
 import { createFaults } from "./faults.js";
 import { keepRunning, type KeepState } from "./keep.js";
@@ -81,10 +81,10 @@ const hangs = (cause: string) => `a card hangs: ${CAUSES[cause as PlannerPatrolC
 const stateFile = (root: string) => join(patrolRoot(root), "run-state.json");
 export const runLockFile = (root: string): string => join(patrolRoot(root), "run.lock");
 export function readRunState(root: string): RunState | undefined {
-  try { return JSON.parse(readFileSync(stateFile(root), "utf-8")) as RunState; } catch { return undefined; }
+  try { return JSON.parse(readFileSync(stateFile(root), "utf-8")) as RunState; } catch (e) { reportDamaged("patrol", stateFile(root), e, { stateRoot: root }); return undefined; }
 }
 
-function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { return false; } }
+function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { /* harmless: an error is the answer: the process is gone */ return false; } }
 
 /** Never two at once. */
 function lock(root: string): (() => void) | undefined {
@@ -95,8 +95,9 @@ function lock(root: string): (() => void) | undefined {
       writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
       return () => rmSync(file, { force: true });
     } catch {
+      // harmless: there is a lock already, and whether its run still lives is looked at here
       let held: { pid: number; at: number } | undefined;
-      try { held = JSON.parse(readFileSync(file, "utf-8")) as { pid: number; at: number }; } catch { /* damaged: stale */ }
+      try { held = JSON.parse(readFileSync(file, "utf-8")) as { pid: number; at: number }; } catch { /* harmless: a damaged lock counts as a stale one */ }
       if (held && Date.now() - held.at < LOCK_MS && alive(held.pid)) return undefined;
       rmSync(file, { force: true });
     }
@@ -133,7 +134,7 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
 async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   const started = d.now();
   const was = readRunState(d.stateRoot);
-  const asked = d.online().catch(() => true);
+  const asked = d.online().catch(() => /* harmless: when nobody can say, it counts as online */ true);
   const faults = createFaults(d.stateRoot);
   const did: string[] = [];
   let found = 0;

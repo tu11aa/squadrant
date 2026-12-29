@@ -7,6 +7,7 @@ import path from "node:path";
 import type { ModelRoutingConfig, ContextBudget, VerifyGatePolicy } from "./config.js";
 import { DEFAULT_CONTEXT_BUDGET } from "./config.js";
 import { readConfigFileSync, writeConfigFileSync } from "./lib/config-io.js";
+import { reportDamaged } from "./patrol.js";
 
 export type CrewTier = "all" | "alert_only" | "done_only" | "none";
 
@@ -43,7 +44,8 @@ export function projectConfigPath(name: string, root = defaultRoot()): string {
 export function loadProjectOverride(name: string, root = defaultRoot()): ProjectOverrideConfig {
   try {
     return JSON.parse(readConfigFileSync(projectConfigPath(name, root))) as ProjectOverrideConfig;
-  } catch {
+  } catch (e) {
+    reportDamaged("config", projectConfigPath(name, root), e, { project: name });
     return {};
   }
 }

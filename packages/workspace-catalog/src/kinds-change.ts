@@ -85,7 +85,7 @@ export function tally(ctx: Ctx): Tally {
   const t = { documents: 0, sorted: 0, files: 0, sortedFiles: 0 };
   for (const i of live(ctx)) {
     let files = 1;
-    if (i.unit === "folder") try { files = listFiles(i.location).length; } catch { files = 0; } // gone since
+    if (i.unit === "folder") try { files = listFiles(i.location).length; } catch { /* harmless: the folder is gone since the last scan */ files = 0; }
     t.documents++; t.files += files;
     if (!i.inbox) { t.sorted++; t.sortedFiles += files; }
   }

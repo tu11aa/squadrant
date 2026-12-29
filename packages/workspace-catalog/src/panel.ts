@@ -125,6 +125,7 @@ function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
     file = fs.realpathSync(path.join(i.location, name));
     folder = fs.realpathSync(i.location);
   } catch {
+    // harmless: no such file, and the reader gets a 404
     return null;
   }
   return file.startsWith(folder + path.sep) && fs.statSync(file).isFile() ? serve({ ...i, location: file, title: name }) : null;

@@ -1,6 +1,8 @@
 // Patrol: the one way a module of squadrant reports its own failure, and the switch. A new module reports here and
 // never swallows an error silently. The collecting and the records are in @squadrant/patrol.
-import { mkdirSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type SquadrantConfig } from "./config.js";
 import { writeFileAtomicSync } from "./lib/fs-atomic.js";
@@ -29,6 +31,8 @@ export interface FaultReport {
   first?: boolean;
   /** The call that failed leaves this Mac. Patrol drops it when the network, a rate limit or the other side was the reason. */
   outside?: boolean;
+  /** For what every command, hook and run meets again: told once an hour for this key, over all processes. */
+  once?: string;
   /** Told by a person or an agent, in their own words. */
   said?: boolean;
 }
@@ -137,6 +141,18 @@ function errorOf(e: unknown): FaultEntry["error"] {
   return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(e.message, 500), ...(e.stack ? { stack: cut(e.stack, 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
 }
 
+const HOUR_MS = 3_600_000;
+function toldLately(key: string, root?: string): boolean {
+  const dir = join(patrolRoot(root), "told");
+  const file = join(dir, createHash("sha1").update(key).digest("hex").slice(0, 16));
+  try {
+    if (Date.now() - statSync(file).mtimeMs < HOUR_MS) return true;
+  } catch { /* harmless: it was never told */ }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, "");
+  return false;
+}
+
 /**
  * Put one failure where Patrol finds it. Never throws, needs no daemon, and does nothing while Patrol is off.
  * Gives whether it was saved.
@@ -144,8 +160,9 @@ function errorOf(e: unknown): FaultEntry["error"] {
 export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: () => SquadrantConfig } = {}): boolean {
   try {
     let on = true;
-    try { on = patrolOn((o.config ?? loadConfig)()); } catch { /* a config that cannot be read is itself a reason to collect */ }
+    try { on = patrolOn((o.config ?? loadConfig)()); } catch { /* harmless: a config that cannot be read is itself a reason to collect */ }
     if (!on) return false;
+    if (r.once && toldLately(`${r.area}|${r.once}`, o.stateRoot)) return false;
     const now = Date.now();
     const error = errorOf(r.error);
     const key = `${r.area}|${r.what}|${error?.message ?? ""}`;
@@ -161,5 +178,15 @@ export function reportFault(r: FaultReport, o: { stateRoot?: string; config?: ()
     };
     writeFileAtomicSync(join(dir, `${now}-${process.pid}-${String(seq++).padStart(5, "0")}.json`), JSON.stringify(entry), 0o600);
     return true;
-  } catch { return false; /* telling of a fault must never add one */ }
+  } catch { return false; /* harmless: telling of a fault must never add one */ }
+}
+
+/**
+ * A file of squadrant that is there and cannot be read or parsed. A missing one is no failure. `torn`: another process
+ * may be writing it at that moment, so it counts at the third time.
+ */
+export function reportDamaged(area: FaultArea, file: string, error: unknown, o: { project?: string; torn?: boolean; stateRoot?: string; config?: () => SquadrantConfig } = {}): void {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT" || code === "ENOTDIR") return;
+  reportFault({ area, what: `a file cannot be read or parsed: ${file.replace(homedir(), "~")}`, error, ...(o.project ? { project: o.project } : {}), first: !o.torn, once: file }, o);
 }

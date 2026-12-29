@@ -47,6 +47,13 @@ describe("collect", () => {
     it("is meant when it does not say that it left", () => expect(report(caused("ECONNRESET"), { outside: undefined })).toBe(1));
   });
 
+  it("a damaged line in the events or the incidents is a fault of its module", () => {
+    const first = run();
+    add(events(), "{torn", event("task.done", "done"));
+    add(incidents(), "{torn");
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, s.entry.first])).toEqual([["planner", true], ["agents", true]]);
+  });
+
   it("keeps the inbox until it is told the records are written", () => {
     reportFault({ area: "hooks", what: "stop failed" }, { stateRoot: root });
     expect(run().seen).toHaveLength(1);

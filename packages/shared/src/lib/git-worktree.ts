@@ -12,6 +12,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { reportFault } from "../patrol.js";
 
 export interface WorktreeSpec {
   /** The project's root checkout (also the shared `.git` owner). */
@@ -54,7 +55,7 @@ function ensureSpotlightExcluded(repoRoot: string, worktreeDir: string): void {
     const marker = path.join(dir, ".metadata_never_index");
     if (!fs.existsSync(marker)) fs.writeFileSync(marker, "");
   } catch {
-    // Best-effort — Spotlight exclusion is a nicety, not a correctness requirement.
+    // harmless: best-effort — Spotlight exclusion is a nicety, not a correctness requirement.
   }
 }
 
@@ -72,7 +73,7 @@ export function resolveWorktreeBase(repoRoot: string, fallback = "develop"): str
       { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
     if (head && head !== "HEAD") return head;   // "HEAD" means detached
   } catch {
-    // fall through to origin/HEAD
+    // harmless: no repository or no commit yet; origin/HEAD is asked next
   }
   try {
     const ref = execFileSync("git", ["-C", repoRoot, "symbolic-ref", "refs/remotes/origin/HEAD"],
@@ -80,6 +81,7 @@ export function resolveWorktreeBase(repoRoot: string, fallback = "develop"): str
     const m = ref.match(/^refs\/remotes\/origin\/(.+)$/);
     if (m) return m[1];
   } catch {
+    // harmless: a repository without a remote head; the caller's fallback holds
     return fallback;
   }
   return fallback;
@@ -130,7 +132,7 @@ export function addWorktree(spec: WorktreeSpec): string {
     );
     branchExists = true;
   } catch {
-    // Branch does not exist — normal path, nothing to resolve.
+    // harmless: branch does not exist — normal path, nothing to resolve.
   }
 
   if (branchExists) {
@@ -162,7 +164,7 @@ export function addWorktree(spec: WorktreeSpec): string {
           );
           candidateExists = true;
         } catch {
-          // Candidate branch is free.
+          // harmless: candidate branch is free.
         }
         if (!candidateExists) {
           targetName = candidate;
@@ -194,7 +196,7 @@ export function addWorktree(spec: WorktreeSpec): string {
 
 /** Is `dir` the top of a linked worktree that is still on disk? There `.git` is a file; in a repo's own checkout it is a folder. */
 export function isLinkedWorktree(dir: string): boolean {
-  try { return fs.statSync(path.join(dir, ".git")).isFile(); } catch { return false; }
+  try { return fs.statSync(path.join(dir, ".git")).isFile(); } catch { /* harmless: no folder or no .git: no linked worktree */ return false; }
 }
 
 /** The branch checked out in a worktree; undefined when detached or unreadable. */
@@ -203,6 +205,7 @@ export function worktreeBranch(wtPath: string): string | undefined {
     const b = execFileSync("git", ["-C", wtPath, "rev-parse", "--abbrev-ref", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
     return b && b !== "HEAD" ? b : undefined;
   } catch {
+    // harmless: undefined says that the branch is not known
     return undefined;
   }
 }
@@ -225,7 +228,7 @@ export function restoreWorktree(repoRoot: string, wtPath: string, branch: string
   try {
     installWorktreeDependencies(wtPath);
   } catch (err) {
-    try { removeWorktree(repoRoot, wtPath, { force: true }); } catch { /* best-effort; the branch is kept either way */ }
+    try { removeWorktree(repoRoot, wtPath, { force: true }); } catch { /* harmless: the branch is kept either way, and the worktree stays for the next try */ }
     throw err;
   }
   return wtPath;
@@ -236,7 +239,7 @@ function cleanupFailedWorktree(spec: WorktreeSpec, wt: string, branch: string): 
   try {
     removeWorktree(spec.repoRoot, wt, { force: true });
   } catch {
-    // Already gone or never fully created — nothing more to remove.
+    // harmless: already gone or never fully created — nothing more to remove.
   }
   try {
     // Only delete the branch if it holds nothing beyond base (it was just created, so it shouldn't).
@@ -244,7 +247,7 @@ function cleanupFailedWorktree(spec: WorktreeSpec, wt: string, branch: string): 
       { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
     if (!log) execFileSync("git", ["-C", spec.repoRoot, "branch", "-D", branch], { stdio: "pipe" });
   } catch {
-    // Branch missing or unreadable — leave it rather than risk deleting commits.
+    // harmless: branch missing or unreadable — leave it rather than risk deleting commits.
   }
 }
 
@@ -289,6 +292,7 @@ function runInstall(wt: string, cmd: string, lockfile: string, frozenArgs: strin
   try {
     execFileSync("git", ["-C", wt, "checkout", "--", lockfile], { stdio: "pipe" });
   } catch {
+    // harmless: the warning below says that it was not restored
     restored = false;
   }
   process.stderr.write(
@@ -359,7 +363,9 @@ function worktreeStatus(wtPath: string): Array<[string, string]> {
       { stdio: ["ignore", "pipe", "ignore"] })
       .toString().split("\n").filter(Boolean)
       .map((l): [string, string] => [l.slice(0, 2), l.slice(3).trim()]);
-  } catch {
+  } catch (error) {
+    // A worktree that is gone has nothing to lose; one that is there may hold work that is not seen now.
+    if (fs.existsSync(wtPath)) reportFault({ area: "crews", what: "git could not say what is unsaved in a worktree", error });
     return [];
   }
 }
@@ -392,6 +398,7 @@ export function worktreeUnsaved(wtPath: string): string | undefined {
     if (commits) return `${count(commits, "commit")} on no remote`;
     return undefined;
   } catch {
+    // harmless: the text goes to whoever wants to remove the worktree
     return "git could not read it";
   }
 }

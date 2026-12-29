@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { FAULT_AREAS, isCrash, patrolEveryMinutes, patrolOn, reportFault, _resetReportCapForTest } from "../patrol.js";
+import { FAULT_AREAS, isCrash, patrolEveryMinutes, patrolOn, reportDamaged, reportFault, _resetReportCapForTest } from "../patrol.js";
 import { getDefaultConfig } from "../config.js";
 
 let root: string;
@@ -41,6 +41,25 @@ describe("reportFault", () => {
     expect(a).toMatchObject({ first: false, outside: true, error: { cause: "ENOTFOUND getaddrinfo ENOTFOUND api.example.com" } });
     expect(b).not.toHaveProperty("first");
     expect(b).not.toHaveProperty("outside");
+  });
+
+  it("tells once an hour what says so, over all processes", () => {
+    const tell = () => reportFault({ area: "config", what: "x", once: "/a/config.json" }, { stateRoot: root });
+    expect([tell(), tell()]).toEqual([true, false]);
+    const told = path.join(root, "patrol", "told");
+    fs.utimesSync(path.join(told, fs.readdirSync(told)[0]), new Date(), new Date(Date.now() - 61 * 60_000));
+    expect([tell(), tell()]).toEqual([true, false]);
+  });
+
+  it("a damaged file is told, a missing one is not", () => {
+    const read = (error: unknown, o = {}) => reportDamaged("captains", path.join(os.homedir(), "x", "state.json"), error, { stateRoot: root, ...o });
+    read(Object.assign(new Error("no such file"), { code: "ENOENT" }));
+    expect(inbox()).toEqual([]);
+    read(new SyntaxError("Unexpected end of JSON input"));
+    read(new SyntaxError("Unexpected end of JSON input"));
+    expect(entries()).toMatchObject([{ area: "captains", what: "a file cannot be read or parsed: ~/x/state.json", first: true }]);
+    reportDamaged("captains", "/other.json", new SyntaxError("x"), { stateRoot: root, torn: true });
+    expect(entries()[1]).toMatchObject({ first: false });
   });
 
   it("does nothing while Patrol is off", () => {

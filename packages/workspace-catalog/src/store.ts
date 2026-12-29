@@ -91,7 +91,7 @@ export function openStore(dir: string = catalogDir(), o: { readOnly?: boolean; b
   const flush = () => {
     const lines = filed.splice(0);
     if (memory || !lines.length) return;
-    try { fs.appendFileSync(path.join(dir, FILING_LOG), lines.join("")); } catch { /* the event log in the database has it too */ }
+    try { fs.appendFileSync(path.join(dir, FILING_LOG), lines.join("")); } catch { /* harmless: the event log in the database has it too */ }
   };
 
   let inTx = false;

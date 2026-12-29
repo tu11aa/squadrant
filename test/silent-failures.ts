@@ -93,7 +93,10 @@ export function silentPlaces(file: string, src: string): SilentPlace[] {
       const name = n.expression.name.text;
       const h = name === "catch" && n.arguments.length === 1 ? n.arguments[0] : name === "then" && n.arguments.length === 2 ? n.arguments[1] : undefined;
       if (h) {
-        const fn = isHandler(h) ? h : ts.isIdentifier(h) ? functions.get(h.text) : undefined;
+        const named = ts.isCallExpression(h) ? h.expression : h;
+        const written = isHandler(h) ? h : ts.isIdentifier(named) ? functions.get(named.text) : undefined;
+        // `.catch(broke(res))`: the handler is what the function gives back.
+        const fn = ts.isCallExpression(h) && written?.body && isHandler(written.body) ? written.body : written;
         const start = n.expression.name.getStart(sf);
         // A function from elsewhere is handed the error; what it does with it is seen where it is written.
         if (fn?.body) check(fn.body, fn.parameters[0]?.name, start);

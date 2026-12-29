@@ -4,7 +4,7 @@ import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, rm
 import { join } from "node:path";
 import type { Refusal } from "./refusals.js";
 import { isAway, notAFault, outsideAway } from "./rules.js";
-import { patrolInbox, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
+import { patrolInbox, reportDamaged, type FaultArea, type FaultEntry, type PlannerEvent } from "@squadrant/shared";
 
 /** By file: which file it was (a rotated log is another one) and the byte the next run starts at. */
 export type Cursors = Record<string, { ino: number; at: number }>;
@@ -87,7 +87,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
   /** The new complete lines of a file, and the ones before them for context. */
   function lines(file: string): { fresh: string[]; before: string[] } {
     let fd: number;
-    try { fd = openSync(file, "r"); } catch { return { fresh: [], before: [] }; }
+    try { fd = openSync(file, "r"); } catch (e) { reportDamaged("patrol", file, e, { stateRoot: o.stateRoot }); return { fresh: [], before: [] }; }
     try {
       const { size, ino } = fstatSync(fd);
       const was = cursors[file];
@@ -105,27 +105,31 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
       closeSync(fd);
     }
   }
-  const json = <T>(l: string): T | undefined => { try { return JSON.parse(l) as T; } catch { return undefined; } };
+  const json = <T>(l: string, area: FaultArea, what: string): T | undefined => {
+    try { return JSON.parse(l) as T; } catch { /* harmless: it is put into the list here, not lost */ seen.push({ entry: { at: o.now, area, what, first: true }, ...version }); return undefined; }
+  };
 
   // ── the inbox ──
   const inbox = patrolInbox(o.stateRoot);
   let names: string[] = [];
-  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* nothing was reported yet */ }
+  try { names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort(); } catch { /* harmless: nothing was reported yet */ }
   for (const n of names) {
     const file = join(inbox, n);
     read.push(file);
-    const entry = json<FaultEntry>(readFileSync(file, "utf-8"));
-    if (entry?.area && entry.what) { if (!outsideAway(entry)) seen.push({ entry, ...version }); }
-    else seen.push({ entry: { at: o.now, area: "patrol", what: "a damaged report in the inbox of Patrol" }, ...version });
+    const damaged = "a damaged report in the inbox of Patrol";
+    const entry = json<FaultEntry>(readFileSync(file, "utf-8"), "patrol", damaged);
+    if (!entry) continue;
+    if (entry.area && entry.what) { if (!outsideAway(entry)) seen.push({ entry, ...version }); }
+    else seen.push({ entry: { at: o.now, area: "patrol", what: damaged }, ...version });
   }
 
   // ── the planner's failures ──
   const planner = join(o.stateRoot, "_planner");
   let projects: string[] = [];
-  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* no commander anywhere */ }
+  try { projects = readdirSync(planner).filter((p) => !p.startsWith("_")); } catch { /* harmless: no commander anywhere */ }
   for (const project of projects) {
     for (const l of lines(join(planner, project, "events.jsonl")).fresh) {
-      const e = json<PlannerEvent>(l);
+      const e = json<PlannerEvent>(l, "planner", "a damaged line in the events of the task records");
       if (!e?.kind) continue;
       const of = { at: e.at, project, ...(e.task ? { task: e.task } : {}) };
       // A tool of a step often ends with an ordinary exit when the network is away; only all of its words say so.
@@ -142,7 +146,7 @@ export function collect(o: { stateRoot: string; daemonLog: string; cursors?: Cur
 
   // ── incidents ──
   for (const l of lines(join(o.stateRoot, "status", "incidents.jsonl")).fresh) {
-    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l);
+    const e = json<{ ts: number; event: string; carried?: boolean; incident?: { subject?: string; reason?: string; message?: string } }>(l, "agents", "a damaged line in the incidents");
     const i = e?.incident;
     if (!e || e.event !== "open" || e.carried || !i?.subject || /^(?:machine|network)$/.test(i.subject) || /network/i.test(i.reason ?? "")) continue;
     if (notAFault(`${i.reason ?? ""} ${i.message ?? ""}`)) continue;

@@ -23,7 +23,7 @@ export interface LogTailerDeps {
 }
 
 function defaultSize(path: string): number {
-  try { return statSync(path).size; } catch { return 0; }
+  try { return statSync(path).size; } catch { /* harmless: there is no log file yet */ return 0; }
 }
 
 function defaultRead(path: string, start: number, len: number): string {
@@ -35,7 +35,7 @@ function defaultRead(path: string, start: number, len: number): string {
       const n = readSync(fd, buf, 0, len, start);
       return buf.subarray(0, n).toString("utf-8");
     } finally { closeSync(fd); }
-  } catch { return ""; }
+  } catch { /* harmless: the log was rotated or is not there yet; the next poll reads on */ return ""; }
 }
 
 /**

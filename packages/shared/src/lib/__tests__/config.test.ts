@@ -220,7 +220,7 @@ describe("config", () => {
     const inbox = () => path.join(stateRoot(), "patrol", "inbox");
     const reports = () => { try { return fs.readdirSync(inbox()).map((f) => JSON.parse(fs.readFileSync(path.join(inbox(), f), "utf-8")) as { what: string; area: string; first?: boolean }); } catch { return []; } };
     const good = { path: "/tmp/a", captainName: "a-captain", spokeVault: "/tmp/a/v", host: "local" };
-    beforeEach(() => { fs.rmSync(inbox(), { recursive: true, force: true }); _resetReportCapForTest(); });
+    beforeEach(() => { fs.rmSync(path.join(stateRoot(), "patrol"), { recursive: true, force: true }); _resetReportCapForTest(); });
 
     it("is left out, told to Patrol once, and stays in the file when the config is saved", () => {
       const file = path.join(tmpDir, "null-project.json");

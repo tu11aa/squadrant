@@ -112,11 +112,11 @@ function filesOf(t: PlannerCard, docsRoot: string): Record<string, { title: stri
 }
 
 function isFolder(path: string) {
-  try { return statSync(path).isDirectory(); } catch { return false; }
+  try { return statSync(path).isDirectory(); } catch { /* harmless: no such path is no folder */ return false; }
 }
 
 function fileInfo(path: string) {
-  try { const st = statSync(path); return st.isFile() ? st : undefined; } catch { return undefined; }
+  try { const st = statSync(path); return st.isFile() ? st : undefined; } catch { /* harmless: no such path is no file */ return undefined; }
 }
 
 /** Why an action got no answer, for a person; any other sentence is the door's own. */
@@ -178,7 +178,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
   /** Why the session's worktree holds work that is only there. The project's own checkout is not its worktree. */
   function unsaved(cwd: string | undefined): string | undefined {
     if (!cwd) return "where it works is not recorded";
-    try { if (statSync(join(cwd, ".git")).isDirectory()) return undefined; } catch { /* not the top of a checkout: ask git */ }
+    try { if (statSync(join(cwd, ".git")).isDirectory()) return undefined; } catch { /* harmless: not the top of a checkout: ask git */ }
     return worktreeUnsaved(cwd);
   }
 
@@ -202,7 +202,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     const by = [...(t.holder?.crewTaskId ? [`crew:${t.holder.crewTaskId}`] : []), ...(t.holder?.sessionId ? [`session:${t.holder.sessionId}`] : [])];
     let more: ReturnType<NonNullable<typeof deps.documentsBy>> = [];
     // No catalog, or one that cannot be read, costs only these rows.
-    try { more = by.length ? deps.documentsBy?.(by) ?? [] : []; } catch { /* the Documents tab says why */ }
+    try { more = by.length ? deps.documentsBy?.(by) ?? [] : []; } catch { /* harmless: the Documents tab says why */ }
     for (const d of more) {
       if (seen.has(d.location)) continue;
       const row = { kind: d.kind, title: d.title, href: /^https?:/i.test(d.location) ? d.location : `../workspace/item/${d.id}`, at: d.at };
@@ -224,7 +224,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
   /** "unsorted" is the catalog saying that it does not know. */
   function kindOf(path: string): string {
     // No catalog, or one that cannot be read: it is a file.
-    try { const k = deps.documentAt?.(path)?.kind; return k && k !== "unsorted" ? k : "file"; } catch { return "file"; }
+    try { const k = deps.documentAt?.(path)?.kind; return k && k !== "unsorted" ? k : "file"; } catch { /* harmless: without the catalog it is just a file */ return "file"; }
   }
 
   /** A file of the prototype's folder, by its place in it. Never one outside, or a hidden one. */
@@ -235,14 +235,14 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     try {
       folder = realpathSync(dirname(page));
       file = realpathSync(join(folder, name));
-    } catch { return null; }
+    } catch { /* harmless: no such file, and the reader gets a 404 */ return null; }
     const res = file.startsWith(folder + sep) ? serve(file, FOLDER_TYPES) : null;
     return res && { ...res, folder: true };
   }
 
   function serve(path: string, types = TYPES): PanelResponse | null {
     let real: string;
-    try { real = realpathSync(path); } catch { return null; }
+    try { real = realpathSync(path); } catch { /* harmless: no such file, and the reader gets a 404 */ return null; }
     const st = fileInfo(real);
     if (!st || st.size > MAX_SERVED) return null;
     // The server sandboxes HTML and SVG; everything not listed is shown as plain text.
@@ -257,7 +257,7 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     async summary(): Promise<PanelSummary> {
       let b: PlannerBoard;
       // Home already says that the daemon is unreachable.
-      try { b = await board(); } catch { return { level: "ok", lines: ["The daemon gives no board."] }; }
+      try { b = await board(); } catch { /* harmless: the daemon is down, and the page says so */ return { level: "ok", lines: ["The daemon gives no board."] }; }
       if (!b.projects.length) return { level: "ok", lines: ["No project runs the commander yet."] };
       const n = b.tasks.filter((t) => t.waiting).length;
       const text = `${n} ${n === 1 ? "card waits" : "cards wait"} for you`;

@@ -45,9 +45,9 @@ export function renderPatrolPlist(j: JobTarget): string {
 }
 
 const isLoaded = (j: JobTarget): boolean => {
-  try { (j.launchctl ?? real)(["print", `${domain()}/${j.label}`]); return true; } catch { return false; }
+  try { (j.launchctl ?? real)(["print", `${domain()}/${j.label}`]); return true; } catch { /* harmless: launchctl answers with an error when the job is not loaded */ return false; }
 };
-const quietly = (j: JobTarget, args: string[]) => { try { (j.launchctl ?? real)(args); } catch { /* not loaded, or loaded already */ } };
+const quietly = (j: JobTarget, args: string[]) => { try { (j.launchctl ?? real)(args); } catch { /* harmless: not loaded, or loaded already */ } };
 
 /** What launchd has to read again: the label, the program and the log. */
 const loadedAs = (plist: string) => [/<key>Label<\/key><string>[^<]*<\/string>/, /<array>.*?<\/array>/s, /<key>StandardErrorPath<\/key><string>[^<]*<\/string>/].map((re) => re.exec(plist)?.[0]).join();
