@@ -22,6 +22,8 @@ export interface LoopDeps {
   onHello?(session: string, reply: { threads?: ThreadRef[] }): void;
   sleep(ms: number): Promise<void>;
   log(l: string): void;
+  /** Something here failed that nobody else tells of. */
+  failed?(what: string, error: unknown): void;
   stopped(): boolean;
 }
 
@@ -54,8 +56,8 @@ async function pollLoop(d: LoopDeps, inFlight: Set<Promise<void>>): Promise<void
         session = r.json.session;
         try {
           d.onHello?.(session!, { threads: threadRefs(r.json.threads) });
-        } catch {
-          /* a reporter failure must not break polling */
+        } catch (e) {
+          d.failed?.("the hello was not taken", e); // a reporter failure must not break polling
         }
       }
       const q = "?session=" + encodeURIComponent(session!);
@@ -122,7 +124,7 @@ async function runHandler(d: LoopDeps, req: { id: string; verb: string; args: un
       const posted = await d.request("POST", "/v1/result" + q, { id: req.id, ...result });
       if (posted.status === 200) break;
     } catch {
-      /* retry once */
+      /* harmless: tried once more, then the daemon gives the request up by its own clock */
     }
     if (attempt === 0) await d.sleep(BACKOFF_START_MS);
   }

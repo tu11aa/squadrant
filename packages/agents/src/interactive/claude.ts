@@ -60,6 +60,7 @@ export function probeClaudeSettingsFlag(): "flag" | "project-dir" {
     const help = execSync("claude --help", { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
     return help.includes("--settings ") ? "flag" : "project-dir";
   } catch {
+    // harmless: the way that every version knows is taken
     return "project-dir";
   }
 }
@@ -183,7 +184,7 @@ export function findTranscript(sessionId: string, cwd: string, root = join(homed
   if (derived && existsSync(derived)) return derived;
   if (!/^[\w-]+$/.test(sessionId)) return null;
   let dirs: string[];
-  try { dirs = readdirSync(root); } catch { return null; }
+  try { dirs = readdirSync(root); } catch { /* harmless: no folder: there is no transcript yet */ return null; }
   return dirs.map((d) => join(root, d, `${sessionId}.jsonl`)).find((f) => existsSync(f)) ?? null;
 }
 
@@ -200,7 +201,7 @@ function readLastAssistantText(transcriptPath: string): string | null {
       const line = lines[i].trim();
       if (!line) continue;
       let entry: any;
-      try { entry = JSON.parse(line); } catch { continue; }
+      try { entry = JSON.parse(line); } catch { /* harmless: the last line may be half written */ continue; }
       const isAssistant = entry?.type === "assistant" || entry?.message?.role === "assistant";
       if (!isAssistant) continue;
       const content = entry?.message?.content;
@@ -217,6 +218,7 @@ function readLastAssistantText(transcriptPath: string): string | null {
     }
     return null;
   } catch {
+    // harmless: without a transcript there is no last text, and the caller goes on without it
     return null;
   }
 }
@@ -444,6 +446,7 @@ export function readAttributionDisabled(homeDir: string): boolean {
     };
     return s.attribution?.commit === "" || s.includeCoAuthoredBy === false;
   } catch {
+    // harmless: the installer of the hooks tells of settings that cannot be read
     return false;
   }
 }

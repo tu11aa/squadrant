@@ -42,10 +42,11 @@ export function createStateReporter(d: { post(body: object): Promise<boolean> })
     try {
       sent = d.post(body);
     } catch {
+      // harmless: counts as not sent, and the next change sends it again
       sent = Promise.resolve(false);
     }
     void sent
-      .then((ok) => ok === true, () => false)
+      .then((ok) => ok === true, () => /* harmless: not sent, and the next change sends it again */ false)
       .then((ok) => {
         inFlight = false;
         if (ok && mine === epoch) record();

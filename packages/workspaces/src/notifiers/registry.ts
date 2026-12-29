@@ -29,6 +29,7 @@ export class NotifierRegistry {
       try {
         results[name] = await factory({}).probe();
       } catch {
+        // harmless: not reachable is an answer of the probe
         results[name] = { installed: false, reachable: false };
       }
     }

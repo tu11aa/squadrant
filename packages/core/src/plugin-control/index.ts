@@ -1,4 +1,4 @@
-import type { PluginControlMode } from "@squadrant/shared";
+import { reportFault, type PluginControlMode } from "@squadrant/shared";
 import { createPluginRegistry, type PluginRegistry, type PluginRegistryDeps } from "./registry.js";
 import { startPluginControlServer } from "./http.js";
 
@@ -27,6 +27,7 @@ export function createPluginControl(o: {
       return server;
     },
     (e: unknown) => {
+      reportFault({ area: "plugin-control", what: "the control socket could not be opened", error: e, first: true });
       o.log(`plugin-control: cannot listen on ${o.socketPath} (${(e as Error).message}) — compacts run typed only`);
       return undefined;
     },

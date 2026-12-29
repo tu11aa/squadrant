@@ -132,13 +132,16 @@ export const _resetReportCapForTest = (): void => told.clear();
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
+/** JSON.parse quotes what it could not read: that is content of a file or a message, and stays out. */
+const unquoted = (s: string) => s.replace(/, (?:\.\.\.)?"[\s\S]*?"(?:\.\.\.)? is not valid JSON/, ": it is not valid JSON");
+
 function errorOf(e: unknown): FaultEntry["error"] {
   if (e === undefined || e === null) return undefined;
   if (!(e instanceof Error)) return { name: "Error", message: cut(String(e), 500) };
   const code = (e as NodeJS.ErrnoException).code;
   const cause = e.cause as NodeJS.ErrnoException | undefined;
   const why = cause && typeof cause === "object" ? [cause.code, cause.message].filter(Boolean).join(" ") : "";
-  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(e.message, 500), ...(e.stack ? { stack: cut(e.stack, 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
+  return { name: e.name, ...(typeof code === "string" ? { code } : {}), message: cut(unquoted(e.message), 500), ...(e.stack ? { stack: cut(unquoted(e.stack), 4000) } : {}), ...(why ? { cause: cut(why, 200) } : {}) };
 }
 
 const HOUR_MS = 3_600_000;

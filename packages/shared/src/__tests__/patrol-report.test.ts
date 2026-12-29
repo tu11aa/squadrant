@@ -43,6 +43,15 @@ describe("reportFault", () => {
     expect(b).not.toHaveProperty("outside");
   });
 
+  it("leaves out what JSON.parse quotes", () => {
+    for (const text of ["SECRET words", '{"a": SECRET and much more text after it so that it is cut}', `{"a":\n"b" SECRET "c"}`]) {
+      try { JSON.parse(text); } catch (error) { reportFault({ area: "messages", what: `x${text.length}`, error }, { stateRoot: root }); }
+    }
+    expect(entries()).toHaveLength(3);
+    expect(JSON.stringify(entries())).not.toContain("SECRET");
+    expect(entries()[0].error.message).toContain("Unexpected token");
+  });
+
   it("tells once an hour what says so, over all processes", () => {
     const tell = () => reportFault({ area: "config", what: "x", once: "/a/config.json" }, { stateRoot: root });
     expect([tell(), tell()]).toEqual([true, false]);

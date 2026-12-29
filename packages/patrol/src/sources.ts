@@ -61,6 +61,7 @@ const LOG_TWICE = [
   /planner: reopening \S+ failed \(.*\); trying again/,
   /planner: the commander of \S+ was not told what the patrol found/,
   /mailbox append failed project=/,
+  /plugin-control: (?:unexpected|cannot listen on) /,
 ];
 /** Whole shapes that are no fault of ours: a delivery that worked, a notice that says what failed, a pane showing an error. */
 const LOG_NOT_OURS = [

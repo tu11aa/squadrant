@@ -1,4 +1,5 @@
 // src/control/headless/claude.ts
+import { reportFault } from "@squadrant/shared";
 import type { HeadlessAdapter } from "./types.js";
 import { HEADLESS_ERROR_TAIL } from "./types.js";
 
@@ -23,7 +24,8 @@ export const claudeHeadless: HeadlessAdapter = {
       if (j.is_error) return { outcome: "failed", error: String(j.result ?? "is_error"), sessionId: j.session_id };
       const payload = typeof j.result === "string" ? j.result : j.result == null ? "" : JSON.stringify(j.result);
       return { outcome: "done", sessionId: j.session_id, payload };
-    } catch {
+    } catch (error) {
+      reportFault({ area: "agents", what: "claude gave an answer that cannot be parsed", error, first: false });
       return { outcome: "done", parseWarning: true, payload: stdout };
     }
   },

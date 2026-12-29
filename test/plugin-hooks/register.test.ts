@@ -60,7 +60,8 @@ function host(eventStatus: () => number, opts: { env?: Record<string, string>; h
   const events = () => fetches.filter((f) => f.path.startsWith("/v1/event")).map((f) => f.body);
   /** A close of an ask pane carrying the card's answer, as a press in thread-pane.tsx makes it. */
   const closeAsk = (id: string, value: unknown) => $.ui.close({ id, value });
-  return { fire, fail, ticks, settle, events, opened, closed, toolCalls, closeAsk };
+  const breakPrompt = (e: Error) => { $.prompt.read = async () => { throw e; }; };
+  return { breakPrompt, fire, fail, ticks, settle, events, opened, closed, toolCalls, closeAsk };
 }
 
 describe("register: state reporter wiring (I2)", () => {
@@ -88,6 +89,19 @@ describe("register: state reporter wiring (I2)", () => {
     await h.fire("session.state", { status: "idle" });
     await h.ticks[0](); await h.settle();
     expect(h.events()).toEqual([{ kind: "input", state: "empty" }]);
+  });
+});
+
+describe("register: what fails in the module reaches the daemon", () => {
+  it("a hook that fails is posted, three times at most, and never reaches the session", async () => {
+    const h = host(() => 200);
+    await h.fire("session.start", {});
+    await h.settle();
+    h.breakPrompt(new TypeError("read is not a function"));
+    for (let i = 0; i < 5; i++) { await h.ticks[0](); await h.settle(); }
+    const faults = h.events().filter((e) => e.kind === "fault");
+    expect(faults).toHaveLength(3);
+    expect(faults[0]).toMatchObject({ what: "the input box could not be read", error: { name: "TypeError", message: "read is not a function" } });
   });
 });
 

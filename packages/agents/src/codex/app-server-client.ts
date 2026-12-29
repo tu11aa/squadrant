@@ -23,7 +23,7 @@ export function _parseChunk(acc: { buf: string }, chunk: string): unknown[] {
     const line = acc.buf.slice(0, idx);
     acc.buf = acc.buf.slice(idx + 1);
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* skip non-JSON defensively */ }
+    try { out.push(JSON.parse(line)); } catch { /* harmless: a line that is no message of the protocol */ }
   }
   return out;
 }

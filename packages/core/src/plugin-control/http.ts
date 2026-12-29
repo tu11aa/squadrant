@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { reportFault } from "@squadrant/shared";
 import { BadRequest, UnknownSession, type PluginRegistry } from "./registry.js";
 import { POLL_HOLD_MS, type PluginEvent, type PluginHello, type PluginResult } from "./types.js";
 
@@ -72,7 +73,7 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     }
   } catch {
-    /* client gone */
+    /* harmless: client gone */
   }
 }
 
@@ -140,6 +141,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
       else if (e instanceof UnknownSession) send(res, 404, { error: "unknown session" });
       else if (e instanceof BadRequest) send(res, 400, { error: e.message });
       else {
+        reportFault({ area: "plugin-control", what: "the control socket could not answer a session", error: e });
         log("plugin-control: unexpected " + (e instanceof Error ? e.message : String(e)));
         send(res, 500, { error: "internal error" });
       }
@@ -154,7 +156,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
       try {
         unlinkSync(o.socketPath);
       } catch {
-        /* no stale socket */
+        /* harmless: no stale socket */
       }
     } catch (e) {
       reject(e);
@@ -165,7 +167,7 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
       try {
         chmodSync(o.socketPath, 0o600);
       } catch {
-        /* ignore */
+        /* harmless: its folder lets only the owner in */
       }
       server.off("error", reject);
       server.on("error", (e) => log("plugin-control: server error " + e.message));

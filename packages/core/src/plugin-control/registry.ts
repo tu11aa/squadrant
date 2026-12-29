@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PluginControlMode } from "@squadrant/shared";
+import { reportFault, type PluginControlMode } from "@squadrant/shared";
 import {
   ANSWERING_WINDOW_MS,
   MAX_COMPACT_INSTRUCTIONS,
@@ -212,6 +212,8 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
       t.timer = setTimer(() => {
         t.state = "done";
         requests.delete(id);
+        const hello = sessions.get(t.session)?.hello;
+        reportFault({ area: "plugin-control", what: `a request was picked up in a Claude session and never answered: ${t.verb}`, ...(hello?.project ? { project: hello.project } : {}) });
         t.settleResult?.({ status: "failed", reason: "no result from the module within 10 min" });
       }, RESULT_TIMEOUT_MS);
       const dropped = new Promise<string>((resolve) => {
@@ -329,6 +331,11 @@ export function createPluginRegistry(deps: PluginRegistryDeps = {}): PluginRegis
           ...(kind === "thread.park" ? { decision: text } : { reason: text }),
           isNewest: newest({ role: "captain", project })?.handle === handle,
         });
+      } else if (b.kind === "fault") {
+        if (typeof b.what !== "string" || b.what === "") throw new BadRequest("what must be a non-empty string");
+        const e = b.error as { name?: unknown; message?: unknown; stack?: unknown } | undefined;
+        const error = e && typeof e.message === "string" ? Object.assign(new Error(e.message), { name: String(e.name ?? "Error"), stack: typeof e.stack === "string" ? e.stack : "" }) : undefined;
+        reportFault({ area: "plugin-control", what: `in a Claude session (${s.hello.role}): ${b.what}`, ...(error ? { error } : {}), ...(s.hello.project ? { project: s.hello.project } : {}) });
       } else {
         throw new BadRequest("unknown event kind");
       }

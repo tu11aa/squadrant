@@ -116,7 +116,7 @@ export function grantScope(tool: string, input: unknown): GrantScope | undefined
     try {
       host = new URL(i.url).host;
     } catch {
-      /* not a URL: exact */
+      /* harmless: not a URL: exact */
     }
     return host ? { key: "WebFetch@" + host, label: scoped("WebFetch from " + host) } : { key: "WebFetch=" + i.url, label: scoped("WebFetch of this exact URL") };
   }
@@ -125,7 +125,7 @@ export function grantScope(tool: string, input: unknown): GrantScope | undefined
   try {
     json = JSON.stringify(input) ?? "";
   } catch {
-    /* unserialisable: the name and nothing else would be too broad, so no grant */
+    /* harmless: unserialisable: the name and nothing else would be too broad, so no grant */
     return undefined;
   }
   return { key: tool + "=" + json, label: scoped("this exact " + tool + " call") };
@@ -201,6 +201,7 @@ export function parseForkRecord(answer: string): ForkRecord | undefined {
   try {
     o = obj(JSON.parse(answer.slice(start, end + 1)));
   } catch {
+    // harmless: an answer in plain words has no record in it
     return undefined;
   }
   if (typeof o.decision !== "string" && typeof o.question !== "string") return undefined;
@@ -247,7 +248,7 @@ export function askSummary(tool: string, input: unknown): string {
   try {
     json = JSON.stringify(input) ?? "";
   } catch {
-    /* unserialisable input: name only */
+    /* harmless: unserialisable input: name only */
   }
   return json && json !== "{}" ? tool + " " + json : tool;
 }
@@ -285,6 +286,8 @@ export interface AskDeps {
   present(ask: Ask & { threadId: string }, e: AskEvent): Promise<PresentChoice>;
   /** An ask that ended with no answer (thread cancelled, call abandoned): take its card down. */
   withdraw?(ask: Ask & { threadId: string }): void;
+  /** Something here failed that nobody else tells of. */
+  failed?(what: string, error: unknown): void;
 }
 
 /**
@@ -324,7 +327,8 @@ export function makeAskDecider(deps: AskDeps) {
       let choice: PresentChoice | "cancelled";
       try {
         choice = await Promise.race([deps.present(ask, e), cancelled]);
-      } catch {
+      } catch (e) {
+        deps.failed?.("an ask of a thread could not be shown, so it was denied", e);
         deps.withdraw?.(ask);
         return { decision: "deny" };
       } finally {
@@ -346,7 +350,8 @@ export function makeAskDecider(deps: AskDeps) {
       }
       if (typeof choice === "object") return { decision: "deny", reason: choice.deny };
       return { decision: "deny" };
-    } catch {
+    } catch (e) {
+      deps.failed?.("an ask of a thread could not be decided, so it was denied", e);
       return { decision: "deny" };
     }
   };
@@ -405,7 +410,7 @@ export function makeThreadOpenHandler(d: ThreadOpenDeps): (args: { threadId?: un
     try {
       placed = await d.openPane({ threadId, topic, agentId: spawned.agentId });
     } catch {
-      /* the fork runs; the operator can reopen the pane */
+      /* harmless: the fork runs; the operator can reopen the pane */
     }
     return { status: "done", detail: { agentId: spawned.agentId, sessionId: spawned.sessionId, placed } };
   };

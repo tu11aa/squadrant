@@ -1,4 +1,5 @@
 // src/control/headless/opencode.ts
+import { reportFault } from "@squadrant/shared";
 import type { HeadlessAdapter } from "./types.js";
 import { HEADLESS_ERROR_TAIL } from "./types.js";
 
@@ -21,7 +22,8 @@ export const opencodeHeadless: HeadlessAdapter = {
       const j = JSON.parse(stdout);
       const payload = typeof j.result === "string" ? j.result : JSON.stringify(j.result ?? stdout);
       return { outcome: "done", sessionId: j.sessionID ?? j.session_id, payload };
-    } catch {
+    } catch (error) {
+      reportFault({ area: "agents", what: "opencode gave an answer that cannot be parsed", error, first: false });
       return { outcome: "done", parseWarning: true, payload: stdout };
     }
   },

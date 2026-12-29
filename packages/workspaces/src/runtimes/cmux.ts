@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import type { RuntimeDriver, RuntimeProbeResult, RuntimeSpawnOptions, WorkspaceRef, PaneRef, PaneInputOptions, PaneInputState, RuntimePaneOptions } from "./types.js";
-import { resolveCmuxBin } from "@squadrant/shared";
+import { reportFault, resolveCmuxBin } from "@squadrant/shared";
 import { checkToolCompat } from "@squadrant/shared";
 import { compatManifest } from "@squadrant/shared";
 import { findTitled, isSlotTabTitle } from "@squadrant/shared";
@@ -53,7 +53,7 @@ export function workspaceRefOfSurface(treeJson: string, surfaceId: string): stri
       const has = (ws.panes ?? []).some((p) => (p.surfaces ?? []).some((s) => s.id?.toLowerCase() === want));
       if (has && ws.ref) return ws.ref;
     }
-  } catch { /* fall through */ }
+  } catch { /* harmless: an answer without this tab in it; the caller asks another way */ }
   return undefined;
 }
 
@@ -69,7 +69,7 @@ export function currentWorkspaceRef(): string {
     try {
       const ref = workspaceRefOfSurface(cmuxLocal(["tree", "--all", "--json", "--id-format", "both"]), surfaceId);
       if (ref) return ref;
-    } catch { /* fall back */ }
+    } catch { /* harmless: cmux current-workspace is asked next */ }
   }
   const match = cmuxLocal(["current-workspace"]).match(/workspace:\d+/);
   if (!match) throw new Error("Could not detect current cmux workspace.");
@@ -168,6 +168,7 @@ export async function cmuxHasInputGuards(): Promise<boolean> {
   try {
     version = await cmux(["--version"]);
   } catch {
+    // harmless: without a version nothing is forced, and the next call asks again
     return false;
   }
   const m = version.match(/(\d+)\.(\d+)\.(\d+)/);
@@ -233,11 +234,32 @@ interface CmuxTreeJson {
 // name is the workspace's custom title when set (byte-identical to what the
 // text form showed, e.g. "⚓ squadrant-workspace" — this is what squadrant matches
 // a project's workspace by), falling back to the cwd for untitled workspaces.
+/** cmux is closed, or what was asked for is: an answer, and no failure. */
+const NOT_THERE = /ENOENT|not[_ ]found|no such|not running|connect|socket|refused|unknown (?:method|command)|method_not_found/i;
+
+/** The error of a cmux call without its arguments: they may hold a message. */
+export function cmuxError(error: unknown): Error {
+  if (error instanceof CmuxTimeoutError) return new Error(`cmux gave no answer within ${CMUX_TIMEOUT / 1000} seconds`);
+  const e = error as Error & { cmd?: string; code?: unknown };
+  const said = e.cmd ? e.message.replace(`Command failed: ${e.cmd}`, "").trim() || "cmux gave no reason" : e.message;
+  return Object.assign(new Error(said), { name: e.name, ...(typeof e.code === "string" ? { code: e.code } : {}) });
+}
+
+/**
+ * A call that cmux did not answer although it runs, where the caller goes on as if there was nothing. It counts at the
+ * third time: a busy machine is late now and then.
+ */
+function cmuxFailed(what: string, cause: unknown): void {
+  const error = cmuxError(cause) as NodeJS.ErrnoException;
+  if (!NOT_THERE.test(`${error.code ?? ""} ${error.message}`)) reportFault({ area: "cmux", what: `cmux: ${what}`, error, first: false });
+}
+
 function parseList(output: string): WorkspaceRef[] {
   let parsed: CmuxWorkspaceListJson;
   try {
     parsed = JSON.parse(output) as CmuxWorkspaceListJson;
-  } catch {
+  } catch (e) {
+    cmuxFailed("the list of workspaces cannot be read", e);
     return [];
   }
   const refs: WorkspaceRef[] = [];
@@ -869,6 +891,7 @@ export function createCmuxDriver(): RuntimeDriver {
         if (warn) process.stderr.write(`[squadrant] ${warn}\n`);
         return { installed: true, version };
       } catch {
+        // harmless: not installed is an answer of the probe
         return { installed: false, version: "" };
       }
     },
@@ -878,7 +901,8 @@ export function createCmuxDriver(): RuntimeDriver {
         // --json: structured output (B2); --id-format refs: ids as
         // workspace:N refs, not numeric (from #325). Both are required.
         return parseList(await cmux(["workspace", "list", "--json", "--id-format", "refs"]));
-      } catch {
+      } catch (e) {
+        cmuxFailed("the workspaces were not listed", e);
         return [];
       }
     },
@@ -907,15 +931,15 @@ export function createCmuxDriver(): RuntimeDriver {
           initialSurface = m[1];
           await cmux(["rename-tab", "--workspace", id, "--surface", m[1], opts.tabTitle ?? opts.name]);
         }
-      } catch { /* rename is best-effort */ }
+      } catch { /* harmless: only the name of a tab */ }
       if (opts.pinToTop) {
         try {
           await cmux(["workspace-action", "--workspace", id, "--action", "pin"]);
-        } catch { /* workspace may not be pinned — proceed to close regardless */ }
+        } catch { /* harmless: it is not pinned, and the workspace is open all the same */ }
         if (initialSurface) {
           try {
             await cmux(["tab-action", "--workspace", id, "--surface", initialSurface, "--action", "pin"]);
-          } catch { /* tab pin is best-effort */ }
+          } catch { /* harmless: it is not pinned, and the tab is open all the same */ }
         }
       }
       return { id, name: opts.name, status: "running" };
@@ -949,6 +973,7 @@ export function createCmuxDriver(): RuntimeDriver {
       try {
         return await cmux(["read-screen", "--workspace", ref]);
       } catch {
+        // harmless: a workspace that is gone has no screen
         return "";
       }
     },
@@ -958,7 +983,7 @@ export function createCmuxDriver(): RuntimeDriver {
       // squadrant launch --fresh works even when the captain workspace is pinned.
       try {
         await cmux(["workspace-action", "--workspace", ref, "--action", "unpin"]);
-      } catch { /* workspace may not be pinned — proceed to close regardless */ }
+      } catch { /* harmless: workspace may not be pinned — proceed to close regardless */ }
       // cmux 0.65 also refuses to close a workspace with a live process unless --force
       // (B3, cmux 0.65 compat study). An already-gone workspace is success; any other
       // error propagates so callers can warn instead of leaving the workspace open silently.
@@ -998,7 +1023,7 @@ export function createCmuxDriver(): RuntimeDriver {
       if (opts.title) {
         try {
           await cmux(["rename-tab", "--workspace", opts.workspaceId, "--surface", surfaceId, "--title", opts.title]);
-        } catch { /* rename is best-effort */ }
+        } catch { /* harmless: only the name of a tab */ }
       }
       return { workspaceId: opts.workspaceId, surfaceId };
     },
@@ -1046,6 +1071,7 @@ export function createCmuxDriver(): RuntimeDriver {
       try {
         return await cmux(["read-screen", "--workspace", pane.workspaceId, "--surface", pane.surfaceId]);
       } catch {
+        // harmless: a tab that is gone has no screen
         return "";
       }
     },
@@ -1078,7 +1104,7 @@ export function createCmuxDriver(): RuntimeDriver {
       if (opts.title) {
         try {
           await cmux(["rename-tab", "--workspace", wsId, "--surface", surfaceId, "--title", opts.title]);
-        } catch { /* rename is best-effort */ }
+        } catch { /* harmless: only the name of a tab */ }
       }
       await cmux(["send", "--workspace", wsId, "--surface", surfaceId, opts.command]);
       await cmux(["send-key", "--workspace", wsId, "--surface", surfaceId, "Enter"]);
@@ -1108,6 +1134,7 @@ export function createCmuxDriver(): RuntimeDriver {
         if (r.agent !== true) return "unknown";
         return r.state === "empty" || r.state === "draft" || r.state === "dialog" ? r.state : "unknown";
       } catch {
+        // harmless: undefined says that the input box is not known
         return undefined;
       }
     },
@@ -1128,6 +1155,7 @@ export function createCmuxDriver(): RuntimeDriver {
         }
         return undefined;
       } catch {
+        // harmless: undefined says that the environment is not known
         return undefined;
       }
     },
@@ -1145,7 +1173,7 @@ export function createCmuxDriver(): RuntimeDriver {
         if (dbg) {
           try {
             preBox = readInputBoxRaw(await cmux(["read-screen", "--workspace", ws, "--surface", sf]));
-          } catch { /* unreadable — leave preBox null, logged as such */ }
+          } catch { /* harmless: unreadable — leave preBox null, logged as such */ }
         }
         const payload = sanitizeForCmuxSend(text);
         if (opts?.agent === "opencode") {
@@ -1168,7 +1196,7 @@ export function createCmuxDriver(): RuntimeDriver {
           let postBox: string | null = null;
           try {
             postBox = readInputBoxRaw(await cmux(["read-screen", "--workspace", ws, "--surface", sf]));
-          } catch { /* unreadable — leave postBox null, classified box-gone */ }
+          } catch { /* harmless: unreadable — leave postBox null, classified box-gone */ }
           const verdict = classifySendOutcome(payload, postBox);
           process.stderr.write(`[squadrant] send-debug ${JSON.stringify({ surface: sf, verdict, payload, preBox, postBox })}\n`);
         }
@@ -1241,7 +1269,7 @@ export function createCmuxDriver(): RuntimeDriver {
       let afterScreen = "";
       try {
         afterScreen = await cmux(["read-screen", "--workspace", ws, "--surface", sf]);
-      } catch { /* unreadable — after stays "", readInputBoxRaw → null → inconclusive → defer */ }
+      } catch { /* harmless: unreadable — after stays "", readInputBoxRaw → null → inconclusive → defer */ }
       const after = readInputBoxRaw(afterScreen);
       const rawAfter = readInputBoxRaw(afterScreen, { trim: false });
 
@@ -1329,7 +1357,8 @@ export function createCmuxDriver(): RuntimeDriver {
       let items: FeedItem[];
       try {
         items = ((await feedRpc("feed.list", { pending_only: true })) as { items?: FeedItem[] }).items ?? [];
-      } catch {
+      } catch (e) {
+        cmuxFailed("the open questions were not listed", e);
         return undefined;
       }
       const mine = items.filter((i) =>
@@ -1378,6 +1407,7 @@ export function createCmuxDriver(): RuntimeDriver {
         const tty = surfaceTty(await cmux(["tree", "--workspace", pane.workspaceId, "--json", "--id-format", "refs"]), pane.surfaceId);
         return tty ? foregroundProgram(await ps(tty)) : undefined;
       } catch {
+        // harmless: undefined says that the program is not known
         return undefined;
       }
     },
@@ -1388,13 +1418,15 @@ export function createCmuxDriver(): RuntimeDriver {
         // --json: structured output (B2); --id-format refs: surface ids as
         // surface:N refs, not numeric (from #325). Both are required.
         output = await cmux(["tree", "--workspace", workspaceId, "--json", "--id-format", "refs"]);
-      } catch {
+      } catch (e) {
+        cmuxFailed("the tabs of a workspace were not listed", e);
         return [];
       }
       let parsed: CmuxTreeJson;
       try {
         parsed = JSON.parse(output) as CmuxTreeJson;
-      } catch {
+      } catch (e) {
+        cmuxFailed("the list of tabs cannot be read", e);
         return [];
       }
       // Navigate windows[].workspaces[].panes[].surfaces[], collecting every

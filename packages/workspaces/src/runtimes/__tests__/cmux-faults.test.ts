@@ -1,0 +1,53 @@
+// A cmux call that fails while cmux runs reaches Patrol; cmux that is closed does not, and no message text leaves with it.
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetReportCapForTest, stateRoot, type FaultEntry } from "@squadrant/shared";
+
+const cmux = vi.hoisted(() => ({ bin: "" }));
+vi.mock("@squadrant/shared", async (real) => ({ ...(await real<object>()), resolveCmuxBin: () => cmux.bin }));
+const { createCmuxDriver, cmuxError } = await import("../cmux.js");
+const { DaemonCmux } = await import("../../cmux-daemon/daemon-cmux.js");
+
+const patrol = join(stateRoot(), "patrol");
+const reports = (): FaultEntry[] => { try { return readdirSync(join(patrol, "inbox")).sort().map((f) => JSON.parse(readFileSync(join(patrol, "inbox", f), "utf-8")) as FaultEntry); } catch { return []; } };
+/** A cmux that runs this shell line. */
+const runs = (script: string) => { cmux.bin = join(mkdtempSync(join(tmpdir(), "sq-cmux-")), "cmux"); writeFileSync(cmux.bin, `#!/bin/sh\n${script}\n`); chmodSync(cmux.bin, 0o755); };
+const driver = createCmuxDriver();
+
+beforeEach(() => { rmSync(patrol, { recursive: true, force: true }); _resetReportCapForTest(); });
+
+describe("what fails in cmux", () => {
+  it("an error or an answer that cannot be read is told, for the third time", async () => {
+    runs("echo 'internal error' >&2; exit 1");
+    expect(await driver.list()).toEqual([]);
+    runs("echo nonsense");
+    expect(await driver.list()).toEqual([]);
+    expect(await driver.listSurfaces("workspace:1")).toEqual([]);
+    expect(reports()).toMatchObject([
+      { area: "cmux", what: "cmux: the workspaces were not listed", first: false, error: { message: "internal error" } },
+      { area: "cmux", what: "cmux: the list of workspaces cannot be read", first: false },
+      { area: "cmux", what: "cmux: the list of tabs cannot be read", first: false },
+    ]);
+  });
+
+  it("not cmux that is closed, nor a workspace that is gone", async () => {
+    for (const said of ["Error: Failed to connect to socket at /x/cmux.sock (Connection refused, errno 61)", "Error: not_found: Workspace not found"]) {
+      runs(`echo '${said}' >&2; exit 1`);
+      expect(await driver.listSurfaces("workspace:1")).toEqual([]);
+    }
+    cmux.bin = "/nowhere/cmux";
+    expect(await driver.list()).toEqual([]);
+    expect(reports()).toEqual([]);
+  });
+
+  it("a text that was not put into a pane is lost: told at once, without its words", async () => {
+    const error = Object.assign(new Error("Command failed: cmux send --surface s SECRET WORDS\nbroken pipe"), { cmd: "cmux send --surface s SECRET WORDS" });
+    const d = new DaemonCmux({ ...driver, sendToSurface: async () => { throw error; } });
+    await d.send({ workspaceId: "w", surfaceId: "s", title: "" }, "SECRET WORDS");
+    expect(reports()).toMatchObject([{ area: "cmux", first: true, error: { message: "broken pipe" } }]);
+    expect(JSON.stringify(reports())).not.toContain("SECRET");
+    expect(cmuxError(error).stack).not.toContain("SECRET");
+  });
+});

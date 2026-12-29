@@ -145,7 +145,7 @@ export async function confirmedSendToPane(
   // #916: the runtime's native input state, when it has one, is authoritative
   // for dialog/draft — decided before any pane mutation. empty/unknown/undefined/
   // a throw all fall through to the screen-scrape path below, unchanged.
-  const native = await runtime.inputState?.(pane).catch(() => undefined);
+  const native = await runtime.inputState?.(pane).catch(() => /* harmless: undefined says that the input box is not known, so nothing is typed over it */ undefined);
   if (native === "dialog") return { delivered: false, blockedByModal: true };
   if (native === "draft") return { delivered: false };
   const preSendScreen = (await runtime.readPaneScreen(pane)) ?? "";
