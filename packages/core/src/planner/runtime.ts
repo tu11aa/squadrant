@@ -93,6 +93,8 @@ export interface PlannerHost {
   mergeCommit?(url: string): Promise<string | undefined>;
   /** The tickets of the repository in `root`. */
   issues?(root: string): Issues;
+  /** Is the project's workspace open, so that a session can be started in it? */
+  canOpen?(project: string): Promise<boolean>;
   /** How full the machine is. */
   load?(): { load: number; cores: number };
   /** The version of the project's product that is installed on this machine and the one that runs, where the host knows it. */
@@ -148,6 +150,7 @@ const DELIVER_FOR_MS = 5 * 60_000;
 const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
 const SOURCE_EVERY_MS = 60_000;
+const WORKSPACE_EVERY_MS = 30_000;
 /** t57: a little over what the reviewer itself has, so that it says why it stopped. */
 const PLAN_REVIEW_MS = 20 * 60_000;
 /** The base and the branch changed the same files: no step may run on that. */
@@ -295,17 +298,29 @@ export function createPlanner(deps: PlannerDeps) {
     }
     return source.name && enabled(source.name) ? source.name : undefined;
   }
+  /** A session opens in the workspace of its project. Asked every half minute at most; what is not known yet is not open. */
+  let workspace: { project: string; at: number; open: boolean } | undefined;
+  function workspaceOpen(project: string): boolean {
+    const ask = deps.host()?.canOpen;
+    if (!ask) return true;
+    if (workspace?.project !== project || deps.now() - workspace.at >= WORKSPACE_EVERY_MS) {
+      workspace = { project, at: deps.now(), open: workspace?.project === project && workspace.open };
+      forget(ask(project).then((open) => { workspace = { project, at: deps.now(), open }; }), `looking for the workspace of ${project}`);
+    }
+    return workspace.open;
+  }
   const PATROL_ACTS: PlannerActor = { role: "daemon", via: "patrol" };
   const healer = createHealer({
     store, stateRoot: deps.stateRoot, ...(deps.patrolReports ? { reports: deps.patrolReports } : {}), now: deps.now, log: deps.log, view,
     on: () => patrolOn(deps.config()), project: sourceProject,
     limits: () => ({ healers: patrolHealers(deps.config()), perDay: patrolHealsPerDay(deps.config()) }),
-    held() {
+    held(project) {
       const paused = auto.pausedUntil(), full = plannerSettings(deps.config()).sessions, machine = deps.host()?.load?.();
       if (deps.now() < paused) return `the model API is in trouble; nothing new starts before ${new Date(paused).toTimeString().slice(0, 5)}`;
       if (readRunState(deps.stateRoot)?.offline) return "there is no network";
       if (machine && isOverloaded(machine)) return "the machine is overloaded";
-      return auto.atWork() >= full ? `${full} session${full === 1 ? " is" : "s are"} at work, which is the limit` : undefined;
+      if (auto.atWork() >= full) return `${full} session${full === 1 ? " is" : "s are"} at work, which is the limit`;
+      return workspaceOpen(project) ? undefined : `the workspace of ${project} is not open here (squadrant launch ${project})`;
     },
     act: (project, action) => { take(project, action, PATROL_ACTS); },
     heal(project, c) { const { task, effects } = internal.heal(project, c); for (const e of effects) carryOut(e); return task; },

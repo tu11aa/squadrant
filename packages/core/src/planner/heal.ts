@@ -37,8 +37,8 @@ export interface HealerDeps {
   /** The project squadrant itself is developed in, with the commander on; without one nothing is healed. */
   project(): string | undefined;
   view(t: PlannerTask): TaskView;
-  /** Why this machine starts no session now. */
-  held(): string | undefined;
+  /** Why no session can be started now: this machine, the model API, or the project's workspace. */
+  held(project: string): string | undefined;
   /** Through the door, as Patrol. */
   act(project: string, action: PlannerAction): void;
   heal(project: string, c: { fault: string; title: string; text: string; doneWhen: string }): PlannerTask;
@@ -108,7 +108,7 @@ export function createHealer(deps: HealerDeps) {
     else if (w.kind === "gave-up" || w.kind === "workflow") {
       const why = t.gaveUp?.reason ?? t.finishing?.steps.find((s) => s.state === "failed")?.reason ?? w.text;
       if (isAway(why)) {
-        if (now - w.since < AWAY_AGAIN_MS || deps.held()) return;
+        if (now - w.since < AWAY_AGAIN_MS || deps.held(h.project)) return;
         tryIt(h, `again:${w.since}`, () => deps.act(t.project, t.gaveUp ? { type: "task.redo", id: t.id, comment: "The network or the other side was away. That counts as no attempt: go on." } : { type: "task.retry", id: t.id }), "tried again: the network or the other side was away");
       } else if (t.fault!.attempt < 2) tryIt(h, `second:${w.since}`, () => deps.secondAttempt(t.project, t.id, why), `the first attempt did not work: ${why}`);
     }
@@ -217,7 +217,7 @@ export function createHealer(deps: HealerDeps) {
     const all = faults.all();
     const atWork = openCards(project).filter((t) => { const w = deps.view(t).waiting; return !w || goesOn(t); }).length;
     const { healers, perDay } = deps.limits();
-    const q = nextHeal({ faults: all, heals: [...known.values()], now, atWork, healers, perDay, ...(deps.held() ? { held: deps.held()! } : {}) });
+    const q = nextHeal({ faults: all, heals: [...known.values()], now, atWork, healers, perDay, ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
     if (q.next) start(project, q.next, now);
     writeState({ project, atWork: atWork + (q.next ? 1 : 0), today: startedOn([...known.values()], now), ...(q.waiting.length && !q.next ? { next: q.waiting[0].id } : q.waiting.length > 1 ? { next: q.waiting[1].id, why: "another healer is at work" } : {}), ...(q.why ? { why: q.why } : {}) });
   }
@@ -385,7 +385,7 @@ export function createHealer(deps: HealerDeps) {
     const h: Heal = { fault: f.id, project, attempts: 0, step: "cause", starts: was?.starts ?? [], history: was?.history ?? [], ...(was?.ticket ? { ticket: was.ticket } : {}), asked: { at: now, by: by.role } };
     put(h, `asked for next by ${by.role === "operator" ? "the operator" : `the ${by.role}`}`);
     lookAt = 0;
-    const q = nextHeal({ faults: faults.all(), heals: [...known.values()], now, atWork: openCards(project).filter((t) => !deps.view(t).waiting).length, ...deps.limits(), ...(deps.held() ? { held: deps.held()! } : {}) });
+    const q = nextHeal({ faults: faults.all(), heals: [...known.values()], now, atWork: openCards(project).filter((t) => !deps.view(t).waiting).length, ...deps.limits(), ...(deps.held(project) ? { held: deps.held(project)! } : {}) });
     return { message: q.why ? `${f.id} is next in line. It waits: ${q.why}.` : `${f.id} is next: its healer starts now.` };
   }
 

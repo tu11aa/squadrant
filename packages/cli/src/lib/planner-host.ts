@@ -130,6 +130,7 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
     patrolNow: () => startPatrolRun(o.cliBin),
     planReviewCommand: (project, id) => own("_review-plan", project, id),
     builds: (root) => squadrantBuilds(root, o.version),
+    canOpen: async (project) => !!(await runtime.status(workspaceTitles(project, o.projects()[project]))),
     load: () => machineLoad(),
     issues: (root) => githubIssues(root),
     mergeCommit: (url) => new Promise((resolve) => {

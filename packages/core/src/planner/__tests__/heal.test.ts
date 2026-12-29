@@ -304,7 +304,7 @@ describe("the limits", () => {
     expect(x.card(id)).toMatchObject({ stage: "progress", fault: { attempt: 1 } });
     expect(x.card(id).waiting).toBeUndefined();
   });
-  it("none on a full or an overloaded machine, without a network, or with Patrol off", async () => {
+  it("none on a full or an overloaded machine, without a network or an open workspace, or with Patrol off", async () => {
     const x = world({ sessions: 1 });
     await x.act({ type: "task.create", title: "other", difficulty: "hard", why: "x", start: true });
     await x.up("t1");
@@ -316,6 +316,8 @@ describe("the limits", () => {
     x.s.load = 1;
     writeFileSync(join(x.state, "patrol", "run-state.json"), JSON.stringify({ offline: true })); await none(/no network/);
     writeFileSync(join(x.state, "patrol", "run-state.json"), "{}");
+    x.s.open = false; await x.tick(31_000); await none(/the workspace of alpha is not open here/);
+    x.s.open = true; await x.tick(31_000);
     x.config.defaults.patrol = "off";
     await x.tick(6000); expect(x.cardOf(f)).toBeUndefined();
     delete x.config.defaults.patrol;

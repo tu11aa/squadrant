@@ -27,7 +27,7 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     /** The live check of a goal is played too, unless a test does it itself. */
     playLive: true, live: [] as string[],
     /** t58: GitHub's tickets as they were changed, and what fails there; the build that runs here; how full the machine is. */
-    issues: [] as string[], issueFails: undefined as string | undefined, running: undefined as string | undefined, load: 1,
+    issues: [] as string[], issueFails: undefined as string | undefined, running: undefined as string | undefined, load: 1, open: true,
   };
   const gh = (says: string, answer = "") => { if (s.issueFails) throw new Error(s.issueFails); s.issues.push(says); return answer; };
   const host = {
@@ -35,7 +35,7 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     planReviewCommand: (_p: string, t: string) => { s.reviewed.push(t); const r = s.reviews.length > 1 ? s.reviews.shift()! : s.reviews[0]; return typeof r === "string" ? r : `echo '${JSON.stringify({ planReview: r })}'`; }, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "busy"; }, deliver: async (_p: string, t: string, _f: string, m: string) => { s.sent.push(`${t}: ${m}`); },
     end: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; }, prState: async () => undefined, prOf: async () => undefined, prFacts: async () => undefined,
-    load: () => ({ load: s.load, cores: 8 }), builds: () => (s.running ? { installed: s.running, running: s.running } : undefined),
+    canOpen: async () => s.open, load: () => ({ load: s.load, cores: 8 }), builds: () => (s.running ? { installed: s.running, running: s.running } : undefined),
     issues: () => ({
       home: async () => "https://github.com/o/r", create: async (title: string, body: string) => gh(`create ${title}\n${body}`, `https://github.com/o/r/issues/${s.issues.length + 100}`),
       comment: async (url: string, body: string) => { gh(`comment ${url} ${body}`); }, close: async (url: string, body: string) => { gh(`close ${url} ${body}`); }, reopen: async (url: string, body: string) => { gh(`reopen ${url} ${body}`); },
