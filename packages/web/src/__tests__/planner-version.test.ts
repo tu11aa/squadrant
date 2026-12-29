@@ -8,7 +8,7 @@ import { VIEW_SCRIPT } from "../planner/view.js";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-function page() {
+function page(saved = new Map<string, string>()) {
   const board = { at: 1, today: "2026-12-23", projects: [{ name: "alpha", scope: "group:shop", commander: "idle" }], tasks: [], goals: [], loose: [] };
   const el = (x: object = {}): Any => ({ childNodes: [], focus() {}, ...x });
   const data = { mark: "1", page: "old", data: { board, events: [], ends: {}, starts: {} } };
@@ -17,7 +17,8 @@ function page() {
   const fetch = () => new Promise(() => {});
   let reloads = 0;
   const location = { reload: () => { reloads++; } };
-  const env = { MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, location, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
+  const sessionStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v), removeItem: (k: string) => saved.delete(k) };
+  const env = { sessionStorage, MOVES: PLANNER_MOVES, STAYS: PLANNER_STAYS, document, fetch, location, localStorage: { getItem: () => null, setItem() {} }, setInterval: () => 0, setTimeout: () => 0, clearTimeout() {} };
   const P = new Function(...Object.keys(env), `${DRAWER_RESIZE_SCRIPT}${VIEW_SCRIPT}${CARD_SCRIPT}${CLIENT_SCRIPT}; return {S,render,take};`)(...Object.values(env)) as Any;
   const read = (build: string) => { P.take({ mark: "1", page: build }); P.render(); };
   return { P, read, reloads: () => reloads, pl: () => els.pl.__html as string };
@@ -52,6 +53,27 @@ describe("an open board after an update", () => {
     ["an edited done.yaml", { yaml: { alpha: { text: "pre: []" } } }],
     ["a search", { q: "parser" }],
     ["an open card", { logOpen: true }],
+  ])("waits for %s", (_name, state) => {
+    const { P, read, reloads } = page();
+    Object.assign(P.S, state);
+    read("new");
+    expect(reloads()).toBe(0);
+  });
+
+  it("loads the newer page from the Report view, and comes back to it with the same dates", () => {
+    const saved = new Map<string, string>();
+    const before = page(saved);
+    Object.assign(before.P.S, { view: "report", rwhen: "range", rfrom: "2026-12-20", rto: "2026-12-22" });
+    before.read("new");
+    expect(before.reloads()).toBe(1);
+    expect(page(saved).P.S).toMatchObject({ view: "report", rwhen: "range", rfrom: "2026-12-20", rto: "2026-12-22" });
+    expect(page(saved).P.S.view).toBe("board");
+  });
+
+  it.each([
+    ["the settings", { view: "settings" }],
+    ["a search of the runs", { view: "report", rq: "parser" }],
+    ["an open run", { view: "report", run: 1 }],
   ])("waits for %s", (_name, state) => {
     const { P, read, reloads } = page();
     Object.assign(P.S, state);
