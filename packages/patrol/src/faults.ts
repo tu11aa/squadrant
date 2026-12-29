@@ -69,9 +69,11 @@ export function createFaults(stateRoot: string) {
       if (e.raw || (e.said && !e.project)) f.raw = true;
       const often = f.times.filter((t) => t > e.at - DAY_MS && t <= e.at).length >= 3;
       const counts = countsAtOnce(e) || often;
+      // What is worth a look is no fault, however often it comes.
+      const open = e.look ? "look" as const : "fault" as const;
       if (f.state === "ignored") {
         if (f.count >= Math.max(f.ignored!.count * 2, f.ignored!.count + 3)) {
-          f.state = "fault";
+          f.state = open;
           f.history.push({ at: e.at, text: `came back: it got worse since it was ignored (${f.ignored!.count} → ${f.count} times)` });
           delete f.ignored;
         }
@@ -80,6 +82,9 @@ export function createFaults(stateRoot: string) {
           f.state = "fault";
           f.history.push({ at: e.at, text: "came back after the repair" });
         }
+      } else if (f.state === "seen" && e.look) {
+        f.state = "look";
+        f.history.push({ at: e.at, text: "worth a look: many cards hear the same" });
       } else if (f.state === "seen" && counts) {
         f.state = "fault";
         f.history.push({ at: e.at, text: countsAtOnce(e) ? "a fault at the first time" : "a fault: three times within 24 hours" });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerClaim } from "@squadrant/shared";
+import { whatHappened } from "../refused.js";
 import { checkFinished, conflictOf, conflictSays, movedSince, type FinishInput, type PrFacts } from "../finish-check.js";
 
 /** A project with a remote-like base branch and a worktree for the task. */
@@ -178,6 +179,28 @@ describe("work that Done could never take", () => {
 it("a pull request GitHub cannot tell about is not taken for none", async () => {
   const r = repo(); r.commit();
   await expect(r.check(undefined, { prOf: async () => { throw new Error("GitHub could not say (timeout)"); } })).rejects.toThrow("GitHub could not say (timeout). Try again");
+});
+
+describe("what the gate says no to, and what broke (t81)", () => {
+  const no = async (p: Promise<unknown>) => whatHappened(await p.then(() => { throw new Error("it passed"); }, (e: Error) => e));
+  it("names each missing thing without its details", async () => {
+    const r = repo({ verify: true }); r.commit(); writeFileSync(join(r.wt, "new"), "x");
+    expect(await no(r.check({}))).toEqual({ said: ["1 file is not committed", "Verify evidence is missing", "No live check", "No text for the pull request"] });
+  });
+  it("a conflict is the same thing whatever files it is in", async () => {
+    const r = repo(); r.commit(); r.commit(r.root, "a");
+    expect(await no(r.check())).toEqual({ said: ["It conflicts with develop"] });
+  });
+  it("GitHub that gave no answer broke; what else is missing is still said", async () => {
+    const r = repo(); r.commit();
+    expect(await no(r.check({ prText: r.text }, { prOf: async () => { throw new Error("GitHub could not say (timeout)"); } })))
+      .toEqual({ broke: "GitHub could not say (timeout). Try again in a moment.", said: ["No live check"] });
+  });
+  it("a worktree of another project is a refusal, a bug in the check is not", async () => {
+    const r = repo(), other = repo();
+    expect((await no(r.check({ worktree: other.wt }))).broke).toBeUndefined();
+    expect(whatHappened(new TypeError("x is undefined"))).toEqual({ broke: "x is undefined" });
+  });
 });
 
 describe("what was checked and what is there now", () => {

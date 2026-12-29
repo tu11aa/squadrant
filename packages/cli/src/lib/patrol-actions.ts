@@ -95,14 +95,14 @@ export async function patrolAct(a: PatrolAction, w: Who, d: PatrolDeps): Promise
 
 const two = (n: number) => String(n).padStart(2, "0");
 export const when = (ms: number): string => { const d = new Date(ms); return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-const STATE = { seen: "seen", fault: "a fault", repaired: "repaired by script", ignored: "ignored" } as const;
+const STATE = { seen: "seen", fault: "a fault", look: "worth a look", repaired: "repaired by script", ignored: "ignored" } as const;
 
 export function statusLines(s: PatrolStatus): string {
   const broken = s.areas.filter((a) => a.open).map((a) => `${a.area} ${a.open}`);
   return [
     `Patrol is ${s.on ? "on" : "off"}. ${s.offline ? "No network: hanging work is looked for when it is back." : `Hanging work is looked for every ${s.everyMinutes} min.`}`,
     s.lastRun ? `Last run ${when(s.lastRun.at)}, ${s.lastRun.ms} ms${s.lastRun.did.length ? `: ${s.lastRun.did.join(", ")}` : ""}.` : "No run yet.",
-    `${s.open} open fault${s.open === 1 ? "" : "s"}, ${s.seen} seen.${broken.length ? ` By module: ${broken.join(", ")}.` : ""}`,
+    `${s.open} open fault${s.open === 1 ? "" : "s"}, ${s.seen} seen${s.look ? `, ${s.look} worth a look` : ""}.${broken.length ? ` By module: ${broken.join(", ")}.` : ""}`,
   ].join("\n");
 }
 

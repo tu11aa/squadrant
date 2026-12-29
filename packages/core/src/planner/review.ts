@@ -126,7 +126,9 @@ export function answerText(payload: string): string {
 
 export interface TaskReviewResult { code: 0 | 1; out: string }
 
-export const notMade = (why: string): TaskReviewResult => ({ code: 1, out: `The review was not made: ${why.replace(/\s+/g, " ").trim().slice(0, 250).replace(/\.+$/, "")}. This says nothing about the work.` });
+/** How a review that says nothing about the work begins. */
+export const NOT_MADE = "The review was not made:";
+export const notMade = (why: string): TaskReviewResult => ({ code: 1, out: `${NOT_MADE} ${why.replace(/\s+/g, " ").trim().slice(0, 250).replace(/\.+$/, "")}. This says nothing about the work.` });
 
 const short = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 /** The notes stay on the card's record and go into the next prompt. */

@@ -5,7 +5,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import type { PlannerWorkflowStep } from "@squadrant/shared";
-import { REVIEW_LINE } from "./review.js";
+import { Refused } from "./refused.js";
+import { NOT_MADE, REVIEW_LINE } from "./review.js";
 
 export const DEFAULT_STEP_MS = 10 * 60_000;
 const UNIT = { s: 1000, m: 60_000, h: 3_600_000 } as const;
@@ -99,15 +100,18 @@ export function markAsked(docsRoot: string, project: string): boolean {
   }
 }
 
-/** The end of what a command printed, as the reason of a failure. */
-function lastWords(file: string): string {
+/** The last lines a command printed. */
+function lastLines(file: string): string[] {
   let text = "";
-  try { text = readFileSync(file, "utf-8"); } catch { return ""; }
+  try { text = readFileSync(file, "utf-8"); } catch { return []; }
   // eslint-disable-next-line no-control-regex
-  const lines = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ ") && !l.startsWith(REVIEW_LINE));
-  const out = lines.slice(-4).join(" / ");
-  return out.length > 400 ? `…${out.slice(-399)}` : out;
+  return text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith("$ ") && !l.startsWith(REVIEW_LINE)).slice(-4);
 }
+
+/** gh without a login or without the right, and a review that gave no answer: the tool did not work, the work was not judged. */
+const TOOL_BROKE = new RegExp([NOT_MADE, "\\bgh auth (?:login|refresh)\\b", "\\bHTTP 40[134]: .*api\\.github\\.com", "\\bgh: .*\\(HTTP 40[134]\\)"].join("|"));
+/** The shell's own codes begin here: not runnable, not found, ended by a signal; and git's "fatal". */
+const BROKE_FROM = 126;
 
 export interface CommandRun {
   cwd: string;
@@ -129,7 +133,7 @@ export function endLeftover(proc: { pid: number; start: string }): boolean {
   try { process.kill(-proc.pid, "SIGKILL"); return true; } catch { return false; }
 }
 
-/** Run one command in a shell of its own. Resolves on exit 0; rejects with the end of its output. Nobody is there to answer it. */
+/** Run one command in a shell of its own. Resolves on exit 0; rejects with the end of its output, as `Refused` when it said no to the work. Nobody is there to answer it. */
 export function runCommand(command: string, o: CommandRun): Promise<void> {
   return new Promise((resolve, reject) => {
     if (o.signal?.aborted) { reject(new Error("stopped")); return; }
@@ -151,13 +155,15 @@ export function runCommand(command: string, o: CommandRun): Promise<void> {
     const timer = setTimeout(() => end(`not done after ${minutes >= 1 ? `${minutes} min` : `${o.timeoutMs / 1000} s`}`), o.timeoutMs);
     const stop = () => end("stopped");
     o.signal?.addEventListener("abort", stop, { once: true });
-    const settle = (error?: string) => {
+    const settle = (error?: string, code = BROKE_FROM) => {
       clearTimeout(timer); clearTimeout(hard); o.signal?.removeEventListener("abort", stop);
       if (error === undefined) { resolve(); return; }
-      const said = lastWords(o.logFile);
-      reject(new Error(said ? `${error}: ${said}` : error));
+      const lines = lastLines(o.logFile), all = lines.join(" / ");
+      const said = all.length > 400 ? `…${all.slice(-399)}` : all;
+      const message = said ? `${error}: ${said}` : error;
+      reject(code >= BROKE_FROM || TOOL_BROKE.test(all) ? new Error(message) : new Refused(message, [(lines.at(-1) ?? error).slice(0, 200)]));
     };
     child.on("error", (e) => settle(`it could not be started (${e.message})`));
-    child.on("exit", (code, sig) => { if (why) { kill("SIGKILL"); settle(why); } else settle(code === 0 ? undefined : code === null ? `ended by ${sig}` : `exit ${code}`); });
+    child.on("exit", (code, sig) => { if (why) { kill("SIGKILL"); settle(why); } else settle(code === 0 ? undefined : code === null ? `ended by ${sig}` : `exit ${code}`, code ?? undefined); });
   });
 }

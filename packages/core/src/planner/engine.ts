@@ -16,6 +16,7 @@ import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines, unsureSays } from "./brief.js";
 import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review.js";
+import type { Happened } from "./refused.js";
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
@@ -168,13 +169,13 @@ export function createPlannerEngine(deps: EngineDeps) {
   const captainOf = (t: PlannerTask) => { const p = parentOf(t); return p && !hasEnded(p) ? p : undefined; };
   const reportsTo = (t: PlannerTask): "captain" | "operator" => (captainOf(t) ? "captain" : "operator");
 
-  const log = (t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at = deps.now()) =>
-    store.append({ at, project: t.project, task: t.id, kind, text, by });
-  function save(t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at?: number): void {
+  const log = (t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at = deps.now(), happened?: Happened) =>
+    store.append({ at, project: t.project, task: t.id, kind, text, by, ...happened });
+  function save(t: PlannerTask, kind: PlannerEventKind, text: string, by: PlannerActor, at?: number, happened?: Happened): void {
     t.updatedAt = deps.now();
     if (PROGRESS.has(kind)) delete t.repairs;
     store.put(t);
-    log(t, kind, text, by, at);
+    log(t, kind, text, by, at, happened);
   }
 
   // ── goals ──────────────────────────────────────────────────────────────────
@@ -954,7 +955,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "task.park": {
         if (ended) throw new Error(`${t.id} is ${t.stage}`);
         t.parked = { at: deps.now(), reason: a.reason, by };
-        save(t, "task.parked", `Parked: ${a.reason}`, by);
+        const stopped = t.finishing?.steps.find((s) => s.state === "failed");
+        save(t, "task.parked", `Parked: ${a.reason}`, by, undefined, stopped && { step: stopped.name });
         return { message: `${t.id} is parked: automatic mode leaves it alone until the operator does something with it.`, task: t };
       }
       case "task.tell": {
@@ -1067,7 +1069,7 @@ export function createPlannerEngine(deps: EngineDeps) {
    * when the session said so itself, when there is nobody to tell, or after FIX_TRIES failures in a row. Then its
    * session is told to explain it to them and to change nothing (t65).
    */
-  function stepFailed(t: PlannerTask, s: PlannerRunStep, reason: string, by: PlannerActor, o: { stay?: boolean; files?: string[]; log?: string } = {}): void {
+  function stepFailed(t: PlannerTask, s: PlannerRunStep, reason: string, by: PlannerActor, o: { stay?: boolean; files?: string[]; log?: string; happened?: Happened } = {}): void {
     const n = (t.fixing?.n ?? 0) + 1;
     if (!o.stay && t.holder && n <= FIX_TRIES) { sendBack(t, t.finishing!.phase ?? "done", s.name, reason, o); return; }
     Object.assign(s, { state: "failed", reason, at: deps.now() });
@@ -1082,10 +1084,10 @@ export function createPlannerEngine(deps: EngineDeps) {
       `Change no code now. Explain to the operator in this tab what failed and why it keeps failing, say what you recommend, and name the choices: ${over.choices}. Then end your turn and wait for the answer.`,
       `When they have answered here, write their decision on the card (task.edit: title and text${s.review ? "; for \"let this finding pass\" write which finding stays and that they decided it, as the next review follows the card" : ""}), do what they said and report finished again. The count then starts again.`,
     ].join("\n\n"));
-    save(t, "workflow.failed", `${s.name} failed: ${reason}`, by);
+    save(t, "workflow.failed", `${s.name} failed: ${reason}`, by, undefined, { step: s.name, ...o.happened });
   }
   const PHASE_SAYS = { pre: "Before review", done: "Done", review: "While it waited for you" } as const;
-  function sendBack(t: PlannerTask, phase: NonNullable<PlannerTask["fixing"]>["phase"], step: string, reason: string, o: { files?: string[]; log?: string } = {}): void {
+  function sendBack(t: PlannerTask, phase: NonNullable<PlannerTask["fixing"]>["phase"], step: string, reason: string, o: { files?: string[]; log?: string; happened?: Happened } = {}): void {
     const run = t.finishing;
     const n = (t.fixing?.n ?? 0) + 1;
     // The operator's word stays: they are not asked again for what they already said.
@@ -1103,7 +1105,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       `Solve it in your worktree, then report finished again: the work is checked again and the steps run from the start. If nothing has to change on your side (an outage, for example), just report again. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${t.doneWord ? ` The ${byMode(t.doneWord.by) ? "" : "operator's "}"done" stands: when the steps passed, Done goes on by itself. Do not ask for it again.` : ""}`,
       `This is failure ${n} in a row. You solve up to ${FIX_TRIES}; after that the operator decides.`,
     ].join("\n\n"));
-    save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON);
+    save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON, undefined, o.happened);
   }
   const waitingSteps = (steps: PlannerWorkflowStep[]) => steps.map((s) => ({ ...s, state: "waiting" as const }));
   /** t35: all steps before review; for an unsure card only the review, and later the ones that were left out. */
@@ -2193,11 +2195,11 @@ export function createPlannerEngine(deps: EngineDeps) {
       internal.prState(project, id, state, draft);
     },
     /** The local gate refused a finished report: the card says what is missing, where the operator would look for it. */
-    refused(project: string, id: string, text: string): void {
+    refused(project: string, id: string, text: string, happened?: Happened): void {
       change(project, id, (t) => {
         if (hasEnded(t) || t.gate?.text === text) return;
         t.gate = { text, at: deps.now() };
-        save(t, "report.refused", `The local gate refused the report: ${text.replace(/\s+/g, " ")}`, DAEMON);
+        save(t, "report.refused", `The local gate refused the report: ${text.replace(/\s+/g, " ")}`, DAEMON, undefined, happened);
       });
     },
     /** Its pull request, with exactly the checked commit, is in already: nothing is left to run. */
@@ -2208,8 +2210,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "workflow.step", `${t.finishing.phase === "pre" ? "Before review" : "Done workflow"}: nothing to run, ${why}`, DAEMON);
       });
     },
-    /** `stay`: its session cannot solve this one; `files`: what conflicts with the base; `log`: all the step printed. */
-    workflowFailed(project: string, id: string, run: number, name: string, reason: string, o: { stay?: boolean; files?: string[]; log?: string } = {}): void {
+    /** `stay`: its session cannot solve this one; `files`: what conflicts with the base; `log`: all the step printed; `happened`: did it say no, or break. */
+    workflowFailed(project: string, id: string, run: number, name: string, reason: string, o: { stay?: boolean; files?: string[]; log?: string; happened?: Happened } = {}): void {
       change(project, id, (t) => {
         const s = t.finishing?.at === run ? t.finishing.steps.find((x) => x.name === name && x.state !== "ok") : undefined;
         if (s && s.state !== "failed") stepFailed(t, s, reason, DAEMON, o);
@@ -2235,10 +2237,10 @@ export function createPlannerEngine(deps: EngineDeps) {
       return "done";
     },
     /** The base moved under work that waits for the operator: its session merges it in before anybody says done. */
-    conflicted(project: string, id: string, base: string, reason: string, files: string[]): boolean {
+    conflicted(project: string, id: string, base: string, reason: string, files: string[], happened?: Happened): boolean {
       const t = store.get(project, id);
       if (!t || hasEnded(t) || !t.finished || t.finishing || t.more || !t.holder || (t.fixing?.n ?? 0) >= FIX_TRIES) return false;
-      sendBack(t, "review", `it conflicts with ${base} now`, reason, { files });
+      sendBack(t, "review", `it conflicts with ${base} now`, reason, { files, ...(happened ? { happened } : {}) });
       return true;
     },
     /** A message waits for a session that is closed: the runtime reopens it. */

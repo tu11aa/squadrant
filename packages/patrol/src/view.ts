@@ -12,6 +12,8 @@ export interface PatrolStatus {
   offline?: true;
   open: number;
   seen: number;
+  /** No fault: the same refusal on many cards. */
+  look: number;
   /** The modules of squadrant with their open faults. */
   areas: { area: FaultArea; open: number }[];
 }
@@ -22,7 +24,7 @@ export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: 
   return {
     on: o.on, everyMinutes: o.everyMinutes,
     ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}), ...(state?.offline ? { offline: true as const } : {}),
-    open: open.length, seen: o.faults.filter((f) => f.state === "seen").length,
+    open: open.length, seen: o.faults.filter((f) => f.state === "seen").length, look: o.faults.filter((f) => f.state === "look").length,
     areas: FAULT_AREAS.map((area) => ({ area, open: open.filter((f) => f.area === area).length })),
   };
 }

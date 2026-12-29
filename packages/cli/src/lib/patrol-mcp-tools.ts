@@ -23,7 +23,7 @@ export function createPatrolTools(role: PatrolMcpRole, deps?: PatrolDeps) {
   return [
     {
       name: "patrol_status", project: "none" as const,
-      description: "Faults of squadrant itself, as Patrol collects them: state, open faults, a search, or one fault with its evidence. Same as `squadrant patrol status|list|show`.",
+      description: "Faults of squadrant itself, as Patrol collects them: state, open faults, what is worth a look, a search, or one fault with its evidence. Same as `squadrant patrol status|list|show`.",
       fields: {
         fault: { type: "string" as const, description: "One fault, e.g. f-1a2b3c4d5e." },
         search: { type: "string" as const, description: "Search all days, newest 50." },

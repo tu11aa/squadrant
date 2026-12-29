@@ -29,7 +29,9 @@ It fails, even when it works, if: a quiet day costs tokens; Patrol goes down wit
 
 `reportFault` in `shared` writes one file into the inbox. It needs no daemon and never throws. Each run reads the inbox, the planner's failure events, the incidents and new lines of the daemon log, asks whether the daemon answers, and every 30 minutes looks for hanging work.
 
-Not a fault: the machine asleep or offline, the model API, rate limits, a feature that is off, a wrong argument, a red test. A crash, a lost message, a lost report or a failed step counts at once; anything else at the third time within 24 hours. A fingerprint (module, kind of error, place in the code, without ids, paths and numbers) keeps one record per problem.
+Not a fault: the machine asleep or offline, the model API, rate limits, a feature that is off, a wrong argument, a red test. A crash, a lost message, a lost report, a step that broke or a card that is stuck counts at once; anything else at the third time within 24 hours. A fingerprint (module, kind of error, place in the code, without ids, paths and numbers) keeps one record per problem.
+
+A gate or a step that says no to the work is no fault: its session solves it, and it stays in the card's history (2026-12-30). A fault is a card that is stuck or that automatic mode parked, a failure its session never heard of, and a step that breaks by itself. The daemon says on the event whether a step said no or broke, because only the place where it happens knows; a list of words in Patrol was wrong both ways. The same refusal on 3 different cards within 7 days is "worth a look", a state of its own: it points at our instructions or the gate.
 
 ## Keeping squadrant running
 

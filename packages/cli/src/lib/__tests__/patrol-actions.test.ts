@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { PlannerActor, SquadrantConfig } from "@squadrant/shared";
 import { createFaults } from "@squadrant/patrol";
-import { patrolAct, patrolList, patrolShow, patrolState, type PatrolDeps } from "../patrol-actions.js";
+import { faultLine, patrolAct, patrolList, patrolShow, patrolState, statusLines, type PatrolDeps } from "../patrol-actions.js";
 import { createPatrolTools } from "../patrol-mcp-tools.js";
 
 const OP: PlannerActor = { role: "operator", via: "cli" };
@@ -36,6 +36,12 @@ beforeEach(() => {
 const titles = (by: PlannerActor, project?: string) => patrolList({}, { by, project }, d).map((f) => f.title).sort();
 
 describe("what a reader sees", () => {
+  it("what is worth a look stands apart from the open faults (t81)", () => {
+    expect(statusLines(patrolState(d, { by: OP }))).toContain("3 open faults, 0 seen. By module");
+    createFaults(root).add({ at: now, area: "done-steps", what: "the same refusal on many cards: No live check", project: "alpha", look: true });
+    expect(statusLines(patrolState(d, { by: OP }))).toContain("3 open faults, 0 seen, 1 worth a look. By module: daemon 1, crews 1, hooks 1.");
+    expect(patrolList({ state: "look" }, { by: OP }, d).map(faultLine)).toEqual([expect.stringMatching(/done-steps +worth a look +1× .*the same refusal on many cards: No live check/)]);
+  });
   it("the operator: everything", () => {
     expect(titles(OP)).toEqual(["alpha hook failed", "secret crew of beta hung", "sweep failed"]);
   });

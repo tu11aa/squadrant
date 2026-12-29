@@ -395,6 +395,12 @@ export interface PlannerEvent {
   /** One plain sentence. */
   text: string;
   by: PlannerActor;
+  /** A failure (t81): the step it was in. */
+  step?: string;
+  /** What broke by itself, in words: a time limit, a crash, a tool that did not run. */
+  broke?: string;
+  /** What said no to the work, one entry per thing, without details. */
+  said?: string[];
 }
 
 export type PlannerEventKind =
