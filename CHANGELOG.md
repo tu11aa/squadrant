@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-29
+
+squadrant now collects its own faults and keeps the daemon running (Patrol), a card shows every ticket on it, and Automatic mode checks more before it moves on.
+
+**Upgrade:** run `squadrant update`. A commander and captains that are already open keep their old instructions until you restart them. Reload an open dashboard tab by hand once; after this it reloads by itself.
+
+**Changed behaviour:**
+
+- **Patrol is now a switch of its own, on by default** (`squadrant patrol off`, or `defaults.patrol: "off"`), and no longer a planner mode. A project on the mode "Patrol" reads as Manual. Automatic needs Patrol on. On macOS it installs a launchd job, `com.squadrant.patrol`, that runs every minute and restarts a silent daemon.
+- The daemon now runs at normal CPU priority under launchd.
+- An open goal that is already in the run with all cards done gets its live check at the first tick after the update.
+
+### Added
+
+- **Patrol** collects every fault of squadrant once, with its evidence: `squadrant patrol`, the MCP tools `patrol_status` and `patrol_do`, and a Patrol tab in the dashboard. It heals no fault yet (#1383).
+- **Cards and tickets:** `squadrant task find` looks for cards and GitHub issues before a card is made, a card shows every ticket on it, and `task merge` makes one card of two (#1374).
+- **`squadrant update --develop`** builds and installs the newest develop without a release, and goes back by itself if it fails (#1377).
+- **Automatic checks more:** a fresh agent reads a plan before it is accepted, a finished goal gets one live check, and the goal shows whether the work is merged, in a build and running on this machine. Only you mark a goal reached (#1382).
+- **Goal codes and a goal drawer** on the Planner tab, with live check reports one click away (#1388).
+- **The run report** shows failed steps, send-backs and the cards sessions filed, lists only its own goals and keeps 30 days of runs (#1380, #1387).
+
+### Changed
+
+- **A waiting card follows more work** typed into its session, and a card put back in the backlog closes its session (#1372).
+- **A failing step stops at the fourth try** and tells you. A later review reads only what changed, and a large diff is split between agents instead of cut (#1384).
+- **The review names its model**, and every try of a step keeps its own log (#1381).
+- **An unfinished side session is resumed by itself only once** (#1389).
+
+### Fixed
+
+- A busy machine no longer makes the daemon look down (#1378).
+- An open dashboard tab loads the newer build after an update, on every tab (#1370, #1386, #1390, #1391).
+- A captain is no longer asked for a report while its crew is called stalled (#1369).
+
+### Known limits
+
+- Patrol's run is a launchd job, so it works on macOS only.
+- Typed text moves a waiting card only for Claude sessions; for other agents use "Send back".
+
 ## [0.49.0] - 2026-12-27
 
 The planner can now work while you are away. A project has a mode: Manual, Patrol or Automatic. Manual is the default and changes nothing.
