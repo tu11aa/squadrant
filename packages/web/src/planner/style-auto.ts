@@ -74,5 +74,5 @@ h2+.fr,.rgoal+.fr{border-top:0}.fr:hover:not(:disabled) .t{color:var(--accent)}.
 .rgoal{font:650 13.5px var(--round);color:var(--ink2);margin:12px 0 2px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
 .rg{border-top:1px solid var(--line);margin-top:18px;padding-top:6px}.rg .rgoal{font-size:16px;color:var(--ink)}
 .offb{border:1px dashed var(--line);border-radius:14px;padding:30px;text-align:center;color:var(--ink2)}
-@media (max-width:860px){.fr{grid-template-columns:38px minmax(0,1fr)}.fr .when{grid-column:2;text-align:left}.fr .when br{display:none}.wait{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:860px){.fr{grid-template-columns:38px minmax(0,1fr)}.fr .when{grid-column:2;text-align:left}.wait{grid-template-columns:minmax(0,1fr)}}
 `;

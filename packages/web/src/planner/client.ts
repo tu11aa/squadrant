@@ -13,6 +13,9 @@ if(!seen.base){seen.base=Date.now();store('sq-planner-seen',seen);}
 var S={now:Date.now(),fresh:{},changed:{},menu:null,goal:null,open:null,stack:[],tab:'docs',full:{},whole:false,form:null,drafts:{},dialogs:{},modal:null,draft:null,plans:{},
   q:'',butler:false,bp:null,logOpen:false,logf:'all',logSeen:seen,back:false,btab:'goals',hf:'all',looseOpen:false,dropOpen:false,ending:null,merging:null,reaching:null,addg:null,gop:null,gadd:null,gd:{},anim:0,drag:null,
   view:'board',setp:null,sets:{},setErr:'',refused:null,addrun:false,planOf:null,yaml:{},reports:{},rq:'',rwhen:'week',rfrom:'',rto:'',run:0,runs:{}};
+// A reload for a newer build keeps the view and the report's dates; the dashboard around this page calls sqKeep before its own.
+try{Object.assign(S,JSON.parse(sessionStorage.getItem('sq-planner-at')));sessionStorage.removeItem('sq-planner-at');}catch(e){} // storage off: the reload lands on the board
+globalThis.sqKeep=function(){try{sessionStorage.setItem('sq-planner-at',JSON.stringify({view:S.view,rwhen:S.rwhen,rfrom:S.rfrom,rto:S.rto}));}catch(e){}}; // storage off: as above
 function saveView(){store('sq-planner-view',V);}
 function goalKey(g){return g.scope+'/'+g.id;}
 function goalAt(k){return M.board.goals.filter(function(g){return goalKey(g)===k;})[0];}
@@ -52,7 +55,7 @@ function groupSeg(){return '<div class="seg" role="group" aria-label="Project gr
 function render(){
   // The browser cancels a drag whose card is redrawn.
   if(S.drag)return;
-  if(stale&&!held()){location.reload();return;}
+  if(stale&&!held()){sqKeep();location.reload();return;}
   S.now=Date.now();
   if(!M){draw(pl,'<div class="later"><h2>The board cannot be read</h2><p>'+esc(down||'Asking the daemon.')+'</p></div>');return;}
   if(!M.groups.length){draw(pl,'<div class="later"><h2>No board yet</h2><p>No project runs the commander. Switch one on in a terminal: squadrant commander on &lt;project&gt;</p></div>');draw(layer,'');return;}
@@ -99,7 +102,7 @@ function toast(m,bad,undo){toastEl.textContent=/^g\d/.test(m)?m:m.charAt(0).toUp
 // ── reading ──
 function get(path){return fetch(path,{cache:'no-store'}).then(function(r){return r.ok?r.json():r.text().then(function(t){throw new Error(t||'The dashboard answered '+r.status);});},function(){throw new Error('The dashboard does not answer');});}
 /** A reload would lose this. */
-function held(){return !!(S.open||S.modal||S.draft||S.form||S.addg||S.gop||S.ending||S.merging||S.reaching||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen||S.butler||S.menu||S.q||S.view!=='board')||
+function held(){return !!(S.open||S.modal||S.draft||S.form||S.addg||S.gop||S.ending||S.merging||S.reaching||S.planOf||S.logOpen||S.back||S.looseOpen||S.dropOpen||S.butler||S.menu||S.q||S.rq||S.run||S.view==='settings')||
   Object.keys(S.plans).length>0||M&&M.board.goals.some(goalDirty)||Object.keys(running).length>0||Object.keys(S.drafts).some(function(k){return S.drafts[k].trim();})||Object.keys(S.yaml).some(function(p){return S.yaml[p].text!==null;});}
 // The dashboard around this page asks before it reloads the whole of it.
 globalThis.sqHeld=held;
@@ -401,5 +404,5 @@ document.addEventListener('drop',function(e){var d=S.drag,t=e.target;if(!d||!t.c
   // A move that is not allowed goes to the door too: its refusal names the ones that are.
   if(col&&columnOf(M,c,V)!==col.getAttribute('data-col'))move(c,col.getAttribute('data-col'));});
 
-take(JSON.parse(document.getElementById('data').textContent));render();
+take(JSON.parse(document.getElementById('data').textContent));render();readReport();
 `;
