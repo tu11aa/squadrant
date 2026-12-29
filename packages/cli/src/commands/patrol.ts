@@ -44,7 +44,7 @@ patrolCommand.command("status").description("The switch, the last run and the mo
   print(o, s, statusLines(s));
 });
 patrolCommand.command("list").description("Open faults, and the closed ones of a range of days (today; 30 days at most)")
-  .option("--from <day>", "YYYY-MM-DD").option("--to <day>", "YYYY-MM-DD").option("--search <text>", "all days, newest 50").option("--state <state>", "open, closed, seen, fault, repaired or ignored")
+  .option("--from <day>", "YYYY-MM-DD").option("--to <day>", "YYYY-MM-DD").option("--search <text>", "all days, newest 50").option("--state <state>", "open, closed, seen, fault, look, repaired or ignored")
   .option(...JSON_OPT)
   .action((o: Opts) => {
     const list = patrolList({ ...(o.from ? { from: o.from } : {}), ...(o.to ? { to: o.to } : {}), ...(o.search ? { search: o.search } : {}), ...(o.state ? { state: o.state as never } : {}) }, who(o), deps());

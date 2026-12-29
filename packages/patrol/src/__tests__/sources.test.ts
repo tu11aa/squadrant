@@ -18,7 +18,7 @@ const add = (file: string, ...lines: string[]) => { fs.mkdirSync(path.dirname(fi
 const events = () => path.join(root, "_planner", "demo", "events.jsonl");
 const incidents = () => path.join(root, "status", "incidents.jsonl");
 const run = (cursors?: Cursors) => collect({ stateRoot: root, daemonLog: log, cursors, now: Date.now(), version: "1.2.3" });
-const event = (kind: string, text: string) => JSON.stringify({ seq: 1, at: 1000, project: "demo", task: "t1", kind, text, by: { role: "daemon" } });
+const event = (kind: string, text: string, more: object = {}) => JSON.stringify({ seq: 1, at: 1000, project: "demo", task: "t1", kind, text, by: { role: "daemon" }, ...more });
 
 describe("collect", () => {
   it("takes each report of the inbox once, and drops a damaged file as a fault of its own", () => {
@@ -41,7 +41,7 @@ describe("collect", () => {
     add(log, "[squadrantd] 2027-01-01T00:00:00.000Z old sweep failed: x");
     const first = run();
     expect(first.seen).toEqual([]);
-    add(events(), event("workflow.failed", "Merge failed: ended by SIGKILL"), event("task.done", "done"), event("message.not-delivered", "a message was not delivered"));
+    add(events(), event("workflow.sent-back", "Done: Merge failed: ended by SIGKILL", { step: "Merge", broke: "ended by SIGKILL" }), event("task.done", "done"), event("message.not-delivered", "a message was not delivered"));
     add(log, "[squadrantd] 2027-01-02T00:00:00.000Z sweep started", "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: boom");
     const next = run(first.cursors);
     expect(next.seen.map((s) => [s.entry.area, s.entry.what, !!s.entry.first])).toEqual([
@@ -55,25 +55,59 @@ describe("collect", () => {
     expect(run(next.cursors).seen).toEqual([]);
   });
 
-  it("a step that broke is a fault at once; a step that said no to the work is none", () => {
+  it("a step or the gate that said no is no fault, whatever its words; it is only counted (t81)", () => {
     const first = run();
     add(events(),
-      event("workflow.sent-back", 'Before review: Review by a fresh agent failed: exit 1: - a.ts:1: wrong / Review failed, 1 finding. Most serious: a.ts:1: wrong. captain "x" was told (failure 1 of 3)'),
-      event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: - a.ts:1: wrong / Review failed (by claude, opus), 2 findings. Most serious: a.ts:1: wrong"),
-      event("workflow.sent-back", "Done: Merge to develop failed: exit 1: X Pull request a/b#1 is not mergeable: the merge commit cannot be cleanly created."),
-      event("workflow.sent-back", "Before review: Wait for CI failed: exit 1: error connecting to api.github.com / check your internet connection"),
+      event("workflow.sent-back", 'Before review: Lint failed: exit 1: TypeError in the crash test. captain "x" was told (failure 1 of 3)', { step: "Lint", said: ["Lint: TypeError in the crash test"] }),
+      event("workflow.sent-back", "While it waited for you: it conflicts with develop now failed: It conflicts with develop in: a.ts", { said: ["It conflicts with develop"] }),
+      event("report.refused", "The local gate refused the report: No live check. Run it. No text for the pull request. Write it.", { said: ["No live check", "No text for the pull request"] }),
+      // Of a daemon before this one: nothing says what it was.
       event("workflow.sent-back", "Before review: Wait for CI failed: exit 1: X Some checks were not successful"),
-      event("workflow.failed", "Push the branch failed: there are other commits than the checked one (6a01cf04). Send it back, so that its work is checked again"),
-      event("workflow.failed", "Merge to develop failed: there is no pull request yet, and no text for one was reported."),
-      event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes. captain \"x\" was told (failure 1 of 3)"));
-    expect(run(first.cursors).seen.map((s) => [s.entry.area, !!s.entry.first, s.entry.what.slice(0, 80)])).toEqual([
-      ["done-steps", true, "Review by a fresh agent failed: exit 1: claude did not answer in 15 minutes".slice(0, 80)],
+      event("report.refused", "The local gate refused the report: No live check."));
+    const r = run(first.cursors);
+    expect(r.seen).toEqual([]);
+    expect(r.refusals.map((x) => [x.said, x.project, x.task, x.at])).toEqual(["Lint: TypeError in the crash test", "It conflicts with develop", "No live check", "No text for the pull request"].map((said) => [said, "demo", "t1", 1000]));
+  });
+  it("a step or the gate that broke by itself is a fault at once, though its session goes on", () => {
+    const first = run();
+    add(events(),
+      event("workflow.sent-back", 'Before review: Wait for CI failed: not done after 30 min. captain "x" was told (failure 1 of 3)', { step: "Wait for CI", broke: "not done after 30 min" }),
+      event("report.refused", "The local gate refused the report: No live check. GitHub could not say how it stands (bad token). Try again in a moment.", { broke: "GitHub could not say how it stands (bad token). Try again in a moment.", said: ["No live check"] }));
+    const r = run(first.cursors);
+    expect(r.seen.map((s) => [s.entry.area, !!s.entry.first, s.entry.what])).toEqual([
+      ["done-steps", true, "Wait for CI failed: not done after 30 min"],
+      ["done-steps", true, "The local gate could not check the work: GitHub could not say how it stands (bad token). Try again in a moment."],
     ]);
+    expect(r.refusals.map((x) => x.said)).toEqual(["No live check"]);
+  });
+  it("the model API, the network or GitHub away broke nothing of ours", () => {
+    const first = run();
+    add(events(), ...["exit 1: The review was not made: claude did not answer: API Error: 529 busy", "exit 128: fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com"].map((broke) => event("workflow.sent-back", "x", { step: "Push", broke })));
+    expect(run(first.cursors)).toMatchObject({ seen: [], refusals: [] });
+  });
+  it("steps that stopped leave a card that is stuck: a fault, also when the last one only said no", () => {
+    const first = run();
+    add(events(), event("workflow.failed", "Review by a fresh agent failed: exit 1: Review failed, 1 finding. Most serious: a.ts:1: wrong", { task: "t63", step: "Review by a fresh agent", said: ["Review by a fresh agent: Review failed, 1 finding"] }));
+    expect(run(first.cursors).seen).toMatchObject([{
+      entry: { area: "done-steps", what: "a card is stuck: Review by a fresh agent did not pass", project: "demo", task: "t63", first: true },
+      lines: ["card t63: Review by a fresh agent failed: exit 1: Review failed, 1 finding. Most serious: a.ts:1: wrong"],
+    }]);
+  });
+  it("a card automatic mode parks is a fault; one a person parks, one listed as stuck or as hanging is not", () => {
+    const first = run();
+    const automatic = { by: { role: "daemon", via: "automatic" } };
+    add(events(),
+      event("task.parked", "Parked: may I delete the table?", automatic),
+      event("task.parked", "Parked: Lint failed: exit 1", { ...automatic, step: "Lint" }),
+      event("task.parked", "Parked: a dialog is open", { by: { role: "daemon", via: "patrol" } }),
+      event("task.parked", "Parked: later", { by: { role: "commander" } }),
+      event("task.parked", "Parked: later", { by: { role: "operator", via: "board" } }));
+    expect(run(first.cursors).seen.map((s) => [s.entry.area, !!s.entry.first, s.entry.what, s.entry.task])).toEqual([["planner", true, "a card was parked: may I delete the table?", "t1"]]);
   });
   it("judges what it read by its words, but never a lost message or what was reported", () => {
     const first = run();
     reportFault({ area: "daemon", what: "the daemon crashed: uncaughtException", error: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET", syscall: "read" }), first: true }, { stateRoot: root });
-    add(events(), event("workflow.sent-back", "Before review: Review by a fresh agent failed: exit 1: claude did not answer: API Error: 529 busy"), event("message.not-delivered", "Message (note) not delivered: 'Fix the rate limit' is closed"));
+    add(events(), event("setup.failed", "Starting its session failed: API Error: 529 busy"), event("message.not-delivered", "Message (note) not delivered: 'Fix the rate limit' is closed"));
     add(log, "[squadrantd] 2027-01-02T00:00:01.000Z sweep failed: connect ETIMEDOUT");
     expect(run(first.cursors).seen.map((s) => s.entry.area)).toEqual(["daemon", "messages"]);
   });
@@ -93,14 +127,6 @@ describe("collect", () => {
     const first = run();
     add(events(), event("plan.reviewed", "Plan reviewed (claude): turned down 1 times. Last: it forgets the tests"), event("plan.reviewed", "Plan reviewed (claude): no answer (try 1 of 3): the agent did not answer in the form it was asked for"));
     expect(run(first.cursors).seen.map((s) => [s.entry.area, s.entry.what])).toEqual([["done-steps", "Plan reviewed (claude): no answer (try 1 of 3): the agent did not answer in the form it was asked for"]]);
-  });
-  it("a step that breaks again and again is one fault, sent back or stopped", () => {
-    const first = run();
-    add(events(),
-      event("workflow.sent-back", 'Before review: Review by a fresh agent failed: exit 1: The review was not made: x. captain "a.b" was told (failure 1 of 3)'),
-      event("workflow.sent-back", 'Done: Review by a fresh agent failed: exit 1: The review was not made: x. crew "c" was told (failure 2 of 3)'),
-      event("workflow.failed", "Review by a fresh agent failed: exit 1: The review was not made: x"));
-    expect([...new Set(run(first.cursors).seen.map((s) => s.entry.what))]).toEqual(["Review by a fresh agent failed: exit 1: The review was not made: x"]);
   });
   it("a tab somebody closed is no fault; a line of the log is marked as raw", () => {
     const first = run();

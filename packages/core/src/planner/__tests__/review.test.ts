@@ -1,7 +1,6 @@
 // t35: what the fresh reviewer is asked, and what its answer does to the step.
-import { WORK_SAID_NO } from "@squadrant/patrol";
 import { describe, expect, it } from "vitest";
-import { answerText, reviewedBy, reviewerFor, reviewPrompt, reviewResult, splitDiff } from "../review.js";
+import { answerText, NOT_MADE, reviewedBy, reviewerFor, reviewPrompt, reviewResult, splitDiff } from "../review.js";
 
 /** What the daemon keeps of it, and what the session reads. */
 const kept = (out: string) => (JSON.parse(out.split("\n")[0]) as { taskReview: { card: string; findings: string[]; notes: string } }).taskReview;
@@ -134,9 +133,9 @@ describe("who reviews", () => {
 });
 
 describe("the review's answer and Patrol", () => {
-  it("findings are no fault of squadrant; a review that was not made is one", () => {
+  it("findings are a refusal; only a review that was not made says so, as the step then broke (t81)", () => {
     const by = "claude claude-opus-5.6";
-    expect(reviewResult(["VERDICT: FAIL\n- a.ts:1: wrong"], by).out).toMatch(WORK_SAID_NO);
-    expect(reviewResult(["I looked at it."], by).out).not.toMatch(WORK_SAID_NO);
+    expect(reviewResult(["VERDICT: FAIL\n- a.ts:1: wrong"], by).out).not.toContain(NOT_MADE);
+    expect(reviewResult(["I looked at it."], by).out).toContain(NOT_MADE);
   });
 });

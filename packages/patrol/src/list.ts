@@ -14,7 +14,7 @@ export interface ListQuery {
   state?: FaultState | "open" | "closed";
 }
 
-export const isOpen = (f: Pick<Fault, "state">): boolean => f.state === "seen" || f.state === "fault";
+export const isOpen = (f: Pick<Fault, "state">): boolean => f.state === "seen" || f.state === "fault" || f.state === "look";
 
 const DAY = /^(\d{4})-(\d\d)-(\d\d)$/;
 function dayStart(day: string): Date {

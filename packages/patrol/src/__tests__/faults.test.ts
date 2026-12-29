@@ -70,6 +70,27 @@ describe("counting", () => {
   });
 });
 
+describe("worth a look (t81)", () => {
+  const look = (at = NOW) => line({ at, area: "done-steps", what: "the same refusal on many cards: No live check", look: true });
+  it("never becomes a fault, however often", () => {
+    for (let i = 0; i < 5; i++) faults.add(look(NOW + i));
+    expect(faults.all()).toMatchObject([{ state: "look", count: 5 }]);
+  });
+  it("comes back as worth a look when it was ignored and got worse", () => {
+    const { id } = faults.add(look());
+    faults.ignore(id, "known", "operator", NOW);
+    for (let i = 1; i < 3; i++) expect(faults.add(look(NOW + i)).state).toBe("ignored");
+    expect(faults.add(look(NOW + 3)).state).toBe("look");
+  });
+  it("is in the list with what is open, whatever its day, and can be asked for alone", () => {
+    faults.add(look(NOW - 5 * DAY));
+    faults.add(crash());
+    expect(listRange(faults.all(), {}, NOW).map((f) => f.state)).toEqual(["fault", "look"]);
+    expect(listRange(faults.all(), { state: "look" }, NOW)).toHaveLength(1);
+    expect(listRange(faults.all(), { state: "closed" }, NOW)).toEqual([]);
+  });
+});
+
 describe("notAFault, for text that was read", () => {
   it("sleep, offline, the model API, a rate limit, a feature that is off, a wrong argument, a red test", () => {
     for (const text of [

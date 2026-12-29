@@ -29,7 +29,7 @@ svg{flex:none}
 .parts{display:flex;flex-wrap:wrap;gap:8px}
 .part{display:inline-flex;gap:7px;align-items:center;border:1px solid var(--line);background:var(--s1);border-radius:999px;padding:5px 12px 5px 10px;font-size:13px}
 .part i{width:9px;height:9px;border-radius:50%;background:var(--c)}.part small{color:var(--ink2)}
-.g{--c:var(--good)}.w{--c:var(--warn)}.o{--c:var(--ink3)}.gr{--c:var(--f-records)}
+.g{--c:var(--good)}.w{--c:var(--warn)}.o{--c:var(--ink3)}.gr{--c:var(--f-records)}.l{--c:var(--accent)}
 .fbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .find{display:flex;gap:8px;align-items:center;border:1px solid var(--line);background:var(--s1);border-radius:10px;padding:0 11px;flex:0 1 380px;color:var(--ink3)}
 .find input{border:0;outline:0;background:none;color:var(--ink);padding:8px 0;flex:1;min-width:0}.find:focus-within{border-color:var(--accent)}

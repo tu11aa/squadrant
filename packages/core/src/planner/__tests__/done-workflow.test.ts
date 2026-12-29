@@ -20,13 +20,13 @@ function setup(steps?: string) {
   const file = join(dir, "docs/alpha/done.yaml");
   const workflow = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(file, y); };
   if (steps) workflow(steps);
-  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined, deaf: false };
+  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined, prBroke: "", deaf: false };
   const host = {
     start: async () => {}, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string, m?: string) => { s.calls.push(`resume ${t}: ${m ?? ""}`); s.activity[taskPaneKey(p, t)] = "busy"; },
     deliver: async (_p: string, t: string, _f: string, m: string) => { if (s.deaf) throw new Error("nobody listens"); s.calls.push(`deliver ${t}: ${m}`); },
     end: async (p: string, t: string) => { s.calls.push(`end ${t}`); s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; },
-    prState: async () => s.pr?.state, prOf: async () => (s.pr ? { url: s.pr.url, state: s.pr.state, draft: !!(s as { draft?: boolean }).draft } : undefined), prFacts: async () => s.pr,
+    prState: async () => s.pr?.state, prOf: async () => (s.pr ? { url: s.pr.url, state: s.pr.state, draft: !!(s as { draft?: boolean }).draft } : undefined), prFacts: async () => { if (s.prBroke) throw new Error(s.prBroke); return s.pr; },
   } as unknown as PlannerHost;
   const config = { projects: { alpha: { path: root, captainName: "c", commander: true } }, defaults: {} } as unknown as SquadrantConfig;
   const make = () => createPlanner({
@@ -846,5 +846,45 @@ describe("asking about Done", () => {
     const x = setup(HANG); x.s.activity["captain:alpha"] = "idle";
     await x.tick(61_000);
     expect(x.s.commander).toEqual([]);
+  });
+});
+
+describe("the history says if a step said no or broke (t81)", () => {
+  const facts = (x: ReturnType<typeof setup>, kind: string) => x.w.planner.events("alpha", { task: "t1" }).filter((e) => e.kind === kind).map(({ step, broke, said }) => ({ ...(step ? { step } : {}), ...(broke ? { broke } : {}), ...(said ? { said } : {}) }));
+  it("a step that said no, sent back three times and then stopped", async () => {
+    const x = setup("pre-done:\n  - name: Lint\n    run: echo 2 rules broken; exit 1\n"); await x.work(); await x.report();
+    await x.stuck();
+    const no = { step: "Lint", said: ["Lint: 2 rules broken"] };
+    expect(facts(x, "workflow.sent-back")).toEqual([no, no, no]);
+    expect(facts(x, "workflow.failed")).toEqual([no]);
+  });
+  it("a step that ran out of time", async () => {
+    const x = setup("pre-done:\n  - name: Wait for CI\n    run: sleep 30\n    timeout: 1s\n"); await x.work(); await x.report();
+    await x.sentBack();
+    expect(facts(x, "workflow.sent-back")).toEqual([{ step: "Wait for CI", broke: "not done after 1 s" }]);
+  });
+  it("GitHub that did not answer before the first step", async () => {
+    const x = setup("pre-done:\n  - name: Push\n    run: \"true\"\n"); await x.work();
+    x.s.prBroke = "GitHub could not say how the pull request stands (bad token)";
+    await x.report(); await x.sentBack();
+    expect(facts(x, "workflow.sent-back")).toEqual([{ step: "Push", broke: "GitHub could not say how the pull request stands (bad token)" }]);
+  });
+  it("commits nobody checked, and a conflict, are refusals", async () => {
+    const x = setup("pre-done:\n  - name: Push\n    run: \"true\"\n"); await x.work();
+    writeFileSync(join(x.root, "f"), "base"); x.git(x.root, "add", "-A");
+    await x.report();
+    x.git(x.root, "commit", "-qm", "someone else");
+    await x.until(() => facts(x, "workflow.sent-back").length === 1);
+    expect(facts(x, "workflow.sent-back")).toEqual([{ step: "Push", said: ["It conflicts with develop"] }]);
+  });
+  it("a report the gate refused", async () => {
+    const x = setup(HANG); await x.work();
+    await expect(x.act({ type: "report.finished", id: "t1", note: "n" }, x.cap())).rejects.toThrow("No live check");
+    expect(facts(x, "report.refused")).toEqual([{ said: ["No live check", "No text for the pull request"] }]);
+  });
+  it("a card that is parked while it stands at a stopped step names the step", async () => {
+    const x = setup("pre-done:\n  - name: Lint\n    run: exit 1\n"); await x.work(); await x.report(); await x.stuck();
+    await x.act({ type: "task.park", id: "t1", reason: "it stopped" });
+    expect(facts(x, "task.parked")).toEqual([{ step: "Lint" }]);
   });
 });

@@ -24,7 +24,7 @@ import { keptOf } from "./review.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
-import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
+import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
@@ -33,6 +33,7 @@ import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, wit
 import { statusText } from "./status-text.js";
 import { ticketsOf } from "./tickets.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
+import { headline, Refused, whatHappened } from "./refused.js";
 import { endLeftover, loadWorkflow, markAsked, runCommand } from "./workflow.js";
 import { readSideRecord } from "../side-session.js";
 
@@ -139,8 +140,8 @@ const PR_EVERY_MS = 5 * 60_000;
 /** t57: a little over what the reviewer itself has, so that it says why it stopped. */
 const PLAN_REVIEW_MS = 20 * 60_000;
 /** The base and the branch changed the same files: no step may run on that. */
-class Conflicted extends Error {
-  constructor(base: string, readonly conflict: Conflict) { super(conflictSays(base, conflict)); }
+class Conflicted extends Refused {
+  constructor(base: string, readonly conflict: Conflict) { const says = conflictSays(base, conflict); super(says, [headline(says)]); }
 }
 /** #1320: a smaller context is not worth a compact. */
 export const ROLL_FROM_TOKENS = 100_000;
@@ -769,14 +770,14 @@ export function createPlanner(deps: PlannerDeps) {
         // The card's own word on its pull request can be old, or about another one: GitHub is asked about this branch.
         const pr = await facts();
         if (pr?.state === "merged" && pr.head === c.sha) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this commit`); return; }
-        if (pr?.state !== "open" && !c.prText) throw new Error("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again");
+        if (pr?.state !== "open" && !c.prText) throw new Refused("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again", ["there is no pull request yet"]);
         // The base may have moved since the work was checked: found here, nothing is pushed or merged on top of it.
         const conflict = c.base ? await conflictOf(c.cwd, c.base) : undefined;
         if (conflict) throw new Conflicted(c.base!, conflict);
       }
       // A session step may commit; everything else that was checked must still hold, before every step.
       const moved = s.reported ? undefined : await movedSince(c, { commits: run.steps.slice(0, i).some((x) => x.session) });
-      if (moved) throw new Error(`${moved}. Send it back, so that its work is checked again`);
+      if (moved) { const says = `${moved}. Send it back, so that its work is checked again`; throw moved === UNREAD ? new Error(says) : new Refused(says, [moved]); }
       if (stop.signal.aborted) return;
       // Only now: a session is told of its step when this is written.
       if (s.state === "waiting") internal.workflowStep(project, id, run.at, s.name, "running");
@@ -807,7 +808,8 @@ export function createPlanner(deps: PlannerDeps) {
       const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => undefined) : undefined;
       if (stop.signal.aborted) return;
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
-      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
+      const happened = conflict ? { step: s.name, said: [headline(conflictSays(c!.base!, conflict))] } : whatHappened(e, s.name);
+      internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { happened, ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
       const now = store.get(project, id);
       if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
       if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
@@ -854,11 +856,11 @@ export function createPlanner(deps: PlannerDeps) {
   async function gate(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     try {
       const stale = engine.notEdited(t);
-      const check = await checkWork(t, claim).catch((e: unknown) => { throw stale && e instanceof NotFinished ? new NotFinished([stale, ...e.missing]) : e; });
+      const check = await checkWork(t, claim).catch((e: unknown) => { throw stale && e instanceof NotFinished ? new NotFinished([stale, ...e.missing], e.unread) : e; });
       if (stale) throw new NotFinished([stale]);
       return check;
     } catch (e) {
-      internal.refused(t.project, t.id, e instanceof NotFinished ? e.missing.join(" ") : (e as Error).message);
+      internal.refused(t.project, t.id, e instanceof NotFinished ? e.missing.join(" ") : (e as Error).message, whatHappened(e as Error));
       throw e;
     }
   }
@@ -927,7 +929,7 @@ export function createPlanner(deps: PlannerDeps) {
           // Finished work waits in whatever stage it was reported from: a captain may report before its plan was accepted.
           if (hasEnded(t) || t.finishing || t.more || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
           const conflict = await conflictOf(c.cwd, c.base);
-          if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files)) wake(p, t.id);
+          if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files, { said: [headline(conflictSays(c.base, conflict))] })) wake(p, t.id);
         }
       }
     } finally { checkingConflicts = false; }

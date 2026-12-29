@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { reportFault, _resetReportCapForTest, type TaskRecord } from "@squadrant/shared";
-import { createFaults, readRunState, runPatrol, watchPatrol, type RunDeps } from "../index.js";
+import { createFaults, patrolStatus, readRunState, runPatrol, watchPatrol, type RunDeps } from "../index.js";
 
 const MIN = 60_000;
 let root: string;
@@ -130,6 +130,26 @@ describe("one run", () => {
     await step();
     expect(faults()).toEqual(["planner fault 1", "planner repaired 1"]);
     expect(createFaults(root).all().map((f) => f.title).sort()).toEqual(["a card hangs: a dialog is open", "a card hangs: nothing reported"]);
+  });
+
+  it("the same refusal on three cards is worth a look, over runs; off forgets the count (t81)", async () => {
+    const file = path.join(root, "_planner", "demo", "events.jsonl");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const refused = (task: string) => fs.appendFileSync(file, `${JSON.stringify({ seq: 1, at: now, project: "demo", task, kind: "report.refused", text: "The local gate refused the report: No live check. Run it.", by: { role: "daemon" }, said: ["No live check"] })}\n`);
+    await step();
+    for (const t of ["t1", "t1", "t2"]) { refused(t); await step(); }
+    expect(faults()).toEqual([]);
+    deps.on = () => false; await step(); deps.on = () => true; await step();
+    for (const t of ["t3", "t4"]) { refused(t); await step(); }
+    expect(faults()).toEqual([]);
+    refused("t5"); await step();
+    expect(faults()).toEqual(["done-steps look 3"]);
+    const f = createFaults(root).all()[0];
+    expect(f.title).toBe("the same refusal on many cards: No live check");
+    expect(createFaults(root).evidence(f.id).map((e) => e.task).sort()).toEqual(["t3", "t4", "t5"]);
+    refused("t6"); await step(); await step();
+    expect(faults()).toEqual(["done-steps look 4"]);
+    expect(patrolStatus({ stateRoot: root, on: true, everyMinutes: 30, faults: createFaults(root).all() })).toMatchObject({ open: 0, seen: 0, look: 1 });
   });
 
   it("tells a project's captain of a hung crew, once", async () => {

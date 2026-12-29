@@ -39,6 +39,8 @@ export interface FaultEntry {
   said?: boolean;
   /** A line of a log of the whole machine: it may name any project. */
   raw?: boolean;
+  /** No fault, however often: the same refusal on many cards, which points at our instructions or the gate. */
+  look?: boolean;
 }
 
 export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
@@ -48,8 +50,8 @@ export const patrolOn = (config: SquadrantConfig): boolean => config.defaults.pa
 
 export const isFaultArea = (x: unknown): x is FaultArea => (FAULT_AREAS as readonly unknown[]).includes(x);
 
-/** `seen`: not often enough to count yet. `repaired` (by script) and `ignored` are closed. */
-export type FaultState = "seen" | "fault" | "repaired" | "ignored";
+/** `seen`: not often enough to count yet. `look`: no fault, but worth a look. `repaired` (by script) and `ignored` are closed. */
+export type FaultState = "seen" | "fault" | "look" | "repaired" | "ignored";
 
 /** One distinct problem of squadrant, however often it happened. */
 export interface Fault {
