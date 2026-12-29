@@ -2,12 +2,14 @@
 // the setup steps, and runs the daily work. Sessions are only ever touched through `PlannerHost`.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import {
   isLinkedWorktree, plannerScope, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes } from "@squadrant/shared";
+import type { CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
@@ -24,6 +26,7 @@ import { keptOf } from "./review.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
+import { lookAtFix, ownWords } from "./fault-gate.js";
 import { checkFinished, conflictOf, conflictSays, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
@@ -853,12 +856,22 @@ export function createPlanner(deps: PlannerDeps) {
     });
   }
 
+  /** What no ticket and no fix of Patrol's may contain. A project that has the name of a folder in this repository says nothing private. */
+  async function cleanNames(project: string): Promise<CleanNames> {
+    const all = Object.entries(deps.config().projects).filter(([name]) => name !== project);
+    const own = await ownWords(deps.config().projects[project].path);
+    const names = [...new Set(all.flatMap(([name, p]) => [name, ...(p.group ? [p.group] : [])]))].filter((n) => !own.has(n.toLowerCase()) && n !== deps.config().projects[project].group);
+    return { user: basename(homedir()), names };
+  }
+
   /** The local gate. What it refuses is told to the session, and stands on the card. */
   async function gate(t: PlannerTask, claim: PlannerClaim): Promise<PlannerCheck> {
     try {
       const stale = engine.notEdited(t);
       const check = await checkWork(t, claim).catch((e: unknown) => { throw stale && e instanceof NotFinished ? new NotFinished([stale, ...e.missing], e.unread) : e; });
       if (stale) throw new NotFinished([stale]);
+      // Before the first step that pushes: a fix of Patrol's must leak nothing, and says what of the dangerous list it is.
+      if (t.fault && check.code) check.dangers = await lookAtFix(check, await cleanNames(t.project));
       return check;
     } catch (e) {
       internal.refused(t.project, t.id, e instanceof NotFinished ? e.missing.join(" ") : (e as Error).message, whatHappened(e as Error));

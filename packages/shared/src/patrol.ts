@@ -55,6 +55,11 @@ export const isFaultArea = (x: unknown): x is FaultArea => (FAULT_AREAS as reado
 /** `seen`: not often enough to count yet. `look`: no fault, but worth a look. `repaired` (by script) and `ignored` are closed. */
 export type FaultState = "seen" | "fault" | "look" | "repaired" | "ignored";
 
+/** What a healer says about the cause of a fault. */
+export const FAULT_CAUSES = ["found", "not-found", "not-ours", "no-fault", "fixed-already"] as const;
+export type FaultCause = (typeof FAULT_CAUSES)[number];
+export const isFaultCause = (x: unknown): x is FaultCause => (FAULT_CAUSES as readonly unknown[]).includes(x);
+
 /** One distinct problem of squadrant, however often it happened. */
 export interface Fault {
   id: string;

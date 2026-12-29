@@ -1,6 +1,6 @@
 // t35: what the fresh reviewer is asked, and what its answer does to the step.
 import { describe, expect, it } from "vitest";
-import { answerText, NOT_MADE, reviewedBy, reviewerFor, reviewPrompt, reviewResult, splitDiff } from "../review.js";
+import { answerText, keptOf, NOT_MADE, safeOf, reviewedBy, reviewerFor, reviewPrompt, reviewResult, splitDiff } from "../review.js";
 
 /** What the daemon keeps of it, and what the session reads. */
 const kept = (out: string) => (JSON.parse(out.split("\n")[0]) as { taskReview: { card: string; findings: string[]; notes: string } }).taskReview;
@@ -137,5 +137,27 @@ describe("the review's answer and Patrol", () => {
     const by = "claude claude-opus-5.6";
     expect(reviewResult(["VERDICT: FAIL\n- a.ts:1: wrong"], by).out).not.toContain(NOT_MADE);
     expect(reviewResult(["I looked at it."], by).out).toContain(NOT_MADE);
+  });
+});
+
+describe("a fix that Patrol would merge without a person", () => {
+  const card = { id: "t1", title: "Fault f-1a2b3c4d5e: hooks", text: "x" };
+  it("is held against the dangerous list, and no other work is", () => {
+    const p = reviewPrompt({ card: { ...card, fault: true }, diff: "d", base: "develop", tag: "x" });
+    expect(p).toMatch(/1\. Deletes or rewrites[\s\S]*8\. More than 300[\s\S]*SAFE: yes/);
+    expect(reviewPrompt({ card, diff: "d", base: "develop", tag: "x" })).not.toContain("SAFE:");
+  });
+  it("reads the answer, and takes the last one", () => {
+    expect(safeOf("SAFE: yes\nVERDICT: PASS")).toEqual({ safe: true });
+    expect(safeOf("**SAFE: no**, rule 5: it changes a default\nVERDICT: PASS")).toEqual({ safe: false, why: "rule 5: it changes a default" });
+    expect(safeOf("SAFE: yes\nSAFE: no")).toMatchObject({ safe: false });
+    expect(safeOf("it is safe: yes, I think")).toBeUndefined();
+  });
+  it("leaves it on the card; one part that does not say yes is a no", () => {
+    const kept = (answers: string[], fault = true) => keptOf(reviewResult(answers, "claude", "c", fault).out);
+    expect(kept(["SAFE: yes\nVERDICT: PASS"])).toMatchObject({ safe: true });
+    expect(kept(["SAFE: yes\nVERDICT: PASS", "SAFE: no, rule 2: gate\nVERDICT: PASS"])).toMatchObject({ safe: false, unsafe: "rule 2: gate" });
+    expect(kept(["VERDICT: PASS"])).toMatchObject({ safe: false, unsafe: "it did not say" });
+    expect(kept(["VERDICT: PASS"], false)).not.toHaveProperty("safe");
   });
 });

@@ -2,11 +2,8 @@
 // daemon never write the same file; the tab and the CLI read it, also with the daemon down.
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { patrolRoot, writeFileAtomicSync, type Fault, type FaultState } from "@squadrant/shared";
+import { patrolRoot, writeFileAtomicSync, type Fault, type FaultCause, type FaultState } from "@squadrant/shared";
 
-export const CAUSES = ["found", "not-found", "not-ours", "no-fault", "fixed-already"] as const;
-export type CauseKind = (typeof CAUSES)[number];
-export const isCauseKind = (x: unknown): x is CauseKind => (CAUSES as readonly unknown[]).includes(x);
 
 /** What a healing is at; everything before it is through. `here`: the build with the fix runs on this machine. */
 export const HEAL_STEPS = ["cause", "ticket", "plan", "fix", "merged", "here"] as const;
@@ -28,7 +25,7 @@ export interface Heal {
   attempts: number;
   step: HealStep;
   waits?: { at: number; kind: HealWait; text: string };
-  cause?: { at: number; is: CauseKind; title: string; text: string; commit?: string };
+  cause?: { at: number; is: FaultCause; title: string; text: string; commit?: string };
   /** `made`: Patrol created it, so Patrol may close it. */
   ticket?: { url: string; made?: true };
   /** The verdict of its plan. */
