@@ -43,8 +43,9 @@ function page(reports: Any[], tasks: object[] = [card("t1"), card("t2")]) {
   const type = (id: string, value: string) => on.input!({ target: { id, value, getAttribute: () => null } });
   /** A date that is typed: a change per part of it, and then a moment without one. Gives what the field shows after. */
   const date = (id: string, ...values: string[]) => { const target = { id, value: "", getAttribute: () => null }; for (const v of values) { target.value = v; on.change!({ target }); } later.splice(0).forEach((f) => f()); return target.value; };
+  const leave = (id: string, value: string) => { const target = { id, value, getAttribute: () => null }; on.focusout!({ target }); return target.value; };
   const html = () => els.pl.__html as string;
-  return { P, asked, html, layer: () => (els.layer.__html ?? "") as string, open: async () => { P.setView("report"); await rest(); }, rest, click, type, date,
+  return { P, asked, html, layer: () => (els.layer.__html ?? "") as string, open: async () => { P.setView("report"); await rest(); }, rest, click, type, date, leave,
     runs: () => [...html().matchAll(/class="fr [^"]*" data-run="(\d+)"/g)].map((m) => Number(m[1])) };
 }
 
@@ -93,6 +94,7 @@ describe("the report", () => {
     expect(x.date("rfrom", "2026-12-10")).toBe("2026-12-10");
     x.date("rto", "2026-12-02", "2026-12-28"); expect(shown()).toEqual(["2026-12-10", "2026-12-28"]); // "28" typed: the 2 on the way moves nothing
     x.date("rfrom", "0002-12-10"); expect(shown()).toEqual(["2026-12-10", "2026-12-28"]);
+    for (const v of ["0026-12-10", ""]) expect(x.leave("rfrom", v)).toBe("2026-12-10"); // what makes no date goes back when the field is left
     expect(x.date("rfrom", "2025-01-01")).toBe("2026-11-30"); x.date("rto", "2026-12-20"); expect(x.runs()).toEqual([old]);
     x.date("rfrom", "2027-01-01"); expect(shown()).toEqual(["2026-12-29", "2026-12-29"]);
   });

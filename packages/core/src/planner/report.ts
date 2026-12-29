@@ -50,9 +50,13 @@ const goalIdOf = (t: PlannerTask, tasks: PlannerTask[]) => (t.parent ? tasks.fin
 function goalsOf({ run, until = Infinity, goals, tasks, events }: ReportInput): PlannerGoal[] {
   // The last tick of a run may act just after `endedAt`; its entry in the log is written after that.
   const over = events.find((e) => e.kind === "run.ended")?.at ?? Infinity;
+  // What was done to a card before it came to its goal is not of that goal; the one it left keeps it (engine: task.link).
+  const linkedAt = (t: PlannerTask) => Math.max(0, ...events.filter((e) => e.kind === "task.linked" && e.project === t.project && e.task === (t.parent ?? t.id)).map((e) => e.at));
   const touched = new Set(events.filter((e) => e.by.via === "automatic" && e.at <= over).map((e) => {
     const t = tasks.find((x) => x.project === e.project && x.id === e.task);
-    return t ? goalIdOf(t, tasks) : e.goal;
+    if (!t) return e.goal;
+    if (e.at >= linkedAt(t)) return goalIdOf(t, tasks);
+    return events.find((x) => x.kind === "goal.edited" && x.at >= e.at && x.project === t.project && /^Task (?:moved to g\d+|taken off) \((t\d+) /.exec(x.text)?.[1] === (t.parent ?? t.id))?.goal;
   }));
   const closedBefore = (g: PlannerGoal) => g.state !== "open" && (g.history.at(-1)?.at ?? 0) < run.startedAt;
   const came = new Set(events.filter((e) => e.kind === "task.linked" || e.kind === "task.reopened").map((e) => `${e.project}/${e.task}`));
@@ -71,7 +75,7 @@ type GoalReport = PlannerRunReport["goals"][number];
 const row = (t: PlannerTask): Row => ({ project: t.project, id: t.id, title: t.title });
 
 function doneRow(t: PlannerTask, events: PlannerEvent[]): GoalReport["done"][number] {
-  const steps = events.filter((e) => e.project === t.project && e.task === t.id).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []);
+  const steps = [...new Set(events.filter((e) => e.project === t.project && e.task === t.id).flatMap((e) => /^Done workflow: (.+), ok$/.exec(e.text)?.[1] ?? []))];
   const did = [steps.length ? `Done did: ${steps.join(", ")}` : "", t.pr?.state === "merged" ? "To undo: revert that pull request" : ""].filter(Boolean).join(". ");
   return { ...row(t), at: t.endedAt!, ...(t.pr ? { pr: { url: t.pr.url, state: t.pr.state, ...(t.pr.number ? { number: t.pr.number } : {}) } } : {}), ...(did ? { did } : {}) };
 }
@@ -157,7 +161,8 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
       const goal = i.goals.find((x) => x.id === g.id), were = [...g.waits, ...g.rest];
       const more = were.flatMap((x) => doneNow(x) ?? []).filter((t) => !t.checksGoal);
       const open = were.flatMap((x) => { const t = cardOf(x); return t && !hasEnded(t) ? [t] : []; }), held = new Map(open.map((t) => [t, waitRow(t, i.waiting)]));
-      const checked = g.live?.id ? doneNow(g.live) : undefined, live = checked?.finished && liveOf([], checked, () => undefined);
+      const checked = g.live?.id ? doneNow(g.live) : undefined, still = were.filter((x) => !doneNow(x)).map((x) => x.id);
+      const live = checked?.finished ? liveOf([], checked, () => undefined) : !g.live?.id && more.length && (g.live || more.some((t) => t.finished?.check?.code)) ? { says: notMade(still) } : undefined;
       const where = goal?.run?.where, check = checkOf(goal, i);
       return {
         ...g, state: goal?.state ?? g.state,
@@ -192,9 +197,9 @@ function liveOf(work: PlannerTask[], t: PlannerTask | undefined, waits: (t: Plan
     return { t, says: c?.noLiveCheck ? `Not made: ${c.noLiveCheck}. ${t.finished.note}` : t.finished.note, ...(c?.liveCheck ? { evidence: c.liveCheck } : {}) };
   }
   if (!work.some((c) => c.finished?.check?.code)) return undefined;
-  const open = work.filter((c) => c.stage !== "done");
-  return { says: open.length ? `Not made: it comes when all cards are done. Not done: ${open.map((c) => c.id).join(", ")}` : "Not made" };
+  return { says: notMade(work.filter((c) => c.stage !== "done").map((c) => c.id)) };
 }
+const notMade = (open: string[]) => (open.length ? `Not made: it comes when all cards are done. Not done: ${open.join(", ")}` : "Not made");
 
 /** Where a card is that is neither done nor waiting. */
 function left(t: PlannerTask): string {

@@ -325,6 +325,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     if (!was || was.endedAt || more) return was;
     const { active: _a, pausedUntil: _p, pausedWhy: _w, ...rest } = was;
     const r: PlannerRunRecord = { ...rest, endedAt: now };
+    rebuild(scope); // before it is over: a run that is over when reports are first kept was not reported by this version
     store.putRun(r);
     event(r, "run.ended", on.length ? "Nothing in the run can move without the operator" : "The mode was turned down");
     const said = report(r);
@@ -349,18 +350,20 @@ export function createAutoRun(deps: AutoRunDeps) {
   }
   /** A run that is over keeps what was saved when it ended (`sinceEnd`); `now`: with what waits at this moment. */
   function reportOn(r: PlannerRunRecord, o: { until?: number; now?: boolean } = {}): PlannerRunReport {
+    rebuild(r.scope);
     const saved = r.endedAt === undefined ? undefined : reportAt(r.scope, r.startedAt), i = inputOf(r, o.until);
     return saved?.run.endedAt === undefined ? reportData(i) : sinceEnd(saved, i, o.now);
   }
   /** Keep the report and write its file; gives the short form, which says what waits now. A report that fails must not stop the tick. */
   function report(r: PlannerRunRecord, until?: number): string | undefined {
     try {
-      const data = reportOn(r, { until }), path = fileOf(data) ?? r.report;
+      const data = reportOn(r, { until }), path = (data.rebuilt ? undefined : fileOf(data)) ?? r.report;
       keepReport(path ? { ...data, run: { ...data.run, report: path } } : data);
       if (path) store.putRun({ ...r, report: path });
       return reportShort(reportOn(r, { until, now: true }), path ?? "its file could not be written");
     } catch (e) { fault("the report of a run was not made", e); return undefined; }
   }
+  /** Never for a report that was put together afterwards: the file of that time knows more. */
   function fileOf(r: PlannerRunReport): string | undefined {
     try { return writeRunReport(deps.docsRoot, r); } catch (e) { fault("the file of a run report was not written", e); return undefined; }
   }
@@ -368,19 +371,17 @@ export function createAutoRun(deps: AutoRunDeps) {
   function lateVerdict(last: PlannerRunRecord, goalId: string): void {
     const run = store.goals(last.scope).find((g) => g.id === goalId)?.run;
     if (!run?.check || run.checkAsked === undefined || run.checkAsked >= last.startedAt) return;
-    for (const at of store.runReports(last.scope)) {
-      const r = at === last.startedAt ? undefined : reportAt(last.scope, at), g = r?.goals.find((x) => x.id === goalId && x.check && !x.check.verdict);
-      if (!r || !g || r.rebuilt) continue;
-      g.check = { verdict: run.check.verdict, text: run.check.text.replace(/\s+/g, " ").trim() };
-      fileOf(r); keepReport(r);
-      return;
-    }
+    const asked = run.checkAsked, at = store.runReports(last.scope).find((x) => x <= asked), r = at === undefined ? undefined : reportAt(last.scope, at);
+    const g = r?.goals.find((x) => x.id === goalId);
+    if (!r || !g) return;
+    g.check = { verdict: run.check.verdict, text: run.check.text.replace(/\s+/g, " ").trim() };
+    if (!r.rebuilt) fileOf(r);
+    keepReport(r);
   }
   /** t63: the report as it is now, for the list of runs. Older ones than the page can show go. */
   function keepReport(r: PlannerRunReport): void {
     const { scope } = r.run;
     try {
-      rebuild(scope);
       store.putRunReport(r);
       for (const at of store.runReports(scope)) if (!recent(at)) store.dropRunReport(scope, at);
     } catch (e) { fault("the report of a run could not be kept", e); }
@@ -389,11 +390,13 @@ export function createAutoRun(deps: AutoRunDeps) {
   function reportAt(scope: string, startedAt: number): PlannerRunReport | undefined {
     try { return store.runReport(scope, startedAt); } catch (e) { fault("a kept run report cannot be read", e); return undefined; }
   }
-  /** Once per scope: the runs from before reports were kept, from the log. The last one is not among them: it is reported as always. */
+  /** Once per scope: the runs from before reports were kept, from the log. The last one is among them only when it is over. */
   function rebuild(scope: string): void {
-    const last = store.run(scope);
-    if (!last || !store.startRunReports(scope)) return;
     try {
+      const last = store.run(scope);
+      if (!last || !store.startRunReports(scope)) return;
+      // What waits now is all that is known of what waited then; cards made since are not its own.
+      if (last.endedAt !== undefined) store.putRunReport({ ...reportData(inputOf(last, last.endedAt + 1000)), rebuilt: true });
       const projects = inScope(scope), tasks = projects.flatMap((p) => store.list(p)), goals = store.goals(scope);
       const events = projects.flatMap((p) => store.events(p, { until: last.startedAt })).sort((a, b) => a.at - b.at);
       const starts = events.filter((e) => e.kind === "run.started");
@@ -425,7 +428,6 @@ export function createAutoRun(deps: AutoRunDeps) {
     reportsOf(scope: string): PlannerRunHistory {
       const r = store.run(scope);
       if (!r) return { last: null, runs: [] };
-      rebuild(scope);
       const last = reportOn(r, { now: true });
       return { last, runs: [last, ...store.runReports(scope).filter((at) => at !== r.startedAt && recent(at)).flatMap((at) => reportAt(scope, at) ?? [])].map(runRow) };
     },

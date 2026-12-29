@@ -87,6 +87,6 @@ function runHtml(){var R=S.runs[V.group+'/'+S.run];
    (g.state==='open'?'<p class="yours">The goal is not marked reached: that is yours.</p>':'')+'</div>';}).join(''),'run:'+S.run);}
 /** The other end follows, so the range is never upside down or longer than the 30 days that are kept. */
 var rangeT=0;
-function setRange(t){clearTimeout(rangeT);rangeT=0;var id=t.id,v=t.value,R=range();if(!v||v<'2000'||v===R[id])return;if(v>rday(0))v=rday(0);if(v<rday(-29))v=rday(-29);
- R[id]=v;if(R.rfrom>R.rto)R[id==='rfrom'?'rto':'rfrom']=v;S.rfrom=R.rfrom;S.rto=R.rto;render();t.value=v;}
+function setRange(t,left){clearTimeout(rangeT);rangeT=0;var id=t.id,v=t.value,R=range(),o=id==='rfrom'?'rto':'rfrom';if(!v||v<'2000'){if(left)t.value=R[id];return;}if(v===R[id])return;if(v>rday(0))v=rday(0);if(v<rday(-29))v=rday(-29);
+ S[id]=v;if(id==='rfrom'?R[o]<v:R[o]>v)S[o]=v;render();t.value=v;}
 `;

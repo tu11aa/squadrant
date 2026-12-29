@@ -314,7 +314,7 @@ document.addEventListener('change',function(e){var t=e.target,k;
   if(t.id==='bp'){S.bp=t.value;render();return;}
   if(S.modal&&t.closest('#newf')){readModal();render();}
 });
-document.addEventListener('focusout',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-due');if(k)setDue(k,e.target);else if(rangeT&&(e.target.id==='rfrom'||e.target.id==='rto'))setRange(e.target);});
+document.addEventListener('focusout',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-due');if(k)setDue(k,e.target);else if(e.target.id==='rfrom'||e.target.id==='rto')setRange(e.target,true);});
 document.addEventListener('submit',function(e){e.preventDefault();var v;
   if(e.target.id==='gedit'){var g=goalAt(S.editg),h=document.getElementById('geh').value;v=document.getElementById('gein').value.trim();
     if(!v)return;var a={type:'goal.edit',id:g.id};if(v!==g.text)a.text=v;if(h!==g.horizon)a.horizon=h;

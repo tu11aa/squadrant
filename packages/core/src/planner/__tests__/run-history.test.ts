@@ -51,6 +51,12 @@ describe("the goals of a run", () => {
     await x.tick(120_000); await x.until(() => ids(history(x).last!).includes("g3"), "no plan");
     expect(history(x).last!.goals[2]).toMatchObject({ id: "g3", note: expect.stringContaining("No plan was made") });
   });
+  it("leaves out the goal a card was moved to while the run lasted, and has the one it left", async () => {
+    const x = setup();
+    await x.goals("t1"); await x.act({ type: "goal.create", text: "Another", horizon: "week" }); await x.on(); await x.up("t1");
+    await x.act({ type: "task.link", id: "t1", goal: "g2" }); await ended(x);
+    expect(ids(history(x).last!)).toEqual(["g1"]); expect(ids(one(x, x.run()!.startedAt))).toEqual(["g1"]);
+  });
   it("leaves out a goal that got no plan after the run had ended", async () => {
     const x = setup({ waitMinutes: 1 });
     await x.goals("t1"); await x.on(); await done(x, "t1"); await ended(x); const first = x.run()!.startedAt;
@@ -145,6 +151,22 @@ describe("the runs that are kept", () => {
     expect(is).toEqual(was);
     expect(readFileSync(was.run.report!, "utf-8")).toMatch(/### Done\n\n- t1[^]*Delete t2\?[^]*Delete t3\?[^]*Delete t4\?[^]*partly: half/);
   });
+  it("do not say of a card that it is done and not done", async () => {
+    const x = setup();
+    await x.goals("t1 t2"); await x.on(); await x.up("t1"); await x.up("t2");
+    await x.act({ type: "report.ask", id: "t2", question: "May I?", mustWait: true }, x.cap("t2")); await x.report("t1"); await x.until(() => x.card("t1").stage === "done", "t1 done"); await ended(x);
+    expect(history(x).last!.goals[0].live!.says).toBe("Not made: it comes when all cards are done. Not done: t2");
+    await x.act({ type: "mode.set", mode: "manual" }); await x.act({ type: "task.done", id: "t2", noWorkflow: true });
+    expect(history(x).last!.goals[0]).toMatchObject({ done: [{ id: "t1" }, { id: "t2" }], waits: [], live: { says: "Not made" } });
+  });
+  it("get a corrected verdict in the run that asked for it, not in an older one", async () => {
+    const { x, first } = await twoRuns(); const second = x.run()!.startedAt;
+    const file = join(kept(x), `${first}.json`), old = JSON.parse(readFileSync(file, "utf-8")); old.goals = [{ ...old.goals[0], id: "g2" }]; writeFileSync(file, JSON.stringify(old)); // it asked about g2 too, in vain
+    const say = (verdict: string) => x.act({ type: "goal.check", id: "g2", verdict, text: "x" }, { role: "commander", via: "mcp" });
+    await say("partly"); await x.tick(3_600_000); await goal(x, "g3", "t5"); await x.until(() => x.run()!.startedAt !== second, "the next run");
+    await say("met");
+    expect([first, second].map((at) => one(x, at).goals[0].check?.verdict)).toEqual([undefined, "met"]);
+  });
   it("get the verdict they asked for, also when it comes after the next run began", async () => {
     const { x, first } = await twoRuns();
     const checks = () => [first, x.run()!.startedAt].map((at) => one(x, at).goals[0].check?.verdict);
@@ -226,6 +248,18 @@ describe("the runs from before reports were kept", () => {
     // Only once: what is gone stays gone.
     for (const f of readdirSync(kept(x))) rmSync(join(kept(x), f));
     expect(history(x).runs.map(ids)).toEqual([["g3"]]);
+  });
+  it("of these, the last one, over before too: its file stays as it was written then, and cards made since are not in it", async () => {
+    const x = setup();
+    await x.goals("t1 t2"); await x.on(); for (const id of ["t1", "t2"]) { await x.up(id); await x.act({ type: "report.ask", id, question: `Delete ${id}?`, mustWait: true }, x.cap(id)); }
+    await ended(x); const text = readFileSync(x.run()!.report!, "utf-8"); expect(text).toContain("Delete t1?");
+    rmSync(kept(x), { recursive: true }); // as an older version leaves it
+    await x.act({ type: "mode.set", mode: "manual" }); await x.act({ type: "task.answer", id: "t1", text: "yes" }); await x.act({ type: "task.create", title: "Later", goal: "g1", step: "1", difficulty: "hard", why: "x" });
+    await x.act({ type: "goal.check", id: "g1", verdict: "partly", text: "half" }, { role: "commander", via: "mcp" });
+    expect(readFileSync(x.run()!.report!, "utf-8")).toBe(text);
+    const { last } = history(x);
+    expect(last).toMatchObject({ rebuilt: true, goals: [{ id: "g1", waits: [{ id: "t2" }], rest: [{ id: "t1" }], check: { verdict: "partly" } }] });
+    expect(last!.goals[0].rest).toHaveLength(1);
   });
   it("on a machine that had no run there is nothing, and nothing is written", async () => {
     const x = setup(); await x.goals("t1"); await x.tick();
