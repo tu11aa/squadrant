@@ -4,8 +4,8 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, openSync, writeSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { daemonLogPath, logsRoot, isolatedConfigDir, loadConfig, patrolOn, reportFault } from "@squadrant/shared";
-import { installPatrolJob, PATROL_LABEL, removePatrolJob } from "@squadrant/patrol";
+import { daemonLogPath, logsRoot, isolatedConfigDir, loadConfig, patrolOn, reportFault, stateRoot, writeFileAtomicSync } from "@squadrant/shared";
+import { installPatrolJob, ownPatrolPath, PATROL_LABEL, removePatrolJob, RUNS_ALONE } from "@squadrant/patrol";
 import { logRestartTrigger } from "./restart-trigger.js";
 
 export const LABEL = "com.squadrant.daemon";
@@ -385,8 +385,23 @@ export function describeDrift(drift: Pick<DaemonDrift, "current" | "desired" | "
 }
 
 /**
- * Patrol's job goes where the daemon's goes: it runs the patrol.js beside the registered squadrantd.js, so a worktree
- * or a second install never takes it over. No daemon registered, or Patrol off: no job.
+ * What launchd runs as Patrol: its own copy. Only a missing one is made here, from the patrol.js beside the daemon;
+ * after that Patrol replaces it itself, once a new build has run well. A build that cannot run on its own is run in place.
+ */
+export function patrolScript(beside: string, root: string): string | undefined {
+  const own = ownPatrolPath(root);
+  if (existsSync(own)) return own;
+  if (!existsSync(beside)) return undefined;
+  const script = readFileSync(beside);
+  if (!script.includes(RUNS_ALONE)) return beside;
+  mkdirSync(dirname(own), { recursive: true });
+  writeFileAtomicSync(own, script.toString("utf-8"));
+  return own;
+}
+
+/**
+ * Patrol's job goes where the daemon's goes: its copy is made from the patrol.js beside the registered squadrantd.js, so
+ * a worktree or a second install never takes it over. No daemon registered, or Patrol off: no job.
  */
 export function syncPatrolJob(): void {
   if (process.platform !== "darwin" || isolatedConfigDir()) return;
@@ -395,8 +410,8 @@ export function syncPatrolJob(): void {
   try { on = patrolOn(loadConfig()); } catch { /* harmless: an unreadable config leaves it on */ }
   const daemon = existsSync(plistPath()) ? readFileSync(plistPath(), "utf-8") : "";
   const program = parseProgramArgs(daemon);
-  const script = program ? join(dirname(program.daemonEntry), "patrol.js") : "";
-  if (!on || !program || !existsSync(script)) return removePatrolJob({ dir, label: PATROL_LABEL });
+  const script = on && program ? patrolScript(join(dirname(program.daemonEntry), "patrol.js"), stateRoot()) : undefined;
+  if (!program || !script) return removePatrolJob({ dir, label: PATROL_LABEL });
   const path = /<key>PATH<\/key><string>([^<]*)<\/string>/.exec(daemon)?.[1];
   installPatrolJob({ dir, label: PATROL_LABEL, nodeBin: program.nodeBin, script, env: { PATH: xmlUnescape(path ?? "") }, log: join(logsRoot(), "patrol.log") });
 }

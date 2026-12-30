@@ -3,9 +3,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { patrolRoot } from "@squadrant/shared";
 
 export const PATROL_LABEL = "com.squadrant.patrol";
 export const PATROL_EVERY_SECONDS = 60;
+/** The copy that launchd runs, outside the installed package: a build that breaks Patrol does not break this one. It is a module by its name, as nothing beside it says so. */
+export const ownPatrolPath = (stateRoot: string): string => join(patrolRoot(stateRoot), "own", "patrol.mjs");
+/** In the bundle of every build that knows of the copy, and so is built to run without the packages beside it (tsup.config.ts). */
+export const RUNS_ALONE = "squadrant-patrol-runs-alone";
 
 export interface JobTarget {
   label: string;

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { reportFault, _resetReportCapForTest, type TaskRecord } from "@squadrant/shared";
-import { createFaults, patrolStatus, withHeal, readRunState, runPatrol, watchPatrol, type RunDeps } from "../index.js";
+import { createFaults, patrolStatus, withHeal, readRunState, runPatrol, watchPatrol, type RunDeps, type TakenBack } from "../index.js";
 
 const MIN = 60_000;
 let root: string;
@@ -16,6 +16,10 @@ let lookedSince: number;
 let hanging: { project: string; task: string; cause: string; says: string; repaired: boolean }[];
 let crews: TaskRecord[];
 let deps: RunDeps;
+let installed: string;
+let back: TakenBack | undefined;
+let wrong: string | undefined;
+let runs: number;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "patrol-run-"));
@@ -27,10 +31,15 @@ beforeEach(() => {
   lookedSince = -1;
   hanging = [];
   crews = [];
+  installed = "";
+  back = wrong = undefined;
+  runs = 1;
   _resetReportCapForTest();
   deps = {
     stateRoot: root, daemonLog: path.join(root, "daemon.log"), now: () => now, on: () => true, everyMs: () => 30 * MIN, log: () => {},
-    daemon: { job: () => ({ registered: true, runs: 1, pid: 7 }), answers: async () => ({ answer: answers ? "answered" as const : "silent" as const, late: false }), load: () => ({ load: 1, cores: 10 }), busy: () => false, restart: () => { did.push("restart"); }, takeBack: async () => false },
+    daemon: { job: () => ({ registered: true, runs, pid: 7 }), answers: async () => ({ answer: answers ? "answered" as const : "silent" as const, late: false }), load: () => ({ load: 1, cores: 10 }), busy: () => false, restart: () => { did.push("restart"); }, takeBack: async (why) => { did.push(`take back ${why}`); return back; } },
+    follow: { installed: () => ({ version: installed || "0.50.0", npm: true }), on: () => true, newest: async () => "b".repeat(40), quiet: async () => ({ crews: [], steps: [] }), start: () => { did.push("update"); } },
+    own: { build: () => installed || undefined, adopt: async () => { did.push("adopt"); return wrong; } },
     notify: (text) => { did.push(`notify ${text}`); },
     online: async () => online,
     look: async (since) => { looks++; lookedSince = since; return hanging; },
@@ -288,5 +297,86 @@ describe("the daemon watching Patrol", () => {
     expect(watchPatrol({ lastRunAt: T - 11 * MIN, awakeSince: T - MIN, now: T })).toBe(false);
     expect(watchPatrol({ lastRunAt: T - 11 * MIN, awakeSince: 0, now: T, startedFor: T - 11 * MIN })).toBe(false);
     expect(watchPatrol({ awakeSince: T - 11 * MIN, now: T })).toBe(true);
+  });
+});
+
+describe("the installed build", () => {
+  const titles = () => createFaults(root).all().map((f) => `${f.area} ${f.state}: ${f.title}`).sort();
+  const crash = async (n: number) => { for (let i = 0; i < n; i++) { runs++; await step(); } };
+
+  beforeEach(() => { installed = "0.50.0"; });
+
+  it("starts the update of a develop build, and none while the daemon is down", async () => {
+    installed = "0.50.0-dev.gaaaaaaaa";
+    answers = false;
+    await step();
+    expect(did).toEqual([]);
+    answers = true;
+    await step();
+    expect(did).toEqual(["update"]);
+    expect(readRunState(root)!.last.did).toEqual(["started the update to develop bbbbbbbb"]);
+  });
+
+  it("a build that crash-loops is taken back before the operator has to do something", async () => {
+    await step();
+    back = { bad: "0.50.0-dev.gbbbbbbbb", back: "0.50.0", answers: true };
+    await crash(3);
+    expect(did).toHaveLength(2);
+    expect(did[0]).toBe("take back the daemon kept crashing");
+    expect(did[1]).toMatch(/^notify squadrant 0\.50\.0-dev\.gbbbbbbbb was taken back: .*0\.50\.0 runs again\. Updating is stopped/);
+    expect(titles()).toEqual(["daemon repaired: the daemon starts again and again", "update fault: an update was taken back: the daemon kept crashing"]);
+    // The restart by the taking back is no crash.
+    runs++;
+    for (let i = 0; i < 5; i++) await step();
+    expect(did).toHaveLength(2);
+  });
+
+  it("a daemon that keeps crashing on the build before too is told as always, and nothing older is tried", async () => {
+    await step();
+    back = { bad: "b", back: "a", answers: false };
+    await crash(3);
+    back = undefined;
+    did.length = 0;
+    await crash(8);
+    expect(did.filter((x) => x.startsWith("take back"))).toHaveLength(1);
+    expect(did.filter((x) => x.startsWith("notify"))).toEqual([expect.stringMatching(/crash loop/)]);
+  });
+
+  it("when the taking back itself fails the operator is told at once", async () => {
+    await step();
+    deps.daemon.takeBack = async () => { throw new Error("EACCES"); };
+    await crash(3);
+    expect(did).toEqual([expect.stringMatching(/^notify .*crash loop/)]);
+    expect(titles()).toContainEqual(expect.stringMatching(/^patrol fault: Patrol could not take the last update back: EACCES/));
+  });
+
+  it("takes its own copy from a build after 10 minutes without trouble", async () => {
+    for (let i = 0; i < 10; i++) await step();
+    expect(did).toEqual([]);
+    await step();
+    expect(did).toEqual(["adopt"]);
+    // Another build, a crash and a sleep each begin the 10 minutes again.
+    for (let i = 0; i < 20; i++) await step();
+    expect(did).toEqual(["adopt"]);
+    installed = "0.51.0"; did.length = 0;
+    for (let i = 0; i < 6; i++) await step();
+    runs++;
+    for (let i = 0; i < 12; i++) await step();
+    expect(did).toEqual([]);
+    now += 60 * MIN;
+    for (let i = 0; i < 10; i++) await step();
+    expect(did).toEqual([]);
+    await step();
+    expect(did).toEqual(["adopt"]);
+  });
+
+  it("a build whose Patrol does not run is tried once, is a fault, and the next build is tried again", async () => {
+    wrong = "SyntaxError: boom";
+    for (let i = 0; i < 30; i++) await step();
+    expect(did).toEqual(["adopt"]);
+    expect(titles()).toEqual(["patrol fault: the installed build's Patrol does not run, so the copy from before stays"]);
+    installed = "0.51.0"; wrong = undefined;
+    for (let i = 0; i < 11; i++) await step();
+    expect(did).toEqual(["adopt", "adopt"]);
   });
 });

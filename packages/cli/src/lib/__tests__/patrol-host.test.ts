@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { daemonJobLabel, playedLoad, updating, readJob, hasNetwork } from "../patrol-host.js";
+import { daemonJobLabel, readJob } from "../daemon-job.js";
+import { playedLoad, updating, hasNetwork } from "../patrol-host.js";
 
 describe("the network", () => {
   it("is there when a name is found", async () => {

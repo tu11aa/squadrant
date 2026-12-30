@@ -1,12 +1,14 @@
 // squadrant update (#1150): detect the install manager, install squadrant@latest (or --to),
 // verify the installed binary, heal the daemon onto the new code, list captains to relaunch.
 // `--develop` (#1373) installs a build of the newest develop instead, and puts the build that ran before
-// back when the new one does not work. Never runs automatically. Pure planning is split from I/O so refusals are unit-tested.
+// back when the new one does not work. An npm install is swapped as a whole folder, and its daemon is restarted only when
+// the new build changes it; on a develop build Patrol starts that by itself (`--auto`). A release is never installed
+// automatically. Pure planning is split from I/O so refusals are unit-tested.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import chalk from "chalk";
 import {
   detectInstallManager,
@@ -21,7 +23,10 @@ import {
 } from "@squadrant/shared";
 import { isOnline, type ComponentHealth } from "@squadrant/core";
 import { queryHealth } from "./health-view.js";
-import { createDevelopBuilder, shortCommit, type BuildExec, type DevelopBuilder } from "../lib/develop-build.js";
+import { changeUpdateState, follows, readUpdateState, takeLock, whyWait } from "@squadrant/patrol";
+import { createDevelopBuilder, developRepo, shortCommit, type BuildExec, type DevelopBuilder } from "../lib/develop-build.js";
+import { changesDaemon, isNpmInstall, stageFolder, stagedPackage, swapIn, takeBack } from "../lib/swap-install.js";
+import { liveCrewsFrom, swapHost, type SwapDeps } from "../lib/daemon-job.js";
 
 /** A global registry install lives under node_modules/squadrant/; a dev, linked or git checkout does not. */
 export function isGlobalInstall(modulePath: string): boolean {
@@ -54,10 +59,6 @@ export function planUpdate(i: UpdatePlanInput): UpdatePlan {
     verify: ["squadrant", "--version"],
     heal: ["squadrant", "heal", "daemon"],
   };
-}
-
-export function liveCrewsFrom(health: ComponentHealth[] | null): string[] {
-  return (health ?? []).filter((c) => c.kind === "crew" && (c.state === "alive" || c.state === "stale")).map((c) => `${c.project}/${c.ref}`);
 }
 
 export function liveCaptainsFrom(health: ComponentHealth[] | null): string[] {
@@ -96,9 +97,11 @@ export interface UpdateDeps {
   err: (line: string) => void;
   /** An update that failed after it began. A refusal is none. */
   failed?: (what: string, error?: unknown) => void;
+  /** An install by npm, which `--develop` swaps as a folder. */
+  swap?: SwapDeps;
 }
 
-export interface UpdateOpts { check?: boolean; dryRun?: boolean; force?: boolean; to?: string; develop?: boolean }
+export interface UpdateOpts { check?: boolean; dryRun?: boolean; force?: boolean; to?: string; develop?: boolean; /** Started by Patrol. */ auto?: boolean }
 
 const NOT_INSTALLED = "the new version could not be installed";
 
@@ -123,8 +126,7 @@ function applyPlan(plan: ReadyPlan, expected: string, d: UpdateDeps): boolean {
   return true;
 }
 
-function listCaptains(health: ComponentHealth[] | null, d: UpdateDeps): void {
-  const captains = liveCaptainsFrom(health);
+function listCaptains(health: ComponentHealth[] | null, d: UpdateDeps, captains = liveCaptainsFrom(health)): void {
   if (captains.length === 0) return;
   d.out("captains still on the old code — relaunch each with /squadrant:restart (or squadrant captain restart <project>):");
   for (const p of captains) d.out(`  ${p}`);
@@ -138,6 +140,92 @@ async function daemonAnswers(d: UpdateDeps): Promise<boolean> {
   return false;
 }
 
+/**
+ * The newest develop in an npm install. It is built and installed beside the live one; only then is it known whether the
+ * daemon has to be restarted, and only then do live crews matter. Returns exit code.
+ */
+async function developBySwap(opts: UpdateOpts, d: UpdateDeps, w: SwapDeps, commit: string): Promise<number> {
+  const short = shortCommit(commit), root = w.stateRoot;
+  const state = (change: Parameters<typeof changeUpdateState>[1], says?: string) => changeUpdateState(root, change, says, d.now());
+  if (opts.auto) {
+    const s = readUpdateState(root), is = follows({ version: d.current, npm: true }, w.on(), s);
+    if (is !== "yes" || s.bad === short) { d.out(`nothing to do: ${is === "yes" ? `develop ${short} was taken back` : is}`); return 0; }
+  }
+  if (opts.dryRun) {
+    d.out(`dry run — would build develop ${short} (you have ${d.current}) and install it beside this one, then:`);
+    d.out(`  swap it with ${w.pkgRoot}, and keep this one as the build before`);
+    d.out("  restart the daemon if the new build changes it, once no crew is live and no step of a card runs (--force: at once)");
+    return 0;
+  }
+
+  d.out(`building develop ${short} (you have ${d.current})`);
+  let version: string, daemon: boolean;
+  try {
+    version = d.develop.build(commit);
+    d.develop.stage(version);
+    daemon = changesDaemon(w.pkgRoot, stagedPackage(w.pkgRoot));
+  } catch (e) { d.err(`update: could not build develop ${short}: ${(e as Error).message} — nothing was installed`); d.failed?.("the newest develop could not be built", e); return 1; }
+
+  if (daemon && !opts.force) {
+    const quiet = await w.quiet();
+    // By hand it is also the way to put a daemon right that does not answer.
+    const why = quiet ? whyWait(quiet, d.now(), opts.auto ? readUpdateState(root).restartedAt : undefined) : opts.auto ? "the daemon does not answer" : undefined;
+    if (why && opts.auto) {
+      const first = !readUpdateState(root).waits;
+      state((s) => { s.waits = { ...(s.waits ?? { since: d.now() }), commit, why }; s.newest = commit; delete s.tried; }, first ? `develop ${short} waits, as it changes the daemon: ${why}` : undefined);
+      d.out(`develop ${short} waits: ${why}`);
+      return 0;
+    }
+    if (why) { d.err(`update refused: develop ${short} changes the daemon, and ${why}. A restart would interrupt that. Wait, or pass --force.`); return 1; }
+  }
+
+  // Written before the swap, so that a build that breaks everything can be taken back whatever happens to this process.
+  const health = await d.health(), was = readUpdateState(root);
+  const captains = opts.auto && health === null ? was.last?.captains ?? [] : liveCaptainsFrom(health);
+  state((s) => {
+    s.last = { at: d.now(), from: d.current, to: version, daemon, captains };
+    s.newest = commit;
+    if (daemon) s.restartedAt = d.now();
+    for (const k of ["waits", "tried", "stopped", "bad"] as const) delete s[k];
+  });
+  try { swapIn(w.pkgRoot); } catch (e) {
+    changeUpdateState(root, (s) => { for (const k of ["last", "restartedAt", "waits", "stopped", "bad"] as const) Object.assign(s, { [k]: was[k] }); s.tried = was.tried; });
+    d.err(`update: could not install develop ${short}: ${(e as Error).message} — ${d.current} is still installed`);
+    d.failed?.(NOT_INSTALLED, e);
+    return 1;
+  }
+
+  const bin = join(w.pkgRoot, "dist", "index.js");
+  let wrong = "";
+  try {
+    const says = d.exec([process.execPath, bin, "--version"]).trim().split("\n")[0].trim();
+    if (says !== version) wrong = `it says that it is ${says || "nothing"}`;
+  } catch (e) { wrong = `it does not run: ${(e as Error).message.split("\n")[0]}`; }
+  if (wrong) d.failed?.("the installed version does not run", new Error(wrong));
+  else {
+    d.out(`✔ installed ${version}`);
+    if (daemon) {
+      try { w.restart(`update to ${version}`); } catch (e) { wrong = `the daemon could not be restarted: ${(e as Error).message}`; d.failed?.("the daemon could not be put on the new version", e); }
+      if (!wrong && !(await daemonAnswers(d))) { wrong = "the daemon did not answer within 15 s of the restart"; d.failed?.("the daemon did not answer on the new version"); }
+    }
+  }
+  if (!wrong) {
+    state(() => {}, `develop ${short} was installed${daemon ? ", and the daemon restarted" : " without a restart"} (before: ${d.current}).`);
+    d.out(daemon ? `✔ daemon restarted on ${version}` : "✔ the daemon is the same in both, so it was not restarted");
+    d.out(`back to the build before: squadrant patrol back. To the release: squadrant update --to ${d.current.split("-")[0]}`);
+    listCaptains(health, d, captains);
+    return 0;
+  }
+
+  d.err(`update: ${version} does not work here (${wrong}) — putting ${d.current} back`);
+  let back = false;
+  try { back = !!(await takeBack(wrong, { always: daemon }, { pkgRoot: w.pkgRoot, stateRoot: root, now: d.now, restart: w.restart, answers: () => daemonAnswers(d) }))?.answers; } catch (e) { d.err(`update: ${(e as Error).message}`); }
+  if (back) d.out(`✔ back on ${d.current}`);
+  else { d.err(`update: could not put ${d.current} back. Run: npm i -g squadrant@${d.current.split("-")[0]} && squadrant heal daemon`); d.failed?.("the version before could not be put back"); }
+  if (opts.auto) await w.notify(`squadrant ${version} does not work here: ${wrong}. ${back ? `${d.current} runs again` : "The build before could not be put back"}. See: squadrant patrol status`);
+  return 1;
+}
+
 /** Returns exit code. */
 async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number> {
   if (opts.to || opts.check) {
@@ -149,6 +237,7 @@ async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number
   try { commit = d.develop.newest(); } catch (e) { d.err(`update: could not look up develop: ${(e as Error).message} — nothing was installed`); d.failed?.("the newest develop could not be looked up", e); return 1; }
   const short = shortCommit(commit);
   if (d.current.endsWith(`-dev.g${short}`)) { d.out(`already on develop ${short} (${d.current})`); return 0; }
+  if (d.swap) return developBySwap(opts, d, d.swap, commit);
 
   let health = await d.health();
   const planFor = (tarball: string) =>
@@ -197,6 +286,7 @@ async function runUpdateDevelop(opts: UpdateOpts, d: UpdateDeps): Promise<number
 
 /** Returns exit code. */
 export async function runUpdate(opts: UpdateOpts, d: UpdateDeps): Promise<number> {
+  if (opts.auto && (!opts.develop || !d.swap)) { d.err("update refused: --auto is Patrol's own, for a develop build installed by npm."); return 1; }
   if (opts.develop) return runUpdateDevelop(opts, d);
 
   if (opts.check) {
@@ -243,12 +333,13 @@ export async function updateAndTell(opts: UpdateOpts, d: UpdateDeps, online: () 
 }
 
 export const updateCommand = new Command("update")
-  .description("Install the latest squadrant, restart the daemon on it, list captains to relaunch (never automatic)")
+  .description("Install the latest squadrant, restart the daemon on it, list captains to relaunch (a release is never installed automatically)")
   .option("--check", "report current/latest/level/reason/minSafe only")
   .option("--dry-run", "print the commands without running them")
   .option("--to <version>", "install this version instead of latest")
   .option("--develop", "build and install the newest develop instead of a release (needs git and pnpm)")
   .option("--force", "update even while crews are live")
+  .addOption(new Option("--auto", "Patrol keeps a develop build up to date").hideHelp())
   .action(async (opts: UpdateOpts) => {
     const modulePath = fileURLToPath(import.meta.url);
     const exec: BuildExec = (argv, o) => {
@@ -266,7 +357,11 @@ export const updateCommand = new Command("update")
         throw new Error(`${(e as Error).message}${tail ? `\n${tail}\n` : ""}`);
       }
     };
+    const pkgRoot = join(dirname(modulePath), "..");
+    const free = opts.develop && !opts.dryRun ? takeLock(join(stateRoot(), "_develop", "update.lock"), 60 * 60_000) : () => {};
+    if (!free) { console.error(chalk.red("update refused: an update is running already.")); process.exitCode = 1; return; }
     const code = await updateAndTell(opts, {
+      ...(isNpmInstall(pkgRoot) ? { swap: swapHost(pkgRoot) } : {}),
       modulePath,
       current: installedVersion(modulePath),
       manager: detectInstallManager(modulePath),
@@ -278,11 +373,14 @@ export const updateCommand = new Command("update")
       },
       health: () => queryHealth(),
       exec,
-      develop: createDevelopBuilder({ root: join(stateRoot(), "_develop"), pkgRoot: join(dirname(modulePath), ".."), exec }),
+      develop: createDevelopBuilder({ root: join(stateRoot(), "_develop"), pkgRoot, exec, repo: developRepo() }),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       now: Date.now,
       out: (l) => console.log(l),
       err: (l) => console.error(chalk.red(l)),
+    }).finally(() => {
+      if (opts.develop && !opts.dryRun && isNpmInstall(pkgRoot)) rmSync(stageFolder(pkgRoot), { recursive: true, force: true });
+      free();
     });
     process.exitCode = code;
   });
