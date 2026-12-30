@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { projectHealth } from "@squadrant/patrol";
 import { daemonJobLabel, installedBuild, liveCrewsFrom, readJob } from "../daemon-job.js";
 import { playedLoad, updating, hasNetwork } from "../patrol-host.js";
 
@@ -41,9 +42,25 @@ describe("the build that is installed", () => {
     expect(installedBuild({ ...job, script: path.join(pnpm, "dist", "squadrantd.js") })).toMatchObject({ npm: false });
   });
   it("a crew that waits for its review does not hold a restart back", () => {
-    const crew = (ref: string, state: "alive" | "stale" | "gone", detail: string) => ({ kind: "crew" as const, project: "p", ref, state, detail, lastSeenMs: 0 });
+    const crew = (ref: string, state: "alive" | "stale" | "gone", detail: string, provider = "claude") => ({ kind: "crew" as const, project: "p", ref, state, detail, provider, lastSeenMs: 0 });
     expect(liveCrewsFrom([crew("a", "alive", "working"), crew("b", "stale", "blocked"), crew("c", "alive", "review"), crew("d", "gone", "working")])).toEqual(["p/a", "p/b"]);
+    // Only claude was tried with a restart under it while it waits for its review.
+    expect(liveCrewsFrom([crew("e", "alive", "review", "codex"), crew("f", "stale", "review", "opencode")])).toEqual(["p/e", "p/f"]);
+    // Also after 30 quiet minutes, when its health says gone: it still waits, and would still lose the next message.
+    expect(liveCrewsFrom([crew("g", "gone", "review", "codex"), crew("h", "gone", "review", "opencode"), crew("i", "gone", "review"), crew("j", "gone", "blocked", "codex")])).toEqual(["p/g", "p/h"]);
     expect(liveCrewsFrom(null)).toEqual([]);
+  });
+});
+
+describe("a crew that waits for its review, as the daemon's health lists it", () => {
+  // A codex crew's first turn is never confirmed, so after 5 quiet minutes its row reads "undelivered (review)".
+  const rows = (provider: string, quietMin: number) => projectHealth({
+    project: "p", now: quietMin * 60_000, captainName: "c", captainStopped: false, commandPresent: null,
+    crews: [{ id: "c1", name: "x", state: "review", mode: "interactive", provider, lastHeartbeat: 0, heartbeatBudgetMs: 5 * 60_000 }],
+  });
+  it.each([1, 10, 90])("holds an update back when it is a codex or opencode one, after %i quiet minutes", (min) => {
+    expect(liveCrewsFrom(rows("codex", min))).toEqual(["p/x"]);
+    expect(liveCrewsFrom(rows("opencode", min))).toEqual(["p/x"]);
   });
 });
 
