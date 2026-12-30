@@ -24,3 +24,8 @@ export * from "./update.js";
 export * from "./health.js";
 export * from "./health-view.js";
 export * from "./heal-command.js";
+export * from "./probe-error.js";
+export * from "./suspensions.js";
+export * from "./status-observer.js";
+export * from "./exit-marker.js";
+export * from "./down-notice.js";

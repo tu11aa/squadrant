@@ -1,8 +1,8 @@
-// src/daemon/exit-marker.ts
+// packages/patrol/src/exit-marker.ts
 // #589: a small on-disk marker written just before shutdown and read back on
 // the next boot, so a restart's cause and the awake-time gap are diagnosable
 // from evidence instead of inferred from process start time (see the
-// existing #535 boot/exit log lines in start.ts, which this extends).
+// #535 boot/exit log lines in core/src/daemon/start.ts, which this extends).
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { reportDamaged } from "@squadrant/shared";

@@ -15,8 +15,22 @@
 // Must-deliver kinds (#474/#531) are never dropped — at most annotated.
 import { TERMINAL_STATES, type TaskState } from "@squadrant/shared";
 import type { MailboxEntry } from "../mailbox.js";
-import { staleAge } from "./down-alert.js";
 import { classifyTurnEnd } from "./captain-noise.js";
+
+/** How long after generation a mailbox entry may sit before delivery must
+ *  flag it as stale rather than let it read as current. */
+export const STALE_ALERT_THRESHOLD_MS = 60 * 60 * 1000;
+
+/** Returns the age in two units (`1h 59m`, `1d 23h`) when `deliveredAtMs` is more than
+ *  STALE_ALERT_THRESHOLD_MS after `generatedAtMs`, else null. Rendered as the header
+ *  field `stale: <age>`. Pure — callers decide which entries/kinds this applies to. */
+export function staleAge(generatedAtMs: number, deliveredAtMs: number): string | null {
+  const ageMs = deliveredAtMs - generatedAtMs;
+  if (ageMs <= STALE_ALERT_THRESHOLD_MS) return null;
+  const minutes = Math.round(ageMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
 
 export type BacklogDecision =
   | { action: "deliver"; entry: MailboxEntry }

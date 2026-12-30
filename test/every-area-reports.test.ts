@@ -14,7 +14,7 @@ import { plannerHook } from "../packages/cli/src/lib/planner-hook.js";
 import { reportSessionActivity } from "../packages/cli/src/lib/session-activity-report.js";
 import { sendRequest } from "../packages/core/src/protocol.js";
 import { runReactorTick } from "../packages/cli/src/lib/reactor/tick.js";
-import { consumeExitMarker } from "../packages/core/src/daemon/exit-marker.js";
+import { consumeExitMarker } from "../packages/patrol/src/exit-marker.js";
 import { evidenceVerdict } from "../packages/core/src/evidence-gate.js";
 import { readSchedule, scheduleFile } from "../packages/core/src/knowledge/schedule.js";
 import { appendCaptainMessage, readFromCursor } from "../packages/core/src/mailbox.js";

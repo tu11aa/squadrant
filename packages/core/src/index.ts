@@ -22,7 +22,6 @@ export * from "./daemon/captain-compact.js";
 export * from "./daemon/captain-hold.js";
 export * from "./daemon/captain-restart.js";
 export * from "./daemon/crew-compact.js";
-export * from "./daemon/exit-marker.js";
 export * from "./daemon/interactive-probe.js";
 export * from "./delivery/captain-delivery.js";
 export * from "./delivery/defer-delivery.js";

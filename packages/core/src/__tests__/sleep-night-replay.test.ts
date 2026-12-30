@@ -9,8 +9,7 @@ import { join } from "node:path";
 import { createStore } from "../store.js";
 import { createDaemon } from "../daemon/reduce.js";
 import { createInteractiveProbe } from "../daemon/interactive-probe.js";
-import { createSuspensionClock } from "../daemon/suspensions.js";
-import { createStatusObserver, feedEvent } from "../daemon/status-observer.js";
+import { createSuspensionClock, createStatusObserver, feedEvent } from "@squadrant/patrol";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
 
 const MIN = 60_000;
