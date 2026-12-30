@@ -15,7 +15,7 @@ export function slotsText(s: HeavySettings, now = readHeavySlots(s), at = Date.n
   ].join("\n");
 }
 
-/** `flooros=high` → { flooros: "high" } */
+/** `web=high` → { web: "high" } */
 export function parsePriority(pairs: string[]): Record<string, string> {
   return Object.fromEntries(pairs.map((p) => {
     const m = /^(.+)=([^=]+)$/.exec(p);
@@ -54,7 +54,7 @@ export function slotsCommand(): Command {
     .option("--mode <on|off>", "off: heavy commands start at once")
     .option("--slots <n>", "heavy commands at once (default 2)")
     .option("--workers <n>", "workers of a vitest that is called directly (default 4)")
-    .option("--priority <project=level...>", "high, normal or low, for example: flooros=high career-stack=low")
+    .option("--priority <project=level...>", "high, normal or low, for example: web=high docs=low")
     .action((o: SlotsSetOptions) => {
       try {
         console.log(slotsText(runSlotsSet(o)));
