@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { changeUpdateState, readUpdateState } from "@squadrant/patrol";
-import type { ComponentHealth } from "@squadrant/core";
+import type { ComponentHealth } from "@squadrant/patrol";
 import type { SwapDeps } from "../../lib/daemon-job.js";
 import { previousFolder, stagedPackage, takeBack, versionIn } from "../../lib/swap-install.js";
 import { planUpdate, runUpdate, isGlobalInstall, type UpdateDeps } from "../update.js";

@@ -33,7 +33,7 @@ import { applyKeptReports } from "../crew-signal.js";
 import { PERMISSION_ANSWERED_NOTE } from "../state-machine.js";
 import { writeExitMarker, consumeExitMarker, writeRunningMarker, readRunningMarker, removeRunningMarker } from "./exit-marker.js";
 import { formatDownAlertText } from "./down-alert.js";
-import { projectHealth, deriveCaptainState, type ComponentHealth } from "../liveness.js";
+import { projectHealth, deriveCaptainState, type ComponentHealth } from "@squadrant/patrol";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,

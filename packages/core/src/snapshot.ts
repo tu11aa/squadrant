@@ -6,7 +6,7 @@
 // explicit `now`, so the whole module is trivially unit-testable. squadrantd.ts
 // performs the I/O (dist stat, log read, mailbox/store/results reads) and feeds
 // the gathered numbers in here; this module never touches the filesystem.
-import type { ComponentHealth } from "./liveness.js";
+import type { ComponentHealth } from "@squadrant/patrol";
 import type { MailboxStats } from "./mailbox.js";
 import type { CaptainDeliveryStats } from "./delivery/captain-delivery.js";
 import type { TelegramBridgeHealth } from "./telegram/bridge.js";

@@ -21,8 +21,9 @@ import {
   type InstallManager,
   type ReleaseInfo,
 } from "@squadrant/shared";
-import { isOnline, type ComponentHealth } from "@squadrant/core";
-import { queryHealth } from "./health-view.js";
+import { isOnline } from "@squadrant/core";
+import type { ComponentHealth } from "@squadrant/patrol";
+import { queryHealth } from "../lib/query-health.js";
 import { changeUpdateState, follows, readUpdateState, whyWait } from "@squadrant/patrol";
 import { createDevelopBuilder, developRepo, shortCommit, type BuildExec, type DevelopBuilder } from "../lib/develop-build.js";
 import { changesDaemon, isNpmInstall, stageFolder, stagedPackage, swapIn, takeBack } from "../lib/swap-install.js";

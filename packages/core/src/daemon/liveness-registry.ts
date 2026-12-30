@@ -1,6 +1,6 @@
 import { writeFileSync, readFileSync, renameSync } from "node:fs";
 import type { LivenessEntry } from "@squadrant/shared";
-import { reconcileLiveness } from "../liveness.js";
+import { reconcileLiveness } from "@squadrant/patrol";
 import { reportFault, reportDamaged } from "@squadrant/shared";
 
 export interface LivenessRegistryOpts {

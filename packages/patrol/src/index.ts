@@ -21,3 +21,6 @@ export * from "./heal-report.js";
 export * from "./panel.js";
 export * from "./page.js";
 export * from "./update.js";
+export * from "./health.js";
+export * from "./health-view.js";
+export * from "./heal-command.js";

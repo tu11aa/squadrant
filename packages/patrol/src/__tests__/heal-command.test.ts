@@ -1,14 +1,13 @@
-// src/commands/__tests__/heal.test.ts
+// packages/patrol/src/__tests__/heal-command.test.ts
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { ComponentHealth } from "@squadrant/core";
+import { healCmdFor, type ComponentHealth } from "../health.js";
 
 // ── pure helper (no I/O) ─────────────────────────────────────────────────────
 
 import {
   buildHealStatus,
-  healCmdFor,
   type HealStatusResult,
-} from "../heal.js";
+} from "../heal-command.js";
 
 // ── fixture helpers ──────────────────────────────────────────────────────────
 
@@ -157,7 +156,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
 
   it("exits 0 and prints healthy when all alive", async () => {
     queryHealthMock.mockResolvedValue([makeCaptain("alive", "brove")]);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: false,
@@ -182,7 +181,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
       makeCaptain("alive", "squadrant"),
       makeDelivery("stale", "squadrant", "delivery deferred (15 retries, reason: draft)", false),
     ]);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: false,
@@ -204,7 +203,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
       makeCaptain("alive", "squadrant"),
       makeDelivery("stale", "squadrant", "delivery deferred (15 retries, reason: draft)", false),
     ]);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: true,
@@ -228,7 +227,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
       makeCaptain("alive", "squadrant"),
       makeDelivery("stale", "squadrant", "⚠️ delivery stuck (300+ retries, reason: no-box)", true),
     ]);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: false,
@@ -250,7 +249,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
       makeCaptain("alive", "squadrant"),
       makeDelivery("stale", "squadrant", "⚠️ delivery stuck (300+ retries, reason: no-box)", true),
     ]);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: true,
@@ -276,7 +275,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
       makeCaptain("alive", "projB"),
       makeDelivery("stale", "projB", "delivery deferred (5 retries, reason: draft)", false),
     ]);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: false,
@@ -296,7 +295,7 @@ describe("runHealStatus (integration, mocked I/O)", () => {
 
   it("exits 1 and prints error when daemon unreachable", async () => {
     queryHealthMock.mockResolvedValue(null);
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
     const code = await runHealStatus({
       project: undefined,
       json: false,
@@ -330,7 +329,7 @@ describe("runHealStatus — ground-truth daemon liveness (#671)", () => {
     const isDaemonAlive = vi.fn().mockResolvedValue(false);
     const stdoutLines: string[] = [];
     const stderrLines: string[] = [];
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
 
     const code = await runHealStatus({
       project: undefined,
@@ -351,7 +350,7 @@ describe("runHealStatus — ground-truth daemon liveness (#671)", () => {
     const queryHealthMock = vi.fn().mockResolvedValue([]);
     const isDaemonAlive = vi.fn().mockResolvedValue(true);
     const stdoutLines: string[] = [];
-    const { runHealStatus } = await import("../heal.js");
+    const { runHealStatus } = await import("../heal-command.js");
 
     const code = await runHealStatus({
       project: undefined,
@@ -375,7 +374,7 @@ import type { RuntimeLivenessRecord, LivenessEntry } from "@squadrant/shared";
 
 describe("resolveLiveCaptain", () => {
   it("returns the live captain record for the given project", async () => {
-    const { resolveLiveCaptain } = await import("../heal.js");
+    const { resolveLiveCaptain } = await import("../heal-command.js");
     const records: RuntimeLivenessRecord[] = [
       { role: "captain", project: "squadrant", pid: 12236, sessionId: "s1", present: true },
       { role: "captain", project: "helpa", pid: 999, sessionId: "s2", present: true },
@@ -385,7 +384,7 @@ describe("resolveLiveCaptain", () => {
   });
 
   it("never invents an entry for a dead pid", async () => {
-    const { resolveLiveCaptain } = await import("../heal.js");
+    const { resolveLiveCaptain } = await import("../heal-command.js");
     const records: RuntimeLivenessRecord[] = [
       { role: "captain", project: "squadrant", pid: 12236, sessionId: "s1", present: true },
     ];
@@ -394,13 +393,13 @@ describe("resolveLiveCaptain", () => {
   });
 
   it("returns null when no record matches the project", async () => {
-    const { resolveLiveCaptain } = await import("../heal.js");
+    const { resolveLiveCaptain } = await import("../heal-command.js");
     const resolved = resolveLiveCaptain([], "squadrant", () => true);
     expect(resolved).toBeNull();
   });
 
   it("returns null when the only candidate has a null (hibernated) pid — heal captain only re-adopts a RUNNING captain", async () => {
-    const { resolveLiveCaptain } = await import("../heal.js");
+    const { resolveLiveCaptain } = await import("../heal-command.js");
     const records: RuntimeLivenessRecord[] = [
       { role: "captain", project: "squadrant", pid: null, sessionId: "s1", present: true },
     ];
@@ -444,7 +443,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   }
 
   it("re-adopts a live captain: writes the corrected entry and kickstarts the daemon", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const { opts, applyEntry, kickstartDaemon, stdoutLines } = makeDeps({
       records: [{ role: "captain", project: "squadrant", pid: 12236, sessionId: "new-session", present: true }],
       entry: { project: "squadrant", role: "captain", pid: 5057, sessionId: "stale-session", startedAt: 1, lastState: "end", lastSeenAt: 1, pidAlive: false, source: "runtime" },
@@ -460,7 +459,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   });
 
   it("is idempotent: a second run against an already-correct registry entry writes nothing and does not kickstart", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const { opts, applyEntry, kickstartDaemon } = makeDeps({
       records: [{ role: "captain", project: "squadrant", pid: 12236, sessionId: "s1", present: true }],
       entry: { project: "squadrant", role: "captain", pid: 12236, sessionId: "s1", startedAt: 500, lastState: "start", lastSeenAt: 500, pidAlive: true, source: "runtime" },
@@ -472,7 +471,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   });
 
   it("never invents an entry for a dead pid — skips the project, does not write or kickstart", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const { opts, applyEntry, kickstartDaemon, stdoutLines } = makeDeps({
       records: [{ role: "captain", project: "squadrant", pid: 12236, sessionId: "s1", present: true }],
       isPidAlive: () => false,
@@ -485,7 +484,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   });
 
   it("handles a cmux store read failure gracefully — never throws, exits 1", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const { opts, stderrLines } = makeDeps();
     opts.liveness = async () => { throw new Error("could not read cmux state dir"); };
     const code = await runHealCaptain(["squadrant"], opts);
@@ -494,7 +493,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   });
 
   it("heals multiple projects with --all", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const { opts, applyEntry, kickstartDaemon } = makeDeps({
       records: [
         { role: "captain", project: "squadrant", pid: 12236, sessionId: "s1", present: true },
@@ -512,7 +511,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   // before the kill from `kickstart -k` actually lands) ──────────────────────
 
   it("detects a clobbered write after kickstart, retries once, and succeeds", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const staleEntry: LivenessEntry = {
       project: "squadrant", role: "captain", pid: 5057, sessionId: "stale-session",
       startedAt: 1, lastState: "end", lastSeenAt: 1, pidAlive: false, source: "runtime",
@@ -537,7 +536,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   });
 
   it("reports failure honestly when the clobber survives the retry — never claims success for a change that didn't land", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const staleEntry: LivenessEntry = {
       project: "squadrant", role: "captain", pid: 5057, sessionId: "stale-session",
       startedAt: 1, lastState: "end", lastSeenAt: 1, pidAlive: false, source: "runtime",
@@ -556,7 +555,7 @@ describe("runHealCaptain (integration, mocked I/O)", () => {
   });
 
   it("in a multi-project heal, reports each project's outcome independently (one lands, one doesn't)", async () => {
-    const { runHealCaptain } = await import("../heal.js");
+    const { runHealCaptain } = await import("../heal-command.js");
     const { opts, stdoutLines, stderrLines } = makeDeps({
       records: [
         { role: "captain", project: "squadrant", pid: 12236, sessionId: "s1", present: true },
@@ -580,7 +579,7 @@ describe("runHealDaemon (integration, mocked I/O)", () => {
   it("calls ensureDaemon and exits 0", async () => {
     const ensure = vi.fn();
     const lines: string[] = [];
-    const { runHealDaemon } = await import("../heal.js");
+    const { runHealDaemon } = await import("../heal-command.js");
     const code = await runHealDaemon({
       ensureDaemon: ensure,
       stdout: { write: (s: string) => { lines.push(s); } } as unknown as NodeJS.WritableStream,
@@ -594,7 +593,7 @@ describe("runHealDaemon (integration, mocked I/O)", () => {
   it("exits 1 and prints error when ensureDaemon throws", async () => {
     const ensure = vi.fn().mockImplementation(() => { throw new Error("launchctl failed"); });
     const errLines: string[] = [];
-    const { runHealDaemon } = await import("../heal.js");
+    const { runHealDaemon } = await import("../heal-command.js");
     const code = await runHealDaemon({
       ensureDaemon: ensure,
       stdout: { write: () => false } as unknown as NodeJS.WritableStream,

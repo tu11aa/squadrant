@@ -11,7 +11,7 @@ import { captainPaneAllows, isAddressedTurnEnd, isInformational, InformationalDi
 import { crewTag } from "./reduce.js";
 import { STALE_THRESHOLD_MS } from "./interactive-probe.js";
 import { coalesceBacklog } from "./backlog-coalesce.js";
-import { deriveCaptainState } from "../liveness.js";
+import { deriveCaptainState } from "@squadrant/patrol";
 import { deliverToCaptain } from "../captain-channel.js";
 import { frameEntry } from "../squadrant-message.js";
 import { readCaptainAddress, writeCaptainAddress, type CaptainAddress } from "../captain-record.js";

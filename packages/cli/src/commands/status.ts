@@ -2,10 +2,10 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig, cachedMinSafeWarning, workspaceTitle } from "@squadrant/shared";
 import { installedVersion } from "./update.js";
-import { queryHealth, printServiceHealth } from "./health-view.js";
-import { sendRequest, ageText } from "@squadrant/core";
-import type { ComponentHealth, SessionActivity, RestartState } from "@squadrant/core";
-import { SOCK } from "./health-view.js";
+import { queryHealth, SOCK } from "../lib/query-health.js";
+import { sendRequest } from "@squadrant/core";
+import type { SessionActivity, RestartState } from "@squadrant/core";
+import { ageText, printServiceHealth, type ComponentHealth } from "@squadrant/patrol";
 
 /** A tracked session as the daemon's `activity` reply carries it (crew names resolved daemon-side). */
 export type ActivityRow = SessionActivity & { label: string; restart?: RestartState };

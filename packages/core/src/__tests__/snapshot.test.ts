@@ -4,7 +4,7 @@ import {
   assembleDaemonSnapshot,
   type DaemonSnapshotInputs,
 } from "../snapshot.js";
-import type { ComponentHealth } from "../liveness.js";
+import type { ComponentHealth } from "@squadrant/patrol";
 
 // ── buildFreshness ────────────────────────────────────────────────────────────
 describe("buildFreshness", () => {

@@ -5,7 +5,6 @@ export * from "./receipts.js";
 export * from "./squadrant-message.js";
 export * from "./protocol.js";
 export * from "./state-machine.js";
-export * from "./liveness.js";
 export * from "./watchdog.js";
 export * from "./store.js";
 export * from "./work-store.js";
