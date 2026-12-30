@@ -95,8 +95,8 @@ function serve(i: Pick<Item, "mode" | "status" | "location" | "title">): PanelRe
   let file = i.location;
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (st?.isDirectory()) {
-    // The page of a live check is review.html (t100).
-    const index = ["index.html", "review.html"].map((f) => path.join(i.location, f)).find((f) => fs.lstatSync(f, { throwIfNoEntry: false })?.isFile());
+    // The page of a live check is review.html (t100), first as on the planner board.
+    const index = ["review.html", "index.html"].map((f) => path.join(i.location, f)).find((f) => fs.lstatSync(f, { throwIfNoEntry: false })?.isFile());
     if (!index) {
       const names = listFiles(file).sort();
       return { contentType: TEXT, body: `${file}\n${names.length} files\n\n${names.slice(0, 2000).join("\n")}${names.length > 2000 ? "\n…" : ""}\n` };

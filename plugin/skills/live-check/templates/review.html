@@ -766,7 +766,7 @@ const I18N = {
  measured:['measured','đo được'], judged:['judged by a model','model phán đoán'], canFail:['proven able to fail','đã chứng minh fail được'],
  expected:['Expected','Mong đợi'], found:['Found','Thực tế'], where:['Where','Ở đâu'], repeat:['Repeat','Chạy lại'], copyCmd:['Copy for the agent','Copy cho agent'],
  ok:['OK','OK'], concern:['Concern','Có vấn đề'], notePh:['A note for the agent (optional)','Ghi chú cho agent (không bắt buộc)'],
- hiddenSame:['checks passed the same as last take and are hidden.','check đạt y như lần trước và đang ẩn.'], showThem:['Show them','Hiện ra'],
+ hiddenSame:['more checks need nothing from you and are hidden.','check khác không cần bạn xem và đang ẩn.'], showThem:['Show them','Hiện ra'],
  vFail:['open FAIL','LỖI còn mở'], vLook:['Nothing failing; some checks need your judgement','Không lỗi; vài check cần bạn phán đoán'], vOk:['Nothing needs you','Không có gì cần bạn'],
  vWhy:['to look at','cần xem'], ofChecks:['checks','check'], sameN:['unchanged','không đổi'], pairGaps:['Gaps','Chỗ lệch'], match:['MATCH: no gap marked','KHỚP: không có chỗ lệch'],
  side:['Side by side','Cạnh nhau'], overlay:['Slide over','Trượt đè'], boxes:['Boxes','Khung đỏ'], proto:['prototype','prototype'], built:['built','built'],
@@ -787,7 +787,7 @@ const LS = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},set
 const MK = 'lcr.marks.'+location.pathname;
 let marks = {}; try { marks = JSON.parse(LS.get(MK)||'{}') } catch(e) {}
 const TAKE_AT = new Map(TAKES.map((x,i) => [x.id, i]));
-const state = {lang: LS.get('lcr.lang')==='vi'?'vi':'en', theme: LS.get('lcr.theme')||'', take: TAKES[TAKES.length-1].id, view:'eyes', area:'all', status:'all', find:null, v:{}, debug: false, dbgOpen:{}};
+const state = {lang: LS.get('lcr.lang')==='vi'?'vi':'en', theme: LS.get('lcr.theme')||'', take: TAKES[TAKES.length-1].id, view:'eyes', area:'all', status:'all', find:null, v:{}, debug: false, dbgOpen:{}, open:{}};
 const L = () => state.lang==='vi'?1:0;
 const t = k => I18N[k][L()];
 const tx = v => Array.isArray(v) ? String(v[L()] ?? v[0]) : String(v ?? '');
@@ -869,8 +869,23 @@ function markRow(x, inLb) {
   }
   return box;
 }
+/** What a check is, beside its status: how it changed, how it was decided, that it can fail, its findings. */
+function tagsOf(x) {
+  const {c, run, chg} = x, out = [];
+  if (chg && state.take!=='all') out.push(el('span','chg '+chg, t({new:'cNew',reg:'cReg',better:'cBetter',same:'cSame'}[chg])));
+  const how = c.kind==='judged' ? 'judged' : c.kind==='person' ? 'person' : 'measured';
+  const kd = el('span','kind '+how); kd.innerHTML = ICON[how]||''; kd.appendChild(document.createTextNode(t(how))); out.push(kd);
+  if (run.planted) out.push(el('span','kind','✓ '+t('canFail')));
+  c.ids.forEach(i => out.push(el('span','tag',i)));
+  return out;
+}
+function oldOf(x) {
+  const d = el('details','old'); d.appendChild(el('summary',null,t('history')+' ('+x.old.length+')'));
+  x.old.forEach(r => { const o = el('div','o'); o.appendChild(badge(r.st)); o.appendChild(el('span','sha',takeLabel(r.take))); o.appendChild(el('span',null,tx(r.text))); d.appendChild(o); });
+  return d;
+}
 function cardOf(x) {
-  const {c, run, old, chg} = x, k = key(x), m = marks[k] || {};
+  const {c, run} = x, k = key(x), m = marks[k] || {};
   const card = el('div','card s-'+run.st+(m.v?' m-'+m.v:'')); card.id = 'c-'+c.id; const V = varsOf(run);
   const v = V.includes(state.v[c.id]) ? state.v[c.id] : (V.find(x => run.status_by_variant && run.status_by_variant[x]) || (V.includes(run.show) ? run.show : V[0]));
   if (hasPic(run)) {
@@ -890,12 +905,7 @@ function cardOf(x) {
   }
   const cap = el('div','cap');
   cap.appendChild(el('p','ttl',tx(c.title)));
-  const meta = el('div','meta'); meta.appendChild(badge(run.st));
-  if (chg && state.take!=='all') meta.appendChild(el('span','chg '+chg, t({new:'cNew',reg:'cReg',better:'cBetter',same:'cSame'}[chg])));
-  const how = c.kind==='judged' ? 'judged' : c.kind==='person' ? 'person' : 'measured';
-  const kd = el('span','kind '+how); kd.innerHTML = ICON[how]||''; kd.appendChild(document.createTextNode(t(how))); meta.appendChild(kd);
-  if (run.planted) meta.appendChild(el('span','kind','✓ '+t('canFail')));
-  c.ids.forEach(i => meta.appendChild(el('span','tag',i)));
+  const meta = el('div','meta'); meta.appendChild(badge(run.st)); tagsOf(x).forEach(n => meta.appendChild(n));
   cap.appendChild(meta);
   cap.appendChild(el('p',null,tx(run.text)));
   if (run.fail) {
@@ -907,21 +917,21 @@ function cardOf(x) {
     dl.appendChild(cp); cap.appendChild(dl);
   }
   if (run.st==='fixed' && fixOf(c)) cap.appendChild(beforeAfter(fixOf(c), true));
-  if (old.length) {
-    const d = el('details','old'); d.appendChild(el('summary',null,t('history')+' ('+old.length+')'));
-    old.forEach(r => { const o = el('div','o'); o.appendChild(badge(r.st)); o.appendChild(el('span','sha',takeLabel(r.take))); o.appendChild(el('span',null,tx(r.text))); d.appendChild(o); });
-    cap.appendChild(d);
-  }
+  if (x.old.length) cap.appendChild(oldOf(x));
   cap.appendChild(debugRow(x));
   cap.appendChild(markRow(x, false));
   card.appendChild(cap); return card;
 }
 /** A passed check without a picture: one line, so that the pictures and the failures keep the room. */
 function lineOf(x) {
-  const {c, run} = x, m = marks[key(x)] || {}, d = el('details','ln'+(m.v?' m-'+m.v:'')), h = el('summary');
+  const {c, run} = x, k = key(x), m = marks[k] || {}, d = el('details','ln'+(m.v?' m-'+m.v:'')), h = el('summary');
   h.appendChild(badge(run.st)); h.appendChild(el('span','t',tx(c.title))); d.appendChild(h);
+  tagsOf(x).forEach(n => h.appendChild(n));
   if (tx(run.text)) h.appendChild(el('span','saw',tx(run.text)));
-  d.appendChild(debugRow(x)); d.appendChild(markRow(x, false)); d.open = !!m.v; return d;
+  if (x.old.length) d.appendChild(oldOf(x));
+  d.appendChild(debugRow(x)); d.appendChild(markRow(x, false));
+  // The page is drawn again on every click: what was opened stays open.
+  d.open = state.open[k] ?? !!m.v; h.onclick = () => { state.open[k] = !d.open; }; return d;
 }
 // Debug lines: inline, or a script file beside the report, loaded only while the switch is on.
 const loaded = {}, asked = new Set();
@@ -1019,8 +1029,10 @@ function others() {
 }
 let filed = false;
 function render() {
-  summary(); if (!filed || filed!==state.lang) { files(); filed = state.lang; }
-  { const a = document.querySelector('header a'); if ((DATA.files||[]).length) a.href = '#files'; else a.hidden = !!DATA.pictures; }
+  if (filed!==state.lang) { summary(); files(); filed = state.lang; } // not on every render: that would close what was opened
+  { const a = document.querySelector('header a');
+    // Scrolled to and not followed: in the frame of the Documents tab a link to #files would leave the page.
+    if ((DATA.files||[]).length) { a.href = '#files'; a.onclick = e => { e.preventDefault(); document.getElementById('files').scrollIntoView(); }; } else a.hidden = !!DATA.pictures; }
   document.documentElement.lang = state.lang;
   if (state.theme) document.documentElement.dataset.theme = state.theme; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('[data-i]').forEach(n => { n.textContent = t(n.dataset.i); });

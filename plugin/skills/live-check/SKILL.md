@@ -78,7 +78,7 @@ Every live check ends in **one `review.html`** in its run folder, the page the p
    }
    ```
 
-   `title`, `build`, `result` and `checks` are needed. `status`: `pass`, `fail`, `unsure`, `ask` (a question only the person can answer), `fixed`, `deferred`. `kind: "judged"` when a model decided and no fixed rule. `defects` of a check counts from 1. A text may be `["English", "Vietnamese"]`.
+   `title`, `build`, `result` and `checks` are needed. `status`: `pass`, `fail`, `unsure`, `ask` (a question only the person can answer), `fixed`, `deferred`. `kind: "judged"` when a model decided and no fixed rule. `defects` of a check counts from 1; a defect is shown as fixed when a check of it is `fixed` and none of them is anything but `fixed` or `pass`. A text may be `["English", "Vietnamese"]`.
 4. `squadrant live-check page <folder>` makes the page, with the pictures and logs inside the file. Every `.md` file of the folder goes in as a log, others when `files` names them; pictures no check names go under "Other pictures". It refuses with a list of what is wrong. Run it again after each change to `review.json`.
 5. Report the folder (`--live-check <folder>`).
 

@@ -1,5 +1,6 @@
 // The helper a check script imports: plugin/skills/live-check/checks.mjs.
 import assert from "node:assert";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,6 +54,30 @@ describe("the helper of a check script", () => {
     expect(count).toMatchObject({ status: "fail", saw: "expected 3 cards; found 0", pictures: ["shots/broken-1.png"], fail: { expected: "3 cards", found: "0", repeat: expect.stringMatching(/^node /) } });
     expect(own).toMatchObject({ status: "fail", fail: { expected: "2", found: "1" } });
     expect(broke).toMatchObject({ status: "unsure", saw: "The step broke, not judged: no such button" });
+  });
+  it("says what was found also when that is empty, so that the page is never refused for it", async () => {
+    const w = world();
+    await w.run.check("A", "own", async (t: any) => { t.expect(false, "abc", ""); });
+    await w.run.check("A", "assert", async () => { assert.equal("", "abc"); });
+    await w.run.check("A", "object", async () => { assert.deepEqual({ a: 1 }, { a: 2 }); });
+    await w.run.check("A", "bare", async () => { assert.fail("no cards"); });
+    await w.run.check("A", "nothing thrown", async () => { throw undefined; });
+    w.run.write();
+    const fails = w.saved().checks.map((c: any) => [c.status, c.fail.expected, c.fail.found]);
+    expect(fails).toEqual([["fail", "abc", "(empty text)"], ["fail", "abc", "(empty text)"], ["fail", "{ a: 2 }", "{ a: 1 }"], ["fail", "the assertion to hold", "no cards"], ["unsure", "the step to work", "undefined"]]);
+    expect(writeReviewPage(w.dir, join(skill, "templates/review.html"))).toMatchObject({ checks: 5 });
+  });
+  it("goes on after a FAIL in a script that has no file (node -e)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lch-"));
+    const src = `const { liveCheck } = await import(${JSON.stringify(join(skill, "checks.mjs"))}); const run = liveCheck(${JSON.stringify(dir)}, ${JSON.stringify(about)}); await run.check("A", "one", async (t) => t.expect(false, 1, 2)); await run.check("A", "two", async () => "ok"); process.exitCode = run.write();`;
+    expect(spawnSync(process.execPath, ["--input-type=module", "-e", src], { encoding: "utf-8" })).toMatchObject({ status: 1, stdout: "FAIL one: expected 1; found 2\nPASS two\n" });
+  });
+  it("never writes one picture over another", async () => {
+    const w = world();
+    await w.run.check("A", "a", async (t: any) => { await t.shot("x"); await t.shot("x"); });
+    await w.run.check("A", "b", async (t: any) => { await t.shot("x"); });
+    w.run.write();
+    expect(w.saved().checks.map((c: any) => c.pictures)).toEqual([["shots/x.png", "shots/x-2.png"], ["shots/x-3.png"]]);
   });
   it("works without a browser and without a log, and its result makes a page", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lch-")), run = liveCheck(dir, { title: "T", build: "abc" });

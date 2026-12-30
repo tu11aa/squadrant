@@ -16,6 +16,7 @@
 // `log`: the server's log file. The lines written while a check ran are kept with that check.
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
+import { inspect } from "node:util";
 
 const MOST = 200, WIDEST = 400;
 /** What must not land in a page that people pass around. */
@@ -23,8 +24,13 @@ const clean = (line) => String(line)
   .replace(/\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|auth|cookie)["']?\s*[=:]\s*["']?)(?!(?:Bearer|Basic)\s)[^\s&"',;]+/gi, "$1***")
   .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, "$1 ***");
 
+/** A value in words, also one that is empty: the page must say what was found. */
+const word = (v) => (typeof v !== "string" ? inspect(v, { breakLength: Infinity }) : v.trim() ? v : "(empty text)");
+/** Undefined for a script that came by stdin or `node -e`. */
+const script = process.argv[1];
+
 export function liveCheck(folder, about, { page, log } = {}) {
-  const checks = [];
+  const checks = [], shots = new Set();
   let now;
   const add = (kind, line) => {
     const lines = now?.debug[kind];
@@ -38,15 +44,18 @@ export function liveCheck(folder, about, { page, log } = {}) {
   page?.on("requestfailed", (r) => add("network", `! ${r.method()} ${r.url()} ${r.failure()?.errorText ?? "failed"}`));
 
   /** The line of the check script an error came from. */
-  const where = (e) => /([^/\\(]+:\d+):\d+\)?$/.exec(String(e?.stack).split("\n").find((l) => l.includes(basename(process.argv[1]))) ?? "")?.[1] ?? "";
-  const repeat = () => clean([`node ${relative(process.cwd(), process.argv[1])}`, ...process.argv.slice(2)].join(" "));
+  const where = (e) => /([^/\\(]+:\d+):\d+\)?$/.exec(String(e?.stack).split("\n").find((l) => script && l.includes(basename(script))) ?? "")?.[1] ?? "";
+  const repeat = () => (script ? clean([`node ${relative(process.cwd(), script)}`, ...process.argv.slice(2)].join(" ")) : "");
 
   const t = {
     /** What is done next, in words: these are the steps to do it again by hand. */
     step: (text) => add("steps", text),
     /** What must be true. Anything else that throws is a step that broke, which says nothing about the product. */
-    expect: (ok, expected, found) => { if (!ok) throw Object.assign(new Error(`expected ${expected}; found ${found}`), { expected: String(expected), found: String(found) }); },
-    shot: async (name) => {
+    expect: (ok, expected, found) => { if (!ok) throw Object.assign(new Error(`expected ${word(expected)}; found ${word(found)}`), { expected, found, unmet: true }); },
+    shot: async (wanted) => {
+      let name = wanted;
+      for (let n = 2; shots.has(name); n++) name = `${wanted}-${n}`; // a second picture never replaces the first
+      shots.add(name);
       mkdirSync(join(folder, "shots"), { recursive: true });
       await page.screenshot({ path: join(folder, "shots", `${name}.png`) });
       t.picture(`shots/${name}.png`);
@@ -62,10 +71,12 @@ export function liveCheck(folder, about, { page, log } = {}) {
       const c = now = { area, title, status, saw: "", pictures: [], debug: { console: [], network: [], server: [], steps: [] } }, from = size();
       try { c.saw = String((await fn(t)) ?? ""); }
       catch (e) {
-        const failed = e?.found !== undefined || e?.code === "ERR_ASSERTION", said = String(e?.message ?? e).split("\n")[0];
+        const failed = e?.unmet || e?.code === "ERR_ASSERTION", said = String(e?.message ?? e).split("\n")[0];
         c.status = failed ? "fail" : "unsure";
         c.saw = failed ? said : `The step broke, not judged: ${said}`;
-        c.fail = { expected: String(e?.expected ?? "the step to work"), found: String(e?.found ?? e?.actual ?? said), where: where(e), repeat: repeat() };
+        // An assertion says both; without them, and for a broken step, its message is what was found.
+        const both = e?.unmet || (failed && ("actual" in e) && e.actual !== e.expected);
+        c.fail = { expected: both ? word(e.expected) : failed ? "the assertion to hold" : "the step to work", found: both ? word(e.unmet ? e.found : e.actual) : word(said), where: where(e), repeat: repeat() };
         if (page) await t.shot(`broken-${checks.length + 1}`).catch(() => { /* harmless: the page may be gone; the error is kept */ });
       }
       if (log && size() !== from) {

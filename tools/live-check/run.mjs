@@ -196,6 +196,7 @@ async function runCheck(ctx, check, takeId, out, general, counters) {
   }
   // The server runs in this process and keeps no log, so that one stays empty.
   result.debug = { ...tab.debug, server: [], steps: [`node tools/live-check/run.mjs run --only ${check.id}`] };
+  tab.debug = { console: [], network: [] }; // what comes after belongs to no check
   if (check.mutates) world.reset();
   result.secs = (Date.now() - started) / 1000;
   return result;
@@ -401,14 +402,14 @@ async function run() {
   metrics.printed_chars = digest.length + 1;
   metrics.ended_at = new Date().toISOString();
   data.takes.at(-1).metrics = metrics;
-  const write = () => writePage(out, TEMPLATE, data);
-  write();
+  writePage(out, TEMPLATE, data);
   phase("report");
   metrics.run_dir_bytes = folderBytes(out);
-  write();
+  const left = writePage(out, TEMPLATE, data);
   fs.writeFileSync(path.join(out, "metrics.json"), JSON.stringify(metrics, null, 1));
   saveRun(RUNS, metrics);
   console.log(digest);
+  if (left) console.log(`${left} pictures of older takes are not inside review.html, which would be too large for the board: they show only when it is opened from its folder. Start a new run folder.`);
   return n("fail") || !caught || !statuses.length ? 1 : 0;
 }
 

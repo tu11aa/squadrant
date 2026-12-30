@@ -78,7 +78,7 @@ export function writeReviewPage(folder: string, template: string, maxBytes = MAX
   if (!checks.length) wrong.push(`review.json has no checks.`);
   const defects = isList(r.defects) ? r.defects : [];
 
-  const all = readdirSync(dir, { recursive: true }).map(String).filter((f) => statSync(join(dir, f)).isFile()).sort();
+  const all = readdirSync(dir, { recursive: true }).map(String).filter((f) => statSync(join(dir, f), { throwIfNoEntry: false })?.isFile()).sort();
   const pictures: Record<string, string> = {}, used = new Set<string>(), areas = new Map<string, Text>();
   let bytes = 0;
   const embed = (f: string) => {
@@ -120,11 +120,19 @@ export function writeReviewPage(folder: string, template: string, maxBytes = MAX
   const named = (isList(r.files) ? r.files : []).map((f) => own(f, `"files"`)).filter((f) => f !== undefined);
   const files = [...new Set([...named, ...all.filter((f) => /\.md$/i.test(f))])].map((name) => ({ name, text: readFileSync(join(dir, name), "utf-8") }));
 
+  /** A defect is fixed when a check of it says so, and none of its checks says anything else than fixed or passed. */
+  const fixedIn = (n: number) => {
+    const its = checks.filter((c) => isList(c?.defects) && c.defects.includes(n)), done = its.find((c) => c.status === "fixed");
+    if (!done || its.some((c) => c.status !== "fixed" && c.status !== "pass")) return {};
+    const shot = shown[checks.indexOf(done)]?.runs[0].pictures?.[0].file;
+    return { fixed: { take: "t1", sha: r.build, text: done.saw ?? "", ...(shot ? { shot } : {}) } };
+  };
+
   const at = r.at ?? new Date(statSync(join(dir, "review.json")).mtimeMs).toLocaleString("sv-SE").slice(0, 16);
   const data = {
     report: { title: r.title, ...(r.pr ? { pr: String(r.pr) } : {}), tool: r.card ?? "", result: r.result, ...(r.setup ? { setup: r.setup } : {}) },
     variants: [], areas: [...areas], takes: [{ id: "t1", name: "Run 1", at, sha: r.build, metrics: null }], checks: shown,
-    findings: defects.map((d, i) => ({ id: `D${i + 1}`, title: d, found: { take: "t1", text: "" } })), deferred: [], not_covered: r.notCovered ?? [], files, others, pictures,
+    findings: defects.map((d, i) => ({ id: `D${i + 1}`, title: d, found: { take: "t1", text: "" }, ...fixedIn(i + 1) })), deferred: [], not_covered: r.notCovered ?? [], files, others, pictures,
   };
   const html = readFileSync(template, "utf-8"), from = html.indexOf(DATA_OPEN) + DATA_OPEN.length, to = html.indexOf("</script>", from);
   if (from < DATA_OPEN.length || to < 0) throw new Error(`no data block in ${template}`);

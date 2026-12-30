@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -70,6 +70,25 @@ describe("the review page of a live check", () => {
     expect(why(run("{"))).toContain("is no JSON");
     expect(why(run("[]"))).toContain("is no JSON object");
     expect(() => writeReviewPage("/no/such/folder", template)).toThrow("is no folder");
+  });
+  it("passes over a link that leads nowhere", () => {
+    const r = run({ ...about, checks: [{ title: "a", status: "pass" }] });
+    symlinkSync("/no/such/lock", join(r.dir, "SingletonLock")); symlinkSync("/no/such.png", join(r.dir, "gone.png"));
+    expect(r.make()).toMatchObject({ checks: 1, pictures: 0 });
+  });
+  it("shows a defect as fixed only when its checks say so", () => {
+    const c = (status: string, ...defects: number[]) => ({ title: status, status, defects, saw: "seen", ...(status === "fail" ? { fail: { expected: "1", found: "2" } } : {}) });
+    const r = run({ ...about, defects: ["one", "two", "three", "four"], checks: [{ ...c("fixed", 1, 2), pictures: ["a.png"] }, c("pass", 1), c("fail", 2), c("pass", 3)] }, { "a.png": "1" });
+    r.make();
+    expect(r.data().findings.map((f: { fixed?: object }) => f.fixed)).toEqual([{ take: "t1", sha: "abc1234", text: "seen", shot: "a.png" }, undefined, undefined, undefined]);
+  });
+  it("the Documents tool puts the newest take's pictures in first, and says how many did not fit", async () => {
+    const { writePage, emptyData } = await import(join(repo, "tools/live-check/report.mjs"));
+    const r = run(undefined, { "shots/a-t1-1440-light.png": "x".repeat(300), "shots/a-t10-1440-light.png": "x".repeat(300), "shots/a-t2-1440-light.png": "x".repeat(300) });
+    expect(writePage(r.dir, template, emptyData("T", [], []), 900)).toBe(1);
+    expect(Object.keys(r.data().pictures)).toEqual(["a-t10-1440-light.png", "a-t2-1440-light.png"]);
+    expect(writePage(r.dir, template, emptyData("T", [], []))).toBe(0);
+    expect(r.data().files[0].name).toBe("log.md");
   });
   it("refuses a page the board could not show", () => {
     const r = run({ ...about, checks: [{ title: "a", status: "pass" }] }, { "1.png": "x".repeat(200_000) });

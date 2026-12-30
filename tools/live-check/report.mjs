@@ -39,12 +39,21 @@ export function addTake(data, take, results) {
   }
 }
 
-/** The page holds its pictures and its log: the board and the Documents tab show it without the folder beside it. */
-export function writePage(dir, template, data) {
+const takeOf = (shot) => Number(/-t(\d+)-\d+-\w+\.png$/.exec(shot)?.[1] ?? 0);
+/**
+ * The page holds its pictures and its log: the board and the Documents tab show it without the folder beside it, up to
+ * 64 MB. The newest take goes in first. Gives how many pictures were left out: the page reads those from shots/.
+ */
+export function writePage(dir, template, data, room = 60_000_000) {
   writeLog(dir, data);
   const shots = path.join(dir, "shots");
-  const pictures = Object.fromEntries((fs.existsSync(shots) ? fs.readdirSync(shots) : []).filter((f) => f.endsWith(".png"))
-    .map((f) => [f, `data:image/png;base64,${fs.readFileSync(path.join(shots, f)).toString("base64")}`]));
+  const pictures = {};
+  let left = 0;
+  for (const f of (fs.existsSync(shots) ? fs.readdirSync(shots) : []).filter((f) => f.endsWith(".png")).sort((a, b) => takeOf(b) - takeOf(a))) {
+    const uri = `data:image/png;base64,${fs.readFileSync(path.join(shots, f)).toString("base64")}`;
+    if (uri.length > room) left++;
+    else { pictures[f] = uri; room -= uri.length; }
+  }
   const files = [{ name: "log.md", text: fs.readFileSync(path.join(dir, "log.md"), "utf8") }];
   const html = fs.readFileSync(template, "utf8");
   const from = html.indexOf(DATA_OPEN);
@@ -53,6 +62,7 @@ export function writePage(dir, template, data) {
   const json = JSON.stringify({ ...data, files, pictures }).replace(/</g, "\\u003c");
   fs.writeFileSync(path.join(dir, "data.json"), JSON.stringify(data, null, 1));
   fs.writeFileSync(path.join(dir, "review.html"), html.slice(0, from + DATA_OPEN.length) + "\n" + json + "\n" + html.slice(to));
+  return left;
 }
 
 function writeLog(dir, data) {
