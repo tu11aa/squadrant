@@ -19,7 +19,7 @@ function session(on: On, answer: (body: any) => object | undefined, env: Record<
     const reply = (status: number, body?: unknown) => ({ value: { status, ok: status === 200, headers: {}, text: body ? JSON.stringify(body) : '' } })
     if (path === '/v1/hello') return reply(200, hello)
     if (!path.startsWith('/v1/tool')) return reply(503)
-    const body = JSON.parse(String(e.body))
+    const body = JSON.parse(String((e as any).init?.body ?? (e as any).body))
     sent.push(body)
     const a = answer(body)
     return a ? reply(200, a) : reply(500)
@@ -57,7 +57,7 @@ test('a web search is not heard at its end: a hook there turns off its running i
   await s.settle()
   await $.tool.call({ tool: 'WebSearch', query: 'x' })
   await s.settle()
-  expect(s.sent.filter(b => b.phase === 'end')).toEqual([])
+  expect(s.sent.map(b => b.phase)).toEqual(['start'])
 })
 
 // The engine asks the .catch of the hook around a failed one too, so an observer with a .catch drops the refusal.

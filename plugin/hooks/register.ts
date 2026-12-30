@@ -37,6 +37,13 @@ const reportFault = (what: string, e?: unknown) => {
   void postFault?.({ what, ...(error ? { error } : {}) }).catch(() => {})
 }
 
+/** A tool hook of ours failed: from now on the hook processes tell of this session's calls. */
+const toolsFailed = (err: unknown) => {
+  reportFault('the hook that reports a tool call failed', err)
+  tools?.broken()
+  tools = undefined
+}
+
 const RETIRED = 'squadrant: this pane thread was parked or closed'
 /** A fork this run's pane threads hold, or held before a park, close or loss. */
 const owned = (agentId: string | undefined) => threads?.byAgent(agentId) !== undefined || threads?.isRetired(agentId) === true
@@ -142,8 +149,7 @@ export const register: Register = on => {
     try {
       if (e.tool_use_id !== undefined) tools?.start(e.tool, e.agentId)
     } catch (err) {
-      reportFault('the hook that reports a tool call failed', err)
-      tools?.broken()
+      toolsFailed(err)
     }
     return next(e)
   })
@@ -162,8 +168,7 @@ export const register: Register = on => {
       const context = await Promise.race([rules, $.clock.sleep(RULES_WAIT_MS).then(() => undefined)])
       return context ? { ...ran, context: [...(ran.context ?? []), context] } : ran
     } catch (err) {
-      reportFault('the hook that reports a tool call failed', err)
-      tools?.broken()
+      toolsFailed(err)
       return ran
     }
   })
