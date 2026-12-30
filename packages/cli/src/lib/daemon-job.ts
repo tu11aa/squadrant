@@ -70,9 +70,13 @@ export async function daemonAnswersSoon(ask: () => Promise<unknown> = () => send
   return false;
 }
 
-/** Crews that a restart of the daemon could interrupt. One that only waits for a review has nothing running: its record is on disk, and its messages wait in the mailbox. */
+/**
+ * Crews that a restart of the daemon could interrupt. A claude crew that only waits for a review is not one: a restart was
+ * tried under it, and it still got its next message. A codex one loses that message once it has waited 10 minutes (the
+ * daemon no longer attaches its thread), and no other agent was tried.
+ */
 export function liveCrewsFrom(health: ComponentHealth[] | null): string[] {
-  return (health ?? []).filter((c) => c.kind === "crew" && (c.state === "alive" || c.state === "stale") && c.detail !== "review").map((c) => `${c.project}/${c.ref}`);
+  return (health ?? []).filter((c) => c.kind === "crew" && (c.state === "alive" || c.state === "stale") && !(c.detail === "review" && c.provider === "claude")).map((c) => `${c.project}/${c.ref}`);
 }
 
 /** What a restart of the daemon would cut off now; null when it does not answer. */

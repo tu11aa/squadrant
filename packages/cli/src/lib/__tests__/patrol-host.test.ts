@@ -41,8 +41,10 @@ describe("the build that is installed", () => {
     expect(installedBuild({ ...job, script: path.join(pnpm, "dist", "squadrantd.js") })).toMatchObject({ npm: false });
   });
   it("a crew that waits for its review does not hold a restart back", () => {
-    const crew = (ref: string, state: "alive" | "stale" | "gone", detail: string) => ({ kind: "crew" as const, project: "p", ref, state, detail, lastSeenMs: 0 });
+    const crew = (ref: string, state: "alive" | "stale" | "gone", detail: string, provider = "claude") => ({ kind: "crew" as const, project: "p", ref, state, detail, provider, lastSeenMs: 0 });
     expect(liveCrewsFrom([crew("a", "alive", "working"), crew("b", "stale", "blocked"), crew("c", "alive", "review"), crew("d", "gone", "working")])).toEqual(["p/a", "p/b"]);
+    // Only claude was tried with a restart under it while it waits for its review.
+    expect(liveCrewsFrom([crew("e", "alive", "review", "codex"), crew("f", "stale", "review", "opencode")])).toEqual(["p/e", "p/f"]);
     expect(liveCrewsFrom(null)).toEqual([]);
   });
 });

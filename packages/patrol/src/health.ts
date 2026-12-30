@@ -31,6 +31,8 @@ export interface ComponentHealth {
   detail?: string;
   /** true when a delivery queue has crossed its maxDefers retry threshold (#715) */
   stuck?: boolean;
+  /** The agent of a "crew" row. */
+  provider?: string;
   /** Who a "captain" row is about, when the slot runs the commander. */
   role?: "commander";
 }
@@ -70,6 +72,8 @@ export interface CrewLiveness {
   state: TaskState;
   lastHeartbeat: number;
   mode: Mode;
+  /** The crew's agent. */
+  provider?: string;
   /** Set once the crew's first turn is confirmed delivered (#466). Absent/undefined
    *  means "never confirmed" — combined with heartbeatBudgetMs below to detect a
    *  dropped first turn (mirrors daemon/reduce.ts's CREW UNDELIVERED watchdog). */
@@ -193,6 +197,7 @@ export function projectHealth(input: {
       state: classifyHealth(c.lastHeartbeat, now, CREW_STALE_MS, CREW_GONE_MS),
       lastSeenMs: c.lastHeartbeat,
       detail: undelivered ? `undelivered (${c.state})` : c.state,
+      provider: c.provider,
     });
   }
 
