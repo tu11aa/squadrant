@@ -3,19 +3,19 @@ import { Command } from "commander";
 import { createConnection } from "node:net";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { sendRequest, isSocketUnreachableError } from "@squadrant/core";
-import { ensureDaemon, buildStatusRequest, runCrewSignal, logSignalCitations, signalConfirmation, buildSignalRequest, performCrewSignal, type CrewSignalState } from "@squadrant/core";
+import { buildStatusRequest, runCrewSignal, logSignalCitations, signalConfirmation, buildSignalRequest, performCrewSignal, type CrewSignalState } from "@squadrant/core";
 export { buildStatusRequest, buildSignalRequest, runCrewSignal, logSignalCitations, signalConfirmation };
 import type { ProjectUsage } from "@squadrant/core";
 import { formatContext, meterTask, readTaskBrief } from "@squadrant/core";
 import type { ControlEvent, Mode, Provider, TaskRecord } from "@squadrant/shared";
-import { reportFault, DAEMON_SOCK_PATH, TERMINAL_STATES, loadConfig, stateRoot, crewBranch, resolveWorktreeBase, resolveTextInput } from "@squadrant/shared";
-import { mapClaudeHookToEvent } from "@squadrant/agents";
+import { DAEMON_SOCK_PATH, TERMINAL_STATES, loadConfig, stateRoot, crewBranch, resolveWorktreeBase, resolveTextInput } from "@squadrant/shared";
 import { filterTasks, formatCompactTasks } from "./crew-output.js";
 import { crewAttachCommand } from "./crew-attach.js";
 import { crewChatCommand } from "./crew-chat.js";
 import { runCrewSend } from "./crew.js";
-import { reportLostSignal } from "../lib/cli-failure.js";
+import { runCrewHook } from "../lib/crew-hook.js";
+import { squadrantdCall } from "../lib/squadrantd-call.js";
+export { squadrantdCall };
 
 const SOCK = DAEMON_SOCK_PATH;
 
@@ -142,33 +142,6 @@ export async function runCrewTakeover(
   }
 
   return target;
-}
-
-export async function squadrantdCall(req: unknown, opts: { timeoutMs?: number } = {}): Promise<unknown> {
-  try {
-    return await sendRequest(SOCK, req, opts.timeoutMs);
-  } catch (e) {
-    // Only an unreachable socket means the request never landed: then re-sending is safe and
-    // starting a down daemon helps. A timeout (busy daemon) or a daemon-reported error means it
-    // got the request — re-sending would deliver it twice and a daemon reconcile can't help.
-    if (!isSocketUnreachableError(e)) throw e;
-    ensureDaemon(undefined, { caller: "squadrantdCall fallback" }); // resolves its own entrypoint — never pass a path here
-    // kickstart→socket is racy; bounded backoff. If all attempts fail,
-    // throw the last error (fail loud, no scrape fallback).
-    let lastErr: unknown;
-    for (let i = 0; i < 3; i++) {
-      try {
-        return await sendRequest(SOCK, req, opts.timeoutMs);
-      } catch (e) {
-        // Only a still-unreachable socket is retried. A retry that reached the daemon (its error reply, a timeout, a
-        // lost connection) may have been acted on: stop, never re-send it.
-        if (!isSocketUnreachableError(e)) throw e;
-        lastErr = e;
-        await new Promise((r) => setTimeout(r, 200));
-      }
-    }
-    throw lastErr;
-  }
 }
 
 /** The `crew tasks` listing (the non-purge path), shared with the MCP `crew_tasks` tool. */
@@ -512,35 +485,7 @@ export function addControlPlaneCrewCommands(crew: Command): void {
   crew
     .command("_hook <event>", { hidden: true })
     .description("internal: bridge from claude Stop/SubagentStop/SessionEnd hooks to squadrantd")
-    .action(async (event: string) => {
-      const taskId = process.env.SQUADRANT_CREW_TASK_ID;
-      const project = process.env.SQUADRANT_CREW_PROJECT;
-      if (!taskId || !project) { process.exit(0); }
-      // Drain stdin (Claude posts hook JSON there). Tolerate missing/malformed.
-      let stdin = "";
-      try {
-        for await (const chunk of process.stdin) stdin += chunk;
-      } catch { /* harmless: the input was closed, and what came before is read */ }
-      // #782: the PermissionRequest event is owned by the global permission gate
-      // (`squadrant gate claude permission-request` → commands/gate.ts), which is
-      // reconciled into ~/.claude/settings.json on every daemon boot. Emitting a
-      // second decision / task.blocked here would race an auto-approval. No-op.
-      if (event === "PermissionRequest") { process.exit(0); }
-      let payload: unknown = undefined;
-      if (stdin.trim()) {
-        try { payload = JSON.parse(stdin); } catch (error) { reportFault({ area: "hooks", what: "Claude gave a hook an input that cannot be read", error, first: false }); }
-      }
-      const ev = mapClaudeHookToEvent(event, payload, taskId);
-      if (!ev) { process.exit(0); }
-      try {
-        await squadrantdCall({ kind: "event", project, event: ev });
-      } catch (error) {
-        if (ev.type !== "task.progress") reportLostSignal({ area: "hooks", what: `a crew's signal was lost: ${ev.type}`, error, project, task: taskId, first: true });
-        // Daemon down: do NOT block Claude. Hook contract requires exit 0;
-        // a non-zero exit would block the conversation.
-      }
-      process.exit(0);
-    });
+    .action(runCrewHook);
 
   // The explicit done/blocked/failed signal — the anti-#2576 escape from
   // liveness-only Stop hooks. The crew runs this AFTER its own settle-check

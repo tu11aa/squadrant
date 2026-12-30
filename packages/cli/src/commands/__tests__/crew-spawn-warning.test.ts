@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { getDefaultConfig, saveConfig } from "@squadrant/shared";
 
 const h = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[] }));
-vi.mock("../crew-control.js", async (actual) => ({
+vi.mock("../../lib/squadrantd-call.js", async (actual) => ({
   ...(await actual<object>()),
   squadrantdCall: async (req: Record<string, unknown>) => {
     h.calls.push(req);

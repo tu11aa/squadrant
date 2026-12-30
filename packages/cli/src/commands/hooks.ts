@@ -11,7 +11,8 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { sendRequest, readUndelivered, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS, noteSidePrompt } from "@squadrant/core";
+import { sendRequest, readUndelivered, type CaptainHook, resolveCurrentProject, computeRulesInjection, computeProfileInjection, withBudget, INJECT_BUDGET_MS, noteSidePrompt, runCrewList as coreRunCrewList } from "@squadrant/core";
+import { resolveCaptainWorkspace } from "@squadrant/workspaces";
 import { mapClaudeHookToEvent, deriveTranscriptPath, decideCaptainMemoryWrite, decideAttributionTrailer, decideSubagentCrewSignal, readAttributionDisabled } from "@squadrant/agents";
 import { reportPart, reportLostSignal } from "../lib/cli-failure.js";
 import { loadConfig, DAEMON_SOCK_PATH, workspacePath, stateRoot, userKbDir, reportFault } from "@squadrant/shared";
@@ -21,7 +22,6 @@ import { adoptWorkspaceRegistry, appendCaptainSession, appendCaptainSessionEnd, 
 import { compactHandoffContext, compactCoreContext, appendAdditionalContext, isCaptainCompactStart } from "../lib/compact-handoff.js";
 import { renderLiveLedger } from "../lib/compact-ledger.js";
 import { gatherLiveCrews, defaultCommandRunner } from "../lib/handoff-live-repo.js";
-import { runGatePermissionRequest } from "./gate.js";
 import { reportSessionActivity } from "../lib/session-activity-report.js";
 import { recordWrittenFile, sessionStartText, TURN_END_HOOK_SUB, turnEndReason, WORKSPACE_HOOK_SUB, WORKSPACE_START_HOOK_SUB } from "../lib/workspace-hook.js";
 import { plannerHook } from "../lib/planner-hook.js";
@@ -64,6 +64,9 @@ export function mapHookSub(sub: string, payload: unknown, taskId: string): Contr
       // #470: NativeHookSource path mirrors the crew _hook UserPromptSubmit path.
       // Reducer stamps firstTurnConfirmedAt only once; subsequent submits become liveness.
       return { type: "task.first-turn.confirmed", id: taskId };
+    case "post-tool-use":
+      // The crew's own PostToolUse hook leaves out Read, so one process does the rules and the alive signal.
+      return mapClaudeHookToEvent("PostToolUse", payload, taskId);
     case "post-tool-failure":
       // #1157: a failed tool call fires this instead of PostToolUse; without it pendingTool never closes.
       return mapClaudeHookToEvent("PostToolUseFailure", payload, taskId);
@@ -151,7 +154,8 @@ function recordCaptainSessionEnd(payload: unknown): void {
 
 /** #1015: best-effort — a daemon that is down simply contributes no ledger. */
 async function runCrewList(project: string): Promise<Array<{ name: string }>> {
-  return (await import("./crew.js")).runCrewList(project);
+  const { runtime, workspaceId } = await resolveCaptainWorkspace(project);
+  return coreRunCrewList(project, runtime, workspaceId);
 }
 
 export async function compactLedgerContext(project: string): Promise<string> {
@@ -305,6 +309,205 @@ export function noteSideSessionPrompt(sub: string, payload: unknown, env: NodeJS
 /** The event an answer of the planner hook belongs to; every other one of its texts comes at a session start. */
 const PLANNER_HOOK_EVENT: Record<string, string | undefined> = { "prompt-submit": "UserPromptSubmit", "dialog-answered": "PostToolUse" };
 
+/** `hooks claude <sub>`: what the CLI command and dist/hook.js both run. Always exits 0. */
+export async function runClaudeHook(sub: string, opts: { project?: string } = {}): Promise<void> {
+  // Read stdin FIRST — it's needed by both the captain path below and
+  // the crew path further down, and a stream can only be drained once.
+  let stdin = "";
+  try {
+    for await (const chunk of process.stdin) stdin += chunk as string;
+  } catch { /* harmless: the input was closed, and what came before is read */ }
+  let payload: unknown = undefined;
+  if (stdin.trim()) {
+    try { payload = JSON.parse(stdin); } catch (error) { reportFault({ area: "hooks", what: "Claude gave a hook an input that cannot be read", error, first: false }); }
+  }
+
+  // #982: the profile hook is its own command and emits nothing else (no rules, no lifecycle event).
+  if (sub === PROFILE_HOOK_SUB) {
+    const out = await profileHookOutput(payload, { env: process.env, cwd: process.cwd(), agent: "claude" });
+    if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+    process.exit(0);
+  }
+
+  // #1268: so is the workspace catalog's Write hook; it speaks only when it could not sort the new document.
+  if (sub === WORKSPACE_HOOK_SUB) {
+    const additionalContext = recordWrittenFile(payload, process.env);
+    const out = additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } });
+    if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+    process.exit(0);
+  }
+
+  // The other two of the catalog: a turn end that asks once about unsorted documents, and the lines at session start.
+  // Neither reports anything to the daemon; the "stop" and "session-start" commands beside them do.
+  if (sub === TURN_END_HOOK_SUB || sub === WORKSPACE_START_HOOK_SUB) {
+    const reason = sub === TURN_END_HOOK_SUB ? turnEndReason(payload, process.env) : undefined;
+    const additionalContext = sub === WORKSPACE_START_HOOK_SUB ? sessionStartText(payload, process.env) : undefined;
+    const out = reason ? JSON.stringify({ decision: "block", reason })
+      : additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } });
+    if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+    process.exit(0);
+  }
+
+  // #1109: the captain-ops core is its own command and emits nothing else.
+  if (sub === CAPTAIN_CORE_HOOK_SUB) {
+    let out = "";
+    try { out = captainCoreHookOutput(payload, process.env, opts.project ?? resolveCurrentProject(loadConfig())); } catch (error) { reportPart("captains", "a captain did not get its playbook back", error); }
+    if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+    process.exit(0);
+  }
+
+  // #1178: report the session's lifecycle (captains too) before any early exit below. PermissionRequest
+  // is reported by the gate, which knows whether the dialog actually stays up.
+  if (sub !== "permission-request") await reportSessionActivity(sub, payload);
+
+  noteSideSessionPrompt(sub, payload, process.env);
+
+  if (sub === "session-start") {
+    try { putShimsOnPath(process.env); } catch (error) { reportPart("hooks", "a session started without the test slots", error); }
+  }
+
+  // #899: inject Rules KB context first, for every claude session (captain,
+  // crew, plain). Await the write so a later process.exit can't truncate it.
+  let rulesOut = await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project });
+  // #1010: a captain whose context was just compacted gets its handoff back, folded into the
+  // same JSON document (stdout must stay one object). Fail-open: any error injects nothing.
+  if (sub === "session-start") {
+    try {
+      const project = opts.project ?? resolveCurrentProject(loadConfig());
+      rulesOut = appendAdditionalContext(rulesOut, compactHandoffContext(payload, process.env, project));
+      if (project && isCaptainCompactStart(payload, process.env, project)) {
+        // #1015: the daemon's live crew ledger + undelivered mailbox, then lift the delivery
+        // hold — in that order, so nothing is typed into the box before the context is out.
+        rulesOut = appendAdditionalContext(rulesOut, await compactLedgerContext(project));
+        await sendToSock({ kind: "captain-compact-done", project }).catch((error) => reportLostSignal({ area: "hooks", what: "the end of a compact was not told to the daemon", error, project }));
+      }
+      // #1051: a crew's session just finished a compact — lift the hold `crew send` waits on.
+      const crewTaskId = process.env.SQUADRANT_CREW_TASK_ID;
+      if (crewTaskId && (payload as { source?: unknown } | null)?.source === "compact") {
+        await sendToSock({ kind: "crew-compact-done", taskId: crewTaskId }).catch((error) => reportLostSignal({ area: "hooks", what: "the end of a compact was not told to the daemon", error, task: crewTaskId }));
+      }
+    } catch (error) { reportPart("captains", "a captain did not get its handoff back after a compact", error); }
+  }
+  // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
+  rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
+  if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
+
+  // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env
+  // vars, so they'd otherwise no-op below without this. Best-effort,
+  // side-effect-only — falls through to the same exit-0 hook contract.
+  if (sub === "session-start" && process.env.SQUADRANT_ROLE === "captain") {
+    recordCaptainSessionStart(payload);
+  }
+
+  if (CAPTAIN_RECEIPT_SUBS.has(sub) && process.env.SQUADRANT_ROLE === "captain") {
+    await recordCaptainReceipts(sub as CaptainHook, payload);
+  }
+
+  if (sub === "session-end" && process.env.SQUADRANT_ROLE === "captain") {
+    recordCaptainSessionEnd(payload);
+  }
+
+  // #782: the PermissionRequest event is owned by the permission gate — the
+  // single decision point for the prompt. On a router backend the built-in
+  // auto classifier fails closed, so the gate classifies with the configured
+  // router model: allow/deny emits `decision.behavior` (and suppresses the
+  // now-stale #560 task.blocked); ask/yield emits nothing to Claude and
+  // falls back to the existing task.blocked signal. Operator sessions and
+  // disabled/auto modes no-op inside the gate.
+  if (sub === "permission-request") {
+    const { runGatePermissionRequest } = await import("../lib/gate-request.js");
+    await runGatePermissionRequest({
+      payload,
+      rawPayload: stdin,
+      env: process.env,
+      stdout: (s) => process.stdout.write(s),
+      sendEvent: async (project, ev) => {
+        await sendToSock({ kind: "event", project, event: ev });
+      },
+      reportWaiting: () => reportPermissionWaiting(payload),
+    });
+    process.exit(0);
+  }
+
+  // #1068: a subagent must not change the crew's task state; the main
+  // session (no agent_id on the payload) is unaffected.
+  if (sub === "pre-tool-use") {
+    const sig = decideSubagentCrewSignal(payload);
+    if (sig.decision === "deny") {
+      console.error(`[squadrant] denied subagent crew signal: ${sig.reason}`);
+      denyPreToolUse(sig.reason);
+    }
+  }
+
+  // #1007: attribution guard applies to captain and crew sessions alike,
+  // so it runs before the crew-only gate below.
+  if (sub === "pre-tool-use") {
+    const attr = attributionGuard(payload, homedir());
+    if (attr.decision === "deny") {
+      console.error(`[squadrant] denied AI attribution trailer: ${attr.reason}`);
+      denyPreToolUse(attr.reason);
+    }
+  }
+
+  const taskId = process.env.SQUADRANT_CREW_TASK_ID;
+  const project = process.env.SQUADRANT_CREW_PROJECT;
+  // Not a crew session — no-op (hook fires for all claude processes).
+  if (!taskId || !project) { process.exit(0); }
+
+  // #556: the broad ("" matcher) pre-tool-use hook fires for every tool
+  // call, including Write/Edit/MultiEdit/NotebookEdit/Bash — the only
+  // point that can see a crew's target path before it lands. Deny writes
+  // into the captain's long-term memory directory; report/propose is the
+  // only allowed path there.
+  if (sub === "pre-tool-use") {
+    const guard = preToolUseGuard(payload, process.env, homedir());
+    if (guard.decision === "deny") {
+      console.error(`[squadrant] denied crew write into captain memory (task ${taskId}): ${guard.reason}`);
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: guard.reason,
+        },
+      }));
+      process.exit(0);
+    }
+  }
+
+  // #1089: a manual /compact fires no UserPromptSubmit and no Stop; PreCompact marks it for the
+  // daemon so the SessionStart(compact) that follows can close the turn. Auto-compacts are skipped.
+  if (sub === "pre-compact") {
+    if ((payload as { trigger?: unknown } | null)?.trigger === "manual") {
+      await sendToSock({ kind: "crew-compact-begin", project, taskId }).catch((error) => reportLostSignal({ area: "hooks", what: "the start of a compact was not told to the daemon", error, project, task: taskId }));
+    }
+    process.exit(0);
+  }
+
+  const ev = mapHookSub(sub, payload, taskId);
+  if (!ev) { process.exit(0); }
+
+  try {
+    await sendToSock({ kind: "event", project, event: ev });
+  } catch (error) {
+    // Daemon down: do NOT block claude. Hook contract requires exit 0.
+    if (ev.type !== "task.progress") reportLostSignal({ area: "hooks", what: `a crew's signal was lost: ${ev.type}`, error, project, task: taskId, first: true });
+  }
+  process.exit(0);
+}
+
+/** The agents beside claude that have rules hooks. */
+export const RULES_ONLY_AGENTS: readonly string[] = ["codex", "gemini", "opencode"];
+
+/** `hooks codex|gemini|opencode <sub>`: rules and profile only (#900). Always exits 0. */
+export async function runAgentHook(agent: string, sub: string, opts: { project?: string } = {}): Promise<void> {
+  const payload = await readStdinJson();
+  const out = sub === PROFILE_HOOK_SUB
+    ? await profileHookOutput(payload, { env: process.env, cwd: process.cwd(), agent })
+    : await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project, agent });
+  if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
+  process.exit(0);
+}
+
 export function hooksCommand(): Command {
   const hooks = new Command("hooks")
     .description("(internal) receive lifecycle hook events from agent processes");
@@ -313,204 +516,15 @@ export function hooksCommand(): Command {
     .command("claude <sub>", { hidden: true })
     .description("internal: bridge a NativeHookSource claude hook to squadrantd")
     .option("--project <name>", "project for rules injection (default: SQUADRANT_CREW_PROJECT, then cwd)")
-    .action(async (sub: string, opts: { project?: string }) => {
-      // Read stdin FIRST — it's needed by both the captain path below and
-      // the crew path further down, and a stream can only be drained once.
-      let stdin = "";
-      try {
-        for await (const chunk of process.stdin) stdin += chunk as string;
-      } catch { /* harmless: the input was closed, and what came before is read */ }
-      let payload: unknown = undefined;
-      if (stdin.trim()) {
-        try { payload = JSON.parse(stdin); } catch (error) { reportFault({ area: "hooks", what: "Claude gave a hook an input that cannot be read", error, first: false }); }
-      }
-
-      // #982: the profile hook is its own command and emits nothing else (no rules, no lifecycle event).
-      if (sub === PROFILE_HOOK_SUB) {
-        const out = await profileHookOutput(payload, { env: process.env, cwd: process.cwd(), agent: "claude" });
-        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
-        process.exit(0);
-      }
-
-      // #1268: so is the workspace catalog's Write hook; it speaks only when it could not sort the new document.
-      if (sub === WORKSPACE_HOOK_SUB) {
-        const additionalContext = recordWrittenFile(payload, process.env);
-        const out = additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } });
-        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
-        process.exit(0);
-      }
-
-      // The other two of the catalog: a turn end that asks once about unsorted documents, and the lines at session start.
-      // Neither reports anything to the daemon; the "stop" and "session-start" commands beside them do.
-      if (sub === TURN_END_HOOK_SUB || sub === WORKSPACE_START_HOOK_SUB) {
-        const reason = sub === TURN_END_HOOK_SUB ? turnEndReason(payload, process.env) : undefined;
-        const additionalContext = sub === WORKSPACE_START_HOOK_SUB ? sessionStartText(payload, process.env) : undefined;
-        const out = reason ? JSON.stringify({ decision: "block", reason })
-          : additionalContext && JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } });
-        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
-        process.exit(0);
-      }
-
-      // #1109: the captain-ops core is its own command and emits nothing else.
-      if (sub === CAPTAIN_CORE_HOOK_SUB) {
-        let out = "";
-        try { out = captainCoreHookOutput(payload, process.env, opts.project ?? resolveCurrentProject(loadConfig())); } catch (error) { reportPart("captains", "a captain did not get its playbook back", error); }
-        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
-        process.exit(0);
-      }
-
-      // #1178: report the session's lifecycle (captains too) before any early exit below. PermissionRequest
-      // is reported by the gate, which knows whether the dialog actually stays up.
-      if (sub !== "permission-request") await reportSessionActivity(sub, payload);
-
-      noteSideSessionPrompt(sub, payload, process.env);
-
-      if (sub === "session-start") {
-        try { putShimsOnPath(process.env); } catch (error) { reportPart("hooks", "a session started without the test slots", error); }
-      }
-
-      // #899: inject Rules KB context first, for every claude session (captain,
-      // crew, plain). Await the write so a later process.exit can't truncate it.
-      let rulesOut = await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project });
-      // #1010: a captain whose context was just compacted gets its handoff back, folded into the
-      // same JSON document (stdout must stay one object). Fail-open: any error injects nothing.
-      if (sub === "session-start") {
-        try {
-          const project = opts.project ?? resolveCurrentProject(loadConfig());
-          rulesOut = appendAdditionalContext(rulesOut, compactHandoffContext(payload, process.env, project));
-          if (project && isCaptainCompactStart(payload, process.env, project)) {
-            // #1015: the daemon's live crew ledger + undelivered mailbox, then lift the delivery
-            // hold — in that order, so nothing is typed into the box before the context is out.
-            rulesOut = appendAdditionalContext(rulesOut, await compactLedgerContext(project));
-            await sendToSock({ kind: "captain-compact-done", project }).catch((error) => reportLostSignal({ area: "hooks", what: "the end of a compact was not told to the daemon", error, project }));
-          }
-          // #1051: a crew's session just finished a compact — lift the hold `crew send` waits on.
-          const crewTaskId = process.env.SQUADRANT_CREW_TASK_ID;
-          if (crewTaskId && (payload as { source?: unknown } | null)?.source === "compact") {
-            await sendToSock({ kind: "crew-compact-done", taskId: crewTaskId }).catch((error) => reportLostSignal({ area: "hooks", what: "the end of a compact was not told to the daemon", error, task: crewTaskId }));
-          }
-        } catch (error) { reportPart("captains", "a captain did not get its handoff back after a compact", error); }
-      }
-      // #1298: a session that holds a task: its prompts reach the record, its reminder comes back.
-      rulesOut = appendAdditionalContext(rulesOut, await plannerHook(sub, payload, process.env, sendRequestToDaemon), PLANNER_HOOK_EVENT[sub]);
-      if (rulesOut) await new Promise<void>((resolve) => process.stdout.write(rulesOut, () => resolve()));
-
-      // #651: captain sessions have SQUADRANT_ROLE=captain but no crew env
-      // vars, so they'd otherwise no-op below without this. Best-effort,
-      // side-effect-only — falls through to the same exit-0 hook contract.
-      if (sub === "session-start" && process.env.SQUADRANT_ROLE === "captain") {
-        recordCaptainSessionStart(payload);
-      }
-
-      if (CAPTAIN_RECEIPT_SUBS.has(sub) && process.env.SQUADRANT_ROLE === "captain") {
-        await recordCaptainReceipts(sub as CaptainHook, payload);
-      }
-
-      if (sub === "session-end" && process.env.SQUADRANT_ROLE === "captain") {
-        recordCaptainSessionEnd(payload);
-      }
-
-      // #782: the PermissionRequest event is owned by the permission gate — the
-      // single decision point for the prompt. On a router backend the built-in
-      // auto classifier fails closed, so the gate classifies with the configured
-      // router model: allow/deny emits `decision.behavior` (and suppresses the
-      // now-stale #560 task.blocked); ask/yield emits nothing to Claude and
-      // falls back to the existing task.blocked signal. Operator sessions and
-      // disabled/auto modes no-op inside the gate.
-      if (sub === "permission-request") {
-        await runGatePermissionRequest({
-          payload,
-          rawPayload: stdin,
-          env: process.env,
-          stdout: (s) => process.stdout.write(s),
-          sendEvent: async (project, ev) => {
-            await sendToSock({ kind: "event", project, event: ev });
-          },
-          reportWaiting: () => reportPermissionWaiting(payload),
-        });
-        process.exit(0);
-      }
-
-      // #1068: a subagent must not change the crew's task state; the main
-      // session (no agent_id on the payload) is unaffected.
-      if (sub === "pre-tool-use") {
-        const sig = decideSubagentCrewSignal(payload);
-        if (sig.decision === "deny") {
-          console.error(`[squadrant] denied subagent crew signal: ${sig.reason}`);
-          denyPreToolUse(sig.reason);
-        }
-      }
-
-      // #1007: attribution guard applies to captain and crew sessions alike,
-      // so it runs before the crew-only gate below.
-      if (sub === "pre-tool-use") {
-        const attr = attributionGuard(payload, homedir());
-        if (attr.decision === "deny") {
-          console.error(`[squadrant] denied AI attribution trailer: ${attr.reason}`);
-          denyPreToolUse(attr.reason);
-        }
-      }
-
-      const taskId = process.env.SQUADRANT_CREW_TASK_ID;
-      const project = process.env.SQUADRANT_CREW_PROJECT;
-      // Not a crew session — no-op (hook fires for all claude processes).
-      if (!taskId || !project) { process.exit(0); }
-
-      // #556: the broad ("" matcher) pre-tool-use hook fires for every tool
-      // call, including Write/Edit/MultiEdit/NotebookEdit/Bash — the only
-      // point that can see a crew's target path before it lands. Deny writes
-      // into the captain's long-term memory directory; report/propose is the
-      // only allowed path there.
-      if (sub === "pre-tool-use") {
-        const guard = preToolUseGuard(payload, process.env, homedir());
-        if (guard.decision === "deny") {
-          console.error(`[squadrant] denied crew write into captain memory (task ${taskId}): ${guard.reason}`);
-          process.stdout.write(JSON.stringify({
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse",
-              permissionDecision: "deny",
-              permissionDecisionReason: guard.reason,
-            },
-          }));
-          process.exit(0);
-        }
-      }
-
-      // #1089: a manual /compact fires no UserPromptSubmit and no Stop; PreCompact marks it for the
-      // daemon so the SessionStart(compact) that follows can close the turn. Auto-compacts are skipped.
-      if (sub === "pre-compact") {
-        if ((payload as { trigger?: unknown } | null)?.trigger === "manual") {
-          await sendToSock({ kind: "crew-compact-begin", project, taskId }).catch((error) => reportLostSignal({ area: "hooks", what: "the start of a compact was not told to the daemon", error, project, task: taskId }));
-        }
-        process.exit(0);
-      }
-
-      const ev = mapHookSub(sub, payload, taskId);
-      if (!ev) { process.exit(0); }
-
-      try {
-        await sendToSock({ kind: "event", project, event: ev });
-      } catch (error) {
-        // Daemon down: do NOT block claude. Hook contract requires exit 0.
-        if (ev.type !== "task.progress") reportLostSignal({ area: "hooks", what: `a crew's signal was lost: ${ev.type}`, error, project, task: taskId, first: true });
-      }
-      process.exit(0);
-    });
+    .action(runClaudeHook);
 
   // #900: rules-only receivers for agents with no lifecycle bridge. Always exit 0.
-  for (const agent of ["codex", "gemini", "opencode"]) {
+  for (const agent of RULES_ONLY_AGENTS) {
     hooks
       .command(`${agent} <sub>`, { hidden: true })
       .description(`internal: Rules KB and operator profile injection for ${agent}`)
       .option("--project <name>", "project for rules injection (default: SQUADRANT_CREW_PROJECT, then cwd)")
-      .action(async (sub: string, opts: { project?: string }) => {
-        const payload = await readStdinJson();
-        const out = sub === PROFILE_HOOK_SUB
-          ? await profileHookOutput(payload, { env: process.env, cwd: process.cwd(), agent })
-          : await rulesHookOutput(sub, payload, { env: process.env, cwd: process.cwd(), project: opts.project, agent });
-        if (out) await new Promise<void>((resolve) => process.stdout.write(out, () => resolve()));
-        process.exit(0);
-      });
+      .action((sub: string, opts: { project?: string }) => runAgentHook(agent, sub, opts));
   }
 
   return hooks;

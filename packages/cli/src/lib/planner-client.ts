@@ -1,7 +1,7 @@
 // #1298: how the CLI, the MCP server and the hooks talk to the planner: who is asking, and the requests.
 import { loadConfig, stateRoot, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerReply, type PlannerTask } from "@squadrant/shared";
 import { CHECK_TIMEOUT_MS, keepHookEntry, resolveCurrentProject } from "@squadrant/core";
-import { squadrantdCall } from "../commands/crew-control.js";
+import { squadrantdCall } from "./squadrantd-call.js";
 
 /** Set on the CLI runs the daemon starts itself, so they do not report back what the daemon already records. */
 export const PLANNER_INTERNAL_ENV = "SQUADRANT_PLANNER_INTERNAL";

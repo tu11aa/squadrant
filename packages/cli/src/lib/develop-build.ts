@@ -68,7 +68,7 @@ export function createDevelopBuilder(d: { root: string; pkgRoot: string; exec: B
 
       // The CLI syncs its templates and skills on every start. An isolated config keeps that off the live install.
       const env = { SQUADRANT_CONFIG: join(d.root, "try", "config.json") };
-      for (const file of ["index.js", "squadrantd.js"]) d.exec([process.execPath, join(source, "dist", file), "--help"], { cwd: source, env });
+      for (const file of ["index.js", "squadrantd.js", "hook.js"]) d.exec([process.execPath, join(source, "dist", file), "--help"], { cwd: source, env });
 
       const manifest = join(source, "package.json");
       const pkg = JSON.parse(readFileSync(manifest, "utf-8")) as { version: string };

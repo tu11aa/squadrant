@@ -171,7 +171,8 @@ describe("rulesHookOutput (#899)", () => {
     expect(await read(path.join(projDir, "contracts", "vault", "Vault.sol"))).toBe("");
     expect(await read(path.join(projDir, "src", "a.ts"), "Read", "r2")).toBe("");
     expect(await read(path.join(projDir, "contracts", "A.sol"), "Edit", "r3")).toBe("");
-    expect(mapHookSub("post-tool-use", {}, "t")).toBeNull();
+    // The crew's own hook leaves out Read, so this one also says that the crew is alive.
+    expect(mapHookSub("post-tool-use", {}, "t")).toMatchObject({ type: "task.progress", id: "t" });
   });
   it("no subscription, env off, other subs → empty", async () => {
     expect(await rulesHookOutput("session-start", {}, opts({ loadCfg: () => cfg() }))).toBe("");

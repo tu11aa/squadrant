@@ -52,6 +52,28 @@ const common = {
   esbuildPlugins: [inlinePackagesPlugin],
 } as const;
 
+const createRequireBanner = { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' };
+
+// The hook code lives in the command modules, which also build their commander commands. No hook calls those, so these
+// two can be left out when nothing that is used needs them.
+// The same is true of every module of our packages: each of them only declares things, so a part nobody uses (the
+// dashboard pages, for one) stays out.
+const unusedIsDropped: Plugin = {
+  name: "unused-is-dropped",
+  setup(build) {
+    build.onResolve({ filter: /^(commander|chalk|@squadrant\/.*|\.\.?\/.*)$/ }, async (a) => {
+      if (a.pluginData === "seen") return undefined;
+      const ours = a.path.startsWith("@squadrant/")
+        || (a.path.startsWith(".") && /[\\/]packages[\\/][^\\/]+[\\/]dist([\\/]|$)/.test(a.resolveDir));
+      if (!ours && a.path !== "commander" && a.path !== "chalk") return undefined;
+      const inline = /^@squadrant\/([\w-]+)$/.exec(a.path);
+      if (inline) return { path: path.resolve(__dirname, "packages", inline[1], "dist/index.js"), sideEffects: false };
+      const r = await build.resolve(a.path, { kind: a.kind, resolveDir: a.resolveDir, pluginData: "seen" });
+      return { ...r, sideEffects: false };
+    });
+  },
+};
+
 export default defineConfig([{
   ...common,
   entry: {
@@ -59,8 +81,8 @@ export default defineConfig([{
     squadrantd: "packages/cli/src/squadrantd.ts", // -> dist/squadrantd.js (launchd daemon)
     "reactor-github": "packages/cli/src/reactor-github.ts", // -> dist/reactor-github.js (reactor source process)
   },
-  // Both configs build at once into dist/: this one cleans it, and leaves what the other one writes.
-  clean: ["!patrol.js", "!patrol.js.map"],
+  // All configs build at once into dist/: this one cleans it, and leaves what the others write.
+  clean: ["!patrol.js", "!patrol.js.map", "!hook.js", "!hook.js.map"],
   // npm deps stay external (commander, chalk, etc.); @squadrant/* are inlined
   // via inlinePackagesPlugin which resolves them to their dist outputs.
   noExternal: ["@squadrant/shared", "@squadrant/core", "@squadrant/agents", "@squadrant/workspaces", "@squadrant/web", "@squadrant/workspace-catalog", "@squadrant/patrol"],
@@ -71,5 +93,16 @@ export default defineConfig([{
   // npm package is beside it: everything goes in, and the CommonJS ones among them need a `require`.
   entry: { patrol: "packages/cli/src/patrol.ts" },
   noExternal: [/.*/],
-  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
+  banner: createRequireBanner,
+}, {
+  ...common,
+  // -> dist/hook.js (every Claude hook). One file with everything inside, so that a hook loads little.
+  entry: { hook: "packages/cli/src/hook.ts" },
+  noExternal: [/.*/],
+  banner: createRequireBanner,
+  esbuildPlugins: [unusedIsDropped],
+  esbuildOptions(o) {
+    // Without "module" first, jsonc-parser comes in as UMD and fails at run time: Cannot find module './impl/format'.
+    o.mainFields = ["module", "main"];
+  },
 }]);

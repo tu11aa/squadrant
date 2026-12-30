@@ -12,6 +12,7 @@ const REQUIRED = [
   "obsidian/hub/templates/project-summary.md",
   "shims/_shim",
   "shims/slot.mjs",
+  "dist/hook.js",
 ];
 
 describe("npm package contents", () => {

@@ -43,6 +43,7 @@ jobs:
           # the bundled dist/). --help needs no registered project.
           node dist/index.js handoff facts --help
           node dist/squadrantd.js --help
+          node dist/hook.js --help
 
       - name: Test
         run: pnpm test
