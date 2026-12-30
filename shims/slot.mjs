@@ -250,7 +250,7 @@ function readWaiting(dir, now) {
 // ---- waiting and running ----
 
 const say = (text) => console.error(`[squadrant] ${text}`);
-const ago = (ms) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+const ago = (ms) => (ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
 /** Resolves to the slot number, or null when the wait limit is over. */
 async function acquire(dir, me, limitMs) {
@@ -281,7 +281,7 @@ async function acquire(dir, me, limitMs) {
       if (busy.length && now - said >= SAY_EVERY_MS) {
         const ahead = line.findIndex((w) => w.pid === process.pid);
         const running = busy.map((h) => `${h.project ?? "no project"}: ${h.command} (${ago(now - h.at)})`).join("; ");
-        say(`waiting for a test slot, ${busy.length} of ${s.slots} in use, ${Math.max(0, ahead)} ahead of this one. Running: ${running}.`);
+        say(`waiting for a test slot, ${busy.length} of ${s.slots} in use, ${ahead > 0 ? `${ahead} ahead of this one` : "this one is next"}. Running: ${running}.`);
         if (!said && limitMs) say(`It stops waiting after ${ago(limitMs)}. For a long run, start it in the background with SQUADRANT_SLOT_WAIT=0 in front; it waits there as long as needed.`);
         said = now;
       }

@@ -152,7 +152,7 @@ describe("the slots", () => {
     go("n2");
     await until(() => log().includes("start lo"), "lo");
     go("lo"); go("hi");
-    expect((await lo.done).err).toMatch(/waiting for a test slot, 1 of 2 in use, 0 ahead.*Running: n: node/);
+    expect((await lo.done).err).toMatch(/waiting for a test slot, 1 of 2 in use, this one is next. Running: n: node/);
   }, 30_000);
 
   it("keeps the exit code, also the one of a signal", async () => {
