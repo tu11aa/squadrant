@@ -453,11 +453,23 @@ describe("the steps before review", () => {
     expect(read(x, "pushed")).toBe("crew/t1\n");
     await x.tick();
     expect(x.s.operator.filter((m) => m.includes("finished"))).toHaveLength(1);
+    const told = () => x.s.calls.filter((c) => c.startsWith("deliver t1") && c.includes("all green: Push, CI."));
+    await x.until(() => told().length > 0);
+    expect(told()).toHaveLength(1);
     expect(x.events()).toEqual(expect.arrayContaining(["workflow.started: Before review: Push, CI", "workflow.step: Before review: CI, ok", "workflow.step: Before review: every step is through"]));
     touch(x, "mergeable");
     await x.act({ type: "task.done", id: "t1" });
     await x.until(() => x.card().stage === "done");
     expect(read(x, "merged")).toBe("merged\n");
+  });
+  it("do not open a closed session to say that they are through", async () => {
+    const x = setup(PRE); touch(x, "green"); await x.work();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "finished");
+    for (let i = 0; i < 5; i++) await x.tick(3000);
+    expect(x.s.calls.filter((c) => c.startsWith("resume") || c.includes("all green"))).toEqual([]);
+    expect(x.events().filter((ev) => ev.startsWith("message.not-delivered: Message (note)"))).toEqual([]);
   });
   it("are not for work without code, nor for a captain's crew", async () => {
     const x = setup(PRE); await x.work();
@@ -595,6 +607,15 @@ describe("the steps before review", () => {
     await idle(x);
     await x.until(() => x.card().waiting?.kind === "finished");
     expect(x.events()).toContain("task.waits-again: Nothing changed: it waits for the operator again, as before");
+  });
+  it("do not say that the card waits while its session is on the operator's words (t99)", async () => {
+    const x = setup(PRE.replace("test -f ../green || { echo red; exit 1; }", "until test -f ../go; do sleep 0.05; done")); await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[1].state === "running");
+    await more(x, "also g");
+    touch(x, "go");
+    await x.until(() => !x.card().finishing);
+    for (let i = 0; i < 5; i++) await x.tick(3000);
+    expect(x.s.calls.filter((c) => c.includes("all green"))).toEqual([]);
   });
   it("end when the work went on meanwhile, and a report in that same turn is taken (#1318)", async () => {
     const x = setup(HELD); const wt = await x.work(); await x.report();

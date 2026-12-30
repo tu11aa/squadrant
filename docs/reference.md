@@ -1108,6 +1108,7 @@ A branch without commits of its own is work without code: nothing is checked and
 | Card | In progress | dashed in "Waiting for you", not counted, no notice | dashed in Done, not counted |
 | Through | the next stage starts | the card is solid: `waiting` is `finished` now | the task is done |
 
+- **Green (t99):** when the last step before review is through, the task's session is told, so that it can say in its tab what to look at. Not when the operator had said done already, nor while the session is on the operator's words, and a closed session is not opened for it.
 - **No file, or `workflow: ignore`:** nothing runs before review, and done only marks the task done. The commander asks once per project; `workflow: ignore` is written when it asks, so it never asks again.
 - **The run** is on the record (`finishing`). The stage stays `progress`: goals, phases and "done today" count the task only when the steps are through.
 - **Not before review:** a child task (its work goes to its captain) and work without code. Done runs no steps for them either.

@@ -2312,9 +2312,14 @@ export function createPlannerEngine(deps: EngineDeps) {
       const t = store.get(project, id);
       if (t?.finishing?.at !== run) return undefined;
       if (t.finishing.phase === "pre") {
+        const steps = t.finishing.steps.map((s) => s.name).join(", ");
         delete t.finishing;
         save(t, "workflow.step", "Before review: every step is through", DAEMON);
+        const said = !!t.doneWord;
         through(t);
+        // t99: the session hears of it too. The words say only that, as who decides next differs by card and mode. Not after
+        // an earlier "done", which goes on by itself, nor while its session is on the operator's words. A closed one is not opened.
+        if (!said && !t.more && live(t)) message(t, "note", "daemon", `The steps before review of ${t.id} are through, all green: ${steps}${t.pr ? ` (${t.pr.url})` : ""}. Say so in this tab, in one or two lines, with where the result can be seen. Change nothing and report nothing.`);
         store.put(t);
         refreshTold(project);
         return "pre";
