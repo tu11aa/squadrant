@@ -144,7 +144,12 @@ export function removeHookHandlers(hooks: Record<string, unknown>, drop: (comman
 export function mergeClaudeHooks(settings: any, hookCmd: string, opts: { globalHooks?: boolean; globalReadSignals?: boolean } = {}): any {
   const next = structuredClone(settings ?? {});
   next.hooks ??= {};
-  removeHookHandlers(next.hooks, (command, event) => command === `${hookCmd} ${event}` || crewHookEvent(command) === event);
+  // Gone: the global set's events, the other form of the command, and PostToolUse, whose matcher may change.
+  removeHookHandlers(next.hooks, (command, event) => {
+    const wanted = command === `${hookCmd} ${event}`;
+    if (!wanted && crewHookEvent(command) !== event) return false;
+    return !wanted || event === "PostToolUse" || (opts.globalHooks === true && !CREW_ONLY_EVENTS.includes(event));
+  });
   if (opts.globalHooks) {
     for (const ev of CREW_ONLY_EVENTS) {
       const matcher = ev === "PostToolUse" && opts.globalReadSignals ? NOT_READ : "";
