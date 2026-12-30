@@ -131,7 +131,8 @@ export type ManagedTarget =
 // (knowledge-review hands extraction to knowledge-extract). takeover/handback
 // are the operator's in-pane verbs, and human-review-guide is one the operator
 // calls directly in any session; workspace is for every session that writes a
-// document. captain-ops, telegram, wiki-ops, etc. are
+// document; live-check is for a crew that checks a whole goal or reports to the
+// operator, and holds the page and helper it needs (t100). captain-ops, telegram, wiki-ops, etc. are
 // captain/command-only. runtime-sync.test.ts fails when a crew-facing source
 // names a skill missing here (#1002).
 export const CREW_SKILLS = [
@@ -143,6 +144,7 @@ export const CREW_SKILLS = [
   "knowledge-extract",
   "human-review-guide",
   "workspace",
+  "live-check",
 ];
 
 /** #1317: the skills that bring an ordinary Claude session into squadrant; the rest comes with the role. */

@@ -4,7 +4,9 @@
 
 ## 1. Goal
 
-One skill, `live-check`, that guides an agent to **build** a live-check tool fitted to a project, then to **run** and **improve** it. The skill holds the way of working; it ships no runner and no framework. It does not teach how to drive a browser or how to inspect a repo from nothing: it points to what exists for both and adds the review page, the layers and the numbers. Sources are credited in `plugin/skills/live-check/CREDITS.md`.
+One skill, `live-check`, that guides an agent to **build** a live-check tool fitted to a project, then to **run** and **improve** it. The skill holds the way of working; it ships no runner and no framework, only the review page and a helper that fills it (section 11). It does not teach how to drive a browser or how to inspect a repo from nothing: it points to what exists for both and adds the review page, the layers and the numbers. Sources are credited in `plugin/skills/live-check/CREDITS.md`.
+
+**30 December 2026 (t100): every live check ends in one `review.html`,** also a one-off script or a check by hand, where before only a built tool wrote one and 44 of 46 run folders had none. Section 11 has what changed.
 
 Every built tool records numbers on each run, so we can tell whether it finds real defects, where it is slow and where it costs tokens.
 
@@ -12,7 +14,7 @@ Not in scope: changing the two existing tools; video; CI; an exploring mode; a c
 
 ## 2. What the skill is
 
-- Portable markdown in `plugin/skills/live-check/`: `SKILL.md` (two phases: set up, then use; section 3a), `contract.md` (section 5), `metrics.md` (section 6), `templates/review.html`, `templates/tool-readme.md`, `CREDITS.md` (the sources borrowed from, with their licences).
+- Portable markdown in `plugin/skills/live-check/`: `SKILL.md` (two phases: set up, then use; section 3a), `contract.md` (section 5), `metrics.md` (section 6), `checks.mjs` (section 11), `templates/review.html`, `templates/tool-readme.md`, `CREDITS.md` (the sources borrowed from, with their licences).
 - Plain scripts and plain text output, so any agent can follow it.
 - Public repo: no company, project or person named beyond the credited sources.
 
@@ -84,7 +86,7 @@ Then the agent builds the smallest tool that meets the contract, for one real ch
 10. **The checker is not the builder, and does not excuse.** It reports everything; severity is a separate pass. Before raising a gap it looks for a recorded decision on it.
 11. **The check list exists before the build**, in the brief, so the builder knows what will be checked.
 12. **Stable check ids; one run, one folder** (`squadrant workspace new --kind live-check`, `--meta pr=`); a re-run is a new take; each take starts from clean state and says what it reused.
-13. **The report is written by the tool**: `log.md`, and `review.html` when a person reviews; before and after on a fixed row; a shot name is never reused. A FAIL keeps a bundle: picture, the log lines, the command to repeat it.
+13. **The report is written by the tool**: `log.md`, and always `review.html`, with its pictures and log inside; before and after on a fixed row; a shot name is never reused. A FAIL keeps a bundle: picture, the log lines, the command to repeat it.
 14. **Never harm what is shared.** Record first, stop only what you recorded, restore.
 15. **A hard step goes to the person** after two failures for a tool reason.
 16. **Pitfalls carry a date and a source**; one seen twice becomes a helper that fails early.
@@ -126,7 +128,7 @@ One self-contained file; the tool replaces only its data block. Shape kept from 
 | Marks | OK or Concern per card with a note, progress at the bottom, "Copy my feedback" as plain text |
 | Does not cover / handed to you | always visible beside the findings |
 | Tool health | folded; time by phase and the numbers of section 6 per take, coloured against the previous take |
-| **Debug details** | per card: Console, Network, Server log, Reproduce, with a count each. **Off by default and shown greyed out**; one switch at the top turns them on, for when a bug is being looked into. The lines come from files the process already wrote beside the report; the page loads them only when the switch is on, and no session reads them unless a FAIL line points there. |
+| **Debug details** | per card: Console, Network, Server log, Reproduce, with a count each. **Off by default and shown greyed out**; one switch at the top turns them on, for when a bug is being looked into. The lines are in the page, or in files the process wrote beside the report, loaded only when the switch is on, and no session reads them unless a FAIL line points there. |
 
 Not in the first version: video; a real "All takes" merge beyond newest result plus older ones listed.
 
@@ -165,6 +167,19 @@ Expected answers for squadrant (to be confirmed by following the skill, not assu
 | `results` also counts `unsure` | the page has that status |
 | Run folder: `squadrant workspace new --kind live-check` when it exists, else `tools/live-check/runs/` | the command is not released yet |
 | Debug details is off on every open, not remembered | section 7 asks for off and greyed out on open |
+
+## 11. One page per live check (t100, 30 December 2026)
+
+| Choice | Why |
+|---|---|
+| `squadrant live-check page <folder>` makes the page from a small `review.json` | the checker writes what it saw, not a page; telling sessions to fill the template had not worked |
+| Pictures and logs are inside the file (template 3: `pictures`, `files`, `others`) | the board and the Documents tab show a page in a sandbox without its folder. It costs the size of the pictures once more per run |
+| "Finished" is refused without the page, for a card and for a whole goal | nothing else makes sure of it. `noLiveCheck` stays |
+| `checks.mjs` records the lines behind Debug details | no run had such lines before: a session does not write them by hand, and should not |
+| A broken step is UNSURE, a failed expectation FAIL | the same rule as in a built tool |
+| The skill is in the crews' plugin folder | the crews that check a whole goal were told to use it and could not load it |
+
+Not in it: pages for older folders, video, marks that outlast a reload on the board.
 
 ## Names
 

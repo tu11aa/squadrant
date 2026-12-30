@@ -5,7 +5,7 @@ description: Use when a change has to be checked on the running product (a live 
 
 # Live check: build the tool that fits the project, then use it
 
-A live check runs the changed product and looks at what a person would see. This skill builds a small tool for one project, runs it and improves it. It ships no runner: use what you, the project and your other skills already know about driving it.
+A live check runs the changed product and looks at what a person would see. This skill builds a small tool for one project, runs it and improves it. It ships no runner, only the page every check ends in and a helper that fills it: use what you, the project and your other skills already know about driving it.
 
 **The token rule.** A process does the work; a session only reads the digest.
 
@@ -53,6 +53,37 @@ Answer from the files, not from memory. If `tools/live-check/` exists, run its `
 3. Build the smallest tool that meets [contract.md](contract.md), for one real change.
 4. Run it once. A tool nobody has run is a draft.
 
+## One page per live check
+
+Every live check ends in **one `review.html`** in its run folder, the page the person opens. That holds for a tool, for a one-off script and for a check done by hand. squadrant refuses "finished" with a live check that has none.
+
+1. Get the folder: `squadrant workspace new --kind live-check --project <project> --title "<title>"`.
+2. Check, and save the pictures there. In a script, let the helper write the checks: `checks.mjs` beside this file (also at `~/.config/squadrant/plugin/skills/live-check/checks.mjs`; its first lines show how). It records what is behind "Debug details" by itself: console, requests, the server's log lines, the steps, and for a FAIL expected, found, where and the command to repeat it. Do not write such lines by hand.
+3. Have `review.json` there. The helper writes it; by hand it looks like this:
+
+   ```json
+   {
+     "title": "The board opens a card", "build": "abc1234", "card": "t12",
+     "result": "8 of 9 hold. The list stays empty after a reload.",
+     "setup": "A dev daemon from this branch, headless Chrome at 1440 and 390 px.",
+     "checks": [
+       { "area": "Board", "title": "A card opens", "status": "pass", "saw": "The drawer shows its text.", "pictures": ["shots/card.png"] },
+       { "area": "Board", "title": "The list after a reload", "status": "fail", "saw": "Nothing is listed.", "defects": [1],
+         "fail": { "expected": "3 cards", "found": "0 cards", "where": "check.mjs:41", "repeat": "node check.mjs" } },
+       { "area": "Board", "title": "Is the empty state clear enough?", "status": "ask", "pictures": ["shots/empty.png"] }
+     ],
+     "defects": ["The list is empty after a reload"],
+     "notCovered": ["Safari"],
+     "files": ["server.log"]
+   }
+   ```
+
+   `title`, `build`, `result` and `checks` are needed. `status`: `pass`, `fail`, `unsure`, `ask` (a question only the person can answer), `fixed`, `deferred`. `kind: "judged"` when a model decided and no fixed rule. `defects` of a check counts from 1; a defect is shown as fixed when a check of it is `fixed` and none of them is anything but `fixed` or `pass`. A text may be `["English", "Vietnamese"]`.
+4. `squadrant live-check page <folder>` makes the page, with the pictures and logs inside the file. Every `.md` file of the folder goes in as a log, others when `files` names them; pictures no check names go under "Other pictures". It refuses with a list of what is wrong. Run it again after each change to `review.json`.
+5. Report the folder (`--live-check <folder>`).
+
+`result` is for somebody who was not there: what holds, what does not, in two or three plain sentences.
+
 ## Use
 
 1. Take the list of checks from the brief. No list: write it first, then run.
@@ -60,7 +91,7 @@ Answer from the files, not from memory. If `tools/live-check/` exists, run its `
 3. Send judged checks to the small session.
 4. For each FAIL: before calling it a gap, look for a recorded decision about it. Report it either way; give severity in a separate pass.
 5. Add what only the session knows with `note` ([metrics.md](metrics.md)).
-6. Give the person the run folder: `review.html` to look at, `log.md` behind it.
+6. Give the person the run folder: `review.html` to look at, with everything in it.
 
 The session that built the change does not run its check, when another can.
 
@@ -75,5 +106,6 @@ After every fifth run, or when a line of `stats` crosses a limit in the tool's R
 | [contract.md](contract.md) | building or changing a tool |
 | [metrics.md](metrics.md) | building the numbers, writing `note`, reading `stats` |
 | [templates/tool-readme.md](templates/tool-readme.md) | writing the tool plan |
-| [templates/review.html](templates/review.html) | building the report step: copy it, replace the data block (its comment gives the shape) |
+| [checks.mjs](checks.mjs) | writing a check script: import it, it writes `review.json` with the debug lines |
+| [templates/review.html](templates/review.html) | building the report step of a tool with takes: copy it, replace the data block (its comment gives the shape). Everything else uses `squadrant live-check page` |
 | [CREDITS.md](CREDITS.md) | you want the sources |

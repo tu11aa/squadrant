@@ -12,7 +12,7 @@
 10. **The checker is not the builder, and does not excuse.** It reports everything; severity is a separate pass. Before raising a gap it looks for a recorded decision on it.
 11. **The check list exists before the build**, in the brief, so the builder knows what will be checked.
 12. **Stable check ids; one run, one folder;** a re-run is a new take. Each take starts from clean state and says what it reused.
-13. **The tool writes the report:** `log.md`, and `review.html` when a person reviews. Before and after sit on a fixed row. A picture name is never reused. A FAIL keeps a bundle: picture, the log lines, the command to repeat it.
+13. **The tool writes the report:** `log.md`, and always one `review.html`, with its pictures and the log inside the file (`pictures` and `files` in the data block): the board and the Documents tab show a page without the folder beside it. Before and after sit on a fixed row. A picture name is never reused. A FAIL keeps a bundle: picture, the log lines, the command to repeat it.
 14. **Never harm what is shared.** Record first, stop only what you recorded, restore.
 15. **A hard step goes to the person** after two failures for a tool reason.
 16. **Pitfalls carry a date and a source.**
@@ -36,6 +36,6 @@ On squadrant, create it with `squadrant workspace new --kind live-check --meta p
 log.md  review.html  data.json  metrics.json  shots/  debug/
 ```
 
-- `data.json` is the page's data for all takes so far. Each take updates it and rebuilds `review.html` from the tool's copy of the template.
+- `data.json` is the page's data for all takes so far, without the pictures. Each take updates it and rebuilds `review.html` from the tool's copy of the template.
 - Put it in the page as the template's comment says, with every `<` escaped. Page text, log lines and notes are untrusted input.
 - Keep secrets out of what is collected: no tokens, cookies or passwords in logs or pictures.
