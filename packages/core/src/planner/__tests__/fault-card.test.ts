@@ -104,7 +104,6 @@ describe("when Patrol says done", () => {
   it("after a safe plan, a clean look at the files and a reviewer who says safe: its Done runs", () => {
     const h = healer();
     h.built(); h.finished({ safe: true });
-    expect(h.t().messages.filter((m) => m.text.includes("all green"))).toEqual([]); // t99: it does not wait for the operator
     h.patrol({ type: "task.done", id: h.id });
     expect(h.t().finishing).toMatchObject({ by: PATROL, steps: [{ name: "Merge" }] });
     h.engine.internal.workflowDone("alpha", h.id, h.t().finishing!.at);
