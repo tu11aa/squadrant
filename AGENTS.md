@@ -25,11 +25,11 @@ Eight packages in a one-way DAG: `shared ◄ patrol ◄ core ◄ {agents, worksp
 | `@squadrant/web` | Observability dashboard (bundled HTML/JS) |
 | `@squadrant/cli` | Commands, bin entry, daemon host — root package |
 
-Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon) · `dist/patrol.js` (Patrol's run). See [architecture diagram](docs/diagrams/2026-08-22-squadrant-architecture.html).
+Build outputs: `dist/index.js` (CLI bin) · `dist/squadrantd.js` (daemon) · `dist/patrol.js` (Patrol's run, one self-contained bundle). See [architecture diagram](docs/diagrams/2026-08-22-squadrant-architecture.html).
 
 ## A new module reports its failures (Patrol)
 
-A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing carries the comment `harmless: <why>` (three words or more); the test run fails on one that has neither. A file of ours that cannot be read: `reportDamaged`. A call that leaves this Mac: `outside: true`, so that an outage is no fault. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. How it works: [docs/reference.md](docs/reference.md#patrol). Patrol's healers change a source file without asking only when it is on the plain list in `packages/patrol/src/danger.ts`; put a file there only when it decides nothing, starts no agent, holds no secret and changes no settings or data of the operator.
+A new module reports its failures to Patrol (`reportFault` from `@squadrant/shared`, its name in `FAULT_AREAS`) and never swallows an error silently. A catch that is right to say nothing carries the comment `harmless: <why>` (three words or more); the test run fails on one that has neither. A file of ours that cannot be read: `reportDamaged`. A call that leaves this Mac: `outside: true`, so that an outage is no fault. A session that meets a defect of squadrant tells of it with `squadrant patrol report "<what happened>"`. A develop build that npm installed updates itself after each merge; the daemon is restarted only when its file changed, a build that keeps crashing is swapped back, and Patrol runs from a copy of its own, so `dist/patrol.js` must run without any package beside it. How it works: [docs/reference.md](docs/reference.md#patrol). Patrol's healers change a source file without asking only when it is on the plain list in `packages/patrol/src/danger.ts`; put a file there only when it decides nothing, starts no agent, holds no secret and changes no settings or data of the operator.
 
 ## Where data goes (#1295)
 

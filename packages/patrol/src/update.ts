@@ -173,12 +173,13 @@ export function updateView(o: { installed: Installed; on: boolean; state: Update
 }
 
 /** The state in one or two sentences, the same words for the tab and the terminal. */
-export function updateSays(v: UpdateView, when: (at: number) => string): { runs: string; more: string } {
+export function updateSays(v: UpdateView, now: number): { runs: string; more: string } {
+  const when = (at: number) => { const d = new Date(at); return d.toDateString() === new Date(now).toDateString() ? clock(at) : `${d.getDate()} ${d.toLocaleString("en", { month: "short" })} ${clock(at)}`; };
   const more = {
     yes: "It follows develop by itself.",
     waits: v.waits ? `A newer build waits since ${when(v.waits.since)}: ${v.waits.why}.` : "",
-    off: "Updating by itself is off.",
-    stopped: v.stopped ? `${buildName(v.stopped.bad)} was taken back ${when(v.stopped.at)}: ${v.stopped.why}. Nothing is updated until you say so${developCommit(v.version) ? "" : ": squadrant update --develop"}.` : "",
+    off: "It does not update itself: that is switched off.",
+    stopped: v.stopped ? `${buildName(v.stopped.bad)} was taken back at ${when(v.stopped.at)}: ${v.stopped.why}. Nothing is updated until you say so${developCommit(v.version) ? "" : ": squadrant update --develop"}.` : "",
     release: "A release does not follow develop.",
     "not-npm": "Only an npm install updates itself: use squadrant update --develop.",
   }[v.is];

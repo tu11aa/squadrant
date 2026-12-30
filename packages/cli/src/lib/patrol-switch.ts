@@ -1,7 +1,7 @@
 // Patrol's switch and its limits: the operator's, or the commander's with the operator's words. It works with the
 // daemon down. Used by the CLI, the MCP tool and the tab.
 import { createPlannerStore, syncPatrolJob } from "@squadrant/core";
-import { forgetRun } from "@squadrant/patrol";
+import { changeUpdateState, forgetRun, readUpdateState } from "@squadrant/patrol";
 import { reportFault, HEALERS_MAX, HEALS_PER_DAY_MAX, loadConfig, patrolOn, plannerRoot, saveConfig, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
 import { plannerDo } from "./planner-client.js";
 import { reportPart } from "./cli-failure.js";
@@ -16,9 +16,11 @@ export interface SwitchDeps {
   sync(): void;
   /** Drop what the last run remembered: the time off is not looked at. */
   forget(): void;
+  /** After a take back: updates may go on. */
+  goOn(): void;
 }
 
-function operators(by: PlannerActor): void {
+export function operators(by: PlannerActor): void {
   if (by.role === "operator" || (by.role === "commander" && by.word)) return;
   throw new Error("Patrol's switch and limits are the operator's: the operator does it, or the commander with their words");
 }
@@ -48,19 +50,25 @@ const SETTINGS: Record<PatrolSetting, { key: "patrolEveryMinutes" | "patrolHeale
   perDay: { key: "patrolHealsPerDay", min: 0, max: HEALS_PER_DAY_MAX, what: "the healers started on one day", says: (n) => (n ? `At most ${n} new healer${n === 1 ? "" : "s"} a day.` : "No healer is started any more. Faults are still collected.") },
 };
 
-export function setPatrol(to: Partial<Record<PatrolSetting, number>>, by: PlannerActor, d: Pick<SwitchDeps, "config" | "save"> = realSwitch): { message: string } {
+export type PatrolSet = Partial<Record<PatrolSetting, number>> & { updates?: boolean };
+
+export function setPatrol({ updates, ...to }: PatrolSet, by: PlannerActor, d: Pick<SwitchDeps, "config" | "save" | "goOn"> = realSwitch): { message: string } {
   operators(by);
   const all = Object.entries(to) as [PatrolSetting, number][];
-  if (!all.length) throw new Error("say what to set: every (minutes), healers or perDay");
+  if (!all.length && updates === undefined) throw new Error("say what to set: every (minutes), healers, perDay or updates");
+  if (updates !== undefined && typeof updates !== "boolean") throw new Error("updates is true or false");
   const c = structuredClone(d.config());
   for (const [name, n] of all) {
     const s = SETTINGS[name];
-    if (!s) throw new Error(`no setting '${name}': every (minutes), healers or perDay`);
+    if (!s) throw new Error(`no setting '${name}': every (minutes), healers, perDay or updates`);
     if (!Number.isInteger(n) || n < s.min || n > s.max) throw new Error(`${s.what} must be a whole number from ${s.min} to ${s.max}`);
     c.defaults[s.key] = n;
   }
+  if (updates) delete c.defaults.patrolUpdates; else if (updates === false) c.defaults.patrolUpdates = "off";
   d.save(c);
-  return { message: all.map(([name, n]) => SETTINGS[name].says(n)).join(" ") };
+  if (updates) d.goOn();
+  const says = updates === undefined ? [] : [updates ? "A develop build updates itself to the newest develop." : "Nothing is installed by itself any more. By hand: squadrant update --develop."];
+  return { message: [...all.map(([name, n]) => SETTINGS[name].says(n)), ...says].join(" ") };
 }
 
 export const realSwitch: SwitchDeps = {
@@ -74,4 +82,5 @@ export const realSwitch: SwitchDeps = {
   toManual: async (project, by) => { await plannerDo(project, { type: "mode.set", mode: "manual" }, by).catch((error) => reportPart("planner", "a project was not put on Manual with Patrol off", error, { first: true, project })); },
   sync: () => syncPatrolJob(),
   forget: () => forgetRun(stateRoot()),
+  goOn: () => { if (readUpdateState(stateRoot()).stopped) changeUpdateState(stateRoot(), (s) => { delete s.stopped; }, "Updates go on, with the next merge."); },
 };

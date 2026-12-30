@@ -4,6 +4,7 @@ import { undoOf } from "./heal-report.js";
 import type { HealedFault } from "./heals.js";
 import type { ListQuery } from "./list.js";
 import { renderPatrolPage } from "./page.js";
+import { updateSays } from "./update.js";
 import type { PatrolStatus, SeenFault } from "./view.js";
 
 export interface PatrolPanelDeps {
@@ -27,6 +28,7 @@ function summary(s: PatrolStatus): PanelSummary {
     lines: [
       s.open ? `${s.open} open fault${s.open === 1 ? "" : "s"}: ${broken.map((a) => a.area).join(", ")}` : "No open fault.",
       ...(s.waits ? [`${s.waits} wait${s.waits === 1 ? "s" : ""} for you.`] : []),
+      ...(s.update?.is === "stopped" ? ["An update was taken back, and updating is stopped."] : []),
       ...(s.lastRun ? [] : ["No run yet."]),
     ],
   };
@@ -47,7 +49,8 @@ export function createPatrolPanel(d: PatrolPanelDeps): DashboardPanel {
           ...(day("from") ? { from: day("from")! } : {}), ...(day("to") ? { to: day("to")! } : {}),
           ...(query.get("search") ? { search: query.get("search")! } : {}),
         };
-        return json({ status: d.status(), faults: d.list(q) });
+        const status = d.status();
+        return json({ status, faults: d.list(q), ...(status.update ? { mac: updateSays(status.update, Date.now()) } : {}) });
       }
       if (path.startsWith("fault/")) {
         try {

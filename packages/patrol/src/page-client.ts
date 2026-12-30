@@ -63,10 +63,15 @@ function askBox(f){var h=f.heal,w=h.waits,k=ASKS[w.kind]||ASKS.other,plan=w.kind
 function cut(s,n){return s.length>n?s.slice(0,n-1)+'…':s;}
 function turns(st){var L=st.limits,n=healing().today||0;return (L.healers===1?'one healer':L.healers+' healers')+' at a time, '+n+' of '+L.perDay+' today'+(healing().why&&healing().why!=='another healer is at work'?'. None starts now: '+healing().why:'');}
 var ORDER={fixing:0,merged:1,fault:2,seen:3};
+/* The build this Mac runs, and the way back from it. */
+function macHtml(st){var u=st.update,m=S.data.mac;if(!u||!m)return '';
+ return '<div class="mac'+(u.is==='stopped'?' w':'')+'">'+ic('sys',15)+'<span><b>'+esc(m.runs)+'</b> '+esc(m.more)+'</span>'+
+ (u.is==='stopped'&&/-dev\.g/.test(u.version)?'<button type="button" class="btn sm" data-updates="on">'+ic('play',13)+'Update again</button>':'')+
+ (u.before?'<button type="button" class="btn sm ghost" data-back>'+ic('roll',13)+'Go back to '+esc(u.before)+'</button>':'')+'</div>';}
 function listHtml(){var all=S.data.faults,st=S.data.status,at=function(){var a=[].slice.call(arguments);return all.filter(function(f){return a.indexOf(f.stand)>=0;});};
  var wait=at('waits'),open=at('fixing','merged','fault','seen').sort(function(a,b){return ORDER[a.stand]-ORDER[b.stand]||(b.id===nextId())-(a.id===nextId())||b.lastAt-a.lastAt;}),look=at('look'),healed=at('healed'),fixed=at('repaired'),shut=at('no-fault','elsewhere','left'),ig=at('ignored');
  if(S.find&&!all.length)return '<div class="offb">Nothing found for "'+esc(S.find)+'".</div>';
- return (wait.length?'<div class="wait">'+wait.map(askBox).join('')+'</div>':'')+
+ return (S.find?'':macHtml(st))+(wait.length?'<div class="wait">'+wait.map(askBox).join('')+'</div>':'')+
   sec('live',heals()?'Patrol is on it':'Faults',heals()?esc(turns(st)):st.on&&healing().why?esc(healing().why):'',open.map(row).join('')||'<p class="hint">Nothing is open.</p>')+
   (look.length?sec('eye','Worth a look','no fault: the same refusal on 3 cards or more in 7 days, or the same line in the log 500 times or more in a day',look.map(row).join('')):'')+
   (heals()||healed.length?sec('check','Healed','<button type="button" class="btn sm ghost" data-report>'+ic('report',13)+'Report file</button>',healed.map(row).join('')||'<p class="hint">Nothing in this time.</p>'):'')+
@@ -78,9 +83,10 @@ function settingsHtml(st){return sec('hard','Limits','','<div class="kv">'+
   limit('healers','Healers at once',1,3,st.limits.healers,'','The rest wait in the list, the worst first.')+
   limit('perDay','New healers a day',0,20,st.limits.perDay,'','Every one that starts counts. 0: nothing is healed. Faults are still collected after that.')+
   limit('every','Look for hanging work every',5,240,st.everyMinutes,' min','Everything else is seen within a minute.')+
+  (st.update&&['release','not-npm'].indexOf(st.update.is)<0?'<span>Update by itself</span><button type="button" class="sw'+(st.updates?' on':'')+'" role="switch" aria-checked="'+!!st.updates+'" aria-label="Update by itself" data-updates="'+(st.updates?'off':'on')+'"></button><span class="h">To the newest develop: at once when the daemon stays the same, else at a quiet moment and at most once in 4 hours. A build that does not run is taken back.</span>':'')+
   '</div><p class="hint">The switch and these limits are yours. An agent changes them only with your words.</p>')+
   sec('hand','What always waits for you','one of these is enough','<ol class="dl8">'+DANGERS.map(function(d){return '<li>'+esc(d)+'</li>';}).join('')+'</ol>');}
-function askHtml(){return S.sure?'<div class="q"><div class="who">'+ic('hand',13)+'Switch Patrol off?</div><p>'+esc(S.sure)+'</p><div><button type="button" class="btn sm pri" data-off>Switch off, and to Manual</button> <button type="button" class="btn sm ghost" data-keep>Keep it on</button></div></div>':'';}
+function askHtml(){return S.back?'<div class="q"><div class="who">'+ic('hand',13)+'Go back to '+esc(S.back.to)+'?</div><p>'+esc(S.back.says)+'</p><div><button type="button" class="btn sm pri" data-back-yes>Go back</button> <button type="button" class="btn sm ghost" data-back-no>Keep this build</button></div></div>':S.sure?'<div class="q"><div class="who">'+ic('hand',13)+'Switch Patrol off?</div><p>'+esc(S.sure)+'</p><div><button type="button" class="btn sm pri" data-off>Switch off, and to Manual</button> <button type="button" class="btn sm ghost" data-keep>Keep it on</button></div></div>':'';}
 function draw(){
  if(!S.data)return;var st=S.data.status,faults=S.view==='faults';
  put('top',topHtml(st));put('ask',askHtml());
@@ -132,6 +138,10 @@ document.addEventListener('click',function(e){var t=e.target.closest?e.target:e.
  if(v=q('data-view')){S.view=v;drawn.list=undefined;return draw();}
  if(q('data-run')){S.running=(S.data.status.lastRun||{}).at||1;draw();return act('run').then(function(r){if(!r.ok){S.running=0;say(r.message);draw();}});}
  if(q('data-sw')){var on=!S.data.status.on;return act('switch',{on:on}).then(function(r){if(!r.ok&&r.open){S.sure=r.message;return draw();}done(r);});}
+ if(v=q('data-updates'))return act('set',{updates:v==='on'}).then(function(r){drawn.list=undefined;done(r);});
+ if(q('data-back')){S.back={to:S.data.status.update.before,says:'It is swapped in from the folder beside the installed one, and nothing is updated by itself any more until you say so.'};return draw();}
+ if(q('data-back-yes')){var sure=!!S.back.sure;return act('back',{confirm:sure}).then(function(r){if(!r.ok&&r.open){S.back.says=r.message;S.back.sure=1;return draw();}S.back=null;draw();done(r);});}
+ if(q('data-back-no')){S.back=null;return draw();}
  if(q('data-off')){S.sure=null;draw();return act('switch',{on:false,confirm:true}).then(done);}
  if(q('data-keep')){S.sure=null;return draw();}
 });
@@ -145,7 +155,7 @@ document.addEventListener('change',function(e){var id=e.target.id,v=e.target.val
  $('from').value=S.from;$('to').value=S.to;load();});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){S.open=null;drawer();}});
 /* The dashboard asks before it reloads the whole page. */
-globalThis.sqHeld=function(){var a=document.activeElement;return !!(S.open||S.sure||S.find||S.running||S.view!=='faults'||S.when!=='day'||(a&&a.tagName==='INPUT'));};
+globalThis.sqHeld=function(){var a=document.activeElement;return !!(S.open||S.sure||S.back||S.find||S.running||S.view!=='faults'||S.when!=='day'||(a&&a.tagName==='INPUT'));};
 /* The board opens a fault here by the address: #f-… */
 var h0=/^#(f-[0-9a-f]{10})$/.exec(location.hash);if(h0)S.open=h0[1];
 load().then(detail);setInterval(function(){if(!document.hidden){load();}},3000);

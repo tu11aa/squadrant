@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createPatrolPanel } from "@squadrant/patrol";
 import { patrolReports, patrolRoot, stateRoot, type DashboardPanel, type PlannerAction, type PlannerActor } from "@squadrant/shared";
+import { startGoBack } from "./daemon-job.js";
 import { patrolAct, patrolList, patrolShow, patrolState, realPatrol, type PatrolDeps, type Who } from "./patrol-actions.js";
 import { startPatrolRun } from "./patrol-host.js";
 
@@ -11,7 +12,7 @@ const BOARD: PlannerActor = { role: "operator", via: "board" };
 export function patrolPanel(o: { cliBin: string; reveal(path: string): unknown; deps?: PatrolDeps; reports?: string }): DashboardPanel {
   const who: Who = { by: BOARD };
   // Run now starts a run of its own, so the page answers at once and sees it end.
-  const d = () => o.deps ?? realPatrol(async () => { startPatrolRun(o.cliBin); return { found: 0, did: [] }; });
+  const d = (): PatrolDeps => o.deps ?? { ...realPatrol(async () => { startPatrolRun(o.cliBin); return { found: 0, did: [] }; }), back: (confirm) => startGoBack(o.cliBin, confirm) };
   return createPatrolPanel({
     status: () => patrolState(d(), who),
     list: (q) => patrolList(q, who, d()),
@@ -27,8 +28,9 @@ export function patrolPanel(o: { cliBin: string; reveal(path: string): unknown; 
         case "ignore": return patrolAct({ type: "ignore", fault: text("fault"), why: text("why") }, who, d());
         case "set": {
           const n = (k: string) => (typeof input[k] === "number" ? { [k]: input[k] as number } : {});
-          return patrolAct({ type: "set", ...n("every"), ...n("healers"), ...n("perDay") }, who, d());
+          return patrolAct({ type: "set", ...n("every"), ...n("healers"), ...n("perDay"), ...(typeof input.updates === "boolean" ? { updates: input.updates } : {}) }, who, d());
         }
+        case "back": return patrolAct({ type: "back", ...(input.confirm === true ? { confirm: true } : {}) }, who, d());
         case "heal": return patrolAct({ type: "heal", fault: text("fault") }, who, d());
         // The same door as the board: an answer here is the operator's own.
         case "accept": case "leave": {

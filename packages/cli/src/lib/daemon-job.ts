@@ -1,12 +1,12 @@
 // The daemon as a launchd job: which build it runs, how it does, and restarting it on another one. Patrol's run, the
 // update and the take back share it. A test install names a label of its own by env, so none of it reaches the machine's daemon.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { forceKickstartAndVerify, LABEL, logRestartTrigger, sendRequest, type ComponentHealth } from "@squadrant/core";
-import type { Installed, Quiet } from "@squadrant/patrol";
+import { forceKickstartAndVerify, LABEL, logRestartTrigger, readCaptainAddress, sendRequest, type ComponentHealth } from "@squadrant/core";
+import { readUpdateState, takeLock, takesBack, updateView, whyWait, type Installed, type Quiet, type UpdateView } from "@squadrant/patrol";
 import { DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, patrolRoot, patrolUpdates, stateRoot } from "@squadrant/shared";
-import { isNpmInstall, versionIn } from "./swap-install.js";
+import { changesDaemon, isNpmInstall, previousFolder, takeBack, versionIn } from "./swap-install.js";
 
 /** For a run that watches a daemon under another label: a test, never the machine's own. */
 export const DAEMON_LABEL_ENV = "SQUADRANT_PATROL_DAEMON_LABEL";
@@ -117,3 +117,53 @@ export function swapHost(pkgRoot: string): SwapDeps {
   };
 }
 const samePath = (a: string, b: string): boolean => { try { return realpathSync(a) === realpathSync(b); } catch { /* harmless: one of them is not there, so they are not the same */ return false; } };
+
+/** The build this Mac runs, as the operator sees it. */
+export function updateOf(on: boolean): UpdateView | undefined {
+  const label = ownDaemonJob(), installed = label ? installedBuild(launchdJob(label)) : undefined;
+  if (!installed) return undefined;
+  const root = stateRoot(), before = versionIn(previousFolder(installed.pkgRoot));
+  return updateView({
+    installed, on, state: readUpdateState(root), ...(before ? { before } : {}),
+    // A captain that was started since then has the new code.
+    stale: (project, at) => { const c = readCaptainAddress(root, project); return !!c && Date.parse(c.launchedAt) < at; },
+  });
+}
+
+const updateLock = () => join(stateRoot(), "_develop", "update.lock");
+/** One update or take back at a time; nothing while another one is at work. */
+export const lockUpdate = (): (() => void) | undefined => takeLock(updateLock(), 60 * 60_000);
+
+export interface BackReply { ok: boolean; message: string; open?: string[] }
+/** May the operator go back now? `pkgRoot` when they may. */
+async function mayGoBack(confirm: boolean): Promise<BackReply & { pkgRoot?: string; label?: string }> {
+  const label = ownDaemonJob(), pkgRoot = label && packageOf(launchdJob(label));
+  if (!label || !pkgRoot || !takesBack(readUpdateState(stateRoot()), versionIn(pkgRoot), versionIn(previousFolder(pkgRoot)))) {
+    return { ok: false, message: "There is no build to go back to: only the one before the last update of a develop build is kept. A release: squadrant update --to <version>." };
+  }
+  if (!confirm && changesDaemon(pkgRoot, previousFolder(pkgRoot))) {
+    const quiet = await daemonQuiet(), why = quiet && whyWait(quiet, Date.now());
+    if (why) return { ok: false, open: [...quiet.crews, ...quiet.steps], message: `The daemon is restarted for it, and ${why}. Confirm to do it anyway.` };
+  }
+  return { ok: true, message: "", pkgRoot, label };
+}
+
+export async function goBack(confirm: boolean): Promise<BackReply> {
+  const { pkgRoot, label, ...may } = await mayGoBack(confirm);
+  if (!pkgRoot || !label) return may;
+  const free = lockUpdate();
+  if (!free) return { ok: false, message: "An update is at work right now. Try it again in a minute." };
+  try {
+    const t = await takeBack("the operator went back", {}, { pkgRoot, now: Date.now, restart: (why) => restartDaemonJob(label, why), answers: daemonAnswersSoon });
+    if (!t) return { ok: false, message: "There is no build to go back to." };
+    return { ok: t.answers, message: t.answers ? `${t.back} runs again. Nothing is updated by itself until you say so.` : `${t.back} is installed again, and the daemon does not answer yet. Look at: squadrant doctor` };
+  } finally { free(); }
+}
+
+/** From the dashboard, which ends with the daemon: the same in a process of its own. */
+export async function startGoBack(cliBin: string, confirm: boolean): Promise<BackReply> {
+  const { pkgRoot: _p, label: _l, ...may } = await mayGoBack(confirm);
+  if (!may.ok) return may;
+  spawn(process.execPath, [cliBin, "patrol", "back", "--yes"], { detached: true, stdio: "ignore", env: { ...process.env, SQUADRANT_DAEMON_SKIP: "1" } }).unref();
+  return { ok: true, message: "Going back. The page is there again when the daemon answers." };
+}

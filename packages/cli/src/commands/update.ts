@@ -23,10 +23,10 @@ import {
 } from "@squadrant/shared";
 import { isOnline, type ComponentHealth } from "@squadrant/core";
 import { queryHealth } from "./health-view.js";
-import { changeUpdateState, follows, readUpdateState, takeLock, whyWait } from "@squadrant/patrol";
+import { changeUpdateState, follows, readUpdateState, whyWait } from "@squadrant/patrol";
 import { createDevelopBuilder, developRepo, shortCommit, type BuildExec, type DevelopBuilder } from "../lib/develop-build.js";
 import { changesDaemon, isNpmInstall, stageFolder, stagedPackage, swapIn, takeBack } from "../lib/swap-install.js";
-import { liveCrewsFrom, swapHost, type SwapDeps } from "../lib/daemon-job.js";
+import { liveCrewsFrom, lockUpdate, swapHost, type SwapDeps } from "../lib/daemon-job.js";
 
 /** A global registry install lives under node_modules/squadrant/; a dev, linked or git checkout does not. */
 export function isGlobalInstall(modulePath: string): boolean {
@@ -358,7 +358,7 @@ export const updateCommand = new Command("update")
       }
     };
     const pkgRoot = join(dirname(modulePath), "..");
-    const free = opts.develop && !opts.dryRun ? takeLock(join(stateRoot(), "_develop", "update.lock"), 60 * 60_000) : () => {};
+    const free = opts.develop && !opts.dryRun ? lockUpdate() : () => {};
     if (!free) { console.error(chalk.red("update refused: an update is running already.")); process.exitCode = 1; return; }
     const code = await updateAndTell(opts, {
       ...(isNpmInstall(pkgRoot) ? { swap: swapHost(pkgRoot) } : {}),

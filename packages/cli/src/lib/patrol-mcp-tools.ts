@@ -23,7 +23,7 @@ export function createPatrolTools(role: PatrolMcpRole, deps?: PatrolDeps) {
   return [
     {
       name: "patrol_status", project: "none" as const,
-      description: "Faults of squadrant itself, as Patrol collects them: state, open faults, what is worth a look, a search, or one fault with its evidence. Same as `squadrant patrol status|list|show`.",
+      description: "Faults of squadrant itself, as Patrol collects them: state, open faults, the build this Mac runs, what is worth a look, a search, or one fault with its evidence. Same as `squadrant patrol status|list|show`.",
       fields: {
         fault: { type: "string" as const, description: "One fault, e.g. f-1a2b3c4d5e." },
         search: { type: "string" as const, description: "Search all days, newest 50." },
@@ -43,7 +43,7 @@ export function createPatrolTools(role: PatrolMcpRole, deps?: PatrolDeps) {
       description: [
         "One Patrol action. {\"type\":\"report\",\"what\":\"…\",\"area\"?} tells of a fault in squadrant itself; {\"type\":\"run\"} looks now; {\"type\":\"ignore\",\"fault\",\"why\"}; {\"type\":\"heal\",\"fault\"} gives it the next healer; {\"type\":\"same\",\"fault\",\"as\":\"#12 or t3\"} joins it to the ticket or card about the same problem.",
         ...(role === "task-captain" ? ["Only the healer of a fault, as its card says: {\"type\":\"cause\",\"fault\",\"is\",\"title\",\"text\",\"commit\"?} and {\"type\":\"tell-commander\",\"text\"}."] : []),
-        ...(word ? ["{\"type\":\"on\"}, {\"type\":\"off\",\"confirm\"?} and {\"type\":\"set\",\"every\":minutes,\"healers\":n,\"perDay\":n} are the operator's decisions: pass their own words as `word`."] : []),
+        ...(word ? ["{\"type\":\"on\"}, {\"type\":\"off\",\"confirm\"?} {\"type\":\"set\",\"every\":minutes,\"healers\":n,\"perDay\":n,\"updates\":true|false} (updates: a develop build installs the newest develop by itself) and {\"type\":\"back\",\"confirm\"?} (put the build before the last update back) are the operator's decisions: pass their own words as `word`."] : []),
       ].join(" "),
       fields: {
         project: PROJECT, action: { type: "object" as const, description: "The action object." },

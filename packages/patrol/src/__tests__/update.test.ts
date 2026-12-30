@@ -156,26 +156,26 @@ describe("taking a build back", () => {
 });
 
 describe("what the operator sees", () => {
-  const at = (n: number) => `at ${n}`;
+  const T = new Date(2027, 0, 10, 12, 30).getTime();
   const view = (version: string, s: Parameters<typeof updateView>[0]["state"] = {}, o: { on?: boolean; npm?: boolean; before?: string } = {}) =>
     updateView({ installed: { version, npm: o.npm ?? true }, on: o.on ?? true, state: s, ...(o.before ? { before: o.before } : {}), stale: (p) => p === "old" });
-  const says = (v: ReturnType<typeof view>) => { const s = updateSays(v, at); return `${s.runs} ${s.more}`; };
-  const last = { at: 5, from: "0.50.0", to: dev(B), daemon: true, captains: ["old", "new"] };
+  const says = (v: ReturnType<typeof view>) => { const s = updateSays(v, T + HOUR); return `${s.runs} ${s.more}`; };
+  const last = { at: T, from: "0.50.0", to: dev(B), daemon: true, captains: ["old", "new"] };
 
   it("which build runs, since when, who still has the old code, and what can be put back", () => {
     const v = view(dev(B), { last }, { before: "0.50.0" });
     expect(v).toMatchObject({ is: "yes", before: "0.50.0", captains: ["old"] });
-    expect(says(v)).toBe("This Mac runs develop bbbbbbbb since at 5. It follows develop by itself. Captains to restart for the new code: old.");
+    expect(says(v)).toBe("This Mac runs develop bbbbbbbb since 12:30. It follows develop by itself. Captains to restart for the new code: old.");
   });
   it("waiting, off, a release, another package manager", () => {
-    expect(says(view(dev(B), { waits: { commit: C, since: 7, why: "1 crew is live (p/c1)" } }))).toMatch(/A newer build waits since at 7: 1 crew is live/);
-    expect(says(view(dev(B), {}, { on: false }))).toMatch(/Updating by itself is off/);
+    expect(says(view(dev(B), { waits: { commit: C, since: T - 24 * HOUR, why: "1 crew is live (p/c1)" } }))).toMatch(/A newer build waits since 9 Jan 12:30: 1 crew is live/);
+    expect(says(view(dev(B), {}, { on: false }))).toMatch(/does not update itself/);
     expect(says(view("0.50.0"))).toBe("This Mac runs 0.50.0. A release does not follow develop.");
     expect(says(view(dev(B), {}, { npm: false }))).toMatch(/Only an npm install/);
   });
   it("stopped after a take back, also back on a release, with how to go on", () => {
-    const stopped = (back: string) => ({ last, stopped: { at: 9, bad: dev(B), back, why: "the daemon kept crashing" } });
-    expect(says(view(dev(A), stopped(dev(A))))).toBe("This Mac runs develop aaaaaaaa. develop bbbbbbbb was taken back at 9: the daemon kept crashing. Nothing is updated until you say so.");
+    const stopped = (back: string) => ({ last, stopped: { at: T, bad: dev(B), back, why: "the daemon kept crashing" } });
+    expect(says(view(dev(A), stopped(dev(A))))).toBe("This Mac runs develop aaaaaaaa. develop bbbbbbbb was taken back at 12:30: the daemon kept crashing. Nothing is updated until you say so.");
     expect(says(view("0.50.0", stopped("0.50.0")))).toMatch(/until you say so: squadrant update --develop\.$/);
     // Another build was installed by hand since.
     expect(view(dev(C), stopped(dev(A))).is).toBe("yes");

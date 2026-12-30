@@ -3,6 +3,7 @@ import { FAULT_AREAS, type Fault, type FaultArea, type FaultEvidence } from "@sq
 import { wantsHealer } from "./queue.js";
 import type { HealedFault, HealState } from "./heals.js";
 import { readRunState } from "./run.js";
+import type { UpdateView } from "./update.js";
 
 export interface PatrolStatus {
   on: boolean;
@@ -25,11 +26,15 @@ export interface PatrolStatus {
   asked: number;
   limits: { healers: number; perDay: number };
   healing?: HealState;
+  /** The build this Mac runs and whether it follows develop; nothing where no daemon is registered. */
+  update?: UpdateView;
+  /** The setting "update by itself". */
+  updates?: boolean;
   /** The modules of squadrant with their open faults. */
   areas: { area: FaultArea; open: number }[];
 }
 
-export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: number; faults: HealedFault[]; limits: PatrolStatus["limits"]; healing?: HealState }): PatrolStatus {
+export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: number; faults: HealedFault[]; limits: PatrolStatus["limits"]; healing?: HealState; update?: UpdateView; updates?: boolean }): PatrolStatus {
   const state = readRunState(o.stateRoot);
   const at = (...s: HealedFault["stand"][]) => o.faults.filter((f) => s.includes(f.stand));
   const open = at("fault", "fixing", "waits");
@@ -37,7 +42,7 @@ export function patrolStatus(o: { stateRoot: string; on: boolean; everyMinutes: 
     on: o.on, everyMinutes: o.everyMinutes,
     ...(state ? { lastRun: state.last } : {}), ...(state?.lookedAt ? { lookedAt: state.lookedAt } : {}), ...(state?.offline ? { offline: true as const } : {}),
     open: open.length, seen: at("seen").length, look: at("look").length, waits: at("waits").length, fixing: at("fixing").length, line: o.faults.filter((f) => wantsHealer(f, f.heal)).length, asked: at("fault").filter((f) => f.asked && !f.heal?.asked).length,
-    limits: o.limits, ...(o.healing ? { healing: o.healing } : {}),
+    limits: o.limits, ...(o.healing ? { healing: o.healing } : {}), ...(o.update ? { update: o.update, updates: !!o.updates } : {}),
     areas: FAULT_AREAS.map((area) => ({ area, open: open.filter((f) => f.area === area).length })),
   };
 }

@@ -33,6 +33,18 @@ describe("the Patrol tab", () => {
     const parts = new Function("NAMES", "esc", `${/function partsHtml.*/.exec(script)![0]}; return partsHtml;`)(names, String) as (s: object) => string;
     expect(parts({ areas: FAULT_AREAS.map((area) => ({ area, open: 0 })) }).match(/class="part g"/g)).toHaveLength(21);
   });
+  it("shows the build this Mac runs with the way back, and to go on after a stop on a develop build", async () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
+    const mac = new Function("esc", "ic", "S", `${/function macHtml[\s\S]*?(?=\nfunction listHtml)/.exec(script)![0]}; return macHtml;`)(String, String, { data: { mac: { runs: "R", more: "M" } } }) as (s: object) => string;
+    expect(mac({})).toBe("");
+    expect(mac({ update: { version: "1.0.0-dev.gaaaaaaaa", is: "yes", before: "1.0.0" } })).toMatch(/<b>R<\/b> M.*data-back>.*Go back to 1\.0\.0/);
+    expect(mac({ update: { version: "1.0.0-dev.gaaaaaaaa", is: "stopped" } })).toMatch(/class="mac w".*Update again/);
+    // Back on a release: it follows develop again only by installing one.
+    expect(mac({ update: { version: "1.0.0", is: "stopped" } })).not.toContain("Update again");
+    const update = { version: "1.0.0", is: "stopped" as const, captains: [], stopped: { at: 1, bad: "1.0.0-dev.gbbbbbbbb", why: "it crashed" } };
+    const data = JSON.parse((await createPatrolPanel(deps({ status: () => ({ ...status, update }) })).get!("data", new URLSearchParams()))!.body as string);
+    expect(data.mac.more).toMatch(/^develop bbbbbbbb was taken back at .*: it crashed\./);
+  });
   it("counts cards or days, by what is worth a look", () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
     const tags = new Function("esc", "ic", "S", `${/var NAMES=[\s\S]*?(?=\nfunction row)/.exec(script)![0]}; return tags;`)(String, String, { data: { status: {} } }) as (f: object) => string;
