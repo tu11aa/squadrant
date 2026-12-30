@@ -72,5 +72,7 @@ export function healShort(i: ReportInput & { since: number }): string | undefine
     ...rows("Fixed by Patrol", i.heals.filter((h) => !h.end && (h.merged?.at ?? 0) >= i.since), (h) => `${nameOf(of, h)}. ${line(h.cause?.title ?? "")} ${h.merged!.pr ?? ""}`.trim()),
     ...rows("Patrol waits for you", i.heals.filter((h) => h.waits), (h) => `${h.task}: ${nameOf(of, h)}. ${line(h.waits!.text)}`),
   ];
+  const updates = (i.updates ?? []).filter((u) => u.at >= i.since);
+  if (updates.length) out.push(`This Mac: ${line(updates.at(-1)!.text)}${updates.length > 1 ? ` ${plural(updates.length - 1, "entry", "entries")} before it in the report of the day.` : ""}`);
   return out.length ? out.join("\n") : undefined;
 }

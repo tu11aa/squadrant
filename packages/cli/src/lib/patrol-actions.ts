@@ -142,7 +142,7 @@ export function statusLines(s: PatrolStatus, now = Date.now()): string {
     s.lastRun ? `Last run ${when(s.lastRun.at)}, ${s.lastRun.ms} ms${s.lastRun.did.length ? `: ${s.lastRun.did.join(", ")}` : ""}.` : "No run yet.",
     `${s.open} open fault${s.open === 1 ? "" : "s"}, ${s.seen} seen${s.look ? `, ${s.look} worth a look` : ""}.${broken.length ? ` By module: ${broken.join(", ")}.` : ""}`,
     ...(s.waits || s.fixing || s.healing ? [`${s.fixing} being fixed, ${s.waits} waiting for the operator. ${s.healing?.today ?? 0} of ${s.limits.perDay} healers started today, at most ${s.limits.healers} at work.${s.healing?.why ? ` No new one now: ${s.healing.why}.` : ""}`] : []),
-    ...(mac ? [`${mac.runs} ${mac.more}${s.update!.before ? ` Back to ${s.update!.before}: squadrant patrol back.` : ""}${s.update!.is === "stopped" && s.update!.version.includes("-dev.g") ? " To go on: squadrant patrol set updates on." : ""}`] : []),
+    ...(mac ? [`${mac.runs} ${mac.more}${s.update!.before ? ` Back to ${mac.back}: squadrant patrol back.` : ""}${s.update!.is === "stopped" && s.update!.version.includes("-dev.g") ? " To go on: squadrant patrol set updates on." : ""}`] : []),
   ].join("\n");
 }
 

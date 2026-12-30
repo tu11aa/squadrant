@@ -471,7 +471,7 @@ export function createHealer(deps: HealerDeps) {
   return {
     tick, goesOn, cause, same, healNext, tell,
     /** For the morning message of the project that heals. */
-    morning: (project: string, since: number): string | undefined => (deps.on() && deps.project() === project ? healShort({ faults: faults.all(), heals: [...known.values()], now: deps.now(), since }) : undefined),
+    morning: (project: string, since: number): string | undefined => (deps.on() && deps.project() === project ? healShort({ faults: faults.all(), heals: [...known.values()], updates: readUpdateState(deps.stateRoot).log ?? [], now: deps.now(), since }) : undefined),
   };
 }
 export type Healer = ReturnType<typeof createHealer>;

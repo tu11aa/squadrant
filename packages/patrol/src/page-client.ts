@@ -67,7 +67,7 @@ var ORDER={fixing:0,merged:1,fault:2,seen:3};
 function macHtml(st){var u=st.update,m=S.data.mac;if(!u||!m)return '';
  return '<div class="mac'+(u.is==='stopped'?' w':'')+'">'+ic('sys',15)+'<span><b>'+esc(m.runs)+'</b> '+esc(m.more)+'</span>'+
  (u.is==='stopped'&&/-dev\.g/.test(u.version)?'<button type="button" class="btn sm" data-updates="on">'+ic('play',13)+'Update again</button>':'')+
- (u.before?'<button type="button" class="btn sm ghost" data-back>'+ic('roll',13)+'Go back to '+esc(u.before)+'</button>':'')+'</div>';}
+ (u.before?'<button type="button" class="btn sm ghost" data-back>'+ic('roll',13)+'Go back to '+esc(m.back)+'</button>':'')+'</div>';}
 function listHtml(){var all=S.data.faults,st=S.data.status,at=function(){var a=[].slice.call(arguments);return all.filter(function(f){return a.indexOf(f.stand)>=0;});};
  var wait=at('waits'),open=at('fixing','merged','fault','seen').sort(function(a,b){return ORDER[a.stand]-ORDER[b.stand]||(b.id===nextId())-(a.id===nextId())||b.lastAt-a.lastAt;}),look=at('look'),healed=at('healed'),fixed=at('repaired'),shut=at('no-fault','elsewhere','left'),ig=at('ignored');
  if(S.find&&!all.length)return '<div class="offb">Nothing found for "'+esc(S.find)+'".</div>';
@@ -139,7 +139,7 @@ document.addEventListener('click',function(e){var t=e.target.closest?e.target:e.
  if(q('data-run')){S.running=(S.data.status.lastRun||{}).at||1;draw();return act('run').then(function(r){if(!r.ok){S.running=0;say(r.message);draw();}});}
  if(q('data-sw')){var on=!S.data.status.on;return act('switch',{on:on}).then(function(r){if(!r.ok&&r.open){S.sure=r.message;return draw();}done(r);});}
  if(v=q('data-updates'))return act('set',{updates:v==='on'}).then(function(r){drawn.list=undefined;done(r);});
- if(q('data-back')){S.back={to:S.data.status.update.before,says:'It is swapped in from the folder beside the installed one, and nothing is updated by itself any more until you say so.'};return draw();}
+ if(q('data-back')){S.back={to:S.data.mac.back,says:'It is swapped in from the folder beside the installed one, and nothing is updated by itself any more until you say so.'};return draw();}
  if(q('data-back-yes')){var sure=!!S.back.sure;return act('back',{confirm:sure}).then(function(r){if(!r.ok&&r.open){S.back.says=r.message;S.back.sure=1;return draw();}S.back=null;draw();done(r);});}
  if(q('data-back-no')){S.back=null;return draw();}
  if(q('data-off')){S.sure=null;draw();return act('switch',{on:false,confirm:true}).then(done);}

@@ -35,7 +35,7 @@ describe("the Patrol tab", () => {
   });
   it("shows the build this Mac runs with the way back, and to go on after a stop on a develop build", async () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
-    const mac = new Function("esc", "ic", "S", `${/function macHtml[\s\S]*?(?=\nfunction listHtml)/.exec(script)![0]}; return macHtml;`)(String, String, { data: { mac: { runs: "R", more: "M" } } }) as (s: object) => string;
+    const mac = new Function("esc", "ic", "S", `${/function macHtml[\s\S]*?(?=\nfunction listHtml)/.exec(script)![0]}; return macHtml;`)(String, String, { data: { mac: { runs: "R", more: "M", back: "1.0.0" } } }) as (s: object) => string;
     expect(mac({})).toBe("");
     expect(mac({ update: { version: "1.0.0-dev.gaaaaaaaa", is: "yes", before: "1.0.0" } })).toMatch(/<b>R<\/b> M.*data-back>.*Go back to 1\.0\.0/);
     expect(mac({ update: { version: "1.0.0-dev.gaaaaaaaa", is: "stopped" } })).toMatch(/class="mac w".*Update again/);

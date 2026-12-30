@@ -173,7 +173,7 @@ export function updateView(o: { installed: Installed; on: boolean; state: Update
 }
 
 /** The state in one or two sentences, the same words for the tab and the terminal. */
-export function updateSays(v: UpdateView, now: number): { runs: string; more: string } {
+export function updateSays(v: UpdateView, now: number): { runs: string; more: string; /** The build before, by its name. */ back?: string } {
   const when = (at: number) => { const d = new Date(at); return d.toDateString() === new Date(now).toDateString() ? clock(at) : `${d.getDate()} ${d.toLocaleString("en", { month: "short" })} ${clock(at)}`; };
   const more = {
     yes: "It follows develop by itself.",
@@ -186,5 +186,6 @@ export function updateSays(v: UpdateView, now: number): { runs: string; more: st
   return {
     runs: `This Mac runs ${buildName(v.version)}${v.since ? ` since ${when(v.since)}` : ""}.`,
     more: `${more}${v.captains.length ? ` Captains to restart for the new code: ${v.captains.join(", ")}.` : ""}`,
+    ...(v.before ? { back: buildName(v.before) } : {}),
   };
 }
