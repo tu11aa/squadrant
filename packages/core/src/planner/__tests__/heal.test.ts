@@ -153,15 +153,38 @@ describe("a fault that somebody else goes on with, or that was healed", () => {
     expect(x.heals.get(f)).toMatchObject({ waits: { kind: "back" } });
     expect(x.heals.get(f)!.healed).toBeUndefined();
   });
+  it("is not joined to a card in the backlog that nobody works on: the healer goes on with its own", async () => {
+    const x = world();
+    await x.act({ type: "task.create", title: "The hooks", difficulty: "hard", why: "x" });
+    const f = x.fault(), id = await x.started(f);
+    await expect(x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" })).rejects.toThrow(/t1 is in the backlog and nobody works on it/);
+    expect(x.card(id).stage).toBe("planning");
+    expect(x.heals.get(f)!.end).toBeUndefined();
+    expect(x.card("t1").text).not.toContain(f);
+  });
+  it("gets a healer after all when the card it was joined to goes back to the backlog", async () => {
+    const x = world();
+    await x.act({ type: "task.create", title: "The hooks", difficulty: "hard", why: "x" });
+    await x.act({ type: "task.start", id: "t1" }); await x.up("t1");
+    const f = x.fault(), id = await x.started(f);
+    await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
+    await x.tick(301_000); await x.tick();
+    expect(x.cards()).toHaveLength(1);
+    await x.act({ type: "task.move", id: "t1", to: "backlog" });
+    await x.until(() => x.card("t1").stage === "backlog", "the card put back");
+    await x.until(() => x.cards().length === 2, "a healer after all");
+    expect(x.heals.get(f)!.end).toBeUndefined();
+  });
   it("gets a healer after all when the card it was joined to is dropped, or ended and it happens again", async () => {
     for (const end of ["task.drop", "task.done"]) {
       const x = world();
       await x.act({ type: "task.create", title: "The hooks", difficulty: "hard", why: "x" });
+      await x.act({ type: "task.start", id: "t1" }); await x.up("t1");
       const f = x.fault(), id = await x.started(f);
       await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
       await x.tick(301_000); await x.tick();
       expect(x.cards()).toHaveLength(1);
-      await x.act({ type: end, id: "t1" });
+      await x.act({ type: end, id: "t1", ...(end === "task.done" ? { noWorkflow: true } : {}) });
       if (end === "task.done") { await x.tick(301_000); await x.tick(6000); expect(x.cards()).toHaveLength(1); x.s.now += 1000; x.fault(); }
       await x.until(() => x.cards().length === 2, `a healer after ${end}`);
     }
@@ -256,10 +279,10 @@ describe("what counts as merged", () => {
   it("a joined card that is done on a day without news leaves no file for it, and holds up no other report", async () => {
     const x = world();
     await x.act({ type: "task.create", title: "The hooks", difficulty: "hard", why: "x" });
+    await x.act({ type: "task.start", id: "t1" }); await x.up("t1");
     const f = x.fault(), id = await x.started(f);
     await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
     x.s.now += 24 * HOUR; await x.tick(); // the 24th: only the joined card ends
-    await x.act({ type: "task.start", id: "t1" }); await x.up("t1");
     const wt = join(x.dir, "t1"); x.put(wt, `.squadrant/evidence/${x.git(wt, "rev-parse", "HEAD")}.json`, '{"green":true}');
     await x.report("t1"); await x.until(() => x.card("t1").waiting?.kind === "finished");
     await x.act({ type: "task.done", id: "t1" }); await x.until(() => x.card("t1").stage === "done");
@@ -419,9 +442,10 @@ describe("what a healer reports", () => {
   it("the same as a card: that one is told, and the healer's card ends", async () => {
     const x = world();
     await x.act({ type: "task.create", title: "The hooks", text: "all of them", difficulty: "hard", why: "x" });
+    await x.act({ type: "task.start", id: "t1" }); await x.up("t1");
     const f = x.fault(), id = await x.started(f);
     await x.w.planner.heal.same("alpha", x.by(id), { fault: f, as: "t1" });
-    expect(x.card("t1").text).toMatch(/all of them[\s\S]*the same problem as your task t1/);
+    expect(x.card("t1").messages.at(-1)!.text).toMatch(/the same problem as your task t1/);
     expect(x.card(id).stage).toBe("dropped");
     expect(x.heals.get(f)).toMatchObject({ end: { is: "same" } });
   });
