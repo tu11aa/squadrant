@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Patrol: this Mac follows develop</title>
+<style>
+:root{--bg:#f6f7f9;--s:#fff;--ink:#1b2330;--ink2:#5a6677;--line:#d8dde5;--go:#1f8a5b;--wait:#b7791f;--bad:#c2413b;--own:#6b5bd2}
+@media (prefers-color-scheme:dark){:root{--bg:#12161d;--s:#1a2029;--ink:#e8ecf2;--ink2:#a3adbb;--line:#2f3846;--go:#4cc38a;--wait:#e0a84a;--bad:#ef7d77;--own:#a89bf5}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:28px 20px 60px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:34px 0 10px}p{color:var(--ink2);margin:4px 0 12px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.box{background:var(--s);border:1px solid var(--line);border-left:4px solid var(--c,var(--line));border-radius:10px;padding:11px 14px}
+.box b{display:block}.box span{color:var(--ink2);font-size:13.5px}
+.go{--c:var(--go)}.wait{--c:var(--wait)}.bad{--c:var(--bad)}.own{--c:var(--own)}
+.down{text-align:center;color:var(--ink2);font-size:13px;padding:7px 0}
+code{font:12.5px ui-monospace,monospace;overflow-wrap:anywhere}
+</style></head><body><main>
+<h1>This Mac follows develop</h1>
+<p>Only a develop build that npm installed, with "update by itself" on. Details: docs/reference.md, "This Mac follows develop".</p>
+
+<h2>1. A merge gets here</h2>
+<div class="box own"><b>Patrol's run, every minute (launchd)</b><span>asks for the newest commit every 5 minutes, unless there is no network, no answer from the daemon, a full machine or an update under way</span></div>
+<div class="down">a new commit ↓ starts <code>squadrant update --develop --auto</code> in a process of its own</div>
+<div class="box"><b>Build, and install beside the live folder</b><span><code>node_modules/.squadrant-next</code>; then the daemon file and the packages it loads are compared</span></div>
+<div class="down">↓</div>
+<div class="row">
+<div class="box go"><b>The daemon is the same</b><span>swapped in at once, with live crews, without a restart. The dashboard is started again</span></div>
+<div class="box wait"><b>The daemon changes</b><span>waits for no live crew, no running step of a card, and 4 hours since the last restart for an update. Then everything merged so far goes in at once. After a day: one notice</span></div>
+<div class="box bad"><b>It does not build</b><span>tried again after an hour, three times at most; a newer commit at once. A fault</span></div>
+</div>
+
+<h2>2. The swap</h2>
+<div class="row">
+<div class="box"><b>squadrant</b><span>the live folder becomes <code>.squadrant-previous</code></span></div>
+<div class="box go"><b>.squadrant-next</b><span>becomes <code>squadrant</code>. Two renames, about 0.1 ms apart, where npm i -g leaves the command away for half a second</span></div>
+<div class="box"><b>update.json</b><span>written before the swap: from, to, when, restart or not, captains on the older code</span></div>
+</div>
+
+<h2>3. A bad build is taken back</h2>
+<div class="row">
+<div class="box bad"><b>No answer within 15 s</b><span>the update itself swaps the folders back</span></div>
+<div class="box bad"><b>3 starts in 5 minutes, or 2 restarts that did not help</b><span>Patrol swaps them back when the update is less than 24 hours old</span></div>
+<div class="box"><b>By hand</b><span><code>squadrant patrol back</code> or the button in the tab</span></div>
+</div>
+<div class="down">↓ the daemon runs the build before; a fault with both versions; a notice</div>
+<div class="box wait"><b>Updating is stopped until the operator says so</b><span>and the commit that was taken back is never installed again by itself</span></div>
+
+<h2>4. Patrol outlives a build that breaks Patrol</h2>
+<div class="row">
+<div class="box own"><b>launchd runs a copy</b><span><code>&lt;state root&gt;/patrol/own/patrol.mjs</code>, one bundle with every package in it</span></div>
+<div class="box go"><b>Taken from a build only when</b><span>it ran 10 minutes without trouble, and its Patrol got through a trial in an empty state</span></div>
+<div class="box bad"><b>It fails the trial</b><span>the copy of before stays, and it is a fault</span></div>
+</div>
+</main></body></html>

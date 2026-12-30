@@ -63,8 +63,8 @@ const FILES: [number, RegExp][] = [
   [3, any(
     src("core", "launchd|restart-daemon|restart-trigger|daemon/(?:start|server|planner|patrol-watch)|planner/heal|planner/patrol-run"),
     src("shared", "patrol"),
-    src("cli", "patrol|squadrantd|index|commands/(?:update|heal|dev)|lib/planner-host|lib/develop-build|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
-    src("patrol", "hanging|keep|launchd|run|queue|danger|clean|rules|faults|repeats|refusals|heals|heal-brief"))],
+    src("cli", "patrol|squadrantd|index|commands/(?:update|heal|dev)|lib/planner-host|lib/develop-build|lib/swap-install|lib/running-version|lib/daemon-job|lib/own-patrol|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
+    src("patrol", "hanging|keep|launchd|run|queue|danger|clean|rules|faults|repeats|refusals|heals|heal-brief|update"))],
   [4, any("\\.github/", "\\.npmrc$", src("core", "router/(?:auth|credentials|env|service|shim|types)|telegram/(?:auth|setup|client|notify)"), src("cli", "lib/claude-auth|commands/telegram"))],
   [6, any("pnpm-lock\\.yaml$", "pnpm-workspace\\.yaml$", "patches/")],
 ];

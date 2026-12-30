@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { daemonJobLabel, playedLoad, updating, readJob, hasNetwork } from "../patrol-host.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { daemonJobLabel, installedBuild, liveCrewsFrom, readJob } from "../daemon-job.js";
+import { playedLoad, updating, hasNetwork } from "../patrol-host.js";
 
 describe("the network", () => {
   it("is there when a name is found", async () => {
@@ -18,6 +22,28 @@ describe("what launchd says of the daemon's job", () => {
     expect(says("last exit code = 0")).toEqual({ registered: true, runs: 3, pid: 42, asked: true });
     expect(says("last terminating signal = Terminated: 15")).toMatchObject({ asked: true });
     for (const last of ["last exit code = 1", "last terminating signal = Killed: 9", "last exit code = (never exited)"]) expect(says(last)).toEqual({ registered: true, runs: 3, pid: 42 });
+  });
+});
+
+describe("the build that is installed", () => {
+  it("is read from the job, whatever program asks", () => {
+    const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "job-")), "lib", "node_modules", "squadrant"), script = path.join(root, "dist", "squadrantd.js");
+    const job = readJob(`gui/501/com.x = {\n\tprogram = /n/bin/node\n\targuments = {\n\t\t/n/bin/node\n\t\t${script}\n\t}\n\n\tpid = 4\n}`);
+    expect(job).toMatchObject({ nodeBin: "/n/bin/node", script });
+    expect(installedBuild(job)).toBeUndefined();
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(path.join(root, "package.json"), '{"version":"1.0.0-dev.gaaaaaaaa"}');
+    fs.writeFileSync(script, "");
+    expect(installedBuild(job)).toMatchObject({ version: "1.0.0-dev.gaaaaaaaa", npm: true, pkgRoot: root, nodeBin: "/n/bin/node" });
+    expect(installedBuild(undefined)).toBeUndefined();
+    const pnpm = path.join(root, "..", "..", "pnpm", "squadrant");
+    fs.cpSync(root, pnpm, { recursive: true });
+    expect(installedBuild({ ...job, script: path.join(pnpm, "dist", "squadrantd.js") })).toMatchObject({ npm: false });
+  });
+  it("a crew that waits for its review does not hold a restart back", () => {
+    const crew = (ref: string, state: "alive" | "stale" | "gone", detail: string) => ({ kind: "crew" as const, project: "p", ref, state, detail, lastSeenMs: 0 });
+    expect(liveCrewsFrom([crew("a", "alive", "working"), crew("b", "stale", "blocked"), crew("c", "alive", "review"), crew("d", "gone", "working")])).toEqual(["p/a", "p/b"]);
+    expect(liveCrewsFrom(null)).toEqual([]);
   });
 });
 

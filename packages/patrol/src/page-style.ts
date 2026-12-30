@@ -56,6 +56,8 @@ svg{flex:none}
 .wc{border:1px solid color-mix(in srgb,var(--c) 55%,var(--line));background:color-mix(in srgb,var(--c) 9%,var(--s1));border-radius:14px;padding:13px 15px;display:flex;flex-direction:column;gap:7px;min-width:0}
 .wc .hd{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font:650 12.5px var(--round);color:color-mix(in srgb,var(--c) 60%,var(--ink))}
 .wc h3{font:650 16px/1.3 var(--round);margin:0;overflow-wrap:anywhere}.wc p{margin:0;font-size:13.5px;overflow-wrap:anywhere}.wc .acts{margin-top:3px}
+.mac{display:flex;gap:9px;align-items:center;border:1px solid var(--line);background:var(--s1);border-radius:14px;padding:11px 15px;font-size:13px;color:var(--ink2);flex-wrap:wrap}.mac b{color:var(--ink)}.mac>span{flex:1;min-width:240px;overflow-wrap:anywhere}
+.mac.w{border-color:color-mix(in srgb,var(--c) 55%,var(--line));background:color-mix(in srgb,var(--c) 9%,var(--s1))}
 a.btn{text-decoration:none;color:inherit}
 .road{display:flex;gap:3px}.road i{height:7px;flex:1;border-radius:4px;background:var(--line)}.road i.d{background:var(--good)}.road i.n{background:var(--accent)}.road i.s{background:var(--warn)}
 .roadl{font-size:12px;color:var(--ink2);margin-top:5px;display:block}.roadl b{color:var(--ink)}.droad{margin:12px 0}

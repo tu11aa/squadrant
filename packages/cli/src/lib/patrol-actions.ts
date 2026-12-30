@@ -1,8 +1,9 @@
 // What the CLI, the MCP tools and the tab read and do, under one set of rights.
-import { createFaults, createHeals, evidenceFor, faultFor, listRange, patrolStatus, readHealState, withHeal, type HealedFault, type ListQuery, type Stand, type PatrolStatus, type Reader, type RunResult, type SeenFault } from "@squadrant/patrol";
+import { createFaults, createHeals, evidenceFor, faultFor, listRange, patrolStatus, readHealState, withHeal, type HealedFault, type ListQuery, type Stand, type PatrolStatus, type Reader, type RunResult, type SeenFault, updateSays, type UpdateView } from "@squadrant/patrol";
 import { squadrantdCall } from "../commands/crew-control.js";
-import { FAULT_AREAS, isFaultArea, loadConfig, patrolEveryMinutes, patrolHealers, patrolHealsPerDay, patrolOn, reportFault, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
-import { realSwitch, setPatrol, switchPatrol, type PatrolSetting, type SwitchDeps } from "./patrol-switch.js";
+import { FAULT_AREAS, isFaultArea, loadConfig, patrolEveryMinutes, patrolHealers, patrolHealsPerDay, patrolOn, patrolUpdates, reportFault, stateRoot, type PlannerActor, type SquadrantConfig } from "@squadrant/shared";
+import { goBack, updateOf } from "./daemon-job.js";
+import { operators, realSwitch, setPatrol, switchPatrol, type PatrolSet, type SwitchDeps } from "./patrol-switch.js";
 
 export interface PatrolDeps {
   stateRoot: string;
@@ -13,12 +14,16 @@ export interface PatrolDeps {
   /** Look now, at everything. */
   run(): Promise<RunResult>;
   switch: SwitchDeps;
+  /** The build this Mac runs, with the setting "update by itself" as it is. */
+  update(on: boolean): UpdateView | undefined;
+  /** Put the build before back; `confirm`: also when that interrupts something. */
+  back(confirm: boolean): Promise<PatrolReply>;
   /** Ask the daemon: it alone keeps the healings. */
   call(msg: { kind: string } & Record<string, unknown>): Promise<unknown>;
 }
 
 export const realPatrol = (run: PatrolDeps["run"]): PatrolDeps => ({
-  stateRoot: stateRoot(), now: () => Date.now(), config: () => loadConfig(), report: (r) => reportFault(r), run, switch: realSwitch, call: (msg) => squadrantdCall(msg, { timeoutMs: 90_000 }),
+  stateRoot: stateRoot(), now: () => Date.now(), config: () => loadConfig(), report: (r) => reportFault(r), run, switch: realSwitch, update: updateOf, back: goBack, call: (msg) => squadrantdCall(msg, { timeoutMs: 90_000 }),
 });
 
 export interface Who {
@@ -41,7 +46,10 @@ const didFor = (did: string[], w: Who) => (reader(w).agent ? did.map((x) => x.re
 export function patrolState(d: PatrolDeps, w: Who): PatrolStatus {
   const config = d.config();
   const healing = readHealState(d.stateRoot);
-  const s = patrolStatus({ stateRoot: d.stateRoot, on: patrolOn(config), everyMinutes: patrolEveryMinutes(config), faults: all(d), limits: { healers: patrolHealers(config), perDay: patrolHealsPerDay(config) }, ...(healing ? { healing } : {}) });
+  const updates = patrolUpdates(config), seen = d.update(updates);
+  // Captains and crews are of any project: an agent reads only which build runs, and how it stands.
+  const update = seen && reader(w).agent ? { ...seen, captains: [], ...(seen.waits ? { waits: { ...seen.waits, why: "the daemon cannot be restarted now" } } : {}) } : seen;
+  const s = patrolStatus({ stateRoot: d.stateRoot, on: patrolOn(config), everyMinutes: patrolEveryMinutes(config), faults: all(d), limits: { healers: patrolHealers(config), perDay: patrolHealsPerDay(config) }, ...(healing ? { healing } : {}), ...(update ? { update, updates } : {}) });
   return s.lastRun ? { ...s, lastRun: { ...s.lastRun, did: didFor(s.lastRun.did, w) } } : s;
 }
 
@@ -63,7 +71,8 @@ export type PatrolAction =
   | { type: "ignore"; fault: string; why: string }
   | { type: "on" }
   | { type: "off"; confirm?: boolean }
-  | ({ type: "set" } & Partial<Record<PatrolSetting, number>>)
+  | ({ type: "set" } & PatrolSet)
+  | { type: "back"; confirm?: boolean }
   | { type: "heal"; fault: string }
   | { type: "same"; fault: string; as: string }
   /** The healer's own: what the cause is, and a word to the commander. */
@@ -106,12 +115,13 @@ export async function patrolAct(a: PatrolAction, w: Who, d: PatrolDeps): Promise
       const { type: _t, ...what } = a;
       return { ok: true, ...setPatrol(what, w.by, d.switch) };
     }
+    case "back": operators(w.by); return d.back(a.confirm === true);
     // The daemon says who may: it knows which session holds which card.
     case "heal": return asked({ kind: "patrol-heal", fault: a.fault });
     case "same": return asked({ kind: "patrol-same", project: need(w), fault: a.fault, as: a.as });
     case "cause": return asked({ kind: "patrol-cause", project: need(w), fault: a.fault, is: a.is, title: a.title, text: a.text, ...(a.commit ? { commit: a.commit } : {}) });
     case "tell-commander": return asked({ kind: "patrol-tell", project: need(w), text: a.text });
-    default: throw new Error(`unknown action '${String((a as { type?: unknown }).type)}': report, run, ignore, heal, same, cause, tell-commander, on, off or set`);
+    default: throw new Error(`unknown action '${String((a as { type?: unknown }).type)}': report, run, ignore, heal, same, cause, tell-commander, on, off, set or back`);
   }
 }
 
@@ -124,13 +134,15 @@ const STATE: Record<Stand, string> = {
   fixing: "being fixed", waits: "waits for you", merged: "fix merged", healed: "healed", "no-fault": "no fault", elsewhere: "solved elsewhere", left: "left as it is",
 };
 
-export function statusLines(s: PatrolStatus): string {
+export function statusLines(s: PatrolStatus, now = Date.now()): string {
+  const mac = s.update && updateSays(s.update, now);
   const broken = s.areas.filter((a) => a.open).map((a) => `${a.area} ${a.open}`);
   return [
     `Patrol is ${s.on ? "on" : "off"}. ${s.offline ? "No network: hanging work is looked for when it is back." : `Hanging work is looked for every ${s.everyMinutes} min.`}`,
     s.lastRun ? `Last run ${when(s.lastRun.at)}, ${s.lastRun.ms} ms${s.lastRun.did.length ? `: ${s.lastRun.did.join(", ")}` : ""}.` : "No run yet.",
     `${s.open} open fault${s.open === 1 ? "" : "s"}, ${s.seen} seen${s.look ? `, ${s.look} worth a look` : ""}.${broken.length ? ` By module: ${broken.join(", ")}.` : ""}`,
     ...(s.waits || s.fixing || s.healing ? [`${s.fixing} being fixed, ${s.waits} waiting for the operator. ${s.healing?.today ?? 0} of ${s.limits.perDay} healers started today, at most ${s.limits.healers} at work.${s.healing?.why ? ` No new one now: ${s.healing.why}.` : ""}`] : []),
+    ...(mac ? [`${mac.runs} ${mac.more}${s.update!.before ? ` Back to ${mac.back}: squadrant patrol back.` : ""}${s.update!.is === "stopped" && s.update!.version.includes("-dev.g") ? " To go on: squadrant patrol set updates on." : ""}`] : []),
   ].join("\n");
 }
 

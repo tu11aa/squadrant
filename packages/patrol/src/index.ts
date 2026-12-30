@@ -20,3 +20,4 @@ export * from "./heal-brief.js";
 export * from "./heal-report.js";
 export * from "./panel.js";
 export * from "./page.js";
+export * from "./update.js";

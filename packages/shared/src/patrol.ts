@@ -127,6 +127,9 @@ export const patrolHealers = (config: SquadrantConfig): number => between(config
 /** Healers started on one day, whatever came of them; 0: none. */
 export const patrolHealsPerDay = (config: SquadrantConfig): number => between(config.defaults.patrolHealsPerDay, 0, HEALS_PER_DAY_MAX, 5);
 
+/** On a develop build Patrol installs the newest develop by itself. A release never does. */
+export const patrolUpdates = (config: SquadrantConfig): boolean => config.defaults.patrolUpdates !== "off";
+
 const SYSTEM_ERRORS = [TypeError, ReferenceError, RangeError, SyntaxError, EvalError, URIError];
 
 /** The machine is offline, or the other side is. */

@@ -345,6 +345,8 @@ export interface SquadrantConfig {
     /** Healers at work at once (1, at most 3), and started on one day (5, at most 20; 0: none). */
     patrolHealers?: number;
     patrolHealsPerDay?: number;
+    /** A develop build installed by npm updates itself to the newest develop ("on"). Read only on such a build. */
+    patrolUpdates?: "off" | "on";
     /** #225 hard crew task-timeout ceiling (ms). Default: 8h. */
     taskTimeoutMs?: number;
     /** #649: notify the captain when a crew has been held by the operator longer than this. Default: 6h. */

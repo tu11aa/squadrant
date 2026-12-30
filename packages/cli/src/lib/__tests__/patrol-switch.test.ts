@@ -4,10 +4,10 @@ import { setPatrol, switchPatrol, type SwitchDeps } from "../patrol-switch.js";
 
 const OP: PlannerActor = { role: "operator", via: "cli" };
 const setup = (automatic: string[] = []) => {
-  const s = { config: { defaults: {} } as unknown as SquadrantConfig, manual: [] as string[], synced: 0, forgot: 0 };
+  const s = { config: { defaults: {} } as unknown as SquadrantConfig, manual: [] as string[], synced: 0, forgot: 0, wentOn: 0 };
   const d: SwitchDeps = {
     config: () => s.config, save: (c) => { s.config = c; }, automatic: () => automatic,
-    toManual: async (p) => { s.manual.push(p); }, sync: () => { s.synced++; }, forget: () => { s.forgot++; },
+    toManual: async (p) => { s.manual.push(p); }, sync: () => { s.synced++; }, forget: () => { s.forgot++; }, goOn: () => { s.wentOn++; },
   };
   return { s, d };
 };
@@ -40,6 +40,15 @@ describe("Patrol's switch", () => {
     expect(await switchPatrol(false, { by: OP, confirm: true }, d)).toMatchObject({ ok: true });
     expect(s.manual).toEqual(["alpha"]);
     expect(s.config.defaults.patrol).toBe("off");
+  });
+  it("updating by itself is on unless switched off; on again also ends a stop after a take back", () => {
+    const { s, d } = setup();
+    expect(() => setPatrol({ updates: false }, { role: "captain", via: "mcp" }, d)).toThrow(/operator/);
+    expect(() => setPatrol({ updates: "off" as never }, OP, d)).toThrow(/true or false/);
+    setPatrol({ updates: false }, OP, d);
+    expect([s.config.defaults.patrolUpdates, s.wentOn]).toEqual(["off", 0]);
+    expect(setPatrol({ updates: true }, OP, d).message).toMatch(/updates itself/);
+    expect([s.config.defaults.patrolUpdates, s.wentOn]).toEqual([undefined, 1]);
   });
   it("changes the minutes under the same rule, in their range", () => {
     const { s, d } = setup();

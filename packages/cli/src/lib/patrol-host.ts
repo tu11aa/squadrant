@@ -1,42 +1,21 @@
 // What Patrol's run gets handed in: the daemon over its socket, launchd, the crew records and the captain's mailbox.
-import { execFile, execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { availableParallelism, loadavg } from "node:os";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { availableParallelism, homedir, loadavg } from "node:os";
 import { lookup } from "node:dns/promises";
 import { dirname, join } from "node:path";
 import {
-  appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, LABEL, sendRequest,
+  appendCaptainMessage, createStore, daemonLockPath, isSocketUnreachableError, sendRequest,
 } from "@squadrant/core";
-import { busyUnder, probeDaemon, runPatrol, type Hanging, type PatrolFacts, type RunDeps, type RunResult } from "@squadrant/patrol";
-import { daemonLogPath, DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, patrolEveryMinutes, patrolOn, patrolRoot, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
+import { busyUnder, ownPatrolPath, probeDaemon, runPatrol, type Hanging, type PatrolFacts, type RunDeps, type RunResult } from "@squadrant/patrol";
+import { daemonLogPath, DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, logsRoot, patrolEveryMinutes, patrolOn, stateRoot, TERMINAL_STATES, type TaskRecord } from "@squadrant/shared";
+import { daemonAnswersSoon, daemonQuiet, installedBuild, jobTarget, launchdJob, notice, ownDaemonJob, packageOf, restartDaemonJob, updatesOn, type InstalledBuild } from "./daemon-job.js";
+import { newestDevelop } from "./develop-build.js";
+import { adoptPatrol } from "./own-patrol.js";
 import { claudeWroteAt, lookForHanging, psText } from "./patrol-look.js";
-
-/** For a run that watches a daemon under another label: a test, never the machine's own. */
-export const DAEMON_LABEL_ENV = "SQUADRANT_PATROL_DAEMON_LABEL";
+import { takeBack } from "./swap-install.js";
 
 const call = (msg: unknown, timeoutMs = 30_000) => sendRequest(DAEMON_SOCK_PATH, msg, timeoutMs);
-
-const target = (label: string) => `gui/${process.getuid?.() ?? 0}/${label}`;
-
-export interface DaemonJob { registered: boolean; runs?: number; pid?: number; asked?: boolean }
-
-/** `launchctl print` of a job: how often it has started, which process runs it, and whether its last end was asked for (SIGTERM) or a crash. */
-export function readJob(text: string): DaemonJob {
-  const n = (re: RegExp) => { const m = re.exec(text); return m ? Number(m[1]) : undefined; };
-  const runs = n(/^\s*runs = (\d+)/m), pid = n(/^\s*pid = (\d+)/m);
-  const asked = /^\s*last exit code = 0$|^\s*last terminating signal = Terminated/m.test(text);
-  return { registered: true, ...(runs !== undefined ? { runs } : {}), ...(pid !== undefined ? { pid } : {}), ...(asked ? { asked } : {}) };
-}
-
-export function launchdJob(label: string): DaemonJob {
-  if (process.platform !== "darwin") return { registered: false };
-  try {
-    return readJob(execFileSync("launchctl", ["print", target(label)], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }));
-  } catch {
-    // harmless: an error is the answer: it is not registered
-    return { registered: false };
-  }
-}
 
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
@@ -66,12 +45,6 @@ function underWay(): boolean {
   try { return updating(execFileSync("ps", ["-A", "-o", "command="], { encoding: "utf-8" })); } catch { /* harmless: without a list of processes no update is seen */ return false; }
 }
 
-/**
- * The daemon job this run may look at and restart. An isolated (dev) state has its own daemon, outside launchd: it must
- * never reach the machine's, so without a label of its own there is none.
- */
-export const daemonJobLabel = (env: NodeJS.ProcessEnv, isolated: boolean): string | undefined => env[DAEMON_LABEL_ENV] ?? (isolated ? undefined : LABEL);
-
 /** For the live check of an overloaded machine; the machine's own Patrol never takes it. */
 export const playedLoad = (env: NodeJS.ProcessEnv, isolated: boolean): number | undefined =>
   isolated && env.SQUADRANT_PATROL_LOAD ? Number(env.SQUADRANT_PATROL_LOAD) : undefined;
@@ -83,28 +56,27 @@ export const machineLoad = (env: NodeJS.ProcessEnv = process.env): { load: numbe
 export const hasNetwork = (ask: () => Promise<unknown> = () => lookup("github.com")): Promise<boolean> =>
   Promise.race([ask().then(() => true, () => /* harmless: no answer means that there is no network */ false), new Promise<boolean>((ok) => { setTimeout(() => ok(false), 3000).unref(); })]);
 
-/** A notice that needs no daemon and no cmux. A dev run writes it down instead of showing it on the operator's screen. */
-function notice(text: string): Promise<void> {
-  if (isolatedConfigDir()) {
-    mkdirSync(patrolRoot(stateRoot()), { recursive: true });
-    appendFileSync(join(patrolRoot(stateRoot()), "notices.log"), `${new Date().toISOString()} ${text}\n`);
-    return Promise.resolve();
-  }
-  if (process.platform !== "darwin") { process.stderr.write(`patrol: ${text}\n`); return Promise.resolve(); }
-  const script = `display notification ${JSON.stringify(text)} with title "squadrant Patrol"`;
-  return new Promise((resolve) => execFile("osascript", ["-e", script], { timeout: 10_000 }, () => resolve()));
+/** The update in a process of its own: it outlives this run, and says what it did in a log. */
+function startUpdate(i: InstalledBuild, env: NodeJS.ProcessEnv): void {
+  mkdirSync(logsRoot(), { recursive: true });
+  const log = openSync(join(logsRoot(), "update.log"), "w");
+  spawn(i.nodeBin, [join(i.pkgRoot, "dist", "index.js"), "update", "--develop", "--auto"], { cwd: homedir(), detached: true, stdio: ["ignore", log, log], env: { ...env, SQUADRANT_DAEMON_SKIP: "1" } }).unref();
 }
 
 export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}): RunDeps {
   const env = o.env ?? process.env;
-  const label = daemonJobLabel(env, isolatedConfigDir() !== null);
+  const label = ownDaemonJob(env);
+  let seen: { build: InstalledBuild | undefined } | undefined;
+  /** The build that is installed, looked up once: a run ends when an update or a take back is through. */
+  const installed = () => (seen ??= { build: label ? installedBuild(launchdJob(label)) : undefined }).build;
   const root = stateRoot();
   let ps = "";
   let pids = new Map<string, number>();
   return {
     stateRoot: root,
     daemonLog: daemonLogPath(),
-    ...(o.version ? { version: o.version } : {}),
+    // What the evidence of a fault names is the build that is installed, not the copy that runs here.
+    get version() { return installed()?.version ?? o.version; },
     now: () => Date.now(),
     log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
     on: () => { try { return patrolOn(loadConfig()); } catch { /* harmless: a config that cannot be read leaves Patrol on, and is a fault of its own */ return true; } },
@@ -118,8 +90,22 @@ export function patrolDeps(o: { version?: string; env?: NodeJS.ProcessEnv } = {}
       }),
       load: () => machineLoad(env),
       busy: underWay,
-      restart: () => { if (label) execFileSync("launchctl", ["kickstart", "-k", target(label)], { stdio: "ignore" }); },
-      takeBack: async () => false,
+      restart: () => { if (label) execFileSync("launchctl", ["kickstart", "-k", jobTarget(label)], { stdio: "ignore" }); },
+      async takeBack(why) {
+        // Also of a build that is too broken to say which one it is.
+        const pkgRoot = label && packageOf(launchdJob(label));
+        return label && pkgRoot ? takeBack(why, { always: true, recent: true }, { pkgRoot, stateRoot: root, now: Date.now, restart: (w) => restartDaemonJob(label, w), answers: daemonAnswersSoon }) : undefined;
+      },
+    },
+    follow: {
+      installed, on: updatesOn,
+      newest: () => newestDevelop(),
+      quiet: async () => (await daemonQuiet()) ?? { crews: [], steps: ["the daemon, which does not answer"] },
+      start: () => { const i = installed(); if (i) startUpdate(i, env); },
+    },
+    own: {
+      build: () => installed()?.build,
+      adopt: async () => { const i = installed(); return i ? adoptPatrol({ from: join(i.pkgRoot, "dist", "patrol.js"), nodeBin: i.nodeBin, stateRoot: root }) : undefined; },
     },
     notify: notice,
     online: async () => !(isolatedConfigDir() && env.SQUADRANT_PATROL_OFFLINE) && await hasNetwork(),
@@ -154,7 +140,8 @@ export const patrolRunNow = (): Promise<RunResult> => runPatrol(patrolDeps(), { 
 
 /** Start a run of its own, which looks at everything at once. A second one while it runs ends at its lock. */
 export function startPatrolRun(cliBin: string): void {
-  const script = join(dirname(cliBin), "patrol.js");
+  const own = ownPatrolPath(stateRoot());
+  const script = existsSync(own) ? own : join(dirname(cliBin), "patrol.js");
   if (!existsSync(script)) throw new Error(`Patrol's script is missing: ${script}`);
   spawn(process.execPath, [script, "--now"], { detached: true, stdio: "ignore" }).unref();
 }

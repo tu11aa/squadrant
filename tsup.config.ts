@@ -41,24 +41,35 @@ const inlinePackagesPlugin: Plugin = {
   },
 };
 
-export default defineConfig({
-  entry: {
-    index: "packages/cli/src/index.ts",            // -> dist/index.js  (cockpit bin)
-    squadrantd: "packages/cli/src/squadrantd.ts", // -> dist/squadrantd.js (launchd daemon)
-    patrol: "packages/cli/src/patrol.ts",            // -> dist/patrol.js (Patrol's run, started by launchd)
-    "reactor-github": "packages/cli/src/reactor-github.ts", // -> dist/reactor-github.js (reactor source process)
-  },
+const common = {
   format: "esm",
   platform: "node",
   target: "node24",
   bundle: true,
   splitting: false,        // keep independent self-contained bundles
   sourcemap: true,
-  clean: true,
   dts: false,              // bin/daemon don't ship types; faster build
+  esbuildPlugins: [inlinePackagesPlugin],
+} as const;
+
+export default defineConfig([{
+  ...common,
+  entry: {
+    index: "packages/cli/src/index.ts",            // -> dist/index.js  (cockpit bin)
+    squadrantd: "packages/cli/src/squadrantd.ts", // -> dist/squadrantd.js (launchd daemon)
+    "reactor-github": "packages/cli/src/reactor-github.ts", // -> dist/reactor-github.js (reactor source process)
+  },
+  // Both configs build at once into dist/: this one cleans it, and leaves what the other one writes.
+  clean: ["!patrol.js", "!patrol.js.map"],
   // npm deps stay external (commander, chalk, etc.); @squadrant/* are inlined
   // via inlinePackagesPlugin which resolves them to their dist outputs.
   noExternal: ["@squadrant/shared", "@squadrant/core", "@squadrant/agents", "@squadrant/workspaces", "@squadrant/web", "@squadrant/workspace-catalog", "@squadrant/patrol"],
-  esbuildPlugins: [inlinePackagesPlugin],
   // src/index.ts already has #!/usr/bin/env node; tsup preserves it. No banner needed.
-});
+}, {
+  ...common,
+  // -> dist/patrol.js (Patrol's run, started by launchd). launchd runs a copy of it outside the package, where no
+  // npm package is beside it: everything goes in, and the CommonJS ones among them need a `require`.
+  entry: { patrol: "packages/cli/src/patrol.ts" },
+  noExternal: [/.*/],
+  banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
+}]);

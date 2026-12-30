@@ -63,7 +63,7 @@ it("refuses to overwrite, to leave the workspace, to touch squadrant's own files
   scan(w.ctx);
   expect(problems("alpha/a.md", "alpha/b.md")).toMatch(/already/);
   expect(problems("alpha/none.md", "alpha/c.md")).toBe("no such file");
-  expect(problems("alpha/a.md", "/tmp/x/a.md")).toMatch(/not in a project/);
+  expect(problems("alpha/a.md", "/no-workspace-here/a.md")).toMatch(/not in a project/);
   expect(problems("alpha/a.md", "nowhere/a.md")).toMatch(/not in a project/);
   expect(problems("alpha/handoffs/h.json", "alpha/h.json")).toMatch(/owns it/);
   expect(problems("alpha/a.md", "alpha/handoffs/a.md")).toMatch(/owns it/);

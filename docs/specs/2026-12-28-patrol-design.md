@@ -38,7 +38,7 @@ A gate or a step that says no to the work is no fault: its session solves it, an
 | Seen | Workaround |
 |---|---|
 | The daemon does not answer in two runs in a row | restart it |
-| Three starts in five minutes, or the restart did not help, after an update in the last 24 hours | install the build that ran before |
+| Three starts in five minutes, or the restart did not help, after an update in the last 24 hours | put the build back that ran before (part 4) |
 | A session is gone, a step failed, a message was not delivered | reopen, retry, send again |
 
 If that does not help, the operator gets a notice that does not go through the daemon. At most two restarts per occurrence. A daemon that is not registered, a sleeping machine and an update under way (15 minutes at most) are left alone.
@@ -90,3 +90,15 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 - What can only be told once (per process, day or outage) counts at the first time, or it never would.
 - Lines of the log that repeat are counted by two fixed numbers, a repair 20 and any other line 500 times in 24 hours. They fit a real log of 70 days, where the most frequent ordinary line comes 129 times a day; statistics would add nothing.
 - An entry under `projects` that is no project is left out in memory and stays in the file: it is the operator's to repair.
+
+## Part 4 as built (2026-12-30)
+
+- The decision is pure (`packages/patrol/src/update.ts`) and made in Patrol's run; the installing is `squadrant update --develop --auto` in a process of its own, because the run ends after two minutes at most and the update restarts the daemon.
+- **The folder is swapped, not installed over.** `npm i -g` over the live package leaves it without files for 0.15 to 0.35 s and without its command for about 0.5 s (three runs), in which every hook of a live session fails. A swap is two renames, 0.11 ms (at most 0.18 ms in 200 swaps). It works for npm only: with pnpm and yarn the version is in the path.
+- **"Does it change the daemon?" is a comparison of bytes.** Two builds of the same source in two folders gave the same `squadrantd.js`, also with another CLI and another README. The version is not in that file. Other versions of the packages it loads count as a change too.
+- **The build before is kept as a folder**, not as a package: going back must not need npm, a network or a build that works.
+- **A crew that only waits for its review does not hold an update back.** Counted from 22 to 29 December: with that rule 36 to 90 % of a day had no live crew, and every day had a free stretch of seven hours or more. Counting every open tab there was almost no free moment.
+- **Patrol's copy is taken over late**: after ten good minutes and a trial in an empty state. The bundle has every package in it, or the copy would only run beside the package it is meant to outlive.
+- After a take back the count of crashes begins anew, so that a build before that crashes too is told, and nothing older is tried.
+- The daemon that runs on through an update counts as the installed build when its file is the same: a merged fix in it is "here". A fix whose build is taken back is "merged" again.
+- [Reference](../reference.md#this-mac-follows-develop), [diagram](../diagrams/2026-12-30-patrol-updates.html).

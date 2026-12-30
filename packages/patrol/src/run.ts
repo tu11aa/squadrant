@@ -1,7 +1,7 @@
 // One run of Patrol: it looks, does the workarounds, and ends. It works with the daemon down, because what it needs
 // from others is handed in and nothing of it goes through the daemon unless the daemon answers.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { patrolInbox, patrolRoot, reportDamaged, writeFileAtomicSync, type FaultEntry, type PlannerPatrolCause, type TaskRecord } from "@squadrant/shared";
 import { crewFindings, type CrewFacts, type CrewFinding } from "./crew-hang.js";
 import { createFaults } from "./faults.js";
@@ -10,6 +10,9 @@ import { isOverloaded, type Probe } from "./probe.js";
 import { countRefusals, type Refusal } from "./refusals.js";
 import { countRepeats, type Repeats } from "./repeats.js";
 import { collect, type Cursors } from "./sources.js";
+import { followDevelop, type FollowDeps } from "./update.js";
+
+export interface TakenBack { bad: string; back: string; /** The daemon answers on it. */ answers: boolean }
 
 export interface Hanging { project: string; task: string; cause: string; says: string; repaired: boolean }
 
@@ -30,8 +33,17 @@ export interface RunDeps {
     /** An update or a restart is under way. */
     busy(): boolean;
     restart(): void | Promise<void>;
-    /** Install the build that ran before the last update. Part 4 of Patrol; false: there is none to take back. */
-    takeBack(): Promise<boolean>;
+    /** Put the build back that ran before the last update, and restart the daemon on it. Nothing: there is none to take back. */
+    takeBack(why: string): Promise<TakenBack | undefined>;
+  };
+  /** This Mac follows develop. */
+  follow: Omit<FollowDeps, "stateRoot" | "now">;
+  /** The copy of Patrol that launchd runs. It is not part of the installed build, so a build that breaks Patrol does not stop this one. */
+  own: {
+    /** What tells one installed build from another; nothing: none is known. */
+    build(): string | undefined;
+    /** Take the installed build's Patrol, after a trial. Gives what was wrong with it. */
+    adopt(): Promise<string | undefined>;
   };
   /** Tell the operator, without the daemon. */
   notify(text: string): void | Promise<void>;
@@ -61,6 +73,9 @@ export interface RunState {
   refusals?: Refusal[];
   /** How often each kind of log line came. */
   repeats?: Repeats;
+  /** Since when the installed build runs without trouble, and the one whose Patrol was tried last. */
+  good?: { build: string; since: number };
+  tried?: string;
   last: { at: number; ms: number; found: number; did: string[] };
 }
 
@@ -69,6 +84,8 @@ export type RunResult = { joined: true } | { joined?: false; off?: true; found: 
 /** A lock older than this is from a run that is gone, whatever its process number says. */
 const LOCK_MS = 10 * 60_000;
 const SLEPT_MS = 3 * 60_000;
+/** The installed build has to run this long without trouble before Patrol takes its own copy from it. */
+const GOOD_MS = 10 * 60_000;
 const SLOW = "the daemon answers too slowly: the machine is overloaded";
 /** The words of the board for what hangs. */
 const CAUSES: Record<PlannerPatrolCause, string> = {
@@ -86,10 +103,9 @@ export function readRunState(root: string): RunState | undefined {
 
 function alive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch { /* harmless: an error is the answer: the process is gone */ return false; } }
 
-/** Never two at once. */
-function lock(root: string): (() => void) | undefined {
-  const file = runLockFile(root);
-  mkdirSync(patrolRoot(root), { recursive: true });
+/** Never two at once: gives the way to let go, or nothing while another process holds it. */
+export function takeLock(file: string, ms = LOCK_MS): (() => void) | undefined {
+  mkdirSync(dirname(file), { recursive: true });
   for (let i = 0; i < 2; i++) {
     try {
       writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
@@ -98,7 +114,7 @@ function lock(root: string): (() => void) | undefined {
       // harmless: there is a lock already, and whether its run still lives is looked at here
       let held: { pid: number; at: number } | undefined;
       try { held = JSON.parse(readFileSync(file, "utf-8")) as { pid: number; at: number }; } catch { /* harmless: a damaged lock counts as a stale one */ }
-      if (held && Date.now() - held.at < LOCK_MS && alive(held.pid)) return undefined;
+      if (held && Date.now() - held.at < ms && alive(held.pid)) return undefined;
       rmSync(file, { force: true });
     }
   }
@@ -122,7 +138,7 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
     forgetRun(d.stateRoot, d.now());
     return { off: true, found: 0, did: [] };
   }
-  const free = lock(d.stateRoot);
+  const free = takeLock(runLockFile(d.stateRoot));
   if (!free) return { joined: true };
   try {
     return await run(d, o);
@@ -134,7 +150,8 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
 async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   const started = d.now();
   const was = readRunState(d.stateRoot);
-  const asked = d.online().catch(() => /* harmless: when nobody can say, it counts as online */ true);
+  const ask = () => d.online().catch(() => /* harmless: when nobody can say, it counts as online */ true);
+  let asked = ask();
   const faults = createFaults(d.stateRoot);
   const did: string[] = [];
   let found = 0;
@@ -157,16 +174,19 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   // ── keeping squadrant running, before anything else ──
   let keep = was?.keep;
   let answers = false;
+  let able = false;
   await part("keep the daemon running", async () => {
     const probe = await d.daemon.answers();
     answers = probe.answer === "answered";
     const job = d.daemon.job();
     const machine = d.daemon.load();
+    const busy = d.daemon.busy();
     const k = keepRunning(keep, {
-      now: d.now(), registered: job.registered, answers, busy: d.daemon.busy(), late: probe.late, timedOut: probe.answer === "timeout", overloaded: isOverloaded(machine),
+      now: d.now(), registered: job.registered, answers, busy, late: probe.late, timedOut: probe.answer === "timeout", overloaded: isOverloaded(machine),
       ...(job.runs !== undefined ? { runs: job.runs } : {}), ...(job.pid !== undefined ? { pid: job.pid } : {}), ...(job.asked ? { asked: true } : {}),
     });
     keep = k.state;
+    able = answers && !busy && !k.loop && !isOverloaded(machine);
     const silent = { area: "daemon" as const, what: "the daemon did not answer", first: true };
     for (const w of k.do) {
       if (w === "restart") {
@@ -180,9 +200,23 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
         if (f) faults.repaired(f.id, "restarted the daemon", d.now());
       } else {
         const loop = k.loop;
-        add(loop ? { area: "daemon", what: "the daemon starts again and again", first: true } : silent);
-        // Part 4 of Patrol takes the last update back here, before anybody is bothered.
-        if (await d.daemon.takeBack()) { did.push("took the last update back"); continue; }
+        const f = add(loop ? { area: "daemon", what: "the daemon starts again and again", first: true } : silent);
+        // An update can be the reason: the build before goes back in, before anybody has to do something.
+        const says = loop ? "the daemon kept crashing" : "the daemon did not answer";
+        let taken: TakenBack | undefined;
+        await part("take the last update back", async () => { taken = await d.daemon.takeBack(says); });
+        if (taken) {
+          did.push("took the last update back");
+          // The swap and the restart held this process up, so the answer from before may only have come too late.
+          asked = ask();
+          // One problem, one healer: the fault of the update has both versions.
+          if (taken.answers) faults.repaired(f.id, "took the last update back", d.now());
+          add({ area: "update", what: `an update was taken back: ${says}`, first: true }, d.now(), [`${taken.bad} was installed, ${taken.back} is back`]);
+          await d.notify(`squadrant ${taken.bad} was taken back: ${says}. ${taken.back} ${taken.answers ? "runs again" : "is installed again, and does not answer yet"}. Updating is stopped. See: squadrant patrol status`);
+          // It is another daemon now. Does that one not come up either, the operator is told as always.
+          keep = { at: d.now(), silent: 0, restarts: 0, told: false, starts: [], own: true, ...(job.runs !== undefined ? { runs: job.runs } : {}) };
+          continue;
+        }
         did.push("told the operator");
         await d.notify(loop
           ? "squadrant's daemon keeps starting again (crash loop). Restarting it does not help. See: squadrant patrol list"
@@ -208,8 +242,27 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
     repeats = lines.kept;
   });
 
-  // ── hanging work ──
+  // ── this Mac follows develop ──
   const online = await asked;
+  await part("follow develop", async () => {
+    const says = await followDevelop({ ...d.follow, stateRoot: d.stateRoot, now: d.now }, able && online, d.notify);
+    if (says) did.push(says);
+  });
+
+  // ── its own copy ──
+  let good = was?.good, tried = was?.tried;
+  await part("keep its own copy", async () => {
+    const build = d.own.build();
+    const trouble = !able || !!keep?.starts.length || !!keep?.restarts;
+    if (!build || trouble || good?.build !== build || started - was!.at > SLEPT_MS) good = build && !trouble ? { build, since: d.now() } : undefined;
+    else if (d.now() - good.since >= GOOD_MS && tried !== build) {
+      tried = build;
+      const wrong = await d.own.adopt();
+      if (wrong) add({ area: "patrol", what: "the installed build's Patrol does not run, so the copy from before stays", first: true }, d.now(), [`build ${build}`, ...wrong.split("\n").slice(-20)]);
+    }
+  });
+
+  // ── hanging work ──
   // A new installation may look back; after a sleep, or without a network, nothing is older than its end.
   const awakeSince = !was && online ? 0 : !was || !online || started - was.at > SLEPT_MS ? started : was.awakeSince;
   let lookedAt = was?.lookedAt;
@@ -253,7 +306,7 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   }
 
   const at = d.now();
-  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, ...(refusals.length ? { refusals } : {}), ...(Object.keys(repeats).length ? { repeats } : {}), last: { at, ms: at - started, found, did } };
+  const state: RunState = { at, awakeSince, ...(online ? {} : { offline: true as const }), ...(cursors ? { cursors } : {}), ...(keep ? { keep } : {}), ...(lookedAt ? { lookedAt } : {}), told, ...(refusals.length ? { refusals } : {}), ...(Object.keys(repeats).length ? { repeats } : {}), ...(good ? { good } : {}), ...(tried ? { tried } : {}), last: { at, ms: at - started, found, did } };
   writeFileAtomicSync(stateFile(d.stateRoot), JSON.stringify(state), 0o600);
   return { found, did };
 }

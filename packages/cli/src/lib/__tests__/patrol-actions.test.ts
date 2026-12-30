@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PlannerActor, SquadrantConfig } from "@squadrant/shared";
-import { createFaults, createHeals } from "@squadrant/patrol";
+import { createFaults, createHeals, type UpdateView } from "@squadrant/patrol";
 import { faultLine, faultText, patrolAct, patrolList, patrolShow, patrolState, statusLines, type PatrolDeps } from "../patrol-actions.js";
 import { createPatrolTools } from "../patrol-mcp-tools.js";
 
@@ -17,6 +17,7 @@ let reported: unknown[];
 let full: boolean;
 let asked: Record<string, unknown>[];
 let config: SquadrantConfig;
+let update: UpdateView | undefined;
 const now = Date.parse("2027-01-10T12:00:00Z");
 
 beforeEach(() => {
@@ -24,6 +25,7 @@ beforeEach(() => {
   reported = [];
   full = false;
   asked = [];
+  update = undefined;
   config = { projects: {}, defaults: {} } as unknown as SquadrantConfig;
   const faults = createFaults(root);
   faults.add({ at: now, area: "crews", what: "secret crew of beta hung", project: "beta", first: true }, { lines: ["beta internals"] });
@@ -31,7 +33,8 @@ beforeEach(() => {
   faults.add({ at: now, area: "daemon", what: "sweep failed", first: true }, { lines: ["line naming beta"] });
   d = {
     stateRoot: root, now: () => now, config: () => config, report: (r) => { reported.push(r); return !full; }, run: vi.fn(async () => ({ found: 0, did: [] })),
-    switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, forget: () => {}, sync: () => {} },
+    switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, forget: () => {}, sync: () => {}, goOn: () => {} },
+    update: () => update, back: async (confirm) => ({ ok: confirm, message: confirm ? "back" : "2 crews are live" }),
     call: async (msg) => { asked.push(msg); return { message: "the daemon's answer" }; },
   };
 });
@@ -44,6 +47,17 @@ describe("what a reader sees", () => {
     createFaults(root).add({ at: now, area: "done-steps", what: "the same refusal on many cards: No live check", project: "alpha", look: "cards" });
     expect(statusLines(patrolState(d, { by: OP }))).toContain("3 open faults, 0 seen, 1 worth a look. By module: daemon 1, crews 1, hooks 1.");
     expect(patrolList({ state: "look" }, { by: OP }, d).map(faultLine)).toEqual([expect.stringMatching(/done-steps +worth a look +1× .*the same refusal on many cards: No live check/)]);
+  });
+  it("the build this Mac runs: the operator with captains and crews, an agent without", () => {
+    update = { version: "0.50.0-dev.gbbbbbbbb", is: "waits", since: now, captains: ["beta"], before: "0.50.0", waits: { why: "1 crew is live (beta/c1)", since: now } };
+    const says = statusLines(patrolState(d, { by: OP }), now);
+    expect(says).toMatch(/This Mac runs develop bbbbbbbb since .*waits since .*1 crew is live \(beta\/c1\)\. Captains to restart for the new code: beta\. Back to 0\.50\.0: squadrant patrol back\./);
+    expect(JSON.stringify(patrolState(d, { by: CAPTAIN, project: "alpha" }).update)).not.toMatch(/beta/);
+  });
+  it("going back is the operator's, or the commander's with their words, and asks before it interrupts something", async () => {
+    await expect(patrolAct({ type: "back" }, { by: CAPTAIN }, d)).rejects.toThrow(/operator/);
+    expect(await patrolAct({ type: "back" }, { by: OP }, d)).toMatchObject({ ok: false });
+    expect(await patrolAct({ type: "back", confirm: true }, { by: { role: "commander", via: "mcp", word: "go back" } }, d)).toMatchObject({ ok: true });
   });
   it("the operator: everything", () => {
     expect(titles(OP)).toEqual(["alpha hook failed", "secret crew of beta hung", "sweep failed"]);

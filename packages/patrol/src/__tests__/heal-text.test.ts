@@ -39,6 +39,12 @@ describe("the report", () => {
     expect(r).not.toContain("f-0000000004");
     expect(r).toContain("This month: 5 faults found, 1 false alarm, 2 causes found, 2 fixes merged, 1 held for 7 days, 0 came back.");
   });
+  it("has the updates of this Mac: all of the day in the file, the last one in the morning", () => {
+    const updates = [{ at: NOW - 30 * HOUR, text: "old" }, { at: NOW - HOUR, text: "develop a was installed without a restart." }, { at: NOW, text: "develop b was taken back: it crashed." }];
+    expect(healReport({ faults: [], heals: [], updates, now: NOW })).toMatch(/## Updates of this Mac\n\n- 11:00 develop a was installed without a restart\.\n- 12:00 develop b was taken back/);
+    expect(healShort({ faults: [], heals: [], updates, now: NOW, since: NOW - 2 * HOUR })).toBe("This Mac: develop b was taken back: it crashed. 1 entry before it in the report of the day.");
+    expect(healShort({ faults: [], heals: [], updates, now: NOW + HOUR, since: NOW + 1 })).toBeUndefined();
+  });
   it("says nothing in the morning when nothing happened", () => {
     expect(healShort({ faults, heals: [heals[2]], now: NOW, since: NOW - HOUR })).toBeUndefined();
     expect(healShort({ faults, heals, now: NOW, since: NOW - HOUR })).toMatch(/Fixed by Patrol:\n- .*f-0000000001[\s\S]*Patrol waits for you:\n- t10/);

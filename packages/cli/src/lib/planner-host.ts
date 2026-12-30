@@ -76,10 +76,10 @@ const SESSIONS_FRESH_MS = 2000;
 const real = (p: string) => { try { return realpathSync(p); } catch { /* harmless: a path that is not there is used as it is */ return p; } };
 
 /** t57: of squadrant's own repo the daemon knows what runs here: itself. Not when it runs from a checkout: that is no build. */
-export function squadrantBuilds(root: string, version: { running: string; installed(): string } | undefined): { installed: string; running: string } | undefined {
+export function squadrantBuilds(root: string, version: { running(): string; installed(): string } | undefined): { installed: string; running: string } | undefined {
   if (!version) return undefined;
   try { if ((JSON.parse(readFileSync(join(root, "package.json"), "utf-8")) as { name?: string }).name !== "squadrant") return undefined; } catch { /* harmless: no such file: not a checkout of squadrant */ return undefined; }
-  return { installed: version.installed(), running: version.running };
+  return { installed: version.installed(), running: version.running() };
 }
 
 /** Tickets of the repository in `root`, through gh. A text goes in over stdin, never as an argument others can read. */
@@ -105,7 +105,7 @@ export function githubIssues(root: string, gh = "gh"): ReturnType<NonNullable<No
   };
 }
 
-export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; version?: { running: string; installed(): string }; projects: () => Record<string, { path: string; captainName: string; commander?: boolean }> }): NonNullable<DaemonContext["plannerHost"]> {
+export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; version?: { running(): string; installed(): string }; projects: () => Record<string, { path: string; captainName: string; commander?: boolean }> }): NonNullable<DaemonContext["plannerHost"]> {
   const alive = createAliveCheck();
   const runtime = createCmuxDriver();
   let sessions: { at: number; list: RunningSession[] } | undefined;
