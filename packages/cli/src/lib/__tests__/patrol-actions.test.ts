@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PlannerActor, SquadrantConfig } from "@squadrant/shared";
-import { createFaults } from "@squadrant/patrol";
-import { faultLine, patrolAct, patrolList, patrolShow, patrolState, statusLines, type PatrolDeps } from "../patrol-actions.js";
+import { createFaults, createHeals } from "@squadrant/patrol";
+import { faultLine, faultText, patrolAct, patrolList, patrolShow, patrolState, statusLines, type PatrolDeps } from "../patrol-actions.js";
 import { createPatrolTools } from "../patrol-mcp-tools.js";
 
 const OP: PlannerActor = { role: "operator", via: "cli" };
@@ -15,6 +15,7 @@ let root: string;
 let d: PatrolDeps;
 let reported: unknown[];
 let full: boolean;
+let asked: Record<string, unknown>[];
 let config: SquadrantConfig;
 const now = Date.parse("2027-01-10T12:00:00Z");
 
@@ -22,6 +23,7 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "patrol-actions-"));
   reported = [];
   full = false;
+  asked = [];
   config = { projects: {}, defaults: {} } as unknown as SquadrantConfig;
   const faults = createFaults(root);
   faults.add({ at: now, area: "crews", what: "secret crew of beta hung", project: "beta", first: true }, { lines: ["beta internals"] });
@@ -30,6 +32,7 @@ beforeEach(() => {
   d = {
     stateRoot: root, now: () => now, config: () => config, report: (r) => { reported.push(r); return !full; }, run: vi.fn(async () => ({ found: 0, did: [] })),
     switch: { config: () => config, save: (c) => { config = c; }, automatic: () => [], toManual: async () => {}, forget: () => {}, sync: () => {} },
+    call: async (msg) => { asked.push(msg); return { message: "the daemon's answer" }; },
   };
 });
 
@@ -120,7 +123,53 @@ describe("what a session may do", () => {
   });
 });
 
+describe("a fault with a healer", () => {
+  const find = (area: string) => createFaults(root).all().find((f) => f.area === area)!.id;
+  const healer: PlannerActor = { role: "captain", via: "cli", task: "t9" };
+  beforeEach(() => {
+    createHeals(root).put({ fault: find("crews"), project: "squadrant", task: "t9", starts: [now], attempts: 1, step: "plan", waits: { at: now, kind: "danger", text: "dangerous, rule 2" }, cause: { at: now, is: "found", title: "secret cause of beta", text: "" }, ticket: { url: "https://x/issues/1" }, history: [{ at: now, text: "a healer is started" }] });
+  });
+  it("shows where it stands, with card and ticket", () => {
+    expect(patrolList({ state: "waits" }, { by: OP }, d)).toHaveLength(1);
+    expect(patrolList({ search: "issues/1" }, { by: OP }, d)).toHaveLength(1);
+    expect(faultText(patrolShow(find("crews"), { by: OP }, d))).toMatch(/waits for you[\s\S]*Cause \(found\): secret cause[\s\S]*card t9 of squadrant, attempt 1, ticket https:\/\/x\/issues\/1/);
+    expect(statusLines(patrolState(d, { by: OP }))).toContain("0 being fixed, 1 waiting for the operator. 0 of 5 healers started today, at most 1 at work.");
+  });
+  it("its healer reads all of it; the captain of another card and another fault stay cut", () => {
+    const id = find("crews");
+    expect(patrolShow(id, { by: healer, project: "squadrant" }, d)).toMatchObject({ fault: { title: "secret crew of beta hung" }, evidence: [{ lines: ["beta internals"] }] });
+    for (const w of [{ by: { ...healer, task: "t8" }, project: "squadrant" }, { by: healer, project: "beta2" }, { by: CAPTAIN, project: "squadrant" }]) {
+      expect(JSON.stringify(patrolShow(id, w, d))).not.toMatch(/secret|internals/);
+    }
+    expect(JSON.stringify(patrolShow(find("daemon"), { by: healer, project: "squadrant" }, d))).not.toContain("line naming beta");
+  });
+  it("of a fault without a project, an agent of another project sees where the fix stands and not what the healer wrote", () => {
+    createHeals(root).put({ fault: find("daemon"), project: "squadrant", task: "t10", starts: [now], attempts: 1, step: "plan", waits: { at: now, kind: "danger", text: "the plan's words" }, history: [{ at: now, text: "the history" }] });
+    const f = patrolList({}, { by: CAPTAIN, project: "alpha" }, d).find((x) => x.id === find("daemon"))!;
+    expect(f).toMatchObject({ stand: "waits", heal: { step: "plan" } });
+    expect(JSON.stringify(f)).not.toMatch(/plan's words|the history/);
+  });
+  it("what changes a healing goes to the daemon, with who asks", async () => {
+    const w = { by: healer, project: "squadrant" };
+    expect(await patrolAct({ type: "cause", fault: "f-1", is: "found", title: "t", text: "x" }, w, d)).toEqual({ ok: true, message: "the daemon's answer" });
+    await patrolAct({ type: "same", fault: "f-1", as: "#12" }, w, d);
+    await patrolAct({ type: "heal", fault: "f-1" }, w, d);
+    await patrolAct({ type: "tell-commander", text: "x" }, w, d);
+    expect(asked).toEqual([
+      { kind: "patrol-cause", project: "squadrant", fault: "f-1", is: "found", title: "t", text: "x", by: healer },
+      { kind: "patrol-same", project: "squadrant", fault: "f-1", as: "#12", by: healer },
+      { kind: "patrol-heal", fault: "f-1", by: healer }, { kind: "patrol-tell", project: "squadrant", text: "x", by: healer },
+    ]);
+    await expect(patrolAct({ type: "tell-commander", text: "x" }, { by: healer }, d)).rejects.toThrow(/project/);
+  });
+});
+
 describe("the MCP tools", () => {
+  it("name the healer's own actions only to a captain with a card", () => {
+    const says = (role: Parameters<typeof createPatrolTools>[0]) => createPatrolTools(role, d)[1].description;
+    expect(says("task-captain")).toContain('"type":"cause"');
+    for (const r of ["commander", "captain", "open-captain"] as const) expect(says(r)).not.toContain('"type":"cause"');
+  });
   it("are two, built like the planner's", async () => {
     const tools = createPatrolTools("commander", d);
     expect(tools.map((t) => t.name)).toEqual(["patrol_status", "patrol_do"]);

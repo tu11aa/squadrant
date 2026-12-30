@@ -31,7 +31,7 @@ export function autoPlan(i: AutoInput): AutoPlan {
   let active: PlannerGoal | undefined;
   for (const g of i.goals) {
     const cards = i.tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
-    const free = cards.filter((t) => !hasEnded(t) && !t.parked && i.automatic(t.project));
+    const free = cards.filter((t) => !hasEnded(t) && !t.parked && !t.fault && i.automatic(t.project));
     const parks = new Set<PlannerTask>();
     for (const t of free) {
       const step = decide(t, i);

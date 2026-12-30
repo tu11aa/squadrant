@@ -9,13 +9,14 @@ import {
   type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerLastReview,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
-  PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere,
+  PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere, type FaultCause,
 } from "@squadrant/shared";
 import { declinesOnly } from "@squadrant/patrol";
 import { addDays, dayOf, daysBetween, periodEnd, sayDay } from "./days.js";
 import { titleFor } from "../crew-protocol.js";
 import { planLines, unsureSays } from "./brief.js";
 import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review.js";
+import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import type { Happened } from "./refused.js";
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
@@ -92,6 +93,13 @@ const isUp = (to: PlannerMode, from: PlannerMode) => PLANNER_MODES.indexOf(to) >
 const TAKES_UP: ReadonlySet<PlannerAction["type"]> = new Set([
   "task.start", "task.retry", "task.accept-plan", "task.revise-plan", "task.answer", "task.pick", "task.redo", "task.undo-drop", "task.resume", "task.move",
 ]);
+/** On a card that Patrol made these are the operator's decisions about the fix: from then on it is theirs to end. */
+const TAKES_OVER: ReadonlySet<PlannerAction["type"]> = new Set([
+  "task.accept-plan", "task.revise-plan", "task.redo", "task.undo-drop", "task.reopen", "task.move", "task.edit", "task.merge", "task.tell",
+]);
+/** What Patrol may do to any card, and to the ones it made for a fault. */
+const PATROL_ANY: ReadonlySet<PlannerAction["type"]> = new Set(["task.retry", "task.resume", "task.park"]);
+const PATROL_OWN: ReadonlySet<PlannerAction["type"]> = new Set(["task.redo", "task.drop", "task.attach"]);
 /** How a crew says that only the operator may answer: its signal has no field for it. */
 const MUST_WAIT = /^\s*must[ -]wait\s*:\s*/i;
 export const DEFAULT_CAP = 3;
@@ -108,7 +116,7 @@ const CAPTAIN_MOVES: ReadonlySet<PlannerAction["type"]> = new Set([
 const itself = (t: PlannerTask, by: PlannerActor) => by.role === "captain" && by.task === t.id;
 /** The daemon decided, as the project's mode says; never told as the operator's word. */
 const byMode = (by: PlannerActor) => by.via === "automatic";
-const whoDid = (by: PlannerActor) => (by.role === "captain" ? "Your captain" : byMode(by) ? "Automatic mode" : "The operator");
+const whoDid = (by: PlannerActor) => (by.role === "captain" ? "Your captain" : byMode(by) ? "Automatic mode" : by.via === "patrol" ? "Patrol" : "The operator");
 const sender = (by: PlannerActor) => (by.role === "captain" ? "captain" : by.via === "tab" || by.role === "daemon" ? "daemon" : "operator");
 
 /** The history lines that say whether a card was at work, or had finished or ended. */
@@ -130,7 +138,7 @@ const holderSays = (t: PlannerTask) => `${t.holder?.role ?? "session"} "${t.hold
 const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
 const PATROL: PlannerActor = { role: "daemon", via: "patrol" };
 /** These say that the card moved on: what patrols tried before is forgotten. */
-const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up"]);
+const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up", "fault.cause"]);
 const ASK_AGAIN = (id: string) => `A patrol found your turn ended with nothing reported on ${id}. Report now: report.ask (you need the operator), report.plan-ready (a plan waits for a yes), report.finished or report.gave-up, with planner_do or your crew signal. If you are not done, go on with the task.`;
 const MERGED = "The pull request of your task is merged and nothing was reported. Check the work and report now with report.finished, or say what is left with report.ask or report.gave-up.";
 const AUTOMATIC: PlannerActor = { role: "daemon", via: "automatic" };
@@ -138,7 +146,7 @@ export const DEFAULT_WAIT_MINUTES = 15;
 const compacting = (t: PlannerTask) => t.op?.what === "compact" && !t.op.failed;
 /** #1320: what a captain is told after the accepted plan. It claims a compact only when there was one. */
 const buildNow = (t: PlannerTask, compacted: boolean, by?: PlannerActor) =>
-  [compacted ? "The plan is accepted and your context was compacted. Build now." : `${by && byMode(by) ? "Automatic mode" : "The operator"} accepted the plan. Build now.`, ...planLines(t)].join("\n");
+  [compacted ? "The plan is accepted and your context was compacted. Build now." : `${by ? whoDid(by) : "The operator"} accepted the plan. Build now.`, ...planLines(t)].join("\n");
 
 export const OP_NAME: Record<PlannerOp["what"], string> = { reopen: "reopening", close: "closing", answer: "answering the dialog of", message: "sending a message to", compact: "compacting" };
 const opLine = (t: PlannerTask, what: PlannerOp["what"]) => `${OP_NAME[what]} ${holderSays(t)}`;
@@ -210,7 +218,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** Does automatic mode decide for the cards of this goal, as far as their projects say so? */
   const goes = (g: PlannerGoal | undefined): boolean => g?.state === "open" && !!g.run?.goAt;
   /** Does it decide for this card? A child card stays its captain's. */
-  const isAuto = (t: PlannerTask, mode = modeOf(t.project)): boolean => mode === "automatic" && !t.parent && goes(goalOf(t));
+  const isAuto = (t: PlannerTask, mode = modeOf(t.project)): boolean => mode === "automatic" && !t.parent && !t.fault && goes(goalOf(t));
   const awayLine = (t: PlannerTask) => standing(t.id, deps.cap?.() ?? DEFAULT_CAP);
   function tells(t: PlannerTask): string | undefined {
     const g = goalOf(t);
@@ -338,6 +346,14 @@ export function createPlannerEngine(deps: EngineDeps) {
   function authorize(a: PlannerAction, by: PlannerActor, project: string): PlannerActor {
     // t57: whatever is found about a goal, a person marks it reached.
     if (by.role === "daemon" && a.type === "goal.reach") throw new Error("refused: only the operator marks a goal reached");
+    if (by.role === "daemon" && "id" in a && a.id && !a.type.startsWith("goal.")) {
+      const t = need(project, a.id);
+      if (byMode(by) && t.fault) throw new Error(`refused: Patrol made ${t.id}; automatic mode leaves it alone`);
+      if (by.via === "patrol" && !PATROL_ANY.has(a.type)) {
+        const why = a.type === "task.accept-plan" ? whyNotAccept(t) : a.type === "task.done" ? whyNotDone(t) : !t.fault ? "Patrol decides only for cards it made for a fault" : PATROL_OWN.has(a.type) ? undefined : `Patrol does not do ${a.type}`;
+        if (why) throw new Error(`refused: ${why}`);
+      }
+    }
     if (by.role === "daemon") return by;
     const { who, held } = identify(project, by);
     const no = (why: string): never => { throw new Error(`refused: ${why}`); };
@@ -432,6 +448,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     // Someone else changed the record; a captain's own changes must not have the daemon ask it again.
     if (task?.nudge && !(by.role === "captain" && by.task === task.id)) { delete task.nudge; store.put(task); }
     if (task && TAKES_UP.has(action.type) && (task.stage !== "backlog" || action.type === "task.retry") && (by.role === "operator" || by.role === "commander")) takeUp(task, by);
+    if (task && TAKES_OVER.has(action.type) && (by.role === "operator" || by.role === "commander")) theirs(task);
     const waits = effects.find((e) => e.kind !== "chat" && BACKGROUND.has(e.kind));
     const message = waits && "task" in waits
       ? `Requested, not done yet: ${reply.message} A failure shows on the card and in 'squadrant task ${reply.goal ? "status" : `show ${waits.task}`} --project ${project}', and you are told.`
@@ -447,6 +464,13 @@ export function createPlannerEngine(deps: EngineDeps) {
       delete c.parked; delete c.autoAnswers; delete c.repairs; delete c.planReview; // a patrol tries again from the start
       if (was) save(c, "task.unparked", "Not parked any more", by); else store.put(c);
     }
+  }
+
+  /** The operator decided something about a fix of Patrol's. */
+  function theirs(t: PlannerTask): void {
+    if (!t.fault || t.fault.yours) return;
+    t.fault.yours = deps.now();
+    store.put(t);
   }
 
   function setMode(project: string, to: PlannerMode, by: PlannerActor): PlannerReply {
@@ -757,7 +781,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.setup) throw new Error(`${t.id} is being started`);
         if (byMode(by) && reviewOf(t)?.state !== "passed") throw new Error("its plan was not reviewed");
         t.stage = "progress";
-        t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now() };
+        t.plan = { note: "", at: deps.now(), ...t.plan, acceptedAt: deps.now(), ...(by.via === "patrol" ? { acceptedBy: "patrol" as const } : {}) };
         delete t.question; delete t.more;
         // #1320: a large captain is compacted first; the message waits on the record until that is over.
         const roll = t.holder?.role === "captain" && !reopening() && !!deps.rolls?.(t);
@@ -765,7 +789,7 @@ export function createPlannerEngine(deps: EngineDeps) {
           message(t, "plan-accepted", sender(by), buildNow(t, false, by), by);
           t.op = { what: "compact", by, at: deps.now() };
           effects.push({ kind: "compact", project: t.project, task: t.id });
-        } else if (by.via !== "tab") tell("plan-accepted", byMode(by) ? `Automatic mode accepted the plan. Start building. ${awayLine(t)}` : "The operator accepted the plan. Start building.");
+        } else if (by.via !== "tab") tell("plan-accepted", byMode(by) ? `Automatic mode accepted the plan. Start building. ${awayLine(t)}` : `${whoDid(by)} accepted the plan. Start building.`);
         delete t.autoAnswers;
         save(t, "plan.accepted", "Plan accepted", by);
         if (!roll) return { message: `Plan of ${t.id} accepted.`, task: t };
@@ -835,6 +859,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         }
         if (t.finishing && !a.noWorkflow) return again(t, by);
         const steps = a.noWorkflow || t.parent || !t.holder || t.finished?.check?.code === false ? undefined : deps.workflow?.(t.project)?.steps;
+        if (by.via === "patrol" && !steps?.length) throw new Error("refused: Done merges nothing in this project");
         if (steps?.length) {
           if (!t.finished?.check) throw new Error(`${t.id} ${t.finished ? "was reported finished without a check of its work" : "is not reported finished"}, so its Done workflow does not run. ${t.finished ? "Send it back, so that its session reports finished again" : "Wait for that report"}, or mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow).`);
           t.finishing = { at: deps.now(), by, ...(a.keepSessions ? { keepSessions: true } : {}), steps: steps.map((s) => ({ ...s, state: "waiting" as const })) };
@@ -927,7 +952,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         }
         effect("close");
         // Its session would be missed, and opened again.
-        if (isAuto(t)) t.parked = { at: deps.now(), reason: "its session was closed by hand", by };
+        if (isAuto(t) || t.fault) t.parked = { at: deps.now(), reason: "its session was closed by hand", by };
         save(t, "session.asked", `Asked to close ${holderSays(t)}`, by);
         return { message: `Closing ${holderSays(t)}. It can be resumed.`, task: t };
       }
@@ -975,10 +1000,15 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "report.plan-ready": {
         mustRun();
         if (t.finishing) throw new Error(`${t.id} ${t.finishing.phase === "pre" ? "was reported finished and its steps before review are" : "was marked done and its Done workflow is"} not through; a plan comes after it is sent back`);
+        if (!t.fault && (a.safe || a.danger)) throw new Error("'safe' and 'danger' are only for a card that Patrol made for a fault");
+        if (t.fault) causeFirst(t);
+        if (t.fault && !a.safe === !a.danger) throw new Error("say if the fix is safe: pass exactly one of 'safe' or 'danger', with the reason. One hit on the dangerous list is enough for 'danger'; it is in the text of your card");
         t.stage = "planning";
-        t.plan = { note: a.note, ...(a.path ? { path: a.path } : {}), ...(a.proto ? { proto: a.proto } : {}), ...(a.handoff ? { handoff: a.handoff } : {}), at: deps.now() };
+        t.plan = { note: a.note, ...(a.safe ? { safe: a.safe } : {}), ...(a.danger ? { danger: a.danger } : {}), ...(a.path ? { path: a.path } : {}), ...(a.proto ? { proto: a.proto } : {}), ...(a.handoff ? { handoff: a.handoff } : {}), at: deps.now() };
         delete t.question; delete t.more; // the plan is what it wants from the operator now
+        if (t.fault && a.danger) t.fault.called ??= `dangerous, ${a.danger}`;
         save(t, "plan.ready", `Plan ready: ${a.note}`, by);
+        if (t.fault && !t.fault.yours && a.safe) return { message: "Recorded. Patrol accepts a safe plan by itself; end your turn, you are told to build.", task: t };
         return { message: "Recorded. The operator sees that the plan waits; go on when the operator accepts it in this tab.", task: t };
       }
       case "report.ask": {
@@ -997,6 +1027,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       case "report.finished": {
         mustRun();
         if (busyRun(t)) runs(t);
+        if (t.fault) causeFirst(t);
+        if (t.fault && given?.code && !t.plan?.acceptedAt) throw new Error(`nothing is built for a fault before its plan is accepted: report the plan of ${t.id} ready first (report.plan-ready with 'safe' or 'danger')`);
         if (given) t.checked = given;
         finished(t, a.note, by, a.report, a.pr);
         const c = t.finished?.check;
@@ -1023,6 +1055,10 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
     }
   }
+
+  const causeFirst = (t: PlannerTask): void => {
+    if (!t.fault!.cause) throw new Error(`report the cause first: squadrant patrol cause ${t.fault!.id} --is <found|not-found|not-ours|no-fault|fixed-already> --title "<one line>" --file <text>`);
+  };
 
   /** Done, with the children that are finished; the ones that are not are returned. */
   function endAsDone(t: PlannerTask, by: PlannerActor, keep?: boolean): PlannerTask[] {
@@ -1076,7 +1112,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     delete s.proc;
     if (t.fixing && !o.stay) t.fixing.n = n;
     stepOff(t, "the step failed");
-    const over = o.stay ? undefined : overLimit(t);
+    // Patrol sends the first attempt at a fault back itself.
+    const over = o.stay || (t.fault && !t.fault.yours && t.fault.attempt < 2 && t.finishing?.phase === "pre") ? undefined : overLimit(t);
     if (over && t.holder) message(t, "redo", "daemon", [
       `A step for ${t.id} failed: "${s.name}". This is the ${over.failure}. It needs the operator's check.`,
       reason,
@@ -1091,14 +1128,15 @@ export function createPlannerEngine(deps: EngineDeps) {
     const run = t.finishing;
     const n = (t.fixing?.n ?? 0) + 1;
     // The operator's word stays: they are not asked again for what they already said.
-    if (run && !run.phase) t.doneWord = { at: run.at, by: run.by, ...(run.keepSessions ? { keepSessions: true } : {}) };
+    // Patrol's does not: it looks at the changed work again.
+    if (run && !run.phase && run.by.via !== "patrol") t.doneWord = { at: run.at, by: run.by, ...(run.keepSessions ? { keepSessions: true } : {}) };
     t.fixing = { phase, step, reason, at: deps.now(), n, ...(o.files?.length ? { files: o.files } : {}) };
     endRun(t, "a step failed");
     delete t.finished;
     t.stage = "progress";
     message(t, "redo", "daemon", [
       { pre: `Your work on ${t.id} passed the local gate. Then a step that runs before the operator is asked failed: "${step}".`,
-        done: `${whoDid(t.doneWord?.by ?? DAEMON)} marked ${t.id} done, and a step of its Done workflow failed: "${step}".`,
+        done: `${whoDid(t.doneWord?.by ?? run?.by ?? DAEMON)} marked ${t.id} done, and a step of its Done workflow failed: "${step}".`,
         review: `${t.id} was waiting for the operator, and then: ${step}.` }[phase],
       reason,
       ...(o.log ? [`All it printed: ${o.log}`] : []),
@@ -1141,7 +1179,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     const word = t.doneWord;
     if (word && t.preLeft && startLeft(t)) return;
     delete t.doneWord;
-    if (!word) { delete t.fixing; return; }
+    // Patrol says done again after each time its Done failed: those failures are in a row, or it would go round for ever.
+    if (!word) { if (!(t.fault && t.fixing?.phase === "done")) delete t.fixing; return; }
     let steps: PlannerWorkflowStep[] = [];
     // With a file that cannot be used any more the operator is asked again.
     try { steps = deps.workflow?.(t.project)?.steps ?? []; } catch { /* harmless: the board says that done.yaml cannot be read */ delete t.fixing; return; }
@@ -1736,6 +1775,45 @@ export function createPlannerEngine(deps: EngineDeps) {
       }
       return effects;
     },
+    /** A fault gets its card and its healer in one go: a captain, whatever the mode. */
+    heal(project: string, c: { fault: string; title: string; text: string; doneWhen: string }): { task: PlannerTask; effects: PlannerEffect[] } {
+      const effects: PlannerEffect[] = [];
+      const t = blank(project, c.title, c.text, PATROL);
+      Object.assign(t, { fault: { id: c.fault, attempt: 1 }, doneWhen: c.doneWhen, difficulty: "hard", difficultyWhy: "the cause is not known yet" });
+      save(t, "task.created", `Created for the fault ${c.fault}`, PATROL);
+      deps.copy?.(t, "brief");
+      start(t, "captain", PATROL, effects);
+      return { task: store.get(project, t.id)!, effects };
+    },
+    /** What the healer found out about the cause, once it is published. Without a cause to fix, the operator decides. */
+    causeKnown(project: string, id: string, is: FaultCause, title: string): void {
+      change(project, id, (t) => {
+        t.fault!.cause = is;
+        const says = { found: "Cause found", "not-found": "Cause not found", "not-ours": "The cause is not in squadrant", "no-fault": "No fault", "fixed-already": "Fixed already" }[is];
+        save(t, "fault.cause", `${says}: ${title}`, PATROL);
+        if (is !== "not-found" && is !== "not-ours") return;
+        t.fault!.called ??= `${says.charAt(0).toLowerCase()}${says.slice(1)}`;
+        t.parked = { at: deps.now(), reason: `${says}: ${title}`, by: PATROL };
+        save(t, "task.parked", `Parked: ${t.parked.reason}`, PATROL);
+      });
+    },
+    /** The first attempt at a fault did not work: once more, another way. */
+    secondAttempt(project: string, id: string, reason: string): PlannerEffect[] {
+      const t = need(project, id), effects: PlannerEffect[] = [];
+      t.fault!.attempt = 2;
+      taskAction(t, { type: "task.redo", id, comment: `The first attempt did not work: ${reason.replace(/\.+$/, "")}.\n\nThis is the second and last attempt. Take another way. When that changes the plan, report the new plan ready first, with its verdict.` }, PATROL, effects);
+      return effects;
+    },
+    /** It was fixed and merged, and the fault happened again with the fix in place: no third try, the operator decides. */
+    faultBack(project: string, id: string, says: string): void {
+      const t = need(project, id);
+      if (t.stage !== "done") return;
+      taskAction(t, { type: "task.reopen", id }, PATROL, []);
+      t.stage = "progress";
+      t.fault!.yours = deps.now();
+      t.parked = { at: deps.now(), reason: `The fault is back although its fix runs here: ${says}`, by: PATROL };
+      save(t, "task.parked", `Parked: ${t.parked.reason}`, PATROL);
+    },
     /** Patrol was switched off past the door (by hand in the config): Automatic cannot stay. */
     patrolOff(project: string): void {
       if (modeOf(project) === "automatic") setMode(project, "manual", { role: "daemon", via: "daemon" });
@@ -1950,6 +2028,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.gaveUp && t.gaveUp.at < at) delete t.gaveUp;
         const by: PlannerActor = { role: "operator", via: "tab", word };
         givenMore(t, text, at, by);
+        // Whatever they type to a healer that asked nothing is about the fix: from here on they end it.
+        if (t.fault && !(t.question && t.question.askedAt < at)) t.fault.yours ??= deps.now();
         if (t.question && t.question.askedAt < at) answered(t, text, by, at);
         else store.put(t);
         takeUp(t, by);
@@ -2406,7 +2486,13 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** t35: is this card built on a reading that the operator has not seen yet? */
   const localOnly = (t: PlannerTask) => !!t.unsure && isAuto(t);
 
-  return { apply, mayReport, notEdited, tells, relatedLines, localOnly, internal };
+  /** The card this session holds, by its own id or by what squadrant started it with. */
+  const heldBy = (project: string, by: PlannerActor): PlannerTask | undefined => {
+    const { who, held } = identify(project, by);
+    return held ?? ((who.role === "captain" || who.role === "crew") && who.task ? store.get(project, who.task) : undefined);
+  };
+
+  return { apply, mayReport, heldBy, notEdited, tells, relatedLines, localOnly, internal };
 }
 
 const STEP_NAME: Record<SetupStepKey, string> = { saved: "saving", judge: "judging how hard it is", start: "starting the session", pickup: "picking the task up" };

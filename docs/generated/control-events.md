@@ -12,7 +12,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 | ⚠ `heartbeat` | 0 (known zombie) | ✓ | ✓ | — |
 | `task.blocked` | 9 | ✓ | ✓ | ✓ |
 | `task.review` | 1 | ✓ | ✓ | ✓ |
-| `task.done` | 9 | ✓ | ✓ | ✓ |
+| `task.done` | 10 | ✓ | ✓ | ✓ |
 | `task.failed` | 11 | ✓ | ✓ | ✓ |
 | `task.session` | 1 | ✓ | ✓ | — |
 | `task.turn.started` | 1 | ✓ | ✓ | — |
@@ -79,10 +79,11 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/crew-control.ts:342
   - packages/cli/src/commands/task.ts:91
   - packages/core/src/crew-signal.ts:64
-  - packages/core/src/planner/auto-run.ts:171
-  - packages/core/src/planner/engine.ts:1383
+  - packages/core/src/planner/auto-run.ts:173
+  - packages/core/src/planner/engine.ts:1422
+  - packages/core/src/planner/heal.ts:122
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:456
+  - packages/shared/src/planner.ts:480
   - packages/web/src/planner/client.ts:160
 - `task.failed`
   - packages/agents/src/codex/driver.ts:122
@@ -130,7 +131,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1107
   - packages/core/src/crew-spawn.ts:1279
-  - packages/core/src/daemon/planner.ts:66
+  - packages/core/src/daemon/planner.ts:67
 - `task.stalled`
   - packages/core/src/daemon/reduce.ts:862
   - packages/core/src/daemon/reduce.ts:864

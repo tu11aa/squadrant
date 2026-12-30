@@ -1,6 +1,6 @@
-// The Patrol tab's page: one document, no network but its own. Taken from the approved prototype, without what
-// needs a healer (part 2).
+// The Patrol tab's page: one document, no network but its own. Taken from the approved prototype.
 import { PANEL_CSS } from "@squadrant/shared";
+import { DANGERS } from "./danger.js";
 import { CLIENT } from "./page-client.js";
 import { STYLE } from "./page-style.js";
 
@@ -19,6 +19,7 @@ export function renderPatrolPage(): string {
 </div>
 <div id="layer"></div><div class="toast" id="toast" role="status" hidden></div>
 <script>(function(){
+var DANGERS=${JSON.stringify(DANGERS)};
 ${CLIENT}
 })();</script>
 </body></html>

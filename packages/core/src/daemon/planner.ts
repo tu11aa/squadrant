@@ -1,6 +1,6 @@
 // #1298: the planner wired to the daemon's own parts.
 import { statSync } from "node:fs";
-import { reportFault, DEFAULT_CONFIG_PATH, loadProjectOverride, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
+import { reportFault, DEFAULT_CONFIG_PATH, loadProjectOverride, patrolReports, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
 import { contextTokens, readClaudeContext } from "../context-meter.js";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
@@ -56,6 +56,7 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     stateRoot, log, toCommander,
     wakeCommander: (project, text, from) => wakeCommander(ctx, project, () => toCommander(project, text, from)),
     docsRoot: plannerRoot(),
+    patrolReports: patrolReports(),
     config: configByMtime(),
     now: () => Date.now(),
     power: createPower(),

@@ -102,6 +102,8 @@ export function createPatrol(deps: PatrolDeps) {
         continue;
       }
       left.push({ task: f.task, cause: f.cause, says: f.says });
+      // A healer that no script can bring back must not hold the place of the next one: it waits for the operator, on Manual too.
+      if (store.get(project, f.task)?.fault) { park(f.task, `its healer hangs: ${f.says}`); done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false }); continue; }
       done.push({ project, task: f.task, cause: f.cause, says: f.says, repaired: false });
       if (!before?.told && !(parks && unseen.has(f.task))) send.push({ f, tries: before?.n ?? 0 });
       // It looked, and the card still hangs: left like this it would hold its goal, and every goal behind it, for good.

@@ -93,7 +93,7 @@ export function createServer(
       if (typeof msg.kind === "string" && msg.kind.startsWith("planner-")) return plannerRequest(ctx, msg);
       // Patrol asks whether the daemon lives.
       if (msg.kind === "patrol-ping") return { ok: true, pid: process.pid };
-      if (msg.kind === "patrol-facts" || msg.kind === "patrol-findings") return plannerRequest(ctx, msg);
+      if (typeof msg.kind === "string" && msg.kind.startsWith("patrol-")) return plannerRequest(ctx, msg);
       // #1179: why captain delivery is held — senders that bypass the mailbox (ping, Telegram) queue during a restart.
       if (msg.kind === "captain-hold") {
         return { reason: ctx.captainHoldReason?.(msg.project as string) ?? null };

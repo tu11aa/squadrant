@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { FAULT_AREAS } from "@squadrant/shared";
 import { createPatrolPanel, renderPatrolPage, type PatrolPanelDeps, type PatrolStatus } from "../index.js";
 
-const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, areas: [{ area: "hooks", open: 2 }] };
+const status: PatrolStatus = { on: true, everyMinutes: 30, open: 2, seen: 0, look: 1, waits: 1, fixing: 0, line: 1, asked: 0, limits: { healers: 1, perDay: 5 }, areas: [{ area: "hooks", open: 2 }] };
 const deps = (over: Partial<PatrolPanelDeps> = {}): PatrolPanelDeps => ({
   status: () => status, list: vi.fn(() => []), fault: () => { throw new Error("no fault"); }, act: vi.fn(async () => ({ ok: true, message: "done" })), ...over,
 });
@@ -35,14 +35,16 @@ describe("the Patrol tab", () => {
   });
   it("counts cards or days, by what is worth a look", () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(renderPatrolPage())![1];
-    const tags = new Function("esc", `${/var NAMES=.*/.exec(script)![0]}\n${/var STATE=.*/.exec(script)![0]}\n${/function tags.*/.exec(script)![0]}; return tags;`)(String) as (f: object) => string;
-    const f = { area: "daemon", state: "look", count: 3, projects: [] };
+    const tags = new Function("esc", "ic", "S", `${/var NAMES=[\s\S]*?(?=\nfunction row)/.exec(script)![0]}; return tags;`)(String, String, { data: { status: {} } }) as (f: object) => string;
+    const f = { area: "daemon", stand: "look", count: 3, projects: [] };
     expect(tags(f)).toContain(">3 cards<");
     expect(tags({ ...f, look: "line" })).toContain(">3 days<");
-    expect(tags({ ...f, state: "fault" })).toContain(">3 times<");
+    expect(tags({ ...f, stand: "fault" })).toContain(">3 times<");
   });
   it("counts the open faults on its tab", async () => {
     expect(await createPatrolPanel(deps()).summary()).toMatchObject({ level: "attention", badge: 2 });
+    // With healers at work only what waits for the operator is theirs to look at.
+    expect(await createPatrolPanel(deps({ status: () => ({ ...status, healing: { project: "squadrant", atWork: 1, today: 1 } }) })).summary()).toMatchObject({ badge: 1 });
     expect(await createPatrolPanel(deps({ status: () => ({ ...status, on: false }) })).summary()).toEqual({ level: "ok", lines: ["Patrol is off."] });
   });
   it("hands on a range and a search, and only days that are days", async () => {

@@ -151,6 +151,15 @@ describe("what is not a finding", () => {
   });
 });
 
+describe("a healer's card (t58)", () => {
+  const fault = { id: "f-1a2b3c4d5e", attempt: 1 };
+  it("is looked at on Automatic too, though it belongs to no goal, and so are its crews", () => {
+    expect(causes([card({ fault, light: "closed" })], "automatic")).toEqual(["t1 session-gone"]);
+    expect(causes([card({ fault, light: "closed" })])).toEqual(["t1 session-gone"]);
+    expect(causes([captain({ fault }), card({ id: "t2", parent: "t1" })], "automatic")).toContain("t2 no-report");
+  });
+});
+
 describe("what the script does first", () => {
   const f = (cause: Finding["cause"]): Finding => ({ project: "alpha", task: "t1", cause, says: "x", since: 0 });
   it("repairs at most twice, asks a silent captain once more, and leaves the rest to the commander", () => {

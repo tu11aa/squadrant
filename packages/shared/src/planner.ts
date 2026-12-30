@@ -4,6 +4,7 @@
 // things by sending one `PlannerAction` (request `planner-do`). The commander, the CLI and the MCP tools use
 // exactly these two; the dashboard board (#1269) is meant to use them unchanged.
 import path from "node:path";
+import type { FaultCause } from "./patrol.js";
 import { isolatedConfigDir } from "./lib/state-paths.js";
 import { workspaceRoot } from "./workspace.js";
 
@@ -151,6 +152,8 @@ export interface PlannerCheck {
   ci?: "green" | "none";
   /** The file with the pull request's title (first line) and body. */
   prText?: string;
+  /** Only on a card that Patrol made: what of its dangerous list the changed files are. Empty: looked, and nothing. */
+  dangers?: string[];
 }
 
 /** One step of a project's Done workflow: a command the daemon runs, or an instruction for the task's session. */
@@ -228,7 +231,27 @@ export interface PlannerPlanReview {
  * t65: what the last review of the work that was completed left for the next one, which reads only what changed since
  * `sha`. `card`: digest of the card's text it was held against; `notes`: what it read and found in order.
  */
-export interface PlannerLastReview { sha: string; at: number; card: string; findings: string[]; notes: string }
+export interface PlannerLastReview {
+  sha: string; at: number; card: string; findings: string[]; notes: string;
+  /** Only for a card that Patrol made: does the reviewer call the fix safe? `unsafe`: why not. Absent: it did not say. */
+  safe?: boolean; unsafe?: string;
+}
+
+/**
+ * Patrol made this card for a fault of squadrant and started a healer for it. Patrol accepts a safe plan and says done
+ * for a safe fix by itself (`via: "patrol"`), on Manual too; anything else on it waits for the operator like any card.
+ */
+export interface PlannerFault {
+  id: string;
+  /** What the healer said about the cause; without it no plan is taken. */
+  cause?: FaultCause;
+  /** 1 or 2: after the second one the operator decides. */
+  attempt: number;
+  /** Its healer said that the operator is needed (no cause, dangerous): it cannot take that back itself. */
+  called?: string;
+  /** The operator decided something about this fix: from then on it is theirs, and Patrol accepts and ends nothing here. */
+  yours?: number;
+}
 
 export interface PlannerTask {
   /** `t<n>`, unique in its project. */
@@ -257,7 +280,7 @@ export interface PlannerTask {
   setup?: PlannerSetup;
   question?: PlannerQuestion;
   /** `proto`: a page, or a folder with an index.html. */
-  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number };
+  plan?: { note: string; path?: string; proto?: string; handoff?: string; at: number; acceptedAt?: number; /** The verdict of a healer's plan: exactly one of them, with the reason. */ safe?: string; danger?: string; /** Patrol accepted it, not the operator. */ acceptedBy?: "patrol" };
   planReview?: PlannerPlanReview;
   finished?: { note: string; report?: string; at: number; for: "captain" | "operator"; check?: PlannerCheck; /** Its steps before review had one marked as the review by a fresh agent, and it passed. */ reviewed?: true };
   /** A crew's work was checked; kept until its signal arrives. */
@@ -285,6 +308,7 @@ export interface PlannerTask {
   /** t35: when the work is finished, in the operator's words. */
   doneWhen?: string;
   unsure?: PlannerUnsure;
+  fault?: PlannerFault;
   /** t57: this card is the live check of its whole goal, made by automatic mode when the other cards were done. */
   checksGoal?: true;
   /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
@@ -420,7 +444,7 @@ export type PlannerEventKind =
   | "goal.proposed" | "goal.safer" | "goal.no-plan" | "goal.live-check" | "goal.check-asked" | "goal.checked" | "workflow.review-added"
   | "mode.changed" | "goal.included" | "goal.go" | "goal.excluded" | "task.parked" | "task.unparked" | "report.decided"
   | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved"
-  | "patrol.ran" | "patrol.repaired" | "patrol.failed";
+  | "patrol.ran" | "patrol.repaired" | "patrol.failed" | "fault.cause";
 
 /** What a session says about its own work when it reports finished. */
 export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
@@ -470,7 +494,8 @@ export type PlannerAction =
   /** t35: "Run now". Refused on Manual. */
   | { type: "patrol.run" }
   // reports of the session that holds the task
-  | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string }
+  /** `safe` or `danger`, with the reason: only for a card that Patrol made for a fault, and there exactly one of them. */
+  | { type: "report.plan-ready"; id: string; note: string; path?: string; proto?: string; handoff?: string; safe?: string; danger?: string }
   /** `mustWait`: only the operator may answer it, also in automatic mode. */
   | { type: "report.ask"; id: string; question: string; mustWait?: boolean }
   /** A choice made for the operator while they are away. */
@@ -721,6 +746,9 @@ export function plannerRoot(): string {
   if (!process.env.SQUADRANT_WORKSPACE_DIR && isolated) return path.join(isolated, "planner");
   return path.join(path.dirname(workspaceRoot()), "planner");
 }
+
+/** Patrol's reports, one file a day: the operator's documents too. */
+export const patrolReports = (): string => path.join(path.dirname(plannerRoot()), "patrol");
 
 /** The goal scope of a project: its group, or itself. */
 export function plannerScope(project: string, group?: string): string {

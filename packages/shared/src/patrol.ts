@@ -55,6 +55,8 @@ export interface FaultEntry {
   raw?: boolean;
   /** No fault, however often. */
   look?: FaultLook;
+  /** It stands on a card that already waits for the operator: listed, but no healer starts for it by itself. */
+  asked?: boolean;
 }
 
 export const patrolRoot = (root: string = stateRoot()): string => join(root, "patrol");
@@ -66,6 +68,11 @@ export const isFaultArea = (x: unknown): x is FaultArea => (FAULT_AREAS as reado
 
 /** `seen`: not often enough to count yet. `look`: no fault, but worth a look. `repaired` (by script) and `ignored` are closed. */
 export type FaultState = "seen" | "fault" | "look" | "repaired" | "ignored";
+
+/** What a healer says about the cause of a fault. */
+export const FAULT_CAUSES = ["found", "not-found", "not-ours", "no-fault", "fixed-already"] as const;
+export type FaultCause = (typeof FAULT_CAUSES)[number];
+export const isFaultCause = (x: unknown): x is FaultCause => (FAULT_CAUSES as readonly unknown[]).includes(x);
 
 /** One distinct problem of squadrant, however often it happened. */
 export interface Fault {
@@ -86,6 +93,7 @@ export interface Fault {
   projects: string[];
   task?: string;
   raw?: true;
+  asked?: true;
   /** What is worth a look about it. A record of before has none and is about cards. */
   look?: FaultLook;
   ignored?: { why: string; at: number; by: string; count: number };
@@ -110,6 +118,14 @@ export function patrolEveryMinutes(config: SquadrantConfig): number {
   const n = config.defaults.patrolEveryMinutes ?? config.defaults.planner?.patrol?.everyMinutes;
   return typeof n === "number" && n > 0 ? n : 30;
 }
+
+const between = (n: unknown, min: number, max: number, or: number): number => (typeof n === "number" && Number.isInteger(n) && n >= min && n <= max ? n : or);
+export const HEALERS_MAX = 3;
+export const HEALS_PER_DAY_MAX = 20;
+/** Healers at work at once. One that waits for the operator is not at work. */
+export const patrolHealers = (config: SquadrantConfig): number => between(config.defaults.patrolHealers, 1, HEALERS_MAX, 1);
+/** Healers started on one day, whatever came of them; 0: none. */
+export const patrolHealsPerDay = (config: SquadrantConfig): number => between(config.defaults.patrolHealsPerDay, 0, HEALS_PER_DAY_MAX, 5);
 
 const SYSTEM_ERRORS = [TypeError, ReferenceError, RangeError, SyntaxError, EvalError, URIError];
 

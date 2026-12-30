@@ -93,7 +93,7 @@ async function ask(prompt: string, role: RoleAssignment, d: ReviewDeps, stop?: A
   return answer;
 }
 
-const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided });
+const cardOf = (t: PlannerCard) => ({ id: t.id, title: t.title, text: t.text, doneWhen: t.doneWhen, unsure: t.unsure, decided: t.decided, ...(t.fault ? { fault: true } : {}) });
 /** One fresh agent per prompt, at the same time. When one gives no answer, the others are ended too. */
 async function review(prompts: string[], t: PlannerCard, project: string, d: ReviewDeps): Promise<{ answers: string[]; by: string }> {
   const builder = builderOf(t, project, d);
@@ -121,7 +121,8 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
     const t = await d.card(project, id);
     if (!t) return notMade(`there is no task ${id} in ${project}`);
     const digest = cardDigest(t);
-    const { diff, before } = diffOf(d.cwd, base, sha, t.lastReview, digest);
+    // Whether a fix of Patrol's is safe is a question about all of it, so all of it is read each time.
+    const { diff, before } = diffOf(d.cwd, base, sha, t.fault ? undefined : t.lastReview, digest);
     if (before && !diff && !before.gone.length && !before.findings.length && !before.cardChanged) return stillPassed(before, digest);
     const parts = splitDiff(diff);
     if (parts.length > MAX_PARTS) return notMade(`the diff is too large, ${diff.length} characters in ${parts.length} parts, and at most ${MAX_PARTS} are read. Split the work, or ask the operator`);
@@ -131,7 +132,7 @@ export async function taskReview(d: ReviewDeps = real()): Promise<TaskReviewResu
       ...(parts.length > 1 ? { part: { n: i + 1, of: parts.length, others: parts.flatMap((o) => (o === p ? [] : o.files)) } } : {}),
     }));
     const { answers, by } = await review(prompts, t, project, d);
-    return reviewResult(answers, by, digest);
+    return reviewResult(answers, by, digest, !!t.fault);
   } catch (e) {
     return notMade((e as Error).message);
   }

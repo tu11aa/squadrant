@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlannerActor, SquadrantConfig } from "@squadrant/shared";
-import { setPatrolEvery, switchPatrol, type SwitchDeps } from "../patrol-switch.js";
+import { setPatrol, switchPatrol, type SwitchDeps } from "../patrol-switch.js";
 
 const OP: PlannerActor = { role: "operator", via: "cli" };
 const setup = (automatic: string[] = []) => {
@@ -43,9 +43,20 @@ describe("Patrol's switch", () => {
   });
   it("changes the minutes under the same rule, in their range", () => {
     const { s, d } = setup();
-    expect(() => setPatrolEvery(45, { role: "session", via: "cli" }, d)).toThrow(/operator/);
-    expect(() => setPatrolEvery(1, OP, d)).toThrow(/from 5 to 240/);
-    setPatrolEvery(45, OP, d);
+    expect(() => setPatrol({ every: 45 }, { role: "session", via: "cli" }, d)).toThrow(/operator/);
+    expect(() => setPatrol({ every: 1 }, OP, d)).toThrow(/from 5 to 240/);
+    setPatrol({ every: 45 }, OP, d);
     expect(s.config.defaults.patrolEveryMinutes).toBe(45);
+  });
+  it("changes the limits of the healers, the operator's too, and all or none of one call", () => {
+    const { s, d } = setup();
+    expect(() => setPatrol({ healers: 2 }, { role: "captain", via: "mcp" }, d)).toThrow(/operator/);
+    expect(() => setPatrol({ healers: 2 }, { role: "commander", via: "mcp" }, d)).toThrow(/operator/);
+    expect(() => setPatrol({ perDay: 3, healers: 4 }, OP, d)).toThrow(/from 1 to 3/);
+    expect(s.config.defaults.patrolHealsPerDay).toBeUndefined();
+    expect(() => setPatrol({ perDay: 1.5 }, OP, d)).toThrow(/whole number/);
+    expect(() => setPatrol({}, OP, d)).toThrow(/say what to set/);
+    expect(setPatrol({ healers: 2, perDay: 0 }, { role: "commander", via: "mcp", word: "two, and none a day" }, d).message).toMatch(/2 healers.*No healer/);
+    expect(s.config.defaults).toMatchObject({ patrolHealers: 2, patrolHealsPerDay: 0 });
   });
 });

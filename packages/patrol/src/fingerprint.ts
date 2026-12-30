@@ -27,8 +27,9 @@ export const kindOf = (e: FaultEntry): string => e.error?.code ?? e.error?.name 
 export function fingerprint(e: FaultEntry): string {
   const kind = kindOf(e);
   const place = placeOf(e.error?.stack);
-  // A plain Error says what it is only in its words, and so does a function without a name.
-  const words = !place ? e.error?.message ?? e.what : kind === "Error" || place.includes("<anonymous>") ? e.error!.message : "";
+  // A plain Error says what it is only in its words. A function without a name says nothing about where: two commands
+  // that crash on the same words are two faults, or fixing the one would look like it came back (t58).
+  const words = !place ? e.error?.message ?? e.what : place.includes("<anonymous>") ? `${e.error!.message} ${e.what}` : kind === "Error" ? e.error!.message : "";
   return `${e.area}|${kind}|${place ?? ""}|${normalise(words)}`;
 }
 

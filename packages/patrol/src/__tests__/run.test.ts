@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { reportFault, _resetReportCapForTest, type TaskRecord } from "@squadrant/shared";
-import { createFaults, patrolStatus, readRunState, runPatrol, watchPatrol, type RunDeps } from "../index.js";
+import { createFaults, patrolStatus, withHeal, readRunState, runPatrol, watchPatrol, type RunDeps } from "../index.js";
 
 const MIN = 60_000;
 let root: string;
@@ -149,7 +149,7 @@ describe("one run", () => {
     expect(createFaults(root).evidence(f.id).map((e) => e.task).sort()).toEqual(["t3", "t4", "t5"]);
     refused("t6"); await step(); await step();
     expect(faults()).toEqual(["done-steps look 4"]);
-    expect(patrolStatus({ stateRoot: root, on: true, everyMinutes: 30, faults: createFaults(root).all() })).toMatchObject({ open: 0, seen: 0, look: 1 });
+    expect(patrolStatus({ stateRoot: root, on: true, everyMinutes: 30, faults: createFaults(root).all().map((x) => withHeal(x, undefined)), limits: { healers: 1, perDay: 5 } })).toMatchObject({ open: 0, seen: 0, look: 1 });
   });
 
   it("a repair that is done again and again is a fault, another line that repeats only worth a look", async () => {
