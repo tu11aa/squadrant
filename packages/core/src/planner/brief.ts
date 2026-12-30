@@ -9,7 +9,12 @@ export const unsureSays = (u: PlannerUnsure, local = false): string =>
 /** The tickets its text does not name already. */
 const ticketLines = (t: PlannerTask): string[] => ticketsOf(t).slice(ticketsIn(`${t.title}\n${t.text}`).length).map((k) => `Ticket ${k.key}${k.title ? ` "${k.title}"` : ""}: ${k.url}`);
 
-export function taskBrief(t: PlannerTask, o: { tells?: string; parent?: PlannerTask; related?: string[]; local?: boolean } = {}): string {
+/** #1405: what the gate (`finish-check.ts`) wants of a crew without a captain. The call in its first message does not name it. */
+const signalLine = (prText: boolean): string =>
+  `This card has no captain: your done signal goes to the operator. Pass with the first one, or it is refused: \`live_check\` (the folder of the live check) or \`no_live_check\` (why there was none)${prText ? ", and `pr_text` (a file outside the worktree, the pull request's title in the first line, its body below) when there is no pull request yet" : ""}.`;
+
+/** `alone`: a crew without a captain opens it; `prText`: its project's steps need the text of a pull request. */
+export function taskBrief(t: PlannerTask, o: { tells?: string; parent?: PlannerTask; related?: string[]; local?: boolean; alone?: { prText: boolean } } = {}): string {
   return [
     `Task ${t.id}: ${t.title}`,
     ...(o.parent ? [`${t.step ? `Step ${t.step} of` : "Part of"} ${o.parent.id}: ${o.parent.title}`] : []),
@@ -19,6 +24,7 @@ export function taskBrief(t: PlannerTask, o: { tells?: string; parent?: PlannerT
     ...(t.text.trim() !== t.title ? ["", t.text.trim()] : []),
     ...(t.doneWhen ? ["", `Done when: ${t.doneWhen}`] : []),
     ...(t.unsure ? ["", unsureSays(t.unsure, o.local)] : []),
+    ...(o.alone ? ["", signalLine(o.alone.prText)] : []),
     "", `Made something for this task (a ticket, a pull request, a page)? Put it on its card: squadrant task attach ${t.id} <url, card or path>`,
     ...(planLines(t).length ? ["", ...planLines(t)] : []),
   ].join("\n");

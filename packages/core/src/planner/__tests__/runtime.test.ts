@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -97,6 +97,42 @@ describe("related cards (t37)", () => {
     await x.tick();
     expect(x.s.calls).toContain(`deliver t1: ${line}`);
     expect(taskText(x.task("t1"), x.planner.board(), [])).toContain("Related: t2 Logout");
+  });
+});
+
+describe("a crew without a captain (#1405)", () => {
+  const steps = (root: string, yaml: string) => { mkdirSync(join(root, "docs/alpha"), { recursive: true }); writeFileSync(join(root, "docs/alpha/done.yaml"), yaml); };
+  const withSteps = () => { const x = setup(); steps(x.s.root, "pre-done:\n  - run: 'true'\n"); return x; };
+
+  it("reads in its brief what the gate wants with the first done signal", async () => {
+    const x = withSteps();
+    await x.act({ type: "task.create", title: "A line", start: true, difficulty: "easy" });
+    const { brief } = x.planner.brief("alpha", "t1");
+    expect(brief).toMatch(/no captain.*`live_check`.*`no_live_check`.*`pr_text`/);
+  });
+
+  it("is not asked for a pull request text the gate does not want", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "A line", start: true, difficulty: "easy" });
+    for (const yaml of [undefined, "workflow: ignore\n"]) {
+      if (yaml) steps(x.s.root, yaml);
+      const { brief } = x.planner.brief("alpha", "t1");
+      expect(brief).toMatch(/no captain.*`no_live_check`/);
+      expect(brief).not.toContain("pr_text");
+    }
+    // A file that cannot be read: the gate wants the text then.
+    steps(x.s.root, "steps: [");
+    expect(x.planner.brief("alpha", "t1").brief).toContain("`pr_text`");
+  });
+
+  it("is the only one who reads it: not a captain, and not a captain's crew until that captain's card ended", async () => {
+    const x = withSteps();
+    await x.act({ type: "task.create", title: "Parent", start: true, difficulty: "hard" }); await x.captainUp("t1");
+    x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", by: { role: "captain", via: "mcp", task: "t1" } });
+    x.crewUp("t2");
+    for (const id of ["t1", "t2"]) expect(x.planner.brief("alpha", id).brief).not.toMatch(/no captain|pr_text/);
+    await x.act({ type: "task.drop", id: "t1" });
+    expect(x.planner.brief("alpha", "t2").brief).toMatch(/no captain.*`pr_text`/);
   });
 });
 
