@@ -160,7 +160,7 @@ A `summary()`, `page()` or `get()` that throws, or has not answered after 3 seco
 
 ### Panel actions
 
-A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
+A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence, plus `open` or `deletes` when the page has to ask the operator first. `mark` stands for what the page shows after a change it does not reload for. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
 
 | Refused before `act` runs | Status |
 |---|---|
@@ -891,7 +891,7 @@ The catalog needs Node 22.13 or newer (`node:sqlite`); on an older Node `squadra
 |---|---|
 | `.catalog/catalog.db` | SQLite: one row per document, and a log of every change with time and author. The history stays after a file is gone. |
 | `.catalog/index.html` | The page `open` shows, rewritten by `reconcile`. |
-| `kinds.yaml` | Yours. Written once with the defaults; after that it changes only when you ask: `kinds --apply`, or a new kind or folder rule from the dashboard. |
+| `kinds.yaml` | Yours. Written once with the defaults; after that it changes only when you ask: `kinds --apply`, or a change in the dashboard (Settings of the Documents tab, or a folder rule from the Sort dialog). |
 | `.catalog/kinds-backup/` | The file as it was before each such change. |
 | `.catalog/filing.log` | Append only, for people: one line each time a document is filed, sorted or moved (time, what, id, kind, path, from where, by whom). |
 | `.catalog/moves/` | The undo list of each `move --apply`. |
@@ -975,7 +975,7 @@ The delete list is only a list. `sweep --apply` is the one command that deletes,
 
 **Skills.** `squadrant:workspace` (every session, crews included) and `squadrant:workspace-tidy` (sorts the inbox, fixes kinds and rules, finds replaced documents: one proposal with numbers before and after, and nothing changes before your answer). It moves and deletes no file. The Documents page and `status` say "Worth a tidy" at 25 documents to sort, or 5 in one folder.
 
-**Behind the defaults.** squadrant never rewrites an existing `kinds.yaml`, so a new default does not reach it by itself. When the file lacks or differs from the default kinds (a kind, a kind's retention or group, a group or its label), the Documents page shows a folded note listing each difference and `status` prints one line. Both only tell: a change is made by a tidy you ask for. Kinds you added, colours and icons are not counted, nor are rules, features and roots. A difference you chose on purpose stays listed.
+**Behind the defaults.** squadrant never rewrites an existing `kinds.yaml`, so a new default does not reach it by itself. When the file lacks or differs from the default kinds (a kind, a kind's retention or group, a group or its label), the Documents tab's [Settings](#documents-tab-settings) list each difference under "New in the defaults", with their number on the switch, and `status` prints one line. You take over one or all of them there, or ask for a tidy. A default kind you renamed is not missing: its folder tells. Kinds you added, colours and icons are not counted, nor are rules, features and roots. A difference you chose on purpose stays listed.
 
 #### Documents tab actions
 
@@ -985,7 +985,7 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 |---|---|
 | Sort (dialog, or one click in the drawer) | gives one or several documents a kind, with a title and a note for one |
 | "Do the same for everything directly in …" | also adds a rule `<project>/<folder>/*` above the first `unsorted` rule. Files in subfolders are not matched. No rule when the folder's name has `* ? { } [ ] ,` or an earlier rule already covers it |
-| New kind | adds one line to `kinds.yaml` above `unsorted`; documents that proposed the name are sorted |
+| New kind (in Settings, and in the Sort dialog) | adds one line to `kinds.yaml` above `unsorted`; documents that proposed the name are sorted |
 | Add link | records a web address; nothing is downloaded |
 | Kind badge, title, note in the drawer | change in place; a kind change offers Undo. A kind that puts the document on the delete list asks first |
 | Mark replaced, Close it | as `add --supersedes` and `close`; no undo |
@@ -997,7 +997,27 @@ In `squadrant dashboard --web` the Documents tab also sorts and corrects. The pa
 
 **Keeping current.** Refresh runs `workspace reconcile` in a process of its own, so the other tabs keep answering meanwhile, and reloads, so the line beside it says when the disk was last checked and what was found. The tab does the same by itself when it is opened or comes back into view and the last check is older than 5 minutes; it has no timer and no file watcher. The reload keeps filters, search, view and scroll (folders in the Tree view go back to how they open), and waits while a drawer, dialog, menu or Undo is open, a title, note or search is being typed in, or something is dragged. When the catalog is busy with another change, Refresh says so and nothing changes; a check the page started stays quiet and the next one tries again. It never starts a catalog, and like `reconcile` it moves and deletes no file.
 
-Only the drawer's Delete removes a file, one document at a time. The delete list is still cleared in one go by the `sweep --apply` command it shows. A new kind or rule goes the same way as `kinds --apply` (parsed, backup kept, then a scan); comments and order in the file stay. A `kinds.yaml` written so that a line cannot be added is left alone and the page says so. A wrong rule is taken back by deleting its line.
+Only the drawer's Delete removes a file, one document at a time. The delete list is still cleared in one go by the `sweep --apply` command it shows. A new rule goes the same way as `kinds --apply`; a wrong one is taken back by deleting its line.
+
+#### Documents tab settings
+
+The switch beside the title, or `#settings`, shows every group with its kinds: what each is, how long it is kept, its folder and its number of documents.
+
+| In Settings | What it does |
+|---|---|
+| Edit a kind | description, group and keeping time (`fallback_days`, `closed_days`, `then`, `delete_days`), with the effect on today's documents before you save |
+| Rename | documents, rules and outside folders follow; no file moves, so the kind keeps its folder. Where a folder `<project>/<old name>/` exists, a rule is added so that it still counts |
+| Remove a kind | its documents, rules and folder go to the kind you pick; no undo. Without documents it just goes, with its rules |
+| New group, edit, remove | name, colour and icon; a group is removed only when no kind is in it |
+| New in the defaults | one difference, or all. No sorted document changes its kind; a group that ends up empty goes with "Use all" |
+| Only to read | rules with their hits, features, outside folders, and where the file is |
+
+- **What stays fixed.** `unsorted` and its group; the folder and unit of a kind that exists; and the names squadrant itself files under (`link`, `decision`, `log`, `report`, `live-check`, and any other kind a module declares for its folder): these can change in everything but the name.
+- **How it is written.** Each change rewrites only its own lines, so comments and order stay. The new text is read again and refused if it says anything but the change that was meant, which leaves a file written over several lines alone. Then it goes the way of `kinds --apply`: checked, the old file kept in `.catalog/kinds-backup/`, put in place, scanned.
+- **Delete dates.** A change that gives documents a delete date, or an earlier one, a new kind for waiting documents included, is held back with their number, and done only after a yes to exactly that number. Nothing is deleted by it.
+- **An old page.** When `kinds.yaml` changed since the page was opened, the change is refused and the page says to refresh.
+
+The page `workspace open` writes shows the same view without its buttons. Agents and other tools use `kinds --check` and `--apply`.
 
 The drawer shows a glance at the file: the first paragraph, the first rows of a table, or the picture (up to 8 MB). Only the first 32 KB of a text file are read. HTML files and prototype folders get none, since a picture of them would need a headless browser. The dates in the drawer are the catalog's own.
 

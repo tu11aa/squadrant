@@ -1,5 +1,6 @@
-// What the panel's Documents page adds to the reading page: the sort, new kind and link dialogs, and the drawer's
-// changes. Appended inside page-client.ts's closure; `workspace open` gets none of it. Its requests go to its own panel.
+// What the panel's Documents page adds to the reading page: the sort and link dialogs, and the drawer's changes
+// (the kind and group dialogs are in page-settings.ts). Appended inside page-client.ts's closure; `workspace open` gets
+// none of it. Its requests go to its own panel.
 
 export const ACTIONS_SCRIPT = String.raw`
 const KEYS="1234567890qwertyuiop".split("");
@@ -14,7 +15,7 @@ async function post(action,input){
  catch(e){return {ok:false,message:"The dashboard did not answer. Refresh to see what changed."}}}
 async function call(action,input){const r=await post(action,input);toast(r.message);flash=r.ok?r.message:null;return r}
 function keep(open){
- try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],shown:st.shown,allF:st.allF,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}}
+ try{sessionStorage.setItem(STATE_KEY,JSON.stringify({mode:st.mode,projects:[...st.projects],kinds:[...st.kinds],features:[...st.features],off:[...st.off],status:[...st.status],when:st.when,q:st.q,sort:st.sort,view:st.view,open:[...st.open],folds:[...st.folds],shown:st.shown,allF:st.allF,y:scrollY,drawer:open||null,flash,undo}))}catch(e){}}
 function reload(open){
  keep(open);
  /* without the #sort or #del that Home linked in with, or it would open again */
@@ -43,30 +44,7 @@ function oldWarn(days,list){
  return over?' <span class="warnline">'+(list.length===1?"This one is already "+list[0].quiet+" days old":over+" of "+list.length+" are already older than that")+': on the list at the next daily check.</span>':"";
 }
 
-/* ---------- kind form (header button and inside the sort dialog) ---------- */
-function kindForm(el,done,cancel,preset){
- const waiting=n=>ITEMS.filter(i=>i.inbox&&i.proposed===n);
- el.innerHTML='<h2>New kind</h2><form class="f" id="kf">'+
- '<label>Name<input id="kn" autocomplete="off" placeholder="dataset" value="'+esc(preset||"")+'"></label>'+
- '<label>What it is<input id="kd" autocomplete="off" placeholder="Data files you work from"></label>'+
- '<label>Group<select id="kg">'+G.concat(Object.keys(D.groups).filter(g=>!G.includes(g))).filter(g=>g!=="unsorted").map(g=>'<option value="'+g+'"'+(g==="records"||g==="outside"?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
- '<label>How long to keep<span class="row2"><select id="kr"><option value="keep">Keep for good</option><option value="hide">Hide from search after</option><option value="delete">Put on the delete list after</option></select><input id="ky" type="number" min="1" value="30" hidden><span id="kyl" hidden>days</span></span></label>'+
- '<p class="sub" id="kwt" hidden></p>'+
- '<div class="line">Adds this line to kinds.yaml:<code id="kp"></code></div>'+
- '<div class="err" id="ke" role="alert"></div><div class="foot"><button type="button" class="btn" id="kx">Cancel</button><button class="btn primary">Add kind</button></div></form>';
- const q=s=>el.querySelector(s);
- const value=()=>({name:q("#kn").value.trim(),describe:q("#kd").value.trim(),group:q("#kg").value,retention:q("#kr").value==="keep"?"keep":{fallback_days:Math.max(1,+q("#ky").value||1),then:q("#kr").value}});
- const sync=()=>{const v=value();q("#ky").hidden=q("#kyl").hidden=v.retention==="keep";q("#kp").textContent=yamlKind(v.name||"name",v);const w=v.name?waiting(v.name):[];q("#kwt").hidden=!w.length;q("#kwt").innerHTML=plural(w.length,"document")+" waiting for this kind will be sorted as it."+(v.retention.then==="delete"?oldWarn(v.retention.fallback_days,w):"")};
- el.querySelector("#kf").oninput=sync;sync();
- let busy=false;
- q("#kf").onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;const v=value(),r=await call("newKind",v);busy=false;if(!r.ok){q("#ke").textContent=r.message;return}
-  K[v.name]={describe:v.describe,retention:v.retention,group:v.group};D.groups[v.group].kinds.push(v.name);if(!G.includes(v.group))G.push(v.group);
-  for(const i of ITEMS.filter(i=>i.inbox&&i.proposed===v.name)){i.inbox=false;i.kind=v.name;i.g=v.group}
-  done(v.name)};
- q("#kx").onclick=cancel;q("#kn").focus();
-}
 function modal(html){layer.innerHTML='<div class="modal" role="dialog" aria-modal="true">'+html+'</div>';layer.hidden=false;return layer.firstChild}
-function openKind(preset){dlg={type:"kind"};kindForm(modal(""),()=>{closeDialog();reload()},closeDialog,typeof preset==="string"?preset:"")}
 
 /* ---------- add link ---------- */
 function openLink(){
@@ -202,8 +180,13 @@ function drawSort(){
  const on=q(".qi.on");if(on)on.scrollIntoView({block:"nearest"});
  if(!el.contains(document.activeElement)){el.tabIndex=-1;el.focus()}
 }
+/** The dialog stays, so the page takes the new kind up itself instead of reloading. */
 function newKindInSort(preset){dlg.form=true;dlg.typed=false;const pane=layer.querySelector(".pane");const d=dlg;
- kindForm(pane,name=>{d.form=false;d.dirty=true;d.queue=d.queue.filter(i=>i.inbox);d.kind=d.queue.length&&d.queue[Math.min(d.cur,d.queue.length-1)].inbox?name:null;d.sel.clear();d.all=false;drawSort()},()=>{d.form=false;drawSort()},preset)}
+ kindForm(pane,null,{preset,cancel:()=>{d.form=false;drawSort()},submit:v=>save(pane,"newKind",v,()=>{
+  K[v.name]={describe:v.describe,retention:v.retention,group:v.group,folder:v.folder||v.name,unit:v.unit,stated:{folder:v.folder,unit:v.unit}};D.groups[v.group].kinds.push(v.name);if(!G.includes(v.group))G.push(v.group);
+  for(const i of ITEMS.filter(i=>i.inbox&&i.proposed===v.name)){i.inbox=false;i.kind=v.name;i.g=v.group}
+  d.form=false;d.dirty=true;
+  d.queue=d.queue.filter(i=>i.inbox);d.kind=d.queue.length&&d.queue[Math.min(d.cur,d.queue.length-1)].inbox?v.name:null;d.sel.clear();d.all=false;drawSort()})})}
 function move(n){dlg.cur=Math.max(0,Math.min(dlg.queue.length-1,n));dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";drawSort()}
 function tick(id,range,n){
  const v=!dlg.sel.has(id);
@@ -214,8 +197,9 @@ function skip(){dlg.skipped++;dlg.sel.clear();if(dlg.cur>=dlg.queue.length-1)toa
 async function saveSort(){
  const kind=dlg.kind||guess();if(!kind)return;
  const d=dlg;if(d.busy)return;d.busy=true;
- const list=targets(),r=await call("sort",{ids:list.map(i=>i.id),kind,title:d.title.trim(),note:d.note.trim(),rule:d.all&&!!rulePattern()});
+ const list=targets(),r=await call("sort",{ids:list.map(i=>i.id),kind,title:d.title.trim(),note:d.note.trim(),rule:d.all&&!!rulePattern(),seen:S.mark});
  d.busy=false;if(!r.ok)return;
+ if(r.mark)S.mark=r.mark;
  if(dlg!==d){reload();return}
  const gone=new Set(list.map(i=>i.id)),before=dlg.queue.slice(0,dlg.cur).filter(i=>!gone.has(i.id)).length;
  dlg.queue=dlg.queue.filter(i=>!gone.has(i.id));dlg.cur=before;dlg.sorted+=list.length;dlg.sel.clear();dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";dlg.dirty=true;dlg.anchor=undefined;
@@ -365,8 +349,6 @@ document.addEventListener("focusout",e=>{const m=held?null:openMenu(),to=e.relat
 $("#drawer").addEventListener("scroll",()=>{const m=openMenu();if(m)placeMenu(m)});
 addEventListener("resize",()=>{const m=openMenu();if(m)placeMenu(m)});
 
-/** The line "New kind" adds, as the catalog writes it. */
-const yamlKind=(name,v)=>name+": { group: "+v.group+", describe: "+JSON.stringify(v.describe)+", retention: "+(v.retention==="keep"?"keep":"{ fallback_days: "+v.retention.fallback_days+", then: "+v.retention.then+" }")+" }";
 /* ---------- keeping itself current ---------- */
 const STALE=5*60*1000;
 const stale=()=>!D.lastScan||Date.now()-Date.parse(D.lastScan.at)>STALE;
@@ -401,11 +383,11 @@ function keepCurrent(){
 /** Puts back what a reload would lose. Runs before the first render. */
 function restore(){
  let s=null;try{s=JSON.parse(sessionStorage.getItem(STATE_KEY));sessionStorage.removeItem(STATE_KEY)}catch(e){}
- if(s)Object.assign(st,{mode:s.mode,when:s.when,q:s.q,sort:s.sort,view:s.view,shown:s.shown,allF:s.allF,projects:new Set(s.projects),kinds:new Set(s.kinds),features:new Set(s.features),off:new Set(s.off),status:new Set(s.status),open:new Set(s.open)});
+ if(s)Object.assign(st,{mode:s.mode,when:s.when,q:s.q,sort:s.sort,view:s.view,shown:s.shown,allF:s.allF,projects:new Set(s.projects),kinds:new Set(s.kinds),features:new Set(s.features),off:new Set(s.off),status:new Set(s.status),open:new Set(s.open),folds:new Set(s.folds)});
  return s}
 /** Runs after the first render: reopen the document, say the confirmation again, offer Undo. */
 function after(s){
- if($("#al")){$("#al").onclick=openLink;$("#ak").onclick=openKind}
+ if($("#al"))$("#al").onclick=openLink;
  keepCurrent();
  if(!s)return;
  scrollTo(0,s.y);if(s.drawer)openItem(s.drawer);
@@ -415,7 +397,7 @@ function after(s){
  const b=document.createElement("button");b.id="undo";b.textContent="Undo";t.classList.add("act");t.appendChild(b);
  clearTimeout(toast.t);toast.t=setTimeout(off,8000);
  b.onclick=async()=>{off();const r=u.also?await call("also",{id:u.id,projects:u.also}):u.features?await call("features",{id:u.id,features:u.features}):await call("edit",{id:u.id,kind:u.kind,proposed:u.proposed||undefined});if(r.ok)reload(u.id)}}
-ACT={openSort,sortingHtml,fileButtons,moreHtml,wireDrawer,restore,after};
+ACT={openSort,wireSettings,sortingHtml,fileButtons,moreHtml,wireDrawer,restore,after};
 /* The dashboard asks before it reloads the whole page, then has this page keep its filters and view as for its own. */
 globalThis.sqHeld=occupied;
 globalThis.sqKeep=()=>keep(null);

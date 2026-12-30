@@ -3,7 +3,11 @@ import path from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addItem, supersede } from "../catalog.js";
+import { runAction } from "../actions.js";
+import { kindsMark } from "../kinds-edit.js";
+import { DEFAULT_KINDS_YAML, kindsFile, loadKinds } from "../kinds.js";
 import { ACTIONS_SCRIPT } from "../page-actions.js";
+import { SETTINGS_ACTIONS } from "../page-settings.js";
 import { PAGE_SCRIPT } from "../page-client.js";
 import { renderPage } from "../page.js";
 import { createWorkspacePanel } from "../panel.js";
@@ -67,6 +71,29 @@ describe("page", () => {
     expect(d.projects).toEqual(["alpha", "demo"]);
     expect(d.kinds.scratch).toMatchObject({ group: "throwaway", retention: { fallback_days: 90, then: "delete" } });
     for (const s of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(() => new vm.Script(s[1])).not.toThrow();
+  });
+
+  it("Settings: carries kinds with folder and unit, rules with their hits, outside folders and the names squadrant needs; only the panel's can change", () => {
+    w.ctx.roots.push({ path: path.join(w.ws, "planner"), project: "alpha", files: [{ match: "*.md", kind: "report" }], listed: true });
+    addItem(w.ctx, w.put("alpha/briefs/a.md"));
+    const panelPage = renderPage(w.ctx, w.ctx.kinds, "panel"), filePage = renderPage(w.ctx, w.ctx.kinds, "file"), d = dataOf(panelPage);
+    expect(d.kinds.spec).toMatchObject({ folder: "specs", unit: "file", stated: { folder: "specs", unit: "file" } });
+    expect(d.settings).toMatchObject({ mark: kindsMark(), named: ["link", "decision", "log", "report", "live-check"], behind: [], roots: [], defaults: { spec: "keep" } });
+    expect(d.settings.rules.find((r: { match: string }) => r.match === "*/briefs/**")).toMatchObject({ kind: "brief", hits: 1 });
+    expect(filePage).toContain("function settingsView");
+    for (const word of ["editKind", "removeKind", "useDefault", "+ New kind</h2>"]) expect(filePage).not.toContain(word);
+    expect(panelPage).not.toContain('id="ak"'); // "+ New kind" is in Settings now
+  });
+
+  it("the kind form shows the line the catalog then writes", () => {
+    const line = vm.runInNewContext(`${/^const kindLine=[\s\S]*?(?=\n\n)/m.exec(SETTINGS_ACTIONS)![0]};kindLine`) as (name: string, v: unknown) => string;
+    fs.writeFileSync(kindsFile(), DEFAULT_KINDS_YAML);
+    for (const [name, v] of [["one", { folder: "", unit: "file", describe: 'Say "x": \\ {y}', group: "after", retention: "keep" }],
+      ["two", { folder: "second", unit: "file-or-folder", describe: "Two", group: "outside", retention: { closed_days: 7, fallback_days: 60, then: "hide", delete_days: 90 } }]] as const) {
+      w.ctx.kinds = loadKinds();
+      expect(runAction(w.ctx, "newKind", { name, ...v, seen: kindsMark() })).toMatchObject({ ok: true });
+      expect(fs.readFileSync(kindsFile(), "utf8").split("\n")).toContain(`  ${line(name, v)}`);
+    }
   });
 
   it("no items and no catalog each say what to run; a kind taken out of the file keeps its documents", () => {

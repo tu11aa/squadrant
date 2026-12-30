@@ -32,7 +32,7 @@ export const STAGING = ".filing-";
 export const CORE_OWNED: ReadonlySet<string> = new Set(["handoff.json", "handoffs", "board.json", "captain-sessions.jsonl", "captain-sessions.jsonl.tmp"]);
 
 export const DEFAULT_KINDS_YAML = `# What the workspace catalog knows about your documents. Yours to edit; squadrant changes it only when you ask, with
-# "squadrant workspace kinds --apply" or a new kind or folder rule in the dashboard. Check your own edit with: squadrant workspace scan --dry-run
+# "squadrant workspace kinds --apply" or in the dashboard's Documents tab. Check your own edit with: squadrant workspace scan --dry-run
 
 # How the dashboard groups kinds. color: a dashboard colour name or a hex colour.
 groups:
@@ -239,7 +239,8 @@ export interface Difference { label: string; entries: { name: string; detail: st
 
 /**
  * What the default kinds have that the file lacks or has differently: kinds, their retention and group, and groups.
- * squadrant never rewrites the file, so this is only shown. What the file adds, and colours and icons, are the operator's own.
+ * squadrant takes none of it over by itself: the operator does, in the Documents tab's settings or in a tidy. What the
+ * file adds, and colours and icons, are the operator's own.
  */
 export function behindDefaults(mine: Kinds): Difference[] {
   const def = parseKinds(DEFAULT_KINDS_YAML, "default kinds");
@@ -252,9 +253,11 @@ export function behindDefaults(mine: Kinds): Difference[] {
     if (!has) noGroup.entries.push({ name, detail: g.label });
     else if (has.label !== g.label) renamed.entries.push({ name, detail: `default: ${g.label}. Yours: ${has.label}` });
   }
+  const homes = new Set(Object.keys(mine.kinds).map((k) => folderOf(mine, k)));
   for (const [name, d] of Object.entries(def.kinds)) {
     const has = own(mine.kinds, name);
     if (!has) {
+      if (homes.has(folderOf(def, name))) continue; // it is there under a name of the operator's
       noKind.entries.push({ name, detail: `${d.describe}. ${keptText(d.retention)}` });
       continue;
     }
@@ -267,7 +270,7 @@ export function behindDefaults(mine: Kinds): Difference[] {
 /** The same in one line, names only; null when the file lacks nothing. */
 export function behindLine(mine: Kinds): string | null {
   const parts = behindDefaults(mine).map((d) => `${d.label.toLowerCase()}: ${d.entries.map((e) => e.name).join(", ")}`);
-  return parts.length ? `kinds.yaml is behind the default kinds — ${parts.join("; ")}. Nothing changes until a workspace-tidy you ask for.` : null;
+  return parts.length ? `kinds.yaml is behind the default kinds — ${parts.join("; ")}. Nothing changes by itself: take them over in the Documents tab under Settings, or ask for a workspace-tidy.` : null;
 }
 
 /** The group of a kind; "Not sorted" for a kind that names none or is no longer in the file. */

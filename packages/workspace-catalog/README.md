@@ -16,9 +16,11 @@ Imports `@squadrant/shared` and `js-yaml`, nothing else from the monorepo.
 | `scan.ts` | the whole disk against the catalog |
 | `retention.ts` | expiry, `reconcile`, `sweep`, `status` |
 | `page.ts`, `page-client.ts`, `panel.ts` | the Documents page and its `DashboardPanel` |
+| `page-settings.ts` | the Settings view of that page, and its dialogs |
 | `actions.ts`, `page-actions.ts` | what the dashboard's page may change, and its dialogs (the page on disk gets none of it) |
 | `preview.ts` | the glance at a file shown in the drawer and the sort dialog |
-| `kinds-change.ts` | changing `kinds.yaml` with its documents: a whole draft, or one added kind or rule |
+| `kinds-change.ts` | changing `kinds.yaml` with its documents: checking a whole draft and putting it in place |
+| `kinds-edit.ts` | the dashboard's changes of `kinds.yaml`: line edits, read again before they count |
 
 The CLI adds the command (`commands/workspace.ts`), the Claude hooks (`lib/workspace-hook.ts`) and the daemon's daily pass (`lib/workspace-tick.ts`).
 
