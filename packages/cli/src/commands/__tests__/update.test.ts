@@ -80,7 +80,7 @@ describe("runUpdate", () => {
     expect(await runUpdate({}, crew)).toBe(1);
     expect(crew.errs.join()).toMatch(/live crew/);
     expect(crew.ran).toEqual([]);
-    const review = deps({ health: async () => [{ ...h("crew", "p", "c1", "alive"), detail: "review" }] });
+    const review = deps({ health: async () => [{ ...h("crew", "p", "c1", "alive"), detail: "review", provider: "claude" }] });
     expect(await runUpdate({}, review)).toBe(0);
     const dev = deps({ modulePath: DEV });
     expect(await runUpdate({}, dev)).toBe(1);
