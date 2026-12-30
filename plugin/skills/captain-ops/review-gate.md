@@ -45,4 +45,4 @@ After a crew task is approved and optionally merged:
 
 ## Live-checking a branch build
 
-Live-check branch builds on a dev daemon: `pnpm build` in the worktree, `eval "$(node dist/index.js dev up)"`, launch/spawn on the throwaway project, then `squadrant dev down`. Never `npm i -g <branch tgz>` + `squadrant heal daemon` (or any production restart) for a branch test: it restarts the daemon every project depends on. See `docs/reference.md` → Dev daemon.
+Live-check branch builds on a dev daemon: `pnpm build` in the worktree, `eval "$(node dist/index.js dev up)"`, launch/spawn on the throwaway project, then `squadrant dev down`. Never `npm i -g <branch tgz>` + `squadrant heal daemon` (or any production restart) for a branch test: it restarts the daemon every project depends on. See `docs/reference.md` → Dev daemon. A live check ends in one `review.html` the operator opens (`squadrant live-check page <folder>`, skill `squadrant:live-check`).

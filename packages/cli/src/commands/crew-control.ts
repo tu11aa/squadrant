@@ -551,7 +551,7 @@ export function addControlPlaneCrewCommands(crew: Command): void {
     .option("--message <m>", "Summary written to resultRef (done), or review summary (review)")
     .option("--question <q>", "Question to surface to captain (blocked)")
     .option("--error <e>", "Error message (failed)")
-    .option("--live-check <path>", "Folder or report of the live check of this work (done, review)")
+    .option("--live-check <path>", "Folder of the live check of this work, with its review.html (squadrant live-check page <folder>) (done, review)")
     .option("--live-check-skipped <reason>", "Why there was no live check; the operator sees it (done, review)")
     .option("--pr-text <file>", "Title (first line) and body for the pull request, when there is none yet (done, review)")
     .option("--task-id <id>", "Explicit task id (codex; overrides SQUADRANT_CREW_TASK_ID env)")

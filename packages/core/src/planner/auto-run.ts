@@ -75,7 +75,7 @@ export function liveCheckCard(g: PlannerGoal, cards: PlannerTask[], project: str
       `Your worktree was cut from ${basesOf(cards)}. First make sure that the work of every card is in it (git fetch, git log). Merge a branch that is missing into your worktree, locally, and say so in the report.`,
       "Then run the product from this worktree, isolated from the one that is in use, the way this project does its live checks (skill squadrant:live-check). Try every \"done when\" line, and what the cards do to each other.",
       "Change no code, push nothing and open no pull request. For each defect you find file a card (look first if there is one) and name it in the report.",
-      "Save the evidence outside the worktree: ask 'squadrant workspace new --kind live-check' for the place. Report finished with it, also when something does not hold: squadrant crew signal done \"<which lines hold, which do not>\" --live-check <folder or report>. When nothing can be run here, say why with --live-check-skipped \"<reason>\".",
+      "Save the evidence outside the worktree: ask 'squadrant workspace new --kind live-check' for the place. Write what you checked to review.json there, one check per \"done when\" line at least, and run 'squadrant live-check page <folder>' (--help shows the format): it makes the review.html the operator opens. Report finished with that folder, also when something does not hold: squadrant crew signal done \"<which lines hold, which do not>\" --live-check <folder>. When nothing can be run here, say why with --live-check-skipped \"<reason>\".",
     ].join("\n"),
   };
 }

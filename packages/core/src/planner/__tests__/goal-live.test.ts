@@ -1,5 +1,5 @@
 // t57: a goal whose cards are done is checked live as a whole, and only a person marks it reached.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerActor } from "@squadrant/shared";
@@ -26,7 +26,7 @@ describe("the live check of the whole goal", () => {
     // It may not say "finished" without having looked.
     await x.up("t3", false);
     await expect(x.act({ type: "report.finished", id: "t3", note: "fine" }, x.cap("t3"))).rejects.toThrow("No live check");
-    const evidence = join(x.dir, "seen"); mkdirSync(evidence);
+    const evidence = join(x.dir, "seen"); mkdirSync(evidence); writeFileSync(join(evidence, "review.html"), "<p>seen</p>");
     await x.act({ type: "report.finished", id: "t3", note: "hello is said, t2 breaks it", liveCheck: evidence }, x.cap("t3"));
     await x.until(() => !!x.run()?.endedAt, "the end of the run");
     expect(x.s.live).toEqual(["t3"]);

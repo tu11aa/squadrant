@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,7 +21,7 @@ function repo(o: { verify?: boolean } = {}) {
   const commit = (cwd = wt, name = "a") => { writeFileSync(join(cwd, name), String(Math.random())); git(cwd, "add", "-A"); git(cwd, "commit", "-qm", name); return git(cwd, "rev-parse", "HEAD"); };
   const evidence = (sha: string, e: object = { green: true }) => { mkdirSync(join(wt, ".squadrant/evidence"), { recursive: true }); writeFileSync(join(wt, `.squadrant/evidence/${sha}.json`), JSON.stringify(e)); };
   const text = join(dir, "pr.md"); writeFileSync(text, "feat: a thing\n\nWhy.\n");
-  const live = join(dir, "live"); mkdirSync(live); writeFileSync(join(live, "log.md"), "ok");
+  const live = join(dir, "live"); mkdirSync(live); writeFileSync(join(live, "review.html"), "<p>ok</p>");
   const s = { pr: undefined as PrFacts | undefined };
   const check = (claim: PlannerClaim = { liveCheck: live, prText: text }, more: Partial<FinishInput> = {}) =>
     checkFinished({ cwd: wt, root, child: false, claim, policy: "warn", workflow: true, prOf: async () => s.pr, now: 1, ...more });
@@ -40,6 +40,28 @@ describe("the check on finished work", () => {
     expect(await r.check({ noLiveCheck: "nothing runs here" }, { checksGoal: true })).toMatchObject({ code: false, noLiveCheck: "nothing runs here" });
     await expect(r.check({}, { checksGoal: true })).rejects.toThrow("No live check");
     await expect(r.check({ liveCheck: "/nowhere" }, { checksGoal: true })).rejects.toThrow("/nowhere does not exist");
+  });
+  it("takes a live check only with the one page the operator reviews, for a card and for a whole goal (t100)", async () => {
+    const r = repo(); r.commit();
+    const file = (name: string, text: string) => { const p = join(r.dir, name); mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, text); return p; };
+    const template = join(__dirname, "../../../../../plugin/skills/live-check/templates/review.html");
+    file("bare/log.md", "ok"); file("sample/review.html", readFileSync(template, "utf-8"));
+    file("stale/review.html", "<p>ok</p>"); file("stale/review.json", "{}");
+    utimesSync(join(r.dir, "stale/review.html"), 1000, 1000);
+    for (const more of [{}, { checksGoal: true }]) {
+      const says = (path: string) => r.check({ liveCheck: path, prText: r.text }, more).then(() => "taken", (e: Error) => e.message);
+      const bare = join(r.dir, "bare");
+      expect(await says(bare)).toContain(`No review page: ${bare} has no review.html. Write what was checked to ${bare}/review.json`);
+      expect(await says(bare)).toContain(`squadrant live-check page ${bare}'`);
+      expect(await says(join(bare, "log.md"))).toContain(`log.md is no page. Write what was checked to ${bare}/review.json`);
+      expect(await says(join(r.dir, "sample"))).toContain("The review page is the unfilled sample");
+      expect(await says(template)).toContain("The review page is the unfilled sample");
+      expect(await says(join(r.dir, "stale"))).toContain("The review page is older than what was checked");
+      expect(await says(r.live)).toBe("taken");
+      expect(await says(file("one.html", "<p>ok</p>"))).toBe("taken");
+    }
+    const e = await r.check({ liveCheck: join(r.dir, "bare"), prText: r.text }).catch((x: Error) => x);
+    expect(whatHappened(e as Error)).toEqual({ said: ["No review page"] });
   });
   it("says what it found for work that is all there", async () => {
     const r = repo({ verify: true });
@@ -83,7 +105,11 @@ describe("the check on finished work", () => {
   it("marks a live check from before the last commit", async () => {
     const r = repo(); r.commit();
     const old = new Date(Date.now() - 3_600_000);
-    utimesSync(join(r.live, "log.md"), old, old); utimesSync(r.live, old, old);
+    utimesSync(join(r.live, "review.html"), old, old); utimesSync(r.live, old, old);
+    expect((await r.check()).liveCheckOlder).toBe(true);
+    // Only the page made again from an old review.json is no new check.
+    writeFileSync(join(r.live, "review.json"), "{}"); utimesSync(join(r.live, "review.json"), old, old);
+    writeFileSync(join(r.live, "review.html"), "<p>again</p>");
     expect((await r.check()).liveCheckOlder).toBe(true);
     writeFileSync(join(r.live, "log.md"), "again");
     expect((await r.check()).liveCheckOlder).toBeUndefined();
