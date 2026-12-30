@@ -1,7 +1,7 @@
 // GET /panel/<id>[/] returns the panel's page(); GET /panel/<id>/<path> returns
 // its get(); POST /panel/<id>/act runs its act(). Every call runs behind the guard.
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
-import type { DashboardPanel, PanelActResult } from "@squadrant/shared";
+import { changeHeavy, loadConfig, saveConfig, type DashboardPanel, type PanelActResult } from "@squadrant/shared";
 import { panelFailed, takePageFault, withFaults } from "./page-faults.js";
 import { errorPage, errorStatus, errorText, guard, withTheme } from "./panels.js";
 
@@ -120,6 +120,25 @@ export async function servePageFault(req: IncomingMessage, res: ServerResponse):
   if (no) { req.resume(); res.writeHead(no[0]).end(); return; }
   const body = await readBody(req, 16 * 1024);
   res.writeHead(body !== null && takePageFault(body) ? 204 : 400).end();
+}
+
+/** POST /slots: a change of the test slots' settings, from the box in System > Live. True when it was saved. */
+export async function serveSlotsChange(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const answer = (status: number, message: string) => { send(res, status, "application/json", JSON.stringify({ ok: status === 200, message })); return status === 200; };
+  const no = foreign(req);
+  if (no) { req.resume(); return answer(...no); }
+  const body = await readBody(req, 16 * 1024);
+  try {
+    const change = JSON.parse(body ?? "null") as Record<string, unknown> | null;
+    if (typeof change !== "object" || change === null) return answer(400, "That is not a change.");
+    const config = loadConfig();
+    changeHeavy(config, change);
+    saveConfig(config);
+  } catch (e) {
+    // harmless: told to the person in the box; a config that cannot be read or saved was reported where that happened
+    return answer(400, (e as Error).message);
+  }
+  return answer(200, "Saved.");
 }
 
 /**

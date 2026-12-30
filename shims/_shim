@@ -1,0 +1,41 @@
+#!/bin/sh
+# Stands in front of pnpm, npm, npx, yarn, vitest and tsc in squadrant's sessions
+# (links to this file, made by the runtime sync). A heavy command goes through the
+# test slots (slot.mjs); everything else, and everything when slot.mjs cannot run,
+# goes straight to the real tool.
+name=${0##*/}
+here=${0%/*}
+
+# The real tool: the first one on PATH that is not in a folder like this one.
+real=
+set -f
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  [ -e "$dir/_shim" ] && continue
+  if [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
+    real=$dir/$name
+    break
+  fi
+done
+IFS=$old_ifs
+set +f
+if [ -z "$real" ]; then
+  echo "$name: command not found" >&2
+  exit 127
+fi
+
+if [ -n "$SQUADRANT_SLOT" ]; then
+  if [ "$name" = pnpm ]; then
+    export npm_config_workspace_concurrency="${npm_config_workspace_concurrency:-2}"
+  fi
+  exec "$real" "$@"
+fi
+
+node "$here/slot.mjs" --check "$name" "$@" </dev/null >/dev/null 2>&1
+case $? in
+  0) ;;
+  10) exec node "$here/slot.mjs" --shim "$name" -- "$real" "$@" ;;
+  *) echo "[squadrant] the test slots do not work here; running $name without one." >&2 ;;
+esac
+exec "$real" "$@"
