@@ -22,13 +22,10 @@ describe("crew lifecycle events (daemon → captain; frameEntry, delivery loop)"
   it.each<[string, MailboxEntry["kind"], string, string]>([
     ["done", "task.done", `CREW DONE ${tag}: merged`, `${D} → done · ${T}`],
     ["blocked", "task.blocked", `CREW BLOCKED ${tag}: which db?`, `${D} → blocked · ${T}`],
-    ["blocked reminder", "task.blocked", `CREW BLOCKED REMINDER ${tag}: still blocked ~30min`, `${D} → blocked reminder · ${T}`],
     ["review", "task.review", `CREW REVIEW ${tag}: ready`, `${D} → review · ${T}`],
     ["failed", "task.failed", `CREW FAILED ${tag}: boom`, `${D} → failed · ${T}`],
     ["turn failed", "task.turn.failed", `CREW TURN FAILED ${tag}: API error`, `${D} → turn failed · ${T}`],
     ["idle", "task.turn.completed", `CREW IDLE ${tag}: turn ended, awaiting your reply.`, `${D} → idle · ${T}`],
-    ["stalled", "task.progress", `CREW STALLED ${tag}: no heartbeat`, `${D} → stalled · ${T}`],
-    ["quiet", "task.progress", `CREW QUIET ${tag}: working ~12min`, `${D} → quiet · ${T}`],
     ["timeout", "task.failed", `CREW TIMEOUT ${tag}: wall-clock exceeded 6h`, `${D} → timeout · ${T}`],
     ["held-long", "task.progress", `CREW HELD-LONG ${tag} — held 3h. Ask the operator`, `${D} → held-long · ${T}`],
     ["digest", "task.progress", `CREW DIGEST ${tag}: 3 updates`, `${D} → digest · ${T}`],

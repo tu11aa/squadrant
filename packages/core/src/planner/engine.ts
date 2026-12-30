@@ -1756,7 +1756,9 @@ export function createPlannerEngine(deps: EngineDeps) {
       const resume = (message: string) => { taskAction(t, { type: "task.resume", id, message }, PATROL, effects); };
       const did = (what: string) => save(t, "patrol.repaired", `Patrol: ${what}`, PATROL);
       if (cause === "no-report" || cause === "silent") {
-        message(t, "nudge", "patrol", ASK_AGAIN(id));
+        const asked = childrenOf(t).filter((c) => !hasEnded(c) && c.question?.for === "captain");
+        const open = asked.map((c) => `Your crew on ${c.id} "${c.title}" waits for your answer: ${c.question!.text}\nAnswer it with crew_send, or pass it to the operator with report.pass-up.\n`);
+        message(t, "nudge", "patrol", open.join("") + ASK_AGAIN(id));
         t.nudge = { at: deps.now() };
         did("asked its session for the missing report");
       } else if (cause === "session-gone") {

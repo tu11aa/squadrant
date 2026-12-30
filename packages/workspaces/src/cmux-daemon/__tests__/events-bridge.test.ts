@@ -373,7 +373,7 @@ describe("working-hook run-state suppresses false-stall (#292)", () => {
   it("a quiet crew past budget with no tool in flight is NOT stalled by the watchdog (#354)", () => {
     const now = 100_000; // 100s since the last heartbeat at t=0, budget 60s
     // Post-#354 the watchdog never flips a quiet interactive crew to awaiting-input;
-    // a deep-thinking turn stays working (the sweep surfaces CREW QUIET instead).
+    // a deep-thinking turn stays working.
     expect(evaluateStall(workingCrew(0), now)).toBeNull();
   });
 

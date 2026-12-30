@@ -475,6 +475,16 @@ describe("questions", () => {
     expect(x.store.events("alpha", { task: "t2" }).at(-1)).toMatchObject({ kind: "question.answered", by: { role: "captain" } });
   });
 
+  it("a patrol asks the captain again, naming the crew and the question; an answered one is not named", () => {
+    const x = split(); x.ask("Which table?");
+    x.engine.internal.repair("alpha", "t1", "no-report");
+    expect(x.get("t1").messages.at(-1)).toMatchObject({ kind: "nudge", from: "patrol", text: expect.stringMatching(/^Your crew on t2 "Child" waits for your answer: Which table\?\nAnswer it with crew_send, or pass it to the operator with report\.pass-up\.\nA patrol found/) });
+    x.w.now += 1000;
+    x.engine.internal.captainSent("alpha", "t2", "orders", captain("t1"));
+    x.engine.internal.repair("alpha", "t1", "no-report");
+    expect(x.get("t1").messages.at(-1)?.text).toMatch(/^A patrol found/);
+  });
+
   it("a question passed up waits for the operator, and the captain cannot answer it alone", () => {
     const x = split(); x.ask("Drop the column?");
     x.act({ type: "report.pass-up", id: "t2", note: "I would keep it" }, captain("t1"));

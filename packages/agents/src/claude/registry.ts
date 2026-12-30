@@ -81,7 +81,7 @@ export function parseRegistryDir(
  *
  * Three guards, each of which manufactures a new class of false signal if omitted:
  *   1. `alive` (caller's kill(pid,0)) — a crashed session's status is frozen and
- *      looks fresh forever. This is today's phantom CREW STALLED, relocated.
+ *      looks fresh forever. This is today's phantom stall, relocated.
  *   2. `statusUpdatedAt` becomes `at`, so reduceLifecycle can reject a stale read.
  *   3. Absence ≠ idle. No status field ⇒ "unknown".
  */

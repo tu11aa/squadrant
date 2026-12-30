@@ -87,56 +87,14 @@ describe("squadrantd push notifications (#109)", () => {
     expect(n.calls[0]?.message).toContain("boom: subprocess crashed");
   });
 
-  it("HEADLESS stall (from sweep) triggers CREW STALLED with budget", async () => {
-    const store = createStore(dir);
-    store.put(rec("task-stall-1", { mode: "headless", state: "working", lastHeartbeat: 0, heartbeatBudgetMs: 250 }));
-    const n = fakeNotify();
-    const d = createDaemon({ store, now: () => 5000, notify: n.notify });
-    await d.sweep();
-    expect(store.get("p", "task-stall-1")?.state).toBe("stalled");
-    expect(n.calls).toHaveLength(1);
-    expect(n.calls[0]?.message).toMatch(/^CREW STALLED \[claude\/task-sta/);
-    expect(n.calls[0]?.message).toMatch(/no heartbeat/i);
-  });
-
-  it("INTERACTIVE quiet (from sweep) triggers exactly one CREW QUIET notify, stays working (#354)", async () => {
-    const store = createStore(dir);
-    // rec() defaults to mode: "interactive"; no pendingTool → alive-thinking path.
-    // firstTurnConfirmedAt set: this crew received its task and is quietly thinking (#466).
-    store.put(rec("task-idle-1", { state: "working", lastHeartbeat: 0, heartbeatBudgetMs: 250, firstTurnConfirmedAt: 1 }));
-    const n = fakeNotify();
-    const d = createDaemon({ store, now: () => 5000, notify: n.notify });
-    await d.sweep();
-    // Stays working — a quiet thinking turn is NOT awaiting-input (that lie is gone).
-    expect(store.get("p", "task-idle-1")?.state).toBe("working");
-    expect(n.calls).toHaveLength(1);
-    expect(n.calls[0]?.message).toMatch(/^CREW QUIET \[claude\/task-idl/);
-    expect(n.calls[0]?.message).not.toMatch(/stall/i);              // not a failure
-    expect(n.calls[0]?.message).not.toMatch(/awaiting your input/i); // not idle/turn-end
-    expect(n.calls[0]?.message).toMatch(/deep thinking/i);
-  });
-
-  it("CREW QUIET fires once per quiet episode across repeated sweeps → no storm (#354)", async () => {
-    const store = createStore(dir);
-    store.put(rec("task-idle-2", { state: "working", lastHeartbeat: 0, heartbeatBudgetMs: 250, firstTurnConfirmedAt: 1 }));
-    const n = fakeNotify();
-    const d = createDaemon({ store, now: () => 5000, notify: n.notify });
-    await d.sweep(); // quiet → one CREW QUIET
-    await d.sweep(); // same liveness episode → debounced, no re-notify
-    await d.sweep();
-    expect(store.get("p", "task-idle-2")?.state).toBe("working");
-    expect(n.calls).toHaveLength(1);
-  });
-
   it("awaiting-input + task.started (captain resumes) → working, no extra notify", async () => {
     const store = createStore(dir);
-    store.put(rec("task-idle-3", { state: "working", lastHeartbeat: 0, heartbeatBudgetMs: 250, firstTurnConfirmedAt: 1 }));
+    store.put(rec("task-idle-3", { state: "awaiting-input", lastHeartbeat: 0, heartbeatBudgetMs: 250, firstTurnConfirmedAt: 1 }));
     const n = fakeNotify();
     const d = createDaemon({ store, now: () => 5000, notify: n.notify });
-    await d.sweep(); // → awaiting-input, push #1 (CREW IDLE)
     await d.handle({ kind: "event", project: "p", event: { type: "task.started", id: "task-idle-3" } });
     expect(store.get("p", "task-idle-3")?.state).toBe("working");
-    expect(n.calls).toHaveLength(1); // working is not an attention state → no extra push
+    expect(n.calls).toHaveLength(0); // working is not an attention state
   });
 
   it("redundant terminal event does NOT re-notify (state-change guard)", async () => {

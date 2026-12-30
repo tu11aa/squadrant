@@ -24,14 +24,14 @@ describe("evaluateStall", () => {
   it("working INTERACTIVE past budget with NO tool in flight → null (alive-thinking, #354)", () => {
     // A quiet interactive crew with no tool in flight is deep-thinking, not
     // stalled and NOT awaiting-input (the turn never ended). evaluateStall stays
-    // out of it; the daemon sweep surfaces CREW QUIET instead. This replaces the
+    // out of it; the board shows it as working. This replaces the
     // old wall-clock → 'awaiting-input' flip that produced the false CREW IDLE.
     expect(evaluateStall(rec({ mode: "interactive" }), 6001)).toBeNull();
   });
 
   it("working INTERACTIVE with a hung tool past tool-stall budget → stalled (#354)", () => {
     // A PreToolUse with no matching PostToolUse, outstanding past the tool-stall
-    // budget, is a hung tool call — recoverable CREW STALLED, named by tool.
+    // budget, is a hung tool call — recoverable, marked stalled.
     const out = evaluateStall(rec({ mode: "interactive", pendingTool: { name: "Bash", since: 0 } }), 11 * 60_000);
     expect(out?.state).toBe("stalled");
     expect(out?.lastEvent).toBe("watchdog.tool-stall");
@@ -86,7 +86,7 @@ describe("evaluateStall", () => {
 
   it("working INTERACTIVE with a stale pendingTool and NO recorded turn-completed → still stalled as before (#542)", () => {
     // No Stop was ever observed for this tool window — a genuinely hung tool
-    // call must still surface as CREW STALLED, unchanged from pre-#542 behavior.
+    // call must still be marked stalled, unchanged from pre-#542 behavior.
     const out = evaluateStall(
       rec({ mode: "interactive", pendingTool: { name: "Bash", since: 0 }, lastEvent: "task.progress" }),
       11 * 60_000,
@@ -128,7 +128,7 @@ describe("recoverStall", () => {
 describe("idle interactive = warn-don't-autofail (spec §4.8, #90 slice; #354 degradation)", () => {
   // #90's intent ("warn-don't-autofail") was that an idle interactive task must
   // remain answerable, never auto-failed. Post-#354 a quiet interactive crew
-  // with no tool in flight stays `working` (CREW QUIET) — strictly more
+  // with no tool in flight stays `working` — strictly more
   // answerable than the old 'awaiting-input' flip, and certainly never failed.
   // codex/opencode have no PreToolUse feed, so they never set pendingTool and so
   // always take this Tier-A (QUIET-only) path — the clean degradation.
@@ -144,7 +144,7 @@ describe("idle interactive = warn-don't-autofail (spec §4.8, #90 slice; #354 de
 
   it("a quiet interactive task (no tool in flight) is never stalled/failed by the watchdog (#354)", () => {
     const out = evaluateStall(rec(), 100_000);
-    expect(out).toBeNull(); // stays working — the sweep emits CREW QUIET, not a state change
+    expect(out).toBeNull(); // stays working
   });
 
   it("the watchdog never re-stalls and recoverStall ignores a working task", () => {

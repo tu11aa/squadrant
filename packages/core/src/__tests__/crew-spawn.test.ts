@@ -2370,7 +2370,7 @@ describe("runCrewClose", () => {
 
   // ── #513: same-name respawn zombie regression ────────────────────────────
   // Repro: spawn cv-qa (opencode) -> close IMMEDIATELY -> respawn cv-qa
-  // (claude). The daemon later fires a false CREW STALLED for the CLOSED
+  // (claude). The daemon later fires a false stall for the CLOSED
   // opencode task because close's single listTasks() snapshot missed the
   // record (registration race) and/or a stale same-name record survives
   // uncancelled once a second one exists.

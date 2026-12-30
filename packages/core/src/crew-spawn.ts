@@ -1471,7 +1471,7 @@ export async function runCrewClose(
     // #513: a name can match more than one record (e.g. an orphaned record
     // left by a prior close that raced dispatch, followed by a same-name
     // respawn). Terminalize every non-terminal match so none linger to fire
-    // a phantom CREW STALLED/IDLE later. Reap/worktree cleanup below anchors
+    // a phantom stall/IDLE later. Reap/worktree cleanup below anchors
     // on the most-recently-dispatched match — the one the live pane belongs to.
     const primary = pickMostRecentTask(matches);
     taskId = primary.id;

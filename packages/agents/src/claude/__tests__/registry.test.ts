@@ -84,7 +84,7 @@ describe("toLifecycleSnapshot — the three mandatory guards", () => {
 
   it("guard 1: a dead pid reports alive:false and state unknown, not its frozen status", () => {
     // A crashed session's last status is frozen and looks fresh forever. This is
-    // the exact mechanism behind today's phantom CREW STALLED.
+    // the exact mechanism behind today's phantom stall.
     const snap = toLifecycleSnapshot(entry({ status: "busy" }), "t1", false, NOW);
     expect(snap.alive).toBe(false);
     expect(snap.state).toBe("unknown");

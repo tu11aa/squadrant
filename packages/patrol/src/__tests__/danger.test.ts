@@ -38,6 +38,12 @@ describe("the dangerous list", () => {
     expect(rules(file("packages/patrol/src/page-client.ts"), file("packages/patrol/src/sources.ts"))).toEqual([]);
   });
 
+  it("knows what moved in with heal: what it does restarts the daemon, how health is read and shown decides nothing", () => {
+    for (const n of ["health", "health-view", "status-observer", "exit-marker", "down-notice", "probe-error"]) expect(rules(file(`packages/patrol/src/${n}.ts`)), n).toEqual([]);
+    // The sleep clock says when a crew may be cancelled.
+    expect(rules(file("packages/patrol/src/suspensions.ts"))).toEqual([2]);
+  });
+
   it.each([
     [1, "packages/shared/src/config.ts"], [1, "packages/cli/src/commands/projects.ts"], [1, "packages/core/src/planner/store.ts"], [1, "packages/core/src/knowledge/migrate.ts"], [1, "packages/workspace-catalog/src/store.ts"],
     [1, "packages/workspaces/src/native-hooks/native-hook-source.ts"],
@@ -56,7 +62,7 @@ describe("the dangerous list", () => {
     const own: [number, string][] = [
       ...["fault-card", "fault-gate", "engine", "runtime", "requests", "review", "finish-check", "workflow"].map((n): [number, string] => [2, `packages/core/src/planner/${n}.ts`]),
       ...["core/src/planner/heal", "core/src/planner/patrol-run", "core/src/daemon/start", "core/src/daemon/server", "core/src/daemon/planner", "shared/src/patrol", "cli/src/squadrantd", "cli/src/lib/planner-host", "cli/src/lib/patrol-actions",
-        "patrol/src/danger", "patrol/src/clean", "patrol/src/queue", "patrol/src/heals", "patrol/src/heal-brief", "patrol/src/rules", "patrol/src/faults", "patrol/src/run", "patrol/src/keep"].map((n): [number, string] => [3, `packages/${n}.ts`]),
+        "patrol/src/danger", "patrol/src/clean", "patrol/src/queue", "patrol/src/heals", "patrol/src/heal-brief", "patrol/src/heal-command", "cli/src/commands/heal", "patrol/src/rules", "patrol/src/faults", "patrol/src/run", "patrol/src/keep"].map((n): [number, string] => [3, `packages/${n}.ts`]),
     ];
     for (const [rule, path] of own) {
       expect(existsSync(join(root, path)), path).toBe(true);

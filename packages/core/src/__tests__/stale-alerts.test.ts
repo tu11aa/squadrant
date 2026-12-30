@@ -1,5 +1,5 @@
-// Stale/false crew alerts: #997 (blocked re-nudge for a terminal task), #1112 (CREW TIMEOUT
-// cancels a live crew), #961 (stale pendingMonitor/pendingTool → false CREW STALLED).
+// Stale/false crew alerts: #997 (a blocked reminder for a terminal task), #1112 (CREW TIMEOUT
+// cancels a live crew), #961 (stale pendingMonitor/pendingTool → a false stall).
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,44 +31,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 type Call = { message: string; event: ControlEvent; record: TaskRecord };
 
-describe("#997 blocked re-nudge never targets a terminal task", () => {
-  for (const state of ["cancelled", "done", "failed"] as const) {
-    it(`a ${state} task that still carries its question generates no reminder`, async () => {
-      const store = createStore(dir);
-      store.put(rec("t", { state, question: "Do you want to proceed?", lastHeartbeat: 0 }));
-      const calls: Call[] = [];
-      const d = createDaemon({ store, now: () => 2 * HOUR, blockedRenudgeMs: 30 * MIN, notify: async (a) => { calls.push(a); } });
-      await d.sweep();
-      expect(calls.filter((c) => /REMINDER/.test(c.message))).toEqual([]);
-    });
-  }
-
-  it("a daemon restart does not send a second reminder for the same blocked episode", async () => {
-    const store = createStore(dir);
-    store.put(rec("t", { state: "blocked", question: "Do you want to proceed?", lastHeartbeat: 0 }));
-    const calls: Call[] = [];
-    const notify = async (a: Call) => { calls.push(a); };
-    await createDaemon({ store, now: () => 31 * MIN, blockedRenudgeMs: 30 * MIN, notify }).sweep();
-    expect(calls).toHaveLength(1);
-    // A new daemon instance over the same store (restart) — same question, same episode.
-    await createDaemon({ store: createStore(dir), now: () => 2 * 24 * HOUR, blockedRenudgeMs: 30 * MIN, notify }).sweep();
-    expect(calls).toHaveLength(1);
-  });
-
-  it("a new blocked episode after the restart is reminded again", async () => {
-    const store = createStore(dir);
-    store.put(rec("t", { state: "blocked", question: "q?", lastHeartbeat: 0 }));
-    const calls: Call[] = [];
-    const clock = { t: 31 * MIN };
-    const d = createDaemon({ store, now: () => clock.t, blockedRenudgeMs: 30 * MIN, notify: async (a) => { calls.push(a); } });
-    await d.sweep();
-    await d.handle({ kind: "event", project: "p", event: { type: "task.started", id: "t" } });
-    await d.handle({ kind: "event", project: "p", event: { type: "task.blocked", id: "t", reason: "x", question: "q?" } });
-    clock.t += 31 * MIN;
-    await createDaemon({ store: createStore(dir), now: () => clock.t, blockedRenudgeMs: 30 * MIN, notify: async (a) => { calls.push(a); } }).sweep();
-    expect(calls.filter((c) => /REMINDER/.test(c.message))).toHaveLength(2);
-  });
-
+// The sweep sends no reminder any more; one from an older daemon can still be in a mailbox.
+describe("#997 a queued blocked reminder never reaches the captain once it is moot", () => {
   function entry(seq: number, kind: string, payload: Record<string, unknown>, message: string): MailboxEntry {
     return { seq, ts: new Date(0).toISOString(), kind, taskId: "t", payload, message } as MailboxEntry;
   }
@@ -95,43 +59,22 @@ describe("#997 blocked re-nudge never targets a terminal task", () => {
   });
 });
 
-describe("#1112 task-timeout never cancels a live crew (spec D11: CREW OVERTIME)", () => {
+describe("#1112 task-timeout never cancels a live crew (spec D11)", () => {
   const over = (o: Partial<TaskRecord> = {}) => rec("t", { name: "c1", createdAt: 0, workingStretchStartedAt: 0, lastHeartbeat: 9 * HOUR, firstTurnConfirmedAt: 1, ...o });
 
   for (const liveness of ["alive", "unknown"] as const) {
-    it(`surface ${liveness}: notifies CREW OVERTIME, leaves the crew working, once per stretch even across a restart`, async () => {
+    it(`surface ${liveness}: leaves the crew working and says nothing; its done signal still lands`, async () => {
       const store = createStore(dir);
       store.put(over());
       const calls: Call[] = [];
-      const deps = { now: () => 9 * HOUR, taskTimeoutMs: 8 * HOUR, isSurfaceAlive: async () => liveness, notify: async (a: Call) => { calls.push(a); } };
-      const d = createDaemon({ store, ...deps });
+      const d = createDaemon({ store, now: () => 9 * HOUR, taskTimeoutMs: 8 * HOUR, isSurfaceAlive: async () => liveness, notify: async (a: Call) => { calls.push(a); } });
       await d.sweep();
-      expect(calls).toHaveLength(1);
-      expect(calls[0].event.type).toBe("task.overtime");
-      expect(calls[0].message).toMatch(/CREW OVERTIME/);
-      expect(calls[0].message).toMatch(/not cancelled/);
+      expect(calls).toEqual([]);
       expect(store.get("p", "t")?.state).toBe("working");
-      await d.sweep();
-      await createDaemon({ store: createStore(dir), ...deps }).sweep();
-      expect(calls.map((c) => c.event.type)).toEqual(["task.overtime"]);
-      // The crew can still finish: its done signal lands.
       const r = await d.handle({ kind: "event", project: "p", event: { type: "task.done", id: "t", resultRef: "" } });
       expect((r as TaskRecord).state).toBe("done");
     });
   }
-
-  it("a new working stretch past the ceiling notifies again", async () => {
-    const store = createStore(dir);
-    store.put(over());
-    const calls: Call[] = [];
-    const clock = { t: 9 * HOUR };
-    const d = createDaemon({ store, now: () => clock.t, taskTimeoutMs: 8 * HOUR, isSurfaceAlive: async () => "alive", notify: async (a) => { calls.push(a); } });
-    await d.sweep();
-    await d.handle({ kind: "event", project: "p", event: { type: "task.started", id: "t" } });
-    clock.t += 9 * HOUR;
-    await d.sweep();
-    expect(calls.filter((c) => c.event.type === "task.overtime")).toHaveLength(2);
-  });
 
   it("a crew whose surface is provably gone is still cancelled silently (#457)", async () => {
     const store = createStore(dir);
@@ -186,19 +129,18 @@ describe("#961 stale pendingMonitor / pendingTool", () => {
     expect(out?.pendingMonitor).toBeUndefined();
   });
 
-  it("sweep: an expired Monitor raises no CREW STALLED, and a later progress event does not re-stall", async () => {
+  it("sweep: an expired Monitor does not stall the crew, and a later progress event does not re-stall", async () => {
     const store = createStore(dir);
     const t0 = 10 * HOUR;
     store.put(rec("t", { name: "c1", pendingMonitor: { since: t0 - 62 * MIN }, lastHeartbeat: t0 - 62 * MIN, firstTurnConfirmedAt: 1, workingStretchStartedAt: t0 - 62 * MIN }));
-    const calls: Call[] = [];
     const clock = { t: t0 };
-    const d = createDaemon({ store, now: () => clock.t, notify: async (a) => { calls.push(a); } });
+    const d = createDaemon({ store, now: () => clock.t });
     await d.sweep();
     expect(store.get("p", "t")?.pendingMonitor).toBeUndefined();
     expect(store.get("p", "t")?.state).toBe("working");
     await d.handle({ kind: "event", project: "p", event: { type: "task.progress", id: "t", note: "posttooluse" } });
     clock.t += 30_000;
     await d.sweep();
-    expect(calls.filter((c) => c.event.type === "task.stalled")).toEqual([]);
+    expect(store.get("p", "t")?.state).toBe("working");
   });
 });

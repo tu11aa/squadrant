@@ -1,6 +1,6 @@
 // #890: when captain delivery recovers (reconnect, relaunch, unstick) the
 // pending mailbox backlog used to replay one entry at a time, in seq order, as
-// if every event were fresh — hours-old CREW QUIET/IDLE/REVIEW for a crew that
+// if every event were fresh — hours-old CREW IDLE/REVIEW for a crew that
 // had since finished, an obsolete DELIVERY STUCK alert, an old CREW DONE.
 // coalesceBacklog looks at the whole pending backlog at once and decides, per
 // entry, whether it still says something true:
@@ -9,7 +9,8 @@
 //   - entries for a task that has since gone terminal are annotated (or, for
 //     pure transients, dropped);
 //   - entries older than STALE_ALERT_THRESHOLD_MS carry `payload.stale` (header field `stale: <age>`);
-//   - a blocked reminder (#997) for a task no longer blocked is dropped;
+//   - a blocked reminder (#997, left by a daemon from before Patrol took hangs over)
+//     for a task no longer blocked is dropped;
 //   - daemon DELIVERY STUCK self-alerts are dropped: the loop only reaches one
 //     after the entry it was about has been acked, so it is no longer true.
 // Must-deliver kinds (#474/#531) are never dropped — at most annotated.

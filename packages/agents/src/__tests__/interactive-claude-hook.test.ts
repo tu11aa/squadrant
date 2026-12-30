@@ -28,7 +28,7 @@ describe("mapClaudeHookToEvent", () => {
   });
 
   // PostToolUse fires after every tool call MID-turn, so it keeps the
-  // heartbeat fresh during long working turns (fixes false CREW STALLED).
+  // heartbeat fresh during long working turns (fixes false stall).
   // It must map to liveness, never a terminal state.
   it("maps PostToolUse → task.progress with note 'posttooluse' (mid-turn liveness, NOT terminal)", () => {
     const ev = mapClaudeHookToEvent("PostToolUse", { tool_name: "Bash" }, TID);
