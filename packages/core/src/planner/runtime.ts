@@ -1324,7 +1324,11 @@ export function createPlanner(deps: PlannerDeps) {
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
       const parent = parentOf(t);
-      return { task: t, brief: taskBrief(t, { local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
+      // The same facts as `checkWork`, so that the brief asks for what the gate will.
+      let prText = !t.checksGoal;
+      try { const w = loadWorkflow(deps.docsRoot, t.project); prText &&= !!w?.pre?.length || !!w?.steps.length; } catch { /* harmless: the gate wants the text then too */ }
+      const alone = (t.setup?.as ?? t.holder?.role) !== "captain" && !(parent && !hasEnded(parent));
+      return { task: t, brief: taskBrief(t, { ...(alone ? { alone: { prText } } : {}), local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
     crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
       internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
