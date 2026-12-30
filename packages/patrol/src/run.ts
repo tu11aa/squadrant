@@ -150,7 +150,8 @@ export async function runPatrol(d: RunDeps, o: { now?: boolean } = {}): Promise<
 async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
   const started = d.now();
   const was = readRunState(d.stateRoot);
-  const asked = d.online().catch(() => /* harmless: when nobody can say, it counts as online */ true);
+  const ask = () => d.online().catch(() => /* harmless: when nobody can say, it counts as online */ true);
+  let asked = ask();
   const faults = createFaults(d.stateRoot);
   const did: string[] = [];
   let found = 0;
@@ -206,6 +207,8 @@ async function run(d: RunDeps, o: { now?: boolean }): Promise<RunResult> {
         await part("take the last update back", async () => { taken = await d.daemon.takeBack(says); });
         if (taken) {
           did.push("took the last update back");
+          // The swap and the restart held this process up, so the answer from before may only have come too late.
+          asked = ask();
           // One problem, one healer: the fault of the update has both versions.
           if (taken.answers) faults.repaired(f.id, "took the last update back", d.now());
           add({ area: "update", what: `an update was taken back: ${says}`, first: true }, d.now(), [`${taken.bad} was installed, ${taken.back} is back`]);

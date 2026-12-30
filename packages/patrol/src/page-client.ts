@@ -94,7 +94,7 @@ function draw(){
  $('bar').hidden=!faults;
  var key=S.when+'|'+(S.when==='range');if(drawn.barKey!==key){drawn.barKey=key;drawn.bar=undefined;put('bar',barHtml());}
  $('says').textContent=says();
- if(!faults){if(drawn.view!=='settings'){drawn.view='settings';drawn.list=undefined;}if(!$('list').contains(document.activeElement))put('list',settingsHtml(st));return;}
+ if(!faults){if(drawn.view!=='settings'){drawn.view='settings';drawn.list=undefined;}var ae=document.activeElement,held=ae&&$('list').contains(ae),sw=held&&ae.hasAttribute('data-updates');if((!held||ae.tagName!=='INPUT')&&put('list',settingsHtml(st))&&sw)document.querySelector('.kv [data-updates]').focus();return;}
  drawn.view='faults';
  put('list',(st.on?'':'<div class="offb">Patrol is off. Faults are not collected, repaired or healed. What was collected stays.</div>')+listHtml());
 }

@@ -320,7 +320,13 @@ describe("the installed build", () => {
   it("a build that crash-loops is taken back before the operator has to do something", async () => {
     await step();
     back = { bad: "0.50.0-dev.gbbbbbbbb", back: "0.50.0", answers: true };
-    await crash(3);
+    await crash(2);
+    // The taking back holds the run up, so that the first look at the network comes too late.
+    let asks = 0;
+    deps.online = async () => ++asks > 1;
+    await crash(1);
+    expect(readRunState(root)!.offline).toBeUndefined();
+    deps.online = async () => true;
     expect(did).toHaveLength(2);
     expect(did[0]).toBe("take back the daemon kept crashing");
     expect(did[1]).toMatch(/^notify squadrant 0\.50\.0-dev\.gbbbbbbbb was taken back: .*0\.50\.0 runs again\. Updating is stopped/);
