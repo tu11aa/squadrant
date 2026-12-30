@@ -5,6 +5,7 @@
 // Tier 3/4 `ExternalProbes`. The whole point of keeping this separate and pure
 // is the degrade-never-blank guarantee: when the daemon is unreachable the
 // external tiers still render, so a daemon outage never blanks the page.
+import type { SlotsView } from "./slots-render.js";
 import type { DaemonSnapshot } from "@squadrant/core";
 import type { ExternalProbes } from "./probes.js";
 
@@ -14,6 +15,8 @@ export interface FullSnapshot {
   /** "unreachable" when the daemon socket query failed — Tier 0/1/2 are dark. */
   daemon: DaemonSnapshot | "unreachable";
   external: ExternalProbes;
+  /** The test slots. Missing when the config cannot be read. */
+  slots?: SlotsView;
 }
 
 /** Pure. Stamp the two sources into one FullSnapshot. */

@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { readConfigFileSync, writeConfigFileSync, migrateConfigPermsSync } from "./lib/config-io.js";
 import { reportFault } from "./patrol.js";
 import type { KnowledgeKbConfig } from "./knowledge.js";
+import type { HeavyConfig } from "./lib/heavy-slots.js";
 
 export interface ProjectConfig {
   path: string;
@@ -372,6 +373,8 @@ export interface SquadrantConfig {
     /** #317 global crew tokenomics dial. Absent ⇒ "balance" (today's behavior).
      *  Biases the captain toward stronger ("max") or cheaper ("low") crew models. */
     effort?: "max" | "balance" | "low";
+    /** Test slots: heavy commands of all sessions wait for one of a few slots. Absent ⇒ on, 2 slots, all projects equal. Read by shims/slot.mjs too. */
+    heavy?: HeavyConfig;
     /** U7 hook-based permission gate (#782). Absent ⇒ disabled (mode "auto"). */
     gate?: GateConfig;
     /** U2: optional router upstream. Absent ⇒ the shim is never constructed and

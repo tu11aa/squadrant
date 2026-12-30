@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { captainSocketPath, deliverToCaptain } from "../captain-channel.js";
 
 const ch = (outcome: unknown) => ({
@@ -17,6 +17,21 @@ describe("captainSocketPath", () => {
     // A registered project name is operator-controlled, not attacker-controlled,
     // but a path-traversing name would silently write outside the trust boundary.
     expect(() => captainSocketPath("../../etc/passwd", "/tmp/cc-socks")).toThrow(/project name/);
+  });
+});
+
+// #1404: the socket folder is shared by the whole machine, and `squadrant dev` gives a daemon a config of its own.
+describe("captainSocketPath under an isolated config", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const under = (config: string) => { vi.stubEnv("SQUADRANT_CONFIG", config); return captainSocketPath("demo", "/tmp/cc-socks"); };
+
+  it("is not the path of the real captain of a project with the same name", () => {
+    const real = under("");
+    const dev = under("/tmp/dev-a/config.json");
+    expect(real).toBe("/tmp/cc-socks/squadrant-captain-demo.sock");
+    expect(dev).not.toBe(real);
+    expect(under("/tmp/dev-b/config.json")).not.toBe(dev);
+    expect(under("/tmp/dev-a/config.json")).toBe(dev);
   });
 });
 

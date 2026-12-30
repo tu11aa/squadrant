@@ -25,6 +25,7 @@ import { runGatePermissionRequest } from "./gate.js";
 import { reportSessionActivity } from "../lib/session-activity-report.js";
 import { recordWrittenFile, sessionStartText, TURN_END_HOOK_SUB, turnEndReason, WORKSPACE_HOOK_SUB, WORKSPACE_START_HOOK_SUB } from "../lib/workspace-hook.js";
 import { plannerHook } from "../lib/planner-hook.js";
+import { putShimsOnPath } from "../lib/shims-on-path.js";
 import { CAPTAIN_RECEIPT_SUBS, recordCaptainReceipts, reportPermissionWaiting } from "../lib/captain-receipts.js";
 
 const SOCK = DAEMON_SOCK_PATH;
@@ -363,6 +364,10 @@ export function hooksCommand(): Command {
       if (sub !== "permission-request") await reportSessionActivity(sub, payload);
 
       noteSideSessionPrompt(sub, payload, process.env);
+
+      if (sub === "session-start") {
+        try { putShimsOnPath(process.env); } catch (error) { reportPart("hooks", "a session started without the test slots", error); }
+      }
 
       // #899: inject Rules KB context first, for every claude session (captain,
       // crew, plain). Await the write so a later process.exit can't truncate it.

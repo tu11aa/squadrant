@@ -131,8 +131,15 @@ export interface GhApi {
 }
 
 async function gh(args: string[], cwd: string = process.cwd()): Promise<string> {
-  const { stdout } = await execFileP("gh", args, { cwd, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
-  return stdout;
+  try {
+    const { stdout } = await execFileP("gh", args, { cwd, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    return stdout;
+  } catch (e) {
+    // Ended by our own limit: gh said nothing, so the reason goes where its own words would stand.
+    const err = e as Error & { killed?: boolean };
+    if (err.killed) err.message = err.message.replace("\n", "\noperation timed out after 30 s\n");
+    throw err;
+  }
 }
 
 type RateLimit = { resources: { graphql: { remaining: number; reset: number }; core: { remaining: number; reset: number } } };
