@@ -1,7 +1,7 @@
 // The daemon keeps `squadrant dashboard --web` running in a process of its own (#1301),
 // so a dashboard crash never takes the daemon down.
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportFault, reportDamaged } from "@squadrant/shared";
 
@@ -48,12 +48,19 @@ export function spawnDashboard(cli: string, port: number): ChildProcess {
   });
 }
 
+/** Another value when the file is another one; nothing while it is swapped. */
+export function changedAt(file: string): string | undefined {
+  try { const s = statSync(file); return `${s.ino} ${s.mtimeMs}`; } catch { /* harmless: gone for a moment while an update swaps it; looked at again in the next tick */ return undefined; }
+}
+
 /** `tick` makes the running child match the setting; `stop` ends it with the daemon. Neither throws. */
 export function createDashboardSupervisor(d: {
   stateRoot: string;
   log: (m: string) => void;
   setting: () => DashboardSetting;
   spawn: (port: number) => ChildProcess;
+  /** What the child runs: it is started again when an update put another file there. */
+  code?: () => string | undefined;
   now?: () => number;
 }): { tick(): void; stop(): void } {
   const now = d.now ?? Date.now;
@@ -64,6 +71,7 @@ export function createDashboardSupervisor(d: {
   let failures = 0;
   let said = ""; // a failure that repeats is logged once
   let stopped = false;
+  let code: string | undefined;
 
   const record = (s: Omit<DashboardState, "daemonPid">) => {
     try {
@@ -124,6 +132,9 @@ export function createDashboardSupervisor(d: {
           port = null; failures = 0; notBefore = 0; said = "off";
           return;
         }
+        const seen = d.code?.();
+        if (child && seen !== undefined && seen !== code) { d.log("dashboard: another build is installed; starting it again"); kill(); }
+        if (seen !== undefined) code = seen;
         if (port !== s.port) { kill(); failures = 0; notBefore = 0; }
         if (!child && now() >= notBefore) start(s.port);
       } catch (e) {

@@ -21,7 +21,7 @@ it("lists interactive sessions of live processes, and asks ps once for all new o
 });
 
 it("knows what runs here only for squadrant's own repo, and only as an installed build (t57)", () => {
-  const version = { running: "1.0.0", installed: () => "1.1.0" };
+  const version = { running: () => "1.0.0", installed: () => "1.1.0" };
   const repo = (name: string) => { const d = mkdtempSync(join(tmpdir(), "root-")); writeFileSync(join(d, "package.json"), JSON.stringify({ name })); return d; };
   expect(squadrantBuilds(repo("squadrant"), version)).toEqual({ running: "1.0.0", installed: "1.1.0" });
   expect(squadrantBuilds(repo("squadrant"), undefined)).toBeUndefined();

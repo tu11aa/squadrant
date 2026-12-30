@@ -1401,6 +1401,8 @@ export function createPlanner(deps: PlannerDeps) {
     },
     /** What Patrol's run reads here, and hands back to be checked and repaired. */
     patrolFacts: () => patrol.facts(),
+    /** Cards with a step before review or of Done that runs now: a restart of the daemon would cut it off. */
+    runningSteps: (): string[] => [...steps.keys()],
     patrolFindings: (reported: Parameters<typeof patrol.found>[0], looked?: Parameters<typeof patrol.found>[1]) => patrol.found(reported, looked),
     boot(): void {
       for (const p of projects()) {

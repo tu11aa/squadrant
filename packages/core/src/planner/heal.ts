@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  createFaults, createHeals, HEALED_WHEN, healBrief, healReport, healShort, healStateFile, healTitle, isAway, isHealing, nextHeal, privateIn, privateSays, startedOn,
+  createFaults, createHeals, HEALED_WHEN, healBrief, healReport, healShort, healStateFile, healTitle, isAway, isHealing, nextHeal, privateIn, privateSays, readUpdateState, startedOn,
   type CleanNames, type Heal, type HealState, type HealWait,
 } from "@squadrant/patrol";
 import { isFaultCause, patrolRoot, reportFault, writeFileAtomicSync, type Fault, type PlannerAction, type PlannerActor, type PlannerTask } from "@squadrant/shared";
@@ -215,6 +215,13 @@ export function createHealer(deps: HealerDeps) {
         h.here = now;
         if (!h.end) h.step = "here";
         put(h, "the build with the fix runs here");
+        continue;
+      }
+      // An update that was taken back takes its fixes with it: until they are here again nothing says whether they hold.
+      if (!h.healed && h.merged.sha && (await deps.where(h.project, { sha: h.merged.sha, ...(h.merged.pr ? { pr: h.merged.pr } : {}) })).running === false) {
+        delete h.here;
+        if (!h.end) h.step = "merged";
+        put(h, "the build with the fix does not run here any more");
       } else if (f && f.lastAt > h.here) {
         if (h.end) {
           healAfterAll(h, "it happened again with the fix in place");
@@ -300,7 +307,7 @@ export function createHealer(deps: HealerDeps) {
   /** False: there was nothing to write. */
   function writeReport(now: number, day: string): boolean {
     if (!deps.reports) return false;
-    const text = healReport({ faults: faults.all(), heals: [...known.values()], now, day }), file = join(deps.reports, `${day}.md`);
+    const text = healReport({ faults: faults.all(), heals: [...known.values()], updates: readUpdateState(deps.stateRoot).log ?? [], now, day }), file = join(deps.reports, `${day}.md`);
     const same = text.replace(/^Written .*$/m, "");
     // A quiet day leaves no file.
     if (!text.includes("\n## ") || (day === dayOf(now) && same === reported)) return false;

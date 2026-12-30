@@ -11,8 +11,8 @@ const clock = (at: number) => { const d = new Date(at); return `${two(d.getHours
 const line = (s: string) => s.replace(/\s+/g, " ").trim();
 const plural = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-/** `day`: the day it is about; today when left out. */
-export interface ReportInput { faults: Fault[]; heals: Heal[]; now: number; day?: string }
+/** `day`: the day it is about; today when left out. `updates`: what was installed on this Mac, and taken back. */
+export interface ReportInput { faults: Fault[]; heals: Heal[]; updates?: { at: number; text: string }[]; now: number; day?: string }
 
 const nameOf = (faults: Map<string, Fault>, h: Heal) => { const f = faults.get(h.fault); return `${line(f?.title ?? "a fault that is not on record any more").slice(0, 160)} (${h.fault})`; };
 /** How to take a merged fix back. */
@@ -58,6 +58,7 @@ export function healReport(i: ReportInput): string {
     ...part("At work", atWork.map((h) => `- ${nameOf(of, h)}, card ${h.task}, attempt ${h.attempts}`)),
     ...part("Ended without a fix", ended.map((h) => `- ${nameOf(of, h)}: ${line(h.end!.text)}`)),
     ...part("Repaired by script", repaired.map((f) => `- ${line(f.title).slice(0, 160)} (${f.id}): ${f.history.filter((x) => on(x.at) && x.text.startsWith("repaired by script")).at(-1)!.text.replace("repaired by script: ", "")}`)),
+    ...part("Updates of this Mac", (i.updates ?? []).filter((u) => on(u.at)).map((u) => `- ${clock(u.at)} ${line(u.text)}`)),
     ...part("Still open, no healer yet", open.map((f) => `- ${line(f.title).slice(0, 160)} (${f.id}), ${plural(f.count, "time")}`)),
     `This month: ${month(i)}.`, "",
   ].join("\n");

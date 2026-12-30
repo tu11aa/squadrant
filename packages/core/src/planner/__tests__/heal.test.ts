@@ -86,6 +86,23 @@ describe("a fault that is safe to fix", () => {
     await x.tick(HOUR); await x.until(() => !!x.heals.get(f)!.healed);
   });
 
+  it("a build that was taken back takes the fix with it: the fault may come again, and it waits for the next build", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).stage === "done");
+    const before = x.s.running, fixed = x.git(x.root, "rev-parse", "develop");
+    x.s.running = fixed;
+    await x.until(() => !!x.heals.get(f)!.here);
+    x.s.running = before ?? x.git(x.root, "rev-parse", "develop~1");
+    x.s.now += 1000; x.fault();
+    await x.tick(301_000); await x.until(() => !x.heals.get(f)!.here, "the fix gone with its build");
+    expect(x.heals.get(f)).toMatchObject({ step: "merged", merged: { sha: expect.any(String) } });
+    expect(x.heals.get(f)!.back).toBeUndefined();
+    x.s.running = fixed;
+    await x.tick(301_000); await x.until(() => !!x.heals.get(f)!.here, "the fix here again");
+  });
+
   it("that comes back with the fix in place opens the ticket and the card again and waits: no third try", async () => {
     const x = world();
     const f = x.fault(), id = await x.started(f);

@@ -38,6 +38,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
   switch (m.kind) {
     // ── Patrol's run: what only the daemon knows, and what it found (checked here again before a repair) ──
     case "patrol-facts": return p.patrolFacts();
+    case "patrol-quiet": return { steps: p.runningSteps() };
     case "patrol-findings": {
       if (!Array.isArray(m.findings)) throw new Error("patrol-findings: 'findings' must be a list");
       return p.patrolFindings(m.findings as Parameters<typeof p.patrolFindings>[0], m.facts as Parameters<typeof p.patrolFindings>[1]);

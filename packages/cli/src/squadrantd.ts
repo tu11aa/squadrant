@@ -42,7 +42,7 @@ import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
-import { createDashboardSupervisor, dashboardSetting, spawnDashboard, DASHBOARD_TICK_MS } from "./lib/dashboard-child.js";
+import { changedAt, createDashboardSupervisor, dashboardSetting, spawnDashboard, DASHBOARD_TICK_MS } from "./lib/dashboard-child.js";
 import { saveDecisionDocument } from "./lib/thread-decision-doc.js";
 import { runReactorTick } from "./lib/reactor/tick.js";
 import { reactorIntervalMs, DEFAULT_REACTOR_INTERVAL_MS, loadReactorOverride } from "./lib/reactor/config.js";
@@ -50,6 +50,7 @@ import { execSource, githubSourceCommand } from "./lib/reactor/runner.js";
 import { buildCaptainChannelsWithRetry, resolveCaptainSocket } from "./lib/captain-channel-factory.js";
 import { buildCaptainRestartHost } from "./lib/captain-restart-host.js";
 import { buildPlannerHost } from "./lib/planner-host.js";
+import { codeOf, runningVersion } from "./lib/running-version.js";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 // Bundled CLI bin sits next to this daemon entry (dist/index.js · dist/squadrantd.js).
@@ -63,6 +64,8 @@ function readPkgVersion(): string {
   } catch { /* harmless: the version is shown as unknown */ return "unknown"; }
 }
 const PKG_VERSION = readPkgVersion();
+/** The file this daemon was started from; an update can put another one in its place while it runs. */
+const SELF_CODE = codeOf(SELF_PATH);
 
 export type ListSurfacesFn = (wsId: string) => Promise<PaneRef[]>;
 
@@ -412,7 +415,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     // t35: a step of done.yaml runs this CLI, not whichever 'squadrant' is on the PATH (a dev daemon's least of all).
     process.env.SQUADRANT_CLI = CLI_BIN;
     // t57: a daemon that runs from a checkout is no build: its version says nothing about its commit.
-    const version = SELF_PATH.includes(`${sep}node_modules${sep}`) ? { running: PKG_VERSION, installed: readPkgVersion } : undefined;
+    const version = SELF_PATH.includes(`${sep}node_modules${sep}`) ? { running: () => runningVersion(PKG_VERSION, readPkgVersion, SELF_CODE, SELF_PATH), installed: readPkgVersion } : undefined;
     ctx.plannerHost = buildPlannerHost(ctx, { cliBin: CLI_BIN, ...(version ? { version } : {}), projects: () => loadConfigOrLastGood().projects });
     ctx.captainRestartHost = buildCaptainRestartHost({ cliBin: CLI_BIN, captainSocket: captainSocketFor });
     ctx.captainChannelMode = () => resolveCaptainChannelMode(loadConfigOrLastGood().defaults);
@@ -889,6 +892,7 @@ if (process.argv[1] && process.argv[1].endsWith("squadrantd.js")) {
       log: (m) => process.stderr.write(`[squadrantd] ${new Date().toISOString()} ${m}\n`),
       setting: () => dashboardSetting(loadConfigOrLastGood().defaults, isolatedConfigDir() !== null),
       spawn: (port) => spawnDashboard(CLI_BIN, port),
+      code: () => changedAt(CLI_BIN),
     });
     dashboard.tick();
     setInterval(() => dashboard.tick(), DASHBOARD_TICK_MS).unref();
