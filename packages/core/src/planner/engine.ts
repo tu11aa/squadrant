@@ -139,6 +139,8 @@ const DAEMON: PlannerActor = { role: "daemon", via: "daemon" };
 const PATROL: PlannerActor = { role: "daemon", via: "patrol" };
 /** These say that the card moved on: what patrols tried before is forgotten. */
 const PROGRESS: ReadonlySet<PlannerEventKind> = new Set(["plan.ready", "plan.accepted", "question.asked", "question.answered", "report.decided", "report.finished", "report.gave-up", "fault.cause"]);
+/** A question between a crew and its captain moves the captain on as well. */
+const ABOUT_QUESTION: ReadonlySet<PlannerEventKind> = new Set(["question.asked", "question.answered", "question.passed-up"]);
 const ASK_AGAIN = (id: string) => `A patrol found your turn ended with nothing reported on ${id}. Report now: report.ask (you need the operator), report.plan-ready (a plan waits for a yes), report.finished or report.gave-up, with planner_do or your crew signal. If you are not done, go on with the task.`;
 const MERGED = "The pull request of your task is merged and nothing was reported. Check the work and report now with report.finished, or say what is left with report.ask or report.gave-up.";
 const AUTOMATIC: PlannerActor = { role: "daemon", via: "automatic" };
@@ -183,6 +185,9 @@ export function createPlannerEngine(deps: EngineDeps) {
     t.updatedAt = deps.now();
     if (PROGRESS.has(kind)) delete t.repairs;
     store.put(t);
+    // Its captain is asked anew about each question, whatever a patrol tried on it before.
+    const captain = ABOUT_QUESTION.has(kind) ? captainOf(t) : undefined;
+    if (captain?.repairs?.["no-report"] || captain?.repairs?.silent) { delete captain.repairs["no-report"]; delete captain.repairs.silent; store.put(captain); }
     log(t, kind, text, by, at, happened);
   }
 

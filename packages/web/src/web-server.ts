@@ -30,7 +30,7 @@ export const LOG_POLL_MS = 1000;
 /**
  * Query the daemon's read-only snapshot verb. Returns "unreachable" when the
  * daemon socket can't be reached — the page degrades (banner + Tier 3/4) rather
- * than blanking. Mirrors queryHealth() in health-view.ts.
+ * than blanking. Mirrors queryHealth() in cli/src/lib/query-health.ts.
  */
 export async function querySnapshot(sockPath: string): Promise<DaemonSnapshot | "unreachable"> {
   try {

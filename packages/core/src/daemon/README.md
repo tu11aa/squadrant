@@ -31,7 +31,7 @@ const handle = startDaemon(ctx, opts, pkgVersion);
 - `../daemon.ts` (`createDaemon`) — state machine
 - `../protocol.ts` — IPC framing
 - `../mailbox.ts` — mailbox I/O
-- `../liveness.ts` — health assembly
+- `health.ts` in `@squadrant/patrol` — health assembly
 - `../snapshot.ts` — dashboard snapshot assembly
 - `@squadrant/shared` — types, config, constants
 

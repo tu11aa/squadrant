@@ -68,7 +68,7 @@ export function printActivity(rows: ActivityRow[] | null, now: number = Date.now
  * negative (#538's core ask).
  * "stopped" (deliberate, clean shutdown) gets its own magenta glyph, distinct
  * from "gone" (crashed / dark past the gone window — a genuine fault) — see
- * liveness.ts's #324 comment ("clean close — magenta, not a fault"). Collapsing
+ * health.ts's #324 comment ("clean close — magenta, not a fault"). Collapsing
  * both into the same dim ○ left the operator unable to tell "I stopped this"
  * from "this died on me" (#549).
  */

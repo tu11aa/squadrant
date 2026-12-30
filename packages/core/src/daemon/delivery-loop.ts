@@ -956,7 +956,7 @@ export function createDelivery(
         //  - telegramBridge.pushRaw: reaches a phone even when the operator
         //    isn't watching a terminal. Optional — only when Telegram is set up.
         // The daemon's own health snapshot (`deferral.stuck`) is also surfaced
-        // as `detail` on the captain's ComponentHealth row (see liveness.ts),
+        // as `detail` on the captain's ComponentHealth row (see health.ts in @squadrant/patrol),
         // so `squadrant doctor` / `squadrant status --detailed` show it too —
         // a third, pull-based, zero-configuration surface.
         const stats = d.stats();

@@ -15,7 +15,7 @@ import { createIsCaptainAlive, createLaunch } from "../telegram/control.js";
 
 // #517: Telegram auto-launch never fires because isAlive() misreports a down
 // captain as alive. Captain rows only ever report "alive" | "stopped" | "unknown"
-// (see liveness.ts projectHealth) — "stopped" means the workspace was closed.
+// (see projectHealth in @squadrant/patrol) — "stopped" means the workspace was closed.
 // #834: the probe is tri-state — "unknown" (no signal / transient) is NOT "dead",
 // so a boot can happen without the caller reporting the captain unreachable.
 describe("createIsCaptainAlive", () => {

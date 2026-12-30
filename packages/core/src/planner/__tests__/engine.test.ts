@@ -485,6 +485,17 @@ describe("questions", () => {
     expect(x.get("t1").messages.at(-1)?.text).toMatch(/^A patrol found/);
   });
 
+  it("what a patrol tried on the captain is forgotten with each question of its crew, and when it is answered or passed up", () => {
+    const x = split();
+    const tried = () => { x.engine.internal.repair("alpha", "t1", "no-report"); x.engine.internal.repair("alpha", "t1", "no-report"); x.engine.internal.patrolTold("alpha", "t1", "no-report"); x.engine.internal.patrolTold("alpha", "t1", "dialog"); };
+    // Only what a question says something about: a dialog of the captain is still open.
+    const left = () => Object.keys(x.get("t1").repairs ?? {});
+    tried(); x.ask("Which table?"); expect(left()).toEqual(["dialog"]);
+    tried(); x.w.now += 1000; x.engine.internal.captainSent("alpha", "t2", "orders", captain("t1")); expect(left()).toEqual(["dialog"]);
+    x.ask("Drop the column?");
+    tried(); x.act({ type: "report.pass-up", id: "t2" }, captain("t1")); expect(left()).toEqual(["dialog"]);
+  });
+
   it("a question passed up waits for the operator, and the captain cannot answer it alone", () => {
     const x = split(); x.ask("Drop the column?");
     x.act({ type: "report.pass-up", id: "t2", note: "I would keep it" }, captain("t1"));
