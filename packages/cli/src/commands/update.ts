@@ -219,7 +219,11 @@ async function developBySwap(opts: UpdateOpts, d: UpdateDeps, w: SwapDeps, commi
 
   d.err(`update: ${version} does not work here (${wrong}) — putting ${d.current} back`);
   let back = false;
-  try { back = !!(await takeBack(wrong, { always: daemon }, { pkgRoot: w.pkgRoot, stateRoot: root, now: d.now, restart: w.restart, answers: () => daemonAnswers(d) }))?.answers; } catch (e) { d.err(`update: ${(e as Error).message}`); }
+  try {
+    const taken = await takeBack(wrong, { always: daemon }, { pkgRoot: w.pkgRoot, stateRoot: root, now: d.now, restart: w.restart, answers: () => daemonAnswers(d) });
+    // A daemon that was not restarted, and may have been down before, says nothing about the folder.
+    back = !!taken && (!daemon || taken.answers);
+  } catch (e) { d.err(`update: ${(e as Error).message}`); }
   if (back) d.out(`✔ back on ${d.current}`);
   else { d.err(`update: could not put ${d.current} back. Run: npm i -g squadrant@${d.current.split("-")[0]} && squadrant heal daemon`); d.failed?.("the version before could not be put back"); }
   if (opts.auto) await w.notify(`squadrant ${version} does not work here: ${wrong}. ${back ? `${d.current} runs again` : "The build before could not be put back"}. See: squadrant patrol status`);

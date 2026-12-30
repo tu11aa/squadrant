@@ -360,7 +360,9 @@ describe("runUpdate --develop with npm: the folder is swapped", () => {
   });
 
   it("a build that says another version is taken back without a restart when the daemon is the same", async () => {
-    expect(await runUpdate({ develop: true }, npm("old daemon", { says: "9.9.9" }))).toBe(1);
+    const d = npm("old daemon", { says: "9.9.9", health: async () => null });
+    expect(await runUpdate({ develop: true }, d)).toBe(1);
+    expect(d.lines.at(-1)).toMatch(/back on/);
     expect(did).not.toContain("restart");
     expect(versionIn(pkgRoot)).toBe(OLD);
   });
