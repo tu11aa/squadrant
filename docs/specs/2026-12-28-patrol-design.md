@@ -94,7 +94,7 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 ## Part 4 as built (2026-12-30)
 
 - The decision is pure (`packages/patrol/src/update.ts`) and made in Patrol's run; the installing is `squadrant update --develop --auto` in a process of its own, because the run ends after two minutes at most and the update restarts the daemon.
-- **The folder is swapped, not installed over.** `npm i -g` over the live package leaves it without files for 0.15 to 0.35 s and without its command for about 0.5 s (three runs), in which every hook of a live session fails. A swap is two renames. It works for npm only: with pnpm and yarn the version is in the path.
+- **The folder is swapped, not installed over.** `npm i -g` over the live package leaves it without files for 0.15 to 0.35 s and without its command for about 0.5 s (three runs), in which every hook of a live session fails. A swap is two renames, 0.11 ms (at most 0.18 ms in 200 swaps). It works for npm only: with pnpm and yarn the version is in the path.
 - **"Does it change the daemon?" is a comparison of bytes.** Two builds of the same source in two folders gave the same `squadrantd.js`, also with another CLI and another README. The version is not in that file. Other versions of the packages it loads count as a change too.
 - **The build before is kept as a folder**, not as a package: going back must not need npm, a network or a build that works.
 - **A crew that only waits for its review does not hold an update back.** Counted from 22 to 29 December: with that rule 36 to 90 % of a day had no live crew, and every day had a free stretch of seven hours or more. Counting every open tab there was almost no free moment.

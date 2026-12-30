@@ -1974,7 +1974,7 @@ Every notice points at `squadrant update`. A dev or linked checkout gets the sam
 4. Runs the new CLI and daemon file once, under an isolated config.
 5. Packs the build as `<version>-dev.g<commit>`, for example `0.49.0-dev.g4f74d16f`. That is what `squadrant --version` and the daemon log show. The package stays in `<state root>/_develop/builds/` until the next run.
 6. Installs it with npm beside the live folder (`node_modules/.squadrant-next`) and compares the daemon of both. **Only when the new build changes the daemon** it needs a restart, and then it refuses while a crew is live or a step of a card runs, unless `--force`.
-7. Swaps the folders: the live one becomes `node_modules/.squadrant-previous`, the new one takes its place. The files are never missing, as they are for half a second in `npm i -g`, when a hook of a live session would fail.
+7. Swaps the folders: the live one becomes `node_modules/.squadrant-previous`, the new one takes its place. Between the two renames the folder is missing for about a tenth of a millisecond; `npm i -g` leaves the command away for about half a second, in which hooks of live sessions fail.
 8. Checks the version. With another daemon it restarts it through launchd and waits up to 15 s for an answer.
 
 A failure up to step 6 changes nothing. When step 8 fails, the build that ran before is swapped back and the daemon restarted, nothing is updated by itself any more, and the command ends with exit code 1.

@@ -1,4 +1,4 @@
-// The installed squadrant as a folder that is swapped in one step. `npm i -g` over the live folder leaves half a second
+// The installed squadrant as a folder that is swapped with two renames, a tenth of a millisecond apart. `npm i -g` over the live folder leaves half a second
 // without files, in which every hook of a live session fails; and the build before stays here as a whole folder, so
 // that taking it back needs neither npm nor a network. Only for npm: pnpm and yarn have the version in the path.
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
