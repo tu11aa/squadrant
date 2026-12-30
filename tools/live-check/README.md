@@ -1,6 +1,6 @@
 # Live check: squadrant
 
-Template version of `review.html`: 2. Tool version: 1.
+Template version of `review.html`: 3. Tool version: 2.
 
 Built with the `live-check` skill (`plugin/skills/live-check/`). First page covered: the dashboard's Documents tab. A later page adds its own steps file beside its code; the command stays this one.
 
@@ -51,7 +51,7 @@ Every take also plants one fault in the served page (`outside-click`) and expect
 
 ## Review page
 
-This folder's `review.html` is a copy of the skill's template. It uses the "FOR YOU" status (`ask`, with more than one picture) for the questions only a person can answer, and keeps pairs and new features under "Needs your eyes" on a clean take.
+This folder's `review.html` is a copy of the skill's template. The page of a run holds its pictures and its log, so it opens from the planner board and the Documents tab too, and each check carries its console and network lines behind "Debug details" (the server runs in the tool's own process and keeps no log). It uses the "FOR YOU" status (`ask`, with more than one picture) for the questions only a person can answer, and keeps pairs and new features under "Needs your eyes" on a clean take.
 
 ## Safety
 

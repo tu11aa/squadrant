@@ -8,7 +8,7 @@ import { basename, extname, join, resolve, sep } from "node:path";
 
 /** Plain text, or [english, vietnamese]. */
 export type Text = string | [string, string];
-const STATUSES = ["pass", "fail", "unsure", "ask", "fixed", "deferred"] as const;
+export const STATUSES = ["pass", "fail", "unsure", "ask", "fixed", "deferred"] as const;
 type Status = (typeof STATUSES)[number];
 const KINDS = ["measured", "judged", "person"];
 
@@ -49,7 +49,7 @@ export class NoPage extends Error {
 
 function readReview(dir: string): Review {
   const file = join(dir, "review.json");
-  if (!existsSync(file)) throw new NoPage([`${file} is not there. Write what was checked into it; the live-check skill has the format.`]);
+  if (!existsSync(file)) throw new NoPage([`${file} is not there. Write what was checked into it; squadrant live-check page --help shows the format.`]);
   let r: unknown;
   try { r = JSON.parse(readFileSync(file, "utf-8")); } catch (e) { throw new NoPage([`${file} is no JSON: ${(e as Error).message}`]); }
   if (!r || typeof r !== "object" || Array.isArray(r)) throw new NoPage([`${file} is no JSON object.`]);

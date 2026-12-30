@@ -229,9 +229,13 @@ describe("panel", () => {
     expect(await open("notes/log.md")).toBeNull();
   });
 
-  it("a folder without index.html is a list of its files", async () => {
+  it("a folder without a page is a list of its files", async () => {
     const i = addItem(w.ctx, w.put("alpha/artifacts/live-check/run/shot 1.png"));
     expect(String((await get(`item/${i.id}`))!.body)).toMatch(/1 files\n\nshot 1\.png/);
+  });
+  it("a live check opens its review.html (t100)", async () => {
+    const i = addItem(w.ctx, path.dirname(w.put("alpha/artifacts/live-check/run/review.html", "<p>the page</p>")));
+    expect(String((await get(`item/${i.id}`))!.body)).toContain('srcdoc="&lt;p>the page&lt;/p>"');
   });
 });
 

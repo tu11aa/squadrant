@@ -39,17 +39,23 @@ export function addTake(data, take, results) {
   }
 }
 
+/** The page holds its pictures and its log: the board and the Documents tab show it without the folder beside it. */
 export function writePage(dir, template, data) {
+  writeLog(dir, data);
+  const shots = path.join(dir, "shots");
+  const pictures = Object.fromEntries((fs.existsSync(shots) ? fs.readdirSync(shots) : []).filter((f) => f.endsWith(".png"))
+    .map((f) => [f, `data:image/png;base64,${fs.readFileSync(path.join(shots, f)).toString("base64")}`]));
+  const files = [{ name: "log.md", text: fs.readFileSync(path.join(dir, "log.md"), "utf8") }];
   const html = fs.readFileSync(template, "utf8");
   const from = html.indexOf(DATA_OPEN);
   const to = html.indexOf("</script>", from);
   if (from < 0 || to < 0) throw new Error(`no data block in ${template}`);
-  const json = JSON.stringify(data, null, 1).replace(/</g, "\\u003c");
+  const json = JSON.stringify({ ...data, files, pictures }).replace(/</g, "\\u003c");
   fs.writeFileSync(path.join(dir, "data.json"), JSON.stringify(data, null, 1));
   fs.writeFileSync(path.join(dir, "review.html"), html.slice(0, from + DATA_OPEN.length) + "\n" + json + "\n" + html.slice(to));
 }
 
-export function writeLog(dir, data) {
+function writeLog(dir, data) {
   const out = [`# Live check: ${data.report.title}`, ""];
   for (const take of [...data.takes].reverse()) {
     const runs = data.checks.map((c) => ({ c, r: c.runs.find((r) => r.take === take.id) })).filter((x) => x.r);

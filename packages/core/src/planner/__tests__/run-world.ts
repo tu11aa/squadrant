@@ -55,7 +55,7 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
   const tick = async (ms = 1000) => {
     s.now += ms; w.planner.tick(); await new Promise((r) => setTimeout(r, 3));
     for (const id of s.playLive ? s.live.filter((l) => !card(l).holder) : []) {
-      const evidence = join(dir, `live-${id}`); mkdirSync(evidence);
+      const evidence = join(dir, `live-${id}`); mkdirSync(evidence); writeFileSync(join(evidence, "review.html"), "<p>seen</p>");
       w.planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: `s-${id}`, cwd: root });
       await w.planner.door("alpha", { type: "report.finished", id, note: "every line holds", liveCheck: evidence }, cap(id));
     }

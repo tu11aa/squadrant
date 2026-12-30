@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { EXAMPLE } from "../../commands/live-check.js";
 import { writeReviewPage } from "../live-check-page.js";
 
 const repo = resolve(__dirname, "../../../../..");
@@ -74,6 +75,12 @@ describe("the review page of a live check", () => {
     const r = run({ ...about, checks: [{ title: "a", status: "pass" }] }, { "1.png": "x".repeat(200_000) });
     expect(why(r, 200_000)).toContain("The page would be over");
     expect(why(r)).toBe("made");
+  });
+  it("is made from what the help and the skill show", () => {
+    const skill = JSON.parse(/```json\n([\s\S]*?)```/.exec(readFileSync(join(repo, "plugin/skills/live-check/SKILL.md"), "utf-8"))![1]);
+    const files = { "shots/card.png": "1", "shots/empty.png": "2", "server.log": "up" };
+    expect(why(run(EXAMPLE, files))).toBe("made");
+    expect(why(run(skill, files))).toBe("made");
   });
   it("is the same template in the skill and in the Documents tool", () => {
     expect(readFileSync(join(repo, "tools/live-check/review.html"), "utf-8")).toBe(readFileSync(template, "utf-8"));
