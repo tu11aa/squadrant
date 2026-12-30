@@ -78,9 +78,11 @@ export async function daemonAnswersSoon(ask: () => Promise<unknown> = () => send
  */
 export function liveCrewsFrom(health: ComponentHealth[] | null): string[] {
   const atRisk = (c: ComponentHealth): boolean => {
-    const live = c.state === "alive" || c.state === "stale";
+    // "undelivered (review)": the daemon never saw its first turn, as with every codex crew.
+    const waits = c.detail === "review" || c.detail === "undelivered (review)";
     // A row without an agent comes from an older daemon.
-    return c.detail === "review" ? c.provider !== "claude" && (live || !!c.provider) : live;
+    if (waits && c.provider && c.provider !== "claude") return true;
+    return (c.state === "alive" || c.state === "stale") && !(c.detail === "review" && c.provider === "claude");
   };
   return (health ?? []).filter((c) => c.kind === "crew" && atRisk(c)).map((c) => `${c.project}/${c.ref}`);
 }
