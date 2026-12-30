@@ -44,6 +44,7 @@ guided first run — come back here when you need the details.
 - [Captain restart](#captain-restart-1137-1179)
 - [Focus is never changed](#focus-is-never-changed)
 - [Context meter & rollover suggestions](#context-meter--rollover-suggestions-1015)
+- [Test slots](#test-slots)
 - [Human review guide](#human-review-guide-1012)
 - [Live-check skill](#live-check-skill-1082)
 - [MCP server (`squadrant mcp`)](#mcp-server-squadrant-mcp-1029)
@@ -114,6 +115,7 @@ guided first run — come back here when you need the details.
 | `squadrant live-check page <folder>` | Make the one `review.html` of a live check from its `review.json` ([one page per live check](#one-page-per-live-check)) |
 | `squadrant shutdown [project]` | Graceful shutdown. Closes the project's workspace whether or not it is pinned (unpins first, like `launch --fresh`); a refused close prints cmux's reason |
 | `squadrant effort [max\|balance\|low]` | Get or set the global crew tokenomics dial (no arg prints current) |
+| `squadrant slots [--json]` / `slots set [--mode on\|off] [--slots <n>] [--workers <n>] [--priority <project>=<high\|normal\|low> …]` | What holds a test slot and what waits, and the settings. See [Test slots](#test-slots). |
 | `squadrant gate mode [on\|off\|auto]` | Get or set the permission gate mode `defaults.gate.mode` (no arg prints current + source: env/config/default); no daemon bounce needed ([#854](https://github.com/tu11aa/squadrant/issues/854)) |
 | `squadrant gate status` | Show the effective gate mode/source, resolved engine, classifier model, and whether the engine's credential is present (never the value) |
 | `squadrant retro` | Generate a retro (weekly/sprint summary) from daily logs and git (zero tokens) |
@@ -127,7 +129,7 @@ guided first run — come back here when you need the details.
 
 ## Web dashboard
 
-`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only request that can change anything is a panel action (see [Panel actions](#panel-actions)). The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have them; Home and System change nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. An open dashboard tab loads the page again by itself after the dashboard was restarted with a newer build, on whichever tab is showing, and comes back to that tab; while anything is open or typed it says "New version" and waits. The id of a build is a hash of the running bundle, sent with every tick; a panel page says that something is open with `window.sqHeld()` and saves what it restores itself in `window.sqKeep()` (the Documents tab keeps its filters, view and groups that way). Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
+`squadrant dashboard --web` serves one page on 127.0.0.1. No page reaches the network beyond this server, and the only requests that can change anything are a panel action (see [Panel actions](#panel-actions)) and `POST /slots`, behind the same checks. The Documents tab ([below](#documents-tab-actions)) and the Planner tab ([the board](#the-board-1269)) have panel actions; in System only the [Test slots](#test-slots) box changes something, and Home changes nothing. It answers only to a `Host` of `127.0.0.1`, `localhost` or `[::1]` (any port); anything else is 403, which blocks DNS rebinding. An open dashboard tab loads the page again by itself after the dashboard was restarted with a newer build, on whichever tab is showing, and comes back to that tab; while anything is open or typed it says "New version" and waits. The id of a build is a hash of the running bundle, sent with every tick; a panel page says that something is open with `window.sqHeld()` and saves what it restores itself in `window.sqKeep()` (the Documents tab keeps its filters, view and groups that way). Tabs: **Home**, one per module panel, and **System** (the Live, Overview, Projects, Daemon, Environment and Logs views). The theme switch (Auto, Light, Dark) is remembered by the browser and applies to panels too.
 
 **Home** shows "Needs you" across panels, your priorities, one card per panel (failing ones first) and a System card. Priorities is a read-only view of `priorities.md` at the workspace root (`~/squadrant/workspace`, or `SQUADRANT_WORKSPACE_DIR`): list items are ranked, headings and other lines are shown as they are. squadrant never creates the file.
 
@@ -1734,6 +1736,7 @@ Where each module's data is today. State paths are relative to the [state root](
 | Commander (task records, goals) | `planner/`: goals, each task's own copies, daily logs | task records and the event log (`_planner/<project>/`); the log is never rotated |
 | GitHub reactor | none | pools, sources, cursors (`reactor/`) |
 | Telegram | none | topics, offsets (`telegram-state.json`) |
+| Test slots | none | what runs and waits now (`heavy-slots/`); a file goes when its command ends |
 | Develop build (`update --develop`) | none | the clone and the last two packages (`_develop/`) |
 
 Rules for a new module or integration:
@@ -1765,6 +1768,7 @@ All of it resolves through one helper, `stateRoot()` in `@squadrant/shared`, and
   _results/  _shared/   crew results, cross-project state
   rules-inject/         rules seen-set per session
   knowledge-schedule.json  liveness.json  sessions.json  …
+  heavy-slots/          test slots: one file per slot in use and per waiting command
   patrol/               Patrol: inbox/, faults/, evidence/, heals/, healing.json, run-state.json (see Patrol)
   logs/squadrantd.log   daemon log (launchd stdout/stderr) = logsRoot()
   .seeded-from-legacy   marker: the one-time legacy copy ran
@@ -2467,6 +2471,46 @@ The captain coordinates crews; deep discussion with the operator happens in a **
 - **Hook** `squadrant verify install-hook --mode run|check` installs `pre-push`. `run` runs verify and blocks on failure; `check` (`squadrant verify --check`) only verifies green, clean-tree evidence exists for HEAD (fast). An existing foreign hook is chained (moved to `pre-push.pre-squadrant` and run after the gate); a second foreign hook is refused.
 - **Risk-map** `.squadrant/risk-map.json`: `{ "entries": [{ "glob", "tier": "high"|"med"|"low", "invariants"?: [], "requiredSteps"?: [] }] }`. Globs support `**`, `*`, `?`. `squadrant verify risk [--base develop] [--repo <path>]` prints `{ label, files, invariants, requiredSteps }` as JSON (label = highest tier touched; low when nothing matches; `invariants` is always an array of `{ file, glob, invariant }`, one per invariant of each high entry matching a changed file, `[]` when none). Evidence records `riskLabel`, and every `requiredSteps` name of a touched high entry must exist in `verify.json` as a required step, else verify fails (meta-check `required-step`). This repo's map and gate config are the reference example.
 - **Crew signal gate** `verifyGate: "off" | "warn" | "refuse"` (default `warn`). `squadrant crew signal done|review` (CLI and the `squadrant mcp` `crew_signal_*` tools, so every agent) looks up `.squadrant/evidence/<HEAD sha>.json` in the crew worktree and gets one of: **GREEN** (`green:true`, no `metaFailures`, clean tree), **RED**, **STALE** (evidence exists only for other commits), **MISSING**. Under `warn` a non-green verdict prints a warning with the `squadrant verify` command and the signal still goes through; under `refuse` the signal is rejected (nothing is emitted; commit, run `squadrant verify`, signal again); `off` skips the check. A repo with no `.squadrant/verify.json` or no declared steps is always skipped. `blocked` and `failed` are never gated. Layering: built-in `warn` → global `defaults.verifyGate` in `config.json` → per-project `~/.config/squadrant/projects/<name>.json` key `verifyGate`; an invalid value is ignored (never silently `off`). Crew templates tell crews to run `squadrant verify` at HEAD before signaling; the captain's review gate checks evidence SHA == branch head before any merge ask.
+
+## Test slots
+
+Several sessions that run tests or builds at the same time fill the CPU: each vitest alone starts up to one worker per core. So heavy commands of all sessions on the machine wait for one of a few **slots** (2). On by default, for every project, in squadrant's own Claude sessions.
+
+**What is heavy:** the tools `vitest` and `tsc`, and every script called `test`, `build`, `typecheck` or `lint`, also with a suffix (`test:unit`), in a workspace run (`pnpm -r test`) or given to another tool (`playwright test`). It makes no difference who starts it: `make test` that calls `pnpm test` is caught too. **Not heavy:** installs and other work of the package manager itself, watch mode, `--help` and `--version`, and a run that names one to three test files and nothing else (`vitest run a.test.ts`), which uses about one core per file.
+
+**What a session sees.** With a free slot, nothing. Else one line on stderr says what runs and how many are ahead. After 90 seconds the command stops with **exit code 75** without having run, because an agent's own time limit would end it soon after. To wait as long as needed, start it in the background with `SQUADRANT_SLOT_WAIT=0` in front; the messages say so. [`squadrant verify`](#local-verify-and-evidence-1136) sets that for its steps, so a busy machine is never recorded as a failed test. Everything else is passed on unchanged: arguments, output, exit code and Ctrl-C.
+
+**Limits inside a slot:** `pnpm` runs 2 packages at a time (`npm_config_workspace_concurrency`), and a `vitest` that is called directly gets `--maxWorkers=4`. Both only where nobody chose a number: not when the caller, the project's vitest config or its `.npmrc` / `pnpm-workspace.yaml` says something about it, not when the vitest config comes from another file or package, and not when the command may run vitest in another folder (`pnpm --filter`, `yarn workspace`), because the config cannot be read safely then. `VITEST_MAX_WORKERS` is never set: it also overrides `fileParallelism: false`, which suites that share a database need. A vitest that pnpm starts inside a package still chooses its own number of workers.
+
+**Priority.** Each project is `high`, `normal` or `low`; all start at `normal`.
+
+- A higher level goes first, and within a level who came first.
+- The highest level that is set may use every slot. All projects below it share one, so they never hold the others. With only a `low` set, `normal` is the highest.
+- A command that has waited 10 minutes goes next, whatever its level, in any slot.
+- A run that has started is never paused or slowed: a test that is stopped for a few seconds fails with a timeout.
+
+**Settings**, `defaults.heavy` in `config.json`. They change with `squadrant slots set`, in the box "Test slots" in System > Live of the [dashboard](#web-dashboard), or in a chat through the skill `set-slots` (on the operator's word only). Commands that wait already follow a change.
+
+| Key | Unset | Meaning |
+|---|---|---|
+| `mode` | `"on"` | `"off"`: heavy commands start at once, in every session. Switched on again, it reaches sessions that started meanwhile at their next start |
+| `slots` | `2` | heavy commands at once (`SQUADRANT_HEAVY_MAX` wins over it) |
+| `workers` | `4` | the `--maxWorkers` above |
+| `priority` | `{}` | projects that are not normal, such as `{ "web": "high", "docs": "low" }` |
+| `commands` | see above | the list of heavy tools and scripts; what you write replaces it. Only in the file |
+
+**How it works.** [`shims/`](../shims) is copied to `~/.config/squadrant/shims/` by the runtime sync, which also makes a link to `_shim` for `pnpm`, `npm`, `npx`, `yarn`, `vitest` and `tsc`. The session-start hook puts that folder first on PATH through Claude's `CLAUDE_ENV_FILE`, and names the project and the session (`packages/cli/src/lib/shims-on-path.ts`). `_shim` finds the real tool and asks `slot.mjs` if the command is heavy. `slot.mjs` keeps one file per slot and per waiting command in `<stateRoot>/heavy-slots/`:
+
+- A slot is taken by a hard link, which is made with its content in one step or not at all.
+- It stays taken while the wrapper or the command it started lives. So a `kill -9` of the wrapper alone frees nothing while its tests run on, and a slot whose processes are both gone is given to one waiting command only. A number that the system gave to a newer process does not count as the holder.
+- `SQUADRANT_SLOT` is set inside, so a script that calls another one takes no second slot.
+- When the queue itself fails, the command runs without a slot and says so.
+
+A [dev daemon](#dev-daemon-squadrant-dev-1046) has slots of its own, because its settings and state are its own.
+
+This repo's own `npm test` calls `slot.mjs` directly, so it takes a slot from any terminal, without the 90 seconds.
+
+**Not covered:** other terminals of yours, commands the daemon runs itself (the steps of a Done workflow), a tool called by its path (`node_modules/.bin/vitest`), and agents other than Claude. `command -v yarn` finds the shim in a session also when yarn is not installed; running it then says "command not found" as usual.
 
 ## Human review guide (#1012, v2 #1136)
 
