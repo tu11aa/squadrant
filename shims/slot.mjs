@@ -184,9 +184,11 @@ export function capWorkers(tool, args, workers, dir = process.cwd()) {
   const t = target(tool, args);
   if (tool === "npm") return args; // npm would keep the flag for itself
   if (t?.word !== "vitest") return args;
-  // Another folder or config than the one we would read, or a number of the caller's own.
-  if (t.rest.some((a) => /^(--(maxWorkers|max-workers|minWorkers|poolOptions|pool|no-file-parallelism|fileParallelism|config|root|dir|project|workspace)\b|-c$|-r$)/.test(a))) return args;
-  if (args.slice(0, Math.max(0, t.at)).some((a) => /^(-C|-F|-r|--(dir|filter|recursive|prefix|cwd|workspace)\b)/.test(a)) || !workersAreOpen(dir)) return args;
+  // Only the plain ways to start it here. Anything else (`yarn workspace api vitest`, `pnpm -w exec vitest`) may run it
+  // in another folder, whose config we would not read.
+  if (args.slice(0, Math.max(0, t.at)).some((a) => !/^(exec|x|dlx|run|-y|--yes|--)$/.test(a))) return args;
+  // Another config or folder, or a choice of the caller's own.
+  if (t.rest.some((a) => /^(-[cr]|--(no-)?(max-?workers|min-?workers|pool|file-?parallelism|config|root|dir|project|workspace))/i.test(a)) || !workersAreOpen(dir)) return args;
   const end = t.rest.indexOf("--");
   const cut = end === -1 ? args.length : t.at + 1 + end;
   return [...args.slice(0, cut), `--maxWorkers=${workers}`, ...args.slice(cut)];
@@ -194,6 +196,7 @@ export function capWorkers(tool, args, workers, dir = process.cwd()) {
 
 /** Whether nobody chose how many packages pnpm runs at once: our variable would win over a `.npmrc`. */
 export function packagesAreOpen(args, dir = process.cwd()) {
+  if (args.some((a) => /^-C./.test(a))) return false; // a folder written in a way we do not read
   const i = args.findIndex((a) => /^(-C|--dir)$/.test(a));
   const given = i >= 0 ? args[i + 1] : args.find((a) => a.startsWith("--dir="))?.slice(6);
   for (let at = resolve(dir, given ?? "."); ; at = dirname(at)) {

@@ -90,8 +90,14 @@ describe("what is heavy", () => {
   it("limits the workers by the flag, once, and before a --", () => {
     const cap = (tool: string, args: string) => capWorkers(tool, words(args), 4, dir).join(" ");
     expect(cap("vitest", "run")).toBe("run --maxWorkers=4");
+    for (const args of ["vitest run", "-y vitest run"]) expect(cap("npx", args)).toBe(`${args} --maxWorkers=4`);
+    for (const args of ["vitest run", "run vitest", "exec vitest"]) expect(cap("yarn", args)).toBe(`${args} --maxWorkers=4`);
     expect(cap("pnpm", "exec vitest run -- x")).toBe("exec vitest run --maxWorkers=4 -- x");
-    for (const [tool, args] of [["vitest", "run --maxWorkers=1"], ["vitest", "run --no-file-parallelism"], ["vitest", "run --config other.ts"], ["vitest", "run --root api"], ["pnpm", "test"], ["pnpm", "--filter api exec vitest run"], ["npm", "exec vitest"]]) expect(cap(tool, args)).toBe(args);
+    for (const [tool, args] of [["vitest", "run --maxWorkers=1"], ["vitest", "run --no-file-parallelism"], ["vitest", "run --config other.ts"], ["vitest", "run --root api"], ["pnpm", "test"], ["npm", "exec vitest"],
+      ["vitest", "run --no-fileParallelism"], ["vitest", "run --fileParallelism=false"], ["vitest", "run --pool=forks"], ["vitest", "run -c=other.ts"], ["vitest", "run -r api"],
+      // These run it in another folder, or may.
+      ["pnpm", "--filter api exec vitest run"], ["pnpm", "--filter=api vitest run"], ["pnpm", "-w exec vitest run"], ["pnpm", "-r exec vitest run"], ["pnpm", "recursive exec vitest run"], ["pnpm", "-C api vitest run"],
+      ["yarn", "workspace api vitest run"], ["yarn", "workspaces foreach -A run vitest"], ["yarn", "--cwd api vitest run"], ["npx", "--prefix api vitest run"], ["npx", "-p vitest vitest run"]]) expect(cap(tool, args)).toBe(args);
   });
   it.each([
     ["nothing about workers", `import { defineConfig } from "vitest/config";\nimport path from "node:path";\nexport default defineConfig({ test: { globals: true } });`, true],
