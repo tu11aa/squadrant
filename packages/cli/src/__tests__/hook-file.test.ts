@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { crewHookCmd, hookCliCmd } from "../lib/hook-command.js";
 
 // dist/hook.js beside the CLI: the same answer for the same input (needs `pnpm build`).
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../dist");
@@ -151,4 +152,47 @@ describe("dist/hook.js alone in a folder", () => {
   it("stays small", () => {
     expect(fs.statSync(path.join(dist, "hook.js")).size).toBeLessThanOrEqual(850 * 1024);
   });
+});
+
+// The commands of a settings file, run as Claude runs them, after a swap back took hook.js away.
+describe("the commands in a settings file when hook.js is gone", () => {
+  const sh = (command: string, input: string, env: Record<string, string>) => new Promise<{ out: string; code: number | null }>((done) => {
+    const child = spawn("/bin/sh", ["-c", command], { cwd: root, env: { PATH: process.env.PATH!, SQUADRANT_DAEMON_SKIP: "1", ...env }, stdio: ["pipe", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stdin.on("error", () => { /* harmless: a hook may leave before it reads */ });
+    child.stdin.end(input);
+    child.on("close", (code) => done({ out, code }));
+  });
+
+  it.each(["a b", "it's"])("a safety check still denies and the crew's signal still arrives (folder %s)", async (folder) => {
+    const home = fs.mkdtempSync(path.join(root, "f-"));
+    const build = path.join(home, folder, "squadrant", "dist");
+    fs.mkdirSync(build, { recursive: true });
+    fs.copyFileSync(path.join(dist, "hook.js"), path.join(build, "hook.js"));
+    fs.symlinkSync(cli, path.join(build, "index.js"));
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "squadrant"), `#!/bin/sh\necho "$@" >> "$HOME/called"\n`, { mode: 0o755 });
+    const env = { ...CREW, HOME: home, SQUADRANT_CONFIG: path.join(home, "config.json"), PATH: `${bin}:${process.env.PATH}` };
+
+    const gate = `${hookCliCmd(build)} hooks claude pre-tool-use`;
+    const signal = crewHookCmd(build)!("Stop");
+    const write = JSON.stringify({ tool_name: "Write", tool_input: { file_path: `${home}/.claude/projects/-x/memory/MEMORY.md`, content: "x" } });
+    const denies = async () => {
+      const r = await sh(gate, write, env);
+      expect(r.code).toBe(0);
+      expect(JSON.parse(r.out).hookSpecificOutput.permissionDecision).toBe("deny");
+    };
+
+    // With the file: hook.js answers and the bare command is not called.
+    await denies();
+    expect((await sh(signal, "{}", env)).code).toBe(0);
+    expect(fs.existsSync(path.join(home, "called"))).toBe(false);
+
+    fs.rmSync(path.join(build, "hook.js"));
+    await denies();
+    expect((await sh(signal, "{}", env)).code).toBe(0);
+    expect(fs.readFileSync(path.join(home, "called"), "utf-8")).toBe("crew _hook Stop\n");
+  }, 30_000);
 });

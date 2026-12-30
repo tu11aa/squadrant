@@ -93,7 +93,7 @@ export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string
   !given ? sessionName(t.id, t.title) : given === t.id || given.startsWith(`${t.id}-`) ? given : `${t.id}-${given}`;
 
 /** The hooks of a claude crew in its working folder. */
-function writeCrewHooks(cwd: string): string {
+export function writeCrewHooks(cwd: string): string {
   const globalHooks = globalClaudeHooksInstalled();
   return writePerCrewSettingsLocal({ projectCwd: cwd, hookCmd: crewHookCmd(), globalHooks, globalReadSignals: globalHooks && globalReadHookSignals() });
 }

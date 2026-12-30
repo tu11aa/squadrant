@@ -18,7 +18,8 @@ import { isolatedClaudeSettingsPath, writeFileAtomicSync } from "@squadrant/shar
 // Claude hook event name → sub-command alias → optional tool matcher (blueprint §9).
 // Other non-lifecycle hooks (SubagentStop) are intentionally excluded; they feed the existing
 // crew._hook bridge and are not part of the 4-state model. PostToolUse(Read) is installed only
-// for rules injection (#899) and PostToolUse(Write) only for the workspace catalog (#1268) and PostToolUse(AskUserQuestion) only for task records; none maps to a lifecycle event.
+// for rules injection (#899), PostToolUse(Write) only for the workspace catalog (#1268) and PostToolUse(AskUserQuestion)
+// only for task records. None changes the lifecycle state; the Read one also sends a crew's alive signal.
 //
 // Third element (matcher) is passed as the hook entry's "matcher" field.
 // AskUserQuestion is a TOOL, not an event — hook it via PreToolUse with a tool matcher.
@@ -269,7 +270,7 @@ export function globalReadHookSignals(settingsPath = isolatedClaudeSettingsPath(
   try {
     const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as { hooks?: { PostToolUse?: Array<{ matcher?: string; hooks?: Array<{ command?: unknown }> }> } };
     return (settings.hooks?.PostToolUse ?? []).some((m) => m?.matcher === "Read" && (m.hooks ?? []).some((h) =>
-      typeof h?.command === "string" && /dist\/hook\.js'? .*dist\/index\.js'? hooks claude post-tool-use$/.test(h.command)));
+      typeof h?.command === "string" && /^H='.*dist\/hook\.js'; .*dist\/index\.js'? hooks claude post-tool-use$/.test(h.command)));
   } catch {
     // harmless: then the crew's own hook also runs after a Read
     return false;

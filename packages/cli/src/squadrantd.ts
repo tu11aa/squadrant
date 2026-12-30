@@ -40,7 +40,7 @@ import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
 import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
 import { hookCliCmd } from "./lib/hook-command.js";
-import { removeCrewHookLeftovers } from "./lib/crew-hook-leftovers.js";
+import { removeCrewHookLeftoversAtStart } from "./lib/crew-hook-leftovers.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
@@ -549,10 +549,8 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     // the projected squadrant skills on boot so a version update is reflected
     // before any opencode captain/crew session starts and scans for skills.
     // #1046: global, so production-only — an isolated daemon leaves it alone.
+    removeCrewHookLeftoversAtStart(() => store.listAll(), log);
     if (!isolatedConfigDir()) {
-      // An isolated config may name the operator's own checkouts, which a dev daemon does not touch.
-      try { removeCrewHookLeftovers({ projects: loadConfigOrLastGood().projects, tasks: store.listAll(), log }); }
-      catch (e) { reportFault({ area: "hooks", what: "leftover crew hooks were not looked for", error: e }); }
       try { syncShippedOpencodeSkills({ pkgRoot: join(dirname(SELF_PATH), "..") }); }
       catch (e) { log(`opencode skills sync failed: ${(e as Error).message}`); }
       // #1317: the entry skills for every Claude session.

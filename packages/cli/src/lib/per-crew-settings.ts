@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { mergeClaudeHooks } from "@squadrant/agents";
+import { mergeClaudeHooks, type CrewHookCmd } from "@squadrant/agents";
 import { reportDamaged } from "@squadrant/shared";
 
 /**
@@ -200,7 +200,7 @@ export function writeRouterSettings(o: {
  */
 export function writePerCrewSettingsLocal(o: {
   projectCwd: string;
-  hookCmd?: string;
+  hookCmd?: CrewHookCmd;
   /** The global hook set is installed (globalClaudeHooksInstalled): write only what it lacks. */
   globalHooks?: boolean;
   /** Its Read hook sends the alive signal (globalReadHookSignals). */

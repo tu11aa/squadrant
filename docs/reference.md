@@ -491,14 +491,19 @@ A per-tick pid floor (`kill(pid,0)`) arbitrates when sources disagree; provenanc
 A hook runs on every tool call, and loading the whole CLI costs about 120 ms of CPU each time. Every Claude hook therefore runs from `dist/hook.js` (about 30 ms): one file with every npm package in it, no `commander`, at most 850 KB (a test holds it). The command in a settings file is
 
 ```
-'<node>' '<dist/hook.js>' '<dist/index.js>' hooks|gate claude <sub>
-'<node>' '<dist/hook.js>' '<dist/index.js>' crew _hook <event>
+H='<dist/hook.js>'; [ -e "$H" ] || H=; '<node>' ${H:+"$H"} '<dist/index.js>' hooks|gate claude <sub>
+[ -e '<dist/hook.js>' ] && exec '<node>' '<dist/hook.js>' '<dist/index.js>' crew _hook <event>; squadrant crew _hook <event>
 ```
 
-The path of `index.js` is there on purpose: a build from before this file knows such an entry as its own and replaces it, so going back to an older build leaves no double hooks. `hook.js` also hands any other words to that CLI, which answers them as before. A build without a `hook.js` writes the command without it. `squadrant hooks …` and `squadrant crew _hook …` keep working. The commands run the same functions both ways (`runClaudeHook`, `runAgentHook`, `runGateHook`, `runCrewHook`).
+The first is the global set, the second a crew's own entries. Both fall back by themselves, in the shell, when `hook.js` is gone (a swap back to an older build, or a downgrade by hand), so no safety check goes silent before the settings are rewritten:
+
+- **Global (`hooks|gate`):** node runs the CLI alone. The command still ends in `…/dist/index.js' hooks|gate claude <sub>`, so a build from before this file knows the entry as its own and replaces it: no double hooks.
+- **Crew (`crew _hook`):** the bare `squadrant` from `PATH` runs, also when the package moved (pnpm and yarn have the version in the path). An older build finds `squadrant crew _hook <event>` in the command and adds no second entry at a spawn or resume. Where it writes its global set beside an entry from a full per-crew set, one event is reported twice: an extra alive signal, harmless.
+
+`hook.js` hands any other words to that CLI, which answers them as before. A build without a `hook.js` writes neither form: the global command is node and the CLI, a crew's is the bare one. `squadrant hooks …` and `squadrant crew _hook …` keep working. The commands run the same functions both ways (`runClaudeHook`, `runAgentHook`, `runGateHook`, `runCrewHook`).
 
 - **After a Read** a crew starts one process. The global `PostToolUse` `Read` hook also sends the alive signal, and the crew's own `PostToolUse` entry has the matcher `^(?!Read$)`. With a global set that does not run through `hook.js` the crew's entry keeps the empty matcher and runs after a Read too.
-- **Leftovers.** At its start the daemon removes `crew _hook` handlers from `.claude/settings.local.json` in each registered project's main checkout; everything else in the file stays. It leaves a checkout with an open `--shared` crew and a file it cannot parse. A daemon under an isolated config does not do this.
+- **Leftovers.** At its start the daemon removes `crew _hook` handlers from `.claude/settings.local.json` in each registered project's main checkout; everything else in the file stays. It leaves a file it cannot parse, and a checkout for which the daemon still holds a record of a claude crew that was not cancelled: a finished `--shared` crew may keep its session open, and `crew send` continues it without writing its hooks again. Such a checkout is cleaned at the first daemon start after the record is gone (7 days, or 20 newer finished crews of the project). A daemon under an isolated config does not do this.
 
 **Claude crew hooks: one owner per event.** The global `~/.claude/settings.json` set owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
 

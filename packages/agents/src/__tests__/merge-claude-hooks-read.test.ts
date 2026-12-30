@@ -22,7 +22,20 @@ describe("the crew's PostToolUse hook and Read", () => {
     expect(post(full)).toEqual([["", "say read"], ["", `${FILE} PostToolUse`]]);
   });
 
+  it("replaces every earlier form with the one that falls back to the bare command", () => {
+    const fallback = (ev: string) => `[ -e '/x/squadrant/dist/hook.js' ] && exec ${FILE} ${ev}; squadrant crew _hook ${ev}`;
+    for (const earlier of [BARE, FILE]) {
+      const full = mergeClaudeHooks(mergeClaudeHooks({}, earlier), fallback);
+      for (const [event, entries] of Object.entries(full.hooks) as [string, any[]][]) {
+        expect(entries.flatMap((m) => m.hooks.map((h: any) => h.command))).toEqual(entries.map(() => fallback(event)));
+      }
+      expect(mergeClaudeHooks(full, fallback)).toEqual(full);
+      expect(post(mergeClaudeHooks(full, BARE, { globalHooks: true }))).toEqual([["", `${BARE} PostToolUse`]]);
+    }
+  });
+
   it("knows its own commands", () => {
+    expect(crewHookEvent(`[ -e '/x y/it'\\''s/hook.js' ] && exec '/n/node' '/x y/it'\\''s/hook.js' '/x y/it'\\''s/dist/index.js' crew _hook Stop; squadrant crew _hook Stop`)).toBe("Stop");
     expect(crewHookEvent(`${BARE} Stop`)).toBe("Stop");
     expect(crewHookEvent(`${FILE} Stop`)).toBe("Stop");
     expect(crewHookEvent("my-tool crew _hook Stop")).toBeUndefined();
