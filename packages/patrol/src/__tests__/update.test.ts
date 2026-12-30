@@ -113,6 +113,21 @@ describe("following develop", () => {
     expect(state().waits!.told).toBe(true);
   });
 
+  it("when nothing is in the way any more, what waits does not go on naming it", async () => {
+    waits();
+    quiet = { crews: ["p/c1"], steps: [] };
+    await step();
+    quiet = { crews: [], steps: [] };
+    expect(await step()).toMatch(/^started/);
+    expect(state().waits!.why).toBe("it is being installed");
+    // The build failed: the command leaves the state alone.
+    await step();
+    expect(state().waits!.why).toMatch(/develop bbbbbbbb could not be built or installed \(tried once\)/);
+    changeUpdateState(root, (s) => { s.waits!.since -= 25 * HOUR; });
+    await step();
+    expect(told).toEqual([expect.stringMatching(/waited for a day: develop bbbbbbbb could not be built/)]);
+  });
+
   it("a commit that cannot be looked up is left for the next look", async () => {
     deps.newest = async () => { asked++; throw new Error("exit 128"); };
     for (let i = 0; i < 4; i++) await step();

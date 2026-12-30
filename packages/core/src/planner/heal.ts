@@ -218,8 +218,9 @@ export function createHealer(deps: HealerDeps) {
         continue;
       }
       // An update that was taken back takes its fixes with it: until they are here again nothing says whether they hold.
-      if (!h.healed && h.merged.sha && (await deps.where(h.project, { sha: h.merged.sha, ...(h.merged.pr ? { pr: h.merged.pr } : {}) })).running === false) {
-        delete h.here;
+      // A healed one is asked for only when its fault is there again: going back by hand can be long after the update.
+      if ((!h.healed || (f && f.lastAt > h.here)) && h.merged.sha && (await deps.where(h.project, { sha: h.merged.sha, ...(h.merged.pr ? { pr: h.merged.pr } : {}) })).running === false) {
+        delete h.here; delete h.healed;
         if (!h.end) h.step = "merged";
         put(h, "the build with the fix does not run here any more");
       } else if (f && f.lastAt > h.here) {

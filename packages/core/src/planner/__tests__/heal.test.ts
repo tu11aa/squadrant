@@ -103,6 +103,23 @@ describe("a fault that is safe to fix", () => {
     await x.tick(301_000); await x.until(() => !!x.heals.get(f)!.here, "the fix here again");
   });
 
+  it("going back by hand after it was healed: the fault that returns is not called a fix that did not hold", async () => {
+    const x = world();
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).stage === "done");
+    x.s.running = x.git(x.root, "rev-parse", "develop");
+    await x.until(() => !!x.heals.get(f)!.here);
+    await x.tick(24 * HOUR); await x.until(() => !!x.heals.get(f)!.healed);
+    x.s.running = x.git(x.root, "rev-parse", "develop~1");
+    x.s.now += 1000; x.fault();
+    await x.tick(301_000); await x.until(() => !x.heals.get(f)!.here, "the fix gone with its build");
+    expect(x.heals.get(f)).toMatchObject({ step: "merged" });
+    expect(x.heals.get(f)!.healed).toBeUndefined();
+    expect(x.card(id).stage).toBe("done");
+    expect(x.s.issues.some((i) => i.startsWith("reopen "))).toBe(false);
+  });
+
   it("that comes back with the fix in place opens the ticket and the card again and waits: no third try", async () => {
     const x = world();
     const f = x.fault(), id = await x.started(f);

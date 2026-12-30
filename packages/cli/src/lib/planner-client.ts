@@ -22,6 +22,10 @@ export function plannerActor(via: PlannerActor["via"], word?: string, env: NodeJ
   return { role: "operator", ...rest };
 }
 
+/** For a command that carries out a click in the dashboard, which is the operator's wherever `dashboard --web` was started: without what `plannerActor` knows a session by. */
+export const asOperator = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !/^SQUADRANT_(?:CREW|PLANNER|SIDE|THREAD|ROLE|AGENT|COMMANDER)/.test(k) && !["CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "AI_AGENT"].includes(k)));
+
 export function plannerProject(given?: string): string {
   const p = given ?? process.env.SQUADRANT_SIDE_PROJECT ?? process.env.SQUADRANT_CREW_PROJECT ?? resolveCurrentProject(loadConfig());
   if (!p) throw new Error("could not tell the project from this directory; pass --project <name>");

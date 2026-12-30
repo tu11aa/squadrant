@@ -95,8 +95,8 @@ export interface UpdateDeps {
   now: () => number;
   out: (line: string) => void;
   err: (line: string) => void;
-  /** An update that failed after it began. A refusal is none. */
-  failed?: (what: string, error?: unknown) => void;
+  /** An update that failed after it began. A refusal is none. `local`: it has nothing to do with a network. */
+  failed?: (what: string, error?: unknown, local?: "local") => void;
   /** An install by npm, which `--develop` swaps as a folder. */
   swap?: SwapDeps;
 }
@@ -196,17 +196,16 @@ async function developBySwap(opts: UpdateOpts, d: UpdateDeps, w: SwapDeps, commi
   }
 
   const bin = join(w.pkgRoot, "dist", "index.js");
-  let wrong = "";
+  let wrong = "", kind = "it does not run";
   try {
     const says = d.exec([process.execPath, bin, "--version"]).trim().split("\n")[0].trim();
     if (says !== version) wrong = `it says that it is ${says || "nothing"}`;
   } catch (e) { wrong = `it does not run: ${(e as Error).message.split("\n")[0]}`; }
-  if (wrong) d.failed?.("the installed version does not run", new Error(wrong));
-  else {
+  if (!wrong) {
     d.out(`✔ installed ${version}`);
     if (daemon) {
-      try { w.restart(`update to ${version}`); } catch (e) { wrong = `the daemon could not be restarted: ${(e as Error).message}`; d.failed?.("the daemon could not be put on the new version", e); }
-      if (!wrong && !(await daemonAnswers(d))) { wrong = "the daemon did not answer within 15 s of the restart"; d.failed?.("the daemon did not answer on the new version"); }
+      try { w.restart(`update to ${version}`); } catch (e) { kind = "the daemon could not be restarted"; wrong = `${kind}: ${(e as Error).message}`; }
+      if (!wrong && !(await daemonAnswers(d))) { kind = "the daemon did not answer"; wrong = `${kind} within 15 s of the restart`; }
     }
   }
   if (!wrong) {
@@ -224,8 +223,10 @@ async function developBySwap(opts: UpdateOpts, d: UpdateDeps, w: SwapDeps, commi
     // A daemon that was not restarted, and may have been down before, says nothing about the folder.
     back = !!taken && (!daemon || taken.answers);
   } catch (e) { d.err(`update: ${(e as Error).message}`); }
+  // By now the good build is the installed one, so the fault itself has to name both.
+  d.failed?.(`an update was taken back: ${kind}`, new Error(`${wrong}. ${version} was installed, ${d.current} ${back ? "is back" : "could not be put back"}`), "local");
   if (back) d.out(`✔ back on ${d.current}`);
-  else { d.err(`update: could not put ${d.current} back. Run: npm i -g squadrant@${d.current.split("-")[0]} && squadrant heal daemon`); d.failed?.("the version before could not be put back"); }
+  else { d.err(`update: could not put ${d.current} back. Run: npm i -g squadrant@${d.current.split("-")[0]} && squadrant heal daemon`); d.failed?.("the version before could not be put back", undefined, "local"); }
   if (opts.auto) await w.notify(`squadrant ${version} does not work here: ${wrong}. ${back ? `${d.current} runs again` : "The build before could not be put back"}. See: squadrant patrol status`);
   return 1;
 }
@@ -328,11 +329,12 @@ export async function runUpdate(opts: UpdateOpts, d: UpdateDeps): Promise<number
 
 /** The update, and what failed of it to Patrol. npm and git print why to the terminal, so the error itself does not say that there is no network. */
 export async function updateAndTell(opts: UpdateOpts, d: UpdateDeps, online: () => Promise<boolean> = isOnline): Promise<number> {
-  const failures: { what: string; error?: unknown }[] = [];
-  const code = await runUpdate(opts, { ...d, failed: (what, error) => failures.push({ what, error }) });
+  const failures: { what: string; error?: unknown; local?: "local" }[] = [];
+  const code = await runUpdate(opts, { ...d, failed: (what, error, local) => failures.push({ what, error, ...(local ? { local } : {}) }) });
   // A version that somebody typed may not exist: npm says so in the terminal, and it is no fault.
   if (opts.to && failures[0]?.what === NOT_INSTALLED) return code;
-  if (failures.length && (await online())) for (const f of failures) reportFault({ area: "update", ...f, first: true, outside: true });
+  const there = failures.some((f) => !f.local) && (await online());
+  for (const { local, ...f } of failures) if (local || there) reportFault({ area: "update", ...f, first: true, ...(local ? {} : { outside: true }) });
   return code;
 }
 

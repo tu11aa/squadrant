@@ -1,12 +1,13 @@
 // The daemon as a launchd job: which build it runs, how it does, and restarting it on another one. Patrol's run, the
 // update and the take back share it. A test install names a label of its own by env, so none of it reaches the machine's daemon.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { forceKickstartAndVerify, LABEL, logRestartTrigger, readCaptainAddress, sendRequest, type ComponentHealth } from "@squadrant/core";
 import { readUpdateState, takeLock, takesBack, updateView, whyWait, type Installed, type Quiet, type UpdateView } from "@squadrant/patrol";
-import { DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, patrolRoot, patrolUpdates, stateRoot } from "@squadrant/shared";
-import { changesDaemon, isNpmInstall, previousFolder, takeBack, versionIn } from "./swap-install.js";
+import { DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, logsRoot, patrolRoot, patrolUpdates, stateRoot } from "@squadrant/shared";
+import { asOperator } from "./planner-client.js";
+import { backChangesDaemon, isNpmInstall, previousFolder, takeBack, versionIn } from "./swap-install.js";
 
 /** For a run that watches a daemon under another label: a test, never the machine's own. */
 export const DAEMON_LABEL_ENV = "SQUADRANT_PATROL_DAEMON_LABEL";
@@ -141,18 +142,20 @@ async function mayGoBack(confirm: boolean): Promise<BackReply & { pkgRoot?: stri
   if (!label || !pkgRoot || !takesBack(readUpdateState(stateRoot()), versionIn(pkgRoot), versionIn(previousFolder(pkgRoot)))) {
     return { ok: false, message: "There is no build to go back to: only the one before the last update of a develop build is kept. A release: squadrant update --to <version>." };
   }
-  if (!confirm && changesDaemon(pkgRoot, previousFolder(pkgRoot))) {
+  if (!confirm && backChangesDaemon(pkgRoot)) {
     const quiet = await daemonQuiet(), why = quiet && whyWait(quiet, Date.now());
     if (why) return { ok: false, open: [...quiet.crews, ...quiet.steps], message: `The daemon is restarted for it, and ${why}. Confirm to do it anyway.` };
   }
   return { ok: true, message: "", pkgRoot, label };
 }
 
+const AT_WORK: BackReply = { ok: false, message: "An update is at work right now. Try it again in a minute." };
+
 export async function goBack(confirm: boolean): Promise<BackReply> {
   const { pkgRoot, label, ...may } = await mayGoBack(confirm);
   if (!pkgRoot || !label) return may;
   const free = lockUpdate();
-  if (!free) return { ok: false, message: "An update is at work right now. Try it again in a minute." };
+  if (!free) return AT_WORK;
   try {
     const t = await takeBack("the operator went back", {}, { pkgRoot, now: Date.now, restart: (why) => restartDaemonJob(label, why), answers: daemonAnswersSoon });
     if (!t) return { ok: false, message: "There is no build to go back to." };
@@ -160,10 +163,17 @@ export async function goBack(confirm: boolean): Promise<BackReply> {
   } finally { free(); }
 }
 
+const mayGoBackNow = async (confirm: boolean): Promise<BackReply> => { const { pkgRoot: _p, label: _l, ...reply } = await mayGoBack(confirm); return reply; };
 /** From the dashboard, which ends with the daemon: the same in a process of its own. */
-export async function startGoBack(cliBin: string, confirm: boolean): Promise<BackReply> {
-  const { pkgRoot: _p, label: _l, ...may } = await mayGoBack(confirm);
-  if (!may.ok) return may;
-  spawn(process.execPath, [cliBin, "patrol", "back", "--yes"], { detached: true, stdio: "ignore", env: { ...process.env, SQUADRANT_DAEMON_SKIP: "1" } }).unref();
+export async function startGoBack(cliBin: string, confirm: boolean, may = mayGoBackNow, start: typeof spawn = spawn): Promise<BackReply> {
+  const reply = await may(confirm);
+  if (!reply.ok) return reply;
+  // Only asked here: the process below takes the lock itself, and this one ends with the daemon.
+  const free = lockUpdate();
+  if (!free) return AT_WORK;
+  free();
+  mkdirSync(logsRoot(), { recursive: true });
+  const log = openSync(join(logsRoot(), "go-back.log"), "w");
+  start(process.execPath, [cliBin, "patrol", "back", "--yes"], { detached: true, stdio: ["ignore", log, log], env: { ...asOperator(), SQUADRANT_DAEMON_SKIP: "1" } }).unref();
   return { ok: true, message: "Going back. The page is there again when the daemon answers." };
 }

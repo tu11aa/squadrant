@@ -32,6 +32,9 @@ export const changesDaemon = (pkgRoot: string, next: string): boolean => {
   return !file(pkgRoot).equals(file(next)) || !same(manifest(pkgRoot).dependencies, manifest(next).dependencies);
 };
 
+/** The same for going back, where the installed build may be too broken to be read: then the daemon is restarted. */
+export const backChangesDaemon = (pkgRoot: string): boolean => { try { return changesDaemon(pkgRoot, previousFolder(pkgRoot)); } catch { /* harmless: a build that cannot be read is restarted */ return true; } };
+
 /** Puts `next` in the place of the live folder, which goes to `aside`. A step that fails leaves the live one where it was. */
 function swap(live: string, next: string, aside: string): void {
   rmSync(aside, { recursive: true, force: true });
@@ -71,8 +74,7 @@ export async function takeBack(why: string, o: { always?: boolean; recent?: bool
   const last = takesBack(was, versionIn(d.pkgRoot), versionIn(before));
   if (!last || (o.recent && !isRecent(last, d.now())) || !existsSync(join(before, "dist", "squadrantd.js"))) return undefined;
   const { to: bad, from: back } = last;
-  let restart = true;
-  try { restart = !!o.always || changesDaemon(d.pkgRoot, before); } catch { /* harmless: a build that cannot be read is restarted */ }
+  const restart = !!o.always || backChangesDaemon(d.pkgRoot);
   // Written first: whatever happens from here on, this build is not installed again by itself.
   const stop = (s: typeof was) => { s.stopped = { at: d.now(), bad, back, why }; const c = /-dev\.g([0-9a-f]{8})$/.exec(bad)?.[1]; if (c) s.bad = c; delete s.waits; delete s.tried; };
   changeUpdateState(root, stop, `${bad} was taken back: ${why}. ${back} runs again.`, d.now());

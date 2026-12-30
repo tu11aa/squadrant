@@ -94,6 +94,18 @@ export interface FollowDeps {
 
 /** One look of Patrol's run. `able`: network there, the daemon answers, the machine is not full, no update under way. */
 export async function followDevelop(d: FollowDeps, able: boolean, notify: (text: string) => void | Promise<void>): Promise<string | undefined> {
+  const did = await look(d, able);
+  // After the look, so that the notice says what is in the way now.
+  const w = readUpdateState(d.stateRoot).waits, now = d.now();
+  if (!did && w && !w.told && now - w.since >= WAITS_LONG_MS) {
+    const says = `an update of squadrant has waited for a day: ${w.why}`;
+    changeUpdateState(d.stateRoot, (x) => { if (x.waits) x.waits.told = true; }, says, now);
+    await notify(`${says[0]!.toUpperCase()}${says.slice(1)}. To install it now: squadrant update --develop --force`);
+  }
+  return did;
+}
+
+async function look(d: FollowDeps, able: boolean): Promise<string | undefined> {
   const i = d.installed();
   let s = readUpdateState(d.stateRoot);
   if (!i) return undefined;
@@ -102,11 +114,6 @@ export async function followDevelop(d: FollowDeps, able: boolean, notify: (text:
     return undefined;
   }
   const now = d.now();
-  if (s.waits && !s.waits.told && now - s.waits.since >= WAITS_LONG_MS) {
-    const says = `an update of squadrant has waited for a day: ${s.waits.why}`;
-    s = changeUpdateState(d.stateRoot, (x) => { if (x.waits) x.waits.told = true; }, says, now);
-    await notify(`${says[0]!.toUpperCase()}${says.slice(1)}. To install it now: squadrant update --develop --force`);
-  }
   if (!able) return undefined;
   if (s.lookedAt === undefined || now - s.lookedAt >= LOOK_MS || now < s.lookedAt) {
     let newest: string | undefined;
@@ -123,16 +130,16 @@ export async function followDevelop(d: FollowDeps, able: boolean, notify: (text:
     return undefined;
   }
   if (s.bad && commit.startsWith(s.bad)) return undefined;
+  const again = s.tried?.commit === commit ? s.tried : undefined;
+  const tooSoon = !!again && (again.n >= TRIES || now - again.at < TRY_AGAIN_MS);
   if (s.waits) {
     // Built already, and it changes the daemon: nothing is built again before it can go in, then all merges at once.
-    const why = whyWait(await d.quiet(), now, s.restartedAt);
-    if (why) {
-      if (why !== s.waits.why || commit !== s.waits.commit) changeUpdateState(d.stateRoot, (x) => { if (x.waits) Object.assign(x.waits, { why, commit }); });
-      return undefined;
-    }
+    const inTheWay = whyWait(await d.quiet(), now, s.restartedAt);
+    const why = inTheWay ?? (tooSoon ? `develop ${commit.slice(0, 8)} could not be built or installed (${again!.n === 1 ? "tried once" : `tried ${again!.n} times`}): squadrant patrol list` : "it is being installed");
+    if (why !== s.waits.why || commit !== s.waits.commit) changeUpdateState(d.stateRoot, (x) => { if (x.waits) Object.assign(x.waits, { why, commit }); });
+    if (inTheWay) return undefined;
   }
-  const again = s.tried?.commit === commit ? s.tried : undefined;
-  if (again && (again.n >= TRIES || now - again.at < TRY_AGAIN_MS)) return undefined;
+  if (tooSoon) return undefined;
   changeUpdateState(d.stateRoot, (x) => { x.tried = { commit, at: now, n: (again?.n ?? 0) + 1 }; });
   d.start();
   return `started the update to develop ${commit.slice(0, 8)}`;

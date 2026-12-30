@@ -350,12 +350,12 @@ describe("runUpdate --develop with npm: the folder is swapped", () => {
 
   it("a daemon that does not answer on the new build: the build before is back, nothing is updated any more, the operator is told", async () => {
     const failed: string[] = [];
-    const d = npm("new daemon", { broken: true, failed: (w) => { failed.push(w); } });
+    const d = npm("new daemon", { broken: true, failed: (w, e, local) => { failed.push(`${w} | ${(e as Error).message} | ${local}`); } });
     expect(await runUpdate({ develop: true, auto: true }, d)).toBe(1);
     expect([versionIn(pkgRoot), daemon, live()]).toEqual([OLD, "old daemon", "old daemon"]);
     expect(did.at(-1)).toMatch(/^notify squadrant 0\.38\.0-dev\.g4f74d16f does not work here: the daemon did not answer.*g11111111 runs again/);
     expect(state()).toMatchObject({ stopped: { bad: DEV_VERSION, back: OLD }, bad: "4f74d16f" });
-    expect(failed).toEqual(["the daemon did not answer on the new version"]);
+    expect(failed).toEqual([`an update was taken back: the daemon did not answer | the daemon did not answer within 15 s of the restart. ${DEV_VERSION} was installed, ${OLD} is back | local`]);
     expect(fs.existsSync(previousFolder(pkgRoot))).toBe(false);
   });
 
