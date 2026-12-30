@@ -160,7 +160,7 @@ A `summary()`, `page()` or `get()` that throws, or has not answered after 3 seco
 
 ### Panel actions
 
-A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence, plus `open` or `deletes` when the page has to ask the operator first. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
+A panel that changes something implements `act(action, input)` and its page posts `{"action": "...", "input": ...}` to `act`. The answer is JSON `{ ok, message }`; a refused action is `ok: false` with one sentence, plus `open` or `deletes` when the page has to ask the operator first. `mark` stands for what the page shows after a change it does not reload for. `action` and `input` come from the browser, so the panel checks them. Every other non-GET request is 405.
 
 | Refused before `act` runs | Status |
 |---|---|
@@ -1012,9 +1012,9 @@ The switch beside the title, or `#settings`, shows every group with its kinds: w
 | New in the defaults | one difference, or all. No sorted document changes its kind; a group that ends up empty goes with "Use all" |
 | Only to read | rules with their hits, features, outside folders, and where the file is |
 
-- **What stays fixed.** `unsorted` and its group; the folder and unit of a kind that exists; and the names squadrant itself files under (`link`, and the kinds a module declares, such as the planner's `report` and `log`): these can change in everything but the name.
+- **What stays fixed.** `unsorted` and its group; the folder and unit of a kind that exists; and the names squadrant itself files under (`link`, `decision`, `log`, `report`, `live-check`, and any other kind a module declares for its folder): these can change in everything but the name.
 - **How it is written.** Each change rewrites only its own lines, so comments and order stay. The new text is read again and refused if it says anything but the change that was meant, which leaves a file written over several lines alone. Then it goes the way of `kinds --apply`: checked, the old file kept in `.catalog/kinds-backup/`, put in place, scanned.
-- **Delete dates.** A change that gives documents a delete date, or an earlier one, is held back with their number, and done only after a yes to exactly that number. Nothing is deleted by it.
+- **Delete dates.** A change that gives documents a delete date, or an earlier one, a new kind for waiting documents included, is held back with their number, and done only after a yes to exactly that number. Nothing is deleted by it.
 - **An old page.** When `kinds.yaml` changed since the page was opened, the change is refused and the page says to refresh.
 
 The page `workspace open` writes shows the same view without its buttons. Agents and other tools use `kinds --check` and `--apply`.

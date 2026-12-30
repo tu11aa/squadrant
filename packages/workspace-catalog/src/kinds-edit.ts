@@ -43,6 +43,8 @@ function around(line: string): { head: string; tail: string } | null {
   return null;
 }
 
+const UNSORTED = (l: string) => /^ *- *\{? *kind: *["']?unsorted\b/.test(l);
+
 type Section = "groups" | "kinds";
 
 /** The live text and what it means, changed together; put() compares the two. */
@@ -117,19 +119,19 @@ class Draft {
 
   /** A rule above the first "unsorted" one; false when an earlier rule still decides `rel`. */
   rule(r: Rule, rel: string): boolean {
-    const n = this.find("rules", (l) => /^ *- *\{? *kind: *["']?unsorted\b/.test(l)), at = this.kinds.rules.findIndex((x) => x.kind === "unsorted");
+    const n = this.find("rules", UNSORTED), at = this.kinds.rules.findIndex((x) => x.kind === "unsorted");
     if (n < 0 || at < 0) throw new Error(HAND);
     this.lines.splice(n, 0, /^ */.exec(this.lines[n])![0] + ruleLine(r));
     this.kinds.rules.splice(at, 0, r);
     return classify(rel, false, this.kinds)?.kind === r.kind;
   }
 
-  /** Rules above all others: they stand in for the home folder of a kind, which came before every rule. */
-  first(rules: Rule[]): void {
-    const n = this.find("rules", (l) => /^ *- /.test(l));
-    if (n < 0) throw new Error(HAND);
+  /** Rules that stand in for a home folder, where it counted: before every rule (old), or only before the "unsorted" ones. */
+  home(rules: Rule[], old: boolean): void {
+    const n = this.find("rules", old ? (l) => /^ *- /.test(l) : UNSORTED), at = old ? 0 : this.kinds.rules.findIndex((x) => x.kind === "unsorted");
+    if (n < 0 || at < 0) throw new Error(HAND);
     this.lines.splice(n, 0, ...rules.map((r) => /^ */.exec(this.lines[n])![0] + ruleLine(r)));
-    this.kinds.rules.unshift(...rules);
+    this.kinds.rules.splice(at, 0, ...rules);
   }
 }
 
@@ -150,17 +152,22 @@ function open(yes: Yes): Draft {
   return d;
 }
 
-/** Kinds squadrant itself files documents under, by name: they keep their name. */
-export const namedBySquadrant = (ctx: Pick<Ctx, "roots">): Set<string> => new Set(["link", ...ctx.roots.flatMap((r) => r.files?.map((f) => f.kind) ?? [])]);
+/**
+ * What squadrant's own code saves by name, beside the kinds a module declares for its folder: a saved link, a parked
+ * thread's decision, daily logs, side handoffs, the check of a goal. A new such place in the code belongs here.
+ */
+const SAVED_BY_NAME = ["link", "decision", "log", "report", "live-check"];
+/** Kinds squadrant itself files documents under: they keep their name. */
+export const namedBySquadrant = (ctx: Pick<Ctx, "roots">): Set<string> => new Set([...SAVED_BY_NAME, ...ctx.roots.flatMap((r) => r.files?.map((f) => f.kind) ?? [])]);
 function mayGo(ctx: Ctx, name: string): void {
   if (namedBySquadrant(ctx).has(name)) throw new Error(`squadrant itself saves documents as ${name}, so this kind keeps its name and stays`);
 }
 
 /** Adds one kind. Documents that proposed it are sorted into it by the scan that follows. */
-export function addKind(ctx: Ctx, name: string, def: KindDef): void {
-  const d = new Draft();
+export function addKind(ctx: Ctx, name: string, def: KindDef, yes: Yes): void {
+  const d = open(yes);
   d.add("kinds", name, def);
-  put(ctx, d, "any");
+  put(ctx, d, yes.allowDelete);
 }
 
 export type KindEdit = Required<Pick<KindDef, "describe" | "retention" | "group">> & { name: string };
@@ -193,8 +200,11 @@ export function removeKind(ctx: Ctx, name: string, to: string | null, yes: Yes):
 function follow(ctx: Ctx, d: Draft, from: string, to: string): void {
   d.point(from, to);
   d.replace[from] = to;
-  const rules = new Map(uncovered(ctx, d.kinds, from, to).flatMap((u) => u.rules).map((r) => [ruleLine(r), r]));
-  if (rules.size) d.first([...rules.values()]);
+  const homes = uncovered(ctx, d.kinds, from, to);
+  for (const old of [true, false]) {
+    const rules = new Map(homes.filter((h) => h.old === old).flatMap((h) => h.rules).map((r) => [ruleLine(r), r]));
+    if (rules.size) d.home([...rules.values()], old);
+  }
 }
 
 export function saveGroup(ctx: Ctx, id: string, def: GroupDef, yes: Yes): void {

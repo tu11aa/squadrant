@@ -182,13 +182,11 @@ function drawSort(){
 }
 /** The dialog stays, so the page takes the new kind up itself instead of reloading. */
 function newKindInSort(preset){dlg.form=true;dlg.typed=false;const pane=layer.querySelector(".pane");const d=dlg;
- kindForm(pane,null,{preset,cancel:()=>{d.form=false;drawSort()},submit:async v=>{
-  if(d.busy)return;d.busy=true;const r=await call("newKind",v);d.busy=false;
-  if(!r.ok){const e=pane.querySelector("#ke");if(e)e.textContent=r.message;return}
+ kindForm(pane,null,{preset,cancel:()=>{d.form=false;drawSort()},submit:v=>save(pane,"newKind",v,()=>{
   K[v.name]={describe:v.describe,retention:v.retention,group:v.group,folder:v.folder||v.name,unit:v.unit,stated:{folder:v.folder,unit:v.unit}};D.groups[v.group].kinds.push(v.name);if(!G.includes(v.group))G.push(v.group);
   for(const i of ITEMS.filter(i=>i.inbox&&i.proposed===v.name)){i.inbox=false;i.kind=v.name;i.g=v.group}
-  d.form=false;d.dirty=true;if(dlg!==d)return reload();
-  d.queue=d.queue.filter(i=>i.inbox);d.kind=d.queue.length&&d.queue[Math.min(d.cur,d.queue.length-1)].inbox?v.name:null;d.sel.clear();d.all=false;drawSort()}})}
+  d.form=false;d.dirty=true;
+  d.queue=d.queue.filter(i=>i.inbox);d.kind=d.queue.length&&d.queue[Math.min(d.cur,d.queue.length-1)].inbox?v.name:null;d.sel.clear();d.all=false;drawSort()})})}
 function move(n){dlg.cur=Math.max(0,Math.min(dlg.queue.length-1,n));dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";drawSort()}
 function tick(id,range,n){
  const v=!dlg.sel.has(id);
@@ -199,8 +197,9 @@ function skip(){dlg.skipped++;dlg.sel.clear();if(dlg.cur>=dlg.queue.length-1)toa
 async function saveSort(){
  const kind=dlg.kind||guess();if(!kind)return;
  const d=dlg;if(d.busy)return;d.busy=true;
- const list=targets(),r=await call("sort",{ids:list.map(i=>i.id),kind,title:d.title.trim(),note:d.note.trim(),rule:d.all&&!!rulePattern()});
+ const list=targets(),r=await call("sort",{ids:list.map(i=>i.id),kind,title:d.title.trim(),note:d.note.trim(),rule:d.all&&!!rulePattern(),seen:S.mark});
  d.busy=false;if(!r.ok)return;
+ if(r.mark)S.mark=r.mark;
  if(dlg!==d){reload();return}
  const gone=new Set(list.map(i=>i.id)),before=dlg.queue.slice(0,dlg.cur).filter(i=>!gone.has(i.id)).length;
  dlg.queue=dlg.queue.filter(i=>!gone.has(i.id));dlg.cur=before;dlg.sorted+=list.length;dlg.sel.clear();dlg.kind=null;dlg.all=false;dlg.title=dlg.note="";dlg.dirty=true;dlg.anchor=undefined;

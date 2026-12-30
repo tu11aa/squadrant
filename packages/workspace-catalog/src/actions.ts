@@ -5,14 +5,17 @@ import path from "node:path";
 import { addItem, closeItems, locate, setAlso, setFeatures, supersede, type AddOptions, type Ctx } from "./catalog.js";
 import { fileDocument, undoFiling } from "./filing.js";
 import { live } from "./kinds-change.js";
-import { addKind, addRule, editKind, NeedsYes, removeGroup, removeKind, saveGroup, useDefaults, type KindEdit, type Yes } from "./kinds-edit.js";
+import { addKind, addRule, editKind, NeedsYes, removeGroup, kindsMark, removeKind, saveGroup, useDefaults, type KindEdit, type Yes } from "./kinds-edit.js";
 import { folderOf, kindsFile, type GroupDef, type KindUnit, type Retention } from "./kinds.js";
 import { deleteItem } from "./retention.js";
 import { workspaceRoot } from "@squadrant/shared";
 import type { Item } from "./types.js";
 
-/** deletes: refused until the request says yes to this many documents getting a delete date (allowDelete). */
-export interface ActResult { ok: boolean; message: string; id?: string; deletes?: number; }
+/**
+ * deletes: refused until the request says yes to this many documents getting a delete date (allowDelete).
+ * mark: the kinds.yaml as it is after this change, for a page that goes on without a reload.
+ */
+export interface ActResult { ok: boolean; message: string; id?: string; deletes?: number; mark?: string; }
 
 /** The largest dropped file the page files. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -104,8 +107,9 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResul
     const done = one ? `Sorted as ${kind}` : `${ids.length} sorted as ${kind}`;
     const rule = input.rule === true ? folderRule(ctx, items[0]) : null;
     if (!rule) return done;
+    const current = input.seen === kindsMark(); // a page that was old stays old
     try {
-      return addRule(ctx, kind, rule.match, rule.rel) ? `${done}. Rule added for this folder` : `${done}. No rule added: an earlier rule in kinds.yaml already covers this folder`;
+      return addRule(ctx, kind, rule.match, rule.rel) ? { message: `${done}. Rule added for this folder`, ...(current ? { mark: kindsMark() } : {}) } : `${done}. No rule added: an earlier rule in kinds.yaml already covers this folder`;
     } catch (e) {
       return `${done}. No rule added: ${(e as Error).message}`;
     }
@@ -118,8 +122,8 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResul
     const taken = Object.keys(ctx.kinds.kinds).find((k) => folderOf(ctx.kinds, k) === (folder || name));
     if (taken) refuse(`The folder ${folder || name} is already the one of ${taken}`);
     const waiting = ctx.store.list({ inbox: true }).filter((i) => i.status !== "deleted" && i.meta.proposed_kind === name).length;
-    addKind(ctx, name, { ...def, ...(folder && folder !== name ? { folder } : {}), unit: unit as KindUnit });
-    return `Kind ${name} added${waiting ? `. ${waiting} waiting document${waiting === 1 ? "" : "s"} sorted` : ""}`;
+    addKind(ctx, name, { ...def, ...(folder && folder !== name ? { folder } : {}), unit: unit as KindUnit }, yes(input));
+    return { message: `Kind ${name} added${waiting ? `. ${waiting} waiting document${waiting === 1 ? "" : "s"} sorted` : ""}`, mark: kindsMark() };
   },
 
   editKind(ctx, input) {

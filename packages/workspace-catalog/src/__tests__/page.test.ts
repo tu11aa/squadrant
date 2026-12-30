@@ -78,7 +78,7 @@ describe("page", () => {
     addItem(w.ctx, w.put("alpha/briefs/a.md"));
     const panelPage = renderPage(w.ctx, w.ctx.kinds, "panel"), filePage = renderPage(w.ctx, w.ctx.kinds, "file"), d = dataOf(panelPage);
     expect(d.kinds.spec).toMatchObject({ folder: "specs", unit: "file", stated: { folder: "specs", unit: "file" } });
-    expect(d.settings).toMatchObject({ mark: kindsMark(), named: ["link", "report"], behind: [], roots: [], defaults: { spec: "keep" } });
+    expect(d.settings).toMatchObject({ mark: kindsMark(), named: ["link", "decision", "log", "report", "live-check"], behind: [], roots: [], defaults: { spec: "keep" } });
     expect(d.settings.rules.find((r: { match: string }) => r.match === "*/briefs/**")).toMatchObject({ kind: "brief", hits: 1 });
     expect(filePage).toContain("function settingsView");
     for (const word of ["editKind", "removeKind", "useDefault", "+ New kind</h2>"]) expect(filePage).not.toContain(word);
@@ -91,7 +91,7 @@ describe("page", () => {
     for (const [name, v] of [["one", { folder: "", unit: "file", describe: 'Say "x": \\ {y}', group: "after", retention: "keep" }],
       ["two", { folder: "second", unit: "file-or-folder", describe: "Two", group: "outside", retention: { closed_days: 7, fallback_days: 60, then: "hide", delete_days: 90 } }]] as const) {
       w.ctx.kinds = loadKinds();
-      expect(runAction(w.ctx, "newKind", { name, ...v })).toMatchObject({ ok: true });
+      expect(runAction(w.ctx, "newKind", { name, ...v, seen: kindsMark() })).toMatchObject({ ok: true });
       expect(fs.readFileSync(kindsFile(), "utf8").split("\n")).toContain(`  ${line(name, v)}`);
     }
   });

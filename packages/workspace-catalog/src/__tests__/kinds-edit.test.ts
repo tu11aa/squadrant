@@ -95,6 +95,7 @@ describe("rename", () => {
     w.ctx.roots.push({ path: path.join(w.ws, "planner"), project: "alpha", files: [{ match: "*.md", kind: "report" }], listed: true });
     expect(act("removeKind", { name: "report", to: "review" })).toMatchObject({ ok: false, message: expect.stringContaining("as report") });
     expect(act("editKind", { ...link, name: "link" })).toMatchObject({ ok: true });
+    for (const name of ["decision", "log", "live-check"]) expect(act("removeKind", { name, to: "spec" })).toMatchObject({ ok: false, message: expect.stringContaining(`as ${name}`) });
   });
 });
 
@@ -115,10 +116,20 @@ describe("removeKind", () => {
   it("without documents it goes with its rules, and names the delete list when the new kind has one", () => {
     expect(act("removeKind", { name: "meeting" })).toEqual({ ok: true, message: "Kind meeting removed" });
     expect(text()).not.toContain("kind: meeting");
-    w.put("alpha/artifacts/decisions/a.md");
+    w.put("alpha/artifacts/specs/a.md"); w.ctx.kinds = loadKinds(); scan(w.ctx);
+    expect(act("removeKind", { name: "spec", to: "scratch" })).toMatchObject({ ok: false, deletes: 1 });
+    expect(act("removeKind", { name: "spec", to: "scratch", allowDelete: 1 })).toMatchObject({ ok: true });
+  });
+
+  it("an own rule for a place inside its folder keeps winning, as it did before", () => {
+    fs.writeFileSync(kindsFile(), text().replace("rules:\n", 'rules:\n  - { kind: source, match: "*/artifacts/research/raw/**" }\n'));
+    w.put("alpha/artifacts/research/raw/a.csv"); w.put("alpha/artifacts/research/b.md"); w.put("alpha/research/raw/c.md");
     w.ctx.kinds = loadKinds(); scan(w.ctx);
-    expect(act("removeKind", { name: "decision", to: "scratch" })).toMatchObject({ ok: false, deletes: 1 });
-    expect(act("removeKind", { name: "decision", to: "scratch", allowDelete: 1 })).toMatchObject({ ok: true });
+    const files = ["alpha/artifacts/research/raw/new.csv", "alpha/artifacts/research/new.md", "alpha/research/raw/new.md"];
+    const was = files.map((f) => classify(f, false, loadKinds())!.kind);
+    expect(was).toEqual(["source", "research", "research"]);
+    expect(act("removeKind", { name: "research", to: "spec" })).toMatchObject({ ok: true });
+    expect(files.map((f) => classify(f, false, loadKinds())!.kind)).toEqual(["source", "spec", "spec"]);
   });
 });
 
@@ -181,6 +192,21 @@ describe("useDefault", () => {
 
 it("a new kind sorts the documents that wait for it", () => {
   const i = addItem(w.ctx, w.put("alpha/x/a.md"), { proposeKind: "dataset" });
-  expect(act("newKind", { name: "dataset", describe: "Data", group: "outside", retention: "keep" })).toEqual({ ok: true, message: "Kind dataset added. 1 waiting document sorted" });
+  expect(act("newKind", { name: "dataset", describe: "Data", group: "outside", retention: "keep" })).toEqual({ ok: true, message: "Kind dataset added. 1 waiting document sorted", mark: kindsMark() });
   expect(w.ctx.store.get(i.id)).toMatchObject({ kind: "dataset", inbox: false });
+});
+
+it("a new kind is held back like any change: an old page, and waiting documents that would get a delete date", () => {
+  addItem(w.ctx, w.put("alpha/x/a.md"), { proposeKind: "dataset" });
+  const before = text(), dataset = { name: "dataset", describe: "Data", group: "outside", retention: { fallback_days: 9, then: "delete" } };
+  expect(act("newKind", { ...dataset, seen: "old" })).toMatchObject({ ok: false, message: expect.stringContaining("Refresh") });
+  expect(act("newKind", dataset)).toMatchObject({ ok: false, deletes: 1 });
+  expect(text()).toBe(before);
+  expect(act("newKind", { ...dataset, allowDelete: 1 })).toMatchObject({ ok: true });
+});
+
+it("a folder rule from the Sort dialog hands on the new mark, but not to a page that was old already", () => {
+  const sort = (rel: string, seen: string) => act("sort", { ids: [addItem(w.ctx, w.put(rel)).id], kind: "spec", rule: true, seen });
+  expect(sort("alpha/x/a.md", kindsMark())).toMatchObject({ ok: true, mark: kindsMark() });
+  expect(sort("alpha/y/a.md", "old").mark).toBeUndefined();
 });

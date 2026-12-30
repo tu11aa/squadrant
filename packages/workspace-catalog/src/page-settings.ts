@@ -88,20 +88,20 @@ const GICONS=["plans","work","records","short","tools","docs","tag","star","chat
 const UNITS={file:"One file",folder:"One folder","file-or-folder":"A file, or a folder with its pictures"};
 /**
  * One change from a dialog. A change that gives documents a delete date comes back with their number, and is sent again
- * only when the operator says yes to that number.
+ * only when the operator says yes to that number. done: what to do instead of the reload.
  */
-async function save(el,action,input){
+async function save(el,action,input,done){
  const d=dlg,err=el.querySelector("#ke"),go=el.querySelector(".foot .primary,.foot .sure");
  if(d.busy)return;
  d.busy=true;if(go)go.disabled=true;err.textContent="Saving…";
  const r=await post(action,{...input,seen:S.mark});
  d.busy=false;if(go)go.disabled=false;
- if(r.ok){flash=r.message;if(dlg===d)closeDialog();return reload()}
- if(dlg!==d)return toast(r.message);
+ if(r.ok){flash=r.message;if(done&&dlg===d){S.mark=r.mark;toast(r.message);return done()}if(dlg===d)closeDialog();return reload()}
+ if(dlg!==d||!err.isConnected)return toast(r.message);
  err.textContent=r.message;
  if(!r.deletes)return;
  const b=document.createElement("button");b.type="button";b.className="btn sure";b.id="kyes";b.textContent=r.deletes===1?"Yes, give it a delete date":"Yes, give all "+r.deletes+" a delete date";
- b.onclick=()=>save(el,action,{...input,allowDelete:r.deletes});err.appendChild(b);b.focus()}
+ b.onclick=()=>save(el,action,{...input,allowDelete:r.deletes},done);err.appendChild(b);b.focus()}
 function wireSettings(m){
  const on=(s,f)=>{for(const b of $$(s,m))b.onclick=e=>{e.stopPropagation();f(b)}};
  on("[data-nk]",()=>openKind(""));on("[data-ng]",()=>editGroup(null));on("[data-eg]",b=>editGroup(b.dataset.eg));
@@ -130,7 +130,7 @@ function kindForm(el,k,{preset="",cancel,submit}){
  el.innerHTML='<h2>'+(k?"Edit "+esc(k):"New kind")+'</h2><form class="f" id="kf"><label>Name<input id="kn" autocomplete="off" placeholder="dataset" value="'+esc(k||preset)+'"'+(named?" disabled":"")+'></label>'+
  (named?'<p class="tag2">squadrant itself saves documents under this name, so it stays.</p>':"")+'<div class="line" id="kren" hidden></div>'+
  '<label>What it is<input id="kd" autocomplete="off" placeholder="Data files you work from" value="'+esc(old.describe)+'"></label>'+
- '<label>Group<select id="kg">'+Object.keys(D.groups).filter(g=>!uns(g)).map(g=>'<option value="'+esc(g)+'"'+(g===old.group?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
+ '<label>Group<select id="kg">'+(k&&uns(old.group)?'<option value="">Pick a group</option>':"")+Object.keys(D.groups).filter(g=>!uns(g)).map(g=>'<option value="'+esc(g)+'"'+(g===old.group?" selected":"")+'>'+esc(D.groups[g].label)+'</option>').join("")+'</select></label>'+
  '<label>How long to keep<span class="row2"><select id="kr"><option value="keep">Keep for good</option><option value="hide"'+(r.then==="hide"?" selected":"")+'>Hide from search after</option><option value="delete"'+(r.then==="delete"?" selected":"")+'>Put on the delete list after</option></select><span class="row2" id="kdays">'+num("ky",r.fallback_days||90,"Days without a change")+' days</span></span></label>'+
  '<div id="kmore" class="f"><label class="chk"><input type="checkbox" id="kc"'+(r.closed_days?" checked":"")+'><span>Sooner when its work is closed: '+num("kcd",r.closed_days||30,"Days after its work is closed")+' days after</span></label>'+
  '<label class="chk" id="kxl"><input type="checkbox" id="kdl"'+(r.delete_days?" checked":"")+'><span>Later also on the delete list: at '+num("kxd",r.delete_days||180,"Days until the delete list")+' days</span></label></div>'+
@@ -149,12 +149,14 @@ function kindForm(el,k,{preset="",cancel,submit}){
   q("#kdays").hidden=q("#kmore").hidden=keeps;q("#kxl").hidden=v.retention.then!=="hide";q("#kcd").disabled=!q("#kc").checked;q("#kxd").disabled=!q("#kdl").checked;
   q("#kcons").innerHTML=effect(k,v.retention);q("#ke").textContent="";
   q("#kp").textContent=kindLine(v.name||"name",k?{...v,folder:K[k].stated.folder||(renamed?K[k].folder:""),unit:K[k].stated.unit}:v);
-  q("#kren").hidden=!renamed;if(renamed)q("#kren").textContent="A new name. "+(n?"Its "+plural(n,"document")+" and rules":"Its rules")+" follow; no file moves.";
+  q("#kren").hidden=!renamed;if(renamed)q("#kren").textContent="A new name. "+(n?"Its "+plural(n,"document")+" and rules":"Its rules")+" follow; no file moves."+inSkills(k);
   q("#kwt").hidden=!w.length;q("#kwt").innerHTML=plural(w.length,"document")+" waiting for this kind will be sorted as it."+(v.retention.then==="delete"?oldWarn(v.retention.fallback_days,w):"")};
  q("#kf").oninput=sync;sync();
  q("#kf").onsubmit=e=>{e.preventDefault();submit(value())};
  q("#kx").onclick=cancel;if(q("#krm"))q("#krm").onclick=()=>removeKind(k);
  (named?q("#kd"):q("#kn")).focus()}
+/** Skills name the default kinds; an agent that asks for one that is gone is told the kinds there are. */
+const inSkills=k=>Object.hasOwn(S.defaults,k)?" squadrant’s instructions to agents may still say "+k+".":"";
 function dialog(type,wide){dlg={type};const el=modal("");if(wide)el.classList.add("wide");return el}
 function openKind(preset){const el=dialog("kind",true);kindForm(el,null,{preset,cancel:closeDialog,submit:v=>save(el,"newKind",v)})}
 function editKind(k){const el=dialog("kind",true);kindForm(el,k,{cancel:closeDialog,submit:v=>save(el,"editKind",{...v,was:k})})}
@@ -164,8 +166,8 @@ function removeKind(k){
  '<div class="cons" id="rc"></div><div class="err" id="ke" role="alert"></div><div class="foot"><button type="button" class="btn" id="kx">Cancel</button><button class="btn sure danger" id="rgo">Remove kind</button></div></form>';
  const q=s=>el.querySelector(s),to=()=>ask?q("#rt").value:"";
  const sync=()=>{const t=to();q("#rgo").disabled=!!ask&&!t;q("#ke").textContent="";
-  q("#rc").innerHTML=!ask?"Its line leaves kinds.yaml"+(rules?", with its "+plural(rules,"rule"):"")+". The old file is kept as a backup.":
-   !t?"No file moves or is deleted.":(n?plural(n,"document")+(n===1?" becomes":" become")+" <b>"+esc(t)+"</b>. ":"")+effect(null,K[t].retention)+" No file moves, and new files in <code>"+home(k)+"</code> count as "+esc(t)+"."+(n?"<br>There is no undo: afterwards nothing tells the two apart.":"")};
+  q("#rc").innerHTML=!ask?"Its line leaves kinds.yaml"+(rules?", with its "+plural(rules,"rule"):"")+". The old file is kept as a backup."+esc(inSkills(k)):
+   !t?"No file moves or is deleted.":(n?plural(n,"document")+(n===1?" becomes":" become")+" <b>"+esc(t)+"</b>. ":"")+effect(null,K[t].retention)+" No file moves"+(n?", and new files in <code>"+home(k)+"</code> count as "+esc(t):"")+"."+esc(inSkills(k))+(n?"<br>There is no undo: afterwards nothing tells the two apart.":"")};
  if(ask)q("#rt").onchange=sync;sync();
  q("#kx").onclick=()=>editKind(k);(q("#rt")||q("#kx")).focus();
  q("#rf").onsubmit=e=>{e.preventDefault();save(el,"removeKind",{name:k,to:to()||null})}}

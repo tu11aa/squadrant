@@ -73,6 +73,8 @@ export interface PanelActResult {
   open?: string[];
   /** How many documents would get a delete date, when that held the action back; the page asks the operator and sends it again. */
   deletes?: number;
+  /** Stands for what the page shows after this action, when it goes on without a reload and sends it with the next one. */
+  mark?: string;
 }
 
 export interface DashboardPanel {

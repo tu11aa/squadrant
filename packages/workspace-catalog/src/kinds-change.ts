@@ -48,15 +48,16 @@ function readDraft(ctx: Ctx, file: string, replace: Replace) {
 
 /**
  * The two homes of a kind counted without a rule. Where such a folder exists, the new kinds must still say the same of
- * it; these are the ones they do not, with the rules that would.
+ * it; these are the ones they do not, with the rules that would. old: <project>/<kind>/, which comes before every rule;
+ * the other, artifacts/<folder>/, only before the "unsorted" ones.
  */
-export function uncovered(ctx: Ctx, kinds: Kinds, from: string, to: string): { folder: string; rules: Rule[] }[] {
-  const folders = isFolderKind(ctx.kinds, from), out: { folder: string; rules: Rule[] }[] = [];
+export function uncovered(ctx: Ctx, kinds: Kinds, from: string, to: string): { folder: string; old: boolean; rules: Rule[] }[] {
+  const folders = isFolderKind(ctx.kinds, from), out: ReturnType<typeof uncovered> = [];
   for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && !x.files && fs.existsSync(path.join(x.path, home)))) {
     const at = `${r.project}/${home}`;
     const ok = classify(`${at}/a.md`, false, kinds)?.kind === to && (folders ? classify(`${at}/a`, true, kinds)?.kind === to
       : classify(`${at}/a/b.md`, false, kinds)?.kind === to && !classify(`${at}/a/b`, true, kinds)?.inbox);
-    if (!ok) out.push({ folder: path.join(r.path, home), rules: [...(folders ? [{ kind: to, unit: "folder" as const, match: `*/${home}/*` }] : []), { kind: to, unit: "file", match: `*/${home}/**` }] });
+    if (!ok) out.push({ folder: path.join(r.path, home), old: home === from, rules: [...(folders ? [{ kind: to, unit: "folder" as const, match: `*/${home}/*` }] : []), { kind: to, unit: "file", match: `*/${home}/**` }] });
   }
   return out;
 }

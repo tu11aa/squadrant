@@ -149,7 +149,7 @@ export async function servePanelAction(panels: DashboardPanel[], id: string, req
     const result = await guard(async () => {
       const r = await panel.act!(asked.action, asked.input);
       if (typeof r?.ok !== "boolean" || typeof r.message !== "string") throw new Error(`${panel.title} gave no result`);
-      return { ok: r.ok, message: r.message, ...(typeof r.id === "string" ? { id: r.id } : {}), ...(Array.isArray(r.open) ? { open: r.open } : {}), ...(typeof r.deletes === "number" ? { deletes: r.deletes } : {}) };
+      return { ok: r.ok, message: r.message, ...(typeof r.id === "string" ? { id: r.id } : {}), ...(Array.isArray(r.open) ? { open: r.open } : {}), ...(typeof r.deletes === "number" ? { deletes: r.deletes } : {}), ...(typeof r.mark === "string" ? { mark: r.mark } : {}) };
     }, ms);
     answer(200, result);
   } catch (err) {
