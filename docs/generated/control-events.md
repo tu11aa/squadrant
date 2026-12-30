@@ -49,23 +49,23 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:58
-  - packages/agents/src/interactive/claude.ts:707
-  - packages/agents/src/interactive/claude.ts:740
-  - packages/agents/src/interactive/claude.ts:767
+  - packages/agents/src/interactive/claude.ts:714
+  - packages/agents/src/interactive/claude.ts:747
+  - packages/agents/src/interactive/claude.ts:774
   - packages/cli/src/commands/hooks.ts:60
   - packages/cli/src/commands/hooks.ts:62
-  - packages/cli/src/squadrantd.ts:586
-  - packages/cli/src/squadrantd.ts:617
+  - packages/cli/src/squadrantd.ts:584
+  - packages/cli/src/squadrantd.ts:615
   - packages/core/src/daemon/reduce.ts:666
   - packages/core/src/daemon/start.ts:302
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
 - `task.blocked`
-  - packages/agents/src/interactive/claude.ts:701
-  - packages/agents/src/interactive/claude.ts:729
-  - packages/agents/src/interactive/claude.ts:750
-  - packages/cli/src/squadrantd.ts:589
-  - packages/cli/src/squadrantd.ts:620
+  - packages/agents/src/interactive/claude.ts:708
+  - packages/agents/src/interactive/claude.ts:736
+  - packages/agents/src/interactive/claude.ts:757
+  - packages/cli/src/squadrantd.ts:587
+  - packages/cli/src/squadrantd.ts:618
   - packages/core/src/auto-gate.ts:100
   - packages/core/src/crew-signal.ts:70
   - packages/core/src/daemon/interactive-probe.ts:223
@@ -100,24 +100,24 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:34
 - `task.turn.completed`
   - packages/agents/src/codex/normalize.ts:42
-  - packages/agents/src/interactive/claude.ts:712
-  - packages/agents/src/interactive/claude.ts:734
+  - packages/agents/src/interactive/claude.ts:719
+  - packages/agents/src/interactive/claude.ts:741
   - packages/agents/src/opencode/sse-bridge.ts:242
-  - packages/cli/src/squadrantd.ts:584
-  - packages/cli/src/squadrantd.ts:615
+  - packages/cli/src/squadrantd.ts:582
+  - packages/cli/src/squadrantd.ts:613
   - packages/core/src/daemon/reduce.ts:763
   - packages/core/src/daemon/start.ts:523
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`
-  - packages/agents/src/interactive/claude.ts:721
+  - packages/agents/src/interactive/claude.ts:728
 - `task.delta`
   - packages/agents/src/codex/normalize.ts:56
   - packages/agents/src/codex/normalize.ts:67
 - `task.input.requested`
   - packages/agents/src/codex/driver.ts:261
-  - packages/agents/src/interactive/claude.ts:693
-  - packages/agents/src/interactive/claude.ts:737
+  - packages/agents/src/interactive/claude.ts:700
+  - packages/agents/src/interactive/claude.ts:744
   - packages/core/src/events/to-control-event.ts:37
 - `task.approval.requested`
   - packages/agents/src/codex/driver.ts:253
@@ -141,17 +141,17 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/shutdown.ts:124
   - packages/core/src/crew-spawn.ts:1518
 - `task.first-turn.confirmed`
-  - packages/agents/src/interactive/claude.ts:772
+  - packages/agents/src/interactive/claude.ts:779
   - packages/cli/src/commands/hooks.ts:66
   - packages/core/src/crew-spawn.ts:901
   - packages/core/src/crew-spawn.ts:987
   - packages/core/src/daemon/reduce.ts:480
   - packages/core/src/events/to-control-event.ts:55
 - `task.session.ended`
-  - packages/agents/src/interactive/claude.ts:761
-  - packages/cli/src/squadrantd.ts:579
-  - packages/cli/src/squadrantd.ts:610
-  - packages/cli/src/squadrantd.ts:787
+  - packages/agents/src/interactive/claude.ts:768
+  - packages/cli/src/squadrantd.ts:577
+  - packages/cli/src/squadrantd.ts:608
+  - packages/cli/src/squadrantd.ts:785
   - packages/core/src/events/to-control-event.ts:44
 - `crew.takeover.started`
   - packages/cli/src/commands/crew-control.ts:131
