@@ -79,10 +79,10 @@ notification reaching the captain session, not just the crew screen.
 > Note: #2 and #3 both surface as CREW BLOCKED but via **different feeders** — #2 is an explicit
 > `signal blocked`, #3 is the live Notification hook on a real prompt. Verify both paths.
 
-### 4. Idle / thinking / stalled — three distinct signals (#354/PR#375)
+### 4. Idle / thinking / stalled (#354/PR#375)
 
 > **Changed in #354/PR#375.** The old single wall-clock pulse that flipped any quiet crew to
-> `awaiting-input` is replaced by three accurate, non-overlapping signals. The old false
+> `awaiting-input` is replaced by three accurate states. The old false
 > `CREW IDLE` on thinking crews is gone. Relay deletion (#332/PR#373) removed the
 > `formatEntry` drop that was the root cause of the former GAP (#210).
 
@@ -90,7 +90,8 @@ notification reaching the captain session, not just the crew screen.
   without signaling done**. For full coverage, also exercise a long-thinking turn and (claude only)
   a hung tool call.
 
-- **Three signals the daemon now emits — understand each:**
+- **Three cases, and only the first is told. That a crew hangs is Patrol's to tell, after an hour
+  without a sign of life:**
 
   **CREW IDLE (real turn-end)** — fires ONLY from the agent's Type 1 turn-end mechanism:
   - claude: Stop hook (flaky, #187) → `task.turn.completed` → `working → awaiting-input`
@@ -99,31 +100,27 @@ notification reaching the captain session, not just the crew screen.
   The daemon task state is **non-terminal** (`awaiting-input`, NOT `done`). This is the only
   signal that advances the daemon out of `working`. Captain sees: **CREW IDLE**.
 
-  **CREW QUIET (deep thinking)** — the crew is quiet past the heartbeat budget but
-  **no tool is in flight** (`pendingTool` is unset). Daemon **keeps the task `working`**
-  (NOT `awaiting-input`). A distinct **CREW QUIET** notification fires once per quiet episode.
-  This replaces the old wall-clock→`awaiting-input` flip that mislabeled thinking crews as idle.
+  **Deep thinking** — the crew is quiet past the heartbeat budget but **no tool is in flight**
+  (`pendingTool` is unset). The daemon **keeps the task `working`** (NOT `awaiting-input`), no message.
 
-  **CREW STALLED (hung tool)** — a `PreToolUse` event (tool name in `pendingTool`) with
-  no matching `PostToolUse` past `TOOL_STALL_BUDGET_MS` (10 minutes). Captain sees:
-  **CREW STALLED({tool})** — a recoverable warn "still running {tool} ~{N}min — possibly hung".
-  Auto-clears the instant `PostToolUse` arrives; reducer recovers `stalled → working`.
-  **Degrades to QUIET-only for opencode/codex** — no `PreToolUse` feed → never stalled.
+  **Hung tool** — a `PreToolUse` event (tool name in `pendingTool`) with no matching `PostToolUse`
+  past `TOOL_STALL_BUDGET_MS` (10 minutes). The task shows `stalled`, no message. Auto-clears the
+  instant `PostToolUse` arrives; the reducer recovers `stalled → working`. Never for
+  opencode/codex: no `PreToolUse` feed.
 
 - **Captain signals to verify:**
   - Real turn-end → **CREW IDLE** in the captain mailbox; `squadrant crew list` shows `awaiting-input`.
-  - Long-thinking turn (no tool) → **CREW QUIET** in captain mailbox; daemon stays `working`.
-  - (claude only) Hung tool past 10min → **CREW STALLED({tool})** warn; auto-clears on PostToolUse.
+  - Long-thinking turn (no tool) → no message; daemon stays `working`.
+  - (claude only) Hung tool past 10min → `stalled` in `squadrant crew tasks`, no message; auto-clears on PostToolUse.
 
 > **Note on GAP (#210):** The former gap was the relay's `formatEntry` dropping `task.turn.completed`
 > events before they reached the captain mailbox. The relay is deleted (#332/PR#373) and delivery is
-> now daemon-direct, so this route is unblocked. CREW QUIET provides a positive captain signal
-> (#354) for the case that previously had none. Verify #210 is closed by confirming captain
+> now daemon-direct, so this route is unblocked. Verify #210 is closed by confirming captain
 > notifications arrive on real turn-end.
 
 - [ ] CREW IDLE received in captain mailbox on real turn-end; daemon → `awaiting-input`
-- [ ] CREW QUIET received (not CREW IDLE) during a long-thinking turn; daemon stays `working`
-- [ ] (claude only) CREW STALLED fires past 10 min on a hung tool; auto-clears on completion
+- [ ] No message during a long-thinking turn; daemon stays `working`
+- [ ] (claude only) `stalled` past 10 min on a hung tool, no message; auto-clears on completion
 
 ### 5. Finish — pings captain (done)
 - **Action:** Tell the crew to run `squadrant crew signal done --message "<one-line summary>"`.

@@ -1,6 +1,6 @@
 # captain-ops reference: Task coordination
 
-_Read this before handling a crew status event (IDLE, BLOCKED, QUIET, STALLED) or checking crew status. Part of the `captain-ops` skill; the trigger table is in `SKILL.md`._
+_Read this before handling a crew status event (IDLE, BLOCKED) or checking crew status. Part of the `captain-ops` skill; the trigger table is in `SKILL.md`._
 
 
 ## Task Coordination
@@ -19,7 +19,7 @@ If you ever need a bounded check (not a loop), use a fixed counter (≤ 3 attemp
 
 ### Handling CREW IDLE / BLOCKED
 
-Since #1017 a plain end-of-turn, the first stall, and CREW QUIET no longer reach your pane (they stay in `crew tasks`); a CREW IDLE you do see carries the crew's own message word for word — read it before spot-checking. A long reply (or BLOCKED question) is cut at 1500 chars and ends with `… full: squadrant crew msg <project> <seq>`; run that to read the whole text instead of asking the crew to rewrite it to a file. One `CREW STALLED … ESCALATION` (30 min, no tool result) is the "really hung" signal.
+Since #1017 a plain end-of-turn does not reach your pane (it stays in `crew tasks`); a CREW IDLE you do see carries the crew's own message word for word — read it before spot-checking. A long reply (or BLOCKED question) is cut at 1500 chars and ends with `… full: squadrant crew msg <project> <seq>`; run that to read the whole text instead of asking the crew to rewrite it to a file. A crew that hangs is told by Patrol, once: at work with no sign of life for an hour, or a question open for 30 minutes. `stalled` in `crew tasks` only means that one tool has run for more than 10 minutes.
 
 CREW IDLE is **ambiguous** — the watchdog did not detect a heartbeat, which can happen when:
 - **(a)** The crew finished but never signalled done — via `squadrant crew signal done` or, where `squadrant mcp` is registered, the `crew_signal_done` MCP tool (a Claude crew calls it as `mcp__squadrant__crew_signal_done` directly; ToolSearch only if it answers "No such tool", then the CLI), which is the preferred path (#1029; the CLI stays as the fallback) (issue #278 — common for claude/opencode before the completion-protocol fix).

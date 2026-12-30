@@ -664,15 +664,15 @@ $ squadrant crew answer myproj video 1
 ### Crew Lifecycle & Delivery
 
 - **Daemon-direct delivery** — crew turns and handoffs are delivered straight to the cmux surface by the daemon. The old `notify-relay` supervisor was deleted; there is no relay process to keep alive ([#332](https://github.com/tu11aa/squadrant/issues/332)).
-- **Semantic heartbeat** — crews emit a lifecycle signal the captain reads as **CREW IDLE / QUIET / STALLED**, distinguishing "waiting for you" from "wedged" without scraping the pane ([#354](https://github.com/tu11aa/squadrant/issues/354)).
-- **Captain-pane noise tiers (#1017)** — only *actionable* crew events take a captain turn by default: `done`, `review`, `blocked` (with its question), `failed`, `task.turn.failed`, `task.timeout`, `task.overtime`, an idle turn-end addressed to the captain, and the one-shot stall escalation. Plain idle, first-stall and quiet are *informational*: silent in the pane, still visible in `squadrant crew tasks`. See [Captain-pane notification tiers](#captain-pane-notification-tiers-1017).
-- **Blocked crews re-notify** — a `CREW BLOCKED` push is not one-shot. A *different* question arriving while a crew is already blocked fires a fresh notification (an identical repeat stays suppressed — the first question wins, [#174](https://github.com/tu11aa/squadrant/issues/174)), and a crew that stays blocked past ~30 minutes gets exactly one `CREW BLOCKED REMINDER` (explicitly the same question, never a new one), then stays quiet for the rest of that episode ([#857](https://github.com/tu11aa/squadrant/issues/857)). The "already reminded" marker is stored on the task record (`blockedRenudgedFor`), so a daemon restart does not remind again, and a reminder still queued when the task has left `blocked` (answered, cancelled, done, failed) is dropped at delivery instead of arriving tagged `[task now cancelled]` ([#997](https://github.com/tu11aa/squadrant/issues/997)). The original `CREW BLOCKED` stays must-deliver.
+- **Semantic heartbeat** — crews emit a lifecycle signal the captain reads as **CREW IDLE**, without scraping the pane; a tool open for more than 10 minutes marks the crew `stalled` for the board and `crew tasks` ([#354](https://github.com/tu11aa/squadrant/issues/354)). That a crew **hangs** is told by [Patrol](#patrol), not by the daemon's sweep.
+- **Captain-pane noise tiers (#1017)** — only *actionable* crew events take a captain turn by default: `done`, `review`, `blocked` (with its question), `failed`, `task.turn.failed`, `task.timeout`, and an idle turn-end addressed to the captain. A plain idle is *informational*: silent in the pane, still visible in `squadrant crew tasks`. See [Captain-pane notification tiers](#captain-pane-notification-tiers-1017).
+- **Blocked crews re-notify** — a `CREW BLOCKED` push is not one-shot. A *different* question arriving while a crew is already blocked fires a fresh notification (an identical repeat stays suppressed — the first question wins, [#174](https://github.com/tu11aa/squadrant/issues/174)) ([#857](https://github.com/tu11aa/squadrant/issues/857)). A question that stays open for 30 minutes is told by [Patrol](#who-tells-that-a-crew-hangs). The `CREW BLOCKED` stays must-deliver.
 - **`stopped` project status + orphan reap** — when a captain goes away, the daemon reaps its orphaned crews and marks the project `stopped` (intentional shutdown) rather than leaving stale tabs or faulting ([#324](https://github.com/tu11aa/squadrant/issues/324) / [#323](https://github.com/tu11aa/squadrant/issues/323) / [#388](https://github.com/tu11aa/squadrant/pull/388)).
 - **Status: superseded for claude by the control channel.** The semantic heartbeat above still runs, but delivery confirmation for claude crews now comes from an agent receipt (`controlChannel=on`), not pane inference — see [Control/Captain Channel (#667)](#controlcaptain-channel-667).
 
 #### Captain-pane notification tiers (#1017)
 
-Every crew lifecycle event used to become a full captain turn; most (plain idle, stalled, quiet) needed no action but each re-read the whole captain context. The captain pane now uses the **same `CrewTier` model as Telegram**, set per project in `~/.config/squadrant/projects/<name>.json`:
+Every crew lifecycle event used to become a full captain turn; most (a plain idle) needed no action but each re-read the whole captain context. The captain pane now uses the **same `CrewTier` model as Telegram**, set per project in `~/.config/squadrant/projects/<name>.json`:
 
 ```json
 { "captain": { "notify": { "crew": "alert_only" } } }
@@ -682,7 +682,7 @@ Every crew lifecycle event used to become a full captain turn; most (plain idle,
 |---|---|
 | `none` | nothing |
 | `done_only` | `done`, `failed` |
-| `alert_only` *(default)* | everything except informational events: `done`, `failed`, `blocked`, `review`, `approval/input requested`, `task.timeout`, `task.overtime`, `task.turn.failed`, `task.warn`/reminders, an **addressed idle** (below), the **stall escalation** (below) |
+| `alert_only` *(default)* | everything except informational events: `done`, `failed`, `blocked`, `review`, `approval/input requested`, `task.timeout`, `task.turn.failed`, `task.warn`, an **addressed idle** (below) |
 | `all` | everything above **plus** informational events, coalesced into **one `CREW DIGEST` per crew** after a 60 s quiet window (flushed first when an actionable event for that crew arrives; never delivered for a crew that has since finished) |
 
 Informational events always stay in the task record, so `squadrant crew tasks` shows them. Telegram has its own independent tier and is unchanged. Delivery into the pane still goes through the normal mailbox/delivery loop, which defers while the captain is mid-turn.
@@ -694,26 +694,38 @@ Informational events always stay in the task record, so `squadrant crew tasks` s
 - a **later self-resume** turn-end that has text but no captain message in between is a *plain end of turn*: informational, silent by default;
 - a turn-end with **no text** from a provider that has no text source (Codex, OpenCode) keeps today's generic `CREW IDLE … awaiting your reply` (still subject to the #210 debounce). For **Claude**, the text-less lifecycle sources (cmux-store, native-hook) race the Stop hook: the daemon moves the state at once but defers the push for `idleTextGraceMs` (default 3 s) so the hook's text decides (reply / question → delivered with text, plain → silent, in either arrival order, exactly once). If no text arrives, a generic `CREW IDLE` is sent only when a reply is pending (the captain spoke); otherwise it stays silent.
 
-**Stalls fire once.** `CREW STALLED` names the hung tool and how long it has run (e.g. `still running Bash ~11min`) and fires once per stall episode (until the crew's next turn boundary / blocked / terminal state). If the crew is still stalled with no tool result after `stallEscalationMs` (default 30 min, `DaemonDeps`), exactly one `CREW STALLED … ESCALATION` is pushed, which is actionable at the default tier, so a truly hung crew is never invisible. The source only knows the tool *name*, not its command line.
+##### Who tells that a crew hangs
 
-**Stale tool markers are cleared (#961).** The open-tool marker (`pendingTool`) and the armed-Monitor marker (`pendingMonitor`) are dropped on every terminal transition (`done`, `failed`, `cancelled`, session end, and the sweep's own cancels) and on reopen, so a task ended by a signal tool (`crew_signal_done`) does not keep that tool "open". A Monitor marker older than 60 min (the highest `timeout_ms` the Monitor tool accepts) is a watch that has already expired: the watchdog drops it and never reports `CREW STALLED: still running Monitor`. If the marker had vetoed a turn-end, the crew goes to `awaiting-input` (as for a stale tool, #542).
+The daemon's sweep repairs, and tells what a repair did. It sends no alarm: `CREW STALLED`, `CREW QUIET`, `CREW OVERTIME` and `CREW BLOCKED REMINDER` are gone. Finding work that hangs is [Patrol's](#patrol), which looks every 30 minutes, checks the process and the conversation first, and tells once per hang. **With Patrol off nobody tells of a crew that hangs**; the board and `squadrant crew tasks` still show `stalled`.
+
+| What | The sweep | Who hears of it |
+|---|---|---|
+| a tool open for more than 10 minutes, a headless crew without a heartbeat | marks it `stalled`; back to `working` at the next sign of life | Patrol, after an hour without a sign of life |
+| a question open for 30 minutes | nothing | Patrol: the captain (a crew with a card: its captain is asked again, with the crew and the question) |
+| at work past the 8 h ceiling, tab alive | nothing | Patrol, when it shows no sign of life for an hour |
+| a headless crew past the ceiling | stops it | the captain: `CREW TIMEOUT` |
+| the first message never arrived | sends it again | the captain: `CREW FIRST-TURN AUTO-RESENT` or `CREW UNDELIVERED` |
+| the tab is gone | cancels the task | nobody, as nothing is left to do |
+| a crew the operator took over, held for 6 h | nothing | the captain: `CREW HELD-LONG` |
+
+**Stale tool markers are cleared (#961).** The open-tool marker (`pendingTool`) and the armed-Monitor marker (`pendingMonitor`) are dropped on every terminal transition (`done`, `failed`, `cancelled`, session end, and the sweep's own cancels) and on reopen, so a task ended by a signal tool (`crew_signal_done`) does not keep that tool "open". A Monitor marker older than 60 min (the highest `timeout_ms` the Monitor tool accepts) is a watch that has already expired: the watchdog drops it and does not mark the crew stalled. If the marker had vetoed a turn-end, the crew goes to `awaiting-input` (as for a stale tool, #542).
 
 #### Sleep-aware timers, `CREW TIMEOUT` and probe dedup (#1112, P0)
 
 A laptop with the lid shut used to flood the captain and cancel live crews: every budget counted wall-clock time (sleep included), and the pane probe re-alerted on every changed pane tail. Phase P0 of the [status observer design](specs/2026-11-10-status-observer-design.md) fixes the three parts that mattered:
 
 - **The ceiling never cancels a live crew (spec D11).** When a task passes the 8 h ceiling (`defaults.taskTimeoutMs`, awake time), the daemon checks liveness first:
-  - **Interactive, surface alive or unknown** (cmux down): `CREW OVERTIME` (`task.overtime`, notify-only). The task stays as it is, so the crew can still signal done; the captain decides whether to close it. It fires once per working stretch, persisted on the record (`overtimeNotifiedFor`), so a restart does not repeat it.
+  - **Interactive, surface alive or unknown** (cmux down): nothing happens, so the crew can still signal done. Whether it hangs is Patrol's to find.
   - **Interactive, surface provably gone:** cancelled silently (#457, unchanged).
   - **Headless:** cancelled with `CREW TIMEOUT` (unchanged).
-  `CREW TIMEOUT` is sent with the *cancelled* record; before, the delivery loop's stale-record guard (#594b) dropped it. `task.timeout` and `task.overtime` are must-deliver kinds: they pass every captain tier except `none` and bypass the stale-skip after a daemon restart.
+  `CREW TIMEOUT` is sent with the *cancelled* record; before, the delivery loop's stale-record guard (#594b) dropped it. `task.timeout` is a must-deliver kind: it passes every captain tier except `none` and bypasses the stale-skip after a daemon restart.
 - **Probe warnings dedup by error class.** The interactive probe (`interactive-probe.ts`) no longer treats Claude's own progress line (`✻ API error · Retrying in 0s · attempt 1/10`) as an error. A pane-detected error pushes one `CREW WARN` per `(task, class)`, where the class is a coarse regex: `network` (ENOTFOUND, DNS, "check your internet", "went offline"), `sleep` ("went to sleep"), `retrying` (never alerted) or `other`. The memory resets when the crew heartbeats again, so a new failure after recovery warns again. The approval/question → `task.blocked` branch and the error + surface-gone → `task.failed` branch are unchanged. The class strings are Claude-only; other agents' pane errors fall in `other` and behave as before, now deduped.
-- **Budgets count awake time.** The daemon detects a machine suspension on a 5 s heartbeat (and at the start of every sweep): a gap between ticks larger than the interval + 30 s, **confirmed by the OS** (macOS: `sysctl kern.sleeptime kern.waketime` must show a sleep inside the gap, dark wakes included; bounded to 1 s). Where the OS cannot answer (non-macOS, or the call fails) the tick gap alone counts. A gap the OS does not confirm is an event-loop stall and is not a suspension. The last 48 h of suspensions are persisted in `<stateRoot>/status/suspensions.json`; a daemon boot after a gap records the gap too (`sleep` if the OS saw one, else `daemon-down`), so a restart after an overnight sleep cannot fire the ceiling at once. `awakeElapsed(from, to)` (wall time minus the overlap with suspensions) now drives: the task ceiling, `evaluateStall` (tool / Monitor budgets and the headless heartbeat), the stall escalation, `CREW QUIET`, the blocked re-nudge, the first-turn recovery and resend, and the takeover nudge.
+- **Budgets count awake time.** The daemon detects a machine suspension on a 5 s heartbeat (and at the start of every sweep): a gap between ticks larger than the interval + 30 s, **confirmed by the OS** (macOS: `sysctl kern.sleeptime kern.waketime` must show a sleep inside the gap, dark wakes included; bounded to 1 s). Where the OS cannot answer (non-macOS, or the call fails) the tick gap alone counts. A gap the OS does not confirm is an event-loop stall and is not a suspension. The last 48 h of suspensions are persisted in `<stateRoot>/status/suspensions.json`; a daemon boot after a gap records the gap too (`sleep` if the OS saw one, else `daemon-down`), so a restart after an overnight sleep cannot fire the ceiling at once. `awakeElapsed(from, to)` (wall time minus the overlap with suspensions) now drives: the task ceiling, `evaluateStall` (tool / Monitor budgets and the headless heartbeat), the first-turn recovery and resend, and the takeover nudge.
 - **Pause.** For `120 s` after a suspension ends (post-wake grace) those timer-based actions are skipped, because the crew's own heartbeats have not caught up yet. Evidence-based reaps are never paused: `sweep.surface-gone`, `task.session.ended`, and the probe's error + gone → `task.failed`.
 
 #### Status files and `status` config (#1112, P1: status file)
 
-The daemon writes what it observed under `<stateRoot>/status/` (one directory per daemon, so a dev daemon never touches production). It only **records**: no alert is sent, held or changed because of it. Names used below: a *condition* is one yes/no fact about one subject (shaped like a Kubernetes condition); an *incident* is the open→close span of a bad condition.
+The daemon writes what it observed (`status-observer.ts` in `@squadrant/patrol`) under `<stateRoot>/status/` (one directory per daemon, so a dev daemon never touches production). It only **records**: no alert is sent, held or changed because of it. Names used below: a *condition* is one yes/no fact about one subject (shaped like a Kubernetes condition); an *incident* is the open→close span of a bad condition.
 
 | File | What it holds |
 |---|---|
@@ -737,7 +749,7 @@ Conditions (`status` is `True`, `False` or `Unknown`; `lastTransitionTime` moves
 | `status.postWakeGraceMs` | `120000` | Timer-based actions stay paused this long after a suspension ends. |
 | `status.stableAwakeMs` | `300000` | The `machine.Awake` incident closes after this long with no new suspension. |
 
-Not built yet (later phases of the design): inhibition of a shared cause and the notifier, `CREW OVERTIME` instead of cancelling a live crew past the ceiling, open/recovery messages and reminders, the Telegram outbox, the active network probe, provider/account conditions, the `squadrant status` view. Wall-clock budgets of crews on a machine that never sleeps are unchanged.
+Not built yet (later phases of the design): inhibition of a shared cause and the notifier, open/recovery messages and reminders, the Telegram outbox, the active network probe, provider/account conditions, the `squadrant status` view. Wall-clock budgets of crews on a machine that never sleeps are unchanged.
 
 Multi-agent: Claude supplies the turn-end text. Codex (app-server) and OpenCode (control channel) turn-end events currently carry no final-message text, so their idle events keep today's generic `CREW IDLE` behaviour; when their payloads gain the text they only need to set `lastMessage` on `task.turn.completed`, and self-resume turn-ends then become silent too.
 
@@ -782,7 +794,7 @@ Notifications resolve through a **layered config**: built-in defaults → global
 |---|---|
 | `none` | nothing |
 | `done_only` | `task.done`, `task.failed` |
-| `alert_only` *(default)* | `done_only` + `task.blocked`, `task.approval.requested`, `task.input.requested`, `task.timeout`, `task.overtime` |
+| `alert_only` *(default)* | `done_only` + `task.blocked`, `task.approval.requested`, `task.input.requested`, `task.timeout` |
 | `all` | every lifecycle event (incl. progress/heartbeat noise) |
 
 **`cap`** (default `on`) gates explicit captain pushes via `squadrant telegram send` — set `cap off` for a project to stop the captain DM-ing you there (independent of idle-mute; an explicit push is not dropped just because the topic is idle-muted).
@@ -1187,7 +1199,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 
 | Finding | What a script does first, at most twice per card and cause | Then |
 |---|---|---|
-| `no-report`: a turn ended with nothing reported and nothing pending (crews too; also after an API error) | asks for the report | commander |
+| `no-report`: a turn ended with nothing reported and nothing pending (crews too; also after an API error), or a captain's turn ended while a question of its crew to it is open for 30 minutes | asks for the report; for a question, with the crew and its words | commander |
 | `silent`: a captain is still silent after it was asked | asks once more (once) | commander |
 | `session-gone`: the session is closed or failed, or stalled with no process left (a crew in one long command is called stalled too, and is at work) | reopens it with what it missed | commander |
 | `action-failed`: a start or another action failed | tries it again | commander |
@@ -1196,7 +1208,7 @@ Only starting is limited to the active goal; cards that are at work are decided 
 | `dialog`: a dialog is open for more than 10 minutes | nothing | commander |
 | `no-life`: at work, and no sign of life for an hour | nothing | commander |
 
-Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Manual, a session that was closed through squadrant; a captain that waits for its crews; a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
+Not a finding: a parked card (and its children), a card in the backlog, done or dropped; what waits for the operator (question, plan, finished, gave up, stopped step); on Manual, a session that was closed through squadrant; a captain that waits for its crews (one that left a crew's question open does not); a session with a background task or a wakeup of its own; anything while a run is paused. On Automatic only the cards of goals in the run, their children included.
 
 **Repairs** go through the door as `{ role: "daemon", via: "patrol" }`, are events (`patrol.repaired`), and are counted on the card (`repairs`) until it makes progress: a report, an accepted plan, an answer, or the operator typing.
 
@@ -1821,6 +1833,18 @@ The daemon says which it was, on the event itself (`packages/core/src/planner/re
 **CLI and MCP.** `squadrant patrol on|off|status|list|show <fault>|report "<what>"|run|ignore <fault> "<why>"|heal <fault>|same <fault> <ticket or card>|set every <minutes>|set healers <n>|set per-day <n>|set updates on|off|back [--yes]`, and for a healer `cause` and `tell-commander`; all take `--json`. The MCP tools `patrol_status` and `patrol_do` are given to commanders and captains. Every session may read, report and run; ignoring a fault, asking for its healer (`heal`) and joining it to a ticket or card (`same`) are the commander's, a captain's or the operator's; the switch, the limits, updating by itself and going back are the operator's, or the commander's with the operator's words. A healer reads all of the fault it was started for. Any other agent sees evidence of its own project in full, and of another project only the module, the kind and the times; naming another project changes nothing. A line of the daemon's log may name any project, so an agent gets only its module, kind and times too, and an error that belongs to no project without its message. These rights come from the session's environment (its project, without one, from its directory), like the planner's: they guard against mistakes, not against a hostile process.
 
 **The tab** "Patrol" of `dashboard --web` shows all 21 modules; the build this Mac runs, whether it follows develop, waits or stopped, and the way back; in boxes what waits for the operator, with the answers (accept the plan, do not fix: the same door as the board); what Patrol is on, with the way of each fault (Cause, Ticket, Plan, Fix, Merged, On this Mac) and why no healer starts now; what is healed, repaired by script, worth a look or ignored; one fault with its cause, fix, how to undo it, ticket, card, evidence and history, and "Heal this next"; a search and a time filter, "Run now", the switch, the limits and the dangerous list. A card opens from there on the board, and the "Patrol" badge of a card opens its fault. Where nothing is healed (below) it shows the faults alone.
+
+### Health and `squadrant heal`
+
+What squadrant knows about its own health lives in `@squadrant/patrol` too; the daemon and the CLI use it from there. Nothing of this depends on the switch: `heal` and the status files work with Patrol off.
+
+| File in `packages/patrol/src/` | What it does |
+|---|---|
+| `health.ts` | captain, delivery and crew as alive, stale, gone or stopped |
+| `health-view.ts` | "Service Health" in `squadrant doctor` and `status --detailed` |
+| `heal-command.ts` | `squadrant heal status`, `daemon`, `captain`. The options and what reaches out (launchd, the socket, Claude's sessions) stay in `cli/src/commands/heal.ts` |
+| `status-observer.ts`, `suspensions.ts`, `probe-error.ts` | the [status files](#status-files-and-status-config-1112-p1-status-file), the sleep clock, the class of an error in a pane |
+| `exit-marker.ts`, `down-notice.ts` | how the last daemon ended, and the notice "daemon was down …" to the captains when it was away for more than a minute |
 
 ### Healing a fault
 

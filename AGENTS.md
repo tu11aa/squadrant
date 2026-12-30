@@ -18,7 +18,7 @@ Eight packages in a one-way DAG: `shared ◄ patrol ◄ core ◄ {agents, worksp
 |---|---|
 | `@squadrant/shared` | Config schema, types, constants — leaf, zero internal deps |
 | `@squadrant/workspace-catalog` | Document catalog behind `squadrant workspace` (imports `shared` only) |
-| `@squadrant/patrol` | Faults of squadrant, the run that keeps it running and the rules of its healers, `squadrant patrol` (imports `shared` only) |
+| `@squadrant/patrol` | Faults of squadrant, the run that keeps it running and the rules of its healers, `squadrant patrol`; health, what `squadrant heal` does, the status observer (imports `shared` only) |
 | `@squadrant/core` | Daemon, state-machine, protocol, `AgentDriver` interface |
 | `@squadrant/agents` | AI driver seam: claude / codex / opencode / gemini |
 | `@squadrant/workspaces` | Runtime (cmux), workspace (obsidian), notifier drivers |
@@ -734,7 +734,6 @@ HARD RULE: Do NOT add a polling loop after `dispatch`. The report-back is event-
 | done | `✅ Cross-project task → B: done — <task snippet>` |
 | blocked | `⛔ Cross-project task → B: blocked — <question>` |
 | failed | `⛔ Cross-project task → B: failed — <error>` |
-| stalled | `⚠️ Cross-project task → B: stalled (no heartbeat)` |
 
 ### Example
 

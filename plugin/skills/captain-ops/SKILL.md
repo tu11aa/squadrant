@@ -13,7 +13,7 @@ Hard rules live in your system prompt (the captain template). Reference files si
 |---|---|---|
 | spawn a crew, send a follow-up, inspect or close a crew, pick agent / model / effort | `spawning.md` | `squadrant:add-pick-crew-rule` (routing rules), `squadrant:set-effort` (effort dial) |
 | write a brief for a non-trivial task | `briefs.md` | `squadrant:prompt-master` |
-| react to CREW IDLE / BLOCKED / QUIET / STALLED, or check crew status | `coordination.md` | |
+| react to CREW IDLE / BLOCKED, or check crew status | `coordination.md` | |
 | answer a crew question, open or resume a thread, relay an operator answer | `question-triage.md` | |
 | review CREW REVIEW / DONE, approve, merge, close a finished crew, live-check a branch build | `review-gate.md` | `squadrant:karpathy-principles`, `squadrant:rules-ops` (grade rules), `squadrant:human-review-guide` (operator reviews by hand) |
 | show the status board, answer a Telegram-originated task | `status-board.md` | |
