@@ -40,12 +40,13 @@ describe("behind the default kinds", () => {
     beforeEach(() => { w = world(); });
     afterEach(() => { w.dispose(); });
 
-    it("shows a notice only when there is a difference, with the file's words escaped", () => {
-      expect(renderPage(w.ctx, w.ctx.kinds, "panel")).not.toContain("behind the default kinds");
-      const html = renderPage(w.ctx, edited('label: "Before the work"', 'label: "<img>"'), "panel");
-      expect(html).toContain("kinds.yaml is behind the default kinds");
-      expect(html).toContain("Yours: &lt;img>");
-      expect(renderPage(null, firstReleaseKinds(), "panel")).toContain("behind the default kinds");
+    const behind = (kinds: ReturnType<typeof edited>, ctx: World["ctx"] | null = w.ctx) =>
+      JSON.parse(/id="data">([\s\S]*?)<\/script>/.exec(renderPage(ctx, kinds, "panel"))![1]).settings.behind.map((d: { label: string }) => d.label);
+
+    it("lists the differences for its Settings view, and none when there is none", () => {
+      expect(behind(w.ctx.kinds)).toEqual([]);
+      expect(behind(edited('label: "Before the work"', 'label: "<img>"'))).toEqual(["Groups named differently"]);
+      expect(behind(firstReleaseKinds(), null)).toContain("Missing kinds");
     });
   });
 });
