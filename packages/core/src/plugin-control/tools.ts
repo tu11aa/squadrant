@@ -1,6 +1,6 @@
 // The tool signals of squadrant's module in a Claude session (t104): the daemon does with them what the hook processes
 // did, with the same functions, and keeps the mark that lets those hooks leave at once.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { reportFault, toolMarkName, toolMarksDir, type ControlEvent, type SquadrantConfig } from "@squadrant/shared";
 import { computeRulesInjection } from "../knowledge/inject.js";
@@ -24,8 +24,8 @@ export interface ToolSignals {
   signal(handle: string, hello: PluginHello, s: PluginToolSignal): Promise<PluginToolReply>;
   /** Take the marks of sessions away whose module does not answer any more. */
   sweep(isLive: (handle: string) => boolean): void;
-  /** A Claude session of squadrant started: its module has to say hello. */
-  expect(paneKey: string, project: string): void;
+  /** A Claude session of squadrant started: its module has to say hello. `isLive` as for sweep. */
+  expect(paneKey: string, project: string, isLive: (handle: string) => boolean): void;
   close(): void;
 }
 
@@ -35,10 +35,13 @@ const paneKeyOf = (h: PluginHello): string | undefined => (h.role === "crew" && 
 export function createToolSignals(d: ToolSignalsDeps): ToolSignals {
   const dir = toolMarksDir(d.stateRoot);
   /** What each session's module has shown since its hello. */
-  const seen = new Map<string, { start?: true; end?: true; broken?: true }>();
+  const seen = new Map<string, { start?: true; end?: true }>();
+  /** Names whose module failed since their last hello. By name: two sessions of one name share the mark. */
+  const broken = new Set<string>();
   /** Mark name → the session that has it. */
   const marks = new Map<string, string>();
-  const helloAt = new Map<string, number>();
+  /** Pane key → its last hello. */
+  const hellos = new Map<string, { at: number; handle: string }>();
   const waiting = new Map<string, NodeJS.Timeout>();
 
   const clear = () => rmSync(dir, { recursive: true, force: true });
@@ -54,10 +57,10 @@ export function createToolSignals(d: ToolSignalsDeps): ToolSignals {
     hello(handle, h) {
       seen.set(handle, {});
       const name = toolMarkName(h);
-      if (name) unmark(name, "a new hello");
+      if (name) { unmark(name, "a new hello"); broken.delete(name); }
       const key = paneKeyOf(h);
       if (!key) return;
-      helloAt.set(key, Date.now());
+      hellos.set(key, { at: Date.now(), handle });
       clearTimeout(waiting.get(key));
       waiting.delete(key);
     },
@@ -68,8 +71,7 @@ export function createToolSignals(d: ToolSignalsDeps): ToolSignals {
       seen.set(handle, was);
       if (s.phase === "broken") {
         // For good: a hook that failed once may fail at the next tool too. A new session starts anew.
-        was.broken = true;
-        if (name) unmark(name, "a tool hook of the module failed");
+        if (name) { broken.add(name); unmark(name, "a tool hook of the module failed"); }
         return { ok: true };
       }
       if (!d.on()) {
@@ -78,7 +80,7 @@ export function createToolSignals(d: ToolSignalsDeps): ToolSignals {
       }
       was[s.phase] = true;
       // Both ends of a call were heard, so neither of the module's hooks is skipped.
-      if (name && was.start && was.end && !was.broken && marks.get(name) !== handle) {
+      if (name && was.start && was.end && !broken.has(name) && (marks.get(name) !== handle || !existsSync(join(dir, name)))) {
         mkdirSync(dirname(join(dir, name)), { recursive: true, mode: 0o700 });
         writeFileSync(join(dir, name), "");
         marks.set(name, handle);
@@ -89,7 +91,7 @@ export function createToolSignals(d: ToolSignalsDeps): ToolSignals {
         try { await d.applyEvent(h.project, { type: "task.progress", id: h.taskId, note }); }
         catch { /* harmless: a sign of life for a task the daemon does not hold any more; the hook says nothing either */ }
       } else if (h.role === "captain" && h.project && s.phase === "start") {
-        await recordCaptainHook({ stateRoot: d.stateRoot, project: h.project, sub: "pre-tool-use", payload: { session_id: s.sessionId, tool_name: s.tool, agent_id: s.agentId } });
+        await recordCaptainHook({ stateRoot: d.stateRoot, project: h.project, sub: "pre-tool-use", payload: { session_id: s.sessionId, tool_name: s.tool, agent_id: s.agentId }, calledAt: s.at });
       }
       if (s.phase !== "end" || s.failed || !s.file) return { ok: true };
       const context = computeRulesInjection({
@@ -105,12 +107,16 @@ export function createToolSignals(d: ToolSignalsDeps): ToolSignals {
         if (!d.on()) unmark(name, "plugin control is off");
         else if (!isLive(handle)) unmark(name, "its module does not answer");
       }
-      for (const handle of seen.keys()) if (!isLive(handle) && ![...marks.values()].includes(handle) && !seen.get(handle)!.broken) seen.delete(handle);
+      for (const handle of seen.keys()) if (!isLive(handle)) seen.delete(handle);
     },
 
-    expect(paneKey, project) {
-      // The hello and the start of the session come at about the same time, in either order.
-      if (!d.on() || Date.now() - (helloAt.get(paneKey) ?? 0) < HELLO_WITHIN_MS) return;
+    expect(paneKey, project, isLive) {
+      // No hello from any session yet: this Claude may be one from before modules.
+      if (!d.on() || hellos.size === 0) return;
+      // The hello and the start of the session come at about the same time, in either order. And while the pane's own
+      // session answers, the one that started is a `claude` it runs itself, which has its environment and no module.
+      const last = hellos.get(paneKey);
+      if (last && (Date.now() - last.at < HELLO_WITHIN_MS || isLive(last.handle))) return;
       clearTimeout(waiting.get(paneKey));
       waiting.set(paneKey, setTimeout(() => {
         waiting.delete(paneKey);

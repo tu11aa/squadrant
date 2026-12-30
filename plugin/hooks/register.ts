@@ -165,8 +165,11 @@ export const register: Register = on => {
       const file = e.tool === 'Read' && !ran.isError && typeof path === 'string' ? path : undefined
       const rules = tools.end(e.tool, { agentId: e.agentId, failed: ran.isError === true, file })
       if (!file) return ran
-      const context = await Promise.race([rules, $.clock.sleep(RULES_WAIT_MS).then(() => undefined)])
-      return context ? { ...ran, context: [...(ran.context ?? []), context] } : ran
+      const LATE = Symbol('late')
+      const got = await Promise.race([rules, $.clock.sleep(RULES_WAIT_MS).then((): typeof LATE => LATE)])
+      const context = [...(tools?.kept() ?? []), ...(typeof got === 'string' ? [got] : [])]
+      if (got === LATE) tools?.keep(rules)
+      return context.length ? { ...ran, context: [...(ran.context ?? []), ...context] } : ran
     } catch (err) {
       toolsFailed(err)
       return ran

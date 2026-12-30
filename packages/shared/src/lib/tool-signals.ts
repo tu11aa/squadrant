@@ -34,9 +34,12 @@ export function toolMarkName(s: { taskId?: string; paneKey?: string }): string |
 
 const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-/** Shell, before a hook's command: leave when the module of this session reports its tools. */
+/**
+ * Shell, before a hook's command: leave when the module of this session reports its tools. A background session has the
+ * environment of another one (#1266) and no module: the mark it would find is not its own.
+ */
 export const moduleGuard = (dir: string): string =>
-  `K="\${SQUADRANT_CREW_TASK_ID:-$SQUADRANT_PANE_KEY}"; [ -n "$K" ] && [ -e ${q(dir)}/"$K" ] && exit 0; `;
+  `K="\${SQUADRANT_CREW_TASK_ID:-$SQUADRANT_PANE_KEY}"; [ -n "$K" ] && [ "$CLAUDE_CODE_SESSION_KIND" != bg ] && [ -e ${q(dir)}/"$K" ] && exit 0; `;
 
 /** Shell, before a hook that has nothing to do in a session that is neither a crew nor a captain. */
 export const ROLE_GUARD = `[ -z "$SQUADRANT_CREW_TASK_ID$SQUADRANT_ROLE" ] && exit 0; `;

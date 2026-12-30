@@ -480,7 +480,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       },
     });
     ctx.plugin = pluginControl.registry;
-    ctx.expectPluginHello = pluginControl.tools?.expect;
+    ctx.expectPluginHello = pluginControl.expectHello;
     ctx.pluginSubmit = createPluginSubmit({
       route: pluginControl.registry,
       log,

@@ -64,7 +64,7 @@ export type PluginEvent =
 
 /** Body of POST /v1/tool (t104): a tool call of the session. `broken`: a tool hook of the module failed, the hooks take over. */
 export type PluginToolSignal =
-  | { phase: "start" | "end"; tool: string; agentId?: string; sessionId?: string; failed?: boolean; cwd?: string; /** The end of a Read whose rules are asked for. */ file?: string }
+  | { phase: "start" | "end"; tool: string; agentId?: string; sessionId?: string; failed?: boolean; /** When the call was made (ms). */ at?: number; cwd?: string; /** The end of a Read whose rules are asked for. */ file?: string }
   | { phase: "broken" };
 
 /** Reply to POST /v1/tool. `context`: the project rules for the file that was read. */

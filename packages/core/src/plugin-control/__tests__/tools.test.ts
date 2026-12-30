@@ -119,17 +119,56 @@ describe("tool signals of the module", () => {
     expect(await call(t, "S", crew)).toEqual({ ok: true });
   });
 
-  it("a session that started and says no hello is a fault; one that says it, before or after, is none", async () => {
+  it("a second session of the same name does not bring the mark of a failed one back", async () => {
+    const t = make();
+    t.hello("A", crew);
+    t.hello("B", crew);
+    await t.signal("B", crew, { phase: "broken" });
+    await call(t, "A", crew);
+    expect(marked()).toBe(false);
+  });
+
+  it("a mark that somebody removed is written again", async () => {
+    const t = make();
+    t.hello("S", crew);
+    await call(t, "S", crew);
+    rmSync(toolMarksDir(root), { recursive: true });
+    await call(t, "S", crew);
+    expect(marked()).toBe(true);
+  });
+
+  it("the word of a call that comes after its own permission dialog leaves the dialog's mark; a later call takes it away", async () => {
+    const t = make();
+    const file = join(root, "inbox", "shop.generation.json");
+    mkdirSync(join(root, "inbox"));
+    writeFileSync(file, JSON.stringify({ generation: "s", since: "x", busyAt: 1, promptAt: 2_000 }));
+    const promptAt = () => JSON.parse(readFileSync(file, "utf-8")).promptAt;
+    await t.signal("S", captain, { phase: "start", tool: "Bash", sessionId: "s", at: 1_990 });
+    expect(promptAt()).toBe(2_000);
+    await t.signal("S", captain, { phase: "start", tool: "Bash", sessionId: "s", at: 2_010 });
+    expect(promptAt()).toBeUndefined();
+  });
+
+  it("a session that started and says no hello is a fault", () => {
     vi.useFakeTimers();
     const t = make();
-    t.expect("crew:t1", "shop");
-    t.hello("S", crew);
-    t.hello("C", captain);
-    t.expect("captain:shop", "shop");
-    vi.advanceTimersByTime(HELLO_WITHIN_MS + 1);
+    const live = new Set<string>();
+    const start = (key: string) => { t.expect(key, "shop", (x) => live.has(x)); vi.advanceTimersByTime(HELLO_WITHIN_MS + 1); };
+    // No session of this machine ever said hello: its Claude may have no modules.
+    start("crew:t2");
     expect(h.faults).toEqual([]);
-    t.expect("crew:t2", "shop");
-    vi.advanceTimersByTime(HELLO_WITHIN_MS + 1);
+    // A hello after the start, and one before it.
+    t.hello("S", crew);
+    t.expect("crew:t9", "shop", () => false);
+    t.hello("S9", { ...crew, taskId: "t9" });
+    t.hello("C", captain);
+    start("captain:shop");
+    expect(h.faults).toEqual([]);
+    // A claude that the crew runs itself, while the crew's own module answers.
+    live.add("S");
+    start("crew:t1");
+    expect(h.faults).toEqual([]);
+    start("crew:t2");
     expect(h.faults).toHaveLength(1);
   });
 });

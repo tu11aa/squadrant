@@ -70,6 +70,7 @@ function parseTool(b: Record<string, unknown>): PluginToolSignal {
   if (b.phase !== "start" && b.phase !== "end") throw new HttpError(400, "bad phase");
   if (typeof b.tool !== "string" || b.tool === "") throw new HttpError(400, "tool must be a non-empty string");
   for (const k of ["agentId", "sessionId", "cwd", "file"]) if (b[k] !== undefined && typeof b[k] !== "string") throw new HttpError(400, k + " must be a string");
+  if (b.at !== undefined && typeof b.at !== "number") throw new HttpError(400, "at must be a number");
   if (b.failed !== undefined && typeof b.failed !== "boolean") throw new HttpError(400, "failed must be a boolean");
   return b as PluginToolSignal;
 }

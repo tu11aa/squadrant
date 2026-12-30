@@ -71,7 +71,7 @@ export function createServer(
       if (msg.kind === "session-activity") {
         const signal = { ...(msg.signal as object), kind: "hook" } as import("../session-activity.js").HookSignal;
         ctx.activity.applyHook(signal);
-        if (signal.agent === "claude" && signal.event === "SessionStart" && (signal.source === "startup" || signal.source === "resume")) ctx.expectPluginHello?.(signal.paneKey, signal.project);
+        if (signal.agent === "claude" && signal.event === "SessionStart" && signal.source === "startup") ctx.expectPluginHello?.(signal.paneKey, signal.project);
         if (signal.event === "StopFailure") ctx.planner?.turnFailed(signal.paneKey, signal.detail ?? "");
         return { ok: true };
       }

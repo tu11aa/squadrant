@@ -234,7 +234,7 @@ describe("register: tool signals (t104)", () => {
     expect(await h.fire("tool.check", { tool: "Read", tool_use_id: "u", input: {} }, answer(verdict))).toBe(verdict);
     expect(await h.fire("tool.call", read, answer({ ref: 1, result: "text", context: ["x"] }))).toEqual({ ref: 1, result: "text", context: ["x", "RULES"] });
     expect(h.toolPosts()).toEqual([
-      { phase: "start", tool: "Read", sessionId: "sess-1" },
+      { phase: "start", tool: "Read", at: expect.any(Number), sessionId: "sess-1" },
       { phase: "end", tool: "Read", file: "/w/a.ts", sessionId: "sess-1", cwd: "/w" }]);
   });
   it("a failed call is told as failed; a refused or interrupted one, and a mere question for a verdict, not at all", async () => {
@@ -251,6 +251,13 @@ describe("register: tool signals (t104)", () => {
     const h = await started(new Error("ECONNREFUSED"));
     const ran = { ref: 1, result: "text" };
     expect(await h.fire("tool.call", read, answer(ran))).toBe(ran);
+  });
+  it("rules that take too long go with the next Read", async () => {
+    const h = await started({ ok: true, context: "RULES" });
+    h.$.clock.sleep = async () => {};
+    expect(await h.fire("tool.call", read, answer({ result: "one" }))).toEqual({ result: "one" });
+    await h.settle();
+    expect(await h.fire("tool.call", read, answer({ result: "two" }))).toMatchObject({ result: "two", context: ["RULES"] });
   });
   it("a hook that fails tells the daemon to use the hook processes, and the result stands", async () => {
     const h = await started();

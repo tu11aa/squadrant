@@ -1,14 +1,15 @@
 import { reportFault, type PluginControlMode } from "@squadrant/shared";
 import { createPluginRegistry, type PluginRegistry, type PluginRegistryDeps } from "./registry.js";
 import { startPluginControlServer } from "./http.js";
-import { createToolSignals, type ToolSignals, type ToolSignalsDeps } from "./tools.js";
+import { createToolSignals, type ToolSignalsDeps } from "./tools.js";
 
 /** How often the daemon looks whether the modules that report their tools still answer. */
 const TOOL_SWEEP_MS = 5_000;
 
 export interface PluginControl {
   registry: PluginRegistry;
-  tools?: ToolSignals;
+  /** A Claude session of this pane started: its module has to say hello. */
+  expectHello(paneKey: string, project: string): void;
   /** Resolves once the socket is listening (or the listen failure is logged). */
   ready: Promise<void>;
   close(): Promise<void>;
@@ -46,7 +47,7 @@ export function createPluginControl(o: {
   );
   return {
     registry,
-    ...(tools ? { tools } : {}),
+    expectHello: (paneKey, project) => tools?.expect(paneKey, project, registry.isLive),
     ready: listening.then(() => undefined),
     close: async () => {
       clearInterval(sweep);

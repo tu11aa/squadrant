@@ -62,6 +62,11 @@ describe("the hooks of a tool call", () => {
       expect(checks()).toEqual(["pre-tool-use"]);
     });
 
+  it("a background session, which has the environment of another one and no module, keeps its hooks", () => {
+    mark("t-1");
+    expect(run("PostToolUse", "Read", { ...CREW, CLAUDE_CODE_SESSION_KIND: "bg" })).toEqual(["post-tool-use"]);
+  });
+
   it("what the module does not hear keeps its hook", () => {
     mark("t-1");
     expect(run("PostToolUseFailure", "WebSearch", CREW)).toEqual(["post-tool-failure"]);

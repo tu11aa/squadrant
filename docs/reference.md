@@ -2336,12 +2336,14 @@ The module hears the end of those named built-in tools only. A `tool.call` hook 
 **The mark.** The daemon keeps an empty file for each session whose module reports its tools, `<stateRoot>/plugin-control/tools/<task id or pane key>`. The hooks above look for it in the shell (`moduleGuard`, `packages/shared/src/lib/tool-signals.ts`) and leave before node starts. Without the file they work as they always did, so there is nothing to decide at launch:
 
 - It is written once the daemon heard the start **and** the end of a tool call, not at the hello: a module whose hooks Claude skips never gets one.
-- It is removed when a tool hook of the module fails (for the rest of that session), within 5 s when `pluginControl` is switched off, at a new hello, and at the start and the stop of the daemon. A module that stopped answering loses it after 30 to 60 s: the daemon first waits for the poll that is open. Until then its signals and rules are missing; the stall limit of a tool is 10 minutes.
+- It is removed when a tool hook of the module fails (until the next hello of a session of that name), within 5 s when `pluginControl` is switched off, at a new hello, and at the start and the stop of the daemon. A module that stopped answering loses it after 30 to 60 s: the daemon first waits for the poll that is open. Until then its signals and rules are missing; the stall limit of a tool is 10 minutes.
 - A swap back to an older build removes the marks too, because that build does not know them.
 
-A Claude session of squadrant (start or resume) whose module says no hello within 30 s is a fault in Patrol, area `plugin-control`.
+A Claude session of squadrant that starts and whose module says no hello within 30 s is a fault in Patrol, area `plugin-control`. Not when no session has said one since the daemon started (a Claude from before modules), and not for a `claude` that a session runs itself while its own module answers.
 
 Two rules for a hook in the module that only looks: it has **no `.catch`**, and it is registered after the hooks of the pane threads. When a hook beneath fails, the engine also asks the `.catch` of the hook around it, and a `next(e)` there would drop the other one's refusal. `plugin/tests/tool-signals.test.ts` holds this in Claude's own test host (`claude plugin test plugin`).
+
+A background session has the environment of another one and no module (#1266): its hooks never look for the mark. Rules that arrive after the second a Read waits go with the next Read.
 
 Limits: a `claude` that a crew starts itself has the crew's environment, so its hooks see the crew's mark and stay silent. While the daemon is down, a session with a mark gets no rules after a Read. A session that is no crew, captain or task has no module and no mark, and keeps the rules hook.
 

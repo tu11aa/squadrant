@@ -33,6 +33,13 @@ describe("the module's tool signals (t104)", () => {
     await tick();
     expect(got).toEqual([{ phase: "broken" }]);
   });
+  it("rules that came too late are kept for the next Read, once", async () => {
+    const s = createToolSignals(async () => ({ context: "RULES" }));
+    s.keep(s.end("Read", { file: "/a" }));
+    await tick();
+    expect(s.kept()).toEqual(["RULES"]);
+    expect(s.kept()).toEqual([]);
+  });
   it("cover the tools whose hooks look for the mark", () => {
     const list = /on\('tool\.call', \{ tool: \[([^\]]+)\] \}/.exec(readFileSync(new URL("../../plugin/hooks/register.ts", import.meta.url), "utf-8"))?.[1];
     expect(list?.split(",").map((x) => x.trim().replaceAll("'", ""))).toEqual(MODULE_TOOLS);
