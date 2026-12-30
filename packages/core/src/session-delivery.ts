@@ -11,13 +11,15 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { PaneRef } from "@squadrant/shared";
+import { isolatedTag } from "./captain-channel.js";
 import { CC_SOCKS_DIR, ensureSocksDir } from "./crew-spawn.js";
 import { describeOutcome, fallsBackToPane, type ControlChannel, type DeliveryOutcome } from "./control-channel.js";
 
 // A hash, not the names: project and side/thread names are free text, and a
 // unix socket path is capped near 104 bytes on macOS.
 function socketPathFor(kind: "side" | "thread", project: string, id: string, dir: string): string {
-  const h = createHash("sha1").update(`${project}\0${id}`).digest("hex").slice(0, 16);
+  const tag = isolatedTag();
+  const h = createHash("sha1").update(`${tag && `${tag}\0`}${project}\0${id}`).digest("hex").slice(0, 16);
   return `${dir}/squadrant-${kind}-${h}.sock`;
 }
 

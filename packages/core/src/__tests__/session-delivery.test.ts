@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import type { PaneRef, RuntimeDriver } from "@squadrant/shared";
 import { isHeldError, type ControlChannel, type DeliveryOutcome } from "../control-channel.js";
 import { deliverToSession, markSidePinned, sideSocketPath, threadSocketPath, type SessionDeliveryDeps } from "../session-delivery.js";
@@ -22,6 +22,18 @@ function deps(outcome: DeliveryOutcome | undefined, pasted: { delivered: boolean
 }
 
 describe("socket paths", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  // #1404: the socket folder is shared by the whole machine.
+  it.each([["side", sideSocketPath], ["thread", threadSocketPath]] as const)("a %s of an isolated config never has the path of the real one", (_kind, pathOf) => {
+    const under = (config: string) => { vi.stubEnv("SQUADRANT_CONFIG", config); return pathOf("app", "x"); };
+    const real = under("");
+    const dev = under("/tmp/dev-a/config.json");
+    expect(dev).not.toBe(real);
+    expect(under("/tmp/dev-b/config.json")).not.toBe(dev);
+    expect(under("/tmp/dev-a/config.json")).toBe(dev);
+  });
+
   it("are stable, distinct per kind/project/name, and short enough for a unix socket", () => {
     expect(sideSocketPath("app", "side-1")).toBe(sideSocketPath("app", "side-1"));
     expect(sideSocketPath("app", "side-1")).not.toBe(sideSocketPath("app", "side-2"));
