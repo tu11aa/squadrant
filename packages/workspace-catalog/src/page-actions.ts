@@ -1,5 +1,6 @@
 // What the panel's Documents page adds to the reading page: the sort and link dialogs, and the drawer's changes
-// (the kind and group dialogs are in page-settings.ts). Appended inside page-client.ts's closure; `workspace open` gets none of it. Its requests go to its own panel.
+// (the kind and group dialogs are in page-settings.ts). Appended inside page-client.ts's closure; `workspace open` gets
+// none of it. Its requests go to its own panel.
 
 export const ACTIONS_SCRIPT = String.raw`
 const KEYS="1234567890qwertyuiop".split("");

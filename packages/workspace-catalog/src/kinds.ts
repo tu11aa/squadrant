@@ -32,7 +32,7 @@ export const STAGING = ".filing-";
 export const CORE_OWNED: ReadonlySet<string> = new Set(["handoff.json", "handoffs", "board.json", "captain-sessions.jsonl", "captain-sessions.jsonl.tmp"]);
 
 export const DEFAULT_KINDS_YAML = `# What the workspace catalog knows about your documents. Yours to edit; squadrant changes it only when you ask, with
-# "squadrant workspace kinds --apply" or a new kind or folder rule in the dashboard. Check your own edit with: squadrant workspace scan --dry-run
+# "squadrant workspace kinds --apply" or in the dashboard's Documents tab. Check your own edit with: squadrant workspace scan --dry-run
 
 # How the dashboard groups kinds. color: a dashboard colour name or a hex colour.
 groups:

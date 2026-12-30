@@ -16,6 +16,7 @@ Status words: **decided** = the operator decided it; **proposal** = from the des
 - **Shape (2026-12-23):** a kind states its folder and what one document of it is, and its home is `<project>/artifacts/<folder>/`; `kinds.yaml` lists the features of a project; a root may give a badge (`from`) and a `kind`; `find` looks at the names of documents inside a folder item. Section 3's table and section 5 are updated.
 - **Move and turn end (2026-12-23):** `workspace move` moves files with an undo list; a second Stop hook asks once about new documents without a place. See [document shape](2026-12-23-document-shape-design.md).
 - `kinds.yaml` has a fourth part, `groups`: how the dashboard groups the kinds.
+- The Documents tab has a Settings view (2026-12-30): kinds and groups are added, changed, renamed and removed there, and differences from the defaults taken over. Rules, features and outside folders are only shown, because a slip in them can unsort hundreds of documents; a tidy changes them. A raw YAML editor was left out for the same reason. Not built: reordering, undo of a merge, and marking a difference from the defaults as wanted.
 
 ## 1. What it holds and what it does not (decided)
 
