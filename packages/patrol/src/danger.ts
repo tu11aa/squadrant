@@ -1,7 +1,6 @@
 // What always waits for the operator. The healer judges its plan by this list; when the work is finished the daemon
 // checks the changed files here, and the reviewer is asked the same list. Whole files on purpose, and a file nobody
-// has looked at asks too: it asks once too
-// often rather than once too little.
+// has looked at asks too: it asks once too often rather than once too little.
 
 /** Rule 1 is the first. */
 export const DANGERS: readonly string[] = [
@@ -52,7 +51,7 @@ const any = (...parts: string[]) => new RegExp(`^(?:${parts.join("|")})`);
 const FILES: [number, RegExp][] = [
   [1, any(
     src("shared", "config|project-config|workspace|lib/fs-atomic|lib/state-paths"), src("core", "store|work-store|planner/store|planner/records|knowledge/store|knowledge/migrate"),
-    src("workspace-catalog", "store|retention"), src("cli", "commands/migrate|lib/migrate-kb|lib/ref-sweep"), `${P}workspaces/src/native-hooks/`)],
+    src("workspace-catalog", "store|retention"), src("cli", "commands/(?:migrate|projects)|lib/migrate-kb|lib/ref-sweep"), `${P}workspaces/src/native-hooks/`)],
   [2, any(
     src("core", "gate|auto-gate|permission-gate|evidence-gate|daemon/gates|crew-answer|crew-spawn|captain-router|state-machine|crew-signal|daemon/(?:reduce|attach)|knowledge/(?:review|sources|write|extract|reconcile|fullpass|profile|profile-write|profile-bridge)|telegram/(?:auth|bridge|control|commands|bot-commands)"),
     src("core", "planner/(?:engine|action|requests|runtime|automatic|auto-run|plan-review|review|review-step|finish-check|refused|workflow|settings|fault-card|fault-gate)"),
@@ -72,13 +71,14 @@ const FILES: [number, RegExp][] = [
 
 /**
  * Files that somebody looked at and that only show, read, measure or put into words: none of them grants or refuses
- * anything, says who somebody is, starts an agent or squadrant's own programs, or holds a secret; what is stored goes
- * through a module that is listed above. A source file that is neither here nor above asks the operator: a gap in these
+ * anything, says who somebody is, starts an agent or squadrant's own programs, holds a secret, or changes the
+ * operator's settings and data. Some write squadrant's own state (which captains run, why it ended) or a page and a
+ * report that squadrant makes itself. A source file that is neither here nor above asks the operator: a gap in these
  * lists must cost a question, never an approval. Add a file only after reading it.
  */
 const PLAIN = any(
   src("agents", "claude/activity-adapter|codex/normalize|sessions/claude-sessions|sessions/opencode-sessions"),
-  src("cli", "commands/(?:crew-output|diff|health-view|projects|retro|rules|sessions|standup|status|tokens|whoami)"),
+  src("cli", "commands/(?:crew-output|diff|health-view|retro|rules|sessions|standup|status|tokens|whoami)"),
   src("cli", "lib/(?:captain-context|cli-failure|cmux-hook-attribution|compact-ledger|crew-context-hint|document-roots|patrol-look|planner-find|suppress-sqlite-warning|whoami|handoff-(?:branch-state|claude-mem|facts|live-repo|transcript)|reactor/(?:health|types|sources/github))"),
   src("core", "context-meter|context-suggest|crew-pane-reader|crew-routing|crew-warm-nudge|liveness|session-freshness|snapshot|telegram/format|router/(?:errors|stream|usage-ledger)"),
   src("core", "daemon/(?:backlog-coalesce|captain-idle|captain-noise|down-alert|exit-marker|interactive-probe|liveness-registry|probes|snapshot-gather|status-observer)"),
