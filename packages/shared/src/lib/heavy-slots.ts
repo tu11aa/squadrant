@@ -42,7 +42,8 @@ export function heavySettings(config: SquadrantConfig): HeavySettings {
     mode: h.mode === "off" ? "off" : "on",
     slots: count(h.slots, 2),
     workers: count(h.workers, 4),
-    priority: Object.fromEntries(Object.entries(h.priority ?? {}).filter(([, v]) => isPriority(v) && v !== "normal")),
+    // The level of a project that was removed would keep a slot free for nobody.
+    priority: Object.fromEntries(Object.entries(h.priority ?? {}).filter(([p, v]) => isPriority(v) && v !== "normal" && Object.hasOwn(config.projects, p))),
   };
 }
 

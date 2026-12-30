@@ -24,7 +24,7 @@ let dir: string;
 let children: ChildProcess[];
 const slots = () => path.join(dir, "state", "heavy-slots");
 const files = (re: RegExp) => { try { return fs.readdirSync(slots()).filter((f) => re.test(f)); } catch { return []; } };
-const settings = (heavy: unknown) => fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ defaults: { heavy } }));
+const settings = (heavy: unknown) => fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ projects: { hi: {}, lo: {}, n: {} }, defaults: { heavy } }));
 
 function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const base: NodeJS.ProcessEnv = { ...process.env, SQUADRANT_CONFIG: path.join(dir, "config.json"), SQUADRANT_STATE_DIR: path.join(dir, "state"), SQUADRANT_SLOT_POLL_MS: "30" };

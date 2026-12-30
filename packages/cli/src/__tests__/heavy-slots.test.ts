@@ -42,12 +42,15 @@ describe("the settings", () => {
   });
   it("are read the same way by the queue and by squadrant", () => {
     process.env.SQUADRANT_CONFIG = file;
-    for (const heavy of [undefined, {}, { mode: "off" as const }, { slots: 5, workers: 1, priority: { web: "high" as const } }, { slots: -1, workers: 1.5 }]) {
+    const all: SquadrantConfig["defaults"]["heavy"][] = [undefined, {}, { mode: "off" }, { slots: 5, workers: 1, priority: { web: "high" } }, { slots: -1, workers: 1.5 }, { priority: { gone: "high", api: "normal", docs: "low" } }];
+    for (const heavy of all) {
       fs.writeFileSync(file, JSON.stringify(config(heavy)));
       const { commands, ...rest } = readSettings();
       expect(rest).toEqual(heavySettings(config(heavy)));
       expect(commands).toContain("vitest");
     }
+    // A project that was removed keeps no slot free.
+    expect(readSettings().priority).toEqual({ docs: "low" });
   });
   it("read a priority as project=level", () => expect(parsePriority(["a=b=high"])).toEqual({ "a=b": "high" }));
   it("take no change half way", () => {

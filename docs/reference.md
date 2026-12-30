@@ -2505,6 +2505,8 @@ Several sessions that run tests or builds at the same time fill the CPU: each vi
 - `SQUADRANT_SLOT` is set inside, so a script that calls another one takes no second slot.
 - When the queue itself fails, the command runs without a slot and says so.
 
+A [dev daemon](#dev-daemon-squadrant-dev-1046) has slots of its own, because its settings and state are its own.
+
 This repo's own `npm test` calls `slot.mjs` directly, so it takes a slot from any terminal, without the 90 seconds.
 
 **Not covered:** other terminals of yours, commands the daemon runs itself (the steps of a Done workflow), a tool called by its path (`node_modules/.bin/vitest`), and agents other than Claude. `command -v yarn` finds the shim in a session also when yarn is not installed; running it then says "command not found" as usual.

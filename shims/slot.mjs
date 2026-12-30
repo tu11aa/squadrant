@@ -59,9 +59,11 @@ const count = (v, fallback) => (Number.isInteger(v) && v > 0 ? v : fallback);
 
 /** `defaults.heavy` of the config; a missing or unreadable one gives the defaults. */
 export function readSettings() {
-  let heavy;
+  let heavy, projects;
   try {
-    heavy = JSON.parse(readFileSync(process.env.SQUADRANT_CONFIG || defaultConfig(), "utf8")).defaults?.heavy;
+    const config = JSON.parse(readFileSync(process.env.SQUADRANT_CONFIG || defaultConfig(), "utf8"));
+    heavy = config.defaults?.heavy;
+    projects = config.projects;
   } catch {
     // harmless: without a config the defaults hold; the CLI reports a broken config
   }
@@ -71,7 +73,8 @@ export function readSettings() {
     slots: count(Number.parseInt(process.env.SQUADRANT_HEAVY_MAX, 10), count(heavy.slots, 2)),
     workers: count(heavy.workers, 4),
     commands: Array.isArray(heavy.commands) ? heavy.commands : DEFAULT_COMMANDS,
-    priority: heavy.priority ?? {},
+    // The level of a project that was removed would keep a slot free for nobody.
+    priority: Object.fromEntries(Object.entries(heavy.priority ?? {}).filter(([p, l]) => l in LEVEL && l !== "normal" && projects && Object.hasOwn(projects, p))),
   };
 }
 
