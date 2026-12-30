@@ -659,8 +659,9 @@ export function isReadOnlyCrewCommand(argv: readonly string[]): boolean {
  * `hooks` fires on every tool call of every session, captains included, so it is the same case as `gate`.
  *
  * #1268: `workspace` works on the document catalog only, and the daemon itself starts its daily reconcile.
+ * t100: `live-check` writes a page into the folder it is given, nothing else.
  */
-export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace", "patrol"]);
+export const READ_ONLY_TOP_LEVEL_COMMANDS = new Set(["sessions", "whoami", "gate", "mcp", "hooks", "workspace", "patrol", "live-check"]);
 
 /** Pure: is this process a Claude hook? Those skip every startup step (they run on every tool call). */
 export function isHookInvocation(argv: readonly string[]): boolean {

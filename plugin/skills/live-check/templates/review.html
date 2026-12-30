@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="live-check-template" content="2">
+<meta name="live-check-template" content="3">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live check review</title>
 <style>
@@ -104,6 +104,15 @@ h2 small{color:var(--mut);font-weight:400}
 .marks textarea{flex:1 1 100%;font:inherit;font-size:12px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;min-height:30px;resize:vertical}
 details.old summary,details.health summary{cursor:pointer;font-size:12px;color:var(--mut)}
 .old .o{display:flex;gap:8px;align-items:center;min-width:0;margin-top:6px;font-size:12px;color:var(--mut)}
+.sum p{margin:0;white-space:pre-line;overflow-wrap:anywhere}.sum{margin-top:12px}.sum .res{font-size:15px}.sum details{margin-top:8px;color:var(--mut)}.sum summary{cursor:pointer;font-size:12px}
+.lines{background:var(--card);border:1px solid var(--line);border-radius:8px;margin-top:12px}.grid:empty{display:none}
+.ln+.ln{border-top:1px solid var(--line)}.ln summary{display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap;padding:6px 10px;cursor:pointer;list-style:none}.ln summary::-webkit-details-marker{display:none}
+.ln .t{font-weight:600;overflow-wrap:anywhere;min-width:0}.ln .saw{color:var(--mut);overflow-wrap:anywhere;min-width:0}.ln>div:not(.marks){padding:0 10px 6px}.ln .marks{margin:0 10px;padding:6px 0 8px}
+.ln.m-ok{box-shadow:inset 3px 0 var(--pass)}.ln.m-concern{box-shadow:inset 3px 0 var(--fail)}
+.others{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}.others figure{margin:0;min-width:0}.others .shot{aspect-ratio:16/10}.others figcaption{font-size:11px;color:var(--mut);overflow-wrap:anywhere}
+.file{background:var(--card);border:1px solid var(--line);border-radius:8px;margin-top:6px}.file summary{cursor:pointer;padding:6px 10px;font:12px ui-monospace,Menlo,monospace}
+.file pre{margin:0;padding:8px 10px;border-top:1px solid var(--line);font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:480px;overflow:auto}
+.strip .finds[style*=none]+.def,.strip .finds[style*=none]+.def[style*=none]+.def{border-top:0;margin-top:0;padding-top:0}
 .empty{color:var(--mut);padding:24px 0}
 .hidden-note{margin:18px 0 0;color:var(--mut);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .takes button{font-weight:600}.takes small{font-weight:400;opacity:.75;margin-left:5px}
@@ -172,6 +181,8 @@ table.nums .up{color:var(--fail)}.nums .down{color:var(--pass)}
 
 <section class="verdict" id="verdict"></section>
 
+<section class="box sum" id="sum" hidden></section>
+
 <section class="strip">
   <div class="box"><div class="counts" id="counts"></div></div>
   <div class="box">
@@ -184,6 +195,8 @@ table.nums .up{color:var(--fail)}.nums .down{color:var(--pass)}
 <section class="box"><details class="health" id="health"><summary data-i="healthHead">Tool health: was this check worth it, where is it slow, what did it cost</summary><div id="healthBody"></div></details></section>
 
 <div id="out"></div>
+<section id="others"></section>
+<section id="files"></section>
 </main>
 
 <div class="bar">
@@ -204,13 +217,14 @@ table.nums .up{color:var(--fail)}.nums .down{color:var(--pass)}
 DATA BLOCK. The tool replaces the JSON inside <script id="data"> and nothing else.
 Write every "<" in that JSON as \u003c, so no title, note or log line can close the script tag.
 Text is a string, or [english, vietnamese].
-  report      {title, pr?, tool}
+  report      {title, pr?, tool, result? (what came out, in words), setup? (how it was run)}
   variants    ["1440-light", ...]          width and theme; picture files are shots/<shot>-<variant>.png
   areas       [[id, text], ...]
   takes       oldest first: {id, name, at, sha, page?, metrics}      metrics = the take's metrics.json
               page = the commit of the product under test, when it differs from the tool's own sha
   checks      {id, area, kind: "measured"|"judged"|"person", findings: [finding id], title, runs: [run]}
     run       {take, status: "pass"|"fail"|"fixed"|"unsure"|"deferred"|"ask", text, shot?, status_by_variant?, planted?,
+               pictures? [{file, label}] (instead of shot: pictures under any name, each label once),
                more? [shot] (extra pictures under the main one), show? (the variant shown first),
                eyes? (keep under "Needs your eyes" whatever the status),
                pair? (the picture is prototype|built side by side), boxes? {variant: [["p"|"b", left%, top%, width%, height%, n]]},
@@ -221,7 +235,11 @@ Text is a string, or [english, vietnamese].
               It is loaded only while Debug details is on.
   findings    {id, title, found: {take, text, shot?}, fixed?: {take, sha, text, shot?}}   shot = a full file name; sha = the code the after picture was taken on
   deferred    [{take, text}]  (shown and counted for the selected take only)        not_covered  [text]
-  sample, pictures: only for the sample below; leave them out.
+  files       [{name, text}]  the logs of the run, shown at the bottom
+  others      [file]          pictures that belong to no check, shown at the bottom
+  pictures    {file: "data:image/..."}  the pictures themselves, so that the page needs no folder beside it: the board
+              and the Documents tab show a page without its folder. A file that is not in it is read from shots/.
+  sample      only for the sample below: a page that carries it is not taken as a live check.
 -->
 <script type="application/json" id="data">
 {
@@ -744,6 +762,7 @@ const I18N = {
  history:['Older takes','Lần chạy cũ'], deferredHead:['Handed to you / deferred','Giao cho bạn / hoãn'], notcovHead:['This check does not cover','Lần check này không bao gồm'],
  dark:['Dark','Tối'], light:['Light','Sáng'], code:['code','code'],
  cNew:['NEW','MỚI'], cReg:['WORSE than last take','XẤU HƠN lần trước'], cBetter:['BETTER than last take','TỐT HƠN lần trước'], cSame:['same as last take','như lần trước'],
+ setup:['How it was run','Cách chạy'], others:['Other pictures','Hình khác'], files:['Logs of this run','Log của lần chạy này'],
  measured:['measured','đo được'], judged:['judged by a model','model phán đoán'], canFail:['proven able to fail','đã chứng minh fail được'],
  expected:['Expected','Mong đợi'], found:['Found','Thực tế'], where:['Where','Ở đâu'], repeat:['Repeat','Chạy lại'], copyCmd:['Copy for the agent','Copy cho agent'],
  ok:['OK','OK'], concern:['Concern','Có vấn đề'], notePh:['A note for the agent (optional)','Ghi chú cho agent (không bắt buộc)'],
@@ -776,7 +795,10 @@ const en = v => Array.isArray(v) ? String(v[0]) : String(v ?? '');
 const el = (tag, cls, txt) => {const e=document.createElement(tag); if(cls)e.className=cls; if(txt!==undefined)e.textContent=txt; return e};
 const takeIx = id => TAKE_AT.has(id) ? TAKE_AT.get(id) : -1;
 const takeLabel = id => { const x=TAKES[takeIx(id)]; return x ? x.name+' · '+x.at : String(id) };
-const fileOf = (run, v) => run.shot ? run.shot+'-'+v+'.png' : null;
+/* A run has pictures of its own, each with a label, or one shot in every width and theme. */
+const varsOf = run => run.pictures ? run.pictures.map(p => p.label) : VARIANTS;
+const fileOf = (run, v) => run.pictures ? (run.pictures.find(p => p.label===v)||{}).file : run.shot ? run.shot+'-'+v+'.png' : null;
+const hasPic = run => !!(run.shot || (run.pictures && run.pictures.length));
 const srcOf = f => { const p = DATA.pictures && DATA.pictures[f]; return p && p.startsWith('data:image/') ? p : 'shots/'+encodeURIComponent(f); };
 const vStatus = (run, v) => (run.status_by_variant && run.status_by_variant[v]) || (run.status_by_variant && (run.st==='fail'||run.st==='unsure') ? 'pass' : run.st);
 const codeOf = x => x.page ? 'page '+x.page+' · tool '+x.sha : 'code '+x.sha;
@@ -796,7 +818,7 @@ const rowsNow = () => ALL.map(c => {
 const needsEyes = x => x.run.st==='ask' || x.run.eyes || x.run.st==='fail' || x.run.st==='unsure' || x.run.st==='fixed' || x.chg==='new' || x.chg==='reg' || marks[key(x)];
 const key = x => x.c.id+'@'+x.run.take;
 const visible = x => (state.area==='all'||x.c.area===state.area) && (state.status==='all'||x.run.st===state.status)
-  && (!state.find||x.c.ids.includes(state.find)) && (state.view==='all'||state.find||state.status!=='all'||needsEyes(x));
+  && (!state.find||x.c.ids.includes(state.find)||!ALL.some(c => c.ids.includes(state.find))) && (state.view==='all'||state.find||state.status!=='all'||needsEyes(x));
 const badge = st => el('span','badge b-'+st, t(st));
 const fixOf = c => FIND.find(f => f.fixed && c.ids.includes(f.id)) || null;
 function toast(msg){ const n=document.getElementById('toast'); n.textContent=msg; n.classList.add('on'); setTimeout(()=>n.classList.remove('on'),1300); }
@@ -849,23 +871,23 @@ function markRow(x, inLb) {
 }
 function cardOf(x) {
   const {c, run, old, chg} = x, k = key(x), m = marks[k] || {};
-  const card = el('div','card s-'+run.st+(m.v?' m-'+m.v:'')); card.id = 'c-'+c.id;
-  const v = VARIANTS.includes(state.v[c.id]) ? state.v[c.id] : (VARIANTS.find(x => run.status_by_variant && run.status_by_variant[x]) || (VARIANTS.includes(run.show) ? run.show : VARIANTS[0]));
-  if (run.shot) {
+  const card = el('div','card s-'+run.st+(m.v?' m-'+m.v:'')); card.id = 'c-'+c.id; const V = varsOf(run);
+  const v = V.includes(state.v[c.id]) ? state.v[c.id] : (V.find(x => run.status_by_variant && run.status_by_variant[x]) || (V.includes(run.show) ? run.show : V[0]));
+  if (hasPic(run)) {
     const first = seq.length;
-    VARIANTS.forEach(vv => lbAdd({x, v:vv, file:fileOf(run,vv), cap:tx(run.text), st:run.st, label:takeLabel(run.take)}));
-    card.appendChild(picture('shot', fileOf(run,v), first+VARIANTS.indexOf(v)));
+    V.forEach(vv => lbAdd({x, v:vv, file:fileOf(run,vv), cap:tx(run.text), st:run.st, label:takeLabel(run.take)}));
+    card.appendChild(picture('shot', fileOf(run,v), first+V.indexOf(v)));
     const vr = el('div','vars');
-    VARIANTS.forEach(vv => { const b=el('button'); b.type='button'; b.setAttribute('aria-pressed',String(vv===v));
-      const d=el('span','dot '+vStatus(run,vv)); b.appendChild(d); b.appendChild(document.createTextNode(vv.replace('-',' ')));
+    V.forEach(vv => { const b=el('button'); b.type='button'; b.setAttribute('aria-pressed',String(vv===v));
+      const d=el('span','dot '+vStatus(run,vv)); b.appendChild(d); b.appendChild(document.createTextNode(run.pictures ? vv : vv.replace('-',' ')));
       b.onclick=()=>{state.v[c.id]=vv; render()}; vr.appendChild(b); });
-    card.appendChild(vr);
+    if (V.length>1) card.appendChild(vr);
     if (run.more && run.more.length) {
       const g = el('div','more-shots');
       run.more.forEach(name => { const file = name+'-'+v+'.png'; g.appendChild(picture('shot', file, lbAdd({file, cap:tx(c.title), st:run.st, label:takeLabel(run.take)}))); });
       card.appendChild(g);
     }
-  } else { const b = el('div','shot'); b.style.cursor='default'; b.style.aspectRatio='16/3'; b.appendChild(el('div','noimg',t('noimg'))); card.appendChild(b); }
+  }
   const cap = el('div','cap');
   cap.appendChild(el('p','ttl',tx(c.title)));
   const meta = el('div','meta'); meta.appendChild(badge(run.st));
@@ -893,6 +915,13 @@ function cardOf(x) {
   cap.appendChild(debugRow(x));
   cap.appendChild(markRow(x, false));
   card.appendChild(cap); return card;
+}
+/** A passed check without a picture: one line, so that the pictures and the failures keep the room. */
+function lineOf(x) {
+  const {c, run} = x, m = marks[key(x)] || {}, d = el('details','ln'+(m.v?' m-'+m.v:'')), h = el('summary');
+  h.appendChild(badge(run.st)); h.appendChild(el('span','t',tx(c.title))); d.appendChild(h);
+  if (tx(run.text)) h.appendChild(el('span','saw',tx(run.text)));
+  d.appendChild(debugRow(x)); d.appendChild(markRow(x, false)); d.open = !!m.v; return d;
 }
 // Debug lines: inline, or a script file beside the report, loaded only while the switch is on.
 const loaded = {}, asked = new Set();
@@ -953,6 +982,18 @@ function health(rows) {
   line(t('nKit'), mm => mm.kit_fixes); line(t('nDisk'), mm => mm.run_dir_bytes, true, v => v==null ? t('notSupplied') : (v/1e6).toFixed(1)+' MB');
   const scroll = el('div','numwrap'); scroll.appendChild(tb); right.appendChild(scroll); body.appendChild(left); body.appendChild(right);
 }
+/** What came out and how it was run, in the checker's words. A line that starts with "- " is a point. */
+function summary() {
+  const box = document.getElementById('sum'); box.textContent=''; box.hidden = !REPORT.result && !REPORT.setup;
+  if (REPORT.result) box.appendChild(el('p','res',tx(REPORT.result)));
+  if (REPORT.setup) { const d = el('details'); d.appendChild(el('summary',null,t('setup'))); d.appendChild(el('p',null,tx(REPORT.setup))); box.appendChild(d); }
+}
+/** The logs of the run, inside this file. */
+function files() {
+  const box = document.getElementById('files'), F = DATA.files||[]; box.textContent=''; if (!F.length) return;
+  const h = el('h2',null,t('files')); h.appendChild(el('small',null,String(F.length))); box.appendChild(h);
+  F.forEach(f => { const d = el('details','file'); d.appendChild(el('summary',null,f.name)); d.appendChild(el('pre',null,f.text)); box.appendChild(d); });
+}
 function progress() {
   const rows = rowsNow(), need = rows.filter(needsEyes), done = need.filter(x => (marks[key(x)]||{}).v);
   document.getElementById('progTxt').textContent = done.length+' / '+need.length+' '+t('reviewed');
@@ -970,7 +1011,16 @@ function feedback() {
   lines.push('NOT REVIEWED ('+left.length+'): '+(left.map(x => x.c.id).join(', ')||'none'));
   return lines.join('\n');
 }
+/** Pictures no check names: shown, so that none is lost, and never counted as something that was checked. */
+function others() {
+  const box = document.getElementById('others'), O = DATA.others||[]; box.textContent=''; if (!O.length) return;
+  const h = el('h2',null,t('others')); h.appendChild(el('small',null,String(O.length))); box.appendChild(h);
+  const g = el('div','others'); O.forEach(f => { const x = el('figure'); x.appendChild(picture('shot', f, lbAdd({file:f, cap:'', st:null, label:t('others')}))); x.appendChild(el('figcaption',null,f)); g.appendChild(x); }); box.appendChild(g);
+}
+let filed = false;
 function render() {
+  summary(); if (!filed || filed!==state.lang) { files(); filed = state.lang; }
+  { const a = document.querySelector('header a'); if ((DATA.files||[]).length) a.href = '#files'; else a.hidden = !!DATA.pictures; }
   document.documentElement.lang = state.lang;
   if (state.theme) document.documentElement.dataset.theme = state.theme; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('[data-i]').forEach(n => { n.textContent = t(n.dataset.i); });
@@ -983,7 +1033,7 @@ function render() {
   const chip = (box, k, val, label) => { const b=el('button',null,label); b.type='button'; b.setAttribute('aria-pressed',String(state[k]===val)); b.onclick=()=>{state[k]=val; state.find=null; render()}; box.appendChild(b); return b; };
   const fT = document.getElementById('fTake'); fT.textContent='';
   [...TAKES].reverse().forEach(x => chip(fT,'take',x.id,x.name).appendChild(el('small',null,x.at+' · '+codeOf(x))));
-  chip(fT,'take','all',t('allTakes'));
+  if (TAKES.length>1) chip(fT,'take','all',t('allTakes'));
   const rows = rowsNow();
   const fV = document.getElementById('fView'); fV.textContent='';
   chip(fV,'view','eyes',t('eyes')+' ('+rows.filter(needsEyes).length+')'); chip(fV,'view','all',t('everything')+' ('+rows.length+')');
@@ -995,12 +1045,12 @@ function render() {
   const fails = cnt.fail||0, looks = (cnt.unsure||0)+(cnt.ask||0), same = rows.filter(x => x.chg==='same' && x.run.st==='pass').length;
   const vd = document.getElementById('verdict'); vd.textContent=''; vd.className = 'verdict '+(fails?'v-fail':looks?'v-look':'v-ok');
   vd.appendChild(el('b','big', fails ? fails+' '+t('vFail') : looks ? t('vLook') : t('vOk')));
-  vd.appendChild(el('span','why', rows.filter(needsEyes).length+' '+t('vWhy')+' · '+rows.length+' '+t('ofChecks')+' · '+same+' '+t('sameN')
+  vd.appendChild(el('span','why', rows.filter(needsEyes).length+' '+t('vWhy')+' · '+rows.length+' '+t('ofChecks')+(TAKES.length>1 ? ' · '+same+' '+t('sameN') : '')
     + (rows.some(x=>x.chg==='reg') ? ' · '+rows.filter(x=>x.chg==='reg').length+' '+t('cReg').toLowerCase() : '')));
   vd.appendChild(el('span','sp')); vd.appendChild(el('span','sha',(REPORT.pr?'PR #'+REPORT.pr+' · ':'')+REPORT.tool));
   const cb = document.getElementById('counts'); cb.textContent='';
   const shownTake = TAKES[state.take==='all' ? TAKES.length-1 : takeIx(state.take)].id, later = DEFERRED.filter(d => d.take===shownTake);
-  STATUSES.forEach(s => { const d=el('div'); d.appendChild(badge(s)); d.appendChild(el('b',null,String((cnt[s]||0)+(s==='deferred'?later.length:0)))); cb.appendChild(d); });
+  STATUSES.forEach(s => { const n=(cnt[s]||0)+(s==='deferred'?later.length:0); if (!n && s!=='fail' && s!=='pass') return; const d=el('div'); d.appendChild(badge(s)); d.appendChild(el('b',null,String(n))); cb.appendChild(d); });
   const tot = el('div'); tot.appendChild(el('span','sha',t('total'))); tot.appendChild(el('b',null,String(rows.length))); cb.appendChild(tot);
   seq = [];
   const fb = document.getElementById('finds'); fb.textContent='';
@@ -1018,15 +1068,19 @@ function render() {
   later.forEach(d => { const r=el('div','meta'); r.appendChild(badge('deferred')); r.appendChild(el('span',null,tx(d.text))); db.appendChild(r); });
   const nc = document.getElementById('notcov'); nc.textContent=''; nc.appendChild(el('h3',null,t('notcovHead')));
   NOT_COVERED.forEach(d => nc.appendChild(el('div',null,'· '+tx(d))));
-  health(rows);
+  document.getElementById('health').closest('section').hidden = !TAKES.some(x => x.metrics); if (TAKES.some(x => x.metrics)) health(rows);
+  nc.style.display = NOT_COVERED.length ? '' : 'none'; fb.style.display = FIND.length ? '' : 'none';
   const out = document.getElementById('out'); out.textContent='';
   let shown = 0;
   AREAS.forEach(a => {
     const list = rows.filter(x => x.c.area===a[0] && visible(x)).sort((p,q) => RANK[p.run.st]-RANK[q.run.st]); if (!list.length) return;
     const h = el('h2',null,tx(a[1])); h.appendChild(el('small',null,String(list.length))); out.appendChild(h);
-    const g = el('div','grid'); list.forEach(x => { shown++; g.appendChild(cardOf(x)); }); out.appendChild(g);
+    const g = el('div','grid'); const ln = el('div','lines');
+    list.forEach(x => { shown++; if (hasPic(x.run) || x.run.st!=='pass') g.appendChild(cardOf(x)); else ln.appendChild(lineOf(x)); });
+    if (g.firstChild) out.appendChild(g); if (ln.firstChild) out.appendChild(ln);
   });
   if (!shown) out.appendChild(el('div','empty',t('none')));
+  others();
   const hid = rows.filter(x => (state.area==='all'||x.c.area===state.area) && !visible(x)).length;
   if (hid && state.view==='eyes' && !state.find && state.status==='all') { const n = el('div','hidden-note'); n.appendChild(el('span',null,hid+' '+t('hiddenSame')));
     const b = el('button',null,t('showThem')); b.type='button'; b.onclick=()=>{state.view='all'; render()}; n.appendChild(b); out.appendChild(n); }
@@ -1036,12 +1090,13 @@ function render() {
 function openLb(i) { cur=i; lbShow(); document.getElementById('lb').classList.add('on'); document.getElementById('lbX').focus(); }
 function lbShow() {
   const s = seq[cur]; if (!s) return;
-  const c = document.getElementById('lbCap'); c.textContent=''; c.appendChild(badge(s.st)); c.appendChild(document.createTextNode(' '+(s.x?tx(s.x.c.title)+' · ':'')+s.cap+'  '));
+  const c = document.getElementById('lbCap'); c.textContent=''; if (s.st) c.appendChild(badge(s.st)); c.appendChild(document.createTextNode(' '+(s.x?tx(s.x.c.title)+' · ':'')+s.cap+'  '));
   c.appendChild(el('span','sha',s.label+' · '+s.file));
   document.getElementById('lbPos').textContent=(cur+1)+' / '+seq.length;
   const run = s.x && s.x.run, pair = run && run.pair, boxes = (pair && run.boxes && run.boxes[s.v]) || [];
   const vs = document.getElementById('lbVars'); vs.textContent='';
-  if (s.x) VARIANTS.forEach((vv,i) => { const b=el('button',null,(i+1)+' '+vv.replace('-',' ')); b.type='button'; b.setAttribute('aria-pressed',String(vv===s.v)); b.onclick=()=>lbVar(i); vs.appendChild(b); });
+  const V = s.x ? varsOf(s.x.run) : [];
+  if (V.length>1) V.forEach((vv,i) => { const b=el('button',null,(i+1)+' '+(run.pictures ? vv : vv.replace('-',' '))); b.type='button'; b.setAttribute('aria-pressed',String(vv===s.v)); b.onclick=()=>lbVar(i); vs.appendChild(b); });
   const md = document.getElementById('lbModes'); md.textContent='';
   if (pair) {
     [['side','side'],['overlay','overlay']].forEach(([m,lab]) => { const b=el('button',null,t(lab)); b.type='button'; b.setAttribute('aria-pressed',String(lbMode===m)); b.onclick=()=>{lbMode=m; lbShow()}; md.appendChild(b); });
@@ -1066,11 +1121,11 @@ function lbShow() {
     else gp.appendChild(el('span',null,t('match'))); }
   const mk = document.getElementById('lbMarks'); mk.textContent=''; if (s.x) { const cur0 = cur; mk.appendChild(markRow(s.x, true)); cur = cur0; }
 }
-function lbVar(i) { const s = seq[cur]; if (!s || !s.x) return; const base = cur - VARIANTS.indexOf(s.v); cur = base + i; lbShow(); }
+function lbVar(i) { const s = seq[cur]; if (!s || !s.x) return; const V = varsOf(s.x.run); if (i>=V.length) return; cur += i - V.indexOf(s.v); lbShow(); }
 function lbMove(d) { const s = seq[cur]; let n = cur;
-  if (s && s.x) { const base = cur - VARIANTS.indexOf(s.v); n = d>0 ? base+VARIANTS.length : base-1; } else n = cur+d;
+  if (s && s.x && !s.x.run.pictures) { const base = cur - VARIANTS.indexOf(s.v); n = d>0 ? base+VARIANTS.length : base-1; } else n = cur+d;
   n = (n+seq.length)%seq.length; const z = seq[n];
-  if (z && z.x) { const b = n - VARIANTS.indexOf(z.v); const want = s && s.x ? VARIANTS.indexOf(s.v) : 0; n = b + want; }
+  if (z && z.x && !z.x.run.pictures) { const b = n - VARIANTS.indexOf(z.v); const want = s && s.x ? Math.max(0, VARIANTS.indexOf(s.v)) : 0; n = b + want; }
   cur = n; lbShow(); }
 const lbClose = () => document.getElementById('lb').classList.remove('on');
 document.getElementById('lbP').onclick=()=>lbMove(-1);
@@ -1080,7 +1135,7 @@ document.getElementById('lb').addEventListener('click',e=>{ if(e.target.classLis
 document.addEventListener('keydown',e=>{ if(!document.getElementById('lb').classList.contains('on')) return;
   const s = seq[cur];
   if(e.key==='ArrowRight')lbMove(1); else if(e.key==='ArrowLeft')lbMove(-1); else if(e.key==='Escape')lbClose();
-  else if(/^[1-9]$/.test(e.key) && +e.key<=VARIANTS.length) lbVar(+e.key-1);
+  else if(/^[1-9]$/.test(e.key)) lbVar(+e.key-1);
   else if((e.key==='o'||e.key==='O') && s && s.x){ const c0=cur; setMark(key(s.x),'ok'); render(); cur=c0; lbShow(); }
   else if((e.key==='c'||e.key==='C') && s && s.x){ const c0=cur; setMark(key(s.x),'concern'); render(); cur=c0; lbShow(); } });
 document.getElementById('langBtn').onclick=()=>{state.lang=state.lang==='vi'?'en':'vi'; LS.set('lcr.lang',state.lang); render()};
@@ -1091,6 +1146,7 @@ document.getElementById('dbgBtn').onclick=()=>{state.debug=!state.debug; render(
 document.getElementById('copyBtn').onclick=()=>copyText(feedback());
 document.getElementById('clearBtn').onclick=()=>{ marks={}; LS.set(MK,'{}'); render(); toast(t('cleared')); };
 window.onerror = (m) => { document.title = 'JSERROR '+m; };
+if (!rowsNow().some(needsEyes)) state.view = 'all';
 render();
 </script>
 </body>
