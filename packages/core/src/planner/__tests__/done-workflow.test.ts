@@ -453,11 +453,23 @@ describe("the steps before review", () => {
     expect(read(x, "pushed")).toBe("crew/t1\n");
     await x.tick();
     expect(x.s.operator.filter((m) => m.includes("finished"))).toHaveLength(1);
+    const told = () => x.s.calls.filter((c) => c.startsWith("deliver t1") && c.includes("all green: Push, CI."));
+    await x.until(() => told().length > 0);
+    expect(told()).toHaveLength(1);
     expect(x.events()).toEqual(expect.arrayContaining(["workflow.started: Before review: Push, CI", "workflow.step: Before review: CI, ok", "workflow.step: Before review: every step is through"]));
     touch(x, "mergeable");
     await x.act({ type: "task.done", id: "t1" });
     await x.until(() => x.card().stage === "done");
     expect(read(x, "merged")).toBe("merged\n");
+  });
+  it("do not open a closed session to say that they are through", async () => {
+    const x = setup(PRE); touch(x, "green"); await x.work();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "ended";
+    await x.report();
+    await x.until(() => x.card().waiting?.kind === "finished");
+    for (let i = 0; i < 5; i++) await x.tick(3000);
+    expect(x.s.calls.filter((c) => c.startsWith("resume") || c.includes("all green"))).toEqual([]);
+    expect(x.events().filter((ev) => ev.startsWith("message.not-delivered: Message (note)"))).toEqual([]);
   });
   it("are not for work without code, nor for a captain's crew", async () => {
     const x = setup(PRE); await x.work();
