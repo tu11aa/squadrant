@@ -16,7 +16,9 @@
 // is live today, and is NOT closed here. This module must not widen it: it only
 // ever WRITES to a captain we launched, and never attests a from-mode.
 
+import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { isolatedConfigDir } from "@squadrant/shared";
 import type { ControlChannel, DeliveryOutcome, ControlChannelMode } from "./control-channel.js";
 import { fallsBackToPane, describeOutcome } from "./control-channel.js";
 // CC_SOCKS_DIR is defined by slice 3 (Task 7) — import it, do NOT redeclare it.
@@ -26,12 +28,23 @@ import { CC_SOCKS_DIR } from "./crew-spawn.js";
 
 export { CC_SOCKS_DIR };
 
+/**
+ * #1404: the socket folder is shared by the whole machine, so names alone make a dev daemon write into the
+ * real session of the same name. A short hash of an isolated config's folder; empty for the default config.
+ */
+export function isolatedTag(): string {
+  const dir = isolatedConfigDir();
+  return dir ? createHash("sha1").update(dir).digest("hex").slice(0, 6) : "";
+}
+
 /** Must match slice 3's captain launch site byte for byte. */
 export function captainSocketPath(project: string, socksDir: string = CC_SOCKS_DIR): string {
   if (!/^[A-Za-z0-9._-]+$/.test(project)) {
     throw new Error(`captain-channel: project name '${project}' is not a safe socket filename`);
   }
-  return join(socksDir, `squadrant-captain-${project}.sock`);
+  const tag = isolatedTag();
+  // The tag stands before "captain", so no project name can spell another root's path.
+  return join(socksDir, `squadrant-${tag && `dev-${tag}-`}captain-${project}.sock`);
 }
 
 export interface CaptainChannelDeps {

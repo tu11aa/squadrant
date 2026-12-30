@@ -16,6 +16,7 @@ vi.mock("@squadrant/shared", () => ({
   DAEMON_SOCK_PATH: "/tmp/mock.sock",
   CONFIG_DIR: "/tmp/squadrant",
   runtimeDir: () => "/tmp/squadrant",
+  isolatedConfigDir: () => null,
   reportDamaged: () => {},
 }));
 
