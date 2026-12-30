@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveCaptainState, reconcileLiveness } from "../liveness.js";
+import { deriveCaptainState, reconcileLiveness } from "../health.js";
 import type { LivenessEntry } from "@squadrant/shared";
 
 const base = (o: Partial<LivenessEntry> = {}): LivenessEntry => ({

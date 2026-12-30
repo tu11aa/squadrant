@@ -3,7 +3,8 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { forceKickstartAndVerify, LABEL, logRestartTrigger, readCaptainAddress, sendRequest, type ComponentHealth } from "@squadrant/core";
+import { forceKickstartAndVerify, LABEL, logRestartTrigger, readCaptainAddress, sendRequest } from "@squadrant/core";
+import type { ComponentHealth } from "@squadrant/patrol";
 import { readUpdateState, takeLock, takesBack, updateView, whyWait, type Installed, type Quiet, type UpdateView } from "@squadrant/patrol";
 import { DAEMON_SOCK_PATH, isolatedConfigDir, loadConfig, logsRoot, patrolRoot, patrolUpdates, stateRoot } from "@squadrant/shared";
 import { asOperator } from "./planner-client.js";

@@ -2,6 +2,8 @@
 
 Status: design agreed with the operator 2026-11-10 (side session `machine-status`), revised after one spec
 review pass. P0 built in #1112's first PR (timeout fix, probe class dedup, suspension detector); P1 and P2 not yet planned.
+Since 2026-12-30 the observer, the sleep clock and the exit marker live in `packages/patrol/src/`, and the stall, quiet,
+overtime and blocked alarms are gone: [Patrol](2026-12-28-patrol-design.md#part-5-as-built-2026-12-30) tells of work that hangs.
 
 ## Why
 

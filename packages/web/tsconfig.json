@@ -11,7 +11,7 @@
     "composite": true,
     "sourceMap": true
   },
-  "references": [{ "path": "../core" }, { "path": "../shared" }],
+  "references": [{ "path": "../core" }, { "path": "../patrol" }, { "path": "../shared" }],
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
 }

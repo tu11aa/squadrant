@@ -1,6 +1,6 @@
 // #890: when captain delivery recovers (reconnect, relaunch, unstick) the
 // pending mailbox backlog used to replay one entry at a time, in seq order, as
-// if every event were fresh — hours-old CREW QUIET/IDLE/REVIEW for a crew that
+// if every event were fresh — hours-old CREW IDLE/REVIEW for a crew that
 // had since finished, an obsolete DELIVERY STUCK alert, an old CREW DONE.
 // coalesceBacklog looks at the whole pending backlog at once and decides, per
 // entry, whether it still says something true:
@@ -9,14 +9,29 @@
 //   - entries for a task that has since gone terminal are annotated (or, for
 //     pure transients, dropped);
 //   - entries older than STALE_ALERT_THRESHOLD_MS carry `payload.stale` (header field `stale: <age>`);
-//   - a blocked reminder (#997) for a task no longer blocked is dropped;
+//   - a blocked reminder (#997, left by a daemon from before Patrol took hangs over)
+//     for a task no longer blocked is dropped;
 //   - daemon DELIVERY STUCK self-alerts are dropped: the loop only reaches one
 //     after the entry it was about has been acked, so it is no longer true.
 // Must-deliver kinds (#474/#531) are never dropped — at most annotated.
 import { TERMINAL_STATES, type TaskState } from "@squadrant/shared";
 import type { MailboxEntry } from "../mailbox.js";
-import { staleAge } from "./down-alert.js";
 import { classifyTurnEnd } from "./captain-noise.js";
+
+/** How long after generation a mailbox entry may sit before delivery must
+ *  flag it as stale rather than let it read as current. */
+export const STALE_ALERT_THRESHOLD_MS = 60 * 60 * 1000;
+
+/** Returns the age in two units (`1h 59m`, `1d 23h`) when `deliveredAtMs` is more than
+ *  STALE_ALERT_THRESHOLD_MS after `generatedAtMs`, else null. Rendered as the header
+ *  field `stale: <age>`. Pure — callers decide which entries/kinds this applies to. */
+export function staleAge(generatedAtMs: number, deliveredAtMs: number): string | null {
+  const ageMs = deliveredAtMs - generatedAtMs;
+  if (ageMs <= STALE_ALERT_THRESHOLD_MS) return null;
+  const minutes = Math.round(ageMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
 
 export type BacklogDecision =
   | { action: "deliver"; entry: MailboxEntry }

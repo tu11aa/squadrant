@@ -13,8 +13,8 @@
 // red rollup to its project header); the stale-build / link-lost banners render
 // only when applicable; remediation is COPY-ABLE TEXT (never buttons — read-only
 // beta). Zero new deps: vanilla JS + modern CSS + inline SVG.
-import type { HealthState, ComponentHealth, DaemonSnapshot } from "@squadrant/core";
-import { healCmdFor, ageText, CREW_STALE_MS } from "@squadrant/core";
+import type { DaemonSnapshot } from "@squadrant/core";
+import { healCmdFor, ageText, CREW_STALE_MS, type HealthState, type ComponentHealth } from "@squadrant/patrol";
 import type { FullSnapshot } from "./snapshot-merge.js";
 import type { ExternalProbes, Probe, ProbeState } from "./probes.js";
 import { esc } from "./esc.js";
@@ -185,7 +185,7 @@ function collect(snap: FullSnapshot): Collected {
     for (const c of snap.daemon.tier1) {
       projStates.push(c.state);
       if (c.kind === "crew" && c.lastSeenMs != null) crewAgeMs = Math.max(crewAgeMs, now - c.lastSeenMs);
-      // B2/#466: promoted CREW UNDELIVERED signal — see liveness.ts projectHealth.
+      // B2/#466: promoted CREW UNDELIVERED signal — see projectHealth in @squadrant/patrol.
       if (c.kind === "crew" && c.detail?.startsWith("undelivered")) undelivered++;
     }
     for (const p of snap.daemon.tier2.projects) {

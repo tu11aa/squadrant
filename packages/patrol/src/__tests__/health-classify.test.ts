@@ -1,10 +1,10 @@
-// packages/core/src/__tests__/liveness.classify.test.ts
+// packages/patrol/src/__tests__/health-classify.test.ts
 import { describe, it, expect } from "vitest";
 import {
   classifyHealth,
   projectHealth,
   type ComponentHealth,
-} from "../liveness.js";
+} from "../health.js";
 
 const find = (cs: ComponentHealth[], kind: ComponentHealth["kind"]) =>
   cs.find((c) => c.kind === kind);

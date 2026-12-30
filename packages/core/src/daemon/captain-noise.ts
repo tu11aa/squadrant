@@ -1,7 +1,7 @@
 // #1017: keep crew lifecycle noise out of the captain pane. Pure classification
 // (what is actionable, what a turn-end says) plus a per-crew informational digest.
 // The captain pane uses the same CrewTier model as Telegram; informational events
-// (plain idle, stalled, quiet) are silent by default and digested under tier `all`.
+// (plain idle) are silent by default and digested under tier `all`.
 import type { ControlEvent, CrewTier } from "@squadrant/shared";
 import { tierIncludes } from "../telegram/tiers.js";
 
@@ -31,17 +31,14 @@ export function isAddressedTurnEnd(ev: ControlEvent): boolean {
 }
 
 /**
- * Informational = a push that needs no captain action: plain idle (text, no reply), the first
- * stall (the one-shot hard escalation is actionable), CREW QUIET. Notify-only
- * warnings (task.warn, undelivered first turn) are never informational.
+ * Informational = a push that needs no captain action: plain idle (text, no reply).
+ * Notify-only warnings (task.warn, undelivered first turn) are never informational.
  */
 export function isInformational(ev: ControlEvent): boolean {
   switch (ev.type) {
     // Only a turn-end WITH text can be classified plain. No text (Codex/OpenCode, or an
     // unresolvable Claude message) keeps today's generic CREW IDLE behaviour.
     case "task.turn.completed": return !!ev.lastMessage?.trim() && !isAddressedTurnEnd(ev);
-    case "task.stalled": return !ev.escalated;
-    case "task.quiet":
     case "task.idle": return true;
     default: return false;
   }
@@ -50,14 +47,14 @@ export function isInformational(ev: ControlEvent): boolean {
 /**
  * Does the captain pane take a captain turn for this event at this tier?
  * `alert_only` (default) delivers everything that is not informational — including
- * notify-only warnings, reminders and API-error turn-ends. `done_only` is the strict
+ * notify-only warnings and API-error turn-ends. `done_only` is the strict
  * Telegram set (done/failed).
  */
 export function captainPaneAllows(tier: CrewTier, ev: ControlEvent): boolean {
   if (tier === "none") return false;
   if (tier === "all") return true;
   // #1112: a timer-based cancel must always be announced, at every tier but `none`.
-  if (ev.type === "task.timeout" || ev.type === "task.overtime") return true;
+  if (ev.type === "task.timeout") return true;
   if (isInformational(ev)) return false;
   return tier === "alert_only" ? true : tierIncludes(tier, ev.type);
 }
@@ -65,8 +62,6 @@ export function captainPaneAllows(tier: CrewTier, ev: ControlEvent): boolean {
 const LABEL: Record<string, string> = {
   "task.turn.completed": "idle",
   "task.idle": "idle",
-  "task.stalled": "stalled",
-  "task.quiet": "quiet",
 };
 
 /**

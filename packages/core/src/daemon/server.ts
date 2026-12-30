@@ -4,7 +4,7 @@
 // passed via ServerHandlers (built once in squadrantd.ts/start.ts).
 import { startServer, encodeFrame } from "../protocol.js";
 import type { AttachFrame, AttachInbound } from "../protocol.js";
-import type { ComponentHealth } from "../liveness.js";
+import type { ComponentHealth } from "@squadrant/patrol";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import type { DaemonContext } from "./context.js";
 import { resolveRouterCredentials } from "../router/credentials.js";

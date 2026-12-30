@@ -1,9 +1,9 @@
-// packages/core/src/__tests__/liveness.test.ts
+// packages/patrol/src/__tests__/health.test.ts
 //
-// Unit tests for the pure liveness helpers in @squadrant/core.
+// Unit tests for the pure liveness helpers in @squadrant/patrol.
 import { describe, it, expect } from "vitest";
-import { ageText, healCmdFor } from "../liveness.js";
-import type { ComponentHealth } from "../liveness.js";
+import { ageText, healCmdFor } from "../health.js";
+import type { ComponentHealth } from "../health.js";
 
 // ── ageText ──────────────────────────────────────────────────────────────────
 

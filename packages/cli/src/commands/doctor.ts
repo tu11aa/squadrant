@@ -11,7 +11,8 @@ import { styleReport, formatStyleRow, kbDir, legacyIndexHint, findLegacyKbs, fin
 import { compatManifest, type ToolEntry } from "@squadrant/shared";
 import { checkToolCompat } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, createCmuxNotifier, NotifierRegistry, createObsidianDriver, WorkspaceRegistry } from "@squadrant/workspaces";
-import { queryHealth, printServiceHealth } from "./health-view.js";
+import { printServiceHealth } from "@squadrant/patrol";
+import { queryHealth } from "../lib/query-health.js";
 import { ensureIndexCache } from "./knowledge-doctor.js";
 import { claudeMemDoctorLines, defaultProbe, fixClaudeMem, type ClaudeMemProbe } from "./claude-mem-doctor.js";
 import { migrateKb } from "../lib/migrate-kb.js";

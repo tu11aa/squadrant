@@ -114,8 +114,8 @@ export interface TaskRecord {
    *  liveness signal arrives (cmux events-bridge carries the tool name); cleared
    *  the moment its PostToolUse / next turn boundary arrives. A `working` crew
    *  whose pendingTool has been outstanding past TOOL_STALL_BUDGET_MS is treated
-   *  as hung-on-a-tool (CREW STALLED warn) — distinct from a quiet thinking turn
-   *  (no pendingTool → CREW QUIET). Auto-clears: the next PostToolUse recovers
+   *  as hung-on-a-tool (`stalled`) — distinct from a quiet thinking turn
+   *  (no pendingTool, stays `working`). Auto-clears: the next PostToolUse recovers
    *  the record to `working` (state-machine + recoverStall). */
   pendingTool?: { name: string; since: number };
   /** #594a: a registered background Monitor watch, if any. Set when a PreToolUse
@@ -132,14 +132,6 @@ export interface TaskRecord {
    *  MONITOR_STALL_BUDGET_MS — the longest timeout a Monitor can have, so the
    *  watch is over by then (#961: cleared, never a stall). */
   pendingMonitor?: { since: number };
-  /** #997: the question of the current blocked episode that already got its one
-   *  CREW BLOCKED REMINDER (#857). Persisted so a daemon restart does not remind
-   *  again; cleared each time the task enters 'blocked'. */
-  blockedRenudgedFor?: string;
-  /** #1112 (spec D11): the working stretch (workingStretchStartedAt, else
-   *  createdAt) that already got its CREW OVERTIME. Persisted so it fires once
-   *  per stretch, across restarts. */
-  overtimeNotifiedFor?: number;
   /** #1226: the current `blocked` came from a permission prompt (not a crew question), so an
    *  idle_prompt (denied/cancelled prompt, crew idle at its input) may clear it. */
   blockedOnPermission?: true;
@@ -210,21 +202,11 @@ export type ControlEvent =
   // Synthetic events: emitted by the daemon (watchdog / reconcile) purely as
   // notify payloads. They are never sent over the wire and the reducer treats
   // them as no-ops; the watchdog has already updated state directly.
-  // #354: `tool`/`elapsedMs` are set when the stall is a hung interactive tool
-  // call (PreToolUse with no matching PostToolUse past TOOL_STALL_BUDGET_MS),
-  // letting the notifier render "still running {tool} ~{N}min" instead of the
-  // generic headless "no heartbeat" message.
-  // #1017: escalated = the one-shot hard escalation (no tool result for the hard budget).
-  | { type: "task.stalled"; id: string; heartbeatBudgetMs: number; tool?: string; elapsedMs?: number; escalated?: boolean }
-  // task.idle is the interactive analogue of task.stalled: the watchdog has
-  // already moved an idle interactive task to 'awaiting-input', and this carries
+  // task.idle: the watchdog has already moved an idle interactive task to 'awaiting-input', and this carries
   // the accurate (non-alarming) notify payload to the captain.
   | { type: "task.idle"; id: string; heartbeatBudgetMs: number }
-  // #354: a `working` interactive crew that has been quiet past its heartbeat
-  // budget with NO tool in flight — alive but deep-thinking (no hook fires
-  // during pure model thinking). Notify-only (reducer no-op): the crew stays
-  // `working`, NOT awaiting-input. Real CREW IDLE still comes only from the Stop
-  // hook (a genuine turn-end). `quietMs` = how long it has been silent.
+  // Carries the digest of informational turn-ends (tier `all`, daemon/delivery-loop.ts).
+  // Notify-only (reducer no-op).
   | { type: "task.quiet"; id: string; quietMs: number }
   // #704: the pane error-detector matched an error banner, but ground truth
   // (surface liveness) could not confirm the crew is actually gone — a scraped
@@ -235,11 +217,8 @@ export type ControlEvent =
   // #225: emitted by the sweep when a task's wall-clock age exceeds the ceiling.
   // Notify-only (detect-first, #77); reducer is a no-op.
   // Since #1112 (spec D11) only a headless task is cancelled on timeout; a live
-  // interactive crew gets task.overtime instead.
+  // interactive crew is left alone.
   | { type: "task.timeout"; id: string; taskTimeoutMs: number }
-  // #1112 (spec D11): an interactive crew past the ceiling whose surface is alive
-  // (or cannot be checked). Notify-only: no state change, the captain decides.
-  | { type: "task.overtime"; id: string; taskTimeoutMs: number }
   | { type: "task.reconcile-failed"; id: string; reason: string }
   // Emitted by runCrewClose before closing the pane; transitions a non-terminal
   // task to the absorbing 'cancelled' state. Silent: captain initiated the close
@@ -251,7 +230,7 @@ export type ControlEvent =
   | { type: "task.first-turn.confirmed"; id: string }
   // #139: a claude crew's SessionEnd hook fired — the session is GONE. Unlike
   // the other turn-boundary hooks (PostToolUse/SubagentStop = liveness), a dead
-  // session must NOT resume 'working' (nothing heartbeats → false CREW STALLED
+  // session must NOT resume 'working' (nothing heartbeats → a false `stalled`
   // ~budget later). Terminalizes the record to the absorbing 'cancelled' state.
   // Silent (not in ATTENTION_STATES), like task.cancelled.
   /** `source: "pid-floor"`: the process is confirmed dead by pid + start time (authoritative; #1186). */

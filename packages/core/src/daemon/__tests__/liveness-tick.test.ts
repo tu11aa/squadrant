@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { LivenessRegistry } from "../liveness-registry.js";
 import { runLivenessTick } from "../delivery-loop.js";
-import { deriveCaptainState } from "../../liveness.js";
+import { deriveCaptainState } from "@squadrant/patrol";
 import type { RuntimeLivenessRecord } from "@squadrant/shared";
 import { ActivityTracker } from "../../session-activity.js";
 

@@ -37,7 +37,6 @@ HARD RULE: Do NOT add a polling loop after `dispatch`. The report-back is event-
 | done | `✅ Cross-project task → B: done — <task snippet>` |
 | blocked | `⛔ Cross-project task → B: blocked — <question>` |
 | failed | `⛔ Cross-project task → B: failed — <error>` |
-| stalled | `⚠️ Cross-project task → B: stalled (no heartbeat)` |
 
 ### Example
 

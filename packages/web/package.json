@@ -9,6 +9,7 @@
   "scripts": { "build": "tsc -b" },
   "dependencies": {
     "@squadrant/core": "workspace:*",
+    "@squadrant/patrol": "workspace:*",
     "@squadrant/shared": "workspace:*",
     "chalk": "^5.4.0"
   }

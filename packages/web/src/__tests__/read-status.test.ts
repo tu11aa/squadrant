@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { SquadrantConfig } from "@squadrant/shared";
 import type { TaskRecord } from "@squadrant/shared";
-import type { ComponentHealth } from "@squadrant/core";
+import type { ComponentHealth } from "@squadrant/patrol";
 import type { ReadStatusDeps } from "../read-status.js";
 import { readAllStatuses, deriveRowState } from "../read-status.js";
 

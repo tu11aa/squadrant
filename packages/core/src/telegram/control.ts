@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { sendRequest } from "../protocol.js";
-import type { ComponentHealth } from "../liveness.js";
+import type { ComponentHealth } from "@squadrant/patrol";
 
 const pExecFile = promisify(execFile);
 

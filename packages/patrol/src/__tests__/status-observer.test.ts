@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStatusObserver, createStatusRuntime, feedEvent, INCIDENT_LOG_MAX_BYTES, type StatusObserver } from "../daemon/status-observer.js";
+import { createStatusObserver, createStatusRuntime, feedEvent, INCIDENT_LOG_MAX_BYTES, type StatusObserver } from "../status-observer.js";
 
 const MIN = 60_000;
 

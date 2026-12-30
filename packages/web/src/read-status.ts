@@ -1,6 +1,6 @@
 import { workspaceTitle, type SquadrantConfig } from "@squadrant/shared";
 import type { TaskRecord } from "@squadrant/shared";
-import type { ComponentHealth, HealthState } from "@squadrant/core";
+import type { ComponentHealth, HealthState } from "@squadrant/patrol";
 
 export type SquadrantdCall = (req: unknown) => Promise<unknown>;
 

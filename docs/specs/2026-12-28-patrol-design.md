@@ -102,3 +102,13 @@ One switch for the machine. Off: nothing is collected, healed or updated; a proj
 - After a take back the count of crashes begins anew, so that a build before that crashes too is told, and nothing older is tried.
 - The daemon that runs on through an update counts as the installed build when its file is the same: a merged fix in it is "here". A fix whose build is taken back is "merged" again.
 - [Reference](../reference.md#this-mac-follows-develop), [diagram](../diagrams/2026-12-30-patrol-updates.html).
+
+## Part 5 as built (2026-12-30)
+
+- Moved with their tests: `health.ts`, `health-view.ts`, `heal-command.ts`, `status-observer.ts`, `suspensions.ts` (the observer reads it), `probe-error.ts`, `exit-marker.ts`, `down-notice.ts`. No file under `<stateRoot>` changed its place or form. What reaches out (launchd, the socket, Claude's sessions, the mailboxes) is handed in, as this package imports `shared` only.
+- **The sweep sends no alarm.** `CREW STALLED` with its escalation, `CREW QUIET`, `CREW OVERTIME` and `CREW BLOCKED REMINDER` are gone, with their events, fields and limits. Its repairs stay, and so do the messages that say what a repair did (`CREW TIMEOUT`, `CREW UNDELIVERED`, `CREW FIRST-TURN AUTO-RESENT`) and `CREW HELD-LONG`, which nobody else tells.
+- `stalled` stays as a mark for the board: the rules for hanging work read it.
+- **One gap was closed.** A crew with a card that asked its own captain and got no answer was seen by the reminder only: the captain counted as waiting for its crew, the crew as asked. Such a captain now counts as one that ended its turn without a report, and is told which crew asked what.
+- With Patrol off nobody tells of a crew that hangs. That is the price of one place for it.
+- The Health page (#1279) is not part of this.
+- [Reference](../reference.md#who-tells-that-a-crew-hangs).

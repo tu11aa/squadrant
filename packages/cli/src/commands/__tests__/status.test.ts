@@ -30,7 +30,7 @@ describe("captainIndicator (#538)", () => {
 // #549 follow-up: 'stopped' (clean, deliberate shutdown) and 'gone' (crashed /
 // dark past the gone window) used to render identically (both dim ○), so an
 // operator who deliberately closed a captain could not tell that apart from
-// one that died on them. liveness.ts already separates the two states (#324:
+// one that died on them. health.ts already separates the two states (#324:
 // "clean close — magenta, not a fault") — the CLI must reflect that distinction
 // instead of collapsing both into the same fault-looking glyph.
 describe("captainIndicator — stopped vs gone (#549)", () => {

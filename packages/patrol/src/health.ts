@@ -1,4 +1,4 @@
-// src/control/liveness.ts
+// packages/patrol/src/health.ts
 //
 // PURE service-health layer (no I/O, no clock) — the #77 foundation. Mirrors
 // watchdog.ts: every function derives a verdict from records + an explicit `now`
@@ -6,7 +6,6 @@
 // presence) is gathered by the caller (squadrantd) and passed in already-resolved;
 // this module never touches cmux.
 import type { TaskState, Mode, LivenessEntry } from "@squadrant/shared";
-import type { DeliverDeferReason } from "./delivery/captain-delivery.js";
 
 export type ComponentKind = "captain" | "crew" | "command" | "delivery";
 
@@ -112,7 +111,7 @@ export function projectHealth(input: {
    *  --detailed` show a stuck delivery with zero extra configuration (no
    *  Telegram, no mute state to fight) — a pull-based fallback that can never
    *  be silenced, unlike the push alerts in delivery-loop.ts. */
-  captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: DeliverDeferReason; /** Messages the captain has not seen (#1266). */ waiting?: number };
+  captainDeferral?: { stuck: boolean; maxDeferCount: number; reason?: string; /** Messages the captain has not seen (#1266). */ waiting?: number };
 }): ComponentHealth[] {
   const { project, now, captainName, captainStopped, commandPresent, crews } = input;
   const who = input.commander ? "commander" : "captain";

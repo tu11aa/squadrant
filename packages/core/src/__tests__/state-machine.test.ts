@@ -656,7 +656,7 @@ describe("operator takeover (#649)", () => {
 
 // #1157: a tool call that FAILS fires PostToolUseFailure, never PostToolUse. If that
 // does not close the window PreToolUse opened, the #492 veto swallows the crew's
-// turn-end and the watchdog later reports a false CREW STALLED.
+// turn-end and the watchdog later reports a false stall.
 describe("pendingTool closes on a failed tool call (#1157)", () => {
   const working = () => rec({ mode: "interactive", state: "working" });
   for (const note of ["posttoolusefailure", "agent.hook.PostToolUseFailure"]) {

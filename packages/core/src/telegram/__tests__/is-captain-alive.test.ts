@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { isCaptainAliveFromHealth, captainAliveStateFromHealth } from "../control.js";
-import type { ComponentHealth } from "../../liveness.js";
+import type { ComponentHealth } from "@squadrant/patrol";
 
 const row = (state: string): ComponentHealth =>
   ({ kind: "captain", project: "p", ref: "c", state: state as any, lastSeenMs: null });

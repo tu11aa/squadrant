@@ -140,7 +140,7 @@ export async function isCaptainAlive(
     }>;
     const captain = health?.find((h) => h.kind === "captain" && h.project === project);
     // Captain rows only ever report "alive" | "stopped" | "unknown" (see
-    // liveness.ts projectHealth) — "stopped" means the workspace was closed
+    // projectHealth in @squadrant/patrol) — "stopped" means the workspace was closed
     // (down), so it must NOT count as alive on its own.
     if (captain?.state === "alive") return true;
   } catch {

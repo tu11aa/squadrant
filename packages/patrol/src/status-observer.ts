@@ -9,7 +9,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ControlEvent, TaskRecord } from "@squadrant/shared";
-import { classifyProbeError } from "./interactive-probe.js";
+import { classifyProbeError } from "./probe-error.js";
 import { createSuspensionClock, suspensionsPath, SUSPENSION_TICK_MS, type Suspension, type SuspensionClock, type TickResult } from "./suspensions.js";
 
 export type CondStatus = "True" | "False" | "Unknown";

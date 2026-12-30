@@ -1,7 +1,7 @@
-// src/commands/__tests__/health-view.test.ts
+// packages/patrol/src/__tests__/health-view.test.ts
 import { describe, it, expect } from "vitest";
-import { healthIcon, ageText, healthRow } from "../health-view.js";
-import type { ComponentHealth } from "@squadrant/core";
+import { ageText, type ComponentHealth } from "../health.js";
+import { healthIcon, healthRow } from "../health-view.js";
 
 describe("health-view (pure rendering)", () => {
   it("healthIcon maps every state", () => {

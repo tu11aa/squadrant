@@ -5,7 +5,7 @@
 // Claude publishes its state to ~/.claude/sessions/<pid>.json. Reading it replaces
 // two inferred signals with the agent's self-report:
 //   - CREW IDLE fired during a live tool call  → status:"busy" is stated, not guessed
-//   - CREW STALLED for a process that is gone  → kill(pid, 0)
+//   - a stall for a process that is gone  → kill(pid, 0)
 //
 // This source is READ-ONLY and changes no behaviour. It runs alongside the
 // existing v0.15.0 liveness floor; retiring that floor is a later decision made

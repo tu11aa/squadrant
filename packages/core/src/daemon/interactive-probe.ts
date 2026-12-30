@@ -2,6 +2,7 @@
 // daemon/probes.ts (core) can import it without a core→commands back-edge.
 import type { TaskRecord, ControlEvent } from "@squadrant/shared";
 import { reportFault } from "@squadrant/shared";
+import { classifyProbeError, RETRYING_RE, type ProbeErrorClass } from "@squadrant/patrol";
 
 // Entries older than this at session-start time are silently acked without
 // delivery — stale events from a prior session or dead crews.
@@ -38,21 +39,6 @@ const ERROR_BANNER_RE: RegExp[] = [
   /\bmaximum\s+retries\b/i,
   /\bYour computer went (?:offline|to sleep)\b/i,
 ];
-
-// #1112: Claude's own progress line (`✻ API error · Retrying in 0s · attempt 1/10`)
-// is the agent recovering, not an error. It must never become the error line.
-const RETRYING_RE = /\bRetrying\b/i;
-
-// #1112: coarse, regex-level class used ONLY to dedup pane-scraped warnings per
-// (taskId, class). P1's adapter mapping (StopFailure fields) replaces this.
-// `retrying` is never alerted (see RETRYING_RE); it exists so the class is total.
-export type ProbeErrorClass = "retrying" | "network" | "sleep" | "other";
-export function classifyProbeError(text: string): ProbeErrorClass {
-  if (RETRYING_RE.test(text)) return "retrying";
-  if (/went to sleep/i.test(text)) return "sleep";
-  if (/\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH)\b|went offline|can'?t reach the API server|check your internet|\bDNS\b|connection (?:failed|error|refused)/i.test(text)) return "network";
-  return "other";
-}
 const OPTION_RE = /^[❯>›]?\s*(\d+)\.\s+(.*\S)\s*$/;
 const PICKER_FOOTER_RE = /↑↓\s*select|enter\s+submit|esc\s+dismiss/i;
 const PURE_CHROME_RE = /^[\s─━│┃╭╮╰╯┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬▁▂▃▄▅▆▇█▔▏▕]+$/;

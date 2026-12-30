@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { createInteractiveProbe, PROBE_QUIET_MS, classifyProbeError } from "../daemon/interactive-probe.js";
+import { createInteractiveProbe, PROBE_QUIET_MS } from "../daemon/interactive-probe.js";
+import { classifyProbeError } from "@squadrant/patrol";
 import type { TaskRecord, ControlEvent } from "@squadrant/shared";
 
 function makeRec(overrides: Partial<TaskRecord> = {}): TaskRecord {

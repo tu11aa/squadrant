@@ -10,7 +10,7 @@ import { PERMISSION_ECHO_REASON } from "@squadrant/core";
 // signal that refreshes the heartbeat while a crew is still working.
 // Stop fires at turn completion and maps to task.turn.completed so the task
 // transitions to awaiting-input (immune to stall detection) — without this,
-// a captain AFK for >heartbeatBudgetMs would get a false CREW STALLED.
+// a captain AFK for >heartbeatBudgetMs would get a false stall.
 // SubagentStop fires only at a turn boundary but is liveness-only — it fires
 // while the parent agent still owns the turn. SessionEnd is NOT liveness: it
 // signals the session is gone (crash / Ctrl-C / /exit), so it terminalizes the
@@ -593,7 +593,7 @@ export function redactApiError(error: unknown): string {
  * Terminal `done`/`failed` come exclusively from explicit `squadrant crew signal`.
  *
  * Stop = turn boundary. It normally maps to task.turn.completed → awaiting-input
- * (stall-immune) so a captain reviewing output never trips a false CREW STALLED
+ * (stall-immune) so a captain reviewing output never trips a false stall
  * (fixes #131). NARROW EXCEPTION #1 (#174): when the crew's last assistant message
  * ENDS with a direct question, Stop maps to task.blocked instead, surfacing the
  * question to the captain as CREW BLOCKED. The last-assistant text is obtained from

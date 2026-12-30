@@ -64,7 +64,7 @@ const FILES: [number, RegExp][] = [
     src("core", "launchd|restart-daemon|restart-trigger|daemon/(?:start|server|planner|patrol-watch)|planner/heal|planner/patrol-run"),
     src("shared", "patrol"),
     src("cli", "patrol|squadrantd|index|commands/(?:update|heal|dev)|lib/planner-host|lib/develop-build|lib/swap-install|lib/running-version|lib/daemon-job|lib/own-patrol|lib/daemon-update-notice|lib/patrol-host|lib/patrol-switch|lib/patrol-actions"),
-    src("patrol", "hanging|keep|launchd|run|queue|danger|clean|rules|faults|repeats|refusals|heals|heal-brief|update"))],
+    src("patrol", "hanging|keep|launchd|run|queue|danger|clean|rules|faults|repeats|refusals|heals|heal-brief|heal-command|update"))],
   [4, any("\\.github/", "\\.npmrc$", src("core", "router/(?:auth|credentials|env|service|shim|types)|telegram/(?:auth|setup|client|notify)"), src("cli", "lib/claude-auth|commands/telegram"))],
   [6, any("pnpm-lock\\.yaml$", "pnpm-workspace\\.yaml$", "patches/")],
 ];
@@ -78,12 +78,12 @@ const FILES: [number, RegExp][] = [
  */
 const PLAIN = any(
   src("agents", "claude/activity-adapter|codex/normalize|sessions/claude-sessions|sessions/opencode-sessions"),
-  src("cli", "commands/(?:crew-output|diff|health-view|retro|rules|sessions|standup|status|tokens|whoami)"),
-  src("cli", "lib/(?:captain-context|cli-failure|cmux-hook-attribution|compact-ledger|crew-context-hint|document-roots|patrol-look|planner-find|suppress-sqlite-warning|whoami|handoff-(?:branch-state|claude-mem|facts|live-repo|transcript)|reactor/(?:health|types|sources/github))"),
-  src("core", "context-meter|context-suggest|crew-pane-reader|crew-routing|crew-warm-nudge|liveness|session-freshness|snapshot|telegram/format|router/(?:errors|stream|usage-ledger)"),
-  src("core", "daemon/(?:backlog-coalesce|captain-idle|captain-noise|down-alert|exit-marker|interactive-probe|liveness-registry|probes|snapshot-gather|status-observer)"),
+  src("cli", "commands/(?:crew-output|diff|retro|rules|sessions|standup|status|tokens|whoami)"),
+  src("cli", "lib/(?:captain-context|cli-failure|cmux-hook-attribution|compact-ledger|crew-context-hint|document-roots|patrol-look|planner-find|query-health|suppress-sqlite-warning|whoami|handoff-(?:branch-state|claude-mem|facts|live-repo|transcript)|reactor/(?:health|types|sources/github))"),
+  src("core", "context-meter|context-suggest|crew-pane-reader|crew-routing|crew-warm-nudge|session-freshness|snapshot|telegram/format|router/(?:errors|stream|usage-ledger)"),
+  src("core", "daemon/(?:backlog-coalesce|captain-idle|captain-noise|interactive-probe|liveness-registry|probes|snapshot-gather)"),
   src("core", "knowledge/(?:anchor|cite|layers|match|paths|search)|planner/(?:days|power|report|status-text|tickets)"),
-  src("patrol", "fingerprint|heal-report|list|page|page-client|page-style|panel|probe|sources"),
+  src("patrol", "down-notice|exit-marker|fingerprint|heal-report|health|health-view|list|page|page-client|page-style|panel|probe|probe-error|sources|status-observer"),
   src("shared", "dashboard-panel|document-root|drawer-resize|lib/(?:bound-message|cmux-bin|cmux-probe|compat-manifest|daily-logs|session-name|tool-compat|workspace-names)|types/(?:liveness|projection|work|workspaces)"),
   src("web", "esc|home-render|log-tail|page-faults|probes|read-status|render|shell|snapshot-merge|web-render|planner/(?:client-cards|client-goal|client-report|page|style|style-auto|view)"),
   src("workspace-catalog", "fingerprint|page|preview|types"), src("workspaces", "cmux-daemon/events-bridge"),

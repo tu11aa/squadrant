@@ -31,9 +31,10 @@ import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js
 import { createWarmNudger } from "../crew-warm-nudge.js";
 import { applyKeptReports } from "../crew-signal.js";
 import { PERMISSION_ANSWERED_NOTE } from "../state-machine.js";
-import { writeExitMarker, consumeExitMarker, writeRunningMarker, readRunningMarker, removeRunningMarker } from "./exit-marker.js";
-import { formatDownAlertText } from "./down-alert.js";
-import { projectHealth, deriveCaptainState, type ComponentHealth } from "../liveness.js";
+import {
+  projectHealth, deriveCaptainState, type ComponentHealth, SUSPENSION_TICK_MS, createStatusRuntime, feedEvent,
+  writeExitMarker, writeRunningMarker, removeRunningMarker, readLastExit,
+} from "@squadrant/patrol";
 import type { DaemonSnapshotInputs } from "../snapshot.js";
 import {
   TERMINAL_STATES, ensureCmuxAutoConfig, loadProjectOverride, resolveContextBudget,
@@ -42,8 +43,6 @@ import {
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import { distBuiltAt, gatherLogStats, gatherStoreStats, gatherResults } from "./snapshot-gather.js";
 import type { SquadrantdOpts, DaemonContext } from "./context.js";
-import { SUSPENSION_TICK_MS } from "./suspensions.js";
-import { createStatusRuntime, feedEvent } from "./status-observer.js";
 import { createDaemonPlanner, createRoleRestart } from "./planner.js";
 
 const CURSOR_SUBSCRIBER = "captain";
@@ -56,7 +55,7 @@ export interface DaemonHandle {
   tickDelivery: (() => Promise<void>) | undefined;
   tickProbe: (() => Promise<void>) | undefined;
   /** #589: the mailbox-rotation tick, exposed for tests — also touches the
-   *  running-marker heartbeat (see exit-marker.ts). undefined when rotation
+   *  running-marker heartbeat (see exit-marker.ts in @squadrant/patrol). undefined when rotation
    *  is disabled (rotationIntervalMs <= 0). */
   tickRotation: (() => Promise<void>) | undefined;
 }
@@ -391,54 +390,24 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   // after the fact from unrelated timestamps.
   const bootTs = new Date().toISOString();
   {
-    const sendDownAlert = (startTs: string, endTs: string, minutes: number, reasonText: string) => {
-      const text = formatDownAlertText({ startTs, endTs, minutes, reasonText });
-      // Same project-list source as the Tier 2 snapshot below — injectable
-      // for tests, defaults to every configured project in production.
-      const alertProjects = opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects);
-      for (const project of alertProjects) {
-        appendCaptainMessage({ stateRoot, project, text, source: "daemon" })
-          .catch((e) => log(`boot-gap alert failed project=${project}: ${(e as Error).message}`));
-      }
-    };
-
-    const { marker, gapMs } = consumeExitMarker(stateRoot);
-    // Read BEFORE writing this boot's own fresh running marker below.
-    const prevRunning = readRunningMarker(stateRoot);
+    const last = readLastExit(stateRoot, Date.parse(bootTs));
+    log(last.log);
     // #1112: the downtime/sleep between the previous daemon's last sign of life and
     // this boot must not count against awake-time budgets (a restart after an
     // overnight sleep would otherwise fire the task ceiling at once).
-    {
-      const prevTs = marker?.ts ?? prevRunning?.lastHeartbeatTs;
-      const prevMs = prevTs ? new Date(prevTs).getTime() : NaN;
-      if (Number.isFinite(prevMs) && suspensions) {
-        const gap = suspensions.recordBootGap(prevMs, Date.now());
-        if (gap) observer?.noteSuspension(gap);
+    if (last.lastSignMs !== undefined && suspensions) {
+      const gap = suspensions.recordBootGap(last.lastSignMs, Date.now());
+      if (gap) observer?.noteSuspension(gap);
+    }
+    if (last.notice) {
+      // Same project-list source as the Tier 2 snapshot below — injectable
+      // for tests, defaults to every configured project in production.
+      for (const project of opts.registeredProjects ?? Object.keys(loadConfigOrLastGood().projects)) {
+        appendCaptainMessage({ stateRoot, project, text: last.notice, source: "daemon" })
+          .catch((e) => log(`boot-gap alert failed project=${project}: ${(e as Error).message}`));
       }
     }
-    if (marker) {
-      log(`previous exit ts=${marker.ts} reason=${marker.reason} gap=${((gapMs ?? 0) / 1000).toFixed(1)}s`);
-      if ((gapMs ?? 0) > 60_000) sendDownAlert(marker.ts, bootTs, Math.round((gapMs ?? 0) / 60_000), marker.reason);
-    } else if (prevRunning) {
-      // #589: a running marker survived with no exit marker to explain it —
-      // the prior daemon died without running any JS shutdown code (SIGKILL,
-      // OOM, power loss). Without this heartbeat marker, this is exactly the
-      // silent case #589 is about: it would read as "previous exit: none",
-      // indistinguishable from a genuine first boot.
-      const lastHeartbeatMs = new Date(prevRunning.lastHeartbeatTs).getTime();
-      const uncleanGapMs = Math.max(0, Date.now() - lastHeartbeatMs);
-      log(`previous exit: UNCLEAN (no marker; last heartbeat ${prevRunning.lastHeartbeatTs}, gap=${(uncleanGapMs / 1000).toFixed(1)}s)`);
-      if (uncleanGapMs > 60_000) {
-        sendDownAlert(
-          prevRunning.lastHeartbeatTs, bootTs, Math.round(uncleanGapMs / 60_000),
-          "unclean/unknown — no exit marker, likely SIGKILL/OOM/power-loss",
-        );
-      }
-    } else {
-      log("previous exit: none (clean or first boot)");
-    }
-    // A fresh running marker for THIS boot, regardless of which branch above
-    // fired — the rotation-tick heartbeat below re-touches lastHeartbeatTs.
+    // A fresh running marker for THIS boot — the rotation-tick heartbeat below re-touches lastHeartbeatTs.
     writeRunningMarker(stateRoot, { pid: process.pid, bootTs, lastHeartbeatTs: bootTs }, log);
   }
 

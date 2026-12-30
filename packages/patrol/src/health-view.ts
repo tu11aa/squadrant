@@ -1,32 +1,10 @@
-// src/commands/health-view.ts
+// packages/patrol/src/health-view.ts
 //
-// Client + pure renderer for the daemon's #77 service-health surface. Shared by
-// `squadrant doctor` and `squadrant status --detailed`. The query is a RAW socket
-// call (never kickstarts the daemon); rendering is pure and unit-tested.
-import { homedir } from "node:os";
-import { join } from "node:path";
+// Pure renderer for the daemon's #77 service-health surface. Shared by
+// `squadrant doctor` and `squadrant status --detailed`; the CLI asks the daemon
+// (cli/src/lib/query-health.ts) and hands the rows in.
 import chalk from "chalk";
-import { sendRequest, ageText } from "@squadrant/core";
-export { ageText } from "@squadrant/core";
-import { DAEMON_SOCK_PATH } from "@squadrant/shared";
-import type { ComponentHealth, HealthState } from "@squadrant/core";
-
-export const SOCK = DAEMON_SOCK_PATH;
-
-/**
- * Query the daemon for component liveness. Returns null when the daemon is
- * unreachable (the surface shows "daemon unreachable" rather than kickstarting
- * it). Optionally scoped to one project.
- */
-export async function queryHealth(project?: string): Promise<ComponentHealth[] | null> {
-  try {
-    const reply = await sendRequest(SOCK, { kind: "health", project });
-    return Array.isArray(reply) ? (reply as ComponentHealth[]) : [];
-  } catch {
-    // harmless: null says that the daemon is not reached, and that is shown
-    return null;
-  }
-}
+import { ageText, type ComponentHealth, type HealthState } from "./health.js";
 
 export function healthIcon(state: HealthState): string {
   switch (state) {
