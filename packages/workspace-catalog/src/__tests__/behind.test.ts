@@ -23,6 +23,7 @@ describe("behind the default kinds", () => {
     expect(names(noReview)).toEqual({ "Missing kinds": ["review"] });
     const kept = edited("retention: { closed_days: 30, fallback_days: 365, then: hide }", "retention: keep");
     expect(behindDefaults(kept)).toEqual([{ label: "Kept differently", entries: [{ name: "plan", detail: "default: Hidden from search 30 days after the work closes (365 if it never closes). Yours: Kept; a new version can replace it" }] }]);
+    expect(names(edited("  proto: {", "  mock: {"))).toEqual({}); // renamed: its folder says that it is there
     expect(names(edited("decision: { group: after", "decision: { group: before"))).toEqual({ "In another group": ["decision"] });
     expect(names(edited('label: "Before the work"', 'label: "Plans"'))).toEqual({ "Groups named differently": ["before"] });
   });

@@ -27,6 +27,7 @@ const acting: DashboardPanel = {
     if (action === "junk") return undefined as never;
     calls.push([action, input]);
     if (action === "made") return { ok: true, message: "Done.", id: "w1" };
+    if (action === "asks") return { ok: false, message: "2 documents.", deletes: 2 };
     if (action === "held") return { ok: true, message: "Not yet.", open: ["t1 \"x\""] };
     return action === "refuse" ? { ok: false, message: "Not that one." } : { ok: true, message: "Done." };
   },
@@ -95,6 +96,7 @@ describe("panel actions", () => {
   });
 
   it("passes on the id an action answers", async () => {
+    expect(JSON.parse((await post({ body: '{"action":"asks"}' })).body)).toEqual({ ok: false, message: "2 documents.", deletes: 2 });
     expect(JSON.parse((await post({ body: '{"action":"made"}' })).body)).toEqual({ ok: true, message: "Done.", id: "w1" });
   });
 

@@ -26,7 +26,7 @@ export const SETTINGS_STYLE = `
 .ro.file{display:flex;gap:10px;align-items:center;padding-bottom:0}.ro.file .btn{margin-left:auto}
 .lockbox{border:1px dashed var(--line);border-radius:10px;padding:9px 12px;font-size:12.5px;color:var(--ink2);display:grid;grid-template-columns:120px minmax(0,1fr);gap:4px 10px}.lockbox code{font:12px var(--mono);color:var(--ink)}.lockbox .why{grid-column:1/-1;display:flex;gap:6px;align-items:center}.lockbox svg{flex:none}
 .sws{display:flex;gap:8px;flex-wrap:wrap}.swb{width:34px;height:34px;border-radius:10px;border:2px solid transparent;background:color-mix(in srgb,var(--c) 18%,var(--s1));color:var(--c);display:grid;place-items:center;padding:0}.swb.dot{background:var(--c)}.swb.on{border-color:var(--ink)}
-.modal.wide{width:560px}.f .chk input[type=checkbox]{margin-top:9px}.f .chk span{line-height:32px}.foot .left{margin-right:auto}.f .tag2{color:var(--ink2);font-size:12.5px;margin:0 0 4px}
+.modal.wide{width:560px}.modal.wide .chk,.pane .f .chk{align-items:center}.f .chk input[type=checkbox]{margin:0}.foot .left{margin-right:auto}.f .tag2{color:var(--ink2);font-size:12.5px;margin:0 0 4px}
 .err .btn{margin-top:8px;display:block}
 @media(max-width:900px){.kr{grid-template-columns:minmax(0,1fr) 34px}.kr>.kp,.kr>.hm,.kr>.n{grid-column:1;text-align:left}.kr .n small{display:inline;margin-left:4px}.kr>.pen,.kr>.lk{grid-column:2;grid-row:1}}
 `;
@@ -100,7 +100,7 @@ async function save(el,action,input){
  if(dlg!==d)return toast(r.message);
  err.textContent=r.message;
  if(!r.deletes)return;
- const b=document.createElement("button");b.type="button";b.className="btn sure";b.id="kyes";b.textContent="Yes, "+plural(r.deletes,"document")+" may";
+ const b=document.createElement("button");b.type="button";b.className="btn sure";b.id="kyes";b.textContent=r.deletes===1?"Yes, give it a delete date":"Yes, give all "+r.deletes+" a delete date";
  b.onclick=()=>save(el,action,{...input,allowDelete:r.deletes});err.appendChild(b);b.focus()}
 function wireSettings(m){
  const on=(s,f)=>{for(const b of $$(s,m))b.onclick=e=>{e.stopPropagation();f(b)}};

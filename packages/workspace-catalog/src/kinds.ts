@@ -239,7 +239,8 @@ export interface Difference { label: string; entries: { name: string; detail: st
 
 /**
  * What the default kinds have that the file lacks or has differently: kinds, their retention and group, and groups.
- * squadrant takes none of it over by itself: the operator does, in the Documents tab's settings or a tidy. What the file adds, and colours and icons, are the operator's own.
+ * squadrant takes none of it over by itself: the operator does, in the Documents tab's settings or in a tidy. What the
+ * file adds, and colours and icons, are the operator's own.
  */
 export function behindDefaults(mine: Kinds): Difference[] {
   const def = parseKinds(DEFAULT_KINDS_YAML, "default kinds");
@@ -252,9 +253,11 @@ export function behindDefaults(mine: Kinds): Difference[] {
     if (!has) noGroup.entries.push({ name, detail: g.label });
     else if (has.label !== g.label) renamed.entries.push({ name, detail: `default: ${g.label}. Yours: ${has.label}` });
   }
+  const homes = new Set(Object.keys(mine.kinds).map((k) => folderOf(mine, k)));
   for (const [name, d] of Object.entries(def.kinds)) {
     const has = own(mine.kinds, name);
     if (!has) {
+      if (homes.has(folderOf(def, name))) continue; // it is there under a name of the operator's
       noKind.entries.push({ name, detail: `${d.describe}. ${keptText(d.retention)}` });
       continue;
     }

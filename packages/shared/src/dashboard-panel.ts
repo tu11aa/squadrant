@@ -71,6 +71,8 @@ export interface PanelActResult {
   id?: string;
   /** The open work that held the action back; the page asks the operator and sends it again. */
   open?: string[];
+  /** How many documents would get a delete date, when that held the action back; the page asks the operator and sends it again. */
+  deletes?: number;
 }
 
 export interface DashboardPanel {
