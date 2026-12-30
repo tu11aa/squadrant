@@ -608,6 +608,15 @@ describe("the steps before review", () => {
     await x.until(() => x.card().waiting?.kind === "finished");
     expect(x.events()).toContain("task.waits-again: Nothing changed: it waits for the operator again, as before");
   });
+  it("do not say that the card waits while its session is on the operator's words (t99)", async () => {
+    const x = setup(PRE.replace("test -f ../green || { echo red; exit 1; }", "until test -f ../go; do sleep 0.05; done")); await x.work(); await x.report();
+    await x.until(() => x.card().finishing?.steps[1].state === "running");
+    await more(x, "also g");
+    touch(x, "go");
+    await x.until(() => !x.card().finishing);
+    for (let i = 0; i < 5; i++) await x.tick(3000);
+    expect(x.s.calls.filter((c) => c.includes("all green"))).toEqual([]);
+  });
   it("end when the work went on meanwhile, and a report in that same turn is taken (#1318)", async () => {
     const x = setup(HELD); const wt = await x.work(); await x.report();
     await x.until(() => x.card().finishing?.steps[0].state === "running");

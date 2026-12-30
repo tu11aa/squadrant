@@ -29,6 +29,23 @@ function running(beta = false) {
   return { ...x, plan, steps, up, finish, done, park };
 }
 
+describe("the note that the steps before review are through (t99)", () => {
+  const through = (mode: "manual" | "automatic") => {
+    const x = running();
+    x.up("t1");
+    if (mode === "manual") x.act({ type: "mode.set", mode });
+    const check = { at: x.w.now, code: true, cwd: "/w", branch: "crew/t1", sha: "aaaa1111", base: "develop", evidence: "green" as const };
+    x.engine.apply("alpha", { type: "report.finished", id: "t1", note: "built" }, captain("t1"), check);
+    const run = x.store.get("alpha", "t1")!.finishing!;
+    x.engine.internal.workflowDone("alpha", "t1", run.at);
+    return x.store.get("alpha", "t1")!.messages.filter((m) => m.text.includes("all green"));
+  };
+  it("is not sent on a card automatic mode ends by itself", () => {
+    expect(through("automatic")).toEqual([]);
+    expect(through("manual")).toHaveLength(1);
+  });
+});
+
 describe("starting", () => {
   it("begins with the first phase of the first goal, and nothing else", () => {
     expect(running().steps()).toEqual(["g1", "start t1", "start t2"]);

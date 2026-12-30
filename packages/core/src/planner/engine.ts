@@ -2317,8 +2317,10 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "workflow.step", "Before review: every step is through", DAEMON);
         const said = !!t.doneWord;
         through(t);
-        // t99: the session hears of it too. Not after an earlier "done", which goes on by itself, and a closed one is not opened for this.
-        if (!said && live(t)) message(t, "note", "daemon", `The steps before review of ${t.id} are through, all green: ${steps}. It waits for the operator now${t.pr ? ` (${t.pr.url})` : ""}. Tell them that in this tab, in one or two lines: what to look at and where. Change nothing and report nothing.`);
+        // t99: the session hears of it too. Not when the card goes on by itself (an earlier "done", automatic mode, Patrol)
+        // or its session is on the operator's words. A closed one is not opened for this.
+        const goesOn = said || (isAuto(t) && !t.unsure) || (!!t.fault && !whyNotDone(t));
+        if (!goesOn && !t.more && live(t)) message(t, "note", "daemon", `The steps before review of ${t.id} are through, all green: ${steps}. It waits for the operator now${t.pr ? ` (${t.pr.url})` : ""}. Tell them that in this tab, in one or two lines: what to look at and where. Change nothing and report nothing.`);
         store.put(t);
         refreshTold(project);
         return "pre";
