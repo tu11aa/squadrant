@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync } from "node:fs";
 import type { LifecycleSource, LifecycleSourceDeps, LifecycleSnapshot, LifecycleState } from "@squadrant/core";
-import { isolatedClaudeSettingsPath, writeFileAtomicSync } from "@squadrant/shared";
+import { isolatedClaudeSettingsPath, moduleGuard, ROLE_GUARD, TOOL_MATCHERS, writeFileAtomicSync } from "@squadrant/shared";
 
 // ── Hook event matrix ─────────────────────────────────────────────────────────
 
@@ -21,9 +21,11 @@ import { isolatedClaudeSettingsPath, writeFileAtomicSync } from "@squadrant/shar
 // for rules injection (#899), PostToolUse(Write) only for the workspace catalog (#1268) and PostToolUse(AskUserQuestion)
 // only for task records. None changes the lifecycle state; the Read one also sends a crew's alive signal.
 //
-// Third element (matcher) is passed as the hook entry's "matcher" field.
+// Third element (matcher) is passed as the hook entry's "matcher" field. Fourth: what the shell looks at before it starts
+// anything. "module": nothing to do when squadrant's module in the session reports its tools (t104). "tool": the same,
+// and nothing to do outside a crew or captain. The checks that may refuse a call have neither: they always run.
 // AskUserQuestion is a TOOL, not an event — hook it via PreToolUse with a tool matcher.
-const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
+const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [event: string, sub: string, matcher?: string, guard?: "module" | "tool"]> = [
   ["SessionStart",     "session-start"],
   // #982: the operator profile block — its own command, so its own additionalContext string; never a lifecycle event.
   ["SessionStart",     "profile-session-start"],
@@ -32,7 +34,9 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   // #1268: how to save a document, the kinds and the project's features — its own command and string too.
   ["SessionStart",     "workspace-session-start"],
   ["UserPromptSubmit", "prompt-submit"],
-  ["PreToolUse",       "pre-tool-use"],
+  ["PreToolUse",       "pre-tool-use", TOOL_MATCHERS.always],
+  // The other tools: only a sign of life, and the module's to give when it is there.
+  ["PreToolUse",       "tool-start", TOOL_MATCHERS.notAlways, "tool"],
   ["Stop",             "stop"],
   // #1268: may keep the session going once to sort a new document. Apart from "stop", which reports every turn end; never a lifecycle event.
   ["Stop",             "workspace-turn-end"],
@@ -49,13 +53,14 @@ const CLAUDE_HOOK_EVENTS: ReadonlyArray<readonly [string, string, string?]> = [
   // signal that tells a typed compact from an auto-compact inside a live turn.
   ["PreCompact", "pre-compact"],
   // #899: rules whose globs/anchors match the file just read are injected as context.
-  ["PostToolUse", "post-tool-use", "Read"],
+  ["PostToolUse", "post-tool-use", "Read", "module"],
   // #1268: a file written under the workspace goes into the catalog; never a lifecycle event.
   ["PostToolUse", "workspace-record", "Write"],
   // What a person picked or typed in a question dialog is their word to a task record; typed prompts alone miss it.
   ["PostToolUse", "dialog-answered", "AskUserQuestion"],
   // #1157: a failed tool call fires PostToolUseFailure, never PostToolUse — closes the pendingTool window PreToolUse opened.
-  ["PostToolUseFailure", "post-tool-failure"],
+  ["PostToolUseFailure", "post-tool-failure", TOOL_MATCHERS.notModule],
+  ["PostToolUseFailure", "tool-failed", TOOL_MATCHERS.module, "tool"],
 ];
 
 /** Bare-name CLI prefix — resolved via PATH by the /bin/sh Claude runs hooks in. */
@@ -76,6 +81,12 @@ function hookCommandFor(eventName: string, sub: string, hookCmd: string, gateCmd
     : `${hookCmd} claude ${sub}`;
 }
 
+/** What the shell does first. A hook with a matcher that older builds did not give it says so in its command, so that one of those puts its own entry back. */
+function shellBefore(sub: string, guard: "module" | "tool" | undefined, marks: string | undefined): string {
+  if (sub === "pre-tool-use" || sub === "post-tool-failure") return ": some tools; ";
+  return (guard === "tool" ? ROLE_GUARD : "") + (guard && marks ? moduleGuard(marks) : "");
+}
+
 /**
  * #872: true for a command squadrant itself installed for `sub` — the bare
  * `squadrant hooks|gate claude <sub>` form, or an absolute
@@ -87,7 +98,7 @@ function isSquadrantOwnedCommand(command: unknown, sub: string): boolean {
   const m = command.match(/^(.*) (?:hooks|gate) claude (\S+)$/);
   if (!m || m[2] !== sub) return false;
   const prefix = m[1];
-  return prefix === DEFAULT_CLI_CMD || /squadrant\/dist\/index\.js'?$/.test(prefix);
+  return /(?:^|; )squadrant$/.test(prefix) || /squadrant\/dist\/index\.js'?$/.test(prefix);
 }
 
 /** Remove squadrant-owned handlers for `sub` other than `keep`. Returns true if any were removed. */
@@ -215,6 +226,8 @@ export interface ClaudeHooksInstallOpts {
    * Default: '<cliCmd> hooks' (the CLI subcommand wired by the daemon crew).
    */
   hookCmd?: string;
+  /** The daemon's folder of tool marks (toolMarksDir). Without it no hook leaves its work to the module. */
+  toolMarks?: string;
   /** Injectable: read file content, undefined on any read error. */
   readFile?: (path: string) => string | undefined;
   /** Injectable: write file (caller responsible for creating parent dirs). */
@@ -241,7 +254,7 @@ export interface ClaudeHooksInstallOpts {
 // Wider than isSquadrantOwnedCommand (which decides what may be deleted): the installer's cliCmd is whatever
 // build runs the daemon, and a dev or checkout build's directory need not be named squadrant.
 const isInstalledHookCommand = (command: unknown, sub: string): boolean =>
-  typeof command === "string" && new RegExp(`(^squadrant|dist/index\\.js'?) (hooks|gate) claude ${sub}$`).test(command);
+  typeof command === "string" && new RegExp(`((?:^|; )squadrant|dist/index\\.js'?) (hooks|gate) claude ${sub}$`).test(command);
 
 // The lifecycle subs a crew depends on (the rest are context injection and compaction).
 const LIFECYCLE_SUBS = new Set(["prompt-submit", "stop", "notification", "ask-question", "permission-request", "session-end", "stop-failure", "post-tool-failure"]);
@@ -257,7 +270,7 @@ export function globalClaudeHooksInstalled(settingsPath = isolatedClaudeSettings
     return CLAUDE_HOOK_EVENTS.filter(([, sub]) => LIFECYCLE_SUBS.has(sub)).every(([eventName, sub, matcher]) => {
       const entries = settings.hooks?.[eventName];
       return Array.isArray(entries) && entries.some((m: { matcher?: string; hooks?: Array<{ command?: unknown }> }) =>
-        (m?.matcher ?? "") === (matcher ?? "") && Array.isArray(m?.hooks) && m.hooks.some((h) => isInstalledHookCommand(h?.command, sub)));
+        ["", matcher ?? ""].includes(m?.matcher ?? "") && Array.isArray(m?.hooks) && m.hooks.some((h) => isInstalledHookCommand(h?.command, sub)));
     });
   } catch {
     // harmless: the installer says in the log that it cannot be read, and the crew gets its own hooks
@@ -270,7 +283,7 @@ export function globalReadHookSignals(settingsPath = isolatedClaudeSettingsPath(
   try {
     const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as { hooks?: { PostToolUse?: Array<{ matcher?: string; hooks?: Array<{ command?: unknown }> }> } };
     return (settings.hooks?.PostToolUse ?? []).some((m) => m?.matcher === "Read" && (m.hooks ?? []).some((h) =>
-      typeof h?.command === "string" && /^H='.*dist\/hook\.js'; .*dist\/index\.js'? hooks claude post-tool-use$/.test(h.command)));
+      typeof h?.command === "string" && /(?:^|; )H='.*dist\/hook\.js'; .*dist\/index\.js'? hooks claude post-tool-use$/.test(h.command)));
   } catch {
     // harmless: then the crew's own hook also runs after a Read
     return false;
@@ -331,12 +344,12 @@ export function installClaudeHooks(opts: ClaudeHooksInstallOpts = {}): string {
   const migrated: string[] = [];
   const repointed: string[] = [];
   let collapsed = 0;
-  for (const [eventName, sub, matcher] of CLAUDE_HOOK_EVENTS) {
+  for (const [eventName, sub, matcher, guard] of CLAUDE_HOOK_EVENTS) {
     if (!Array.isArray(hooks[eventName])) {
       hooks[eventName] = [];
     }
     const entries = hooks[eventName] as unknown[];
-    const command = hookCommandFor(eventName, sub, hookCmd, gateCmd);
+    const command = shellBefore(sub, guard, opts.toolMarks) + hookCommandFor(eventName, sub, hookCmd, gateCmd);
     const hookMatcher = matcher ?? "";
 
     // #782: migrate the legacy PermissionRequest handler (which the gate now

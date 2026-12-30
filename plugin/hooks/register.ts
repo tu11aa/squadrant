@@ -2,6 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { makeCompactHandler, makeSubmitHandler, runControlLoop } from './control-loop.ts'
 import { buildHello, socketPathFrom } from './identity.ts'
 import { createStateReporter } from './state-reporter.ts'
+import { createToolSignals, type ToolSignals } from './tool-signals.ts'
 import { createThreadController, type AskPane, type ThreadController } from './thread-controller.ts'
 import { askPane, threadBand, threadPane } from './thread-pane.tsx'
 
@@ -16,6 +17,11 @@ let turns = 0
 let reporter: ReturnType<typeof createStateReporter> | undefined
 // The captain run's pane threads (#1196); undefined in any other role.
 let threads: ThreadController | undefined
+
+// Tells the daemon of this session's tool calls (t104); undefined where nobody asked for them.
+let tools: ToolSignals | undefined
+/** How long a Read waits for the project rules of its file. */
+const RULES_WAIT_MS = 1_000
 
 interface Fault { what: string; error?: { name: string; message: string; stack?: string } }
 // Posts a fault to the daemon of the current module run, which gives it to Patrol. Unset: nobody is there to hear it.
@@ -127,6 +133,41 @@ export const register: Register = on => {
     return owned(e.agentId) && !next.called ? { deny: 'squadrant: the thread pane tool hook failed' } : next(e)
   })
 
+  // The session's tool calls, as signs of life for the daemon (t104). They only look: Claude's verdict and the tool's
+  // result go on as they are. The checks that may refuse a call are a hook process, which runs also without this module.
+  // Two rules keep the refusals of the pane threads above whole. Registered after them, so that theirs is the last word.
+  // And no .catch here: when a hook beneath fails, the engine asks this one's .catch too, and its next(e) would drop the
+  // refusal of the other. What can fail here is caught inside.
+  on('tool.check', async ($, e, next) => {
+    try {
+      if (e.tool_use_id !== undefined) tools?.start(e.tool, e.agentId)
+    } catch (err) {
+      reportFault('the hook that reports a tool call failed', err)
+      tools?.broken()
+    }
+    return next(e)
+  })
+
+  // Built-in tools only, by name: see the note on tool.call above. Mirrors MODULE_TOOLS in packages/shared/src/lib/tool-signals.ts.
+  // @ts-ignore: the engine's list of names lacks Grep and Glob, which a session can have
+  on('tool.call', { tool: ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write', 'NotebookEdit'] }, async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      // A refused or interrupted call has no end, as with the hooks.
+      if (!tools || ran.deny !== undefined || next.signal.aborted) return ran
+      const path = (e as { file_path?: unknown }).file_path
+      const file = e.tool === 'Read' && !ran.isError && typeof path === 'string' ? path : undefined
+      const rules = tools.end(e.tool, { agentId: e.agentId, failed: ran.isError === true, file })
+      if (!file) return ran
+      const context = await Promise.race([rules, $.clock.sleep(RULES_WAIT_MS).then(() => undefined)])
+      return context ? { ...ran, context: [...(ran.context ?? []), context] } : ran
+    } catch (err) {
+      reportFault('the hook that reports a tool call failed', err)
+      tools?.broken()
+      return ran
+    }
+  })
+
   // A pane thread's report stays in its pane; so does a parked or closed one's last report.
   on('agent.report', async ($, e, next) => {
     try {
@@ -167,6 +208,7 @@ export const register: Register = on => {
       // The ended run's reporter must not post its old state with its old handle.
       reporter = undefined
       threads = undefined
+      tools = undefined
       postFault = undefined
     }
     return next(e)
@@ -256,6 +298,14 @@ export const register: Register = on => {
         if (r.status !== 200 || typeof r.json?.ok !== 'boolean') throw new Error('the daemon answered ' + r.status)
         return r.json as { ok: boolean; reason?: string }
       }
+      const rulesOn = (await $.env.get('SQUADRANT_RULES_INJECT')) !== '0'
+      tools = createToolSignals(async s => {
+        if (!handle || stopped()) return undefined
+        // Asked for each time: /clear gives the session a new id.
+        const now = s.phase === 'broken' ? s : { ...s, sessionId: await $.session.id(), ...(s.file && rulesOn ? { cwd: await $.session.cwd() } : { file: undefined }) }
+        const r = await request('POST', '/v1/tool?session=' + encodeURIComponent(handle), now)
+        return r.status === 200 ? r.json : undefined
+      })
       const panes =
         hello.role === 'captain'
           ? createThreadController({

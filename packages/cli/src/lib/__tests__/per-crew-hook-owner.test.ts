@@ -80,7 +80,7 @@ describe("crew hook ownership", () => {
     const all = (Object.values(hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>)
       .flatMap((entries) => entries.flatMap((e) => e.hooks.map((h) => h.command)));
     expect(all.filter((c) => c.includes("workspace-"))).toHaveLength(3);
-    for (const command of all) expect(isHookInvocation(["node", ...command.split(" ")]), command).toBe(true);
+    for (const command of all) expect(isHookInvocation(["node", ...command.split("; ").pop()!.split(" ")]), command).toBe(true);
   });
 
   it("installs only PostToolUse and SubagentStop when the global set is in place", () => {

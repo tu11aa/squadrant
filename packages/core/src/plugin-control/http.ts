@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { reportFault } from "@squadrant/shared";
 import { BadRequest, UnknownSession, type PluginRegistry } from "./registry.js";
-import { POLL_HOLD_MS, type PluginEvent, type PluginHello, type PluginResult } from "./types.js";
+import { POLL_HOLD_MS, type PluginEvent, type PluginHello, type PluginResult, type PluginToolSignal } from "./types.js";
 
 const MAX_BODY = 64 * 1024;
 const ROLES = ["crew", "captain", "side", "thread", "command"];
@@ -63,6 +63,15 @@ function parseResult(b: Record<string, unknown>): { id: string; result: PluginRe
   if (b.reason !== undefined) result.reason = b.reason as string;
   if (b.detail !== undefined) result.detail = b.detail as Record<string, unknown>;
   return { id: b.id, result };
+}
+
+function parseTool(b: Record<string, unknown>): PluginToolSignal {
+  if (b.phase === "broken") return { phase: "broken" };
+  if (b.phase !== "start" && b.phase !== "end") throw new HttpError(400, "bad phase");
+  if (typeof b.tool !== "string" || b.tool === "") throw new HttpError(400, "tool must be a non-empty string");
+  for (const k of ["agentId", "sessionId", "cwd", "file"]) if (b[k] !== undefined && typeof b[k] !== "string") throw new HttpError(400, k + " must be a string");
+  if (b.failed !== undefined && typeof b.failed !== "boolean") throw new HttpError(400, "failed must be a boolean");
+  return b as PluginToolSignal;
 }
 
 function send(res: ServerResponse, status: number, body?: unknown): void {
@@ -128,6 +137,13 @@ export function startPluginControlServer(o: PluginControlServerOptions): Promise
         const session = url.searchParams.get("session") ?? b.session;
         if (typeof session !== "string") throw new HttpError(400, "session required");
         send(res, 200, await registry.event(session, b as unknown as PluginEvent));
+        return;
+      }
+      case "POST /v1/tool": {
+        const b = await readJson(req);
+        const session = url.searchParams.get("session");
+        if (!session) throw new HttpError(400, "session query param required");
+        send(res, 200, await registry.tool(session, parseTool(b)));
         return;
       }
       default:

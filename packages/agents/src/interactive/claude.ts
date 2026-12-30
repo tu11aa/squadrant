@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { InteractiveHookAdapter } from "./types.js";
-import type { ControlEvent } from "@squadrant/shared";
+import { TOOL_MATCHERS, type ControlEvent } from "@squadrant/shared";
 import { PERMISSION_ECHO_REASON } from "@squadrant/core";
 
 // PostToolUse fires after EVERY tool call mid-turn — it is the only liveness
@@ -108,7 +108,7 @@ const NOT_READ = "^(?!Read$)";
  * A crew hook as squadrant writes it or wrote it: `squadrant crew _hook <event>`, node and the CLI (with or without
  * dist/hook.js), or `[ -e <hook.js> ] && exec …; squadrant crew _hook <event>`.
  */
-const CREW_HOOK_COMMAND = /(?:^(?:squadrant|cockpit)|dist\/index\.js'?|^\[ -e .*dist\/index\.js'? crew _hook \S+; squadrant) crew _hook (\S+)$/;
+const CREW_HOOK_COMMAND = /(?:^(?:squadrant|cockpit)|dist\/index\.js'?|^\[ -e .*dist\/index\.js'? crew _hook \S+; squadrant|^K=.* && exit 0; .*squadrant) crew _hook (\S+)$/;
 
 /** The event a crew hook of ours is for; undefined for every other command. */
 export function crewHookEvent(command: unknown): string | undefined {
@@ -145,9 +145,11 @@ export type CrewHookCmd = string | ((event: string) => string);
  * Pure, idempotent merge of squadrant hooks into a Claude settings object. With `globalHooks` the global set is
  * installed, so only the events it lacks are written; without it this is the crew's whole lifecycle bridge.
  * `globalReadSignals`: the global Read hook sends the alive signal, so the crew's PostToolUse leaves out Read.
- * What an earlier spawn wrote, in either form of the command, is replaced.
+ * `moduleGuard`: shell that leaves when squadrant's module in the session reports its tools; the end of those tools gets
+ * an entry with it, and the end of every other one an entry without.
+ * What an earlier spawn wrote, in any form of the command, is replaced.
  */
-export function mergeClaudeHooks(settings: any, hookCmd: CrewHookCmd, opts: { globalHooks?: boolean; globalReadSignals?: boolean } = {}): any {
+export function mergeClaudeHooks(settings: any, hookCmd: CrewHookCmd, opts: { globalHooks?: boolean; globalReadSignals?: boolean; moduleGuard?: string } = {}): any {
   const commandFor = typeof hookCmd === "string" ? (event: string) => `${hookCmd} ${event}` : hookCmd;
   const next = structuredClone(settings ?? {});
   next.hooks ??= {};
@@ -159,6 +161,11 @@ export function mergeClaudeHooks(settings: any, hookCmd: CrewHookCmd, opts: { gl
   });
   if (opts.globalHooks) {
     for (const ev of CREW_ONLY_EVENTS) {
+      if (ev === "PostToolUse" && opts.globalReadSignals && opts.moduleGuard) {
+        installHookEntry(next.hooks, ev, TOOL_MATCHERS.moduleButRead, opts.moduleGuard + commandFor(ev));
+        installHookEntry(next.hooks, ev, TOOL_MATCHERS.notModule, commandFor(ev));
+        continue;
+      }
       const matcher = ev === "PostToolUse" && opts.globalReadSignals ? NOT_READ : "";
       installHookEntry(next.hooks, ev, matcher, commandFor(ev));
     }

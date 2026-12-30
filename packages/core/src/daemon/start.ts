@@ -446,6 +446,8 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
           saveDecisionDocument: opts.saveDecisionDocument,
         })(ev),
       },
+      // t104: tool calls as the module reports them take the way of the hooks' events.
+      tools: { stateRoot, config: loadConfigOrLastGood, applyEvent: (project, event) => ctx.d.handle({ kind: "event", project, event }) },
     });
     const captainNotify = async (project: string, text: string) => {
       await Promise.resolve(ctx.notifyFault(project, text));
@@ -478,6 +480,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       },
     });
     ctx.plugin = pluginControl.registry;
+    ctx.expectPluginHello = pluginControl.tools?.expect;
     ctx.pluginSubmit = createPluginSubmit({
       route: pluginControl.registry,
       log,

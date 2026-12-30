@@ -3,7 +3,7 @@
 // that taking it back needs neither npm nor a network. Only for npm: pnpm and yarn have the version in the path.
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { detectInstallManager, reportFault, stateRoot } from "@squadrant/shared";
+import { detectInstallManager, reportFault, stateRoot, toolMarksDir } from "@squadrant/shared";
 import { changeUpdateState, isRecent, readUpdateState, takesBack, type TakenBack } from "@squadrant/patrol";
 
 /** npm leaves names with a dot alone in a global folder. */
@@ -79,6 +79,8 @@ export async function takeBack(why: string, o: { always?: boolean; recent?: bool
   const stop = (s: typeof was) => { s.stopped = { at: d.now(), bad, back, why }; const c = /-dev\.g([0-9a-f]{8})$/.exec(bad)?.[1]; if (c) s.bad = c; delete s.waits; delete s.tried; };
   changeUpdateState(root, stop, `${bad} was taken back: ${why}. ${back} runs again.`, d.now());
   try { swapBack(d.pkgRoot); } catch (e) { changeUpdateState(root, (s) => { delete s.stopped; }, `${bad} could not be taken back: ${(e as Error).message}`, d.now()); throw e; }
+  // A build from before the marks never takes one away, and the hooks of open sessions would go on looking at it.
+  rmSync(toolMarksDir(root), { recursive: true, force: true });
   try { if (restart) d.restart(`update taken back: ${why}`); } catch (e) {
     reportFault({ area: "daemon", what: "the daemon could not be restarted on the build before", error: e, first: true }, { stateRoot: root });
     return { bad, back, answers: false };
