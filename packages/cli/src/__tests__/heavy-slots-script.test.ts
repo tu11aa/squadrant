@@ -10,9 +10,10 @@ import * as slot from "../../../../shims/slot.mjs";
 
 const shims = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../shims");
 const SLOT = path.join(shims, "slot.mjs");
-const { isHeavy, capWorkers, inOrder, mayUse, HEAVY, BUSY, OVERDUE_MS } = slot as {
+const { isHeavy, capWorkers, packagesAreOpen, inOrder, mayUse, HEAVY, BUSY, OVERDUE_MS } = slot as {
   isHeavy(tool: string, args: string[], commands?: string[]): boolean;
-  capWorkers(tool: string, args: string[], workers: number): string[];
+  capWorkers(tool: string, args: string[], workers: number, dir?: string): string[];
+  packagesAreOpen(args: string[], dir?: string): boolean;
   inOrder(waiting: Waiter[], s: Settings, now?: number): Waiter[];
   mayUse(w: Waiter, n: number, s: Settings, now?: number): boolean;
   HEAVY: number; BUSY: number; OVERDUE_MS: number;
@@ -66,7 +67,9 @@ describe("what is heavy", () => {
     ["pnpm", "test"], ["pnpm", "-r test"], ["pnpm", "--filter api test"], ["pnpm", "-w run build"], ["pnpm", "test:unit"], ["pnpm", "recursive run typecheck"],
     ["pnpm", "exec vitest run"], ["pnpm", "vitest run src/lib"], ["pnpm", "exec tsc -b"], ["pnpm", "playwright test"], ["pnpm", "exec turbo run build"],
     ["npm", "t"], ["npm", "run build"], ["npm", "-w api test"], ["npm", "--prefix api run lint"], ["npx", "tsc --noEmit"], ["npx", "-y vitest run"], ["npx", "-p typescript tsc"],
-    ["yarn", "test"], ["yarn", "workspace api test"], ["yarn", "workspaces foreach -A run test"], ["vitest", ""], ["vitest", "run"], ["tsc", "-p ."],
+    ["yarn", "test"], ["yarn", "workspace api test"], ["yarn", "workspaces foreach -A run test"],
+    ["npm", "test -w api"], ["npm", "run build -w api"], ["npm", "test --workspace api a.test.ts b"], ["npm", "test --watch"],
+    ["vitest", "run --exclude=a.test.ts"], ["vitest", "run --exclude a.test.ts"], ["pnpm", "test --exclude a.test.ts"], ["vitest", "run src a.test.ts"], ["vitest", "related a.ts"], ["vitest", ""], ["vitest", "run"], ["tsc", "-p ."],
     ["vitest", "run a.test.ts b.test.ts c.test.ts d.test.ts"], ["pnpm", "-r test a.test.ts"],
   ];
   const light: [string, string][] = [
@@ -74,6 +77,7 @@ describe("what is heavy", () => {
     ["pnpm", "test --help"], ["pnpm", "test:watch"], ["pnpm", "test -- --watch"], ["pnpm", "build --watch"], ["npm", "ci"], ["npm", "install --save-dev tsc"], ["npm", "view vitest version"],
     ["npx", "prettier --check ."], ["vitest", "--version"], ["vitest", "watch"], ["vitest", "--ui"], ["tsc", "-w"], ["tsc", "--init"],
     ["vitest", "run src/a.test.ts"], ["pnpm", "exec vitest run a.test.ts b.spec.tsx"], ["npm", "test -- a.test.ts:12"], ["pnpm", "--filter api test a.test.ts"],
+    ["npm", "test -- -w"], ["npm", "test -w api -- a.test.ts"], ["vitest", "--run a.test.ts -t name"], ["vitest", "run --exclude=b.test.ts a.test.ts"], ["pnpm", "playwright test a.spec.ts"],
   ];
   const words = (s: string) => s.split(" ").filter(Boolean);
   it.each(heavy)("%s %s waits for a slot", (tool, args) => expect(isHeavy(tool, words(args))).toBe(true));
@@ -84,11 +88,33 @@ describe("what is heavy", () => {
   });
 
   it("limits the workers by the flag, once, and before a --", () => {
-    expect(capWorkers("vitest", ["run"], 4)).toEqual(["run", "--maxWorkers=4"]);
-    expect(capWorkers("pnpm", ["exec", "vitest", "run", "--", "x"], 4)).toEqual(["exec", "vitest", "run", "--maxWorkers=4", "--", "x"]);
-    expect(capWorkers("vitest", ["run", "--maxWorkers=1"], 4)).toEqual(["run", "--maxWorkers=1"]);
-    expect(capWorkers("pnpm", ["test"], 4)).toEqual(["test"]);
-    expect(capWorkers("npm", ["exec", "vitest"], 4)).toEqual(["exec", "vitest"]);
+    const cap = (tool: string, args: string) => capWorkers(tool, words(args), 4, dir).join(" ");
+    expect(cap("vitest", "run")).toBe("run --maxWorkers=4");
+    expect(cap("pnpm", "exec vitest run -- x")).toBe("exec vitest run --maxWorkers=4 -- x");
+    for (const [tool, args] of [["vitest", "run --maxWorkers=1"], ["vitest", "run --no-file-parallelism"], ["vitest", "run --config other.ts"], ["vitest", "run --root api"], ["pnpm", "test"], ["pnpm", "--filter api exec vitest run"], ["npm", "exec vitest"]]) expect(cap(tool, args)).toBe(args);
+  });
+  it.each([
+    ["nothing about workers", `import { defineConfig } from "vitest/config";\nimport path from "node:path";\nexport default defineConfig({ test: { globals: true } });`, true],
+    ["one worker", `export default { test: { maxWorkers: 1 } };`, false],
+    ["no parallel files", `export default { test: { fileParallelism: false } };`, false],
+    ["a single fork", `export default { test: { poolOptions: { forks: { singleFork: true } } } };`, false],
+    ["a base from another file", `import base from "../base";\nexport default base;`, false],
+    ["a base from another package", `import base from "@acme/vitest-config";\nexport default base;`, false],
+  ])("leaves the workers alone where the project may have chosen: %s", (_name, text, capped) => {
+    fs.mkdirSync(path.join(dir, "pkg", "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "pkg", "vitest.config.ts"), text);
+    // vitest looks in the folders above too.
+    for (const at of ["pkg", "pkg/src"]) expect(capWorkers("vitest", ["run"], 4, path.join(dir, at))).toEqual(capped ? ["run", "--maxWorkers=4"] : ["run"]);
+  });
+  it("leaves the packages of pnpm alone where the project chose", () => {
+    fs.mkdirSync(path.join(dir, "repo", "pkg"), { recursive: true });
+    expect(packagesAreOpen(["-r", "test"], path.join(dir, "repo", "pkg"))).toBe(true);
+    fs.writeFileSync(path.join(dir, "repo", ".npmrc"), "workspace-concurrency=1\n");
+    expect(packagesAreOpen(["-r", "test"], path.join(dir, "repo", "pkg"))).toBe(false);
+    expect(packagesAreOpen(["-C", "repo", "-r", "test"], dir)).toBe(false);
+    fs.rmSync(path.join(dir, "repo", ".npmrc"));
+    fs.writeFileSync(path.join(dir, "repo", "pnpm-workspace.yaml"), "workspaceConcurrency: 1\n");
+    expect(packagesAreOpen(["-r", "test"], path.join(dir, "repo", "pkg"))).toBe(false);
   });
 });
 
@@ -173,6 +199,37 @@ describe("the slots", () => {
     expect(files(/^wait-/)).toEqual([]);
   });
 
+  it("lets waiting commands go when it is switched off", async () => {
+    settings({ slots: 1 });
+    start(job("a"));
+    await until(() => log().includes("start a"), "a");
+    const b = start(job("b"), { SQUADRANT_SLOT_WAIT: "10" });
+    await until(() => files(/^wait-/).length === 1, "b waits");
+    settings({ slots: 1, mode: "off" });
+    await until(() => log().includes("start b"), "b");
+    go("b");
+    expect((await b.done).code).toBe(0);
+    expect(files(/./)).toEqual(["slot-0.json"]);
+  });
+
+  it("counts a run in a slot above a limit that was lowered", async () => {
+    settings({ slots: 3 });
+    for (const n of ["a", "b"]) { start(job(n)); await until(() => log().includes(`start ${n}`), n); }
+    expect(files(/^slot-/).sort()).toEqual(["slot-1.json", "slot-2.json"]); // from the last one down
+    settings({ slots: 1 });
+    start(job("c")); start(job("d"));
+    await until(() => files(/^wait-/).length === 2, "two wait");
+    go("a");
+    await until(() => log().includes("end a"), "a ends");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(log().filter((l) => l.startsWith("start"))).toEqual(["start a", "start b"]);
+    go("b");
+    await until(() => log().filter((l) => l.startsWith("start")).length === 3, "one more");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(log().filter((l) => l.startsWith("start"))).toHaveLength(3);
+    go("c"); go("d");
+  }, 30_000);
+
   it("holds the slot while the tests run on after a kill -9 of the wrapper, and frees it when they end", async () => {
     settings({ slots: 1 });
     const a = start(job("a"));
@@ -237,7 +294,7 @@ describe("the shim in front of a tool", () => {
   const tool = (name: string, body = `echo "real $0 $* slot=\${SQUADRANT_SLOT:+yes} pkgs=$npm_config_workspace_concurrency max=$VITEST_MAX_WORKERS"`) =>
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   const sh = (cmd: string, extra: Record<string, string> = {}) =>
-    spawnSync("sh", ["-c", cmd], { encoding: "utf8", env: env({ PATH: `${mine}:${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, ...extra }) });
+    spawnSync("sh", ["-c", cmd], { cwd: dir, encoding: "utf8", env: env({ PATH: `${mine}:${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, ...extra }) });
   beforeEach(() => {
     bin = path.join(dir, "bin"); mine = path.join(dir, "shims");
     fs.mkdirSync(bin); fs.mkdirSync(mine);
@@ -251,6 +308,8 @@ describe("the shim in front of a tool", () => {
     expect(sh("vitest run").stdout).toBe(`real ${bin}/vitest run --maxWorkers=4 slot=yes pkgs= max=\n`);
     expect(sh("pnpm add zod").stdout).toBe(`real ${bin}/pnpm add zod slot= pkgs= max=\n`);
     expect(sh("vitest run a.test.ts").stdout).toBe(`real ${bin}/vitest run a.test.ts slot= pkgs= max=\n`);
+    fs.writeFileSync(path.join(dir, ".npmrc"), "workspace-concurrency=1\n");
+    expect(sh(`cd "${dir}" && pnpm -r test`).stdout).toContain("pkgs= ");
     expect(sh("pnpm -r test", { npm_config_workspace_concurrency: "1" }).stdout).toContain("pkgs=1 ");
   });
   it("reaches a call inside another command, keeps arguments and the exit code", () => {

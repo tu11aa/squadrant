@@ -26,8 +26,9 @@ if [ -z "$real" ]; then
 fi
 
 if [ -n "$SQUADRANT_SLOT" ]; then
-  if [ "$name" = pnpm ]; then
-    export npm_config_workspace_concurrency="${npm_config_workspace_concurrency:-2}"
+  if [ "$name" = pnpm ] && [ -z "$npm_config_workspace_concurrency" ]; then
+    node "$here/slot.mjs" --open-packages "$@" </dev/null >/dev/null 2>&1
+    [ $? -eq 10 ] && export npm_config_workspace_concurrency=2
   fi
   exec "$real" "$@"
 fi

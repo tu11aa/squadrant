@@ -5,6 +5,7 @@
 //   node slot.mjs -- <command> [args...]                 take a slot, run, free it
 //   node slot.mjs --shim <tool> -- <real tool> [args...]  the same, called by `_shim`
 //   node slot.mjs --check <tool> [args...]                exit 10: this is heavy
+//   node slot.mjs --open-packages [pnpm args...]          exit 10: nobody chose how many packages run at once
 //
 // State: one file per slot and one per waiting command in <state>/heavy-slots.
 // `squadrant slots` and the dashboard read the same files
@@ -87,7 +88,10 @@ const THROUGH = new Set(["run", "run-script", "exec", "x", "dlx", "recursive", "
 // The package manager's own work: what follows is a package name, not a command.
 const OWN_WORK = new Set("add install i ci remove rm uninstall un update up upgrade why list ls ll view info show publish pack link ln unlink create init config c get set store audit outdated patch patch-commit deploy import env root bin cache docs repo bugs search help prune rebuild rb dedupe approve-builds doctor explain fund version login logout whoami owner team token access dist-tag fetch setup self-update licenses completion".split(" "));
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?(:\d+)?$/;
-const LIGHT_FLAG = /^(--help|-h|--version|-v|--watch(=true)?|-w|--ui|--init|--showConfig)$/;
+const INFO_FLAG = /^(--help|-h|--version|-v)$/;
+const WATCH_FLAG = /^(--watch(=true)?|-w|--ui|--init|--showConfig)$/;
+// Options without a value. After any other one the next argument may be its value (`--exclude a.test.ts`).
+const PLAIN_FLAG = /^(--run|--coverage|--update|-u|--silent|--passWithNoTests|--globals|--no-.+|--.+=.*|--)$/;
 
 /** The script or tool a command line really runs, and what comes after it. */
 function target(tool, args) {
@@ -102,6 +106,23 @@ function target(tool, args) {
     else return { word: a, rest: args.slice(i + 1), at: i, recursive };
   }
   return null;
+}
+
+/** npm keeps the options before a `--` for itself: there `-w` is a workspace, and `--watch` never reaches the script. */
+const isLightFlag = (tool, rest) => {
+  const own = tool === "npm" ? (rest.includes("--") ? rest.indexOf("--") : rest.length) : 0;
+  return rest.some((a, i) => INFO_FLAG.test(a) || (i >= own && WATCH_FLAG.test(a)));
+};
+
+/** Only one to three test files are named, and nothing else that could match more. */
+function namesFewFiles(rest, listed) {
+  const words = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (!rest[i].startsWith("-")) words.push(rest[i]);
+    else if (!PLAIN_FLAG.test(rest[i]) && !rest[i + 1]?.startsWith("-")) i++;
+  }
+  while (words[0] === "run" || listed(words[0])) words.shift();
+  return words.length >= 1 && words.length <= 3 && words.every((w) => TEST_FILE.test(w));
 }
 
 /**
@@ -119,24 +140,72 @@ export function isHeavy(tool, args, commands = DEFAULT_COMMANDS) {
     word = t.rest[0] === "run" ? t.rest[1] : t.rest[0];
     if (!listed(word)) return false;
   }
-  if (t.rest.some((a) => LIGHT_FLAG.test(a))) return false;
+  if (isLightFlag(tool, t.rest)) return false;
   if (t.word === "vitest" && ["watch", "dev", "list", "init"].includes(t.rest[0])) return false;
-  const files = t.rest.filter((a) => TEST_FILE.test(a)).length;
-  return t.recursive || word === "tsc" || files < 1 || files > 3;
+  return t.recursive || word === "tsc" || !namesFewFiles(t.rest, listed);
+}
+
+/** The text of the nearest of these files, in `dir` or above it; null when there is none. */
+function nearest(dir, names) {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    for (const name of names) {
+      try {
+        return readFileSync(join(at, name), "utf8");
+      } catch {
+        // harmless: not here, so the next name or the folder above is tried
+      }
+    }
+    if (dirname(at) === at) return null;
+  }
+}
+
+const VITEST_CONFIGS = ["vitest", "vite"].flatMap((n) => ["ts", "mts", "cts", "js", "mjs", "cjs"].map((e) => `${n}.config.${e}`));
+const PLAIN_IMPORT = /^(vitest|vite|node:|@vitejs\/|(path|url|fs|os)$)/;
+
+/**
+ * Whether the project leaves the number of workers open. Our flag would win over
+ * its config, and a suite that shares a database may be held at 1 worker there.
+ * So any sign of a choice, or a config that comes from elsewhere, is a no.
+ */
+function workersAreOpen(dir) {
+  if (process.env.VITEST_MAX_WORKERS || nearest(dir, ["vitest.workspace.ts", "vitest.workspace.js", "vitest.workspace.json", "vitest.projects.ts"]) !== null) return false;
+  const text = nearest(dir, VITEST_CONFIGS);
+  if (text === null) return true;
+  if (/worker|parallel|pool|fork|thread|sequen|concurren|projects|workspace|mergeConfig|extends|require\(|import\(/i.test(text)) return false;
+  return [...text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].every((m) => PLAIN_IMPORT.test(m[1]));
 }
 
 /**
- * The arguments with a limit on vitest's workers. Only the flag: the variable
- * VITEST_MAX_WORKERS also overrides `fileParallelism: false`, which suites that
- * share a database need.
+ * The arguments with a limit on vitest's workers. Only the flag, and only where
+ * nobody chose a number: the variable VITEST_MAX_WORKERS also overrides
+ * `fileParallelism: false`, which suites that share a database need.
  */
-export function capWorkers(tool, args, workers) {
+export function capWorkers(tool, args, workers, dir = process.cwd()) {
   const t = target(tool, args);
   if (tool === "npm") return args; // npm would keep the flag for itself
-  if (t?.word !== "vitest" || t.rest.some((a) => /^--(maxWorkers|max-workers|poolOptions)/.test(a))) return args;
+  if (t?.word !== "vitest") return args;
+  // Another folder or config than the one we would read, or a number of the caller's own.
+  if (t.rest.some((a) => /^(--(maxWorkers|max-workers|minWorkers|poolOptions|pool|no-file-parallelism|fileParallelism|config|root|dir|project|workspace)\b|-c$|-r$)/.test(a))) return args;
+  if (args.slice(0, Math.max(0, t.at)).some((a) => /^(-C|-F|-r|--(dir|filter|recursive|prefix|cwd|workspace)\b)/.test(a)) || !workersAreOpen(dir)) return args;
   const end = t.rest.indexOf("--");
   const cut = end === -1 ? args.length : t.at + 1 + end;
   return [...args.slice(0, cut), `--maxWorkers=${workers}`, ...args.slice(cut)];
+}
+
+/** Whether nobody chose how many packages pnpm runs at once: our variable would win over a `.npmrc`. */
+export function packagesAreOpen(args, dir = process.cwd()) {
+  const i = args.findIndex((a) => /^(-C|--dir)$/.test(a));
+  const given = i >= 0 ? args[i + 1] : args.find((a) => a.startsWith("--dir="))?.slice(6);
+  for (let at = resolve(dir, given ?? "."); ; at = dirname(at)) {
+    for (const name of [".npmrc", "pnpm-workspace.yaml"]) {
+      try {
+        if (/workspace-?concurrency/i.test(readFileSync(join(at, name), "utf8"))) return false;
+      } catch {
+        // harmless: no such file here
+      }
+    }
+    if (dirname(at) === at) return true;
+  }
 }
 
 // ---- the waiting line ----
@@ -252,7 +321,13 @@ function readWaiting(dir, now) {
 const say = (text) => console.error(`[squadrant] ${text}`);
 const ago = (ms) => (ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
-/** Resolves to the slot number, or null when the wait limit is over. */
+/** Every slot that has a file, also one above the limit: it was taken before the limit was lowered. */
+const slotNumbers = (dir, limit) => {
+  const there = readdirSync(dir).flatMap((f) => /^slot-(\d+)\.json$/.exec(f)?.[1] ?? []).map(Number);
+  return [...new Set([...Array(limit).keys(), ...there])].sort((a, b) => a - b);
+};
+
+/** Resolves to the slot number, null when the wait limit is over, or "off" when the queue was switched off meanwhile. */
 async function acquire(dir, me, limitMs) {
   let said = 0;
   let looks = 0;
@@ -260,18 +335,24 @@ async function acquire(dir, me, limitMs) {
     for (;;) {
       const now = Date.now();
       const s = readSettings();
+      if (s.mode === "off") return "off";
       replaceFile(waitFile(dir), { ...me, seen: now });
       const careful = looks++ % 20 === 0; // asking `ps` costs a process
       const line = inOrder(readWaiting(dir, now), s, now);
       const busy = [];
-      // From the last slot down: slot 0 is the only one the lower levels may use.
-      for (let n = s.slots - 1; n >= 0; n--) {
+      const free = [];
+      for (const n of slotNumbers(dir, s.slots)) {
         const holder = readJson(slotFile(dir, n));
         if (holder && held(holder, careful)) {
           busy.push(holder);
           continue;
         }
         if (holder) reclaim(dir, n, holder.id);
+        if (n < s.slots) free.push(n);
+      }
+      // As many as the limit still allows, always the same ones, so that two that look at once cannot both go over it.
+      // From the last one down: slot 0 is the only one the lower levels may use.
+      for (const n of free.slice(0, Math.max(0, s.slots - busy.length)).reverse()) {
         if (line.find((w) => mayUse(w, n, s, now))?.pid === process.pid && take(dir, n, me)) {
           if (said) say(`got a test slot after ${ago(now - me.since)}.`);
           return n;
@@ -310,6 +391,7 @@ async function main(argv) {
     const s = readSettings();
     return s.mode === "on" && isHeavy(argv[1], argv.slice(2), s.commands) ? HEAVY : 0;
   }
+  if (argv[0] === "--open-packages") return packagesAreOpen(argv.slice(1)) ? HEAVY : 0;
   const shim = argv[0] === "--shim" ? argv[1] : null;
   const sep = argv.indexOf("--");
   const [command, ...given] = sep === -1 ? [] : argv.slice(sep + 1);
@@ -338,7 +420,7 @@ async function main(argv) {
   };
   const childEnv = { ...env, SQUADRANT_SLOT: me.id };
   // pnpm starts vitest itself, so a flag cannot reach it: fewer packages at a time instead.
-  if (shim === "pnpm") childEnv.npm_config_workspace_concurrency ??= "2";
+  if (shim === "pnpm" && packagesAreOpen(given)) childEnv.npm_config_workspace_concurrency ??= "2";
 
   const asked = Number(env.SQUADRANT_SLOT_WAIT);
   const limitS = env.SQUADRANT_SLOT_WAIT && asked >= 0 ? asked : shim ? SHIM_WAIT_S : 0;
@@ -363,6 +445,8 @@ async function main(argv) {
     say(`The machine is busy: no test slot in ${ago(limitS * 1000)}, so this command did NOT run. Run it again in the background with SQUADRANT_SLOT_WAIT=0 in front (SQUADRANT_SLOT_WAIT=0 ${me.command}); it waits there as long as needed.`);
     return BUSY;
   }
+
+  if (slot === "off") return run(command, args, env);
 
   const file = slotFile(dir, slot);
   process.on("exit", () => {
