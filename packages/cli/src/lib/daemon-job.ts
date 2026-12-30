@@ -73,10 +73,16 @@ export async function daemonAnswersSoon(ask: () => Promise<unknown> = () => send
 /**
  * Crews that a restart of the daemon could interrupt. A claude crew that only waits for a review is not one: a restart was
  * tried under it, and it still got its next message. A codex one loses that message once it has waited 10 minutes (the
- * daemon no longer attaches its thread), and no other agent was tried.
+ * daemon no longer attaches its thread), and no other agent was tried. So those count however long they have been quiet;
+ * one whose pane is gone is reaped by the daemon, and then no longer listed.
  */
 export function liveCrewsFrom(health: ComponentHealth[] | null): string[] {
-  return (health ?? []).filter((c) => c.kind === "crew" && (c.state === "alive" || c.state === "stale") && !(c.detail === "review" && c.provider === "claude")).map((c) => `${c.project}/${c.ref}`);
+  const atRisk = (c: ComponentHealth): boolean => {
+    const live = c.state === "alive" || c.state === "stale";
+    // A row without an agent comes from an older daemon.
+    return c.detail === "review" ? c.provider !== "claude" && (live || !!c.provider) : live;
+  };
+  return (health ?? []).filter((c) => c.kind === "crew" && atRisk(c)).map((c) => `${c.project}/${c.ref}`);
 }
 
 /** What a restart of the daemon would cut off now; null when it does not answer. */

@@ -45,6 +45,8 @@ describe("the build that is installed", () => {
     expect(liveCrewsFrom([crew("a", "alive", "working"), crew("b", "stale", "blocked"), crew("c", "alive", "review"), crew("d", "gone", "working")])).toEqual(["p/a", "p/b"]);
     // Only claude was tried with a restart under it while it waits for its review.
     expect(liveCrewsFrom([crew("e", "alive", "review", "codex"), crew("f", "stale", "review", "opencode")])).toEqual(["p/e", "p/f"]);
+    // Also after 30 quiet minutes, when its health says gone: it still waits, and would still lose the next message.
+    expect(liveCrewsFrom([crew("g", "gone", "review", "codex"), crew("h", "gone", "review", "opencode"), crew("i", "gone", "review"), crew("j", "gone", "blocked", "codex")])).toEqual(["p/g", "p/h"]);
     expect(liveCrewsFrom(null)).toEqual([]);
   });
 });
