@@ -264,6 +264,18 @@ export function globalClaudeHooksInstalled(settingsPath = isolatedClaudeSettings
   }
 }
 
+/** Does the installed Read hook run through dist/hook.js, which also sends a crew's alive signal? */
+export function globalReadHookSignals(settingsPath = isolatedClaudeSettingsPath() ?? join(homedir(), ".claude", "settings.json")): boolean {
+  try {
+    const settings = JSON.parse(readFileSync(settingsPath, "utf-8")) as { hooks?: { PostToolUse?: Array<{ matcher?: string; hooks?: Array<{ command?: unknown }> }> } };
+    return (settings.hooks?.PostToolUse ?? []).some((m) => m?.matcher === "Read" && (m.hooks ?? []).some((h) =>
+      typeof h?.command === "string" && /dist\/hook\.js'? .*dist\/index\.js'? hooks claude post-tool-use$/.test(h.command)));
+  } catch {
+    // harmless: then the crew's own hook also runs after a Read
+    return false;
+  }
+}
+
 /**
  * Idempotent, non-clobbering installer for squadrant-owned hooks in ~/.claude/settings.json.
  *
