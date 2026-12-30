@@ -4,13 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { addItem, closeItems, locate, setAlso, setFeatures, supersede, type AddOptions, type Ctx } from "./catalog.js";
 import { fileDocument, undoFiling } from "./filing.js";
-import { addKind, addRule } from "./kinds-change.js";
-import type { Retention } from "./kinds.js";
+import { live } from "./kinds-change.js";
+import { addKind, addRule, editKind, NeedsYes, removeGroup, removeKind, saveGroup, useDefaults, type KindEdit, type Yes } from "./kinds-edit.js";
+import { folderOf, kindsFile, type GroupDef, type KindUnit, type Retention } from "./kinds.js";
 import { deleteItem } from "./retention.js";
 import { workspaceRoot } from "@squadrant/shared";
 import type { Item } from "./types.js";
 
-export interface ActResult { ok: boolean; message: string; id?: string; }
+/** deletes: refused until the request says yes to this many documents getting a delete date (allowDelete). */
+export interface ActResult { ok: boolean; message: string; id?: string; deletes?: number; }
 
 /** The largest dropped file the page files. */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -42,6 +44,41 @@ const need = (input: Input, key: string, message = "That request is not one this
 
 const kindOf = (ctx: Ctx, kind: string) =>
   kind !== "unsorted" && Object.hasOwn(ctx.kinds.kinds, kind) ? kind : refuse(`No kind called ${kind}`);
+
+const NAME = /^[a-z0-9][a-z0-9_-]*$/;
+const wholeDays = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
+
+function retentionIn(v: unknown): Retention {
+  if (v === "keep") return "keep";
+  const { fallback_days, closed_days, then, delete_days } = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
+  if (!wholeDays(fallback_days) || (then !== "hide" && then !== "delete") || ![closed_days, delete_days].every((d) => d === undefined || wholeDays(d))) return refuse("Say how long to keep it: a whole number of days");
+  if (delete_days !== undefined) {
+    const first = Math.max(fallback_days, (closed_days as number | undefined) ?? 0);
+    if (then !== "hide") refuse("Only a kind that is hidden first goes on the delete list later");
+    if ((delete_days as number) <= first) refuse(`The delete list comes after the hiding: more than ${first} days`);
+  }
+  return { fallback_days, then, ...(closed_days === undefined ? {} : { closed_days: closed_days as number }), ...(delete_days === undefined ? {} : { delete_days: delete_days as number }) };
+}
+
+/** What the kind form sends, for a new kind or for the one called `was`. */
+function kindIn(ctx: Ctx, input: Input, was?: string): KindEdit {
+  const name = need(input, "name", "Give the kind a name");
+  if (!NAME.test(name)) refuse("Name: lowercase letters, digits, - and _");
+  if (name !== was && Object.hasOwn(ctx.kinds.kinds, name)) refuse(`There is already a kind called ${name}`);
+  const describe = need(input, "describe", "Write one line saying what it is"), group = need(input, "group", "Pick a group");
+  if (!Object.hasOwn(ctx.kinds.groups, group)) refuse(`No group called ${group}`);
+  return { name, describe, group, retention: retentionIn(input.retention) };
+}
+
+const groupOf = (ctx: Ctx, id: string) => (id !== "unsorted" && Object.hasOwn(ctx.kinds.groups, id) ? id : refuse(`No group called ${id} that can change`));
+function groupIn(ctx: Ctx, input: Input, id?: string): GroupDef {
+  const label = need(input, "label", "Give the group a name"), color = need(input, "color", "Pick a colour"), icon = need(input, "icon", "Pick an icon");
+  if (Object.entries(ctx.kinds.groups).some(([k, g]) => k !== id && g.label.toLowerCase() === label.toLowerCase())) refuse("There is already a group with that name");
+  return { label, color, icon };
+}
+
+/** The kinds.yaml the page showed, and how many documents may get a delete date. */
+const yes = (input: Input): Yes => ({ seen: need(input, "seen"), ...(typeof input.allowDelete === "number" ? { allowDelete: input.allowDelete } : {}) });
 
 function itemOf(ctx: Ctx, id: string): Item {
   const item = ctx.store.get(id);
@@ -75,20 +112,61 @@ const ACTIONS: Record<string, (ctx: Ctx, input: Input) => string | Omit<ActResul
   },
 
   newKind(ctx, input) {
-    const name = need(input, "name", "Give the kind a name");
-    if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) refuse("Name: lowercase letters, digits, - and _");
-    if (Object.hasOwn(ctx.kinds.kinds, name)) refuse(`There is already a kind called ${name}`);
-    const describe = need(input, "describe", "Write one line saying what it is");
-    const group = need(input, "group");
-    if (!Object.hasOwn(ctx.kinds.groups, group)) refuse(`No group called ${group}`);
-    const r = input.retention as { fallback_days?: unknown; then?: unknown } | "keep" | undefined;
-    const retention: Retention = r === "keep" ? "keep"
-      : typeof r === "object" && r !== null && Number.isInteger(r.fallback_days) && (r.fallback_days as number) > 0 && (r.then === "hide" || r.then === "delete")
-        ? { fallback_days: r.fallback_days as number, then: r.then }
-        : refuse("Say how long to keep it: a whole number of days");
+    const { name, ...def } = kindIn(ctx, input), folder = text(input, "folder"), unit = text(input, "unit") || "file";
+    if (folder && !NAME.test(folder)) refuse("Folder: one name in lowercase letters, digits, - and _");
+    if (unit !== "file" && unit !== "folder" && unit !== "file-or-folder") refuse("Say what one document is");
+    const taken = Object.keys(ctx.kinds.kinds).find((k) => folderOf(ctx.kinds, k) === (folder || name));
+    if (taken) refuse(`The folder ${folder || name} is already the one of ${taken}`);
     const waiting = ctx.store.list({ inbox: true }).filter((i) => i.status !== "deleted" && i.meta.proposed_kind === name).length;
-    addKind(ctx, name, { group, describe, retention });
+    addKind(ctx, name, { ...def, ...(folder && folder !== name ? { folder } : {}), unit: unit as KindUnit });
     return `Kind ${name} added${waiting ? `. ${waiting} waiting document${waiting === 1 ? "" : "s"} sorted` : ""}`;
+  },
+
+  editKind(ctx, input) {
+    const was = kindOf(ctx, need(input, "was")), to = kindIn(ctx, input, was);
+    editKind(ctx, was, to, yes(input));
+    return to.name === was ? `${was} saved` : `${was} is now ${to.name}`;
+  },
+
+  removeKind(ctx, input) {
+    const name = kindOf(ctx, need(input, "name")), to = text(input, "to") || null;
+    if (to === name) refuse("Pick another kind for its documents");
+    if (to) kindOf(ctx, to);
+    const n = live(ctx).filter((i) => i.kind === name).length;
+    removeKind(ctx, name, to, yes(input));
+    return `Kind ${name} removed${n ? `. ${n} document${n === 1 ? " is" : "s are"} now ${to}` : ""}`;
+  },
+
+  newGroup(ctx, input) {
+    const def = groupIn(ctx, input), id = def.label.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!id) refuse("The name needs a letter from a to z or a digit");
+    if (Object.hasOwn(ctx.kinds.groups, id)) refuse("There is already a group like that");
+    saveGroup(ctx, id, def, yes(input));
+    return `Group ${def.label} added`;
+  },
+
+  editGroup(ctx, input) {
+    const id = groupOf(ctx, need(input, "id")), def = groupIn(ctx, input, id);
+    saveGroup(ctx, id, def, yes(input));
+    return `Group ${def.label} saved`;
+  },
+
+  removeGroup(ctx, input) {
+    const id = groupOf(ctx, need(input, "id")), { label } = ctx.kinds.groups[id];
+    removeGroup(ctx, id, yes(input));
+    return `Group ${label} removed`;
+  },
+
+  /** One difference from the default kinds, or with all: true every one. */
+  useDefault(ctx, input) {
+    useDefaults(ctx, input.all === true ? null : { label: need(input, "label"), name: need(input, "name") }, yes(input));
+    return input.all === true ? "Your kinds are as in the defaults" : `${need(input, "name")} is as in the defaults`;
+  },
+
+  revealKinds() {
+    if (!fs.existsSync(kindsFile())) refuse("There is no kinds.yaml yet; the first change makes it");
+    revealFile(kindsFile());
+    return "Shown in its folder";
   },
 
   addLink(ctx, input) {
@@ -185,6 +263,6 @@ export function runAction(ctx: Ctx, action: string, input: unknown): ActResult {
     const done = ACTIONS[action](ctx, input as Input);
     return { ok: true, ...(typeof done === "string" ? { message: done } : done) };
   } catch (e) {
-    return { ok: false, message: (e as Error).message };
+    return { ok: false, message: (e as Error).message, ...(e instanceof NeedsYes ? { deletes: e.deletes } : {}) };
   }
 }

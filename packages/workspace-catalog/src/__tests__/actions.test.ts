@@ -162,7 +162,7 @@ describe("new kind", () => {
     expect(act("newKind", dataset)).toEqual({ ok: true, message: "Kind dataset added. 1 waiting document sorted" });
     expect(item(a.id)).toMatchObject({ kind: "dataset", inbox: false });
     const text = yamlText();
-    expect(text).toMatch(/  dataset: \{ group: outside, describe: "Data files: .*raw.*", retention: keep \}\n  unsorted:/);
+    expect(text).toMatch(/  dataset: \{ group: outside, unit: file, describe: "Data files: .*raw.*", retention: keep \}\n  unsorted:/);
     expect(parseKinds(text, "k").kinds.dataset.describe).toBe(dataset.describe);
     expect(text.split("\n").length).toBe(DEFAULT_KINDS_YAML.split("\n").length + 1);
   });

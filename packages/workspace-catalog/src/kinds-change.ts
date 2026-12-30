@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
-import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, keptText, kindsFile, parseKinds, type Kinds, type Retention, type Rule } from "./kinds.js";
+import { classify, decide, DEFAULT_KINDS_YAML, folderOf, isFolderKind, keptText, kindsFile, parseKinds, type Kinds, type Rule } from "./kinds.js";
 import { deletesAt } from "./retention.js";
 import { scan } from "./scan.js";
 import { catalogDir, openStore } from "./store.js";
@@ -25,9 +25,9 @@ export interface KindsCheck {
   dueNow: number;
 }
 
-const live = (ctx: Ctx) => ctx.store.list({ status: ["current", "superseded", "expired"] });
+export const live = (ctx: Ctx) => ctx.store.list({ status: ["current", "superseded", "expired"] });
 
-function readLive(): string {
+export function readLive(): string {
   try { return fs.readFileSync(kindsFile(), "utf8"); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     return DEFAULT_KINDS_YAML;
@@ -46,17 +46,27 @@ function readDraft(ctx: Ctx, file: string, replace: Replace) {
   return { now, text, kinds, code };
 }
 
-/** The two homes of a kind counted without a rule. Where such a folder exists, the draft must still say the same of it. */
-function checkOldFolder(ctx: Ctx, kinds: Kinds, from: string, to: string): void {
-  const folders = isFolderKind(ctx.kinds, from);
+/**
+ * The two homes of a kind counted without a rule. Where such a folder exists, the new kinds must still say the same of
+ * it; these are the ones they do not, with the rules that would.
+ */
+export function uncovered(ctx: Ctx, kinds: Kinds, from: string, to: string): { folder: string; rules: Rule[] }[] {
+  const folders = isFolderKind(ctx.kinds, from), out: { folder: string; rules: Rule[] }[] = [];
   for (const home of [from, `artifacts/${folderOf(ctx.kinds, from)}`]) for (const r of ctx.roots.filter((x) => !x.kind && !x.files && fs.existsSync(path.join(x.path, home)))) {
     const at = `${r.project}/${home}`;
     const ok = classify(`${at}/a.md`, false, kinds)?.kind === to && (folders ? classify(`${at}/a`, true, kinds)?.kind === to
       : classify(`${at}/a/b.md`, false, kinds)?.kind === to && !classify(`${at}/a/b`, true, kinds)?.inbox);
-    if (ok) continue;
-    const lines = [...(folders ? [`- { kind: ${to}, unit: folder, match: "*/${home}/*" }`] : []), `- { kind: ${to}, match: "*/${home}/**" }`];
-    throw new Error(`new files in ${path.join(r.path, home)} would not count as ${to}; add to the draft's rules, above the general ones:\n  ${lines.join("\n  ")}`);
+    if (!ok) out.push({ folder: path.join(r.path, home), rules: [...(folders ? [{ kind: to, unit: "folder" as const, match: `*/${home}/*` }] : []), { kind: to, unit: "file", match: `*/${home}/**` }] });
   }
+  return out;
+}
+
+/** A rule as its line in kinds.yaml. */
+export const ruleLine = (r: Rule) => `- { kind: ${r.kind}, ${r.unit === "folder" ? "unit: folder, " : ""}match: ${JSON.stringify(r.match)} }`;
+
+function checkOldFolder(ctx: Ctx, kinds: Kinds, from: string, to: string): void {
+  const [first] = uncovered(ctx, kinds, from, to);
+  if (first) throw new Error(`new files in ${first.folder} would not count as ${to}; add to the draft's rules, above the general ones:\n  ${first.rules.map(ruleLine).join("\n  ")}`);
 }
 
 /** The same workspace under another kinds.yaml. */
@@ -100,6 +110,10 @@ function deleteDate(i: Item, kinds: Kinds): number {
 /** Writes nothing. Both sides are scanned, so files the catalog has not seen yet do not look like an effect of the draft. */
 export function checkKinds(ctx: Ctx, file: string, replace: Replace = {}): KindsCheck {
   const { kinds, code } = readDraft(ctx, file, replace);
+  return { code, ...compare(ctx, kinds, replace) };
+}
+
+export function compare(ctx: Ctx, kinds: Kinds, replace: Replace): Omit<KindsCheck, "code"> {
   const look = (c: Ctx) => ({ tally: tally(c), items: new Map(live(c).map((i) => [i.location, i])) });
   const a = pretend(ctx, ctx.kinds, {}, look), b = pretend(ctx, kinds, replace, look);
   const moved = new Map<string, { from: string; to: string; count: number }>();
@@ -116,19 +130,23 @@ export function checkKinds(ctx: Ctx, file: string, replace: Replace = {}): Kinds
   }
   const names = [Object.keys(ctx.kinds.kinds), Object.keys(kinds.kinds)];
   return {
-    code, before: a.tally, after: b.tally, added: names[1].filter((k) => !names[0].includes(k)), removed: names[0].filter((k) => !names[1].includes(k)),
+    before: a.tally, after: b.tally, added: names[1].filter((k) => !names[0].includes(k)), removed: names[0].filter((k) => !names[1].includes(k)),
     changes: [...moved.values()].sort((x, y) => y.count - x.count), toDelete, dueNow,
   };
 }
 
-/** Checks again, keeps the old file, puts the draft in its place together with its documents, and scans. */
+/** Checks again, then puts the draft in place. */
 export function applyKinds(ctx: Ctx, file: string, o: { replace?: Replace; checked: string; allowDelete?: number }): { backup: string; after: Tally } {
   const replace = o.replace ?? {};
   const { now, text, kinds, code } = readDraft(ctx, file, replace);
   if (code !== o.checked) throw new Error("kinds.yaml, the draft or --replace changed since that check; run --check again");
   const n = checkKinds(ctx, file, replace).toDelete.length;
   if (n !== (o.allowDelete ?? 0)) throw new Error(`${n} document${n === 1 ? "" : "s"} would go to the delete list; that needs its own yes, then --allow-delete ${n}`);
+  return place(ctx, kinds, { now, text, replace });
+}
 
+/** Keeps the old file (`now`), puts the new text in its place together with its documents, and scans. */
+export function place(ctx: Ctx, kinds: Kinds, { now, text, replace }: { now: string; text: string; replace: Replace }): { backup: string; after: Tally } {
   const dir = path.join(catalogDir(), "kinds-backup");
   fs.mkdirSync(dir, { recursive: true });
   const backup = path.join(dir, `${ctx.now().toISOString().replace(/[-:.]/g, "")}.yaml`);
@@ -146,49 +164,8 @@ export function applyKinds(ctx: Ctx, file: string, o: { replace?: Replace; check
   return { backup, after: tally(next) };
 }
 
-const HAND = "kinds.yaml is written in a way this page cannot add to; add it by hand";
-
-/** One line put into the live text before the first line that matches; every other line stays as it is. */
-function insertBefore(text: string, section: string, at: RegExp, line: (indent: string) => string): string {
-  const lines = text.split("\n"), top = lines.findIndex((l) => l.startsWith(section + ":"));
-  const n = top < 0 ? -1 : lines.findIndex((l, i) => i > top && at.test(l));
-  if (n < 0) throw new Error(HAND);
-  lines.splice(n, 0, line(at.exec(lines[n])![1]));
-  return lines.join("\n");
-}
-
-/** The new text goes the same way as a draft of the operator's: parsed, backed up, put in place, scanned. */
-function put(ctx: Ctx, text: string): void {
-  fs.mkdirSync(catalogDir(), { recursive: true });
-  const draft = path.join(catalogDir(), "kinds-draft.yaml");
-  fs.writeFileSync(draft, text);
-  try {
-    const check = checkKinds(ctx, draft);
-    applyKinds(ctx, draft, { checked: check.code, allowDelete: check.toDelete.length });
-  } finally { fs.rmSync(draft, { force: true }); }
-}
-
-/** Adds one kind, above "unsorted". Documents that proposed it are sorted into it by the scan that follows. */
-export function addKind(ctx: Ctx, name: string, def: { group: string; describe: string; retention: Retention }): void {
-  const r = def.retention;
-  const kept = r === "keep" ? "keep" : `{ fallback_days: ${r.fallback_days}, then: ${r.then} }`;
-  const text = insertBefore(readLive(), "kinds", /^( +)unsorted:/, (i) => `${i}${name}: { group: ${def.group}, describe: ${JSON.stringify(def.describe)}, retention: ${kept} }`);
-  put(ctx, text);
-}
-
-/**
- * Adds a file rule above the first "unsorted" rule. false: nothing was written, because an earlier rule
- * would still decide `rel`, a file the new rule is meant for.
- */
-export function addRule(ctx: Ctx, kind: string, match: string, rel: string): boolean {
-  const text = insertBefore(readLive(), "rules", /^( *)- *\{? *kind: *["']?unsorted\b/, (i) => `${i}- { kind: ${kind}, match: ${JSON.stringify(match)} }`);
-  if (classify(rel, false, parseKinds(text, kindsFile()))?.kind !== kind) return false;
-  put(ctx, text);
-  return true;
-}
-
-/** Documents per kind, and how many each rule decides. byFolder: those in their home folder or in a root with a kind, which need no rule. */
-export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name: string; documents: number; group: string | null; kept: string; describe: string }[]; rules: (Rule & { hits: number })[]; byFolder: number } {
+/** How many documents each rule decides. byFolder: those in their home folder or in a root with a kind, which need no rule. */
+export function ruleHits(ctx: Ctx): { rules: (Rule & { hits: number })[]; byFolder: number } {
   const items = live(ctx), hits = ctx.kinds.rules.map(() => 0);
   const roots = [...ctx.roots].sort((a, b) => b.path.length - a.path.length);
   let byFolder = 0;
@@ -199,9 +176,15 @@ export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name:
     if (d?.rule !== undefined) hits[d.rule]++;
     else if (d && d.kind !== "unsorted") byFolder++;
   }
+  return { rules: ctx.kinds.rules.map((r, n) => ({ ...r, hits: hits[n] })), byFolder };
+}
+
+/** Documents per kind, and what each rule decides. */
+export function kindsUse(ctx: Ctx): { file: string; tally: Tally; kinds: { name: string; documents: number; group: string | null; kept: string; describe: string }[]; rules: (Rule & { hits: number })[]; byFolder: number } {
+  const items = live(ctx);
   return {
     file: kindsFile(), tally: tally(ctx),
     kinds: Object.entries(ctx.kinds.kinds).map(([name, k]) => ({ name, documents: items.filter((i) => i.kind === name).length, group: k.group ?? null, kept: keptText(k.retention), describe: k.describe })),
-    rules: ctx.kinds.rules.map((r, n) => ({ ...r, hits: hits[n] })), byFolder,
+    ...ruleHits(ctx),
   };
 }
