@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerClaim } from "@squadrant/shared";
 import { whatHappened } from "../refused.js";
-import { checkFinished, conflictOf, conflictSays, movedSince, type FinishInput, type PrFacts } from "../finish-check.js";
+import { checkFinished, conflictOf, conflictSays, movedSince, workChanged, type FinishInput, type PrFacts } from "../finish-check.js";
 
 /** A project with a remote-like base branch and a worktree for the task. */
 function repo(o: { verify?: boolean } = {}) {
@@ -24,7 +24,7 @@ function repo(o: { verify?: boolean } = {}) {
   const live = join(dir, "live"); mkdirSync(live); writeFileSync(join(live, "review.html"), "<p>ok</p>");
   const s = { pr: undefined as PrFacts | undefined };
   const check = (claim: PlannerClaim = { liveCheck: live, prText: text }, more: Partial<FinishInput> = {}) =>
-    checkFinished({ cwd: wt, root, child: false, claim, policy: "warn", workflow: true, prOf: async () => s.pr, now: 1, ...more });
+    checkFinished({ cwd: wt, root, child: false, claim, policy: "warn", workflow: true, prOf: async () => s.pr, now: 1, since: 0, ...more });
   return { dir, root, wt, git, commit, evidence, text, live, s, check };
 }
 
@@ -32,7 +32,7 @@ describe("the check on finished work", () => {
   it("lets work without commits pass as no code", async () => {
     const r = repo();
     expect(await r.check({})).toEqual({ at: 1, code: false, cwd: r.wt, sha: expect.any(String) });
-    expect(await checkFinished({ cwd: r.dir, root: r.root, child: false, claim: {}, policy: "warn", workflow: true, prOf: async () => undefined, now: 1 })).toMatchObject({ code: false });
+    expect(await checkFinished({ cwd: r.dir, root: r.root, child: false, claim: {}, policy: "warn", workflow: true, prOf: async () => undefined, now: 1, since: 0 })).toMatchObject({ code: false });
   });
   it("wants of the live check of a goal that something was looked at, and nothing else (t57)", async () => {
     const r = repo({ verify: true }); r.commit(); writeFileSync(join(r.wt, "new"), "x");
@@ -176,7 +176,7 @@ describe("the check on finished work", () => {
   it("looks in the worktree a session names, when it runs in the project's own checkout", async () => {
     const r = repo(); r.commit();
     writeFileSync(join(r.root, "someone-elses"), "x");
-    expect((await r.check({}, { cwd: r.root })).code).toBe(false);
+    expect((await r.check({ leftWork: "someone else's" }, { cwd: r.root })).code).toBe(false);
     expect(await r.check({ worktree: r.wt, liveCheck: r.live, prText: r.text }, { cwd: r.root })).toMatchObject({ code: true, cwd: r.wt });
     await expect(r.check({ worktree: repo().wt }, { cwd: r.root })).rejects.toThrow("no worktree of this project");
   });
@@ -212,13 +212,101 @@ describe("work that Done could never take", () => {
     const s = repo(); s.git(s.wt, "checkout", "-q", "-b", "master"); s.commit(s.wt);
     await expect(s.check()).rejects.toThrow("on master itself");
   });
-  it("in the project's own checkout, commits on a shared branch are not this task's", async () => {
-    const r = repo(); r.git(r.root, "update-ref", "refs/remotes/origin/develop", "develop"); r.commit(r.root);
-    expect((await r.check({}, { cwd: r.root })).code).toBe(false);
-  });
   it("a project in a folder of a repo: files of someone else do not block research", async () => {
     const r = repo(); mkdirSync(join(r.root, "app")); writeFileSync(join(r.root, "notes"), "x");
     expect((await r.check({}, { root: join(r.root, "app"), cwd: join(r.root, "app") })).code).toBe(false);
+  });
+});
+
+describe("work left in the project's own checkout (t51)", () => {
+  /** A project whose develop is on a remote as it is now, and a session that works in the project's own checkout. */
+  function main(o: { remote?: boolean } = {}) {
+    const r = repo();
+    const pushed = () => r.git(r.root, "update-ref", "refs/remotes/origin/develop", "develop");
+    if (o.remote !== false) pushed();
+    const report = (claim: PlannerClaim = {}, more: Partial<FinishInput> = {}) => r.check(claim, { cwd: r.root, since: Date.now() + 60_000, ...more });
+    return { ...r, pushed, report, file: (name: string, text = "x") => { mkdirSync(join(r.root, name, ".."), { recursive: true }); writeFileSync(join(r.root, name), text); } };
+  }
+  const HOW = /branch in a worktree of its own[^]*as worktree[^]*leftWork[^]*--left-work/;
+
+  it("files that are not committed are not taken for no code without a word", async () => {
+    const r = main(); r.file("a"); r.file("b"); r.file(".gitignore", "changed\n");
+    const e = await r.report().catch((x: Error) => x) as Error;
+    expect(e.message).toContain(`Work lies in the project's own checkout. In ${r.root}: 3 files not committed (.gitignore, a, b).`);
+    expect(e.message).toMatch(HOW);
+    expect(whatHappened(e)).toEqual({ said: ["Work lies in the project's own checkout"] });
+  });
+  it("neither are commits on the shared branch that its remote does not have", async () => {
+    const r = main(); r.commit(r.root);
+    await expect(r.report()).rejects.toThrow(`In ${r.root}: 1 commit on develop that is not on its remote.`);
+    r.file("x");
+    await expect(r.report()).rejects.toThrow("1 file not committed (x) and 1 commit on develop that is not on its remote.");
+    r.commit(r.root, "x"); r.pushed();
+    expect(await r.report()).toMatchObject({ code: false });
+  });
+  it("without a remote it is the commits since the card was made", async () => {
+    const r = main({ remote: false }); r.commit(r.root);
+    expect(await r.report()).toMatchObject({ code: false });
+    await expect(r.report({}, { since: Date.now() - 60_000 })).rejects.toThrow("2 commits on develop since the card was made.");
+  });
+  it("passes with the session's word about it, which is kept with what lies there", async () => {
+    const r = main(); r.file("a");
+    expect(await r.report({ leftWork: "the operator's notes" })).toMatchObject({ code: false, cwd: r.root, left: { says: "1 file not committed (a)", why: "the operator's notes" } });
+    await expect(r.report({ leftWork: "  " })).rejects.toThrow("Work lies in");
+  });
+  it("a clean checkout needs no word, and a word about nothing is not kept", async () => {
+    const r = main();
+    expect(await r.report()).toMatchObject({ code: false });
+    expect(await r.report({ leftWork: "nothing" })).not.toHaveProperty("left");
+  });
+  it("does not count what squadrant wrote there, or a worktree inside it", async () => {
+    const r = main(); r.file(".claude/settings.local.json", "{}");
+    r.git(r.root, "worktree", "add", "-q", "-b", "crew/t2", join(r.root, ".worktrees/a"));
+    expect(await r.report()).toMatchObject({ code: false });
+  });
+  it("a project in a folder of a repo: only its own folder counts", async () => {
+    const r = main(), root = join(r.root, "app"), more = { root, cwd: root };
+    r.file("notes"); r.file("app/.claude/settings.local.json", "{}");
+    expect(await r.report({}, more)).toMatchObject({ code: false });
+    r.file("app/mine");
+    await expect(r.report({}, more)).rejects.toThrow(`In ${root}: 1 file not committed (app/mine).`);
+    r.git(r.root, "add", "notes"); r.git(r.root, "commit", "-qm", "notes");
+    await expect(r.report({}, more)).rejects.toThrow("1 file not committed (app/mine).");
+    r.git(r.root, "add", "app/mine"); r.git(r.root, "commit", "-qm", "mine");
+    await expect(r.report({}, more)).rejects.toThrow("1 commit on develop that is not on its remote.");
+  });
+  it("many files are counted, not all named", async () => {
+    const r = main(); for (const n of "abcdefgh") r.file(n);
+    await expect(r.report()).rejects.toThrow("8 files not committed (a, b, c, d, e and 3 more).");
+  });
+  it("a session in a worktree of its own is not asked about the project's checkout", async () => {
+    const r = main(); r.file("a");
+    expect(await r.check({})).toMatchObject({ code: false, cwd: r.wt });
+  });
+
+  it("work done there after the report counts as changed work; what lay there, and what is pulled, does not", async () => {
+    const r = main(); r.file("a");
+    const c = await r.report({ leftWork: "notes" });
+    expect(await workChanged(c)).toBe(false);
+    r.file("a", "more text");
+    expect(await workChanged(c)).toBe(true);
+    const d = await r.report({ leftWork: "notes" });
+    r.git(r.root, "commit", "-q", "--allow-empty", "-m", "pulled"); r.pushed();
+    expect(await workChanged(d)).toBe(false);
+    r.git(r.root, "commit", "-q", "--allow-empty", "-m", "here");
+    expect(await workChanged(d)).toBe(true);
+  });
+  it("without a remote a commit after the report is seen too", async () => {
+    const r = main({ remote: false }), c = await r.report();
+    expect(await workChanged(c)).toBe(false);
+    r.git(r.root, "commit", "-q", "--allow-empty", "-m", "here");
+    expect(await workChanged(c)).toBe(true);
+  });
+  it("a clean checkout too: a new file after the report is seen", async () => {
+    const r = main(), c = await r.report();
+    expect(await workChanged(c)).toBe(false);
+    r.file("new");
+    expect(await workChanged(c)).toBe(true);
   });
 });
 

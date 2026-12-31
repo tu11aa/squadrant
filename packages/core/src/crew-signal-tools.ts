@@ -22,6 +22,7 @@ const CLAIM = {
   no_live_check: "Instead of live_check: the reason why there was none. The operator sees it.",
   live_result: "Only when your task is the live check of a whole goal: what it found about the \"done when\" lines of its cards, one of \"holds\", \"partly\", \"does not hold\".",
   pr_text: "File with the pull request's title (first line) and body, when there is no pull request yet.",
+  left_work: "Only when the refusal asks for it: whose the work is that lies in the project's own checkout, or why it stays there. The operator sees it.",
 };
 
 export const CREW_SIGNAL_TOOLS: CrewSignalTool[] = [
@@ -74,6 +75,7 @@ export async function callCrewSignalTool(
     ...(str("no_live_check") !== undefined ? { noLiveCheck: str("no_live_check")! } : {}),
     ...(str("live_result") !== undefined ? { liveResult: str("live_result")! } : {}),
     ...(str("pr_text") !== undefined ? { prText: str("pr_text")! } : {}),
+    ...(str("left_work") !== undefined ? { leftWork: str("left_work")! } : {}),
     ...(str("task_id") !== undefined ? { taskId: str("task_id")! } : {}),
     ...(str("project") !== undefined ? { project: str("project")! } : {}),
     ...(str("idempotency_key") !== undefined ? { idempotencyKey: str("idempotency_key")! } : {}),
