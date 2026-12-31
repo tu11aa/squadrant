@@ -440,6 +440,16 @@ describe("a turn that a person cut off (Esc, a denied permission), on Manual (t4
     expect(nudges(x)).toEqual([]);
   });
 
+  it("a captain that ended its turn itself while its crew asks is not asked by the daemon: that is Patrol's after 30 minutes", async () => {
+    const x = setup();
+    await withCrew(x);
+    x.crewSays("t2", "blocked", { type: "task.blocked", id: "crew-t2", question: "which?" } as unknown as ControlEvent, "asks");
+    turnEnds(x);
+    await wait(x, 20);
+    expect(nudges(x)).toEqual([]);
+    expect(x.s.operator).toEqual([]);
+  });
+
   it("of a captain whose crew works: nobody is told", async () => {
     const x = setup();
     await withCrew(x);
@@ -513,6 +523,21 @@ describe("a crew that the operator took over (t49)", () => {
     expect(nudges(x)).toEqual([]);
     expect(x.task("t1").waiting).toBeUndefined();
     expect(x.s.operator).toEqual([]);
+  });
+
+  it("Patrol does not ask it either, until it is handed back", async () => {
+    const x = setup();
+    await easy(x);
+    hold(x, "t1", true);
+    x.s.activity["crew:crew-t1"] = "idle"; x.s.activityAt["crew:crew-t1"] = x.s.now;
+    x.planner.turnFailed("crew:crew-t1", "529"); // only Patrol asks after that
+    await wait(x, 10);
+    const found = [{ project: "alpha", task: "t1", cause: "no-report", says: "seen", since: 0 }];
+    await x.planner.patrolFindings(found as never);
+    expect(nudges(x)).toEqual([]);
+    hold(x, "t1", false);
+    await x.planner.patrolFindings(found as never);
+    expect(nudges(x)).toHaveLength(1);
   });
 
   it("reopened without a word after its captain got its last words, it is not asked", async () => {
