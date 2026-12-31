@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FaultEntry } from "@squadrant/shared";
-import { createFaults, fingerprint, listRange, notAFault } from "../index.js";
+import { createFaults, faultId, fingerprint, listRange, notAFault } from "../index.js";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2027-01-10T12:00:00Z");
@@ -44,6 +44,21 @@ describe("fingerprint", () => {
     const other = crash();
     other.error!.stack = "TypeError: x\n    at writePayload (/x/dist/index.js:1:1)";
     expect(new Set([fingerprint(crash()), fingerprint(crash({ area: "gate" })), fingerprint(other), fingerprint(line())]).size).toBe(4);
+  });
+});
+
+describe("a cmux call that the time limit ended (t132)", () => {
+  const failed = (name: string, message: string): FaultEntry => ({ at: NOW, area: "cmux", what: "cmux: not listed", error: { name, message, stack: `${name}: ${message}\n    at ChildProcess.exithandler (node:child_process:417:12)\n    at Timeout.done (file:///x/dist/squadrantd.js:1:1)` } });
+  it("keeps the id it had when its reason was hidden, so what was settled stays settled", () => {
+    // The ids of f-bc6e338354 and f-f6e2d371f4, from the records as they were reported before.
+    const before = (args: string) => failed("Error", `Command failed: /Applications/cmux.app/Contents/Resources/bin/cmux ${args}\n`);
+    for (const [args, id] of [["workspace list", "f-bc6e338354"], ["tree --workspace", "f-f6e2d371f4"]]) {
+      const old = before(args);
+      old.error!.stack = undefined;
+      old.what = "x";
+      const now = failed("CmuxTimeoutError", `cmux timeout after 15000ms on: ${args}`);
+      expect(faultId(now)).toBe(id);
+    }
   });
 });
 

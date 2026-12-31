@@ -121,7 +121,8 @@ describe("cmux driver", () => {
     it("throws a clean CmuxTimeoutError when execFileSync times out (unwrapped caller)", async () => {
       execFileMock.mockImplementation(() => {
         const err = new Error("cmux hung");
-        (err as NodeJS.ErrnoException).code = "ETIMEDOUT";
+        // As execFile reports its own time limit.
+        Object.assign(err, { killed: true, code: null, signal: "SIGTERM" });
         throw err;
       });
       // sendKey doesn't wrap cmux() in try/catch — the typed error
