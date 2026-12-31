@@ -116,7 +116,10 @@ const DOCUMENT = /\.(md|html?|pdf|docx|xlsx|csv)$/i;
 /** One line for the first document a session writes to a temp folder. An empty marker beside it remembers the session. */
 function tempHint(file: string, session: string): string | undefined {
   if (!DOCUMENT.test(file) || !(TEMP.some((t) => t.test(file)) || file.startsWith(os.tmpdir() + path.sep)) || inRepository(file)) return;
-  fs.writeFileSync(path.join(os.tmpdir(), `squadrant-temp-hint-${session.replace(/[^\w-]/g, "")}`), "", { flag: "wx" }); // there already: throws, so it stays silent
+  try { fs.writeFileSync(path.join(os.tmpdir(), `squadrant-temp-hint-${session.replace(/[^\w-]/g, "")}`), "", { flag: "wx" }); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return; // harmless: this session was told before
+    throw e;
+  }
   return 'Files here get deleted. To keep this one, write it to the path from: squadrant workspace new --kind <kind> --project <project> --title "<title>"';
 }
 
