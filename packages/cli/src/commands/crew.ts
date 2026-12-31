@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { loadConfig, loadProjectOverride, resolveContextBudget, resolveTextInput, stateRoot, resolveControlChannelMode, parseThinkingLevel, THINKING_LEVELS, isBackendMode } from "@squadrant/shared";
+import { loadConfig, loadProjectOverride, resolveContextBudget, resolveTextInput, stateRoot, resolveControlChannelMode, parseThinkingLevel, THINKING_LEVELS, isBackendMode, moduleGuard, toolMarksDir } from "@squadrant/shared";
 import type { PanePlacement, BackendMode, PaneRef } from "@squadrant/shared";
 import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort, globalClaudeHooksInstalled, globalReadHookSignals } from "@squadrant/workspaces";
 import { CapabilityRegistry, createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver, OpencodeHttpChannel, ClaudePeerChannel, movedSession, readClaudeStatus, writeLine, ensureClaudeApiKeyApproved, type EnsureApprovedResult } from "@squadrant/agents";
@@ -95,7 +95,7 @@ export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string
 /** The hooks of a claude crew in its working folder. */
 export function writeCrewHooks(cwd: string): string {
   const globalHooks = globalClaudeHooksInstalled();
-  return writePerCrewSettingsLocal({ projectCwd: cwd, hookCmd: crewHookCmd(), globalHooks, globalReadSignals: globalHooks && globalReadHookSignals() });
+  return writePerCrewSettingsLocal({ projectCwd: cwd, hookCmd: crewHookCmd(), globalHooks, globalReadSignals: globalHooks && globalReadHookSignals(), moduleGuard: moduleGuard(toolMarksDir()) });
 }
 
 /** `opts.originProject` (#1195): a cross-project dispatch records the crew's task

@@ -184,6 +184,8 @@ export interface DaemonContext {
   captainChannelMode?: () => import("../control-channel.js").ControlChannelMode;
   /** #1246: the in-session plugin module route. Absent ⇒ typed path only. */
   plugin?: import("../plugin-control/types.js").PluginRoute;
+  /** t104: a Claude session of this pane started, so its module has to say hello. */
+  expectPluginHello?: (paneKey: string, project: string) => void;
   /** #786: per-agent captain channels (claude peer / opencode http). When absent,
    *  behaviour is exactly as before: `captainChannel` only. */
   captainChannels?: Record<string, import("../control-channel.js").ControlChannel>;

@@ -27,6 +27,7 @@ guided first run — come back here when you need the details.
   - [Effort Dial (Tokenomics)](#effort-dial-tokenomics)
   - [Crew Lifecycle & Delivery](#crew-lifecycle--delivery)
   - [Telegram (Two-Way, opt-in)](#telegram-two-way-opt-in)
+  - [Tool signals](#tool-signals)
   - [Claude plugin control (#1243)](#claude-plugin-control-1243)
   - [Projection (Cross-Agent Config Sync)](#projection-cross-agent-config-sync)
   - [Storage layout: workspace (#983)](#storage-layout-workspace-983)
@@ -502,7 +503,8 @@ The first is the global set, the second a crew's own entries. Both fall back by 
 
 `hook.js` hands any other words to that CLI, which answers them as before. A build without a `hook.js` writes neither form: the global command is node and the CLI, a crew's is the bare one. `squadrant hooks …` and `squadrant crew _hook …` keep working. The commands run the same functions both ways (`runClaudeHook`, `runAgentHook`, `runGateHook`, `runCrewHook`).
 
-- **After a Read** a crew starts one process. The global `PostToolUse` `Read` hook also sends the alive signal, and the crew's own `PostToolUse` entry has the matcher `^(?!Read$)`. With a global set that does not run through `hook.js` the crew's entry keeps the empty matcher and runs after a Read too.
+- **Tool calls.** In a session whose module reports them, a Read, Grep or Glob starts no process of squadrant at all, and Bash and edits start one, for the checks: see [Tool signals](#tool-signals). The rest of this list is what runs without it.
+- **After a Read** a crew then starts one process. The global `PostToolUse` `Read` hook also sends the alive signal, and the crew's own `PostToolUse` entry has the matcher `^(?!Read$)`. With a global set that does not run through `hook.js` the crew's entry keeps the empty matcher and runs after a Read too.
 - **Leftovers.** At its start the daemon removes `crew _hook` handlers from `.claude/settings.local.json` in each registered project's main checkout; everything else in the file stays. It leaves a file it cannot parse, and a checkout for which the daemon still holds a record of a claude crew that was not cancelled: a finished `--shared` crew may keep its session open, and `crew send` continues it without writing its hooks again. Such a checkout is cleaned at the first daemon start after the record is gone (7 days, or 20 newer finished crews of the project). A daemon under an isolated config does not do this.
 
 **Claude crew hooks: one owner per event.** The global `~/.claude/settings.json` set owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
@@ -2313,6 +2315,37 @@ A captain that wants to reuse a crew whose context has grown can compact it firs
 - **Cancel.** `squadrant crew compact <project> <crew> --cancel` drops a queued compact and releases the `crew send` hold (daemon `crew-compact-cancel`); it does nothing if none is queued.
 - **Plugin path (#1245).** When the session's in-session module answers, the daemon hands it the compact instead of typing it; see [Claude plugin control](#claude-plugin-control-1243).
 - **Code:** `packages/core/src/daemon/crew-compact.ts` (daemon), `packages/cli/src/lib/crew-compact.ts` (CLI request + wait).
+
+### Tool signals
+
+A hook that runs on every tool call costs a process each time. Most of them refuse nothing: they say that a crew is alive, keep the captain's busy mark fresh, or look up the project rules for a file that was read. The [module in the session](#claude-plugin-control-1243) does that without a process (`plugin/hooks/register.ts`, `tool-signals.ts`): it posts the start and the end of a tool call to `POST /v1/tool` on the control socket, and the daemon runs the same functions as the hooks (`packages/core/src/plugin-control/tools.ts`). The answer to the end of a Read carries the rules for its file; the module adds them to the result and waits for them one second at most.
+
+**Safety stays in a hook process.** Claude goes on without a module that does not load, so nothing that may refuse a call depends on it. `pre-tool-use` always runs for `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `mcp__squadrant__crew_signal_*`, `CronCreate`, `ScheduleWakeup` (a prompt the session schedules) and `AskUserQuestion` (the captain's open question).
+
+| Hook | For | Leaves at once when the module reports |
+|---|---|---|
+| `PreToolUse` `pre-tool-use` | the tools above | never |
+| `PreToolUse` `tool-start` | every other tool, crews and captains only | yes |
+| `PostToolUse` `post-tool-use` | `Read` | yes |
+| `PostToolUse` `crew _hook` (a crew's own) | `Grep`, `Glob`, `Bash`, `Edit`, `Write`, `NotebookEdit` | yes |
+| `PostToolUse` `crew _hook` (a crew's own) | what the module does not hear | never |
+| `PostToolUseFailure` `tool-failed` / `post-tool-failure` | the module's tools / every other one | yes / never |
+
+The module hears the end of those named built-in tools only. A `tool.call` hook that may match a web fetch, a web search or an MCP tool turns off its running in the background and its live output.
+
+**The mark.** The daemon keeps an empty file for each session whose module reports its tools, `<stateRoot>/plugin-control/tools/<task id or pane key>`. The hooks above look for it in the shell (`moduleGuard`, `packages/shared/src/lib/tool-signals.ts`) and leave before node starts. Without the file they work as they always did, so there is nothing to decide at launch:
+
+- It is written once the daemon heard the start **and** the end of a tool call, not at the hello: a module whose hooks Claude skips never gets one.
+- It is removed when a tool hook of the module fails (until the next hello of a session of that name), within 5 s when `pluginControl` is switched off, at a new hello, and at the start and the stop of the daemon. A module that stopped answering loses it after 30 to 60 s: the daemon first waits for the poll that is open. Until then its signals and rules are missing; the stall limit of a tool is 10 minutes.
+- A swap back to an older build removes the marks too, because that build does not know them.
+
+A Claude session of squadrant that starts and whose module says no hello within 30 s is a fault in Patrol, area `plugin-control`. Not when no session has said one since the daemon started (a Claude from before modules), and not for a `claude` that a session runs itself while its own module answers.
+
+Two rules for a hook in the module that only looks: it has **no `.catch`**, and it is registered after the hooks of the pane threads. When a hook beneath fails, the engine also asks the `.catch` of the hook around it, and a `next(e)` there would drop the other one's refusal. `plugin/tests/tool-signals.test.ts` holds this in Claude's own test host (`claude plugin test plugin`).
+
+A background session has the environment of another one and no module (#1266): its hooks never look for the mark. Rules that arrive after the second a Read waits go with the next Read.
+
+Limits: a `claude` that a crew starts itself has the crew's environment, so its hooks see the crew's mark and stay silent. While the daemon is down, a session with a mark gets no rules after a Read. A session that is no crew, captain or task has no module and no mark, and keeps the rules hook.
 
 ### Claude plugin control (#1243)
 
