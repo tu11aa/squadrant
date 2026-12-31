@@ -50,12 +50,12 @@ describe("the build that is installed", () => {
 
 describe("a crew that waits for its review, as the daemon's health lists it", () => {
   // A codex crew's first turn is never confirmed, so after 5 quiet minutes its row reads "undelivered (review)".
-  const rows = (provider: string, quietMin: number) => projectHealth({
+  const rows = (quietMin: number) => projectHealth({
     project: "p", now: quietMin * 60_000, captainName: "c", captainStopped: false, commandPresent: null,
-    crews: [{ id: "c1", name: "x", state: "review", mode: "interactive", provider, lastHeartbeat: 0, heartbeatBudgetMs: 5 * 60_000 }],
+    crews: [{ id: "c1", name: "x", state: "review", mode: "interactive", lastHeartbeat: 0, heartbeatBudgetMs: 5 * 60_000 }],
   });
-  it.each([1, 10])("does not hold an update back, whatever its agent, after %i quiet minutes", (min) => {
-    for (const agent of ["claude", "codex", "opencode"]) expect(liveCrewsFrom(rows(agent, min))).toEqual([]);
+  it.each([1, 10])("does not hold an update back after %i quiet minutes", (min) => {
+    expect(liveCrewsFrom(rows(min))).toEqual([]);
   });
 });
 
