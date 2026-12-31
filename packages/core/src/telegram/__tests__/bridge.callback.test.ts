@@ -90,6 +90,23 @@ describe("handleCallback — notify", () => {
     expect(h.client.editMessageReplyMarkup).toHaveBeenCalledTimes(1);
   });
 
+  it("a damaged settings file is kept and the topic is told why (#1276)", async () => {
+    const h = makeHarness({
+      id: "c5", from: { id: USER }, data: "n:crew:none",
+      message: { chat: { id: CHAT }, message_id: 1, message_thread_id: 9 },
+    });
+    setTopic(h.stateRoot, "squadrant", 9);
+    const file = path.join(h.configRoot, "projects", "squadrant.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{ damaged");
+    h.bridge.start();
+    await waitFor(() => h.client.answerCallbackQuery.mock.calls.length > 0);
+
+    expect(fs.readFileSync(file, "utf-8")).toBe("{ damaged");
+    expect(h.client.answerCallbackQuery).toHaveBeenCalledWith("c5", "⚠️ not saved");
+    expect(h.client.sendMessage.mock.calls[0]?.[2]).toContain("cannot be parsed");
+  });
+
   it("active tap mutes via live state", async () => {
     const h = makeHarness({
       id: "c4", from: { id: USER }, data: "n:active:off",

@@ -29,6 +29,20 @@ describe("project override file", () => {
   });
 });
 
+describe("a damaged override file (#1276)", () => {
+  it("is left byte-identical by a save, which says why", () => {
+    const file = projectConfigPath("squadrant", root);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const damaged = '{ "effort": "max", }\n';
+    fs.writeFileSync(file, damaged);
+
+    expect(() => saveProjectOverride("squadrant", { effort: "low" }, root))
+      .toThrow(/squadrant\.json cannot be parsed, so nothing was saved: .*JSON/);
+    expect(fs.readFileSync(file, "utf-8")).toBe(damaged);
+    expect(loadProjectOverride("squadrant", root)).toEqual({});
+  });
+});
+
 describe("isolated SQUADRANT_CONFIG", () => {
   afterEach(() => vi.unstubAllEnvs());
 

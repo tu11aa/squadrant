@@ -57,8 +57,19 @@ export function deepMerge<T>(base: T, patch: unknown): T {
 }
 
 export function saveProjectOverride(name: string, patch: ProjectOverrideConfig, root = runtimeDir()): void {
-  const merged = deepMerge(loadProjectOverride(name, root), patch);
   const file = projectConfigPath(name, root);
+  let current: ProjectOverrideConfig = {};
+  try {
+    current = JSON.parse(readConfigFileSync(file)) as ProjectOverrideConfig;
+  } catch (e) {
+    // #1276: only a missing file is empty; saving over any other would lose what is in it
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+      reportDamaged("config", file, e, { project: name });
+      const why = e instanceof SyntaxError ? "parsed" : "read";
+      throw new Error(`${file} cannot be ${why}, so nothing was saved: ${(e as Error).message}. Fix or move the file, then try again.`);
+    }
+  }
+  const merged = deepMerge(current, patch);
   writeConfigFileSync(file, JSON.stringify(merged, null, 2) + "\n");
 }
 
