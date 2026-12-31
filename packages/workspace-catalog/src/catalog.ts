@@ -13,9 +13,12 @@ export interface Ctx { store: Store; kinds: Kinds; roots: Root[]; by: string; no
 export interface Located { root: Root; rel: string; mode: "managed" | "linked"; location: string; }
 
 const inside = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
-/** Resolves symlinks; for a path that does not exist, those of its nearest existing parent. */
+/**
+ * Resolves symlinks and gives the spelling on disk, so one file has one path on a disk that ignores case or the form of an accent
+ * (only the native realpath does). For a path that does not exist, the same for its nearest existing parent.
+ */
 const real = (p: string): string => {
-  try { return fs.realpathSync(p); } catch { /* harmless: a path that is not there yet; its parent is resolved */ return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
+  try { return fs.realpathSync.native(p); } catch { /* harmless: a path that is not there yet; its parent is resolved */ return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
 };
 
 /** A root of kinds.yaml is linked wherever it is: nothing in it is ever on the delete list. */
