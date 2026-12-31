@@ -8,7 +8,8 @@ import type { PaneRef } from "@squadrant/shared";
 export interface AgentDriver {
   dispatch: (rec: any) => Promise<void>;
   reattach: (rec: any) => Promise<void>;
-  say: (taskId: string, text: string) => Promise<void>;
+  /** Resolves when the whole turn is over; `onTaken` runs when the agent accepted the text. */
+  say: (taskId: string, text: string, onTaken?: () => void) => Promise<void>;
   steer: (taskId: string, text: string) => Promise<void>;
   interrupt: (taskId: string) => Promise<void>;
   answer: (taskId: string, payload: unknown) => Promise<void>;
