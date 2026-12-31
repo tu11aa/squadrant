@@ -229,6 +229,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
   const codexAppServerSource = new CodexAppServerSource();
 
   const codexDriver = opts.codexDriver ?? new CodexInteractiveDriver({
+    record: (taskId) => ctx.store.listAll().find((r) => r.id === taskId),
     emit: (ev) => {
       const found = ctx.store.listAll().find((r) => r.id === ev.id);
       if (!found) return;

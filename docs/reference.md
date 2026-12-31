@@ -1976,7 +1976,7 @@ The record of a healing is `<stateRoot>/patrol/heals/<fault>.json`, written only
 | does not build or cannot be installed | tried again after an hour, three times at most; a newer commit is tried at once. A fault `update` |
 | does not answer within 15 s of the restart | the build before is put back, see below |
 
-A crew is live with a sign of life in the last 30 minutes. A claude crew in `review`, which only waits for somebody to look, does not count: nothing runs in it, and on a test install it got, answered and reported on the messages sent after an update that restarted the daemon (30 Dec 2026). A codex or opencode crew in `review` does count: after a restart the daemon attaches a codex thread only when the crew showed life in the last 10 minutes, so a message to one that waited longer is lost, and opencode was not tried. Such a crew counts however long it has been quiet, until it is approved or closed, or the daemon reaps it because its pane is gone.
+A crew is live with a sign of life in the last 30 minutes. One in `review`, which only waits for somebody to look, does not count, whatever its agent: nothing runs in it, its record is on disk and its messages wait in the mailbox. A codex thread ends with the daemon's app-server; the daemon attaches it again at its start when the crew showed life in the last 10 minutes, and otherwise when a message for it arrives. An opencode or claude crew runs in its own pane, which a restart does not touch.
 
 #### Taking a build back
 

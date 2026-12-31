@@ -379,3 +379,26 @@ describe("CodexInteractiveDriver.dispatch", () => {
     expect(events.some((e) => e.type === "task.failed" && /handshake/i.test(e.error))).toBe(true);
   });
 });
+
+describe("CodexInteractiveDriver.say after a restart of the daemon (t115)", () => {
+  const waiting = (state: string) => ({
+    id: "t1", state, cwd: "/tmp/work",
+    attempts: [{ attemptId: "a1", startedAt: 1, lastHeartbeatAt: 1, resumeRef: "TH-9" }],
+  }) as any;
+
+  it("attaches the thread of a crew that waited through it, then sends", async () => {
+    const client = fakeClient();
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+    await drv.say("t1", "one more thing");
+    // The same access it was started with, whatever the user's codex config says by now.
+    expect(client.resumeThread).toHaveBeenCalledWith({ threadId: "TH-9", cwd: "/tmp/work", sandbox: "danger-full-access", approvalPolicy: "never" });
+    expect(client.sendTurn).toHaveBeenCalledWith("TH-9", "one more thing");
+  });
+
+  it("leaves the thread of a finished task alone", async () => {
+    const client = fakeClient();
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("cancelled") });
+    await expect(drv.say("t1", "hello")).rejects.toThrow("no thread for task t1");
+    expect(client.resumeThread).not.toHaveBeenCalled();
+  });
+});

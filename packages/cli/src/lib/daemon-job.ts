@@ -70,21 +70,11 @@ export async function daemonAnswersSoon(ask: () => Promise<unknown> = () => send
   return false;
 }
 
-/**
- * Crews that a restart of the daemon could interrupt. A claude crew that only waits for a review is not one: a restart was
- * tried under it, and it still got its next message. A codex one loses that message once it has waited 10 minutes (the
- * daemon no longer attaches its thread), and no other agent was tried. So those count however long they have been quiet;
- * one whose pane is gone is reaped by the daemon, and then no longer listed.
- */
+/** Crews that a restart of the daemon could interrupt. One that only waits for a review has nothing running: its record is on disk, and its messages wait in the mailbox. A codex thread is attached again when somebody speaks to it. */
 export function liveCrewsFrom(health: ComponentHealth[] | null): string[] {
-  const atRisk = (c: ComponentHealth): boolean => {
-    // "undelivered (review)": the daemon never saw its first turn, as with every codex crew.
-    const waits = c.detail === "review" || c.detail === "undelivered (review)";
-    // A row without an agent comes from an older daemon.
-    if (waits && c.provider && c.provider !== "claude") return true;
-    return (c.state === "alive" || c.state === "stale") && !(c.detail === "review" && c.provider === "claude");
-  };
-  return (health ?? []).filter((c) => c.kind === "crew" && atRisk(c)).map((c) => `${c.project}/${c.ref}`);
+  return (health ?? []).filter((c) => c.kind === "crew" && (c.state === "alive" || c.state === "stale") && c.detail !== "review"
+    // A codex crew's first turn is never confirmed, so after 5 quiet minutes its row reads so.
+    && c.detail !== "undelivered (review)").map((c) => `${c.project}/${c.ref}`);
 }
 
 /** What a restart of the daemon would cut off now; null when it does not answer. */
