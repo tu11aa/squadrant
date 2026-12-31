@@ -398,10 +398,12 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
         const project = resolved.project;
         if (action.dim === "active") {
           setNotify(stateRoot, project, action.val === "on");
-        } else if (action.dim === "cap") {
-          saveProjectOverride(project, { telegram: { notify: { cap: action.val === "on" } } }, configRoot);
         } else {
-          saveProjectOverride(project, { telegram: { notify: { crew: action.val as CrewTier } } }, configRoot);
+          const patch = action.dim === "cap" ? { cap: action.val === "on" } : { crew: action.val as CrewTier };
+          if (!(await saveNotify(project, patch, cq.message.message_thread_id))) {
+            await client.answerCallbackQuery(cq.id, "⚠️ not saved");
+            return;
+          }
         }
         await client.answerCallbackQuery(cq.id, `✅ ${action.dim} = ${action.val}`);
         await editMarkup(chatId, messageId, notifyPanel(resolveLiveNotify(project)));
@@ -446,6 +448,18 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
       } catch {
         /* harmless: answer failed too — already logged; never throw into the poll loop */
       }
+    }
+  }
+
+  /** #1276: a damaged settings file refuses the save. Say why here: a throw would hold the poll offset. */
+  async function saveNotify(project: string, notify: { cap?: boolean; crew?: CrewTier }, threadId: number | undefined): Promise<boolean> {
+    try {
+      saveProjectOverride(project, { telegram: { notify } }, configRoot);
+      return true;
+    } catch (e) {
+      log(`telegram notify not saved project=${project}: ${(e as Error).message}`);
+      await reply(threadId, `⚠️ ${(e as Error).message}`);
+      return false;
     }
   }
 
@@ -615,14 +629,12 @@ export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridg
           await reply(threadId, "crew must be all|alert_only|done_only|none");
           return;
         }
-        saveProjectOverride(resolved.project, { telegram: { notify: { crew: pref.value as never } } }, configRoot);
-      } else {
-        if (pref.value !== "on" && pref.value !== "off") {
-          await reply(threadId, "cap must be on|off");
-          return;
-        }
-        saveProjectOverride(resolved.project, { telegram: { notify: { cap: pref.value === "on" } } }, configRoot);
+      } else if (pref.value !== "on" && pref.value !== "off") {
+        await reply(threadId, "cap must be on|off");
+        return;
       }
+      const patch = pref.dimension === "crew" ? { crew: pref.value as CrewTier } : { cap: pref.value === "on" };
+      if (!(await saveNotify(resolved.project, patch, threadId))) return;
       await reply(threadId, `✅ ${pref.dimension} = ${pref.value}`);
       return;
     }

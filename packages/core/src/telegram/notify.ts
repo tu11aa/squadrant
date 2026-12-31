@@ -39,11 +39,13 @@ export function runTelegramNotifyPref(
   if (dimension === "crew") {
     if (!["all", "alert_only", "done_only", "none"].includes(value))
       return { ok: false, message: "crew must be all|alert_only|done_only|none" };
-    saveProjectOverride(project, { telegram: { notify: { crew: value as any } } }, root);
-    return { ok: true };
+  } else if (value !== "on" && value !== "off") return { ok: false, message: "cap must be on|off" };
+  try {
+    const notify = dimension === "crew" ? { crew: value as any } : { cap: value === "on" };
+    saveProjectOverride(project, { telegram: { notify } }, root);
+  } catch (e) {
+    return { ok: false, message: (e as Error).message }; // harmless: the caller prints it, the save reported it
   }
-  if (value !== "on" && value !== "off") return { ok: false, message: "cap must be on|off" };
-  saveProjectOverride(project, { telegram: { notify: { cap: value === "on" } } }, root);
   return { ok: true };
 }
 
