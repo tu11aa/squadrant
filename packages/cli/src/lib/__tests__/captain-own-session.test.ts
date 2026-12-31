@@ -27,6 +27,13 @@ describe("isChildClaudeHook (#1199)", () => {
     ];
     expect(isChildClaudeHook(10, reader(chain))).toBe(true);
   });
+  it("the shell of a global hook command between claude and node changes nothing", () => {
+    const line = `/bin/sh -c H='/x/squadrant/dist/hook.js'; [ -e "$H" ] || H=; '/n/node' \${H:+"$H"} '/x/squadrant/dist/index.js' hooks claude stop`;
+    const own: ProcInfo[] = [hook, { pid: 9, ppid: 8, command: line }, { pid: 8, ppid: 1, command: "claude" }];
+    expect(isChildClaudeHook(10, reader(own))).toBe(false);
+    const child: ProcInfo[] = [...own.slice(0, 2), { pid: 8, ppid: 7, command: "claude -p hi" }, { pid: 7, ppid: 1, command: "claude" }];
+    expect(isChildClaudeHook(10, reader(child))).toBe(true);
+  });
   it("first launch: needs no tracker or daemon state, so a brand-new captain session is accepted", () => {
     const chain: ProcInfo[] = [hook, { pid: 9, ppid: 8, command: "claude" }, { pid: 8, ppid: 1, command: "-zsh" }];
     expect(isChildClaudeHook(10, reader(chain))).toBe(false);

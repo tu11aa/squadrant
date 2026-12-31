@@ -201,6 +201,7 @@ Seven internal packages in a one-way dependency DAG. All are private (not publis
 **Build outputs** (`pnpm build` via tsup, all internal packages inlined):
 - `dist/index.js` — CLI bin (`squadrant` command), entry: `packages/cli/src/index.ts`
 - `dist/squadrantd.js` — daemon process, entry: `packages/cli/src/daemon-host.ts`
+- `dist/hook.js` — every Claude hook, one self-contained file, entry: `packages/cli/src/hook.ts` ([Hook file](#hook-file))
 
 See the [architecture diagram](diagrams/2026-08-22-squadrant-architecture.html) for a visual overview (7-package DAG, driver seams, lifecycle sources, control/captain channel).
 
@@ -485,7 +486,26 @@ A per-tick pid floor (`kill(pid,0)`) arbitrates when sources disagree; provenanc
 
 **AFK auto-continue (#616).** Claude Code's AFK mode (`CLAUDE_AFK_TIMEOUT_MS` / `CLAUDE_AFK_COUNTDOWN_MS`) auto-resolves `AskUserQuestion` prompts with a synthetic no-answer after an idle timeout. squadrant never enables this itself; it is opt-in per machine via the [`defaults.claudeEnv`](#config) overlay (#615). Approval-class prompts are guarded by a safe-option-only clause in the captain/crew templates: if a question resolves without a human answer, treat it as *not* approval and take only the safe, reversible option (or none). We do not disable AFK outright because it defuses the modal-induced "delivery stuck" precondition of [#590](https://github.com/tu11aa/squadrant/issues/590) — a modal self-clears long before the stuck threshold fires. The real fix for answering while away is remote answer via Telegram ([#486](https://github.com/tu11aa/squadrant/issues/486)).
 
-**Claude crew hooks: one owner per event.** The global `~/.claude/settings.json` set owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`squadrant crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
+#### Hook file
+
+A hook runs on every tool call, and loading the whole CLI costs about 120 ms of CPU each time. Every Claude hook therefore runs from `dist/hook.js` (about 30 ms): one file with every npm package in it, no `commander`, at most 850 KB (a test holds it). The command in a settings file is
+
+```
+H='<dist/hook.js>'; [ -e "$H" ] || H=; '<node>' ${H:+"$H"} '<dist/index.js>' hooks|gate claude <sub>
+[ -e '<dist/hook.js>' ] && exec '<node>' '<dist/hook.js>' '<dist/index.js>' crew _hook <event>; squadrant crew _hook <event>
+```
+
+The first is the global set, the second a crew's own entries. Both fall back by themselves, in the shell, when `hook.js` is gone (a swap back to an older build, or a downgrade by hand), so no safety check goes silent before the settings are rewritten:
+
+- **Global (`hooks|gate`):** node runs the CLI alone. The command still ends in `…/dist/index.js' hooks|gate claude <sub>`, so a build from before this file knows the entry as its own and replaces it: no double hooks.
+- **Crew (`crew _hook`):** the bare `squadrant` from `PATH` runs, also when the package moved (pnpm and yarn have the version in the path). An older build finds `squadrant crew _hook <event>` in the command and adds no second entry at a spawn or resume. Where it writes its global set beside an entry from a full per-crew set, one event is reported twice: an extra alive signal, harmless.
+
+`hook.js` hands any other words to that CLI, which answers them as before. A build without a `hook.js` writes neither form: the global command is node and the CLI, a crew's is the bare one. `squadrant hooks …` and `squadrant crew _hook …` keep working. The commands run the same functions both ways (`runClaudeHook`, `runAgentHook`, `runGateHook`, `runCrewHook`).
+
+- **After a Read** a crew starts one process. The global `PostToolUse` `Read` hook also sends the alive signal, and the crew's own `PostToolUse` entry has the matcher `^(?!Read$)`. With a global set that does not run through `hook.js` the crew's entry keeps the empty matcher and runs after a Read too.
+- **Leftovers.** At its start the daemon removes `crew _hook` handlers from `.claude/settings.local.json` in each registered project's main checkout; everything else in the file stays. It leaves a file it cannot parse, and a checkout for which the daemon still holds a record of a claude crew that was not cancelled: a finished `--shared` crew may keep its session open, and `crew send` continues it without writing its hooks again. Such a checkout is cleaned at the first daemon start after the record is gone (7 days, or 20 newer finished crews of the project). A daemon under an isolated config does not do this.
+
+**Claude crew hooks: one owner per event.** The global `~/.claude/settings.json` set owns every lifecycle event. A claude crew spawn writes only `PostToolUse` and `SubagentStop` (`crew _hook`) into `<cwd>/.claude/settings.local.json`, the two the global set does not report, and removes duplicates an earlier spawn left there. When `globalClaudeHooksInstalled()` is false (file missing or unreadable, a lifecycle hook missing, or `disableAllHooks`) the crew gets the full per-crew set. `crew _hook` keeps working for existing worktrees. Hook invocations (`hooks`, `gate`, `crew _hook`) skip the CLI's startup steps: no runtime sync, no config write, no daemon reconcile.
 
 ### Session activity (#1178)
 

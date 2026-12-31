@@ -9,7 +9,6 @@ import { readFileSync, statSync, existsSync } from "node:fs";
 import { buildContext, tickKnowledgeSchedule, maybeRunProfileBridge, bootProfileBridge } from "@squadrant/core";
 import { createAttach } from "@squadrant/core";
 import { startDaemon } from "@squadrant/core";
-import { shellQuote } from "@squadrant/core";
 import { isDaemonSocketLive } from "@squadrant/core";
 import { captainTranscriptPath } from "./lib/captain-context.js";
 import { resendFirstTurnViaModule } from "./lib/first-turn-resend.js";
@@ -40,6 +39,8 @@ import { loadConfigOrLastGood } from "@squadrant/core";
 import { createCmuxDriver } from "@squadrant/workspaces";
 import { createCmuxNotifier, NotifierRegistry } from "@squadrant/workspaces";
 import { resolveHookTask } from "./lib/cmux-hook-attribution.js";
+import { hookCliCmd } from "./lib/hook-command.js";
+import { removeCrewHookLeftoversAtStart } from "./lib/crew-hook-leftovers.js";
 import { maybeBroadcastDaemonRestart } from "./lib/daemon-restart-broadcast.js";
 import { runDaemonUpdateCheck, UPDATE_TICK_MS } from "./lib/daemon-update-notice.js";
 import { createWorkspaceTick } from "./lib/workspace-tick.js";
@@ -331,7 +332,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     hookInstall: {
       // #872: absolute node + CLI paths — Claude runs hooks via /bin/sh with its
       // own PATH, which often lacks a version-managed Node's global bin.
-      cliCmd: `${shellQuote(process.execPath)} ${shellQuote(CLI_BIN)}`,
+      cliCmd: hookCliCmd(dirname(CLI_BIN)),
       claudeEnv: loadConfigOrLastGood().defaults.claudeEnv,
       // #P6 (§15#5): only an explicit gate mode "on" lets squadrant remove a
       // foreign auto-gate PermissionRequest handler; auto/absent leaves it alone.
@@ -548,6 +549,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
     // the projected squadrant skills on boot so a version update is reflected
     // before any opencode captain/crew session starts and scans for skills.
     // #1046: global, so production-only — an isolated daemon leaves it alone.
+    removeCrewHookLeftoversAtStart(() => store.listAll(), log);
     if (!isolatedConfigDir()) {
       try { syncShippedOpencodeSkills({ pkgRoot: join(dirname(SELF_PATH), "..") }); }
       catch (e) { log(`opencode skills sync failed: ${(e as Error).message}`); }

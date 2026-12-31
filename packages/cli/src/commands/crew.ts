@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { loadConfig, loadProjectOverride, resolveContextBudget, resolveTextInput, stateRoot, resolveControlChannelMode, parseThinkingLevel, THINKING_LEVELS, isBackendMode } from "@squadrant/shared";
 import type { PanePlacement, BackendMode, PaneRef } from "@squadrant/shared";
-import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort, globalClaudeHooksInstalled } from "@squadrant/workspaces";
+import { createCmuxDriver, RuntimeRegistry, resolveCaptainWorkspace, sendFirstTurnWhenReady, confirmedSendToPane, paneHasOpenModal, readModalOptions, getFreePort, globalClaudeHooksInstalled, globalReadHookSignals } from "@squadrant/workspaces";
 import { CapabilityRegistry, createClaudeDriver, createCodexDriver, createGeminiDriver, createOpencodeDriver, OpencodeHttpChannel, ClaudePeerChannel, movedSession, readClaudeStatus, writeLine, ensureClaudeApiKeyApproved, type EnsureApprovedResult } from "@squadrant/agents";
 import { connect as netConnect } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -44,6 +44,7 @@ import { tailLines } from "./crew-output.js";
 import { checkCrewSend, crewTokens } from "../lib/crew-context-hint.js";
 import { requestCrewCompact, cancelCrewCompact, crewCompactCancelLine, waitForCrewCompact } from "../lib/crew-compact.js";
 import { writePerCrewSettingsLocal, writePerCrewOpencodeConfig, writeRouterSettings, readGlobalOpencodeModel } from "../lib/per-crew-settings.js";
+import { crewHookCmd } from "../lib/hook-command.js";
 import { isBlockedFallback, anthropicFallbackMessage } from "../lib/model-guard.js";
 import { commandExists } from "./doctor.js";
 import { claudeSessionRuns } from "../lib/planner-host.js";
@@ -90,6 +91,12 @@ export async function fetchRouterCredentials(
 /** #1298: a task's crew carries the task id in its name, so its tab and its session say which task it is. */
 export const crewNameFor = (t: Pick<PlannerTask, "id" | "title">, given?: string): string =>
   !given ? sessionName(t.id, t.title) : given === t.id || given.startsWith(`${t.id}-`) ? given : `${t.id}-${given}`;
+
+/** The hooks of a claude crew in its working folder. */
+export function writeCrewHooks(cwd: string): string {
+  const globalHooks = globalClaudeHooksInstalled();
+  return writePerCrewSettingsLocal({ projectCwd: cwd, hookCmd: crewHookCmd(), globalHooks, globalReadSignals: globalHooks && globalReadHookSignals() });
+}
 
 /** `opts.originProject` (#1195): a cross-project dispatch records the crew's task
  *  under the origin so its outcome reports back there; the result carries that record. */
@@ -152,7 +159,7 @@ async function spawnCrew(
       dispatched = (await squadrantdCall(req)) as TaskRecord;
       return dispatched;
     },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
+    writeSettingsLocal: writeCrewHooks,
     writeOpencodeConfig: writePerCrewOpencodeConfig,
     writeRouterSettings,
     sendFirstTurn: (pane, firstTurn, preLaunchScreen, opts) =>
@@ -236,7 +243,7 @@ export async function runCrewResume(
       // Before the launch: stopped after it, a crew would be at work while its card still says done.
       if (opts.message && event.type === "task.reopened") await noteCaptainSent(p, event.id, opts.message);
     },
-    writeSettingsLocal: (cwd) => writePerCrewSettingsLocal({ projectCwd: cwd, globalHooks: globalClaudeHooksInstalled() }),
+    writeSettingsLocal: writeCrewHooks,
     writeRouterSettings,
     routerCredentials: (o) => fetchRouterCredentials(o.project, o.backend, { call: squadrantdCall }),
     watchClaudeBoot: (o) => watchClaudeCrewBoot(runtime, o),

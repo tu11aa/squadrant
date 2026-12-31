@@ -99,43 +99,76 @@ function installHookEntry(hooks: Record<string, unknown>, event: string, matcher
 }
 
 // The global set (~/.claude/settings.json) owns every lifecycle event except these: it has no SubagentStop, and
-// its PostToolUse entry is Read-only and reports no liveness.
+// its PostToolUse entry is for Read only.
 const CREW_ONLY_EVENTS: readonly string[] = ["PostToolUse", "SubagentStop"];
+/** Every tool but Read. */
+const NOT_READ = "^(?!Read$)";
 
-/** Drop `${hookCmd} <event>` handlers (an earlier spawn's) for events the global set owns. */
-function removeGloballyOwnedHandlers(hooks: Record<string, unknown>, hookCmd: string): void {
-  const owned = new Set([...EVENTS, ...MATCHED_EVENTS.map(([ev]) => ev)]
-    .filter((ev) => !CREW_ONLY_EVENTS.includes(ev)).map((ev) => `${hookCmd} ${ev}`));
+/**
+ * A crew hook as squadrant writes it or wrote it: `squadrant crew _hook <event>`, node and the CLI (with or without
+ * dist/hook.js), or `[ -e <hook.js> ] && exec …; squadrant crew _hook <event>`.
+ */
+const CREW_HOOK_COMMAND = /(?:^(?:squadrant|cockpit)|dist\/index\.js'?|^\[ -e .*dist\/index\.js'? crew _hook \S+; squadrant) crew _hook (\S+)$/;
+
+/** The event a crew hook of ours is for; undefined for every other command. */
+export function crewHookEvent(command: unknown): string | undefined {
+  return typeof command === "string" ? CREW_HOOK_COMMAND.exec(command)?.[1] : undefined;
+}
+
+/**
+ * Takes every handler that `drop` says out of `hooks`. Entries and events that this empties go with it.
+ * Returns how many handlers went.
+ */
+export function removeHookHandlers(hooks: Record<string, unknown>, drop: (command: unknown, event: string) => boolean): number {
+  let removed = 0;
   for (const [event, entries] of Object.entries(hooks)) {
     if (!Array.isArray(entries)) continue;
+    const before = removed;
     const kept = entries.flatMap((m: any) => {
       if (!Array.isArray(m?.hooks)) return [m];
-      const rest = m.hooks.filter((h: any) => !owned.has(h?.command));
+      const rest = m.hooks.filter((h: any) => !drop(h?.command, event));
+      removed += m.hooks.length - rest.length;
       if (rest.length === m.hooks.length) return [m];
       return rest.length ? [{ ...m, hooks: rest }] : [];
     });
+    if (removed === before) continue;
     if (kept.length) hooks[event] = kept;
     else delete hooks[event];
   }
+  return removed;
 }
+
+/** What a crew hook runs: the start of the command (the event goes after it), or the whole command for an event. */
+export type CrewHookCmd = string | ((event: string) => string);
 
 /**
  * Pure, idempotent merge of squadrant hooks into a Claude settings object. With `globalHooks` the global set is
  * installed, so only the events it lacks are written; without it this is the crew's whole lifecycle bridge.
+ * `globalReadSignals`: the global Read hook sends the alive signal, so the crew's PostToolUse leaves out Read.
+ * What an earlier spawn wrote, in either form of the command, is replaced.
  */
-export function mergeClaudeHooks(settings: any, hookCmd: string, opts: { globalHooks?: boolean } = {}): any {
+export function mergeClaudeHooks(settings: any, hookCmd: CrewHookCmd, opts: { globalHooks?: boolean; globalReadSignals?: boolean } = {}): any {
+  const commandFor = typeof hookCmd === "string" ? (event: string) => `${hookCmd} ${event}` : hookCmd;
   const next = structuredClone(settings ?? {});
   next.hooks ??= {};
+  // Gone: the global set's events, the other form of the command, and PostToolUse, whose matcher may change.
+  removeHookHandlers(next.hooks, (command, event) => {
+    const wanted = command === commandFor(event);
+    if (!wanted && crewHookEvent(command) !== event) return false;
+    return !wanted || event === "PostToolUse" || (opts.globalHooks === true && !CREW_ONLY_EVENTS.includes(event));
+  });
   if (opts.globalHooks) {
-    removeGloballyOwnedHandlers(next.hooks, hookCmd);
-    for (const ev of CREW_ONLY_EVENTS) installHookEntry(next.hooks, ev, "", `${hookCmd} ${ev}`);
+    for (const ev of CREW_ONLY_EVENTS) {
+      const matcher = ev === "PostToolUse" && opts.globalReadSignals ? NOT_READ : "";
+      installHookEntry(next.hooks, ev, matcher, commandFor(ev));
+    }
     return next;
   }
   for (const ev of EVENTS) {
-    installHookEntry(next.hooks, ev, "", `${hookCmd} ${ev}`);
+    installHookEntry(next.hooks, ev, "", commandFor(ev));
   }
   for (const [ev, matcher] of MATCHED_EVENTS) {
-    installHookEntry(next.hooks, ev, matcher, `${hookCmd} ${ev}`);
+    installHookEntry(next.hooks, ev, matcher, commandFor(ev));
   }
   return next;
 }
