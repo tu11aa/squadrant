@@ -7,7 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { slotRoleOf } from "../daemon-config.js";
 import type { ControlEvent, CrewTier, NotifyConfig, SlotRole, TelegramConfig } from "@squadrant/shared";
-import { reportFault, resolveNotify, loadProjectOverride, saveProjectOverride, loadConfig } from "@squadrant/shared";
+import { reportFault, resolveNotify, loadProjectOverride, saveProjectOverride, loadConfig, runtimeDir } from "@squadrant/shared";
 import { TelegramApiError, type TelegramClient } from "./client.js";
 import { isAuthorized, isControlEnabled } from "./auth.js";
 import { parseCommand, stripBotMention } from "./commands.js";
@@ -101,7 +101,7 @@ export interface TelegramBridge {
 export interface TelegramBridgeOptions {
   cfg: TelegramConfig;
   stateRoot: string;
-  /** Root for per-project override files. Defaults to ~/.config/squadrant. */
+  /** Root for per-project override files. Defaults to the folder of SQUADRANT_CONFIG when isolated, else ~/.config/squadrant. */
   configRoot?: string;
   client: TelegramClient;
   appendCaptainMessage: (a: { stateRoot: string; project: string; text: string; source: "telegram" | "daemon" | "cli"; from?: string }) => Promise<void | number>;
@@ -296,7 +296,7 @@ export function notifyToggle(text: string): boolean | null {
 export function createTelegramBridge(opts: TelegramBridgeOptions): TelegramBridge {
   const { cfg, stateRoot, client, appendCaptainMessage, log, ensureCaptainAlive, runCommand, sendReply } = opts;
   const lifecycle = opts.lifecycle;
-  const configRoot = opts.configRoot ?? path.join(os.homedir(), ".config", "squadrant");
+  const configRoot = opts.configRoot ?? runtimeDir();
   const pollMs = cfg.pollMs ?? 1000;
   const schedule = opts.schedule ?? defaultSchedule;
   // Same token resolution as the daemon host: a config token, else the env fallback.

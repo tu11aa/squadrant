@@ -2,12 +2,12 @@
 // knowledge. Resolved as built-in → global config.json → projects/<name>.json.
 // See docs/superpowers/specs/2026-06-23-per-project-layered-config-design.md.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { ModelRoutingConfig, ContextBudget, VerifyGatePolicy } from "./config.js";
 import { DEFAULT_CONTEXT_BUDGET } from "./config.js";
 import { readConfigFileSync, writeConfigFileSync } from "./lib/config-io.js";
 import { reportDamaged } from "./patrol.js";
+import { runtimeDir } from "./lib/state-paths.js";
 
 export type CrewTier = "all" | "alert_only" | "done_only" | "none";
 
@@ -33,15 +33,11 @@ export interface ProjectOverrideConfig {
   reactor?: { enabled?: boolean; subscribe?: Record<string, string[]> };
 }
 
-function defaultRoot(): string {
-  return path.join(os.homedir(), ".config", "squadrant");
-}
-
-export function projectConfigPath(name: string, root = defaultRoot()): string {
+export function projectConfigPath(name: string, root = runtimeDir()): string {
   return path.join(root, "projects", `${name}.json`);
 }
 
-export function loadProjectOverride(name: string, root = defaultRoot()): ProjectOverrideConfig {
+export function loadProjectOverride(name: string, root = runtimeDir()): ProjectOverrideConfig {
   try {
     return JSON.parse(readConfigFileSync(projectConfigPath(name, root))) as ProjectOverrideConfig;
   } catch (e) {
@@ -60,7 +56,7 @@ export function deepMerge<T>(base: T, patch: unknown): T {
   return out as T;
 }
 
-export function saveProjectOverride(name: string, patch: ProjectOverrideConfig, root = defaultRoot()): void {
+export function saveProjectOverride(name: string, patch: ProjectOverrideConfig, root = runtimeDir()): void {
   const merged = deepMerge(loadProjectOverride(name, root), patch);
   const file = projectConfigPath(name, root);
   writeConfigFileSync(file, JSON.stringify(merged, null, 2) + "\n");
