@@ -79,9 +79,9 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     dropLeftOut(ctx, live.filter((i) => mine(i) && !gone.includes(i)));
     n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
     foldIntoFolders(ctx, live.filter((i) => mine(i) && !gone.includes(i)), seen);
-    // An unsorted item the current rules cover another way (its folder was opened, or a folder now holds it).
+    // An unsorted folder the current rules opened: what is in it has its own entries now.
     for (const i of live) {
-      if (!i.inbox || !mine(i) || gone.includes(i) || !(opened.has(i.location) || seenParent(i.location, seen))) continue;
+      if (!i.inbox || !mine(i) || gone.includes(i) || !opened.has(i.location)) continue;
       ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "the rules now cover these files with other items; nothing was removed from disk" });
     }
 
@@ -159,17 +159,17 @@ function dropLeftOut(ctx: Ctx, unseen: Item[]): void {
 
 /**
  * A folder that is one document takes over the entries of what is in it. Each old entry stays in the database with its
- * title, notes, kind and history, and both sides say where it went. Unsorted ones are left to the general rule.
- * One that is never on the delete list stays beside a folder that can be: sweep keeps a folder that holds it.
+ * title, notes, kind and history, and both sides say where it went.
+ * One with a kind that is never on the delete list stays beside a folder that can be: sweep keeps a folder that holds it.
  */
 function foldIntoFolders(ctx: Ctx, items: Item[], seen: Map<string, Seen>): void {
   for (const { id } of items) {
     const i = ctx.store.get(id)!;
-    const parent = i.status === "deleted" || i.inbox ? undefined : seenParent(i.location, seen);
-    if (!parent || locate(ctx, i.location)?.root !== parent.root) continue;
+    const parent = i.status === "deleted" ? undefined : seenParent(i.location, seen);
+    if (!parent) continue;
     const folder = ctx.store.byLocation(parent.location)!;
-    if (deletesAt(folder, ctx.kinds) && !deletesAt(i, ctx.kinds)) continue;
-    ctx.store.update(i.id, { status: "deleted" }, "deleted", ctx.by, { reason: "its folder is one document now; nothing was removed from disk", into: folder.id });
+    if (!i.inbox && (locate(ctx, i.location)?.root !== parent.root || (deletesAt(folder, ctx.kinds) && !deletesAt(i, ctx.kinds)))) continue;
+    ctx.store.update(i.id, { status: "deleted", inbox: false }, "deleted", ctx.by, { reason: "its folder is one document now; nothing was removed from disk", into: folder.id });
     ctx.store.update(folder.id, {}, "updated", ctx.by, { folded: i.id, title: i.title, kind: i.kind });
   }
 }

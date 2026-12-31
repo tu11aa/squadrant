@@ -159,6 +159,36 @@ export function innerDocuments(ctx: Pick<Ctx, "store">, i: Item): Inner {
   try { return innerOf(listFiles(i.location)); } catch { /* harmless: the folder is gone since the last scan */ return { files: [], total: 0 }; }
 }
 
+/**
+ * The entries each folder took over (scan.ts, foldIntoFolders), as they would be today, with the path of their file in the folder.
+ * Not those that were an old version or expired by then: a search left them out before, too.
+ */
+export function foldedFiles(ctx: Pick<Ctx, "store">): Map<string, { file: string; item: Item }[]> {
+  const folds = new Map<string, CatalogEvent>(), moves = new Map<string, CatalogEvent[]>(), out = new Map<string, { file: string; item: Item }[]>();
+  const past = new Set<string>();
+  for (const e of ctx.store.events()) {
+    if (e.type === "superseded" || e.type === "expired") past.add(e.item);
+    else if (e.detail.restored) past.delete(e.item);
+    else if (e.type === "deleted" && typeof e.detail.into === "string") folds.set(e.item, e);
+    else if (e.type === "moved" && typeof e.detail.from === "string") moves.set(e.item, [...(moves.get(e.item) ?? []), e]);
+  }
+  for (const [id, first] of folds) {
+    if (past.has(id)) continue;
+    const item = ctx.store.get(id)!;
+    let folder = item, location = item.location;
+    // The folder may have moved since, and a larger one may have taken it over in turn.
+    for (let fold: CatalogEvent | undefined = first; fold; fold = folds.get(folder.id)) {
+      const { seq, detail } = fold;
+      folder = ctx.store.get(detail.into as string)!;
+      const then = (moves.get(folder.id)?.find((m) => m.seq > seq)?.detail.from as string | undefined) ?? folder.location;
+      location = path.join(folder.location, path.relative(then, location));
+    }
+    if (!fs.existsSync(location)) continue;
+    out.set(folder.id, [...(out.get(folder.id) ?? []), { file: path.relative(folder.location, location), item: { ...item, location, project: folder.project } }]);
+  }
+  return out;
+}
+
 /** Registers a file, folder or URL, or updates the item already there. A path inside a folder item means that folder. */
 export function addItem(ctx: Ctx, target: string, o: AddOptions = {}): Item {
   if (o.kind !== undefined) checkKind(ctx.kinds, o.kind);
@@ -256,21 +286,28 @@ const norm = (s: string) => s.normalize("NFC").toLowerCase();
 const TEXT_EXT = new Set([".md", ".html", ".txt", ".json", ".csv", ".yaml"]);
 const BODY_MAX = 2 * 1024 * 1024;
 
-/** inner: for a folder item found by documents in it, which ones. */
+/** inner: for a folder item found by documents in it, which ones: by their names, or by the entries they had before the folder was one document. */
 export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project?: string; feature?: string; all?: boolean; body?: boolean } = {}):
   { items: Item[]; inner: Record<string, string[]>; hidden: { superseded: number; expired: number; missing: number } } {
   const want = words.map(norm);
   const has = (text: string) => { const t = norm(text); return want.every((x) => t.includes(x)); };
+  const fits = (i: Item) => (o.kind === undefined || i.kind === o.kind) && (o.project === undefined || i.project === o.project || alsoOf(i).includes(o.project))
+    && (o.feature === undefined || featuresOf(ctx.kinds, i).includes(o.feature));
+  const fieldsOf = (i: Item) => [i.title, i.location, i.kind, i.project, ...Object.values(i.meta)].join("\n");
+  const folded = foldedFiles(ctx);
   const inner: Record<string, string[]> = {};
   const matches = (i: Item) => {
-    const fields = [i.title, i.location, i.kind, i.project, ...Object.values(i.meta)].join("\n");
-    if (has(fields)) return true;
+    const fields = fieldsOf(i), fit = fits(i);
+    if (fit && has(fields)) return true;
     if (i.missing || i.status === "deleted") return false;
     if (i.unit === "folder") {
-      const hits = innerDocuments(ctx, i).files.filter((f) => has(fields + "\n" + f));
+      const byName = fit ? innerDocuments(ctx, i).files.filter((f) => has(fields + "\n" + f)) : [];
+      const byEntry = (folded.get(i.id) ?? []).filter((f) => (fit || fits(f.item)) && has(fields + "\n" + fieldsOf(f.item))).map((f) => f.file);
+      const hits = [...new Set([...byName, ...byEntry])];
       if (hits.length) inner[i.id] = hits;
       return hits.length > 0;
     }
+    if (!fit) return false;
     try {
       return Boolean(o.body) && i.unit === "file" && i.status === "current" && (i.size ?? 0) <= BODY_MAX
         && TEXT_EXT.has(path.extname(i.location).toLowerCase()) && has(fs.readFileSync(i.location, "utf8"));
@@ -285,9 +322,8 @@ export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project
   const movedHere = (i: Item) => i.mode !== "url" && (cameFrom.has(i.id) || (now !== null && inside(i.location, now)));
   const items: Item[] = [];
   const hidden = { superseded: 0, expired: 0, missing: 0 };
-  for (const i of ctx.store.list({ kind: o.kind })) {
-    if (o.project !== undefined && i.project !== o.project && !alsoOf(i).includes(o.project)) continue;
-    if ((o.feature !== undefined && !featuresOf(ctx.kinds, i).includes(o.feature)) || !(matches(i) || movedHere(i))) continue;
+  for (const i of ctx.store.list()) {
+    if (!matches(i) && !(fits(i) && movedHere(i))) continue;
     if (o.all || (i.status === "current" && !i.missing)) items.push(i);
     else if (i.missing) hidden.missing++;
     else if (i.status !== "deleted" && i.status !== "current") hidden[i.status]++;

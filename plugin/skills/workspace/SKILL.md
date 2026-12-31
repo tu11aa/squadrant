@@ -38,7 +38,7 @@ squadrant workspace find check --project demo --kind report --feature order-list
 squadrant workspace show <id>                  # details, versions, history
 ```
 
-A folder that is one document is searched by the names of the documents in it too. A path from before a move still finds its document.
+A folder that is one document is searched by the names of the documents in it too, and by the titles and notes they had before the folder became one document. A path from before a move still finds its document.
 
 ## 2. How to save a document
 
