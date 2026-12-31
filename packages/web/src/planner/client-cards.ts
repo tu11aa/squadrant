@@ -7,7 +7,7 @@ import { REPORT_SCRIPT } from "./client-report.js";
 export const CARD_SCRIPT = String.raw`
 var ICONS={
  shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',up:'<path d="M6 14l6-6 6 6"/>',down:'<path d="M6 10l6 6 6-6"/>',
- flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
+ layers:'<path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/>',flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',sys:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>',
  funnel:'<path d="M4 6h16M7 12h10M10 18h4"/>',plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
  inbox:'<path d="M4 13l2-8h12l2 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',pen:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',play:'<path d="M7 5l12 7-12 7z"/>',hand:'<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16v.01"/>',check:'<path d="M5 12l5 5 9-10"/>',
  merge:'<path d="M6 4v5a5 5 0 0 0 5 5h7M6 20v-3M15 10l4 4-4 4"/>',
@@ -44,6 +44,9 @@ function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOl
 function finBox(c){return c.finished&&!ended(c)&&!going(c)&&!c.more;}
 /** Patrol made this card for a fault: the badge opens it there. */
 function faultB(c){return c.fault?'<a href="#" class="b k patrol" data-openf="'+esc(c.fault.id)+'" title="Patrol made this card for the fault '+esc(c.fault.id)+'. Open the fault">'+ic('shield',12)+'Patrol'+(c.fault.attempt>1?' · second attempt':'')+'</a>':'';}
+/** t94: its branch starts from the branch of a card whose pull request is not merged. */
+function cardBelow(c){var u=c.stack&&!c.stack.squash&&M.by[c.project+'/'+c.stack.on];return u&&!(u.pr&&u.pr.state==='merged')?u:null;}
+function stackB(c){var u=cardBelow(c);return u?'<a href="#" class="b k rel" style="--c:var(--f-plans)" data-openc="'+esc(keyOf(u))+'" title="Its branch starts from the one of '+esc(u.id+' '+u.title)+', which is not merged yet. It goes into '+esc(c.stack.into||'the base branch')+' after that one">'+ic('layers',12)+'on '+esc(u.id)+(u.pr&&u.pr.number?' · #'+u.pr.number:'')+'</a>':'';}
 function badges(c){var o=faultB(c)+'<span class="b p" style="--c:'+colour(c.project)+'">'+esc(c.project)+'</span>',g=goalOf(M,c),today=M.board.today;
  if(g)o+='<span class="b p" style="--c:'+hz(g)[2]+'" title="Goal '+esc(g.id+': '+g.text)+'">'+ic('target',12)+gnum(g)+esc(g.text.length>19?g.text.slice(0,18)+'…':g.text)+'</span>';
  if(phaseOf(M,c))o+='<span class="stp" title="Its place in the plan of the goal">phase '+phaseOf(M,c)+'</span>';
@@ -53,6 +56,7 @@ function badges(c){var o=faultB(c)+'<span class="b p" style="--c:'+colour(c.proj
  o+=ticketsHtml(c);
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+(c.pr.draft?' draft':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+(c.pr.draft?'draft':esc(c.pr.state))+(u?'</a>':'</span>');}
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
+ o+=stackB(c);
  if(!finBox(c))o+=liveB(c);
  if(!c.fixing)o+=reviewB(c);
  if(c.followUp&&c.followUp.goal!==c.goalId){var fg=goalById(M,M.scope[c.project],c.followUp.goal);o+='<span class="b warn" title="Left open by the work of '+esc(fg?fg.id+': '+fg.text:c.followUp.of)+'">'+ic('flag',12)+'follow-up'+(fg?' of '+esc(fg.id):'')+'</span>';}
@@ -108,6 +112,7 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
  var fx=c.fixing;
  if(!c.more&&!ended(c)&&c.review&&(fx&&!c.finished&&fx.review||w&&w.kind==='workflow'&&(c.finishing||{steps:[]}).steps.some(function(s){return s.blockers;})))o+=reviewBox(c,where);
+ else if(fx&&fx.below&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('layers',13)+'Changed below this card</div><p>'+esc(fx.step)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and takes it in')+'</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. It is done again after this.</p>':'')+'</div>';
  else if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
@@ -185,9 +190,10 @@ function colHtml(k){var id=k[0],o={goal:S.goal,fresh:S.fresh,q:S.q.trim()},list=
 
 var PHASE={through:'finished',running:'in work',ready:'can start',waits:'waits for the phase before it'};
 /** The plan of a goal: a mark per phase, and the button that starts the one that is ready. */
+function heldHtml(g){return g.phases.map(function(p){return p.held?'<div class="q"><p>'+ic('layers',13)+' '+esc(p.held)+'</p></div>':'';}).join('');}
 function phasesHtml(g){if(g.state!=='open'||!g.phases)return '';var go=runsItself(g)?undefined:g.phases.filter(function(p){return p.state==='ready';})[0],n=go?go.cards.filter(function(c){return c.startable;}).length:0;
  return '<div class="phs">'+g.phases.map(function(p){var d=p.cards.filter(function(c){return c.through;}).length;
-  return '<span class="ph '+p.state+'" title="Phase '+p.n+', '+PHASE[p.state]+': '+esc(p.cards.map(function(c){return c.title+(c.through?' ✓':'');}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>'+
+  return '<span class="ph '+p.state+'" title="Phase '+p.n+', '+(p.held&&p.state==='waits'?'cannot start yet':PHASE[p.state])+': '+esc(p.cards.map(function(c){return c.title+(c.through?' ✓':'');}).join(', '))+'"><b>'+p.n+'</b>'+(p.state==='through'?ic('check',11):'')+(d&&p.state!=='through'?d+'/':'')+p.cards.length+'</span>';}).join('')+'</div>'+heldHtml(g)+
   (go?'<div class="ga"><button type="button" class="btn sm pri" data-gact="start" data-g="'+esc(goalKey(g))+'">'+ic('play',12)+'Start phase '+go.n+' · '+n+(n===1?' card':' cards')+'</button></div>':'');}
 /** t57: the three facts about its work, for the operator who marks it reached. */
 function whereHtml(g){var w=g.state==='open'&&g.run&&g.run.where;if(!w)return '';
@@ -248,6 +254,7 @@ function drawerHtml(c){var L=lamp(c),k=keyOf(c),full=S.full[k],kids=kidsOf(M,c),
   (c.mergedInto?'<dt>Merged into</dt><dd><a href="#" data-openc="'+esc(c.project+'/'+c.mergedInto)+'">'+esc(c.mergedInto+(M.by[c.project+'/'+c.mergedInto]?' '+M.by[c.project+'/'+c.mergedInto].title:''))+'</a></dd>':'')+
   (c.tickets?'<dt>'+(c.tickets.length>1?'Tickets':'Ticket')+'</dt><dd>'+c.tickets.map(function(t){return '<a target="_blank" rel="noreferrer" href="'+esc(t.url)+'">'+esc(t.title?t.key+' '+t.title:t.url)+'</a>'+(t.state?' <span class="lbl">'+t.state+'</span>':'');}).join('<br>')+'</dd>':'')+
   (c.pr?'<dt>PR</dt><dd>'+(safeUrl(c.pr.url)?'<a target="_blank" rel="noreferrer" href="'+esc(c.pr.url)+'">'+esc(c.pr.url)+'</a>':esc(c.pr.url))+'</dd>':c.worktree?'<dt>Worktree</dt><dd><span class="mono">'+esc(c.worktree)+'</span> '+btn('copywt','Copy',{c:c})+'</dd>':'')+
+  (cardBelow(c)?'<dt>Builds on</dt><dd><a href="#" data-openc="'+esc(c.project+'/'+c.stack.on)+'">'+esc(c.stack.on+' '+cardBelow(c).title)+'</a>, not merged yet. It goes into '+esc(c.stack.into||'the base branch')+' after that one.</dd>':'')+
   linksRow(c)+'<dt>Goal</dt><dd>'+goalSel(c)+'</dd>'+phaseRow(c)+(c.tells?'<dt>Session is told</dt><dd>'+esc(c.tells)+'</dd>':'')+(c.plan&&c.plan.handoff?'<dt>Handoff</dt><dd>'+esc(c.plan.handoff)+'</dd>':'')+
   '<dt>Due</dt><dd>'+(c.due?dueText(c.due,M.board.today)+(c.rollovers?', moved on '+c.rollovers+(c.rollovers>1?' times':' time'):''):'no date')+(ended(c)?'':' <input type="date" id="d-due" data-due="'+esc(k)+'" data-v="'+(c.due||'')+'" value="'+(c.due||'')+'" aria-label="Due date">')+'</dd><dt>Card</dt><dd class="mono">'+esc(c.id)+'</dd></dl>'+
   '<div class="tabs" role="tablist">'+tabs.map(function(t){return '<button type="button" role="tab" aria-selected="'+(tab===t[0])+'" class="'+(tab===t[0]?'on':'')+'" data-tab="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div><div data-k="tab:'+tab+'">'+body+'</div>','card:'+k);}

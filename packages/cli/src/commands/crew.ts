@@ -119,9 +119,9 @@ export async function runCrewSpawn(
     ...(opts.plannerTask ? { task: opts.plannerTask } : {}), ...(parent && !opts.plannerTask ? { parent } : {}), ...(opts.step ? { step: opts.step } : {}),
   })) as PlannerTask;
   // The daemon passes the whole brief; a crew started by hand gets its goal line here.
-  const { brief } = await plannerBrief(input.project, t.id);
+  const { brief, base } = await plannerBrief(input.project, t.id);
   try {
-    const pane = await spawnCrew({ ...input, name: crewNameFor(t, input.name), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
+    const pane = await spawnCrew({ ...input, ...(base ? { base } : {}), name: crewNameFor(t, input.name), task: internal ? input.task : brief, taskFile: undefined, ...(internal ? { reuseWorktree: true } : {}) }, { ...opts, plannerTask: t.id });
     // A crew without its task is a failed start: the card says so at once.
     if (!internal) await squadrantdCall(pane.warning
       ? { kind: "planner-start-failed", project: input.project, task: t.id, reason: pane.warning }

@@ -156,6 +156,26 @@ export interface PlannerCheck {
   prText?: string;
   /** Only on a card that Patrol made: what of its dangerous list the changed files are. Empty: looked, and nothing. */
   dangers?: string[];
+  /** t94: the base has this commit, though no pull request says so. Looked up only in a project that stacks. */
+  landed?: true;
+}
+
+/**
+ * t94: the card starts from the branch of another card of its goal, whose pull request is not merged yet. Gone when its
+ * branch stands on the base again.
+ */
+export interface PlannerStack {
+  /** The card below, of the same project, and its branch when this one started. */
+  on: string;
+  branch: string;
+  /** The branch the whole stack goes into. */
+  into?: string;
+  /** Only for the live check of a goal: more cards that are not merged, which it takes in locally. */
+  also?: string[];
+  /** The card below was merged as this commit, which is not made of the commits this branch has: it has to be taken in. */
+  squash?: string;
+  /** With `squash`: the last commit of the card below as it was merged, when it has work that this branch did not have then. */
+  tip?: string;
 }
 
 /** One step of a project's Done workflow: a command the daemon runs, or an instruction for the task's session. */
@@ -168,6 +188,8 @@ export interface PlannerWorkflowStep {
   timeoutMs: number;
   /** The review by a fresh agent, without which automatic mode does not switch on. */
   review?: true;
+  /** t94: puts the pull request in the stack. A project with this step starts the next phase before the merge. */
+  stack?: true;
 }
 export interface PlannerRunStep extends PlannerWorkflowStep {
   state: "waiting" | "running" | "ok" | "failed";
@@ -332,9 +354,9 @@ export interface PlannerTask {
    * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
    * (`review`): the task's session was told and solves it. `n`: failures in a row; after 3 the operator decides, and the failed step stays in `finishing`. Gone
    * when the steps are through. `review`: the findings of a review were sent, which count for themselves (`rounds`)
-   * and leave `n` as it was.
+   * and leave `n` as it was. `below` (t94): nothing failed; the card it builds on changed, and it takes that in.
    */
-  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[]; review?: true };
+  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[]; review?: true; below?: true };
   lastReview?: PlannerLastReview;
   rounds?: PlannerRounds;
   /**
@@ -343,8 +365,8 @@ export interface PlannerTask {
    * found, and `goal` is the one that `of` belongs to now.
    */
   followUp?: { of: string; goal?: string };
-  /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
-  doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
+  /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. `ran` (t94): it was done already and came back for a change below it, so the steps of Done do not run again. */
+  doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean; ran?: true };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
   decided?: PlannerDecision[];
   /** Automatic mode leaves the card alone until the operator does something with it. */
@@ -359,6 +381,7 @@ export interface PlannerTask {
   fault?: PlannerFault;
   /** t57: this card is the live check of its whole goal, made by automatic mode when the other cards were done. */
   checksGoal?: true;
+  stack?: PlannerStack;
   /** Steps before review that were left out because the card is unsure; they run when the operator says done. */
   preLeft?: true;
   /**
@@ -455,6 +478,8 @@ export interface PlannerGoal {
   run?: PlannerGoalRun;
   /** #1342: the phase its plan had come to at the last look; kept so that the operator is told once when the next one can start. */
   phaseAt?: number;
+  /** t94: the phase it is in, while no card of that can start for want of a branch to build on; kept so that the operator is told once when one can. */
+  phaseHeld?: number;
   history: { at: number; by: PlannerActor; text: string }[];
 }
 
@@ -480,7 +505,7 @@ export interface PlannerEvent {
 }
 
 export type PlannerEventKind =
-  | "task.created" | "task.edited" | "task.attached" | "task.merged" | "task.ticket" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
+  | "task.created" | "task.edited" | "task.attached" | "task.merged" | "task.ticket" | "task.stacked" | "task.judged" | "task.moved" | "task.linked" | "task.due" | "task.rolled"
   | "task.done" | "task.redo" | "task.dropped" | "task.reopened" | "task.stop-asked" | "task.stopped" | "task.more" | "task.waits-again"
   | "setup.step" | "setup.failed" | "setup.retried"
   | "report.asked-for" | "report.missing"
@@ -661,8 +686,10 @@ export interface PlannerTicket { url: string; key: string; title?: string; state
 export interface PlannerPhase {
   n: number;
   state: "through" | "running" | "ready" | "waits";
-  /** `startable`: in the backlog, and nobody is starting it. */
+  /** `startable`: in the backlog, nobody is starting it, and the stack it builds on is ready for it. */
   cards: { project: string; id: string; title: string; through: boolean; startable: boolean }[];
+  /** t94: why a card of it cannot start although the phases before it are through: the stack is not one line. */
+  held?: string;
 }
 
 export interface PlannerGoalView extends PlannerGoal {
@@ -709,8 +736,8 @@ export interface PlannerRunView {
 export interface PlannerBoard {
   at: number;
   today: Day;
-  /** `workflow`: the names of the steps that Done runs; `pre`: of those before review. `workflowError`: why its file cannot be used. */
-  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; pre?: string[]; workflowError?: string; mode?: PlannerModeView }[];
+  /** `workflow`: the names of the steps that Done runs; `pre`: of those before review; `stacks` (t94): one of those stacks the pull requests of a goal. `workflowError`: why its file cannot be used. */
+  projects: { name: string; scope: string; commander: SessionLight; workflow?: string[]; pre?: string[]; stacks?: true; workflowError?: string; mode?: PlannerModeView }[];
   tasks: PlannerCard[];
   goals: PlannerGoalView[];
   loose: PlannerLooseSession[];

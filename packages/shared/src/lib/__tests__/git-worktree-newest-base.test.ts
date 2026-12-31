@@ -94,4 +94,17 @@ describe("addWorktree starts on the newest base", () => {
     expect(path.basename(wt)).toBe("p-one");
     expect(headOf(wt)).toBe(merged);
   });
+
+  it("a branch below in a stack: the remote's when GitHub wrote it anew, the local one when only that has more (t94)", () => {
+    git(repo, "checkout", "-qb", "crew/t1"); const one = commit(repo, "one"); git(repo, "push", "-q", "origin", "crew/t1"); git(repo, "checkout", "-q", "develop");
+    const below = (name: string) => headOf(addWorktree({ ...spec(name), base: "crew/t1", stacked: true }));
+    expect(below("a")).toBe(one);
+    git(repo, "checkout", "-q", "crew/t1"); const more = commit(repo, "more"); git(repo, "checkout", "-q", "develop");
+    expect(below("b")).toBe(more);
+    git(other, "fetch", "-q"); git(other, "checkout", "-q", "-B", "crew/t1", "origin/develop"); const anew = commit(other, "anew"); git(other, "push", "-qf", "origin", "crew/t1");
+    expect(below("c")).toBe(anew);
+    // A project's own base keeps the local commits, as before.
+    expect(headOf(addWorktree({ ...spec("d"), base: "crew/t1" }))).toBe(more);
+    expect(git(repo, "for-each-ref", "--format=%(upstream)", "refs/heads/crew/c")).toBe("");
+  });
 });

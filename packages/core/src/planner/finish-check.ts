@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
 import { evidenceVerdict } from "../evidence-gate.js";
 import { headline, Refused } from "./refused.js";
+import { takeInSquash } from "./stack.js";
 
 /** The pull request of a branch as GitHub shows it now. */
 export interface PrFacts { url: string; state: "open" | "merged" | "closed"; head: string; ci: "green" | "red" | "running" | "none" }
@@ -26,6 +27,14 @@ export interface FinishInput {
   /** It has steps before review: they push and wait for the checks, so the pull request is not looked at here. */
   pre?: boolean;
   base?: string;
+  /** t94: the branch of the card below, which is not merged, and the commit of it that passed last. This work is compared with that one, not with the base. */
+  below?: Below;
+  /** t94: the card below was merged as this other commit. */
+  squash?: string;
+  /** t94: with `squash`: the card below as it was merged, which has work that this branch did not have. */
+  tip?: string;
+  /** t94: the project stacks: GitHub may write a branch of a stack anew when the one below is merged. */
+  stacks?: boolean;
   /** Undefined: there is none. Throws when GitHub could not say. */
   prOf(cwd: string): Promise<PrFacts | undefined>;
   now: number;
@@ -63,6 +72,66 @@ async function baseOf(cwd: string, named?: string): Promise<{ name?: string; ahe
 
 /** Is this a branch that others work from? Nothing is ever pushed from it by a task. */
 const shared = async (cwd: string, branch: string, base?: string) => branch === base || SHARED.includes(branch) || branch === await defaultBranch(cwd);
+
+/** The branch as the remote has it, when there is one there. */
+const refOf = async (cwd: string, branch: string) => ((await git(cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`)) ? `origin/${branch}` : branch);
+/** Is this commit in that one? Undefined when git cannot tell. */
+export const contains = (cwd: string, commit: string, inside: string): Promise<boolean | undefined> => new Promise((done) => {
+  execFile("git", ["-C", cwd, "merge-base", "--is-ancestor", commit, inside], { timeout: 20_000 }, (err) => done(!err ? true : err.code === 1 ? false : undefined));
+});
+/** The commit this names, when this repository has it. */
+export const commitAt = (cwd: string, ref: string) => git(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+/** Look at the remote for these branches. Without a network they stay as they were last seen. */
+export async function fetchBranches(cwd: string, ...branches: string[]): Promise<void> {
+  for (const b of branches) await new Promise<void>((done) => { execFile("git", ["-C", cwd, "fetch", "--quiet", "origin", b], { timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, () => done()); });
+}
+/** t94: a card below as another one builds on it. `sha`: what passed last. */
+export interface Below { card: string; branch: string; sha?: string }
+/** Did GitHub write its branch anew, on top of what was merged below it? Then the remote's is the one that counts. */
+const rewritten = async (cwd: string, b: Below) => !!b.sha && (await contains(cwd, b.sha, `refs/remotes/origin/${b.branch}`)) === false;
+/** Is what passed below in this commit? Undefined when git cannot tell, or nothing passed. */
+export async function hasBelow(cwd: string, b: Below, inside: string): Promise<boolean | undefined> {
+  const has = b.sha ? await contains(cwd, b.sha, inside) : undefined;
+  return has === false && await rewritten(cwd, b) ? contains(cwd, `refs/remotes/origin/${b.branch}`, inside) : has;
+}
+/** t94: how a session takes in what passed below its card. Never a rebase: its reviews and its pull request go on from the commits they know. */
+export const takeInBelow = async (cwd: string, b: Below) => `Merge it into your branch (${await rewritten(cwd, b) ? `git fetch origin && git merge origin/${b.branch}` : `git merge ${b.sha?.slice(0, 12)}, which is ${b.branch} as it passed`}), solve the conflicts if there are any, and commit.`;
+/** Went a branch in under other commits, as after GitHub wrote it anew? Each of its changes is in the base then. */
+export async function wentInAnew(cwd: string, sha: string, base: string): Promise<boolean> {
+  await fetchBranches(cwd, base);
+  const left = await git(cwd, "cherry", `refs/remotes/origin/${base}`, sha);
+  return left !== undefined && !left.split("\n").some((l) => l.startsWith("+"));
+}
+
+/**
+ * t94: is all the work of `tip` in that commit? `squash`: what it became in the base; what the base had before that is no
+ * work of it. As the same commits, or as others with the same changes (GitHub wrote them anew). Not known counts as no.
+ */
+export async function hasWork(cwd: string, tip: string, squash: string, inside: string): Promise<boolean> {
+  if (await contains(cwd, tip, inside)) return true;
+  // What a merge changed by itself does not show in the list of changes.
+  if ((await git(cwd, "rev-list", "--merges", "--count", tip, `^${inside}`, `^${squash}^`)) !== "0") return false;
+  const list = await git(cwd, "cherry", inside, tip, `${squash}^`);
+  return list !== undefined && !list.split("\n").some((l) => l.startsWith("+"));
+}
+
+/** t94: what a branch of a stack has to have in it before its work counts. */
+async function notTakenIn(top: string, branch: string, i: FinishInput): Promise<string[]> {
+  const out: string[] = [];
+  if (i.stacks) {
+    await fetchBranches(top, branch);
+    const mine = `refs/remotes/origin/${branch}`;
+    if (await git(top, "rev-parse", "--verify", "--quiet", mine) && (await contains(top, mine, "HEAD")) === false) out.push(`Your branch on the remote has commits that yours does not have: GitHub writes a branch of a stack anew when the one below it is merged. Take them in: git fetch origin && git merge origin/${branch}. Never force a push.`);
+  }
+  if (i.below && (await hasBelow(top, i.below, "HEAD")) === false) out.push(`${i.below.card}, which this card builds on, has changed. ${await takeInBelow(top, i.below)}`);
+  if (i.squash && !out.length) {
+    const has = await contains(top, i.squash, "HEAD"), tip = i.tip && (await contains(top, i.tip, "HEAD")) === false ? i.tip : undefined;
+    if (has === false) out.push(takeInSquash(i.squash, tip));
+    // With the new commit in and that work not, it was taken in as "ours". On a branch that GitHub wrote anew it is in as the new commit.
+    else if (has && tip && !(await contains(top, i.squash, `refs/remotes/origin/${branch}`))) out.push(`The card below was merged with work that your branch does not have, and your pull request would take that out again. Merge it in (git merge ${tip.slice(0, 12)}), keep that work where it conflicts, and commit.`);
+  }
+  return out;
+}
 
 /** Says nothing about the work. */
 export const UNREAD = "git could not read it";
@@ -173,7 +242,8 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   const own = top !== (rootTop ?? resolve(i.root)), detached = !branch || branch === "HEAD";
   const onShared = !detached && await shared(top, branch, base?.name);
   // What lies in the project's own checkout may be anyone's: files, and commits on a branch that others use too.
-  const ahead = base ? base.ahead : 1;
+  const fromBelow = i.below && Number(await git(top, "rev-list", "--count", `${await refOf(top, i.below.branch)}..HEAD`));
+  const ahead = fromBelow !== undefined && !Number.isNaN(fromBelow) ? fromBelow : base ? base.ahead : 1;
   if (own ? !ahead && !files?.length : !ahead || onShared) return { at: i.now, code: false, cwd: top, ...(own ? { sha } : {}) };
 
   const missing: string[] = [], unread: string[] = [];
@@ -186,8 +256,12 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
   else if (!base?.name && i.workflow) missing.push(`It is not clear which branch the work goes into${i.base ? `: ${i.base}, named in done.yaml, is not there` : ""}. The operator can name it in the project's done.yaml ('base:').`);
 
   // Found now, the session solves it before anything is pushed; found at the merge, Done stops on it.
-  const conflict = i.workflow && !i.child && base?.name && !detached && !onShared ? await conflictOf(top, base.name) : undefined;
-  if (conflict) missing.push(`${conflictSays(base!.name!, conflict)} ${howToMerge(conflict)}`);
+  const into = i.below?.branch ?? base?.name;
+  const tookIn = !i.child && branch && !detached && !onShared ? await notTakenIn(top, branch, i) : [];
+  missing.push(...tookIn);
+  // Until that is in, a conflict says nothing new.
+  const conflict = i.workflow && !i.child && into && !detached && !onShared && !tookIn.length ? await conflictOf(top, into) : undefined;
+  if (conflict) missing.push(`${conflictSays(into!, conflict)} ${howToMerge(conflict)}`);
 
   const check: PlannerCheck = { at: i.now, code: true, cwd: top, sha, ...(branch ? { branch } : {}), ...(base?.name ? { base: base.name } : {}) };
   const v = i.policy === "off" ? { kind: "skipped" as const } : evidenceVerdict(top);

@@ -30,12 +30,13 @@ import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
 import { createHealer, type Issues } from "./heal.js";
 import { lookAtFix, ownWords } from "./fault-gate.js";
-import { checkFinished, conflictOf, conflictSays, defaultBranch, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
+import { checkFinished, commitAt, conflictOf, conflictSays, contains, defaultBranch, fetchBranches, hasBelow, hasWork, howToMerge, movedSince, NotFinished, takeInBelow, UNREAD, wentInAnew, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog, writeRound } from "./records.js";
 import type { Power } from "./power.js";
 import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, withSettings, workflowView } from "./settings.js";
+import { below, bottomOf, isMerged, isThrough, phaseOf, takeInSquash } from "./stack.js";
 import { statusText } from "./status-text.js";
 import { ticketsOf } from "./tickets.js";
 import { createPlannerStore, type EventQuery } from "./store.js";
@@ -93,6 +94,8 @@ export interface PlannerHost {
   planReviewCommand?(project: string, task: string): string;
   /** The commit a merged pull request became in its base. */
   mergeCommit?(url: string): Promise<string | undefined>;
+  /** t94: the newest commit of a pull request; of a merged one: the last that went in. */
+  prHead?(url: string): Promise<string | undefined>;
   /** The tickets of the repository in `root`. */
   issues?(root: string): Issues;
   /** Is the project's workspace open, so that a session can be started in it? */
@@ -216,6 +219,11 @@ export function createPlanner(deps: PlannerDeps) {
     return project;
   };
 
+  /** t94: does its done.yaml have the step that stacks the pull requests of a goal? */
+  function stacks(project: string): boolean {
+    try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.stack); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; }
+  }
+
   const factsOf = (t: PlannerTask): SessionFacts => {
     const id = t.holder?.crewTaskId;
     if (!id) return { activity: deps.activity(taskPaneKey(t.project, t.id)) };
@@ -309,6 +317,7 @@ export function createPlanner(deps: PlannerDeps) {
     store, docsRoot: deps.docsRoot, now: deps.now, log: deps.log, projects, scopeOf, view, toOperator: deps.toOperator, ...(deps.power ? { power: deps.power } : {}),
     act: (project, action) => { take(project, action, { role: "daemon", via: "automatic" }); },
     reviewed: (project) => { try { return !!loadWorkflow(deps.docsRoot, project)?.pre?.some((s) => s.review); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; } },
+    stacks,
     settings: () => plannerSettings(deps.config()),
     healing: () => projects().some((p) => store.list(p).some((t) => t.fault && !hasEnded(t))),
   });
@@ -592,6 +601,8 @@ export function createPlanner(deps: PlannerDeps) {
         if (host.place) await placeThenRole(project, id); else intoRole(project, id);
         return;
       }
+      const why = t.stack && await fillsBelow(t);
+      if (why && !t.holder) { internal.startsLater(project, id, `${why}. It can start after that`); return; }
       if (!(t.holder && isUp(t))) await open(host, t);
       internal.stepOk(project, id, "start");
       const now = store.get(project, id)?.holder;
@@ -629,7 +640,7 @@ export function createPlanner(deps: PlannerDeps) {
         forget(exclusive(project, id, () => placeThenRole(project, id).catch((e: Error) => internal.stepFailed(project, id, "start", e.message))), `the folder of ${project}/${id}`);
         return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
-      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", () => reopen(project, id))), `reopening ${project}/${id}`); return;
+      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", async () => { const t = store.get(project, id)!; if (t.stack) await fillsBelow(t); await reopen(project, id); })), `reopening ${project}/${id}`); return;
       case "close":
         forget(exclusive(project, id, () => session(project, id, "close", async () => {
           if (!host) throw new Error("the daemon has no way to close sessions");
@@ -896,6 +907,9 @@ export function createPlanner(deps: PlannerDeps) {
     return (JSON.parse(line) as { planReview: PlanReviewResult }).planReview;
   }
 
+  /** t94: the branch the work of a card is compared with: that of the card below it while that one is not merged, else its base. */
+  const baseOf = (t: PlannerTask, c: PlannerCheck | undefined): string | undefined => below(t, store.list(t.project))?.branch ?? c?.base;
+
   /** What the commands know about the task. Only ever variables: a title is never part of a command. */
   async function stepEnv(t: PlannerTask, c: PlannerCheck, pr?: string): Promise<Record<string, string>> {
     // Without a text both stay empty: the title of a task is private.
@@ -909,7 +923,7 @@ export function createPlanner(deps: PlannerDeps) {
     const parts = [body.join("\n").trim(), text && knownOpen(t, store.list(t.project), (x) => privateIn(x, names).length > 0)].filter(Boolean);
     writeFileSync(file, `${parts.join("\n\n")}\n`);
     return {
-      SQUADRANT_PROJECT: t.project, SQUADRANT_TASK: t.id, SQUADRANT_BRANCH: c.branch ?? "", SQUADRANT_SHA: c.sha ?? "", SQUADRANT_BASE: c.base ?? "",
+      SQUADRANT_PROJECT: t.project, SQUADRANT_TASK: t.id, SQUADRANT_BRANCH: c.branch ?? "", SQUADRANT_SHA: c.sha ?? "", SQUADRANT_BASE: baseOf(t, c) ?? "", SQUADRANT_TRUNK: c.base ?? "",
       SQUADRANT_PR: pr ?? "", SQUADRANT_PR_TITLE: title.trim(), SQUADRANT_PR_BODY: file,
     };
   }
@@ -924,6 +938,8 @@ export function createPlanner(deps: PlannerDeps) {
     const s = run.steps[i];
     if (!s) {
       const ended = internal.workflowDone(project, id, run.at);
+      // t94: what passed here is new for the cards above it.
+      if (ended) forget(checkStacks(), "looking at what builds on it");
       if (ended === "done" || (ended && store.get(project, id)?.stage === "done")) {
         // What Patrol did by itself is in its report.
         if (run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
@@ -944,11 +960,12 @@ export function createPlanner(deps: PlannerDeps) {
       if (!run.begun) {
         // The card's own word on its pull request can be old, or about another one: GitHub is asked about this branch.
         const pr = await facts();
-        if (pr?.state === "merged" && pr.head === c.sha) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this commit`); return; }
+        // t94: GitHub writes a branch of a stack anew when the one below goes in; then the same changes went in as other commits.
+        if (pr?.state === "merged" && (pr.head === c.sha || (stacks(project) && c.sha && c.base && await wentInAnew(c.cwd, c.sha, c.base)))) { internal.workflowPr(project, id, pr.url, pr.state); internal.workflowSkip(project, id, run.at, `${pr.url} is merged with exactly this ${pr.head === c.sha ? "commit" : "work"}`); return; }
         if (pr?.state !== "open" && !c.prText) throw new Refused("there is no pull request yet, and no text for one was reported. Send it back, so that its session reports again", ["there is no pull request yet"]);
         // The base may have moved since the work was checked: found here, nothing is pushed or merged on top of it.
-        const conflict = c.base ? await conflictOf(c.cwd, c.base) : undefined;
-        if (conflict) throw new Conflicted(c.base!, conflict);
+        const base = baseOf(t, c), conflict = base ? await conflictOf(c.cwd, base) : undefined;
+        if (conflict) throw new Conflicted(base!, conflict);
       }
       // A session step may commit; everything else that was checked must still hold, before every step.
       const moved = s.reported ? undefined : await movedSince(c, { commits: run.steps.slice(0, i).some((x) => x.session) });
@@ -970,7 +987,7 @@ export function createPlanner(deps: PlannerDeps) {
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
     const logFile = newLog(t, `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`);
-    const conflictNow = async (c: PlannerCheck | undefined) => (c?.base ? await conflictOf(c.cwd, c.base).catch(() => /* harmless: the step itself did not pass, and that is told */ undefined) : undefined);
+    const conflictNow = async (c: PlannerCheck | undefined) => (c && baseOf(t, c) ? await conflictOf(c.cwd, baseOf(t, c)!).catch(() => /* harmless: the step itself did not pass, and that is told */ undefined) : undefined);
     /**
      * t86: is the step through, once its command is? Throws what broke it. A review that was completed says what it found,
      * and what follows from that is counted on the card, not told by the exit code. One that was not made, and a command of
@@ -985,7 +1002,7 @@ export function createPlanner(deps: PlannerDeps) {
       // Why there is more to solve than the findings: the base moved meanwhile.
       const conflict = asks ? await conflictNow(c) : undefined;
       if (stop.signal.aborted) return false;
-      const end = internal.reviewed(project, id, run.at, s.name, c.sha!, said, conflict && { says: `${conflictSays(c.base!, conflict)} ${howToMerge(conflict)}`, files: conflict.files });
+      const end = internal.reviewed(project, id, run.at, s.name, c.sha!, said, conflict && { says: `${conflictSays(baseOf(t, c)!, conflict)} ${howToMerge(conflict)}`, files: conflict.files });
       // The review left nothing to solve, so something else in the command failed.
       if (end === "ok" && broke && !asks) throw broke;
       if (end === "back" || end === "stop") sentBack(`the review found something to solve`);
@@ -1007,9 +1024,9 @@ export function createPlanner(deps: PlannerDeps) {
       // Why a push, a check or a merge failed is often this: the base moved meanwhile.
       const conflict = e instanceof Conflicted ? e.conflict : await conflictNow(c);
       if (stop.signal.aborted) return;
-      const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
+      const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(baseOf(t, c)!, conflict)}` : e.message;
       // A step that broke, broke; a conflict found then is what stands in the way besides.
-      const happened = { ...whatHappened(e, s.name), ...(conflict ? { said: [headline(conflictSays(c!.base!, conflict))] } : {}) };
+      const happened = { ...whatHappened(e, s.name), ...(conflict ? { said: [headline(conflictSays(baseOf(t, c)!, conflict))] } : {}) };
       internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { happened, ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
       sentBack(e.message);
     };
@@ -1041,8 +1058,10 @@ export function createPlanner(deps: PlannerDeps) {
     const root = deps.config().projects[t.project].path;
     let workflow = true, pre = false, base: string | undefined;
     try { const w = loadWorkflow(deps.docsRoot, t.project); pre = !!w?.pre?.length; workflow = pre || !!w?.steps.length; base = w?.base; } catch { /* harmless: a file that cannot be read stops Done, not the report */ }
-    const parent = parentOf(t);
+    const parent = parentOf(t), under = below(t, store.list(t.project));
     return checkFinished({
+      ...(under ? { below: { card: `${under.card.id} "${under.card.title}"`, branch: under.branch, ...(isThrough(under.card) && under.card.finished?.check?.sha ? { sha: under.card.finished.check.sha } : {}) } } : {}),
+      ...(t.stack?.squash ? { squash: t.stack.squash, ...(t.stack.tip ? { tip: t.stack.tip } : {}) } : {}), stacks: stacks(t.project),
       root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
       ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
       prOf: async (cwd) => deps.host()?.prFacts?.(cwd),
@@ -1092,7 +1111,8 @@ export function createPlanner(deps: PlannerDeps) {
       for (const p of projects()) for (const t of store.list(p)) {
         if (t.stage === "dropped") continue;
         if (t.pr) {
-          const s = t.pr.state === "open" ? await host.prState(t.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
+          // t94: a closed one holds the card that would build on it, until it is open again.
+          const s = t.pr.state === "open" || (t.pr.state === "closed" && phaseOf(t) && stacks(p)) ? await host.prState(t.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
           if (s) internal.prState(p, t.id, s);
         } else if (t.holder?.cwd && t.holder.cwd !== deps.config().projects[p]?.path && (t.stage === "planning" || t.stage === "progress")) {
           // Nobody told us about a PR: the task's own branch does.
@@ -1135,11 +1155,134 @@ export function createPlanner(deps: PlannerDeps) {
           const c = t.finished?.check;
           // Finished work waits in whatever stage it was reported from: a captain may report before its plan was accepted.
           if (hasEnded(t) || t.finishing || t.more || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
-          const conflict = await conflictOf(c.cwd, c.base);
-          if (conflict && internal.conflicted(p, t.id, c.base, `${conflictSays(c.base, conflict)} ${howToMerge(conflict)}`, conflict.files, { said: [headline(conflictSays(c.base, conflict))] })) wake(p, t.id);
+          // t94: the card below was merged and that is not taken in yet: checkStacks has the better words for it.
+          if (t.stack && !below(t, store.list(p))) continue;
+          // Nor is a change of the card below one while its steps run: checkStacks tells it when that passed.
+          const u = below(t, store.list(p)), sha = u?.card.finished?.check?.sha;
+          if (u && (!isThrough(u.card) || (sha && c.sha && (await hasBelow(c.cwd, { card: u.card.id, branch: u.branch, sha }, c.sha)) === false))) continue;
+          const base = baseOf(t, c)!, conflict = await conflictOf(c.cwd, base);
+          if (conflict && internal.conflicted(p, t.id, base, `${conflictSays(base, conflict)} ${howToMerge(conflict)}`, conflict.files, { said: [headline(conflictSays(base, conflict))] })) wake(p, t.id);
         }
       }
     } finally { checkingConflicts = false; }
+  }
+
+  let checkingStacks: Promise<void> | undefined, stacksAgain = false;
+  /**
+   * t94: what changed under the cards that build on others: the one below passed again, or was merged. Asked after the
+   * steps before review and Done of any card, and with the pull request poll. What cannot be told now is asked again.
+   * One look at a time; news that comes meanwhile is looked at right after.
+   */
+  function checkStacks(): Promise<void> {
+    if (checkingStacks) { stacksAgain = true; return checkingStacks; }
+    checkingStacks = (async () => {
+      do {
+        stacksAgain = false;
+        for (const p of projects()) for (const { id } of store.list(p)) await checkStack(p, id, deps.config().projects[p].path);
+      } while (stacksAgain && !leaving);
+    })().finally(() => { checkingStacks = undefined; });
+    return checkingStacks;
+  }
+  /** t94: did this commit start from, or take in, the branch as GitHub wrote it anew, and did that go into the base? */
+  const tookAnew = async (root: string, branch: string, base: string, cwd: string, commit: string): Promise<boolean> =>
+    !!await contains(root, `refs/remotes/origin/${branch}`, `origin/${base}`) && !!await contains(cwd, `refs/remotes/origin/${branch}`, commit);
+  async function checkStack(p: string, id: string, root: string): Promise<void> {
+    let t = store.get(p, id)!;
+    const c = t.finished?.check;
+    // A card of a goal that was merged without a pull request has nobody to say so.
+    if (stacks(p) && phaseOf(t) && isThrough(t) && c?.code && c.sha && c.base && !t.pr && !c.landed && store.goals(scopeOf(p)).some((g) => g.id === t.goal && g.state === "open")) {
+      await fetchBranches(root, c.base);
+      if (await contains(root, c.sha, `origin/${c.base}`)) internal.landed(p, id);
+    }
+    if (!t.stack || t.checksGoal || t.stage === "dropped") return;
+    if (isMerged(t)) { internal.stackOver(p, id); return; } // it went in itself, so everything below it did
+    const lower = store.get(p, t.stack.on), its = lower?.finished?.check;
+    if (!lower) return;
+    if (!t.stack.squash && isMerged(lower)) {
+      const base = its?.base ?? t.stack.into ?? await defaultBranch(root);
+      if (!base) return;
+      await fetchBranches(root, base, its?.branch ?? t.stack.branch);
+      const at = c?.sha ? [root, c.sha] : t.holder?.cwd ? [t.holder.cwd, "HEAD"] : undefined;
+      const same = (!!its?.sha && await contains(root, its.sha, `origin/${base}`)) || (!!at && await tookAnew(root, its?.branch ?? t.stack.branch, base, at[0], at[1]));
+      if (same) internal.stackMerged(p, id);
+      else {
+        const commit = lower.pr && await mergeCommit(lower.pr.url);
+        // The commits are not there as they were, or not known: only the merge commit says how it went in.
+        if (!commit || (await contains(root, commit, `origin/${base}`)) !== true) return;
+        const tip = await mergedTip(root, lower, its?.branch ?? t.stack.branch);
+        if (!tip) return;
+        if (await contains(root, tip, `origin/${base}`)) internal.stackMerged(p, id); // merged as it was, after its last report
+        else internal.stackMerged(p, id, commit, at && await hasWork(at[0], tip, commit, at[1]) ? undefined : tip);
+      }
+    }
+    t = store.get(p, id)!;
+    const mine = t.finished?.check;
+    if (!t.stack || !mine?.sha || !mine.branch) return;
+    if (t.stack.squash) {
+      await fetchBranches(root, mine.branch);
+      if (await contains(root, t.stack.squash, mine.sha)) { internal.stackOver(p, id); return; }
+      // GitHub may have written the branch anew on top of it: the pull request is right then, and the local branch follows with the next report.
+      if (await contains(root, t.stack.squash, `origin/${mine.branch}`)) return;
+      if (internal.takesIn(p, id, `the card below it, ${lower.id} "${lower.title}", was merged as a new commit`, takeInSquash(t.stack.squash, t.stack.tip))) wake(p, id);
+      return;
+    }
+    if (!isThrough(lower) || !its?.sha) return;
+    const b = { card: lower.id, branch: its.branch ?? t.stack.branch, sha: its.sha };
+    if ((await hasBelow(root, b, mine.sha)) === false && internal.takesIn(p, id, `${lower.id} "${lower.title}", which it builds on, has changed`, await takeInBelow(root, b))) wake(p, id);
+  }
+  /** t94: the last commit of a merged card as it went in: also what others put on its pull request after its last report. Undefined: not known now. */
+  async function mergedTip(root: string, lower: PlannerTask, branch: string): Promise<string | undefined> {
+    const sha = lower.finished?.check?.sha, host = deps.host();
+    if (lower.pr && host?.prHead) {
+      const head = await host.prHead(lower.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
+      // The branch may be deleted by now; GitHub keeps what the pull request had.
+      if (head && !(await commitAt(root, head)) && lower.pr.number) await fetchBranches(root, `refs/pull/${lower.pr.number}/head`);
+      return head && commitAt(root, head);
+    }
+    const remote = `refs/remotes/origin/${branch}`;
+    return sha && !(await contains(root, sha, remote)) ? sha : commitAt(root, remote);
+  }
+  /**
+   * t94: `t` is about to start on the branch of `lower`. A card of an earlier phase that is merged already, but not in that
+   * branch, has to come in first: from the bottom of the stack, as only that one takes the base in, and it is sent for it
+   * here. Returns why `t` waits; undefined: it need not.
+   */
+  async function lacksMerged(t: PlannerTask, lower: PlannerTask): Promise<string | undefined> {
+    const { project: p, id } = t, tasks = store.list(p), root = deps.config().projects[p].path, sha = lower.finished?.check?.sha;
+    if (!sha) return undefined;
+    const lacks: PlannerTask[] = [];
+    for (const m of tasks.filter((c) => c.goal === t.goal && !c.parent && !c.checksGoal && (phaseOf(c) ?? Infinity) < phaseOf(t)! && isMerged(c) && c.finished?.check?.code)) {
+      const { base, branch } = m.finished!.check!;
+      if (base) await fetchBranches(root, base);
+      if (await contains(root, m.finished!.check!.sha!, sha) || (base && branch && await tookAnew(root, branch, base, root, sha))) continue;
+      const commit = m.pr && await mergeCommit(m.pr.url);
+      if (commit && (await contains(root, commit, sha)) === false) lacks.push(m);
+    }
+    if (!lacks.length) return undefined;
+    const bottom = bottomOf(lower, tasks), base = bottom.finished?.check?.base;
+    const what = `${id} "${t.title}" builds on it and needs ${lacks.map((m) => `${m.id} "${m.title}"`).join(", ")} too, which is merged into ${base} and not in this branch`;
+    if (!base || !internal.takesIn(p, bottom.id, what, `Take the base in: git fetch origin && git merge origin/${base}. Solve the conflicts if there are any, and commit.`)) throw new Error(`${lower.id} has to take in ${base ?? "its base"} first, which has ${lacks.map((m) => m.id).join(", ")}; send ${bottom.id} back with that, then start this card again`);
+    wake(p, bottom.id);
+    return `${bottom.id} "${bottom.title}" takes in ${base} first, which has ${lacks.map((m) => `${m.id} "${m.title}"`).join(", ")}`;
+  }
+  /**
+   * The same for a card on its way to its session. One that has a branch already goes on meanwhile: it may have that work
+   * itself, but its pull request shows only its own changes once the branch below has it too.
+   */
+  async function fillsBelow(t: PlannerTask): Promise<string | undefined> {
+    const lower = t.stack && !t.checksGoal ? below(t, store.list(t.project))?.card : undefined;
+    if (!lower) return undefined;
+    try { return await lacksMerged(t, lower); } catch (e) {
+      if (!t.holder) throw e;
+      deps.log(`planner: ${t.project}/${t.id}: ${(e as Error).message}`); // harmless: it is worked on already, and nothing is lost
+      return undefined;
+    }
+  }
+  /** The same for a session that is there already, or a crew started by hand: refused before anything is on the card. */
+  async function mayStart(project: string, id: string, how: { take: "captain" | "crew" } | "crew", by: PlannerActor): Promise<void> {
+    if (!stacks(project)) return;
+    const lower = engine.startsFrom(project, id, how, by), t = store.get(project, id)!, why = lower && await lacksMerged(t, lower);
+    if (why) throw new Error(`${id} "${t.title}" cannot start yet: ${why}. Try again after that`);
   }
 
   /** t57: what the project itself says runs on this machine. */
@@ -1197,7 +1340,7 @@ export function createPlanner(deps: PlannerDeps) {
     const runs = auto.runs(scopes);
     const b = buildBoard({
       now: deps.now(), projects: all.map((name) => list.find((p) => p.name === name) ?? { name, scope: scopeOf(name) }),
-      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree,
+      tasks: all.flatMap((p) => store.list(p)), goals: scopes.flatMap((s) => store.goals(s)), factsOf, loose: names.flatMap(loose), isWorktree: isLinkedWorktree, stacks,
     });
     const patrols = patrol.view(names);
     return { ...b, goals: b.goals.map((g) => auto.waitsUntil(g)), ...(runs.length ? { runs } : {}), ...(patrols ? { patrol: patrols } : {}), ...(patrolOn(deps.config()) ? {} : { patrolOff: true as const }), projects: b.projects.filter((p) => names.includes(p.name)), tasks: b.tasks.filter((t) => names.includes(t.project)) };
@@ -1345,14 +1488,22 @@ export function createPlanner(deps: PlannerDeps) {
       if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
       deps.toOperator(project, undefined, `${says} Start it on the board, or tell the commander.`);
-      forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
+      forget(deps.toCommander(project, `${says} What comes before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
     }
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
-    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs().then(lookWhere), "checking pull requests"); forget(checkConflicts(), "looking for conflicts"); }
+    if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs().then(() => checkStacks()).then(lookWhere), "checking pull requests"); forget(checkConflicts(), "looking for conflicts"); }
   }
 
   // ── requests ───────────────────────────────────────────────────────────────
 
+  /** A session says who it is; what it says is checked against what runs, and the folder and socket come from there. */
+  function runningIn(project: string, id: string): RunningSession {
+    const s = (deps.host()?.sessions() ?? []).find((x) => x.sessionId === id);
+    if (!s) throw new Error(`no running session ${id} was found`);
+    const root = deps.config().projects[project].path;
+    if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${project}`);
+    return s;
+  }
   function act(project: unknown, action: unknown, by: unknown, check?: PlannerCheck): PlannerReply {
     const p = need(project);
     internal.syncScope(p);
@@ -1361,12 +1512,7 @@ export function createPlanner(deps: PlannerDeps) {
     // Known at once, so refused at once. A start records its failed step instead: the task is saved first.
     if (["task.resume", "task.close-session", "task.pick"].includes(a.type) && !deps.host()) throw new Error("the daemon has no way to reach sessions");
     if (a.type === "session.take") {
-      // A session says who it is; what it says is checked against what runs, and the folder and socket come from there.
-      const id = a.sessionId;
-      const s = (deps.host()?.sessions() ?? []).find((x) => x.sessionId === id);
-      if (!s) throw new Error(`no running session ${id} was found`);
-      const root = deps.config().projects[p].path;
-      if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${p}`);
+      const s = runningIn(p, a.sessionId);
       a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
     }
     if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
@@ -1384,6 +1530,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** The door as the outside uses it: finished work is looked at before the report counts. */
   async function door(project: unknown, action: unknown, by: unknown): Promise<PlannerReply> {
     const a = parseAction(action);
+    if (a.type === "session.take" && a.id) { const p = need(project); drain(); runningIn(p, a.sessionId); await mayStart(p, a.id, { take: a.as }, parseActor(by)); }
     if (a.type !== "report.finished") return act(project, action, by);
     const p = need(project);
     drain();
@@ -1408,7 +1555,7 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, lookWhere, writeLog, quietPrs,
+    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, checkStacks, lookWhere, writeLog, quietPrs,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     /** t35: what the Settings tab shows of a project besides the board. */
     async settings(project: unknown): Promise<PlannerSettingsView> {
@@ -1434,7 +1581,7 @@ export function createPlanner(deps: PlannerDeps) {
       return { options: [] };
     },
     /** The brief of a session that is about to be opened. */
-    brief(project: unknown, id: string): { task: PlannerTask; brief: string } {
+    brief(project: unknown, id: string): { task: PlannerTask; brief: string; base?: string } {
       const t = store.get(need(project), id);
       if (!t) throw new Error(`no task '${id}' in ${String(project)}`);
       const tells = engine.tells(t);
@@ -1443,10 +1590,14 @@ export function createPlanner(deps: PlannerDeps) {
       let prText = !t.checksGoal;
       try { const w = loadWorkflow(deps.docsRoot, t.project); prText &&= !!w?.pre?.length || !!w?.steps.length; } catch { /* harmless: the gate wants the text then too */ }
       const alone = (t.setup?.as ?? t.holder?.role) !== "captain" && !(parent && !hasEnded(parent));
-      return { task: t, brief: taskBrief(t, { ...(alone ? { alone: { prText } } : {}), local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
+      const base = below(t, store.list(t.project))?.branch, stack = engine.stackLines(t);
+      return { task: t, ...(base ? { base } : {}), brief: taskBrief(t, { ...(stack.length ? { stack } : {}), ...(alone ? { alone: { prText } } : {}), local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
-    crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
-      internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
+    async crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }): Promise<PlannerTask> {
+      const project = need(o.project), by = parseActor(o.by);
+      if (o.task && !o.internal && stacks(project)) await mayStart(project, o.task, "crew", by);
+      return internal.crewStarting({ ...o, project, by });
+    },
     /** A crew that could not be spawned: its step says why. */
     startFailed: (project: string, id: string, reason: string) => internal.stepFailed(need(project), id, "start", reason, { quiet: true }),
     startOk: (project: string, id: string) => internal.stepOk(need(project), id, "start"),
@@ -1468,7 +1619,7 @@ export function createPlanner(deps: PlannerDeps) {
       const t = o.task ? store.get(project, o.task) : store.list(project).find((x) => x.holder?.crewTaskId === o.crewTaskId);
       if (!t || hasEnded(t)) return undefined;
       const tells = engine.tells(t);
-      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...engine.relatedLines(t), ...planLines(t), ...(moreWork(t) ? [moreSays(t), `The operator wrote: ${t.more!.words}`] : [])].join("\n");
+      return [`You hold task ${t.id} "${t.title}" of ${project} (${t.stage}). The task record is the truth: 'squadrant task show ${t.id} --project ${project}'.`, ...(tells ? [tells] : []), ...engine.stackLines(t), ...engine.relatedLines(t), ...planLines(t), ...(moreWork(t) ? [moreSays(t), `The operator wrote: ${t.more!.words}`] : [])].join("\n");
     },
     onCrewEvent(rec: TaskRecord, ev: ControlEvent, at?: number): void {
       if (!enabled(rec.project)) return;

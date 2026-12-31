@@ -136,6 +136,9 @@ export function buildPlannerHost(ctx: DaemonContext, o: { cliBin: string; versio
     mergeCommit: (url) => new Promise((resolve) => {
       execFile("gh", ["pr", "view", url, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"], { timeout: 20_000 }, (err, stdout) => resolve((!err && stdout.trim()) || undefined));
     }),
+    prHead: (url) => new Promise((resolve) => {
+      execFile("gh", ["pr", "view", url, "--json", "headRefOid", "--jq", ".headRefOid"], { timeout: 20_000 }, (err, stdout) => resolve((!err && stdout.trim()) || undefined));
+    }),
     runs(sessionId) {
       if (!running || Date.now() - running.at >= SESSIONS_FRESH_MS) running = { at: Date.now(), ids: new Set(runningClaudeSessions(alive).map((s) => s.sessionId)) };
       return running.ids.has(sessionId);

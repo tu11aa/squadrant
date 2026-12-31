@@ -5,7 +5,7 @@ import {
   type PlannerColumn, type PlannerHolder, type PlannerMessage, type PlannerModeView, type PlannerPhase, type PlannerTask, type PlannerWaiting, type SessionLight, type TaskRecord,
   PLANNER_STAYS, hasEnded, inSetup, sessionStep,
 } from "@squadrant/shared";
-export { hasEnded, inSetup, sessionStep };
+export { hasEnded, inSetup, phaseOf, sessionStep };
 import { titleFor } from "../crew-protocol.js";
 import { sideTitleFor } from "../side-session.js";
 import type { SessionActivity } from "../session-activity.js";
@@ -13,6 +13,7 @@ import { dayOf, daysBetween } from "./days.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import { followUpOf, openFollowUps } from "./follow-ups.js";
 import { planInReview } from "./plan-review.js";
+import { isThrough, phaseOf, startable } from "./stack.js";
 import { ticketsOf } from "./tickets.js";
 import { phaseSays, toldLine } from "./told.js";
 
@@ -142,6 +143,8 @@ export interface BoardInput {
   factsOf(t: PlannerTask): SessionFacts;
   loose: PlannerLooseSession[];
   isWorktree(dir: string): boolean;
+  /** t94: does this project stack the pull requests of a goal? */
+  stacks?(project: string): boolean;
 }
 
 const linkedTo = (g: PlannerGoal, tasks: PlannerTask[]) => tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
@@ -152,29 +155,27 @@ export function openWork(g: PlannerGoal, tasks: PlannerTask[]): PlannerTask[] {
   return tasks.filter((t) => !hasEnded(t) && linked.some((l) => l.project === t.project && (l.id === t.id || l.id === t.parent)));
 }
 
-/** Its setup runs: somebody is starting it. */
-/** Finished is enough: the next phase builds on the work, not on the operator's "done". */
-const isThrough = (t: PlannerTask) => t.stage === "done" || (!!t.finished && t.finishing?.phase !== "pre" && !t.more);
-/** The phase of a goal's own card: the first number of its step. */
-export const phaseOf = (t: PlannerTask): number | undefined => (t.goal && !t.parent && parseInt(t.step ?? "", 10)) || undefined;
-
-/** #1342: the plan of a goal, from the steps of its own cards. */
-export function phasesOf(g: PlannerGoal, tasks: PlannerTask[]): PlannerPhase[] {
+/** #1342: the plan of a goal, from the steps of its own cards. `stacks` (t94): does this project start a phase before the merge of the one before it? */
+export function phasesOf(g: PlannerGoal, tasks: PlannerTask[], stacks: (project: string) => boolean = () => false): PlannerPhase[] {
   const by = new Map<number, PlannerTask[]>();
   for (const t of linkedTo(g, tasks)) { const n = phaseOf(t); if (n) by.set(n, [...(by.get(n) ?? []), t]); }
   let open = false; // a phase before this one is not through
   return [...by].sort(([a], [b]) => a - b).map(([n, list]) => {
-    const cards = list.map((t) => ({ project: t.project, id: t.id, title: t.title, through: isThrough(t), startable: t.stage === "backlog" && !inSetup(t) }));
-    const state = cards.every((c) => c.through) ? "through" : open ? "waits" : cards.some((c) => c.startable) ? "ready" : "running";
+    const idle = list.filter((t) => t.stage === "backlog" && !inSetup(t));
+    // Of a phase whose turn has not come nothing is said yet.
+    const { blocked } = open ? { blocked: new Map<PlannerTask, string>() } : startable(idle, tasks, stacks);
+    const cards = list.map((t) => ({ project: t.project, id: t.id, title: t.title, through: isThrough(t), startable: idle.includes(t) && !blocked.has(t) }));
+    const state = cards.every((c) => c.through) ? "through" : open ? "waits" : cards.some((c) => c.startable) ? "ready" : list.some((t) => !isThrough(t) && !idle.includes(t)) ? "running" : "waits";
     open ||= state !== "through";
-    return { n, state, cards };
+    const [held] = blocked;
+    return { n, state, cards, ...(held ? { held: `${held[0].id}: ${held[1]}.` } : {}) };
   });
 }
 
-export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day): PlannerGoalView {
+export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day, stacks?: (project: string) => boolean): PlannerGoalView {
   const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  const phases = phasesOf(g, tasks), followUps = openFollowUps(g, tasks);
+  const phases = phasesOf(g, tasks, stacks), followUps = openFollowUps(g, tasks);
   return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}), ...(followUps.length ? { followUps } : {}) };
 }
 
@@ -183,7 +184,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
   const scopeOf = new Map(i.projects.map((p) => [p.name, p.scope]));
   const byKey = new Map(i.tasks.map((t) => [`${t.project}/${t.id}`, t]));
   const inScope = (scope: string | undefined) => i.tasks.filter((t) => scopeOf.get(t.project) === scope);
-  const goals = i.goals.map((g) => goalView(g, inScope(g.scope), today));
+  const goals = i.goals.map((g) => goalView(g, inScope(g.scope), today, i.stacks));
   const cards = i.tasks.map((t): PlannerCard => {
     const parent = t.parent ? byKey.get(`${t.project}/${t.parent}`) : undefined;
     const f = i.factsOf(t);
@@ -235,7 +236,7 @@ export function buildBoard(i: BoardInput): PlannerBoard {
   }
   return {
     at: i.now, today,
-    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}), ...(p.mode ? { mode: p.mode } : {}) })),
+    projects: i.projects.map((p) => ({ name: p.name, scope: p.scope, commander: activityLight(p.commander), ...(p.workflow?.length ? { workflow: p.workflow } : {}), ...(p.pre?.length ? { pre: p.pre } : {}), ...(i.stacks?.(p.name) ? { stacks: true as const } : {}), ...(p.workflowError ? { workflowError: p.workflowError } : {}), ...(p.mode ? { mode: p.mode } : {}) })),
     tasks: cards, goals, loose: i.loose,
   };
 }

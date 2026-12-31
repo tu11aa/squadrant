@@ -23,6 +23,8 @@ export interface ReportInput {
   /** Of every project of the scope, since the run began (and before `until`). */
   events: PlannerEvent[];
   waiting(t: PlannerTask): Pick<PlannerWaiting, "text" | "where"> | undefined;
+  /** t94: why a card cannot start yet, when the stack it builds on is not one line. */
+  held?(t: PlannerTask): string | undefined;
   /** t63: when the next run began. What came at that moment or later is not of this run. */
   until?: number;
   /** t63: put together from the log: what waited and what was left then is not known. */
@@ -122,7 +124,7 @@ export function reportData(input: ReportInput): PlannerRunReport {
           ...all.flatMap((t) => (t.decided ?? []).filter((d) => d.at >= run.startedAt).map((d) => ({ ...row(t), ...d }))),
         ].sort((a, b) => a.at - b.at),
         waits: [...held.values()],
-        rest: rest.map((t) => ({ ...row(t), says: left(t) })),
+        rest: rest.map((t) => ({ ...row(t), says: left(t, i.held?.(t)) })),
         unchecked: [...done, ...[...held.keys()].filter((t) => t.finished && !t.checksGoal)].flatMap(uncheckedRow),
         patrol: [...cards, ...all.filter((t) => t.parent)].flatMap((t) => of(t).flatMap((e) => {
           // Its repair is one line; what the repair set off is in the history.
@@ -175,7 +177,7 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
         ...before, ...(followUps?.length ? { followUps } : {}), state: goal?.state ?? g.state,
         done: [...g.done.map((x) => { const t = doneNow(x); return t ? doneRow(t, i.events) : x; }), ...more.map((t) => doneRow(t, i.events))],
         waits: now ? open.flatMap((t) => held.get(t) ?? []) : g.waits.filter((x) => !doneNow(x)),
-        rest: now ? open.filter((t) => !held.get(t) && !t.checksGoal).map((t) => ({ ...row(t), says: left(t) })) : g.rest.filter((x) => !doneNow(x)),
+        rest: now ? open.filter((t) => !held.get(t) && !t.checksGoal).map((t) => ({ ...row(t), says: left(t, i.held?.(t)) })) : g.rest.filter((x) => !doneNow(x)),
         unchecked: [...g.unchecked, ...more.filter((t) => !g.unchecked.some((x) => x.project === t.project && x.id === t.id)).flatMap(uncheckedRow)],
         ...(live ? { live: liveRow(live) } : {}), ...(where && where.at < until ? { where } : {}), ...(check?.verdict ? { check } : {}),
       };
@@ -209,10 +211,10 @@ function liveOf(work: PlannerTask[], t: PlannerTask | undefined, waits: (t: Plan
 const notMade = (open: string[]) => (open.length ? `Not made: it comes when all cards are done. Not done: ${open.join(", ")}` : "Not made");
 
 /** Where a card is that is neither done nor waiting. */
-function left(t: PlannerTask): string {
+function left(t: PlannerTask, held?: string): string {
   const stuck = t.setup?.steps.find((s) => s.state === "failed");
   if (stuck) return `it could not start: ${line(stuck.reason ?? "no reason is known")}`;
-  if (t.stage === "backlog") return `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}`;
+  if (t.stage === "backlog") return `in the backlog${phaseOf(t) ? `, phase ${phaseOf(t)}` : ", not in the plan of the goal"}${held ? `. ${held}` : ""}`;
   return t.finishing ? "its steps run" : t.op?.failed ? `a step of squadrant failed: ${line(t.op.failed)}` : "at work";
 }
 

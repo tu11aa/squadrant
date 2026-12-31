@@ -130,7 +130,7 @@ function lamp(c){
   }
   if(underReview(c))return ['Plan in review','var(--f-plans)',1];
   if(c.finishing&&c.finishing.phase==='pre'&&!c.more)return ['Before review','var(--f-plans)',1];
-  if(c.fixing&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
+  if(c.fixing&&!c.fixing.below&&!c.finished&&(c.light==='working'||c.light==='starting'))return ['Fixing','var(--warn)',1];
   if(c.question&&c.question.for==='captain')return ['Asked its captain','var(--f-plans)'];
   if(c.finished&&c.finished.for==='captain'&&c.light!=='working'&&!c.more)return ['With its captain','var(--f-records)'];
   return {none:['No session','var(--f-unsorted)'],starting:['Starting','var(--f-plans)',1],working:['Working','var(--f-plans)',1],idle:['Idle','var(--f-unsorted)'],

@@ -16,6 +16,7 @@ The file decides what reaches other people. Write it only after a clear yes to t
    - the base branch: `base` in `.squadrant/verify.json`; without that file, write `base:` into `done.yaml`;
    - CI: `gh pr checks <a recent PR> --required`, and the workflow files. No required checks: the wait must not use `--required`. No CI at all: no such step;
    - how earlier pull requests were merged: `gh pr list --state merged --limit 5 --json number,title,mergeCommit`, and which ways the repo allows;
+   - does somebody else merge, so that a goal would stand still between its phases? Then the stack step below is worth offering;
    - who reviews, and whether a skill or a script of the operator already does a review or the request for one;
    - is the repo public? A draft pull request before review shows the work before the operator looked at it. Say so.
 3. **Ask two things in one message**, each with your pick for this repo first:
@@ -41,6 +42,7 @@ The file decides what reaches other people. Write it only after a clear yes to t
 - Every command must be safe to run twice: after a failure all steps before review run again from the start, and "Try again" repeats the step that failed. Open a pull request only if none is open.
 - Nobody can answer a command. No prompts, no editors.
 - The review by a fresh agent is one standard step, `squadrant commander add-review --project <project>` (the operator's word). It runs `squadrant task review`, first under `pre-done:`, marked `review: true`; its findings are blockers, bugs or minor ones, each with its own tries, and what stays open of the bugs becomes follow-up cards. Automatic mode does not switch on without such a step. Its agent and model: `defaults.roles.reviewer` in the config, else those that built the work, else the crew's; the verdict names them.
+- **Stacked pull requests**, for a project where another person merges: one more step in `pre-done:`, `run: "\"${SQUADRANT_CLI:-squadrant}\" task stack"`, marked `stack: true`. It switches on that a later phase of a goal starts from the branch of the phase before it, and puts both pull requests in one `gh stack`. Place: after the step that opens the pull request, before the wait for CI. Check first that `gh extension list` shows `github/gh-stack`, that the repository has stacked pull requests, and that the `--base` of the step that opens the pull request is `"$SQUADRANT_BASE"`. GitHub refuses `gh pr merge` in a stack, so do not offer it where `done:` merges that way. Say what it changes for the operator: a card that is done can come back by itself for a fix below it. The README beside the file has the rest.
 - A review step of the operator's own exits with an error when it has findings and prints them: the end of what it printed is what the session gets.
 - Variables in double quotes, always: `"$SQUADRANT_PR_TITLE"`. They hold text other people and agents wrote.
 - Merge with `--match-head-commit "$SQUADRANT_SHA"`, so that only the checked commit can go in. A draft must be marked ready first: `test "$(gh pr view --json isDraft --jq .isDraft)" = false || gh pr ready`.

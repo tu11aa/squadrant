@@ -64,5 +64,5 @@ export const plannerBoard = async (projects?: string[], call: Call = squadrantdC
 export const plannerEvents = async (project: string, q: { since?: number; until?: number; task?: string; goal?: string; limit?: number } = {}, call: Call = squadrantdCall): Promise<PlannerEvent[]> =>
   (await call({ kind: "planner-events", project, ...q })) as PlannerEvent[];
 
-export const plannerBrief = async (project: string, task: string, call: Call = squadrantdCall): Promise<{ task: PlannerTask; brief: string }> =>
-  (await call({ kind: "planner-brief", project, task })) as { task: PlannerTask; brief: string };
+export const plannerBrief = async (project: string, task: string, call: Call = squadrantdCall): Promise<{ task: PlannerTask; brief: string; /** The branch its own starts from, when that is another card's (t94). */ base?: string }> =>
+  (await call({ kind: "planner-brief", project, task })) as { task: PlannerTask; brief: string; base?: string };

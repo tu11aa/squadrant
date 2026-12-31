@@ -54,7 +54,7 @@ describe("done.yaml", () => {
     x.write(REVIEWED);
     expect((await x.planner.settings("alpha")).file).toEqual({ path: x.file, text: REVIEWED, pre: [{ name: "Review", review: true }], done: [{ name: "true" }] });
     x.write("pre-done:\n  - runs: x\n");
-    expect((await x.planner.settings("alpha")).file.error).toBe("done.yaml: pre-done step 1: does not know 'runs'. Known: name, run, session, check, timeout, review");
+    expect((await x.planner.settings("alpha")).file.error).toBe("done.yaml: pre-done step 1: does not know 'runs'. Known: name, run, session, check, timeout, review, stack");
   });
   it("is checked without being written", () => {
     const x = setup();
