@@ -1153,6 +1153,24 @@ describe("runCrewSpawn", () => {
       expect(deps.sendCodexFirstTurn).toHaveBeenCalledWith("task-001", `📨 captain:${PROJECT} → task · taskId: task-001\ndo work`);
     });
 
+    it("t123: under a dev daemon the attach line carries that daemon's config", async () => {
+      vi.stubEnv("SQUADRANT_CONFIG", "/tmp/dev-root/config.json");
+      vi.stubEnv("SQUADRANT_WORKSPACE_DIR", "/tmp/dev-root/workspace");
+      try {
+        const runtime = makeRuntime();
+        const agent = makeAgent("codex");
+        const deps = makeSpawnDeps(runtime, agent);
+        deps.resolveAgent = vi.fn().mockReturnValue(agent);
+        await runCrewSpawn({ project: PROJECT, task: "do work", agent: "codex", agentExplicit: true }, makeConfig(), deps);
+        expect(runtime.sendToPane).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.stringMatching(/SQUADRANT_CONFIG='\/tmp\/dev-root\/config\.json' SQUADRANT_WORKSPACE_DIR='\/tmp\/dev-root\/workspace' squadrant crew attach task-001$/),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("#1100: awaits the first turn and reports a miss instead of dropping it", async () => {
       const config = makeConfig();
       const runtime = makeRuntime();
