@@ -25,6 +25,9 @@ export function placeOf(stack: string | undefined): string | undefined {
 export const kindOf = (e: FaultEntry): string => e.error?.code ?? e.error?.name ?? "report";
 
 export function fingerprint(e: FaultEntry): string {
+  // A cmux timeout keeps the words it had while its reason was hidden (t132), so what was settled stays settled.
+  const timedOut = e.error?.name === "CmuxTimeoutError" && /^cmux timeout after \d+ms on: (.*)$/.exec(e.error.message)?.[1];
+  if (timedOut) return `${e.area}|Error||${normalise(`Command failed: /cmux ${timedOut}\n`)}`;
   const kind = kindOf(e);
   const place = placeOf(e.error?.stack);
   // A plain Error says what it is only in its words. A function without a name says nothing about where: two commands

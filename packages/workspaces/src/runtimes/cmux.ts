@@ -12,8 +12,9 @@ import type { ModalOption, DialogMatch, PendingDialog } from "@squadrant/shared"
 export const CMUX_TIMEOUT = 15_000;
 
 export class CmuxTimeoutError extends Error {
-  constructor(cmd: string) {
-    super(`cmux timeout after ${CMUX_TIMEOUT}ms on: ${cmd}`);
+  constructor(args: string[]) {
+    // The first two arguments only: a later one may be a message, and this text reaches Patrol.
+    super(`cmux timeout after ${CMUX_TIMEOUT}ms on: ${args.slice(0, 2).join(" ")}`);
     this.name = "CmuxTimeoutError";
   }
 }
@@ -76,6 +77,9 @@ export function currentWorkspaceRef(): string {
   return match[0];
 }
 
+/** execFile's own `timeout` kills the child and sets no ETIMEDOUT. A kill for too much output has a code. */
+const timedOut = (err: { killed?: boolean; code?: unknown }): boolean => !!err.killed && !err.code;
+
 // Invoke cmux with an argv array and NO shell. Every element (especially crew
 // prompt text passed through send/send-to-surface) reaches cmux as a single
 // literal argument — backticks, $(), quotes are never parsed. See #118.
@@ -118,9 +122,7 @@ function cmux(args: string[]): Promise<string> {
       { encoding: "utf-8", timeout: CMUX_TIMEOUT, env: { ...process.env, CMUX_QUIET: "1" } },
       (err, stdout) => {
         if (err) {
-          reject((err as NodeJS.ErrnoException).code === "ETIMEDOUT"
-            ? new CmuxTimeoutError(args.join(" "))
-            : err);
+          reject(timedOut(err) ? new CmuxTimeoutError(args) : err);
           return;
         }
         resolve((stdout as string).trim());
@@ -141,9 +143,7 @@ function cmuxStdin(args: string[], input: string): Promise<string> {
       { encoding: "utf-8", timeout: CMUX_TIMEOUT, env: { ...process.env, CMUX_QUIET: "1" } },
       (err, stdout) => {
         if (err) {
-          reject((err as NodeJS.ErrnoException).code === "ETIMEDOUT"
-            ? new CmuxTimeoutError(args.join(" "))
-            : err);
+          reject(timedOut(err) ? new CmuxTimeoutError(args) : err);
           return;
         }
         resolve((stdout as string).trim());
