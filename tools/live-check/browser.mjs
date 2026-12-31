@@ -198,6 +198,7 @@ export const GENERAL = `(() => {
     if (lineCount(rects) > 1) { badge.scrollIntoView({ block: "center" }); out.push({ check: "gen-wrap", found: name(badge) + ' "' + badge.innerText.trim().replace(/\\s+/g, " ") + '"' + (cut ? " breaks inside the word " + cut : " wraps onto a second line") }); break; }
   }
   for (const e of document.querySelectorAll(".facts dd, .need .n, .need .l, .row .t, .dc .t, td, .kbg, .proj, #totals"))
-    if (vis(e.parentElement) && !e.innerText.trim() && !e.querySelector("[data-ph]")) { out.push({ check: "gen-blank", found: "an empty " + name(e) }); break; }
+    // The read-only tables of Settings leave their first column empty where there is nothing to number.
+    if (!e.matches(".ro td:first-child:empty") && vis(e.parentElement) && !e.innerText.trim() && !e.querySelector("[data-ph]")) { out.push({ check: "gen-blank", found: "an empty " + name(e) }); break; }
   return out;
 })()`;
