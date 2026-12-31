@@ -8,8 +8,8 @@ import { startSquadrantd } from "../squadrantd.js";
 import { sendRequest } from "@squadrant/core";
 
 describe("squadrantd headless wiring", () => {
-  let stop: (() => void) | undefined; let dir: string;
-  afterEach(() => { stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  let stop: (() => Promise<void>) | undefined; let dir: string;
+  afterEach(async () => { await stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
   it("dispatch headless → child spawned → exit drives state to done", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-h-"));
@@ -47,7 +47,7 @@ describe("squadrantd headless wiring", () => {
       lastEvent: "dispatch", heartbeatBudgetMs: 10000,
       attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }] } });
     await new Promise((r) => setTimeout(r, 20));
-    h.stop();
+    await h.stop();
     stop = undefined;
     expect(child.kill).toHaveBeenCalledWith("SIGTERM");
   });

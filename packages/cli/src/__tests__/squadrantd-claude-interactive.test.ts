@@ -1,6 +1,6 @@
 // src/control/__tests__/squadrantd-claude-interactive.test.ts
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startSquadrantd } from "../squadrantd.js";
@@ -85,6 +85,38 @@ describe("squadrantd claude interactive wiring", () => {
     })) as { state: string; resultRef?: string };
     expect(done.state).toBe("done");
     expect(done.resultRef).toBe("/tmp/c2.txt");
+  });
+
+  it("stop() waits for the captain's message that is being written (t66)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "cp-claude-iv-"));
+    const sock = join(dir, "c.sock");
+    const h = startSquadrantd({ stateRoot: join(dir, "state"), sockPath: sock, sweepMs: 0 });
+    stop = h.stop;
+
+    await sendRequest(sock, {
+      kind: "dispatch",
+      record: {
+        id: "c4", project: "p", provider: "claude", mode: "interactive", state: "submitted", task: "x",
+        createdAt: 1, lastHeartbeat: 1, lastEvent: "dispatch", heartbeatBudgetMs: 10000,
+        attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }],
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Another writer holds the mailbox, so the daemon's CREW DONE cannot be written yet.
+    const log = join(dir, "state", "inbox", "p.log");
+    mkdirSync(`${log}.lock`, { recursive: true });
+    await sendRequest(sock, { kind: "event", project: "p", event: { type: "task.done", id: "c4", resultRef: "/tmp/c4.txt" } });
+
+    let stopped = false;
+    const stopping = h.stop().then(() => { stopped = true; });
+    stop = () => stopping;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(stopped).toBe(false);
+
+    rmdirSync(`${log}.lock`);
+    await stopping;
+    expect(readFileSync(log, "utf-8")).toContain('"kind":"task.done"');
   });
 
   it("claude headless mode still goes through the headless launcher (not the new branch)", async () => {
