@@ -69,7 +69,7 @@ describe("what a card holds (t37)", () => {
     expect(chip).toContain('data-openc="alpha/t34"');
     expect(chip).toContain("t34");
     expect(chip).toContain("Goal &lt;plan&gt;");
-    expect(chip).toContain("Needs you");
+    expect(chip).toContain("·&nbsp;Needs&nbsp;you"); // t79: the state never breaks or gets cut
   });
   it("has Plan and Prototype on a ready plan, each only when it is there", () => {
     const both = page(card({ ...plan, planDocs: { plan: "doc/alpha/t1/plan", proto: "doc/alpha/t1/proto/index.html" } })).column("waiting");

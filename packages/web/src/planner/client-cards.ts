@@ -32,10 +32,12 @@ function holderName(c){return !c.holder?'nobody':c.holder.role==='captain'?'⚓ 
 function btn(act,label,o){o=o||{};return '<button type="button" class="btn sm'+(o.pri?' pri':'')+(o.ghost?' ghost':'')+'" data-act="'+act+'"'+(o.c?' data-id="'+esc(keyOf(o.c))+'"':'')+(o.x||'')+'>'+label+'</button>';}
 function safeUrl(u){return /^https?:\/\//.test(u)?u:'';}
 
-function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0:c.lastActivityAt||c.updatedAt;
+function bandHtml(c){var L=lamp(c),long=L[0].length>15,at=c.column==='backlog'?0:c.lastActivityAt||c.updatedAt;
  return '<div class="band'+(long?' long':'')+'" style="--c:'+L[1]+'"><span class="st'+(L[2]?' live':'')+'" title="'+L[0]+'"><i></i>'+L[0]+'</span>'+(S.changed[keyOf(c)]?'<span class="dot" title="Changed since you last looked"></span>':'')+'<span class="ago">'+(ended(c)?dayAgo(c.endedAt||c.updatedAt,S.now):at?(long?ago(at,S.now).replace('yesterday','1 d').replace(' days ago',' d').replace(' min',' m'):ago(at,S.now)):'')+'</span></div>';}
 /** Every issue the card names; a closed one says so. */
 function ticketsHtml(c){return (c.tickets||[]).map(function(t){var x=t.state==='closed';return '<a target="_blank" rel="noreferrer" href="'+esc(t.url)+'" class="b k ticket'+(x?' closed':'')+'" title="Ticket'+(t.state?', '+t.state:'')+': '+esc((t.title?t.title+', ':'')+t.url)+'">'+ic('ticket',12)+esc(t.key)+(x?' closed':'')+'</a>';}).join('');}
+/** t79: the state that ends a pill. It may go to a second line, but whole. */
+function stateEnd(s){return ' ·&nbsp;'+s.replace(/ /g,'&nbsp;');}
 /** The way to its live check, one click from the card; or why there is none. */
 function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOlder,l=c.live,t=ic('live',12)+(old?'older live check':label||'live check')+(l&&l.runs?' · '+l.runs+' runs':''),cls=' class="b k live'+(old?' old':'')+'" title="'+(old?'Commits came after it. ':'')+(l&&l.folder?'Show the folder of its live check in Finder':'Open the report of its live check')+'"';
  if(l)return l.folder?'<a href="#"'+cls+' data-act="reveal" data-id="'+esc(keyOf(c))+'" data-href="'+esc(l.href)+'">'+t+'</a>':'<a target="_blank" rel="noreferrer" href="'+esc(l.href)+'"'+cls+'>'+t+'</a>';
@@ -62,7 +64,7 @@ function badges(c){var o=faultB(c)+'<span class="b p" style="--c:'+colour(c.proj
  if(c.followUp&&c.followUp.goal!==c.goalId){var fg=goalById(M,M.scope[c.project],c.followUp.goal);o+='<span class="b warn" title="Left open by the work of '+esc(fg?fg.id+': '+fg.text:c.followUp.of)+'">'+ic('flag',12)+'follow-up'+(fg?' of '+esc(fg.id):'')+'</span>';}
  else if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
- (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
+ (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+stateEnd(L[0])+'</a>';});
  o+=autoMarks(c);
  if(c.facts.indexOf('pr-merged-unreported')>=0)o+='<span class="b warn">PR merged, nobody reported</span>';
  if(c.facts.indexOf('stopping')>=0)o+='<span class="b warn">stopping</span>';
@@ -209,7 +211,7 @@ function liveFound(l){return l.result||l.evidence?foundB(l.result):'';}
 function goalFoundB(g){var l=g.live;return l?foundB(l.result)+(l.old?'<span class="b warn" title="More work came into the goal after it">before the last cards</span>':''):'';}
 /** Its report; its card while there is none; and for a goal automatic mode runs, that there is no such check. */
 function goalLiveB(g){var c=liveCardOf(g),L=c&&lamp(c);
- return c?c.live?liveB(c,'goal live check'):'<a href="#" class="b k live" data-openc="'+esc(keyOf(c))+'" title="Open the card of its live check">'+ic('live',12)+'goal live check · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>':g.run?'<span class="b" title="Automatic mode makes it when the other cards are done">no goal live check'+(g.state==='open'?' yet':'')+'</span>':'';}
+ return c?c.live?liveB(c,'goal live check'):'<a href="#" class="b k live" data-openc="'+esc(keyOf(c))+'" title="Open the card of its live check">'+ic('live',12)+'goal live check'+stateEnd(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>':g.run?'<span class="b" title="Automatic mode makes it when the other cards are done">no goal live check'+(g.state==='open'?' yet':'')+'</span>':'';}
 /** How many follow-ups are open: beside "Mark reached", and still there when it is. */
 function followB(g){var n=openFollowUps(M,g).length;return n?'<div class="gw" data-k="fu"><a href="#" class="b warn" data-openg="'+esc(goalKey(g))+'" title="What its work left open. Open the goal to leave, move in or drop them">'+ic('flag',12)+plural(n,'follow-up')+' open</a></div>':'';}
 function goalChip(g){var col=hz(g)[2],k=goalKey(g);
