@@ -946,7 +946,7 @@ A file in the home of a kind, or under `<project>/<kind>/`, needs no rule; a rul
 2. `scan` finds the rest: files made by scripts or edited in place, and everything other agents write. Agents other than Claude have no hook and are covered by `scan` only.
 3. `add` says what a file name does not: title, PR, task, what it replaces.
 
-**Files that become a folder.** When a folder of catalogued files comes to count as one document (moved into the home of its kind, or a rule now covers it), the next scan takes the files' entries out of the list. Each keeps its title, notes, kind and history (`show <id>`), and the folder's history names it. A file that is never on the delete list keeps its entry inside a folder that can be, so `sweep` leaves that folder.
+**Files that become a folder.** When a folder of catalogued files comes to count as one document (moved into the home of its kind, or a rule now covers it), the next scan takes the files' entries out of the list. Each keeps its title, notes, kind and history (`show <id>`), and the folder's history names it. `find` answers an old path, or the path of a file in it, with the folder. A file that is never on the delete list keeps its entry inside a folder that can be, so `sweep` leaves that folder.
 
 **Inside a folder.** For a folder that is one document, the catalog keeps the names of the documents in it (md, html, txt, pdf, Office files, csv; no pictures, code or `node_modules`), at most 300, those nearest the top first, as of the last scan. `find` and the page search them and say which one matched.
 

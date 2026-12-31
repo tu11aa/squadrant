@@ -126,8 +126,13 @@ export function movedTo(ctx: Pick<Ctx, "store">, abs: string): string | null {
   return null;
 }
 
-/** The documents that were once below a folder that is gone. */
+/** The documents that were once below a folder that is gone, and the folders that have since taken over their entries. */
 export function movedOutOf(ctx: Pick<Ctx, "store">, dir: string): Set<string> {
   if (fs.existsSync(dir)) return new Set();
-  return new Set(ctx.store.events().filter((e) => e.type === "moved" && typeof e.detail.from === "string" && under(dir, e.detail.from)).map((e) => e.item));
+  const out = new Set<string>();
+  for (const e of ctx.store.events()) {
+    if (e.type === "moved" && typeof e.detail.from === "string" && under(dir, e.detail.from)) out.add(e.item);
+    if (e.type === "deleted" && typeof e.detail.into === "string" && out.has(e.item)) out.add(e.detail.into);
+  }
+  return out;
 }
