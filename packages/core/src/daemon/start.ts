@@ -27,7 +27,7 @@ import { DEFAULT_MAX_THREADS } from "../threads.js";
 import { createGateResolver } from "./gates.js";
 import { createServer } from "./server.js";
 import { createTabInput, STOP_WAIT_MS } from "./tab-input.js";
-import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptainMessage, appendDispatchEntry } from "../mailbox.js";
+import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptainMessage, appendDispatchEntry, mailboxSettled } from "../mailbox.js";
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
@@ -686,11 +686,14 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       try { await abandonCompacts?.(); } catch (e) { log(`compact notices on stop failed: ${(e as Error).message}`); }
       try { await pluginControl?.close(); } catch { /* harmless: the daemon ends, and this ends with it */ }
       try { await ctx.routerService?.stop(); } catch { /* harmless: the daemon ends, and this ends with it */ }
-      return new Promise<void>((resolve) => {
+      await new Promise<void>((resolve) => {
         // close() waits for every open connection, and its other end may never hang up.
         const cut = setTimeout(() => { for (const conn of connections) conn.destroy(); }, STOP_WAIT_MS);
-        server.close(() => { clearTimeout(cut); log(`exit-complete pid=${process.pid}`); resolve(); });
+        server.close(() => { clearTimeout(cut); resolve(); });
       });
+      // t66: nobody waits for a captain's message when it is sent; the process must not end before it is written.
+      await mailboxSettled(stateRoot);
+      log(`exit-complete pid=${process.pid}`);
     },
     tickDelivery: deliveryTick,
     tickProbe: probeTick,

@@ -113,6 +113,12 @@ function withProjectLock<T>(stateRoot: string, project: string, fn: () => Promis
   return next;
 }
 
+/** Resolves when the appends this process has under way for `stateRoot` are written or have failed. */
+export async function mailboxSettled(stateRoot: string): Promise<void> {
+  const inbox = join(inboxDir(stateRoot), "/");
+  await Promise.all([...projectLocks].filter(([key]) => key.startsWith(inbox)).map(([, tail]) => tail));
+}
+
 /** Assign a monotonic seq under the per-project lock and append the built entry. */
 function appendEntry(
   stateRoot: string,

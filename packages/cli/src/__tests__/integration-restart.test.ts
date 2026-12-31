@@ -7,8 +7,8 @@ import { startSquadrantd } from "../squadrantd.js";
 import { sendRequest } from "@squadrant/core";
 
 describe("integration: daemon restart mid-task (success criterion)", () => {
-  let stop: (() => void) | undefined; let dir: string;
-  afterEach(() => { stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  let stop: (() => Promise<void>) | undefined; let dir: string;
+  afterEach(async () => { await stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
   // #139: an interactive crew whose cmux pane is PROVABLY gone is terminalized
   // (cancelled) on daemon restart — never oscillated to 'stalled' (which fired
@@ -29,7 +29,7 @@ describe("integration: daemon restart mid-task (success criterion)", () => {
       attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }] } });
 
     // crash the daemon mid-task
-    h.stop();
+    await h.stop();
 
     // restart — reconcile() runs on boot; the crew's pane is gone (session died)
     h = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, isSurfaceAlive: async () => "gone" });
@@ -56,7 +56,7 @@ describe("integration: daemon restart mid-task (success criterion)", () => {
       state: "working", task: "x", createdAt: 1, lastHeartbeat: 1,
       lastEvent: "task.started", heartbeatBudgetMs: 999999,
       attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }] } });
-    h.stop();
+    await h.stop();
 
     h = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, isSurfaceAlive: async () => "unknown" });
     stop = h.stop;
@@ -99,12 +99,12 @@ describe("integration: headless dead-pid conservative crash recovery", () => {
         lastEvent: "", heartbeatBudgetMs: 1000, pid: 99999,
         attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }],
       } });
-      first.stop();
+      await first.stop();
 
       // Restart with isPidAlive: () => false (simulating the child died while daemon was down).
       const dead = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, isPidAlive: () => false });
       const st: any = await sendRequest(sock, { kind: "status", project: "p", id: "h1" });
-      dead.stop();
+      await dead.stop();
 
       // Conservative crash recovery: must be failed, never done, never silently working.
       expect(st.state).toBe("failed");
@@ -130,12 +130,12 @@ describe("integration: headless dead-pid conservative crash recovery", () => {
         lastEvent: "", heartbeatBudgetMs: 1000, pid: 99999,
         attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }],
       } });
-      first.stop();
+      await first.stop();
 
       // Restart with isPidAlive: () => true (child survived the daemon bounce).
       const alive = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, isPidAlive: () => true });
       const st: any = await sendRequest(sock, { kind: "status", project: "p", id: "h2" });
-      alive.stop();
+      await alive.stop();
 
       // Live child survives a daemon bounce: must remain working.
       expect(st.state).toBe("working");

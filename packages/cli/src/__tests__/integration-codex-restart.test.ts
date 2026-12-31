@@ -7,8 +7,8 @@ import { startSquadrantd } from "../squadrantd.js";
 import { sendRequest } from "@squadrant/core";
 
 describe("integration: interactive-codex restart-reattach (closes #86 interactive slice)", () => {
-  let stop: (() => void) | undefined; let dir: string;
-  afterEach(() => { stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  let stop: (() => Promise<void>) | undefined; let dir: string;
+  afterEach(async () => { await stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
   it("on restart, non-terminal interactive-codex tasks with resumeRef trigger driver.reattach()", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-cd-"));
@@ -32,7 +32,7 @@ describe("integration: interactive-codex restart-reattach (closes #86 interactiv
       lastEvent: "task.started", heartbeatBudgetMs: 999999,
       attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: fresh, resumeRef: "TH-OLD" }],
     } });
-    h.stop();
+    await h.stop();
 
     // Restart with a fresh fake driver; assert reattach() was called with the seeded record.
     const fakeDriver2: any = {
@@ -63,7 +63,7 @@ describe("integration: interactive-codex restart-reattach (closes #86 interactiv
       lastEvent: "", heartbeatBudgetMs: 999999,
       attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1 }], // no resumeRef
     } });
-    h.stop();
+    await h.stop();
 
     const fake2: any = { dispatch: vi.fn(), reattach: vi.fn(), say: vi.fn(), steer: vi.fn(), interrupt: vi.fn(), answer: vi.fn() };
     h = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, codexDriver: fake2 } as any);
@@ -85,7 +85,7 @@ describe("integration: interactive-codex restart-reattach (closes #86 interactiv
       lastEvent: "", heartbeatBudgetMs: 999999,
       attempts: [{ attemptId: "a0", startedAt: 1, lastHeartbeatAt: 1, resumeRef: "TH-X" }],
     } });
-    h.stop();
+    await h.stop();
 
     const fake2: any = { dispatch: vi.fn(), reattach: vi.fn(), say: vi.fn(), steer: vi.fn(), interrupt: vi.fn(), answer: vi.fn() };
     h = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, codexDriver: fake2 } as any);

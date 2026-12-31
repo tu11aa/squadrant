@@ -24,9 +24,9 @@ function seedRec(id: string): TaskRecord {
 }
 
 describe("squadrantd defaultNotify writes to mailbox", () => {
-  let stop: (() => void) | undefined;
+  let stop: (() => Promise<void>) | undefined;
   let dir: string;
-  afterEach(() => { stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
   it("appends a task.done event to <stateRoot>/inbox/<project>.log as JSON", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-notify-"));

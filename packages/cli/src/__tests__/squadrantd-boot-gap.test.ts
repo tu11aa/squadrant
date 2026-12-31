@@ -101,7 +101,7 @@ describe("squadrantd boot-gap detection (#589)", () => {
       expect(alert).toContain("reason=SIGTERM");
     } finally {
       writeSpy.mockRestore();
-      handle?.stop();
+      await handle?.stop();
     }
   });
 
@@ -129,7 +129,7 @@ describe("squadrantd boot-gap detection (#589)", () => {
       expect(texts.some((t) => t.includes("daemon was down"))).toBe(false);
     } finally {
       writeSpy.mockRestore();
-      handle?.stop();
+      await handle?.stop();
     }
   });
 });
@@ -173,7 +173,7 @@ describe("squadrantd unclean-death detection via the running marker (#589)", () 
       expect(alert).toMatch(/SIGKILL|OOM|power-loss/);
     } finally {
       writeSpy.mockRestore();
-      handle?.stop();
+      await handle?.stop();
     }
   });
 
@@ -229,7 +229,7 @@ describe("squadrantd unclean-death detection via the running marker (#589)", () 
       expect(new Date(afterTick.lastHeartbeatTs).getTime()).toBeGreaterThan(new Date(atBoot.lastHeartbeatTs).getTime());
     } finally {
       vi.useRealTimers();
-      handle?.stop();
+      await handle?.stop();
     }
   });
 });
