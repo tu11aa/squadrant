@@ -16,7 +16,9 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "auto-")));
   const root = join(dir, "p");
   const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  mkdirSync(root); git(root, "init", "-q", "-b", "develop"); git(root, "commit", "-q", "--allow-empty", "-m", "init");
+  mkdirSync(root); git(root, "init", "-q", "-b", "develop");
+  // Older than every card: the clock of the test stands before the real one.
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"], { env: { ...process.env, GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" } });
   const yaml = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(join(dir, "docs/alpha/done.yaml"), y); };
   yaml(YAML);
   const s = {

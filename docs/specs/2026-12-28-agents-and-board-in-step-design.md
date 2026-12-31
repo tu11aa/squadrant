@@ -57,7 +57,7 @@ When the session is idle after the last words, with nothing pending (message, qu
 | The card was edited, or the branch moved, or files are uncommitted | The finished report and a stopped run are taken back. The card stays in "In progress", and the session is asked once to report. If it stays silent the card is "Waiting for you: silent", for a crew too |
 | A plan | The mark goes and the plan waits again, or the new one does |
 
-Work without code is compared with the commit its own worktree was on. In the project's main checkout, where a change may be anybody's, only the edit counts.
+Work without code is compared with the commit its own worktree was on. In the project's main checkout it is compared with what lay there at the report (t51): a file that changed since, or a commit that is on no remote, takes the report back. The next one is asked whose that work is (`leftWork`), since a change there may be anybody's.
 
 ### Title and text
 
@@ -95,4 +95,4 @@ A finished report, or a crew's done signal, is refused while the mark is set and
 
 ## Not here
 
-Filed as own cards: a crew that ends its first turn without a signal on Manual, the commander's unchecked `word`, work in the main checkout that counts as "no code", and a crew signal kept while the daemon is down that is not checked.
+Filed as own cards: a crew that ends its first turn without a signal on Manual, the commander's unchecked `word`, work in the main checkout that counts as "no code" (built since: t51, [local gate](../reference.md#what-finished-needs-the-local-gate)), and a crew signal kept while the daemon is down that is not checked.

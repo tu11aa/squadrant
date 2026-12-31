@@ -1087,7 +1087,7 @@ export function createPlanner(deps: PlannerDeps) {
     return checkFinished({
       ...(under ? { below: { card: `${under.card.id} "${under.card.title}"`, branch: under.branch, ...(isThrough(under.card) && under.card.finished?.check?.sha ? { sha: under.card.finished.check.sha } : {}) } } : {}),
       ...(t.stack?.squash ? { squash: t.stack.squash, ...(t.stack.tip ? { tip: t.stack.tip } : {}) } : {}), stacks: stacks(t.project),
-      root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
+      root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(), since: t.createdAt,
       ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
       prOf: async (cwd) => deps.host()?.prFacts?.(cwd),
     });
@@ -1582,8 +1582,8 @@ export function createPlanner(deps: PlannerDeps) {
     // A crew whose own record has ended: its signal is refused for that, and the captain gets the text.
     const rec = deps.crew(r.project, r.taskId);
     if (rec && TERMINAL_STATES.has(rec.state)) return;
-    const { liveCheck, noLiveCheck, liveResult, prText, worktree } = r;
-    try { await checkCrew(r.project, r.taskId, { liveCheck, noLiveCheck, liveResult, prText, worktree }); }
+    const { liveCheck, noLiveCheck, liveResult, prText, worktree, leftWork } = r;
+    try { await checkCrew(r.project, r.taskId, { liveCheck, noLiveCheck, liveResult, prText, worktree, leftWork }); }
     catch (e) {
       const t = heldBy(r.project, { crewTaskId: r.taskId });
       if (t && !again) {

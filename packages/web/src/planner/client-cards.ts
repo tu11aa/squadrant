@@ -128,7 +128,7 @@ function checkHtml(c){var k=c.finished.check,o='';function b(cls,t,tip){o+='<spa
  if(!k.code)b('soft','No code');
  else{if(k.evidence==='green')b('good','Evidence green',k.sha);if(k.ci==='green')b('good','CI green');}
  o+=liveB(c);
- return o?'<div class="bd">'+o+'</div>'+(k.noLiveCheck?'<p class="why">Why no live check: '+esc(k.noLiveCheck)+'</p>':''):'';}
+ return o?'<div class="bd">'+o+'</div>'+(k.noLiveCheck?'<p class="why">Why no live check: '+esc(k.noLiveCheck)+'</p>':'')+(k.left?'<p class="why">Left in the project\'s own checkout: '+esc(k.left.says)+'. The session says: '+esc(k.left.why)+'</p>':''):'';}
 /** What Done would run for this card: its steps, or why they cannot run. Null: Done only marks it done. */
 function doneRuns(c){var p=M.board.projects.filter(function(q){return q.name===c.project;})[0]||{},k=c.finished&&c.finished.check;
  if(c.parent||!c.holder||(k&&!k.code))return null;

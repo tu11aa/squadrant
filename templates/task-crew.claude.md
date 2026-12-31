@@ -22,7 +22,7 @@ The daemon keeps one record of your task. The operator sees only what is in it. 
 - a text for the pull request: pass `prText`, a file outside the worktree with the title in the first line and the body below. Other people may read it, so nothing private. Do not push or open the pull request yourself where the project does that: its steps before review, or Done, do. Only in a project without steps before review a pull request that is open already must have the newest commit and passed checks;
 - work in another worktree than your session's folder: pass `worktree`.
 
-Work without commits (research, a plan) needs none of this.
+Work without commits (research, a plan) needs none of this. Only work that lies in the project's own checkout is asked about: files that are not committed, or commits on a shared branch that are not on its remote. Put what is this task's on a branch in a worktree of its own and pass that as `worktree`. For the rest pass `leftWork`: whose it is, or why it stays there. The operator sees it on the card.
 
 **Done when.** A card can carry a "Done when:" line. The work is finished when that is true; check it before you report. A step before review may be a review by a fresh agent, which holds the diff against that line.
 

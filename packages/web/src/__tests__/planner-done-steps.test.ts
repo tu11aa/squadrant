@@ -37,6 +37,11 @@ describe("a finished card", () => {
     expect(page(card({ finished: { note: "ok", at: 1, for: "operator" } })).column("waiting")).toContain("Its work was not checked");
     expect(page(card({ finished: { note: "ok", at: 1, for: "operator" } }), {}).column("waiting")).not.toContain("not checked");
   });
+  it("without code: what lay in the project's own checkout, and what its session said (t51)", () => {
+    const left = (l?: object) => page(card({ finished: { note: "ok", at: 1, for: "operator", check: { at: 1, code: false, cwd: "/p", ...(l ? { left: l } : {}) } } })).column("waiting");
+    expect(left({ says: "1 file not committed (a&b)", why: "<notes>" })).toMatch(/No code<[^]*Left in the project's own checkout: 1 file not committed \(a&amp;b\)\. The session says: &lt;notes&gt;/);
+    expect(left()).not.toContain("Left in");
+  });
 });
 
 describe("a card whose session is on more work (#1318)", () => {

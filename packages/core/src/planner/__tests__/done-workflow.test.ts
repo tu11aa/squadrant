@@ -9,7 +9,7 @@ import type { SessionActivity } from "../../session-activity.js";
 import type { PrFacts } from "../finish-check.js";
 import type { FoundSaid, RoundSaid } from "../rounds.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
-import { statusText, taskText } from "../status-text.js";
+import { checkLines, statusText, taskText } from "../status-text.js";
 import { applyKeptReports, endsAfterKeptReports, keepCrewReport } from "../../crew-signal.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
@@ -19,7 +19,9 @@ function setup(steps?: string) {
   const root = join(dir, "p");
   const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   mkdirSync(root);
-  git(root, "init", "-q", "-b", "develop"); git(root, "commit", "-q", "--allow-empty", "-m", "init");
+  git(root, "init", "-q", "-b", "develop");
+  // Older than every card: the clock of the test stands before the real one.
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"], { env: { ...process.env, GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" } });
   const file = join(dir, "docs/alpha/done.yaml");
   const workflow = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(file, y); };
   if (steps) workflow(steps);
@@ -148,6 +150,13 @@ describe("a crew's signal that was kept", () => {
     await apply();
     expect(x.card()).toMatchObject({ column: "waiting", finished: { note: "built", check: { code: true, cwd: wt, noLiveCheck: "a test" } } });
     expect(redo(x)).toEqual([]);
+  });
+  it("keeps what the crew said about work in the project's own checkout (t51)", async () => {
+    const { x, apply } = await kept("done", { leftWork: "the operator's" });
+    x.w.planner.holder("alpha", "t1", { role: "crew", name: "t1", crewTaskId: "c1", agent: "claude", cwd: x.root });
+    writeFileSync(join(x.root, "loose"), "x");
+    await apply();
+    expect(x.card()).toMatchObject({ column: "waiting", finished: { check: { code: false, left: { why: "the operator's" } } } });
   });
   it("opens the closed session of a crew whose signal is refused, with what is missing", async () => {
     const { x, apply } = await kept("done", {});
@@ -286,6 +295,18 @@ describe("Done", () => {
     const x = setup(y); await x.work();
     await x.act({ type: "task.done", id: "t1" });
     expect(x.card()).toMatchObject({ stage: "done", column: "done" });
+  });
+  it("asks whose the work is that lies in the project's own checkout, and shows the answer (t51)", async () => {
+    const x = setup(HANG);
+    await x.act({ type: "task.create", title: "Read", difficulty: "hard", why: "x", start: true });
+    x.w.planner.holder("alpha", "t1", { role: "captain", name: "t1", side: "t1", agent: "claude", cwd: x.root });
+    writeFileSync(join(x.root, "loose"), "x");
+    await expect(x.act({ type: "report.finished", id: "t1", note: "n" }, x.cap())).rejects.toThrow("1 file not committed (loose)");
+    expect(x.card()).toMatchObject({ gate: { text: expect.stringContaining("Work lies in the project's own checkout") } });
+    expect(x.card().finished).toBeUndefined();
+    const reply = await x.act({ type: "report.finished", id: "t1", note: "n", leftWork: "notes of the operator" }, x.cap());
+    expect(reply.message).toContain("The card shows what lies there (1 file not committed (loose)) and what you said about it.");
+    expect(checkLines(x.card())).toEqual(["No code of its own", "Left in the project's own checkout: 1 file not committed (loose). The session says: notes of the operator"]);
   });
   it("runs nothing for work without code, or a branch that is merged as it was checked", async () => {
     const x = setup(HANG);

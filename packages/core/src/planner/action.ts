@@ -44,7 +44,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "report.ask": { id: "string", question: "text", "mustWait?": "bool" },
   "report.decided": { id: "string", choice: "text", picked: "text", why: "text", "undo?": "text" },
   "report.pass-up": { id: "string", "note?": "text" },
-  "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "liveResult?": LIVE, "prText?": "string", "worktree?": "string" },
+  "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "liveResult?": LIVE, "prText?": "string", "worktree?": "string", "leftWork?": "text" },
   "report.step-done": { id: "string", note: "text" },
   "report.step-failed": { id: "string", reason: "text" },
   "report.gave-up": { id: "string", reason: "text" },
