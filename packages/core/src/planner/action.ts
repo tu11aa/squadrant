@@ -1,6 +1,7 @@
 // #1298: what the door accepts. Actions arrive over a socket: check the shape before anything reads them.
 import type { PlannerAction, PlannerActor, PlannerRole, PlannerVia } from "@squadrant/shared";
 import { parseDay } from "./days.js";
+import { LIVE_RESULTS } from "./goal-live.js";
 
 type Kind = "string" | "text" | "any-text" | "nullable-text" | "unsure" | "bool" | "number" | "time" | "day" | "nullable" | "nullable-line" | "nullable-day" | readonly string[];
 type Fields = Record<string, Kind>;
@@ -10,6 +11,7 @@ const SESSION = ["captain", "crew"] as const;
 const HORIZON = ["day", "week", "month"] as const;
 const MODE = ["manual", "automatic"] as const;
 const VERDICT = ["met", "partly", "not met"] as const;
+const LIVE = Object.keys(LIVE_RESULTS);
 const COLUMN = ["backlog", "planning", "progress", "waiting", "done", "dropped"] as const;
 
 /** Every action and its fields; a name ending in `?` is optional. */
@@ -42,7 +44,7 @@ const SHAPES: Record<PlannerAction["type"], Fields> = {
   "report.ask": { id: "string", question: "text", "mustWait?": "bool" },
   "report.decided": { id: "string", choice: "text", picked: "text", why: "text", "undo?": "text" },
   "report.pass-up": { id: "string", "note?": "text" },
-  "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "prText?": "string", "worktree?": "string" },
+  "report.finished": { id: "string", note: "text", "report?": "string", "pr?": "string", "liveCheck?": "string", "noLiveCheck?": "string", "liveResult?": LIVE, "prText?": "string", "worktree?": "string" },
   "report.step-done": { id: "string", note: "text" },
   "report.step-failed": { id: "string", reason: "text" },
   "report.gave-up": { id: "string", reason: "text" },

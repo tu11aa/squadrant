@@ -106,6 +106,15 @@ describe("what waits for the operator", () => {
     x.engine.internal.planReviewed("alpha", "t1", x.get("t1").plan!.at, { state: "passed", by: "claude opus" });
     expect(x.steps()).toEqual(["g1", "accept t1"]);
   });
+  it("an answer about the plan before this one changes nothing while the review of this one runs (t67)", () => {
+    const x = running(); x.up("t1"); x.up("t2");
+    const plan = (note: string) => { x.w.now += 1000; x.act({ type: "report.plan-ready", id: "t1", note }, captain("t1")); x.engine.internal.planReviewing("alpha", "t1"); return x.get("t1").plan!.at; };
+    const one = plan("one"), two = plan("two"), events = x.store.events("alpha").length;
+    for (const state of ["passed", "failed", "operator", "missed"] as const) expect(x.engine.internal.planReviewed("alpha", "t1", one, { state, findings: ["old"] })).toEqual([]);
+    expect(x.get("t1")).toMatchObject({ plan: { note: "two" }, planReview: { plan: two, state: "running", failed: 0, missed: 0 } });
+    expect(x.store.events("alpha")).toHaveLength(events);
+    expect(x.steps()).toEqual(["g1"]);
+  });
   it("a question is answered, three times; one that must wait parks the card", () => {
     const x = running(); x.up("t1"); x.up("t2");
     const ask = (more = {}) => x.act({ type: "report.ask", id: "t1", question: "Blue?", ...more }, captain("t1"));

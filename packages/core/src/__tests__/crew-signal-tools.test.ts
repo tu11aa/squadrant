@@ -241,6 +241,10 @@ describe("a crew's signal in a project with task records", () => {
     expect((await callCrewSignalTool("crew_signal_review", { message: "m", no_live_check: "docs", pr_text: "/p" }, { call: c })).isError).toBe(false);
     expect(c.mock.calls[0]![0]).toMatchObject({ kind: "planner-check", project: "proj", crewTaskId: "11111111-aaaa", noLiveCheck: "docs", prText: "/p" });
     expect(sent(c)).toContain("event");
+    // The live check of a whole goal says what it found (t67).
+    const goal = call(() => ({ checked: true }));
+    await callCrewSignalTool("crew_signal_done", { message: "m", live_check: "/x", live_result: "does not hold" }, { call: goal });
+    expect(goal.mock.calls[0]![0]).toMatchObject({ kind: "planner-check", liveCheck: "/x", liveResult: "does not hold" });
   });
   it("is refused with what is missing, and nothing is sent", async () => {
     on(true);

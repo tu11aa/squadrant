@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
   captainTabTitle, PLANNER_MOVES,
-  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerFinding, type PlannerFollowUp,
+  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerGoalView, type PlannerHolder, type PlannerFinding, type PlannerFollowUp,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere, type FaultCause,
@@ -1359,8 +1359,16 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (pr) setPr(t, pr);
     delete t.question; delete t.gaveUp; delete t.autoAnswers;
     save(t, "report.finished", `Finished: ${note}`, by, at);
+    liveAgain(t);
     deps.copy?.(t, "result");
     if (!startPre(t)) { through(t); store.put(t); }
+  }
+  /** t67: the live check of a goal reported again: a goal check that was asked before it does not know the new result. */
+  function liveAgain(t: PlannerTask): void {
+    const g = t.checksGoal ? goalsFor(t.project).find((x) => x.id === t.goal) : undefined;
+    if (!g?.run || (!g.run.checkAsked && !g.run.check)) return;
+    checkAgain(g);
+    saveGoal(t.project, g, "goal.live-check", `${t.id} checked it live again: the goal check is asked again`, AUTOMATIC);
   }
   function setPr(t: PlannerTask, url: string): void {
     if (t.pr?.url === url) return;
@@ -2763,20 +2771,20 @@ export function createPlannerEngine(deps: EngineDeps) {
       refreshTold(project);
     },
     /** The open goals whose tasks have all become done since the last look, each with the task done last. */
-    goalsAllDone(project: string): { goal: PlannerGoal; task: PlannerTask; followUps?: PlannerFollowUp[] }[] {
+    goalsAllDone(project: string): (Pick<PlannerGoalView, "followUps" | "live"> & { goal: PlannerGoal; task: PlannerTask })[] {
       const scope = deps.scopeOf(project);
       const tasks = deps.projectsOf(scope).flatMap((p) => store.list(p));
-      const news: { goal: PlannerGoal; task: PlannerTask; followUps?: PlannerFollowUp[] }[] = [];
+      const news: ReturnType<typeof internal.goalsAllDone> = [];
       for (const g of store.goals(scope)) {
         if (g.state !== "open") continue;
-        const { allDone, followUps } = goalView(g, tasks, dayOf(deps.now()));
+        const { allDone, followUps, live } = goalView(g, tasks, dayOf(deps.now()));
         if (allDone === !!g.allDoneAt) continue;
         if (!allDone) { delete g.allDoneAt; store.putGoal(g); continue; }
         g.allDoneAt = deps.now();
         store.putGoal(g);
         const task = tasks.filter((t) => t.goal === g.id && t.stage === "done").sort((a, b) => b.endedAt! - a.endedAt!)[0];
         store.append({ at: deps.now(), project: task.project, goal: g.id, kind: "goal.all-done", text: `All tasks are done: ${g.text}`, by: DAEMON });
-        news.push({ goal: g, task, ...(followUps ? { followUps } : {}) });
+        news.push({ goal: g, task, ...(followUps ? { followUps } : {}), ...(live ? { live } : {}) });
       }
       return news;
     },

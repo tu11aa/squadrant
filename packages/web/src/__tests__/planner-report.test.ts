@@ -13,7 +13,7 @@ const run = (at: number) => ({ scope: "group:shop", project: "alpha", startedAt:
 const goalOf = (id: string, o: object = {}) => ({ id, text: `goal ${id}`, state: "open", done: [], decided: [], waits: [], rest: [], unchecked: [], patrol: [], redone: [], filed: [], ...o });
 const report = (r: ReturnType<typeof run>, ...goals: object[]) => ({ run: r, at: NOW, pauses: [], goals });
 const KEYS = ["done", "decided", "waits", "rest", "unchecked", "redone"];
-const line = (r: Any) => ({ run: r.run, goals: r.goals.map((g: Any) => ({ id: g.id, text: g.text, state: g.state, ...(g.live ? { live: true } : {}), ...(g.check ? { check: g.check.verdict } : {}) })), cards: r.goals.flatMap((g: Any) => [...g.done, ...g.waits, ...g.rest]), n: Object.fromEntries(KEYS.map((k) => [k, r.goals.reduce((s: number, g: Any) => s + g[k].length, 0)])) });
+const line = (r: Any) => ({ run: r.run, goals: r.goals.map((g: Any) => ({ id: g.id, text: g.text, state: g.state, ...(g.live ? { live: true } : {}), ...(g.live?.result ? { found: g.live.result } : {}), ...(g.check ? { check: g.check.verdict } : {}) })), cards: r.goals.flatMap((g: Any) => [...g.done, ...g.waits, ...g.rest]), n: Object.fromEntries(KEYS.map((k) => [k, r.goals.reduce((s: number, g: Any) => s + g[k].length, 0)])) });
 
 /** `reports`: newest first; the first is the last run. */
 function page(reports: Any[], tasks: object[] = [card("t1"), card("t2")]) {
@@ -93,6 +93,25 @@ describe("the report", () => {
     expect(x.layer()).toMatch(/Follow-ups, left open[^]*it &lt;jumps&gt;[^]*found by the live check t9/);
     // A run from before has none, and says nothing about it.
     const y = page([G7]); await y.open(); expect(y.html()).not.toContain("follow-up");
+  });
+
+  it("shows what the live check of a goal found in its word and colour; only holds is green (t67)", async () => {
+    for (const [result, line, badge, part] of [["holds", "g", "good", "good"], ["partly", "w", "warn", "warn"], ["does not hold", "c", "crit", "crit"], ["not made", "o", "soft", "f-unsorted"], [undefined, "o", "soft", "f-unsorted"]] as const) {
+      const live = (id: string) => goalOf(id, { done: [{ ...t("t1"), at: NOW }], live: { ...t("t9", "Live check"), says: "it says", evidence: "/live/run", ...(result ? { result } : {}) } });
+      const x = page([report(run(NOW - 2 * HOUR), live("g7")), report(run(NOW - DAY), live("g3"))]); await x.open(); const word = result ?? "no result given";
+      expect(x.html()).toMatch(new RegExp(`class="fr ${line}"[^>]*>(?:(?!class="fr)[^])*?live check of the whole goal</span><span class="b ${badge}"[^>]*>(?:<svg[^]*?</svg>)?${word}</span>`));
+      const badges = [...x.html().matchAll(/<span class="b (\w+)"[^>]*>(?:<svg[^]*?<\/svg>)?live check: ([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+      expect(badges).toEqual(result ? [`${badge} ${result}`, `${badge} ${result}`] : []); // beside the goal of the last run, and in the list
+      x.P.openRun(NOW - DAY); await x.rest();
+      expect(x.layer()).toContain(`style="--c:var(--${part})"><i></i>Live check of the whole goal`); expect(x.layer()).toContain(`${word}</span>`);
+    }
+  });
+
+  it("names the live checks without a result once in the line of a run, however many goals it had (t67)", async () => {
+    const live = (id: string, result?: string) => goalOf(id, { live: { ...t(`t${id}`, "Live check"), says: "it says", evidence: "/live/run", ...(result ? { result } : {}) } });
+    const x = page([G7, report(run(NOW - DAY), live("g3"), live("g4"), live("g5", "holds"))]); await x.open();
+    const row = /data-run="[^]*/.exec(x.html())![0];
+    expect(row.match(/live check of the whole goal/g)).toHaveLength(1); expect(row.match(/live check: holds/g)).toHaveLength(1);
   });
 
   it("lists the runs of 7 days, of today, or of a range that never leaves the 30 days", async () => {

@@ -152,6 +152,8 @@ export interface PlannerCheck {
   liveCheckOlder?: true;
   /** Why there was no live check. */
   noLiveCheck?: string;
+  /** Only of the live check of a whole goal (t67). Absent in reports from before. */
+  liveResult?: PlannerLiveResult;
   /** `none`: no pull request yet, or a repo without checks. */
   ci?: "green" | "none";
   /** The file with the pull request's title (first line) and body. */
@@ -525,8 +527,13 @@ export type PlannerEventKind =
   | "run.started" | "run.paused" | "run.ended" | "settings.changed" | "workflow.saved"
   | "patrol.ran" | "patrol.repaired" | "patrol.failed" | "fault.cause";
 
-/** What a session says about its own work when it reports finished. */
-export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; prText?: string; worktree?: string }
+/** t67: what a live check of a whole goal found about the "done when" lines of its cards: all hold, some do not or could not be tried, none does. */
+export type PlannerLiveResult = "holds" | "partly" | "does not hold";
+/** `not made`: its session said why it could not be made. */
+export type PlannerLiveFound = PlannerLiveResult | "not made";
+
+/** What a session says about its own work when it reports finished. `liveResult`: as it came, one of `PlannerLiveResult` or not. */
+export interface PlannerClaim { liveCheck?: string; noLiveCheck?: string; liveResult?: string; prText?: string; worktree?: string }
 
 // ── the one door ─────────────────────────────────────────────────────────────
 
@@ -706,6 +713,8 @@ export interface PlannerGoalView extends PlannerGoal {
   leftOver: boolean;
   /** t87: what its work left open and the operator has not decided about, also when it is reached. Not among `linked`; absent when there is none. */
   followUps?: PlannerFollowUp[];
+  /** t67: what the newest live check of the whole goal found, once it reported; without `result` it was reported before there was one. `old`: work of the goal is open or ended after it was made. */
+  live?: { project: string; id: string; result?: PlannerLiveFound; old?: true };
 }
 
 /** A running session of a project that holds no task. */
@@ -774,8 +783,8 @@ export interface PlannerRunReport {
     filed: Says[];
     /** t87: what its work left open; absent in reports from before, and when there is none. */
     followUps?: PlannerFollowUp[];
-    /** t57: the live check of the whole goal. `evidence`: the folder or report of the run. */
-    live?: Partial<PlannerReportRow> & { says: string; evidence?: string };
+    /** t57: the live check of the whole goal. `evidence`: the folder or report of the run; `result`: once it reported one. */
+    live?: Partial<PlannerReportRow> & { says: string; evidence?: string; result?: PlannerLiveFound };
     where?: PlannerWhere;
     /** Without a verdict it was asked for and is not there yet. */
     check?: { verdict?: PlannerVerdict; text: string };
@@ -785,7 +794,7 @@ export interface PlannerRunReport {
 /** t63: one run in the list of runs. `cards`: for the search; `n`: how many rows each section of its report has. */
 export interface PlannerRunRow {
   run: PlannerRunView;
-  goals: { id: string; text: string; state: PlannerGoalState; live?: true; check?: PlannerVerdict }[];
+  goals: { id: string; text: string; state: PlannerGoalState; live?: true; found?: PlannerLiveFound; check?: PlannerVerdict }[];
   cards: PlannerReportRow[];
   n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone" | "followUps", number>;
 }

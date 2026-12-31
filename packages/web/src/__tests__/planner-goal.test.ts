@@ -414,6 +414,14 @@ describe("the live check, one click away (t64)", () => {
     expect(board(finished({ liveCheck: "/x/gone.md" }))).toContain("live check is gone");
     expect(board({ stage: "progress", column: "progress", endedAt: undefined })).not.toContain("live check");
   });
+  it("says on the goal and in its drawer what it found, in a word and a colour; only holds is green (t67)", () => {
+    const badge = (live?: object) => {
+      const x = page([goal({ run: { at: 1, place: 0 }, ...(live ? { live: { project: "alpha", id: "t9", ...live } } : {}) })], [card({ id: "t9", checksGoal: true, live: { href: "doc/alpha/t9/live-check" }, ...finished({ liveCheck: "/x" }) })]);
+      x.P.openGoal(G);
+      return [x.chip(), /<div class="glive"[^]*?<form/.exec(x.layer())![0]].map((h) => [...h.matchAll(/<span class="b (\w+)"[^>]*>(?:<svg[^]*?<\/svg>)?(holds|partly|does not hold|not made|no result given|before the last cards)<\/span>/g)].map((m) => `${m[1]} ${m[2]}`));
+    };
+    for (const [live, says] of [[{ result: "holds" }, ["good holds"]], [{ result: "partly" }, ["warn partly"]], [{ result: "does not hold" }, ["crit does not hold"]], [{ result: "not made" }, ["soft not made"]], [{}, ["soft no result given"]], [{ result: "holds", old: true }, ["good holds", "warn before the last cards"]], [undefined, []]] as const) expect(badge(live)).toEqual([says, says]);
+  });
   it("is on a goal automatic mode runs: none yet, its card, then its report", () => {
     const run = { run: { at: 1, place: 0 } }, check = (o: object = {}) => card({ id: "t9", checksGoal: true, stage: "progress", column: "progress", endedAt: undefined, light: "working", ...o });
     expect(page([goal()]).chip()).not.toContain("goal live check");

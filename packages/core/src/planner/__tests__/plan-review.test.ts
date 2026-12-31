@@ -107,6 +107,32 @@ describe("a plan on Automatic", () => {
     await x.until(() => x.card("t1").stage === "progress", "the plan accepted");
     expect(x.card("t1").planReview).toMatchObject({ state: "passed", missed: 0 });
   });
+  it("whose answer could not be kept is reviewed again, without a restart, and parked after the third (t67)", async () => {
+    // What is no answer at all breaks the recording of it: the card goes on saying that its review runs.
+    const x = await planning(); x.s.reviews = ["echo '{\"planReview\":null}'"];
+    await x.plan(); await x.until(() => x.s.reviewed.length === 1, "the review"); await new Promise((r) => setTimeout(r, 200)); await x.tick();
+    expect(x.card("t1").planReview).toMatchObject({ state: "running", missed: 0 });
+    await x.tick(20 * 60_000); expect(x.card("t1").planReview?.state).toBe("running"); // its own limit speaks first
+    for (const n of [2, 3]) {
+      await x.tick(60_000); await x.tick(); expect(x.card("t1").planReview).toMatchObject({ state: "missed", missed: n - 1 });
+      await x.tick(10 * 60_000); await x.until(() => x.s.reviewed.length === n, `try ${n}`); await new Promise((r) => setTimeout(r, 200));
+      await x.tick(20 * 60_000);
+    }
+    await x.tick(60_000); await x.until(() => !!x.card("t1").parked, "the parking");
+    expect(x.card("t1").parked!.reason).toMatch(/could not be reviewed \(3 tries\)\. Last: .*no answer/);
+    expect(x.s.reviewed).toHaveLength(3); expect(x.card("t1").stage).toBe("planning");
+  });
+  it("whose reviewer never ends is reviewed again, and what the first one says later changes nothing (t67)", async () => {
+    const x = await planning();
+    // It takes no notice of being stopped, and is killed only seconds later.
+    x.s.reviews = ["trap '' TERM; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do sleep 0.2; done; echo '{\"planReview\":{\"state\":\"passed\"}}'", FAIL];
+    await x.plan(); await x.until(() => x.card("t1").planReview?.state === "running", "the review");
+    await x.tick(21 * 60_000 + 1000); expect(x.card("t1").planReview).toMatchObject({ state: "missed", missed: 1 });
+    await x.tick(10 * 60_000); await x.tick();
+    expect(x.s.reviewed).toHaveLength(2);
+    await x.until(() => !x.card("t1").plan, "the answer of the second");
+    expect(x.card("t1").planReview).toMatchObject({ state: "failed", failed: 1 });
+  });
   it("waits for the operator like any other when the mode is turned down meanwhile, and a late answer changes nothing", async () => {
     const x = await planning(); x.s.reviews = ["sleep 0.2; echo '{\"planReview\":{\"state\":\"passed\"}}'"];
     await x.plan(); await x.until(() => x.card("t1").planReview?.state === "running", "the review");

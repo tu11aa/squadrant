@@ -53,7 +53,7 @@ export function plannerRequest(ctx: Pick<DaemonContext, "planner">, m: Msg): unk
       return p.board(m.projects as string[] | undefined);
     }
     case "planner-do": return p.door(text(m, "project"), m.action, m.by);
-    case "planner-check": return p.checkCrew(text(m, "project"), text(m, "crewTaskId"), { liveCheck: optional(m, "liveCheck"), noLiveCheck: optional(m, "noLiveCheck"), prText: optional(m, "prText"), worktree: optional(m, "worktree") });
+    case "planner-check": return p.checkCrew(text(m, "project"), text(m, "crewTaskId"), { liveCheck: optional(m, "liveCheck"), noLiveCheck: optional(m, "noLiveCheck"), liveResult: optional(m, "liveResult"), prText: optional(m, "prText"), worktree: optional(m, "worktree") });
     case "planner-events": return p.events(text(m, "project"), { since: number(m, "since"), until: number(m, "until"), task: optional(m, "task"), goal: optional(m, "goal"), limit: number(m, "limit") });
     case "planner-settings": return p.settings(text(m, "project"));
     case "planner-run-report": return p.runReport(text(m, "scope"), number(m, "at"));

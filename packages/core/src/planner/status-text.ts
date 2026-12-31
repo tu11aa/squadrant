@@ -4,6 +4,7 @@ import { dayOf, sayDay, sayDaysLeft } from "./days.js";
 import { FIX_TRIES, moreWork, tabOf } from "./board.js";
 import { FINDING_TRIES, MAX_ROUNDS, openOf, roundsOf } from "./rounds.js";
 import { countOpen, staysOpen } from "./follow-ups.js";
+import { saysLive } from "./goal-live.js";
 import { planInReview } from "./plan-review.js";
 
 export function sayAge(ms: number): string {
@@ -41,7 +42,7 @@ export function goalLine(g: PlannerGoalView, today: string): string {
   const at = g.state === "open" ? g.phases?.find((p) => p.state !== "through") : undefined;
   const phase = at ? `, ${ofPhases(g, at.n)} ${PHASE[at.state]}` : "";
   const where = g.state === "open" && g.run?.where ? `; ${g.run.where.rows.map((r) => `${r.what.toLowerCase()} ${r.state === "unknown" ? "not known" : `${r.has} of ${r.of}`}`).join(", ")}` : "";
-  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${g.followUps ? `, ${countOpen(g.followUps)}` : ""}${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${where}${all}`;
+  return `${g.id} "${oneLine(g.text)}" by ${sayDay(g.deadline, today)} (${sayDaysLeft(g.daysLeft)}), ${g.done} of ${g.linked} tasks done${g.followUps ? `, ${countOpen(g.followUps)}` : ""}${phase}${g.carried ? `, carried over ${g.carried}×` : ""}${where}${g.live ? `; live check: ${saysLive(g.live)}` : ""}${all}`;
 }
 
 function head(t: PlannerCard, b: PlannerBoard): string {
@@ -142,7 +143,7 @@ export function statusText(b: PlannerBoard): string {
       const w = t.waiting!;
       const pr = t.pr ? `, PR ${t.pr.number ? `#${t.pr.number} ` : ""}${t.pr.state}` : "";
       return `  ${head(t, b)} ${waitSays(t)}: ${oneLine(w.text)}${pr} (${sayAge(b.at - w.since)})${w.where ? `. Answer in ${w.where}` : ""}`;
-    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.followUps ? ` ${staysOpen(g.followUps, p.name)}.` : ""}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`),
+    }), ...goals.filter((g) => g.allDone).map((g) => `  goal ${g.id} "${oneLine(g.text)}": ${ALL_DONE}${g.live ? ` Live check: ${saysLive(g.live)}.` : ""}${g.followUps ? ` ${staysOpen(g.followUps, p.name)}.` : ""}${g.leftOver ? " Its period is over: it can also be carried over or let go." : ""}`),
     ...goals.flatMap((g) => { const at = nextPhase(g); return at ? [`  goal ${g.id} "${oneLine(g.text)}": ${ofPhases(g, at.n)} can start: ${at.cards.filter((c) => c.startable).map((c) => inPhase(c, p.name)).join(", ")}`] : []; })]));
 
     const stuck = open.filter((t) => t.facts.includes("setup-failed"));

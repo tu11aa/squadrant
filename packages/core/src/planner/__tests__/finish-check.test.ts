@@ -36,10 +36,18 @@ describe("the check on finished work", () => {
   });
   it("wants of the live check of a goal that something was looked at, and nothing else (t57)", async () => {
     const r = repo({ verify: true }); r.commit(); writeFileSync(join(r.wt, "new"), "x");
-    expect(await r.check({ liveCheck: r.live }, { checksGoal: true })).toEqual({ at: 1, code: false, cwd: r.wt, liveCheck: r.live });
+    expect(await r.check({ liveCheck: r.live, liveResult: "holds" }, { checksGoal: true })).toEqual({ at: 1, code: false, cwd: r.wt, liveCheck: r.live, liveResult: "holds" });
     expect(await r.check({ noLiveCheck: "nothing runs here" }, { checksGoal: true })).toMatchObject({ code: false, noLiveCheck: "nothing runs here" });
     await expect(r.check({}, { checksGoal: true })).rejects.toThrow("No live check");
     await expect(r.check({ liveCheck: "/nowhere" }, { checksGoal: true })).rejects.toThrow("/nowhere does not exist");
+  });
+  it("takes the live check of a goal only with one of the three results, and asks no other card for one (t67)", async () => {
+    const r = repo(); r.commit();
+    for (const liveResult of ["holds", "partly", "does not hold"]) expect(await r.check({ liveCheck: r.live, liveResult }, { checksGoal: true })).toMatchObject({ liveResult });
+    for (const claim of [{}, { liveResult: "fine" }, { liveResult: "not made" }]) await expect(r.check({ liveCheck: r.live, ...claim }, { checksGoal: true })).rejects.toThrow(/No result of the live check[^]*"holds"[^]*"partly"[^]*"does not hold"/);
+    // Without a check there is nothing it could have found.
+    expect(await r.check({ noLiveCheck: "nothing runs here", liveResult: "holds" }, { checksGoal: true })).toEqual({ at: 1, code: false, cwd: r.wt, noLiveCheck: "nothing runs here" });
+    expect(await r.check({ liveCheck: r.live, liveResult: "fine", prText: r.text })).not.toHaveProperty("liveResult");
   });
   it("takes a live check only with the one page the operator reviews, for a card and for a whole goal (t100)", async () => {
     const r = repo(); r.commit();
@@ -49,7 +57,7 @@ describe("the check on finished work", () => {
     file("stale/review.html", "<p>ok</p>"); file("stale/review.json", "{}");
     utimesSync(join(r.dir, "stale/review.html"), 1000, 1000);
     for (const more of [{}, { checksGoal: true }]) {
-      const says = (path: string) => r.check({ liveCheck: path, prText: r.text }, more).then(() => "taken", (e: Error) => e.message);
+      const says = (path: string) => r.check({ liveCheck: path, liveResult: "holds", prText: r.text }, more).then(() => "taken", (e: Error) => e.message);
       const bare = join(r.dir, "bare");
       expect(await says(bare)).toContain(`No review page: ${bare} has no review.html. Run 'squadrant live-check run ${bare}', write what was checked to review.json in the folder it prints`);
       expect(await says(bare)).toContain(`squadrant live-check page ${bare}'`);

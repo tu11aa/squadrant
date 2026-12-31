@@ -17,6 +17,7 @@ It has failed when one of these is true, even if it works: an automatic decision
 | Carrying it out: the run, the cap, pauses, the wait for a go, goal check | `planner/auto-run.ts` |
 | Hanging work: what is a finding, what a script does first | `planner/patrol.ts`; when it runs and what follows: `patrol-run.ts`; the looking, a process of its own: `cli/src/lib/planner-patrol.ts` |
 | The review by a fresh agent | `planner/review.ts`, `cli/src/lib/task-review.ts` (`squadrant task review`) |
+| What the live check of a whole goal found (t67) | `planner/goal-live.ts` |
 | The review of a plan before it is accepted (t57) | `planner/plan-review.ts`, the same CLI file (`task _review-plan`) |
 | Merged, in a build, running here (t57) | `planner/where.ts` |
 | The report, as a file and as data | `planner/report.ts`; the runs that are kept: `auto-run.ts`, `store.ts`; on the page: `web/src/planner/client-report.ts` |
@@ -33,6 +34,9 @@ It has failed when one of these is true, even if it works: an automatic decision
 | Automatic needs a step marked `review: true` before review, and goes back to Patrol when the file loses it | trusting that somebody added one |
 | A plan is accepted only after a fresh agent read it (t57). Turned down, it goes back to its session with the findings; the third time in a row, or when the card says that the operator must see it, the card is parked | accepting every plan at once: in the first run one was accepted within a second, read by nobody |
 | The live check of a goal is a card of its own, made when all its cards are done, on a crew (t57) | a subagent of the commander: it only reads, and dies with its session. Only the live checks of the single cards: they never saw the cards together |
+| That live check has a result of its own, given by its session: holds, partly, does not hold; not made when it was skipped (t67). It is about the "done when" lines only | reading it out of the text, or out of failed checks in `review.json`: two real checks held on every line and had failed checks for other defects, which are cards |
+| The goal check waits for that result, and is asked again when the live check is made again (t67) | asking early and again later: the first answer is read without the result and thrown away |
+| A plan review without an answer after 21 minutes counts as one without an answer, whatever its process does (t67) | waiting for the process or for a restart: a card said for good that its plan was in review |
 | Merged, built and running are looked up in git and on the machine, and shown (t57) | an agent's "met", which says nothing about what the operator has in front of them; waiting for a release before a goal counts as over |
 | A session takes its own recommended option and records it (`report.decided`). Only what cannot be undone, or lies outside the task, waits (`mustWait`) | waiting for every choice; deciding without a trace |
 | In Automatic the next phase starts when the phase is **done**; on Manual finished is enough (#1342) | one rule for both: nobody is there to merge in the order the plan wants |

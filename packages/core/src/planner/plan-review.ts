@@ -5,6 +5,10 @@ import { answerForm, cardLines, cut, MAX_PART, reviewRules, verdictOf, type Revi
 
 /** This many plans of one card turned down, or reviews without an answer, and the operator decides. */
 export const MAX_PLAN_REVIEWS = 3;
+/** What the reviewer's process has: a little over what the reviewer itself has, so that it says why it stopped. */
+export const PLAN_REVIEW_MS = 20 * 60_000;
+/** t67: a review that runs longer than this gives no answer any more. After the limit of its process, which says more. */
+export const REVIEW_OVER_MS = PLAN_REVIEW_MS + 60_000;
 /** How long after a review without an answer the next one is tried. */
 export const REVIEW_AGAIN_MS = 10 * 60_000;
 
