@@ -2382,7 +2382,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       t.rounds = r.rounds;
       const path = write(); // now it can name the cards too
       if (path && !t.files?.some((f) => f.path === path)) (t.files ??= []).push({ path, title: `Review ${r.rounds.n}`, at });
-      const happened: Happened = { step: name, said: [`${name}: ${roundSays(r).replace(/^Review \d+: /, "")}`, ...(conflict ? [conflict.says.split(/[.\n]/)[0]] : [])] };
+      // That a review finds something is no refusal worth a look by Patrol; only a conflict is said.
+      const happened: Happened = { step: name, ...(conflict ? { said: [conflict.says.split(/[.\n]/)[0]] } : {}) };
       if (r.end === "back" && t.holder) {
         sendBack(t, t.finishing!.phase ?? "done", name, openSays(r), { happened, round: { r, ...(path ? { file: path } : {}), ...(conflict ? { also: conflict.says } : {}) }, ...(conflict ? { files: conflict.files } : {}) });
       } else if (r.end !== "ok") {
@@ -2391,7 +2392,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         delete s.proc;
         const others = t.rounds.findings.filter((f) => f.state === "open" && !r.blockers.includes(f));
         stops(t, s, [`Still open ${afterSays(r)}:`, listSays(r.blockers), ...(others.length ? ["Open besides, to be solved after that:", listSays(others)] : []), ...(path ? [`All that this review said: ${path}`] : [])].join("\n\n"));
-        save(t, "workflow.failed", `${roundSays(r)}. It waits for the operator`, DAEMON, undefined, happened);
+        save(t, "workflow.failed", `${roundSays(r)}. It waits for the operator`, DAEMON, undefined, { ...happened, decision: true });
       } else save(t, "workflow.step", roundSays(r), DAEMON);
       return r.end;
     },

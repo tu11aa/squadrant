@@ -469,6 +469,8 @@ export interface PlannerEvent {
   broke?: string;
   /** What said no to the work, one entry per thing, without details. */
   said?: string[];
+  /** t86: the step did what it is for and the operator decides now, as at a blocker of a review: no fault of squadrant. */
+  decision?: true;
 }
 
 export type PlannerEventKind =

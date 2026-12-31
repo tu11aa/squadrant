@@ -1899,7 +1899,7 @@ The daemon watches the run: none for 10 minutes while the machine was awake, and
 |---|---|
 | The local gate or a step says no and the session is told | the card's history only |
 | A step or the gate breaks by itself, also when the session goes on after it | a fault at once: "Wait for CI failed: not done after 30 min" |
-| The steps stop and the card stands still (the fourth failure in a row, a session that could not be told or never reported its step) | a fault at once: "a card is stuck: … did not pass" |
+| The steps stop and the card stands still (the fourth failure in a row, a session that could not be told or never reported its step) | a fault at once: "a card is stuck: … did not pass". Not a blocker of a review that waits for the operator (`decision` on the event): the review did its work |
 | Automatic mode parks a card, also for a question only the operator can answer | a fault at once: "a card was parked: …". None when the steps had stopped (listed as stuck) or a patrol parked it (listed as hanging). A card the operator or the commander puts aside is none |
 | The same refusal on 3 different cards within 7 days | `look`: worth a look, as our instructions or the gate may be wrong. Never a fault and not in the count of open faults |
 
