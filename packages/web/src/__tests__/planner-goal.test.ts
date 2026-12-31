@@ -426,7 +426,7 @@ describe("the live check, one click away (t64)", () => {
     const run = { run: { at: 1, place: 0 } }, check = (o: object = {}) => card({ id: "t9", checksGoal: true, stage: "progress", column: "progress", endedAt: undefined, light: "working", ...o });
     expect(page([goal()]).chip()).not.toContain("goal live check");
     expect(page([goal(run)]).chip()).toContain("no goal live check yet");
-    expect(page([goal(run)], [check()]).chip()).toMatch(/<a href="#"[^>]*data-openc="alpha\/t9"[^>]*>[^]*?goal live check · /);
+    expect(page([goal(run)], [check()]).chip()).toMatch(/<a href="#"[^>]*data-openc="alpha\/t9"[^>]*>[^]*?goal live check ·&nbsp;\S+<\/a>/);
     expect(page([goal(run)], [check({ live: { href: "doc/alpha/t9/live-check" } })]).chip()).toMatch(/href="doc\/alpha\/t9\/live-check"[^>]*>[^]*?goal live check<\/a>/);
   });
 });

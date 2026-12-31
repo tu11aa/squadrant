@@ -149,6 +149,8 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .search{border:1px solid var(--line);background:var(--s1);border-radius:10px;padding:6px 10px;width:230px;max-width:100%}
 .bd{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .b{font-size:11.5px;line-height:1;border:1px solid var(--line);border-radius:6px;padding:3px 6px;color:var(--ink2);display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
+/* t79: a pill that ends with a session state wraps instead of being cut. */
+.b.k.rel,.gw.lv .b{white-space:normal;line-height:1.3}
 .b.p{border-color:color-mix(in srgb,var(--c) 55%,var(--line));background:color-mix(in srgb,var(--c) 10%,transparent);color:var(--ink);font-weight:600}
 .b.warn{border-color:transparent;background:color-mix(in srgb,var(--warn) 24%,transparent);color:var(--warn-text);font-weight:650}
 .b.crit{border-color:transparent;background:color-mix(in srgb,var(--crit) 15%,transparent);color:var(--crit);font-weight:650}
