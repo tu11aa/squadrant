@@ -50,10 +50,14 @@ const SPEC = /\.(test|spec)\.[cm]?[jt]sx?$/;
 export function removedAssertions(diff: string): Record<string, number> {
   const out: Record<string, number> = {};
   let file: string | null = null;
+  let before: string | null = null;
   for (const line of diff.split("\n")) {
     const m = /^\+\+\+ b\/(.+)$/.exec(line);
     if (m) { file = m[1]!; continue; }
-    if (line.startsWith("--- ") || !file) continue;
+    // A deleted file has no `b/` name: its lines belong to the `a/` one.
+    if (line === "+++ /dev/null") { file = before; continue; }
+    if (line.startsWith("--- ")) { before = /^--- a\/(.+)$/.exec(line)?.[1] ?? before; continue; }
+    if (!file) continue;
     if (line.startsWith("-") && ASSERTION.test(line)) out[file] = (out[file] ?? 0) + 1;
   }
   return out;

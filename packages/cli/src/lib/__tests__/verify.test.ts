@@ -48,6 +48,12 @@ describe("meta-checks", () => {
     expect(checkAssertionChanges(map, diff, true)).toEqual([]);
     expect(checkAssertionChanges(map, diff.replace("src/core", "docs"), false)).toEqual([]);
   });
+  it("counts the assertions of a deleted spec on that spec, not on the file before it", () => {
+    const deleted = "--- a/docs/a.test.ts\n+++ b/docs/a.test.ts\n+  expect(b).toBe(1);\n--- a/src/core/y.test.ts\n+++ /dev/null\n-  expect(a).toBe(1);\n-  expect(a).toBe(2);\n";
+    expect(checkAssertionChanges(map, deleted, false).map((f) => f.message)).toEqual([
+      '2 assertion line(s) removed/modified in high-tier spec src/core/y.test.ts without a "test-change:" note',
+    ]);
+  });
 });
 
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
