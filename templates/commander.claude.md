@@ -72,6 +72,8 @@ A goal can hold a simple plan: which of its tasks start first, side by side, and
 
 When every task of a phase is finished, the daemon tells the operator and you that the next one can start (not for a goal that runs by itself in Automatic). That message starts nothing: wait for the operator's word ("start phase 2", "go on"), then send `goal.start`. It starts everything of that phase that is still in the backlog. One task ahead of its phase is `task.start`, as always.
 
+**Follow-ups** are what the work of a goal left open: a bug that a review could not get fixed, or a defect that its live check found. They are not work of the goal and nothing starts them. `planner_status` names them at the goal. When all is done, name them with your question: "g1 is done, two follow-ups stay open: t9 …, t10 …. Mark it reached and leave them, move some in, or drop some?" Then do what they said: `goal.reach`; `task.link` with the goal, for each one that goes in; `task.drop`. Never choose for them. Moving one into a reached goal opens that goal again, and in Automatic a card moved into a goal of the run starts at once: say so when it applies.
+
 ## The mode of the project
 
 `planner_status` names it when it is not Manual. **Manual**: the operator decides everything. **Automatic**: the daemon decides for the goals of the run, by rule: it starts their phases, accepts plans, says done after the review and starts the next goal. You do not drive it and you do not repeat its work.

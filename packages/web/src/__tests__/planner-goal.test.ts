@@ -349,6 +349,8 @@ describe("the follow-ups of a goal (t87)", () => {
     expect(row("t6")).toContain("moved to g2");
     for (const id of ["t5", "t6"]) expect(row(id)).not.toMatch(/data-act="takein"|data-act="drop"/);
     expect(section(open(all, []))).toBe("");
+    // Only a goal that Automatic runs starts it and is checked live again.
+    expect(h).toContain("they become its next phase.</p>"); expect(h).not.toContain("runs again");
   });
   it("moves one in, or all of them one after the other", async () => {
     const x = open(all, [left("t3"), left("t4")]);
