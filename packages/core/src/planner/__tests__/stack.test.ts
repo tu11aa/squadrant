@@ -112,6 +112,50 @@ describe("a card that went back to the backlog", () => {
     expect(x.get("t2").stack).toMatchObject({ on: "t3", branch: "crew/t3", into: "develop" });
     expect(x.get("t2").messages.map((m) => m.text).join()).toMatch(/builds on t3 "Card 3" now[^]*git merge sha-t3/);
   });
+  // F11: the card below both may be merged by then.
+  it.each<[string, (x: ReturnType<typeof planned>) => void]>([
+    ["merged", (x) => x.merged("t1")],
+    ["merged, and every card was told", (x) => { x.merged("t1"); for (const id of ["t2", "t3"]) x.engine.internal.stackMerged("alpha", id); }],
+    ["merged as another commit", (x) => { x.merged("t1"); for (const id of ["t2", "t3"]) x.engine.internal.stackMerged("alpha", id, "abcdef1234567890"); }],
+    ["merged as another commit, which the other one took in", (x) => { x.merged("t1"); for (const id of ["t2", "t3"]) x.engine.internal.stackMerged("alpha", id, "abcdef1234567890"); x.engine.internal.stackOver("alpha", "t3"); }],
+  ])("goes on top of it also when the card below both is %s", (_n, merge) => {
+    for (const type of ["task.start", "task.resume"] as const) {
+      const x = replanned(pulled); x.up("t3"); x.built("t3"); merge(x); x.w.lights.t2 = "closed";
+      x.act({ type, id: "t2" });
+      expect(x.get("t2").stack).toEqual({ on: "t3", branch: "crew/t3", into: "develop" });
+      expect(x.get("t2").messages.map((m) => m.text).join()).toMatch(/builds on t3 "Card 3" now[^]*git merge sha-t3/);
+    }
+  });
+  it("waits for the one that took its place while that is at work, also when the card below both is merged", () => {
+    for (const squash of [undefined, "abcdef1234567890"]) {
+      const x = replanned(pulled); x.up("t3"); x.merged("t1");
+      if (squash) for (const id of ["t2", "t3"]) x.engine.internal.stackMerged("alpha", id, squash);
+      for (const type of ["task.start", "task.resume"] as const) { x.w.lights.t2 = "closed"; expect(() => x.act({ type, id: "t2" })).toThrow('t3 "Card 3" is at work on top of the same stack'); }
+      expect(x.get("t2").stage).toBe("backlog");
+    }
+  });
+  it("that was the first one goes on top of the one that comes before it now", () => {
+    for (const open of [false, true]) {
+      const x = planned("t1 > t2"); x.up("t1"); if (open) x.built("t1");
+      x.act({ type: "task.move", id: "t1", to: "backlog" }); x.act({ type: "goal.order", id: "g1", order: "t2 > t1" });
+      x.up("t2"); expect(x.get("t2").stack).toBeUndefined(); x.built("t2"); x.w.lights.t1 = "closed";
+      x.act({ type: "task.start", id: "t1" });
+      expect(x.get("t1").stack).toMatchObject({ on: "t2", branch: "crew/t2" });
+      expect(x.get("t1").messages.map((m) => m.text).join()).toMatch(/builds on t2 "Card 2" now[^]*git merge sha-t2/);
+    }
+  });
+  it("goes on where it stood when nothing came before it", () => {
+    // The one below is merged, and nobody else was built.
+    const x = replanned(pulled); x.merged("t1"); x.engine.internal.stackMerged("alpha", "t2", "abcdef1234567890"); x.act({ type: "task.start", id: "t2" });
+    expect(x.get("t2").stack).toMatchObject({ on: "t1", squash: "abcdef1234567890" });
+    // Another one builds on it: its place is its own.
+    const y = planned("t1 > t2 > t3"); y.up("t1"); y.built("t1"); y.up("t2"); y.built("t2"); y.up("t3"); y.built("t3"); y.merged("t1"); y.engine.internal.stackMerged("alpha", "t2");
+    y.act({ type: "task.move", id: "t2", to: "backlog" }); y.act({ type: "task.start", id: "t2" }); expect(y.get("t2").stack).toBeUndefined();
+    // One beside the card it stands on did not take its place.
+    const z = planned("t1 > t2 t3"); z.up("t1"); z.built("t1"); z.up("t2"); z.act({ type: "task.move", id: "t2", to: "backlog" });
+    z.act({ type: "goal.order", id: "g1", order: "t1 t3 > t2" }); z.up("t3"); z.built("t3"); z.act({ type: "task.start", id: "t2" });
+    expect(z.get("t2").stack).toMatchObject({ on: "t1" });
+  });
   it("whose start failed is held as well when it is tried again after another one took its place", () => {
     const x = replanned((y) => { y.act({ type: "task.start", id: "t2" }); y.engine.internal.stepFailed("alpha", "t2", "start", "no room"); }); x.up("t3");
     expect(() => x.act({ type: "task.retry", id: "t2" })).toThrow('t3 "Card 3" is at work on top of the same stack');

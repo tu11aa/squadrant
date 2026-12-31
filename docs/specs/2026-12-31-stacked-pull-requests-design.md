@@ -32,12 +32,12 @@ Nine throwaway pull requests with `gh stack` 0.2.1, before anything was built:
 | **Merges only.** Also when GitHub wrote the branch anew, the session merges that in | a reset: the commit that was reviewed last would be gone and the whole diff read again |
 | **A change below is no failure:** it does not count toward the three tries | the count of a failed step, after which the operator is called |
 | **Before a squash is taken in as "ours", the card below as it was merged is in the branch** | trusting that it is: a fix that the upper card never saw would be taken out of the base again |
-| **A card in the backlog holds no place in the stack,** and goes on top of whoever took it | the goal standing still for a card whose turn has not come |
+| **A card in the backlog holds no place in the stack,** and goes on top of whoever took it, also when the card below both is merged by then | the goal standing still for a card whose turn has not come |
 | **A follow-up goes onto its own pull request** while that is open | a card on top of the stack for a bug at its bottom |
 
 ## Not here
 
 - Marking ready and merging: they stay with the operator and whoever merges.
-- Another order of a stack that exists, and a stack across repositories.
+- Another order of the open pull requests in a stack that exists, and a stack across repositories.
 - A `done:` list that merges with `gh pr merge`.
 - `crew diff` still compares with the project's base, so for a stacked card it also shows what is below it.

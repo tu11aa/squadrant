@@ -327,3 +327,45 @@ describe("a third card", () => {
     expect((await crew()).stack).toMatchObject({ on: "t2" });
   });
 });
+
+describe("a card that was pulled back, when the one below it is merged meanwhile", () => {
+  /** t2 stood on t1 and is in the backlog; its worktree has a commit. */
+  const back = async (n: number) => {
+    const x = setup(); await x.plan(n > 2 ? "t1 > t2 > t3" : "t1 > t2", n);
+    await x.up("t1"); x.commit(x.wt("t1"), "one", "1"); await x.passes("t1"); await x.up("t2"); x.commit(x.wt("t2"), "two", "2");
+    await x.act({ type: "task.move", id: "t2", to: "backlog" });
+    x.s.activity[taskPaneKey("alpha", "t2")] = "ended"; await x.until(() => x.card("t2").light === "closed", "its session is closed");
+    return x;
+  };
+  const goOn = async (x: Awaited<ReturnType<typeof back>>, type = "task.start") => {
+    await x.act({ type, id: "t2" });
+    if (type === "task.start") { await x.until(() => x.planner.task("alpha", "t2")?.setup?.steps.find((k) => k.key === "start")?.state === "ok", "its session is opened"); x.s.activity[taskPaneKey("alpha", "t2")] = "idle"; }
+    await x.until(() => x.s.told.some((m) => m.startsWith("t2: ") && m.includes("builds on t3")), "t2 is told");
+    return x.s.told.filter((m) => m.startsWith("t2: ")).at(-1)!;
+  };
+  it.each([["merge", "task.start"], ["merge", "task.resume"], ["squash", "task.start"], ["squash", "task.resume"]] as const)("%s, %s: it goes on top of the one that took its place", async (how, type) => {
+    const x = await back(3); await x.act({ type: "goal.order", id: "g1", order: "t1 > t3 > t2" });
+    expect(await x.up("t3")).toBe("crew/t1"); x.commit(x.wt("t3"), "three", "3");
+    x.merge("t1", how); await x.poll();
+    // Also when t3 stands on the base since.
+    await expect(x.act({ type, id: "t2" })).rejects.toThrow(/t3 "Card 3" is at work[^]*builds on it when it is finished/);
+    const c = x.s.prs["crew/t1"].commit!;
+    if (how === "squash") { x.git(x.wt("t3"), "fetch", "-q"); x.git(x.wt("t3"), "merge", "-q", "--no-edit", `${c}^`); x.git(x.wt("t3"), "merge", "-q", "--no-edit", "-s", "ours", c); }
+    await x.passes("t3");
+    const said = await goOn(x, type), sha = x.git(x.wt("t3"), "rev-parse", "HEAD");
+    expect(said).toContain(`git merge ${sha.slice(0, 12)}`); expect(x.card("t2").stack).toEqual({ on: "t3", branch: "crew/t3", into: "develop" });
+    // The gate wants it, and the review reads only its own changes.
+    await expect(x.report("t2")).rejects.toThrow(/t3 "Card 3", which this card builds on, has changed/);
+    x.git(x.wt("t2"), "merge", "-q", "--no-edit", sha); await x.passes("t2");
+    expect(x.read("review-t2")).toEqual(["two"]); expect(x.shows("t2", "crew/t3")).toEqual(["two"]);
+  });
+  it("on one that has not what was merged: that one is sent for it, and this one goes on", async () => {
+    // t3 stands beside t1 and was cut before the merge.
+    const x = await back(3); await x.act({ type: "goal.order", id: "g1", order: "t1 t3 > t2" });
+    expect(await x.up("t3")).toBeUndefined(); x.commit(x.wt("t3"), "three", "3"); await x.passes("t3"); x.merge("t1", "merge"); await x.poll();
+    await goOn(x); expect(x.card("t2").stage).not.toBe("backlog");
+    expect(x.card("t3")).toMatchObject({ fixing: { below: true } }); expect(x.card("t3").messages.at(-1)!.text).toMatch(/t2 "Card 2" builds on it and needs t1 "Card 1" too[^]*git merge origin\/develop/);
+    x.git(x.wt("t3"), "fetch", "-q", "origin"); x.git(x.wt("t3"), "merge", "-q", "--no-edit", "origin/develop"); await x.passes("t3");
+    x.git(x.wt("t2"), "merge", "-q", "--no-edit", "crew/t3"); await x.passes("t2"); expect(x.read("review-t2")).toEqual(["two"]);
+  });
+});

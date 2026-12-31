@@ -39,8 +39,18 @@ export async function taskStack(d: StackDeps = real()): Promise<{ out: string; c
     return r.out;
   };
   try {
-    const at = await stackOf(under);
-    if (at && at === await stackOf(mine)) return { out: `#${mine.n} is in stack ${at} already, with #${under.n} of ${lower.id}.`, code: 0 };
+    const at = await stackOf(under), old = await stackOf(mine);
+    if (at && at === old) return { out: `#${mine.n} is in stack ${at} already, with #${under.n} of ${lower.id}.`, code: 0 };
+    // Its card was put on another one later, and what was below it before is merged. GitHub puts nothing below a pull request
+    // of a stack, so it leaves that one first; those that are merged stay there.
+    if (old) {
+      const r = await d.gh("api", `repos/${mine.repo}/stacks/${old}`, "--jq", '[.pull_requests[] | select(.state == "open") | .number] | join(" ")');
+      if (r.code) return no(`GitHub did not say what is in stack ${old}: ${r.out}`);
+      const others = r.out.split(/\s+/).filter((n) => n && n !== mine.n);
+      if (others.length) return no(`#${mine.n} is in stack ${old} with ${others.map((n) => `#${n}`).join(", ")}, which ${others.length > 1 ? "are" : "is"} open, and ${id} builds on ${named} now. Decide which pull requests belong together: gh stack unstack ${old} takes that stack apart, then try this step again`);
+      const u = await d.gh("stack", "unstack", old);
+      if (u.code) return no(`#${mine.n} could not leave stack ${old}: ${u.out}`);
+    }
     // On a stack that is there only its number adds to it: with a list, the pull requests that are not named would go.
     const r = await d.gh("stack", "link", ...(at ? [at] : ["--base", trunk, under.url]), mine.url);
     if (/unknown command|extension not found/i.test(r.out)) return no(`gh cannot stack here: ${r.out}\nIt needs the extension: gh extension install github/gh-stack`);

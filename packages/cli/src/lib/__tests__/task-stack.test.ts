@@ -4,13 +4,15 @@ import type { PlannerCard } from "@squadrant/shared";
 import { taskStack } from "../task-stack.js";
 
 const url = (n: number, repo = "o/r") => `https://github.com/${repo}/pull/${n}`;
-function setup(o: { stacks?: Record<string, string>; lower?: object; upper?: object; link?: { code: number; out: string }; pr?: string } = {}) {
+function setup(o: { stacks?: Record<string, string>; lower?: object; upper?: object; open?: string; link?: { code: number; out: string }; pr?: string } = {}) {
   const calls: string[] = [], stacks = { ...o.stacks };
   const cards = [
     { id: "t1", title: "One", project: "alpha", pr: { url: url(41), state: "open" }, ...o.lower }, { id: "t2", title: "Two", project: "alpha", stack: { on: "t1", branch: "crew/t1" }, ...o.upper },
   ] as unknown as PlannerCard[];
   const gh = async (...a: string[]) => {
     calls.push(a.join(" "));
+    if (a[1]?.includes("/stacks/")) return { code: 0, out: o.open ?? "" };
+    if (a[1] === "unstack") { for (const n of Object.keys(stacks)) if (stacks[n] === a[2]) delete stacks[n]; return { code: 0, out: "" }; }
     if (a[0] === "api") return { code: 0, out: stacks[/pulls\/(\d+)/.exec(a[1])![1]] ?? "" };
     if (!o.link?.code) for (const u of a.filter((x) => x.startsWith("https"))) stacks[/\d+$/.exec(u)![0]] = "7";
     return o.link ?? { code: 0, out: "linked" };
@@ -29,6 +31,15 @@ describe("squadrant task stack", () => {
     const x = setup({ stacks: { 41: "7" } });
     expect((await x.run()).code).toBe(0);
     expect(x.links()).toEqual([`stack link 7 ${url(42)}`]);
+  });
+  it("takes its pull request out of an older stack first, when only that one is open there", async () => {
+    for (const [stacks, link] of [[{ 42: "3" }, `--base develop ${url(41)}`], [{ 41: "7", 42: "3" }, "7"]] as [Record<string, string>, string][]) {
+      const x = setup({ stacks, open: "42" });
+      expect(await x.run()).toMatchObject({ code: 0, out: expect.stringContaining("#42 is in stack 7, on #41") });
+      expect(x.links()).toEqual(["stack unstack 3", `stack link ${link} ${url(42)}`]);
+    }
+    const y = setup({ stacks: { 42: "3" }, open: "42 43" });
+    expect(await y.run()).toMatchObject({ code: 1, out: expect.stringContaining("#42 is in stack 3 with #43, which is open") }); expect(y.links()).toEqual([]);
   });
   it("does nothing when it is there already, or when the card stands on the base", async () => {
     const a = setup({ stacks: { 41: "7", 42: "7" } });

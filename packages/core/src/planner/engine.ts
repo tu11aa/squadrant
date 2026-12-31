@@ -243,8 +243,8 @@ export function createPlannerEngine(deps: EngineDeps) {
   };
   const phases = (g: PlannerGoal) => phasesOf(g, scopeTasks(g.scope), stacks);
   /**
-   * Before a card gets its first session: what its branch starts from. Also before one goes on from the backlog, when another
-   * card took its place in the stack: it goes on top of that. Throws when there is no single branch for it yet.
+   * Before a card gets its first session: what its branch starts from. Also before one goes on from the backlog, when the
+   * stack went on without it: it goes on top of that. Throws when there is no single branch for it yet.
    */
   function standOn(t: PlannerTask): void {
     const cards = store.list(t.project), again = !!t.holder;
@@ -255,7 +255,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (blocked) throw new Error(`${t.id} "${t.title}" cannot start yet. ${blocked}`);
     const c = on?.finished?.check;
     if (on) t.stack = { on: on.id, branch: c!.branch!, ...(c!.base ? { into: c!.base } : {}), ...(also ? { also: also.map((x) => x.id) } : {}) };
-    if (on && again) message(t, "note", "daemon", `While ${t.id} was in the backlog, ${on.id} "${on.title}" took its place in the stack. Your card builds on ${on.id} "${on.title}" now: merge that into your branch before you go on (git merge ${c!.sha?.slice(0, 12) ?? c!.branch}, which is ${c!.branch} as it passed). Never rebase and never force a push.`);
+    if (on && again) message(t, "note", "daemon", `While ${t.id} was in the backlog, the stack went on without it. Your card builds on ${on.id} "${on.title}" now: merge that into your branch before you go on (git merge ${c!.sha?.slice(0, 12) ?? c!.branch}, which is ${c!.branch} as it passed). Never rebase and never force a push.`);
   }
   const modeOf = (project: string): PlannerMode => store.meta(project).mode?.is ?? "manual";
   /** Does automatic mode decide for the cards of this goal, as far as their projects say so? */
@@ -485,13 +485,14 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (busyRun(t)) runs(t);
   }
   /**
-   * t94: the card that a first session would start on, for one who may start it: a running session that takes the card, or a
+   * t94: the card that it would start on, when that has to be found, for one who may start it: a running session that takes the card, or a
    * crew by hand. Undefined: no branch to look at. Throws like the request itself would.
    */
   function startsFrom(project: string, id: string, how: { take: "captain" | "crew" } | "crew", asked: PlannerActor): PlannerTask | undefined {
     if (how !== "crew") authorize({ type: "session.take", id, as: how.take } as PlannerAction, asked, project);
     const t = how === "crew" ? crewable(project, id, asked) : takeable(project, id, how.take);
-    return t.holder || t.checksGoal || !stacks(project) ? undefined : buildsOn(t, store.list(project)).on;
+    const cards = store.list(project);
+    return t.checksGoal || !stacks(project) || !needsAnswer(t, cards) ? undefined : buildsOn(t, cards).on;
   }
   /** The project's steps run, and nothing the operator said meanwhile makes the report they are for an old one. */
   const busyRun = (t: PlannerTask) => !!t.finishing && !failedStep(t) && !t.more;

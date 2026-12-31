@@ -601,8 +601,8 @@ export function createPlanner(deps: PlannerDeps) {
         if (host.place) await placeThenRole(project, id); else intoRole(project, id);
         return;
       }
-      const lower = t.stack && !t.holder && !t.checksGoal ? below(t, store.list(project))?.card : undefined, why = lower && await lacksMerged(t, lower);
-      if (why) { internal.startsLater(project, id, `${why}. It can start after that`); return; }
+      const why = await fillsBelow(t);
+      if (why && !t.holder) { internal.startsLater(project, id, `${why}. It can start after that`); return; }
       if (!(t.holder && isUp(t))) await open(host, t);
       internal.stepOk(project, id, "start");
       const now = store.get(project, id)?.holder;
@@ -640,7 +640,7 @@ export function createPlanner(deps: PlannerDeps) {
         forget(exclusive(project, id, () => placeThenRole(project, id).catch((e: Error) => internal.stepFailed(project, id, "start", e.message))), `the folder of ${project}/${id}`);
         return;
       case "bind": { const t = store.get(project, id); if (t?.holder) deps.bind(taskPaneKey(project, id), project, t.holder); return; }
-      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", () => reopen(project, id))), `reopening ${project}/${id}`); return;
+      case "resume": forget(exclusive(project, id, () => session(project, id, "reopen", async () => { await fillsBelow(store.get(project, id)!); await reopen(project, id); })), `reopening ${project}/${id}`); return;
       case "close":
         forget(exclusive(project, id, () => session(project, id, "close", async () => {
           if (!host) throw new Error("the daemon has no way to close sessions");
@@ -1264,6 +1264,19 @@ export function createPlanner(deps: PlannerDeps) {
     if (!base || !internal.takesIn(p, bottom.id, what, `Take the base in: git fetch origin && git merge origin/${base}. Solve the conflicts if there are any, and commit.`)) throw new Error(`${lower.id} has to take in ${base ?? "its base"} first, which has ${lacks.map((m) => m.id).join(", ")}; send ${bottom.id} back with that, then start this card again`);
     wake(p, bottom.id);
     return `${bottom.id} "${bottom.title}" takes in ${base} first, which has ${lacks.map((m) => `${m.id} "${m.title}"`).join(", ")}`;
+  }
+  /**
+   * The same for a card on its way to its session. One that has a branch already goes on meanwhile: it may have that work
+   * itself, but its pull request shows only its own changes once the branch below has it too.
+   */
+  async function fillsBelow(t: PlannerTask): Promise<string | undefined> {
+    const lower = t.stack && !t.checksGoal ? below(t, store.list(t.project))?.card : undefined;
+    if (!lower) return undefined;
+    try { return await lacksMerged(t, lower); } catch (e) {
+      if (!t.holder) throw e;
+      deps.log(`planner: ${t.project}/${t.id}: ${(e as Error).message}`); // harmless: it is worked on already, and nothing is lost
+      return undefined;
+    }
   }
   /** The same for a session that is there already, or a crew started by hand: refused before anything is on the card. */
   async function mayStart(project: string, id: string, how: { take: "captain" | "crew" } | "crew", by: PlannerActor): Promise<void> {

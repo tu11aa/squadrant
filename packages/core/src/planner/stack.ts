@@ -29,23 +29,29 @@ function under(c: PlannerTask, tasks: PlannerTask[]): Set<string> {
 /** `on`: the card whose branch it starts from; none: the base. `also`: only for the live check of a goal, which takes these in itself. `blocked`: why it cannot start now. */
 export interface BuildsOn { on?: PlannerTask; also?: PlannerTask[]; blocked?: string }
 
+/** The cards that decide what it builds on: those of an earlier phase that were built, and the stack. */
+function around(t: PlannerTask, tasks: PlannerTask[]): PlannerTask[] {
+  const phase = phaseOf(t);
+  if (!phase) return [];
+  const others = beside(t, tasks);
+  // One that was built before and is at work again counts: this card needs what it had. A card that goes on from the backlog
+  // with nothing below it waits for every one at work: that one may have taken its place, and stand on the base since.
+  const waits = !!t.holder && !below(t, tasks);
+  const before = others.filter((c) => phaseOf(c)! < phase && (isThrough(c) ? code(c) : c.pr?.state === "open" || (waits && holdsPlace(c))));
+  const stacked = others.filter(inStack);
+  return before.length || stacked.some((c) => phaseOf(c)! <= phase) ? [...new Set([...before, ...stacked])] : [];
+}
+
 /** What this card starts from now. `tasks`: at least those of its project. */
 export function buildsOn(t: PlannerTask, tasks: PlannerTask[]): BuildsOn {
-  const phase = phaseOf(t);
-  if (!phase) return {};
-  const others = beside(t, tasks);
-  // One that was built before and is at work again counts: this card needs what it had.
-  const before = others.filter((c) => phaseOf(c)! < phase && (isThrough(c) ? code(c) : c.pr?.state === "open"));
-  const stacked = others.filter(inStack);
-  if (!before.length && !stacked.some((c) => phaseOf(c)! <= phase)) return {};
-  const all = [...new Set([...before, ...stacked])];
+  const all = around(t, tasks);
   const tops = all.filter((c) => !all.some((x) => under(x, tasks).has(c.id)));
   const closed = tops.find((c) => c.pr?.state === "closed");
   if (closed) return { blocked: `The pull request of ${named(closed)} was closed and not merged. Open it again, or take that card out of the plan` };
   const busy = tops.find((c) => !isThrough(c));
   if (busy?.stage === "backlog" && !inSetup(busy)) return { blocked: `${named(busy)} is in the backlog, and its pull request stands in the same stack. Start it first, or drop it` };
   if (busy?.stage === "backlog") return { blocked: `${named(busy)} comes first in the same stack. This card builds on it when that is finished` };
-  if (busy) return { blocked: `${named(busy)} is at work ${busy.stack ? "on top of the same stack" : "again"}. This card builds on it when it is finished` };
+  if (busy) return { blocked: `${named(busy)} is at work${busy.stack ? " on top of the same stack" : busy.pr ? " again" : ""}. This card builds on it when it is finished` };
   if (t.checksGoal) return { on: tops[0], ...(tops.length > 1 ? { also: tops.slice(1) } : {}) };
   if (tops.length > 1) return { blocked: `It needs ${list(tops)}, which are not merged and stand side by side. It can start when ${tops.length > 2 ? "all but one of them are" : "one of them is"} merged` };
   return { on: tops[0] };
@@ -64,9 +70,17 @@ export function startable(cards: PlannerTask[], tasks: PlannerTask[], stacks: (p
   }
   return { go, blocked };
 }
-/** One that was started before goes on in its own branch where it stood, unless another one took that place while it was in the backlog. */
-export const needsAnswer = (t: PlannerTask, tasks: PlannerTask[]) => !t.holder
-  || (t.stage === "backlog" && !!below(t, tasks) && beside(t, tasks).some((c) => inStack(c) && !c.stack!.squash && c.stack!.on === t.stack!.on));
+/** One that was started before goes on in its own branch where it stood, unless the stack went on without it while it was in the backlog. */
+export const needsAnswer = (t: PlannerTask, tasks: PlannerTask[]) => !t.holder || (t.stage === "backlog" && passed(t, tasks));
+/**
+ * Did the stack go on without it: is there one that is not in its line? The card below both may be merged by then. A card
+ * beside the one it stands on did not take its place; with nothing below it, one that comes before it does. Where others
+ * build on it, its place is its own.
+ */
+function passed(t: PlannerTask, tasks: PlannerTask[]): boolean {
+  const others = around(t, tasks), mine = under(t, tasks), stands = !!below(t, tasks);
+  return !others.some((c) => under(c, tasks).has(t.id)) && others.some((c) => !mine.has(c.id) && (inStack(c) || !stands));
+}
 
 /** The card below it while that is not merged; a crew stands where its captain does. */
 export function below(t: PlannerTask, tasks: PlannerTask[]): { card: PlannerTask; branch: string } | undefined {
