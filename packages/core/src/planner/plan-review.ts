@@ -52,13 +52,14 @@ type PlanStep = { do: "accept" | "review" } | { do: "park"; reason: string };
 /** What automatic mode does with a plan that waits. */
 export function planStep(t: PlannerTask, now: number): PlanStep | undefined {
   const r = reviewOf(t), says = (r?.findings?.join(" ") ?? "").replace(/\.+$/, "");
+  const by = r?.by ? ` by ${r.by}` : "";
   switch (r?.state) {
     case "running": return undefined;
     case "passed": return { do: "accept" };
-    case "operator": return { do: "park", reason: `its plan needs your yes: ${says}` };
-    case "failed": return { do: "park", reason: `the review turned its plan down ${r.failed} times. Last: ${says}` };
+    case "operator": return { do: "park", reason: `its plan needs your yes${by && ` (reviewed${by})`}: ${says}` };
+    case "failed": return { do: "park", reason: `the review${by} turned its plan down ${r.failed} times. Last: ${says}` };
     case "missed":
-      if (r.missed >= MAX_PLAN_REVIEWS) return { do: "park", reason: `its plan could not be reviewed (${r.missed} tries). Last: ${says}` };
+      if (r.missed >= MAX_PLAN_REVIEWS) return { do: "park", reason: `its plan could not be reviewed (${r.missed} tries${by && `, the last${by}`}). Last: ${says}` };
       return now - r.at < REVIEW_AGAIN_MS ? undefined : { do: "review" };
     default: return { do: "review" };
   }
