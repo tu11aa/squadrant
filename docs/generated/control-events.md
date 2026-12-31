@@ -37,7 +37,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
 ## Producer sites
 
 - `task.started`
-  - packages/agents/src/codex/driver.ts:125
+  - packages/agents/src/codex/driver.ts:132
   - packages/agents/src/headless-launcher.ts:44
   - packages/agents/src/opencode/sse-bridge.ts:150
   - packages/agents/src/opencode/sse-bridge.ts:302
@@ -84,7 +84,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/shared/src/planner.ts:557
   - packages/web/src/planner/client.ts:160
 - `task.failed`
-  - packages/agents/src/codex/driver.ts:128
+  - packages/agents/src/codex/driver.ts:135
   - packages/agents/src/codex/normalize.ts:78
   - packages/agents/src/headless-launcher.ts:81
   - packages/agents/src/headless-launcher.ts:91
@@ -96,7 +96,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/reduce.ts:521
   - packages/core/src/daemon/reduce.ts:808
 - `task.session`
-  - packages/agents/src/codex/driver.ts:124
+  - packages/agents/src/codex/driver.ts:131
 - `task.turn.started`
   - packages/agents/src/codex/normalize.ts:34
 - `task.turn.completed`
@@ -116,16 +116,16 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:56
   - packages/agents/src/codex/normalize.ts:67
 - `task.input.requested`
-  - packages/agents/src/codex/driver.ts:287
+  - packages/agents/src/codex/driver.ts:293
   - packages/agents/src/interactive/claude.ts:707
   - packages/agents/src/interactive/claude.ts:751
   - packages/core/src/events/to-control-event.ts:37
 - `task.approval.requested`
-  - packages/agents/src/codex/driver.ts:279
+  - packages/agents/src/codex/driver.ts:285
   - packages/agents/src/opencode/sse-bridge.ts:268
   - packages/core/src/events/to-control-event.ts:28
 - `task.reattached`
-  - packages/agents/src/codex/driver.ts:247
+  - packages/agents/src/codex/driver.ts:253
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1109
   - packages/core/src/crew-spawn.ts:1281

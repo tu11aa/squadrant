@@ -447,12 +447,15 @@ describe("CodexInteractiveDriver.say after a restart of the daemon (t115)", () =
     expect(client.sendTurn).toHaveBeenCalledTimes(1);
   });
 
-  it("says that codex is not running instead of failing on the missing client (t121)", async () => {
-    const client = fakeClient();
-    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+  it("starts codex again and attaches the thread when the helper process has ended (t125)", async () => {
+    const clients = [fakeClient(), fakeClient()];
+    let made = 0;
+    const drv = new CodexInteractiveDriver({ makeClient: () => clients[made++], emit: () => {}, record: () => waiting("review") });
     await drv.say("t1", "one");
-    client.emit("closed");
-    await expect(drv.say("t1", "two")).rejects.toThrow("codex is not running");
+    clients[0].emit("closed");
+    await drv.say("t1", "two");
+    expect(clients[1].resumeThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: "TH-9" }));
+    expect(clients[1].sendTurn).toHaveBeenCalledWith("TH-9", "two", undefined);
   });
 
   it("leaves the thread of a finished task alone", async () => {
