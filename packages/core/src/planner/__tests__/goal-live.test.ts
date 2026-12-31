@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PlannerActor, PlannerGoal, PlannerRunHistory, PlannerTask } from "@squadrant/shared";
 import { statusText } from "../status-text.js";
+import { taskBrief } from "../brief.js";
 import { goalLive } from "../goal-live.js";
 import { plannerRequest } from "../requests.js";
 import { crewRecord, REVIEWED, world } from "./helpers.js";
@@ -127,6 +128,10 @@ describe("what the live check of the whole goal found (t67)", () => {
     expect(text).toMatch(/holds: every line holds[^]*partly: [^]*could not be tried[^]*does not hold: none/);
     expect(text).toContain('squadrant crew signal done --message "<which lines hold, which do not>" --live-check <folder> --live-result "<holds, partly or does not hold>"');
   });
+  it("is named by the brief of a session without a captain, for this card only", async () => {
+    const x = await checking(), brief = (id: string) => taskBrief(x.card(id) as PlannerTask, { alone: { prText: false } });
+    expect(brief("t2")).toMatch(/or it is refused: `live_check` [^\n]*with `live_result`/); expect(brief("t1")).not.toContain("live_result");
+  });
   it.each([["holds"], ["partly"], ["does not hold"]])("%s: in that word in the file, the short form, the status, the notice and on the goal", async (liveResult) => {
     const x = await checking();
     await expect(x.look({})).rejects.toThrow("No result of the live check");
@@ -161,6 +166,14 @@ describe("what the live check of the whole goal found (t67)", () => {
     expect(history(x).last!.goals[0].live).not.toHaveProperty("result");
     await x.look({ liveResult: "does not hold" });
     expect(history(x).last!.goals[0].live).toMatchObject({ result: "does not hold" });
+  });
+  it("is not said to be still to come once it is there, also when Manual asks for no goal check", async () => {
+    const x = await checking(), check = () => history(x).last!.goals[0].check;
+    await x.act({ type: "report.ask", id: "t2", question: "Which port?", mustWait: true }, x.cap("t2")); await x.ended();
+    await x.act({ type: "mode.set", mode: "manual" }); expect(check()?.text).toContain("it comes when the live check");
+    await x.act({ type: "task.answer", id: "t2", text: "7878" }); await x.look({ liveResult: "partly" });
+    expect(history(x).last!.goals[0].live).toMatchObject({ result: "partly" }); expect(check()).toBeUndefined();
+    expect(x.asked()).toEqual([]);
   });
   it("arrives from a crew too, also when its signal was kept while the daemon was down", async () => {
     const x = await checking(); await expect(x.look({})).rejects.toThrow(); // makes the folder

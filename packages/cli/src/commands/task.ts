@@ -25,8 +25,8 @@ export function dayArg(v: string, now = Date.now()): string {
 }
 
 const FOUND: Record<string, (s: string) => string> = { holds: chalk.green, partly: chalk.yellow, "does not hold": chalk.red };
-/** t67: what a goal's live check found, in its colour. Only in a terminal; the commander reads the plain text. */
-export const tinted = (text: string) => text.replace(/(live check: )(holds|partly|does not hold)/gi, (_m, head: string, word: string) => head + FOUND[word](word));
+/** t67: what a goal's live check found, in its colour, where `status-text.ts` wrote it. Only in a terminal; the commander reads the plain text. */
+export const tinted = (text: string) => text.replace(/((?:; live|\? Live) check: )(holds|partly|does not hold)(?=[,.;\n]|$)/g, (_m, head: string, word: string) => head + FOUND[word](word));
 
 async function send(o: Opts, action: PlannerAction): Promise<PlannerReply> {
   const by: PlannerActor = plannerActor("cli", s(o, "word"));

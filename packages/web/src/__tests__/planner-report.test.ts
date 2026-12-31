@@ -107,6 +107,13 @@ describe("the report", () => {
     }
   });
 
+  it("names the live checks without a result once in the line of a run, however many goals it had (t67)", async () => {
+    const live = (id: string, result?: string) => goalOf(id, { live: { ...t(`t${id}`, "Live check"), says: "it says", evidence: "/live/run", ...(result ? { result } : {}) } });
+    const x = page([G7, report(run(NOW - DAY), live("g3"), live("g4"), live("g5", "holds"))]); await x.open();
+    const row = /data-run="[^]*/.exec(x.html())![0];
+    expect(row.match(/live check of the whole goal/g)).toHaveLength(1); expect(row.match(/live check: holds/g)).toHaveLength(1);
+  });
+
   it("lists the runs of 7 days, of today, or of a range that never leaves the 30 days", async () => {
     const x = page([G7, G3, OLD]); await x.open(); const [, g3, old] = [G7, G3, OLD].map((r) => r.run.startedAt);
     expect(x.runs()).toEqual([g3]);

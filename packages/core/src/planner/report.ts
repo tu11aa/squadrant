@@ -99,6 +99,8 @@ function checkOf(goal: PlannerGoal | undefined, { run, until = Infinity }: Repor
   return check && inRun(check.at) ? { verdict: check.verdict, text: line(check.text) } : inRun(checkAsked) ? { text: "Not made: the commander has not answered." } : undefined;
 }
 
+const AFTER_LIVE = "Not made: it comes when the live check of the whole goal has a result.";
+
 /** Everything the report says, for the file and for the page. */
 export function reportData(input: ReportInput): PlannerRunReport {
   const { run, until = Infinity, rebuilt } = input;
@@ -116,7 +118,7 @@ export function reportData(input: ReportInput): PlannerRunReport {
       const held = new Map(open.flatMap((t) => { const w = waitRow(t, i.waiting); return w ? [[t, w] as const] : []; }));
       const rest = open.filter((t) => !held.has(t) && !t.checksGoal);
       const checker = cards.filter((t) => t.checksGoal).at(-1), live = liveOf(work, checker, (t) => held.get(t)?.says);
-      const check = checkOf(goal, i) ?? (checker && held.has(checker) && !checker.finished ? { text: "Not made: it comes when the live check of the whole goal has a result." } : undefined);
+      const check = checkOf(goal, i) ?? (checker && held.has(checker) && !checker.finished ? { text: AFTER_LIVE } : undefined);
       const { where, noPlanAt, saferSince, goAt } = goal.run ?? {};
       const followUps = rebuilt ? [] : openFollowUps(goal, i.tasks);
       return {
@@ -177,14 +179,16 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
       const where = goal?.run?.where, check = checkOf(goal, i);
       // One that was done since is no news here; what was decided about the others is said only as of now.
       const followUps = now && goal ? openFollowUps(goal, i.tasks) : g.followUps?.filter((x) => !doneNow(x));
-      const { followUps: _then, ...before } = g;
+      const { followUps: _then, check: was, ...before } = g;
+      // On Manual no goal check is asked, so nothing would replace the line that waited for the live check.
+      const read = check && (check.verdict || !was?.verdict) ? check : was?.text === AFTER_LIVE && checker?.finished ? undefined : was;
       return {
         ...before, ...(followUps?.length ? { followUps } : {}), state: goal?.state ?? g.state,
         done: [...g.done.map((x) => { const t = doneNow(x); return t ? doneRow(t, i.events) : x; }), ...more.map((t) => doneRow(t, i.events))],
         waits: now ? open.flatMap((t) => held.get(t) ?? []) : g.waits.filter((x) => !doneNow(x)),
         rest: now ? open.filter((t) => !held.get(t) && !t.checksGoal).map((t) => ({ ...row(t), says: left(t, i.held?.(t)) })) : g.rest.filter((x) => !doneNow(x)),
         unchecked: [...g.unchecked, ...more.filter((t) => !g.unchecked.some((x) => x.project === t.project && x.id === t.id)).flatMap(uncheckedRow)],
-        ...(live ? { live: liveRow(live) } : {}), ...(where && where.at < until ? { where } : {}), ...(check && (check.verdict || !g.check?.verdict) ? { check } : {}),
+        ...(live ? { live: liveRow(live) } : {}), ...(where && where.at < until ? { where } : {}), ...(read ? { check: read } : {}),
       };
     }),
   };

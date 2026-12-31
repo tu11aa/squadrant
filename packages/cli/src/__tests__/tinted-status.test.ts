@@ -13,3 +13,13 @@ it("colours the result, and nothing where there is no colour or no result", () =
   chalk.level = 1;
   expect(tinted(text)).toBe(text.replace("does not hold", "\u001b[31mdoes not hold\u001b[39m").replace("partly", "\u001b[33mpartly\u001b[39m").replace("check: holds", "check: \u001b[32mholds\u001b[39m"));
 });
+
+it("leaves the words of a card, a goal or a question alone, whatever they say", () => {
+  chalk.level = 1;
+  for (const text of ["Live check: Partly done", "LIVE CHECK: HOLDS", 't1 "Live check: Holds the lock"', 't2 "live check: holds up the run"', 'g1 "a goal; live check: holdsomething"', "live check: partly", "? Live check: partly covered"]) expect(tinted(text)).toBe(text);
+});
+it("colours the result also when more work came after the check", () => {
+  chalk.level = 1;
+  expect(tinted("mark it reached? Live check: holds, made before its last cards.")).toContain("\u001b[32mholds\u001b[39m, made");
+  expect(tinted("0 of 1 tasks done; live check: partly\n")).toContain("\u001b[33mpartly\u001b[39m\n");
+});
