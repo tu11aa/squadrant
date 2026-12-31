@@ -20,7 +20,22 @@ function mk(over: Partial<PeerFirstTurnDeps> = {}) {
   return deps;
 }
 
+/** The panel as Claude Code 2.1.356 and later draw it: "folder" in the checkout itself, "repository" in a worktree or a folder below it. */
+const panel = (what: string, yes = `Yes, I trust this ${what}`) =>
+  `────────────\n Trust this ${what}?\n\n /x/project\n\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   ${yes}\n\n enter to confirm · esc to cancel`;
+
 describe("screenShowsTrustPanel", () => {
+  it.each(["folder", "repository"])("matches the panel that asks 'Trust this %s?'", (what) => {
+    expect(screenShowsTrustPanel(panel(what))).toBe(true);
+    expect(trustPanelAcceptKeys(panel(what))).toEqual(["Down", "Enter"]);
+  });
+
+  it("leaves a question that grants more, and a text that only quotes the panel, to a person", () => {
+    expect(screenShowsTrustPanel(panel("repository and your home folder", "Yes, I trust this repository and my home folder"))).toBe(false);
+    expect(screenShowsTrustPanel(" Add and trust this folder?\n\n ❯ No, exit\n   Yes, add it")).toBe(false);
+    expect(screenShowsTrustPanel("The pane asks \"Trust this folder?\" and waits.\n❯ ")).toBe(false);
+  });
+
   it("matches the folder-trust panel", () => {
     expect(screenShowsTrustPanel("Do you trust the files in this folder?\n❯ 1. Yes, proceed")).toBe(true);
     expect(screenShowsTrustPanel("Accessing workspace:\n /x\nQuick safety check: Is this a project you trust?")).toBe(true);
@@ -45,6 +60,17 @@ describe("waitPastTrustPanel (launch-arg init prompt)", () => {
     expect(await waitPastTrustPanel(d, () => d.statusOf() !== undefined)).toBe(true);
     expect(d.pressKey).toHaveBeenCalledWith("Down");
     expect(d.pressKey).toHaveBeenCalledWith("Enter");
+  });
+
+  it.each(["folder", "repository"])("answers 'Trust this %s?', so that the queued first message is submitted", async (what) => {
+    let registered = false;
+    const d = mk({
+      statusOf: () => (registered ? { status: "busy" } : undefined),
+      readScreen: async () => panel(what),
+      pressKey: vi.fn(async (k: string) => { if (k === "Enter") registered = true; }),
+    });
+    expect(await waitPastTrustPanel(d, () => d.statusOf() !== undefined)).toBe(true);
+    expect((d.pressKey as ReturnType<typeof vi.fn>).mock.calls.map(([k]) => k)).toEqual(["Down", "Enter"]);
   });
 
   it("returns false when claude never registers", async () => {

@@ -36,9 +36,13 @@ const DEFAULT_CONFIRM_GRACE_MS = 10_000;
 /** Don't re-press Enter on a trust panel that is still repainting. */
 const TRUST_ANSWER_COOLDOWN_MS = 5_000;
 
+/** Claude Code 2.1.356 and later: the question alone on its line, with its own "Yes" below it. A question that
+ *  grants more ("... and your home folder?") does not match and is left to a person. */
+const TRUST_PANEL = /^\s*Trust this (folder|repository)\?\s*$[\s\S]*^\s*(?:❯\s*)?(?:\d\.\s*)?Yes, I trust this \1\s*$/m;
+
 /** The folder-trust panel: no registry entry exists while it is open. */
 export function screenShowsTrustPanel(screen: string): boolean {
-  return /do you trust the files in this folder|is this a project you created or one you trust|is this a project you trust/i.test(screen);
+  return TRUST_PANEL.test(screen) || /do you trust the files in this folder|is this a project you created or one you trust|is this a project you trust/i.test(screen);
 }
 
 /** Keys that accept the panel. Newer panels default the cursor to "No, exit" —
