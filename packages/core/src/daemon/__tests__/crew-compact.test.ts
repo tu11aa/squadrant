@@ -638,6 +638,42 @@ describe("crew compact typed path with the module's input state", () => {
   });
 });
 
+describe("a compact that squadrant wants itself (t86)", () => {
+  const setup = (result: PluginResult | undefined, picked = true, task: Partial<TaskRecord> = {}) => {
+    const notices: string[] = [];
+    let settle!: (r: PluginResult) => void;
+    const plugin = { offer: vi.fn(async () => (picked ? { picked: true, result: result ? Promise.resolve(result) : new Promise<PluginResult>((r) => { settle = r; }) } : { picked: false, why: "not-answering" })) };
+    const h = harness({ plugin: plugin as unknown as PluginRoute, holdMs: 1000, task, notify: (_p, t) => { notices.push(t); } });
+    return { h, notices, plugin, settle: (r: PluginResult) => settle(r) };
+  };
+  it("goes through the module, holds what is sent meanwhile, and tells nobody", async () => {
+    const { h, notices, plugin, settle } = setup(undefined);
+    const over = h.c.compactNow("demo", "t1", "keep the plan");
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(true);
+    await new Promise((r) => setImmediate(r));
+    expect(plugin.offer).toHaveBeenCalledWith({ role: "crew", taskId: "t1" }, { verb: "compact", args: { instructions: "keep the plan" } });
+    expect(await h.c.compactNow("demo", "t1", "x")).toMatch(/already/);
+    settle({ status: "done" });
+    expect(await over).toBeUndefined();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    expect(notices).toEqual([]); expect(h.send).not.toHaveBeenCalled();
+  });
+  it("says why it did not happen, and releases the hold; it never types", async () => {
+    for (const [x, why] of [[setup({ status: "rejected", reason: "busy" }), "busy"], [setup(undefined, false), "no module answered in its session"], [setup(undefined, true, { operatorHold: true } as Partial<TaskRecord>), "the operator works in its tab"]] as const) {
+      expect(await x.h.c.compactNow("demo", "t1", "k")).toBe(why);
+      expect(x.h.c.holdsCrew("demo", "crew-1")).toBe(false);
+      expect(x.notices).toEqual([]); expect(x.h.send).not.toHaveBeenCalled();
+    }
+  });
+  it("a hold that runs out is no news either", async () => {
+    const { h, notices } = setup(undefined);
+    void h.c.compactNow("demo", "t1", "k");
+    await new Promise((r) => setImmediate(r));
+    h.advance(2000); await h.c.tick();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false); expect(notices).toEqual([]);
+  });
+});
+
 it("#1306: a daemon that stops says which queued crew compact will never run", async () => {
   const notices: string[] = [];
   const h = harness({ notify: (_p, t) => { notices.push(t); } });

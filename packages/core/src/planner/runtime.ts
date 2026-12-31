@@ -8,7 +8,7 @@ import {
   isLinkedWorktree, plannerScope, reportFault, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
-  type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
+  type ContextBudget, type PlannerOp, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
 import { isOverloaded, readRunState, type CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
@@ -129,6 +129,10 @@ export interface PlannerDeps {
   /** #1320: the module inside a session; without it no captain is compacted. */
   plugin?(): PluginRoute | undefined;
   meter?(session: MeterableTask): ContextMeter;
+  /** t86: compact an idle crew through the module in its session; resolves with the reason when it did not happen. */
+  compactCrew?(project: string, crewTaskId: string, keep: string): Promise<string | undefined>;
+  /** t86: the sizes over which a session at work is compacted; without it none is. */
+  budget?(project: string): ContextBudget;
   /** How long a reopened session may take until its module answers. */
   moduleWaitMs?: number;
   /** The wait before a reopening that failed is tried again; it doubles each time. */
@@ -167,6 +171,15 @@ const REOPEN_AGAIN = 3;
 /** A message with this reason was dropped only because nobody was there: a start sends it after all. */
 const SESSION_CLOSED = "its session is closed; it gets this when it is resumed";
 const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
+const KEEP_FOR: Record<NonNullable<PlannerOp["for"]>, string> = {
+  findings: "Keep the task, the accepted plan and its file, the worktree, the decisions made, the dead ends, what was built and where, and how it is tested. A review looked at the work; what it found comes next, in full.",
+  work: "Keep the task, the accepted plan and its file, the worktree, the decisions made, the dead ends, what is built and committed, what is left, and the next step.",
+};
+/** t86: a session that is over its limit is measured this often, and set out to compact again only after it grew by this much. */
+const SIZE_EVERY_MS = 30_000;
+const TRIM_AGAIN_TOKENS = 100_000;
+/** t86: that long after the operator typed in a tab it is theirs: nothing is compacted there while it works. */
+const TALKING_MS = 10 * 60_000;
 /** A session that got a message and is still idle after this long has nothing more to say. */
 const SETTLED_MS = 10_000;
 /** How long after a captain's turn end it is asked for a missing report: the operator may be about to type. */
@@ -273,13 +286,19 @@ export function createPlanner(deps: PlannerDeps) {
     patrolOn: () => patrolOn(deps.config()),
     addReview: (project) => addReviewStep(deps.docsRoot, project),
     rolls(t) {
-      const h = t.holder;
-      if (!deps.plugin?.() || !h?.side) return false;
-      const size = (deps.meter ?? meterTask)({ provider: h.agent, sessionId: h.sessionId, cwd: h.cwd });
-      if (size === "unknown") deps.log(`planner: ${t.project}/${t.id}: the size of its context is unknown; it is not compacted before it builds`);
-      return size !== "unknown" && size.tokens >= ROLL_FROM_TOKENS;
+      if (!canCompact(t)) return false;
+      const size = sizeOf(t);
+      if (size === undefined) deps.log(`planner: ${t.project}/${t.id}: the size of its context is unknown; it is not compacted before it builds`);
+      return size !== undefined && size >= ROLL_FROM_TOKENS;
     },
   });
+  /** Is there a way to compact its session? A crew goes through the queue of `crew compact`, which holds what is sent to it. */
+  function canCompact({ holder: h }: PlannerTask): boolean { return !!deps.plugin?.() && !!(h?.side || (h?.crewTaskId && deps.compactCrew)); }
+  /** Live context of its session in tokens; undefined when it cannot be read. */
+  function sizeOf({ holder: h }: PlannerTask): number | undefined {
+    const size = (deps.meter ?? meterTask)({ provider: h!.agent, sessionId: h!.sessionId, cwd: h!.cwd });
+    return size === "unknown" ? undefined : size.tokens;
+  }
   const { internal } = engine;
   const auto = createAutoRun({
     saferRuns: internal.saferRuns, noPlan: internal.noPlan, checkAsked: internal.checkAsked, checkGoalLive: internal.checkGoalLive,
@@ -447,7 +466,9 @@ export function createPlanner(deps: PlannerDeps) {
     if (!t) return;
     try {
       const plugin = deps.plugin!()!;
-      const target: PluginTarget = { role: "side", project, name: t.holder!.side! };
+      const { side, crewTaskId } = t.holder!;
+      const target: PluginTarget = side ? { role: "side", project, name: side } : { role: "crew", taskId: crewTaskId! };
+      const keep = t.op!.for ? KEEP_FOR[t.op!.for] : KEEP;
       if (!isUp(t)) {
         const host = deps.host();
         if (!host) throw new Error("the daemon has no way to open sessions");
@@ -460,7 +481,12 @@ export function createPlanner(deps: PlannerDeps) {
         }
       }
       if (!on()) return; // dropped or closed meanwhile
-      const offer = await plugin.offer(target, { verb: "compact", args: { instructions: KEEP } });
+      if (!side) {
+        const why = await deps.compactCrew!(project, crewTaskId!, keep);
+        if (why !== REGISTRY_CLOSED) internal.compactOver(project, id, why);
+        return;
+      }
+      const offer = await plugin.offer(target, { verb: "compact", args: { instructions: keep } });
       if (!offer.picked) {
         internal.compactOver(project, id, offer.why === "off" ? "plugin control is off"
           : "no module answered in its session; a session opened by an older version has to be closed and resumed once");
@@ -472,7 +498,50 @@ export function createPlanner(deps: PlannerDeps) {
       internal.compactOver(project, id, r.status === "done" ? undefined : r.reason ?? r.status);
     } catch (e) {
       internal.compactOver(project, id, (e as Error).message);
+      wake(project, id); // it could not be opened for the compact: tried once more, for what it has to solve
     }
+  }
+
+  /** t86: is its turn over, with nothing of its own still running? */
+  const isIdle = (t: PlannerTask) => { const a = factsOf(t).activity; return a?.activity === "idle" && !a.backgroundWork; };
+  /** t86: the crews of a captain that gets findings: they get their part of them next, so the large ones are compacted now. */
+  function compactCrews(t: PlannerTask): void {
+    for (const c of store.list(t.project)) {
+      if (c.parent !== t.id || hasEnded(c) || c.question || c.setup || c.stopping || c.closing || !c.holder || !isIdle(c) || !isLarge(c)) continue;
+      if (internal.compactAsked(c.project, c.id, "findings")) carryOut({ kind: "compact", project: c.project, task: c.id });
+    }
+  }
+  const isLarge = (t: PlannerTask) => canCompact(t) && (sizeOf(t) ?? 0) >= ROLL_FROM_TOKENS;
+
+  /** When each session at work was last measured. */
+  const measured = new Map<string, number>();
+  /**
+   * t86: a session that grew over its limit while it works is compacted at a safe point: between two turns. One that is
+   * in a turn is asked to end it; one that idles while its crews or a background task work is compacted as it is.
+   */
+  function watchSize(t: PlannerTask, now: number): void {
+    const { project, id, holder: h, trim } = t, k = key(project, id);
+    if (!h || t.stage !== "progress" || !canCompact(t)) return;
+    const busyWith = t.finished || t.finishing || t.question || t.gaveUp || t.more || t.parked || t.setup || t.stopping || t.closing || !isUp(t);
+    if (busyWith) { if (trim?.asked) internal.trimOff(project, id); return; }
+    if ((t.op && !t.op.failed) || busy.has(k) || t.messages.some((m) => m.state === "pending")) return;
+    const { activity: a, crew } = factsOf(t);
+    if (crew?.operatorHold || now - (t.operatorPrompt?.at ?? -Infinity) < TALKING_MS) return;
+    const idle = a?.activity === "idle";
+    if (trim?.asked) {
+      const asked = t.messages.filter((m) => m.kind === "note" && m.state === "delivered").at(-1);
+      // The turn that read it is over. Settled for a moment, so that one that is only between two steps is not taken for that.
+      if (idle && a.at > (asked?.settledAt ?? 0) && now - a.at >= SETTLED_MS && internal.compactAsked(project, id, "work")) carryOut({ kind: "compact", project, task: id });
+      return;
+    }
+    if (now - (measured.get(k) ?? -Infinity) < SIZE_EVERY_MS) return;
+    measured.set(k, now);
+    const budget = deps.budget?.(project);
+    if (!budget?.enabled) return;
+    const tokens = sizeOf(t), limit = h.role === "captain" ? budget.captainHard : budget.crewGate;
+    if (tokens === undefined || tokens < Math.max(limit, trim ? trim.tokens + TRIM_AGAIN_TOKENS : 0)) return;
+    if (a?.activity === "busy") internal.trimAsked(project, id, tokens);
+    else if (idle && now - a.at >= SETTLED_MS && internal.compactAsked(project, id, "work", tokens)) carryOut({ kind: "compact", project, task: id });
   }
 
   /** The task's worktree first (it may install dependencies for minutes), then the restart: the tab never sits empty for it. */
@@ -650,7 +719,7 @@ export function createPlanner(deps: PlannerDeps) {
     if (turn?.waits || childAtWork(t)) { if (nudge?.silentAt) internal.silent(project, id, false); return; }
     // A healer without a cause to fix reported all there is: its card waits for the operator.
     if (t.fault && t.parked) return;
-    if (t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
+    if (t.trim?.asked || t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
     if (t.setup || t.stopping || t.closing || t.messages.some((m) => m.state === "pending")) return;
     const a = factsOf(t).activity;
     if (a?.activity !== "idle" || a.backgroundWork) return;
@@ -906,7 +975,9 @@ export function createPlanner(deps: PlannerDeps) {
     /** The step did not pass, and the card says what follows: its session hears it, and the operator when it was their "done". */
     const sentBack = (why: string) => {
       const now = store.get(project, id);
+      if (now?.op?.what === "compact" && now.op.for === "findings" && !now.op.failed) carryOut({ kind: "compact", project, task: id });
       if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
+      if (now?.fixing?.review && !now.finishing) compactCrews(now);
       if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
       // Their "done" did not go through: they hear it once, and that nothing is asked of them.
       if (!run.phase && run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${why}. Its session was told and solves it; Done goes on by itself after that.`);
@@ -1241,7 +1312,7 @@ export function createPlanner(deps: PlannerDeps) {
     drain();
     guide();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); watchSize(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
     // Before the notices: what they decide is not asked of the operator. A healer takes a free place before a goal's card.
     healer.tick();

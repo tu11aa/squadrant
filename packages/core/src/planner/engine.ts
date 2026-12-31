@@ -287,6 +287,11 @@ export function createPlannerEngine(deps: EngineDeps) {
   const failedStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "failed");
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
   function settled(t: PlannerTask): void { delete t.fixing; roundsAgain(t); delete t.doneWord; delete t.gate; delete t.preLeft; delete t.more; }
+  /** t86: its session is compacted before anything else reaches it. Not while the operator is in it, nor when that is on already. */
+  function compactFirst(t: PlannerTask, why: NonNullable<PlannerOp["for"]>): void {
+    t.op = { what: "compact", by: DAEMON, at: deps.now(), for: why };
+    log(t, "session.asked", `Asked to compact ${holderSays(t)} ${why === "findings" ? "before it works on what the review found" : "at work, as its context is over the limit"}`, DAEMON);
+  }
   /** t86: the findings stay; their tries and the reviews are counted from the start. */
   function roundsAgain(t: PlannerTask): void { if (t.rounds) t.rounds = againFrom(t.rounds); }
   /** #1318: the operator gave its session something at `at`. A card that waited for them is at work again; true when this began it. */
@@ -1159,6 +1164,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         `Solve these in your worktree, in every place they name, then report finished again: the work is checked again and the steps run from the start. The next review checks each of them. One that is wrong or should stay: change nothing for it and write the reason on the card (task.edit); the next review reads it. A blocker passes that way only when the operator said something on this card. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${goesOn}`,
         `This was review ${r.rounds.loop} of at most ${MAX_ROUNDS}. You get ${FINDING_TRIES} tries for each finding; after that a bug becomes a card of its own, and a blocker waits for the operator.`,
       ].join("\n\n"));
+      if (!t.more && !(t.op && !t.op.failed) && deps.rolls?.(t)) compactFirst(t, "findings");
       save(t, "workflow.sent-back", `${roundSays(r)}. ${holderSays(t)} was told`, DAEMON, undefined, o.happened);
       return;
     }
@@ -2065,10 +2071,45 @@ export function createPlannerEngine(deps: EngineDeps) {
         else store.put(t);
       });
     },
+    /**
+     * t86: squadrant compacts a session by itself, at a turn boundary: a crew before the findings of a review, or a
+     * session that grew over its limit at work (`tokens`). True when it is on the record; then the caller carries it out.
+     */
+    compactAsked(project: string, id: string, why: NonNullable<PlannerOp["for"]>, tokens?: number): boolean {
+      const t = store.get(project, id);
+      if (!t?.holder || (t.op && !t.op.failed)) return false;
+      if (tokens !== undefined) t.trim = { ...t.trim, tokens };
+      compactFirst(t, why);
+      store.put(t);
+      return true;
+    },
+    /** t86: it is over its limit and in the middle of a turn, which nobody can compact from outside: it picks the safe point. */
+    trimAsked(project: string, id: string, tokens: number): void {
+      change(project, id, (t) => {
+        t.trim = { tokens, asked: true };
+        message(t, "note", "daemon", `Your context is at ${Math.round(tokens / 1000)}k tokens. At the next safe point: commit what you have, write down in one or two lines where you are and what comes next, and end your turn. Report nothing. squadrant then compacts this session and tells you to go on.`);
+        save(t, "session.asked", `At ${Math.round(tokens / 1000)}k tokens: asked ${holderSays(t)} to end its turn at a safe point, to be compacted`, DAEMON);
+      });
+    },
+    /** t86: it did something else meanwhile (it asked, reported or was closed), so nobody has to tell it to go on. */
+    trimOff(project: string, id: string): void { change(project, id, (t) => { if (t.trim?.asked) { delete t.trim.asked; store.put(t); } }); },
     /** #1320: the compact is over. Only now what waited for it may arrive. */
     compactOver(project: string, id: string, failed?: string): void {
       change(project, id, (t) => {
         if (!compacting(t)) return;
+        const { for: why } = t.op!;
+        // t86: the session goes on either way. One that squadrant wanted for itself and that failed is in the history, not a fault of the card.
+        if (why) {
+          for (const m of t.messages) if (m.state === "pending") {
+            m.at = deps.now();
+            if (failed === undefined && why === "findings" && m.kind === "redo") m.text = `Your context was compacted before this message.\n\n${m.text}`;
+          }
+          if (why === "work" && t.trim?.asked) message(t, "note", "daemon", `${failed === undefined ? "Your context was compacted." : `The compact did not run (${failed.replace(/\.+$/, "")}); you are asked again only when your context has grown a lot more.`} Go on with ${t.id} from where you stopped.`);
+          if (t.trim) { if (failed === undefined) delete t.trim; else delete t.trim.asked; }
+          delete t.op;
+          save(t, failed === undefined ? "session.compacted" : "session.failed", failed === undefined ? `Compacted ${holderSays(t)}` : `${opLine(t, "compact")[0].toUpperCase()}${opLine(t, "compact").slice(1)} failed: ${failed}. It goes on with its full context`, DAEMON);
+          return;
+        }
         // Its time to arrive counts from here, and a turn that ended before it says nothing.
         for (const m of t.messages) if (m.state === "pending") {
           m.at = deps.now();

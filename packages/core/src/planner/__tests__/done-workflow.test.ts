@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SquadrantConfig, TaskRecord } from "@squadrant/shared";
+import type { PluginRoute } from "../../plugin-control/types.js";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PrFacts } from "../finish-check.js";
 import type { FoundSaid, RoundSaid } from "../rounds.js";
@@ -21,7 +22,7 @@ function setup(steps?: string) {
   const file = join(dir, "docs/alpha/done.yaml");
   const workflow = (y: string) => { mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(file, y); };
   if (steps) workflow(steps);
-  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined, prBroke: "", deaf: false };
+  const s = { now: WED, calls: [] as string[], operator: [] as string[], commander: [] as string[], activity: {} as Record<string, SessionActivity["activity"]>, at: {} as Record<string, number>, crews: {} as Record<string, TaskRecord>, pr: undefined as PrFacts | undefined, prBroke: "", deaf: false, /** Sizes by session id; with them each session has a module. */ tokens: undefined as Record<string, number> | undefined, compact: "" };
   const host = {
     start: async () => {}, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
     resume: async (p: string, t: string, m?: string) => { s.calls.push(`resume ${t}: ${m ?? ""}`); s.activity[taskPaneKey(p, t)] = "busy"; },
@@ -33,7 +34,10 @@ function setup(steps?: string) {
   const make = () => createPlanner({
     stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), config: () => config, now: () => s.now, log: () => {}, crew: (_p, id) => s.crews[id],
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.at[k] ?? s.now } : undefined),
-    bind: () => {}, host: () => host, intoRole: () => {}, toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: () => {}, crewTier: () => "alert_only",
+    bind: () => {}, host: () => host, intoRole: () => {}, plugin: () => (s.tokens ? { answering: () => "h", moduleState: () => undefined, offer: async (target: { name?: string }, req: { args: { instructions?: string } }) => { s.calls.push(`compact ${target.name}: ${req.args.instructions}`); return { picked: true, dropped: new Promise<string>(() => {}), result: Promise.resolve(s.compact ? { status: "failed", reason: s.compact } : { status: "done" }) }; } } as unknown as PluginRoute : undefined),
+    compactCrew: async (_p, id, keep) => { s.calls.push(`compact crew ${id}: ${keep}`); return s.compact || undefined; },
+    meter: ({ sessionId }) => { const n = s.tokens?.[sessionId ?? ""]; return n ? { tokens: n, measuredAt: 0 } : "unknown"; },
+    toCommander: async (_p, t) => { s.commander.push(t); }, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: () => {}, crewTier: () => "alert_only",
   });
   const w = { planner: make() };
   const act = async (a: object, by: object = OP) => { s.now += 1000; return w.planner.door("alpha", a, by); };
@@ -702,6 +706,45 @@ describe("the steps before review", () => {
     plays(x, { found: [bug("a name", { level: "minor" })] }, 3);
     await x.report(); await x.sentBack("t1", 1);
     expect(x.card().fixing!.reason).toMatch(/^exit 3/); expect(x.card().rounds!.n).toBe(1);
+  });
+  it("a large captain and its large idle crews are compacted before the findings arrive (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    const crew = async (id: string, task: string, tokens: number, activity: SessionActivity["activity"]) => {
+      await x.act({ type: "task.create", title: `part ${id}`, parent: "t1", start: true });
+      x.s.crews[id] = { ...crewRecord(id, "awaiting-input"), sessionId: `s-${id}` } as TaskRecord;
+      x.w.planner.holder("alpha", task, { role: "crew", name: id, crewTaskId: id, agent: "claude", sessionId: `s-${id}`, cwd: x.root });
+      x.s.now += 1000; x.s.activity[`crew:${id}`] = "busy"; await x.tick(); // it picks its task up
+      x.s.activity[`crew:${id}`] = activity; x.s.tokens = { ...x.s.tokens, [`s-${id}`]: tokens };
+    };
+    x.s.tokens = { "s-t1": 150_000 };
+    await crew("c1", "t2", 120_000, "idle"); await crew("c2", "t3", 120_000, "busy"); await crew("c3", "t4", 50_000, "idle");
+    await round(x, { found: [bug("wrong")] });
+    await x.until(() => toldOf(x, "found something to solve").length > 0);
+    const compacts = x.s.calls.filter((c) => c.startsWith("compact"));
+    expect(compacts).toEqual([expect.stringContaining("compact t1: Keep the task"), expect.stringContaining("compact crew c1: Keep the task")]);
+    expect(x.s.calls.indexOf(compacts[0])).toBeLessThan(x.s.calls.indexOf(toldOf(x, "found something to solve")[0]));
+    expect(toldOf(x, "found something to solve")[0]).toContain("Your context was compacted before this message.");
+    expect(x.card().op).toBeUndefined(); expect(x.card("t2").op).toBeUndefined();
+    expect(x.events()).toContain('session.compacted: Compacted captain "t1"');
+  });
+  it("a compact that fails keeps the findings from nobody, and is no fault of the card (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    x.s.tokens = { "s-t1": 150_000 }; x.s.compact = "the session is busy";
+    await round(x, { found: [bug("wrong")] });
+    await x.until(() => toldOf(x, "found something to solve").length > 0);
+    expect(toldOf(x, "found something to solve")[0]).not.toContain("was compacted");
+    expect(x.card().op).toBeUndefined(); expect(x.card().facts).not.toContain("action-failed");
+    expect(x.events().some((e) => e.includes("the session is busy. It goes on with its full context"))).toBe(true);
+    expect(x.s.operator).toEqual([]);
+  });
+  it("a small one, and one that the round has nothing for, is left alone (t86)", async () => {
+    const x = setup(ROUNDS); await x.work();
+    x.s.tokens = { "s-t1": 99_000 };
+    await round(x, { found: [bug("wrong")] });
+    x.s.tokens = { "s-t1": 150_000 };
+    await round(x, { earlier: [{ id: "F1", state: "fixed" }] });
+    expect(x.card().waiting?.kind).toBe("finished");
+    expect(x.s.calls.filter((c) => c.startsWith("compact"))).toEqual([]);
   });
   it("a card that was in a loop before has its old findings as open bugs (t86)", async () => {
     const x = setup(ROUNDS); await x.work();

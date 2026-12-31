@@ -1,6 +1,6 @@
 // #1298: the planner wired to the daemon's own parts.
 import { statSync } from "node:fs";
-import { reportFault, DEFAULT_CONFIG_PATH, loadProjectOverride, patrolReports, plannerRoot, resolveCaptainCrewTier, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
+import { reportFault, DEFAULT_CONFIG_PATH, loadProjectOverride, patrolReports, plannerRoot, resolveCaptainCrewTier, resolveContextBudget, resolveVerifyGate, saveConfig, type PaneRef, type SquadrantConfig } from "@squadrant/shared";
 import { contextTokens, readClaudeContext } from "../context-meter.js";
 import { loadConfigOrLastGood } from "../daemon-config.js";
 import type { DaemonSurfaceDriver } from "../interfaces.js";
@@ -72,6 +72,8 @@ export function createDaemonPlanner(ctx: DaemonContext): Planner {
     },
     host: () => ctx.plannerHost,
     plugin: () => ctx.plugin,
+    compactCrew: async (project, crewTaskId, keep) => (ctx.compactCrewNow ? ctx.compactCrewNow(project, crewTaskId, keep) : "the daemon has no way to compact a crew"),
+    budget: (project) => resolveContextBudget(loadConfigOrLastGood().defaults.contextBudget, loadProjectOverride(project)),
     intoRole: (project, task) => ctx.plannerIntoRole?.(project, task),
     toOperator: (project, task, text) => noticeOperator(ctx, project, task, text),
     morning: (project, text) => {

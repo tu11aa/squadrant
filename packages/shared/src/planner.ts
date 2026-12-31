@@ -129,6 +129,8 @@ export interface PlannerOp {
   before?: PlannerHolder;
   /** answer: the picked row of the dialog. */
   option?: string;
+  /** compact (t86): before it works on what a review found, or in the middle of its work. Absent: before it builds its accepted plan. */
+  for?: "findings" | "work";
 }
 
 /** What squadrant itself found in the task's worktree when its session reported finished. */
@@ -377,6 +379,8 @@ export interface PlannerTask {
   /** #1327: this card was dropped because its work went into that one. */
   mergedInto?: string;
   messages: PlannerMessage[];
+  /** t86: how large its context was when squadrant last set out to compact it at work; `asked`: it was told to end its turn for that. */
+  trim?: { tokens: number; asked?: true };
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
   /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
