@@ -682,6 +682,8 @@ $ squadrant crew answer myproj video 1
 
 `squadrant crew reply <project> <id> [message]` (control-plane path, keyed by task id instead of crew name) now delivers through the same path as `crew send` **before** transitioning task state — never the reverse. If delivery throws (e.g. the prompt is open), the command exits non-zero and no state transition happens; the error points at `crew answer`.
 
+`crew reply --gate <gate id>` answers a gate of a Codex or opencode crew. The gate is stored as resolved only after the agent took the answer. A refused answer (the question is no longer open, for example after a daemon restart, or the opencode server did not accept it) makes the command fail with the reason, and the gate stays pending.
+
 ### Effort Dial (Tokenomics)
 
 `squadrant effort max|balance|low` is a single global dial that biases how aggressively crews consume tokens — a captain-discretion signal, not mechanical routing. `max` favors quality/tokens, `low` biases toward economy (e.g. preferring opencode for cheap work); `balance` sits between. Run `squadrant effort` with no argument to print the current setting. The value lives in config and is honored by captains via the captain-ops playbook ([#317](https://github.com/tu11aa/squadrant/issues/317) / [#381](https://github.com/tu11aa/squadrant/pull/381)).

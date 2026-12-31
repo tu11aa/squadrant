@@ -598,16 +598,19 @@ export function createDaemon(deps: DaemonDeps) {
           // Find the task that owns this gate.
           const owning = deps.store.listAll().find((r) => r.gates?.some((g) => g.gateId === req.gateId));
           if (!owning || !owning.gates) throw new Error(`gate ${req.gateId} not found`);
-          const updatedGates = owning.gates.map((g) =>
+          // The gate names its request: codex is answered only while that one is still open (t127).
+          const requestId = owning.gates.find((g) => g.gateId === req.gateId)?.requestId;
+          // A refused answer throws here, and the gate stays as it was (t129).
+          if (deps.resolveInteractiveGate) await deps.resolveInteractiveGate(owning.id, req.payload, requestId);
+          // Read again: the answer may have moved the record meanwhile.
+          const cur = deps.store.get(owning.project, owning.id) ?? owning;
+          const updatedGates = cur.gates?.map((g) =>
             g.gateId === req.gateId
               ? { ...g, state: "resolved" as const, resolvedBy: req.resolvedBy, resolution: req.payload }
               : g,
           );
-          deps.store.put({ ...owning, gates: updatedGates });
-          // The gate names its request: codex is answered only while that one is still open (t127).
-          const requestId = owning.gates.find((g) => g.gateId === req.gateId)?.requestId;
-          if (deps.resolveInteractiveGate) await deps.resolveInteractiveGate(owning.id, req.payload, requestId);
-          return { ...owning, gates: updatedGates };
+          deps.store.put({ ...cur, gates: updatedGates });
+          return { ...cur, gates: updatedGates };
         }
         case "purge": {
           const r = store.get(req.project, req.id);
