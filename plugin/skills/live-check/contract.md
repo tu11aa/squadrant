@@ -30,6 +30,8 @@
 
 ## The run folder
 
+One folder per run, inside the folder of the live check; an earlier run is never written over. On squadrant: `squadrant live-check run <that folder>` makes and prints it.
+
 On squadrant, create it with `squadrant workspace new --kind live-check --meta pr=<n>` when that command exists. Otherwise `tools/live-check/runs/<date>-<change>/`.
 
 ```

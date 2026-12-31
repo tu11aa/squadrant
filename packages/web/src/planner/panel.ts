@@ -6,8 +6,8 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { addDays, FINDING_TRIES, isDeliveryUnknownError, isSocketUnreachableError, MAX_ROUNDS, openOf, parseAction, periodEnd, roundsOf, taskDocsDir } from "@squadrant/core";
 import {
-  plannerRoot, worktreeUnsaved,
-  type DashboardPanel, type Day, type PanelActResult, type PanelResponse, type PanelSummary,
+  liveFolder, liveRuns, plannerRoot, runDir, worktreeUnsaved,
+  type DashboardPanel, type Day, type LiveRun, type PanelActResult, type PanelResponse, type PanelSummary,
   type PlannerActor, type PlannerBoard, type PlannerCard, type PlannerEvent, type PlannerReply,
 } from "@squadrant/shared";
 import { renderPlannerPage } from "./page.js";
@@ -41,7 +41,7 @@ export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPro
   /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
   planDocs?: { plan?: string; proto?: string };
   /** Its live check: where the report opens, or the folder to show in Finder. Only when it is there. */
-  live?: { href: string; folder?: true };
+  live?: { href: string; folder?: true; runs?: number };
   /** t86: its last review (number `n`; `round` of at most `of` since the count began), where that opens, and what is open after it. */
   review?: { n: number; round: number; of: number; tries: number; href?: string; followUps: number; open: { id: string; level: string; tries: number; where: string; what: string }[] };
 };
@@ -83,6 +83,19 @@ const TYPES: Record<string, string> = {
 /** What else a prototype's page loads from its folder. */
 const FOLDER_TYPES: Record<string, string> = { ...TYPES, ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": JSON_TYPE, ".mp3": "audio/mpeg", ".woff2": "font/woff2" };
 
+/** A run of a live check in one line: which, when, on which commit and with what result. */
+function runTitle(r: LiveRun, n: number, of: number): string {
+  const result = ["pass", "fixed", "fail", "unsure", "ask", "deferred"].filter((s) => r.counts[s]).map((s) => `${r.counts[s]} ${s}`).join(", ");
+  return `Live check, run ${n} of ${of}, ${new Date(r.at).toLocaleString("sv-SE").slice(0, 16)}${r.build ? `, ${r.build.slice(0, 12)}` : ""}: ${result || "no result"}`;
+}
+
+/** The row of a live check, and one for each of its earlier runs, newest first. */
+function liveEntries(key: string, title: string, path: string): [string, { title: string; path: string }][] {
+  const runs = liveRuns(path);
+  if (!runs.length) return [[key, { title, path: runPage(path) }]];
+  return runs.map((r, i) => [i ? `run~${key}~${basename(r.dir)}` : key, { title: runTitle(r, runs.length - i, runs.length), path: runPage(r.dir) }]);
+}
+
 /** A live check is a report, or the folder of a run: then the page made for reading it. */
 const runPage = (path: string) => ["review.html", "index.html", "log.md", "report.md", "summary.md", "README.md"].map((f) => join(path, f)).find((f) => fileInfo(f)) ?? path;
 
@@ -113,13 +126,16 @@ function planDocs(t: PlannerCard): BoardCard["planDocs"] {
 function filesOf(t: PlannerCard, docsRoot: string): Record<string, { title: string; path: string }> {
   const own = (f: string) => join(taskDocsDir(docsRoot, t), f);
   const proto = protoPage(t) ?? (t.plan?.proto ? named(t, t.plan.proto) : undefined);
+  const said = t.finished?.check?.liveCheck, reported = said ? liveFolder(said) : undefined;
   return {
     brief: { title: "Brief as sent", path: own("brief.md") },
     ...(t.plan?.path ? { plan: { title: "Plan", path: named(t, t.plan.path) } } : {}),
     ...(proto ? { proto: { title: "Prototype", path: proto } } : {}),
-    ...Object.fromEntries((t.files ?? []).map((f, i) => [`file-${i}`, { title: f.title ?? basename(f.path), path: runPage(f.path) }])),
+    ...Object.fromEntries((t.files ?? []).flatMap((f, i) =>
+      // The folder of the reported live check is often also put on the card: its runs are listed once, below.
+      (f.path === reported && liveRuns(f.path).length ? [] : liveEntries(`file-${i}`, f.title ?? basename(f.path), f.path)))),
     ...(t.finished?.report ? { report: { title: "Report", path: named(t, t.finished.report) } } : {}),
-    ...(t.finished?.check?.liveCheck ? { "live-check": { title: "Live check", path: runPage(t.finished.check.liveCheck) } } : {}),
+    ...(reported ? Object.fromEntries(liveEntries("live-check", "Live check", reported)) : {}),
     pr: { title: "Pull request text", path: own("pr.md") },
     result: { title: "Result", path: own("result.md") },
     messages: { title: "Every message", path: own("messages.md") },
@@ -202,12 +218,15 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
     const files = filesOf(t, docsRoot());
     const out: (CardDocument & { path?: string })[] = [];
     const seen = new Set<string>();
+    // Its own rows are its runs: the catalog does not list the folder again.
+    if (t.finished?.check?.liveCheck && liveRuns(liveFolder(t.finished.check.liveCheck)).length) seen.add(liveFolder(t.finished.check.liveCheck));
     for (const [name, f] of Object.entries(files)) {
+      const earlier = name.startsWith("run~");
       const st = fileInfo(f.path);
       seen.add(f.path);
       const put = name.startsWith("file-") ? t.files![Number(name.slice(5))].path : undefined;
       if (put) seen.add(put);
-      const kind = put ? kindOf(put) : name === "messages" ? "log" : name;
+      const kind = earlier ? "live-check" : put ? kindOf(put) : name === "messages" ? "log" : name;
       if (st) out.push({ kind, title: f.title, href: name === "proto" ? protoHref(t, f.path) : docHref(t, name), at: st.mtimeMs });
       // A folder with no page to read it by is shown in Finder.
       else if (isFolder(f.path)) out.push({ kind, title: f.title, href: docHref(t, name), folder: true, path: f.path });
@@ -230,10 +249,13 @@ export function createPlannerPanel(deps: PlannerPanelDeps): DashboardPanel {
   function liveOf(t: PlannerCard): BoardCard["live"] {
     const said = t.finished?.check?.liveCheck;
     const put = said ? undefined : t.files?.filter((f) => kindOf(f.path) === "live-check").at(-1);
-    const path = said ?? put?.path;
+    const path = said ? liveFolder(said) : put?.path;
     if (!path) return undefined;
-    const href = docHref(t, put ? `file-${t.files!.indexOf(put)}` : "live-check"), page = runPage(path);
-    return fileInfo(page) ? { href } : isFolder(page) ? { href, folder: true } : undefined;
+    // The row of this name is the newest run; one without a page gives way to the newest that has one.
+    const key = put ? `file-${t.files!.indexOf(put)}` : "live-check", runs = liveRuns(path), dir = runDir(path), page = runPage(dir);
+    const href = docHref(t, runs.length && runs[0].dir !== dir ? `run~${key}~${basename(dir)}` : key);
+    const n = runs.length > 1 ? { runs: runs.length } : {};
+    return fileInfo(page) ? { href, ...n } : isFolder(page) ? { href, folder: true, ...n } : undefined;
   }
 
   /** "unsorted" is the catalog saying that it does not know. */

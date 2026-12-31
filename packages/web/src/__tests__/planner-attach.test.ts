@@ -72,6 +72,42 @@ describe("the drawer", () => {
   });
 });
 
+describe("the runs of a live check (t133)", () => {
+  const card = at("card"), one = join(card, "run-20261231-100000"), two = join(card, "run-20261231-120000"), broke = join(card, "run-20261231-130000");
+  for (const d of [one, two, broke]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(one, "review.html"), "<p>one</p>");
+  writeFileSync(join(one, "review.json"), JSON.stringify({ build: "aaa", checks: [{ status: "fail" }, { status: "pass" }, { status: "pass" }] }));
+  writeFileSync(join(two, "review.html"), "<p>two</p>");
+  writeFileSync(join(two, "review.json"), JSON.stringify({ build: "bbb", checks: [{ status: "pass" }] }));
+  const done = { ...TASK, plan: undefined, files: [{ path: card, at: 1 }], finished: { note: "n", at: 1, for: "operator", check: { at: 1, code: true, liveCheck: card } } };
+
+  it("lists each one once, newest first, with when, the commit and the result, and opens each", async () => {
+    const { get } = panelFor(done);
+    const { docs } = await get("task/alpha/t1");
+    const runs = docs.filter((d: { title: string }) => /run \d of 3/.test(d.title));
+    expect(runs.map((d: { title: string }) => d.title)).toEqual([
+      expect.stringContaining("run 3 of 3, 2026-12-31 13:00: no result"),
+      expect.stringContaining("run 2 of 3, 2026-12-31 12:00, bbb: 1 pass"),
+      expect.stringContaining("run 1 of 3, 2026-12-31 10:00, aaa: 2 pass, 1 fail"),
+    ]);
+    expect(runs[0]).toMatchObject({ folder: true });
+    expect((await get(runs[1].href)).body).toBe("<p>two</p>");
+    expect((await get(runs[2].href)).body).toBe("<p>one</p>");
+    expect(docs).toHaveLength(3);
+  });
+  it("tells the board how many there are and opens the newest one that has a page", async () => {
+    const { get } = panelFor(done);
+    const { live } = (await get("data")).data.board.tasks[0];
+    expect(live).toMatchObject({ runs: 3 });
+    expect(live.folder).toBeUndefined();
+    expect((await get(live.href)).body).toBe("<p>two</p>");
+  });
+  it("lists them also before the work is finished, from the folder put on the card", async () => {
+    const { docs } = await panelFor({ ...done, finished: undefined }).get("task/alpha/t1");
+    expect(docs).toHaveLength(3);
+  });
+});
+
 describe("serving the prototype's folder", () => {
   it("gives the page and the files beside it with their types", async () => {
     const { get } = panelFor();

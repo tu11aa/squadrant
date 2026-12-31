@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,6 +19,16 @@ const about = { title: "The board", build: "abc1234", result: "It works." };
 const why = (r: ReturnType<typeof run>, max?: number) => { try { r.make(max); } catch (e) { return (e as Error).message; } return "made"; };
 
 describe("the review page of a live check", () => {
+  it("given the folder that holds the runs, makes the page of the newest one and keeps the other runs out of the first", () => {
+    const one = (status: string) => JSON.stringify({ ...about, checks: [{ title: "a", status }] });
+    const r = run(undefined, { "run-20261231-100000/review.json": one("fail"), "run-20261231-120000/review.json": one("pass") });
+    expect(r.make()).toMatchObject({ page: join(r.dir, "run-20261231-120000/review.html") });
+    const old = run({ ...about, checks: [{ title: "a", status: "pass" }] }, { "run-20261231-100000/shots/x.png": "1", "run-20261231-100000/log.md": "of a run" });
+    utimesSync(join(old.dir, "review.json"), new Date(2027, 0, 1), new Date(2027, 0, 1));
+    mkdirSync(join(old.dir, "run-20261231-100000"), { recursive: true });
+    expect(old.make()).toMatchObject({ page: join(old.dir, "review.html"), pictures: 0 });
+    expect(old.data().files).toEqual([]);
+  });
   it("holds the checks, their pictures and the logs in the one file", () => {
     const r = run({ ...about, setup: "On a dev daemon.", notCovered: ["Safari"], defects: ["The list is empty"], files: ["server.log"],
       checks: [{ title: "It opens", status: "pass", area: "Board", saw: "3 cards", pictures: ["./shots/home-wide.png"], debug: { console: ["! no"], steps: ["open"] } },

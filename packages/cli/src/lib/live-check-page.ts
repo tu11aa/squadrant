@@ -5,6 +5,7 @@
 // show a page without the folder beside it.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
+import { RUN_NAME, runDir } from "@squadrant/shared";
 
 /** Plain text, or [english, vietnamese]. */
 export type Text = string | [string, string];
@@ -56,10 +57,14 @@ function readReview(dir: string): Review {
   return r as Review;
 }
 
-/** Makes review.html in the folder of a live check. Throws NoPage with everything that is wrong. */
+/**
+ * Makes review.html in the folder of a live check; given the folder that holds its runs, in the newest one. Throws NoPage
+ * with everything that is wrong.
+ */
 export function writeReviewPage(folder: string, template: string, maxBytes = MAX_BYTES): { page: string; checks: number; pictures: number; others: number; bytes: number } {
-  const dir = resolve(folder);
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new NoPage([`${dir} is no folder.`]);
+  const given = resolve(folder);
+  if (!existsSync(given) || !statSync(given).isDirectory()) throw new NoPage([`${given} is no folder.`]);
+  const dir = runDir(given);
   const r = readReview(dir), wrong: string[] = [];
 
   /** A file of this run, by its name in the folder; undefined, and said, when it cannot be used. */
@@ -78,7 +83,8 @@ export function writeReviewPage(folder: string, template: string, maxBytes = MAX
   if (!checks.length) wrong.push(`review.json has no checks.`);
   const defects = isList(r.defects) ? r.defects : [];
 
-  const all = readdirSync(dir, { recursive: true }).map(String).filter((f) => statSync(join(dir, f), { throwIfNoEntry: false })?.isFile()).sort();
+  // Other runs inside an old folder that was checked before there were runs are not part of its page.
+  const all = readdirSync(dir, { recursive: true }).map(String).filter((f) => !RUN_NAME.test(f.split(sep)[0]) && statSync(join(dir, f), { throwIfNoEntry: false })?.isFile()).sort();
   const pictures: Record<string, string> = {}, used = new Set<string>(), areas = new Map<string, Text>();
   let bytes = 0;
   const embed = (f: string) => {

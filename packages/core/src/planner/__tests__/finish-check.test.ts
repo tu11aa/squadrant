@@ -102,6 +102,18 @@ describe("the check on finished work", () => {
     await expect(r.check({ liveCheck: "/no/such", prText: r.text })).rejects.toThrow("/no/such does not exist");
     expect(await r.check({ noLiveCheck: "docs only", prText: r.text })).toMatchObject({ noLiveCheck: "docs only" });
   });
+  it("takes the folder that holds the runs, and reads the newest one (t133)", async () => {
+    const r = repo(); r.commit();
+    const card = join(r.dir, "card"), one = join(card, "run-20261231-100000"), two = join(card, "run-20261231-120000");
+    mkdirSync(one, { recursive: true }); writeFileSync(join(one, "review.html"), "<p>ok</p>");
+    expect(await r.check({ liveCheck: card, prText: r.text })).toMatchObject({ liveCheck: card });
+    mkdirSync(two); writeFileSync(join(two, "review.json"), "{}");
+    await expect(r.check({ liveCheck: card, prText: r.text })).rejects.toThrow(`squadrant live-check page ${two}'`);
+    writeFileSync(join(two, "review.html"), "<p>ok</p>");
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(join(two, "review.json"), old, old); utimesSync(join(two, "review.html"), old, old);
+    expect((await r.check({ liveCheck: card, prText: r.text })).liveCheckOlder).toBe(true);
+  });
   it("marks a live check from before the last commit", async () => {
     const r = repo(); r.commit();
     const old = new Date(Date.now() - 3_600_000);

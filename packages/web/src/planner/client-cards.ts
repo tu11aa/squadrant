@@ -37,7 +37,7 @@ function bandHtml(c){var L=lamp(c),long=L[0].length>16,at=c.column==='backlog'?0
 /** Every issue the card names; a closed one says so. */
 function ticketsHtml(c){return (c.tickets||[]).map(function(t){var x=t.state==='closed';return '<a target="_blank" rel="noreferrer" href="'+esc(t.url)+'" class="b k ticket'+(x?' closed':'')+'" title="Ticket'+(t.state?', '+t.state:'')+': '+esc((t.title?t.title+', ':'')+t.url)+'">'+ic('ticket',12)+esc(t.key)+(x?' closed':'')+'</a>';}).join('');}
 /** The way to its live check, one click from the card; or why there is none. */
-function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOlder,l=c.live,t=ic('live',12)+(old?'older live check':label||'live check'),cls=' class="b k live'+(old?' old':'')+'" title="'+(old?'Commits came after it. ':'')+(l&&l.folder?'Show the folder of its live check in Finder':'Open the report of its live check')+'"';
+function liveB(c,label){var k=c.finished&&c.finished.check||{},old=k.liveCheckOlder,l=c.live,t=ic('live',12)+(old?'older live check':label||'live check')+(l&&l.runs?' · '+l.runs+' runs':''),cls=' class="b k live'+(old?' old':'')+'" title="'+(old?'Commits came after it. ':'')+(l&&l.folder?'Show the folder of its live check in Finder':'Open the report of its live check')+'"';
  if(l)return l.folder?'<a href="#"'+cls+' data-act="reveal" data-id="'+esc(keyOf(c))+'" data-href="'+esc(l.href)+'">'+t+'</a>':'<a target="_blank" rel="noreferrer" href="'+esc(l.href)+'"'+cls+'>'+t+'</a>';
  return k.liveCheck?'<span class="b warn" title="'+esc(k.liveCheck)+' is not there">live check is gone</span>':k.noLiveCheck?'<span class="b" title="'+esc(k.noLiveCheck)+'">no live check</span>':'';}
 /** Its box "Finished" is shown: what was checked stands there. */

@@ -1,7 +1,7 @@
 // The dashboard's Documents tab. Reading never creates the catalog; only act() writes, to one that exists.
 import fs from "node:fs";
 import path from "node:path";
-import { loadConfig, type DashboardPanel, type DocumentRootsExport, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
+import { loadConfig, runDir, type DashboardPanel, type DocumentRootsExport, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
 import { MAX_FILE_BYTES, runAction, type ActResult } from "./actions.js";
 import { foldedFiles, innerDocuments, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
@@ -96,7 +96,7 @@ function serve(i: Pick<Item, "mode" | "status" | "location" | "title">): PanelRe
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (st?.isDirectory()) {
     // The page of a live check is review.html (t100), first as on the planner board.
-    const index = ["review.html", "index.html"].map((f) => path.join(i.location, f)).find((f) => fs.lstatSync(f, { throwIfNoEntry: false })?.isFile());
+    const index = ["review.html", "index.html"].map((f) => path.join(runDir(i.location), f)).find((f) => fs.lstatSync(f, { throwIfNoEntry: false })?.isFile());
     if (!index) {
       const names = listFiles(file).sort();
       return { contentType: TEXT, body: `${file}\n${names.length} files\n\n${names.slice(0, 2000).join("\n")}${names.length > 2000 ? "\n…" : ""}\n` };

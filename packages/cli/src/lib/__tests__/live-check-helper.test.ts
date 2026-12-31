@@ -6,6 +6,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { liveRuns } from "@squadrant/shared";
 import { writeReviewPage } from "../live-check-page.js";
 
 const skill = resolve(__dirname, "../../../../../plugin/skills/live-check");
@@ -18,7 +19,7 @@ function world() {
   writeFileSync(log, "before the check\n");
   const run = liveCheck(dir, about, { page, log });
   const answer = (url: string, status = 200) => page.emit("response", { status: () => status, url: () => url, request: () => ({ method: () => "GET" }) });
-  return { dir, log, page, run, answer, saved: () => JSON.parse(readFileSync(join(dir, "review.json"), "utf-8")) };
+  return { dir, log, page, run, answer, saved: () => JSON.parse(readFileSync(join(run.folder, "review.json"), "utf-8")) };
 }
 
 describe("the helper of a check script", () => {
@@ -65,12 +66,24 @@ describe("the helper of a check script", () => {
     w.run.write();
     const fails = w.saved().checks.map((c: any) => [c.status, c.fail.expected, c.fail.found]);
     expect(fails).toEqual([["fail", "abc", "(empty text)"], ["fail", "abc", "(empty text)"], ["fail", "{ a: 2 }", "{ a: 1 }"], ["fail", "the assertion to hold", "no cards"], ["unsure", "the step to work", "undefined"]]);
-    expect(writeReviewPage(w.dir, join(skill, "templates/review.html"))).toMatchObject({ checks: 5 });
+    expect(writeReviewPage(w.run.folder, join(skill, "templates/review.html"))).toMatchObject({ checks: 5 });
   });
   it("goes on after a FAIL in a script that has no file (node -e)", () => {
     const dir = mkdtempSync(join(tmpdir(), "lch-"));
     const src = `const { liveCheck } = await import(${JSON.stringify(join(skill, "checks.mjs"))}); const run = liveCheck(${JSON.stringify(dir)}, ${JSON.stringify(about)}); await run.check("A", "one", async (t) => t.expect(false, 1, 2)); await run.check("A", "two", async () => "ok"); process.exitCode = run.write();`;
     expect(spawnSync(process.execPath, ["--input-type=module", "-e", src], { encoding: "utf-8" })).toMatchObject({ status: 1, stdout: "FAIL one: expected 1; found 2\nPASS two\n" });
+  });
+  it("writes each run into a folder of its own and leaves the earlier one as it was", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lch-")), page = new Page();
+    const go = async (build: string, given = dir) => {
+      const run = liveCheck(given, { ...about, build }, { page });
+      await run.check("A", "a", async (t: any) => { await t.shot("x"); });
+      run.write();
+      return run.folder as string;
+    };
+    const first = await go("one"), second = await go("two", first);
+    expect(liveRuns(dir).map((r) => [r.dir, r.build])).toEqual([[second, "two"], [first, "one"]]);
+    expect(readFileSync(join(first, "shots/x.png"), "utf-8")).toBe("PNG");
   });
   it("never writes one picture over another", async () => {
     const w = world();

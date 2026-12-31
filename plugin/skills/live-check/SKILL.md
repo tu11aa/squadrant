@@ -55,11 +55,12 @@ Answer from the files, not from memory. If `tools/live-check/` exists, run its `
 
 ## One page per live check
 
-Every live check ends in **one `review.html`** in its run folder, the page the person opens. That holds for a tool, for a one-off script and for a check done by hand. squadrant refuses "finished" with a live check that has none.
+Every run of a live check ends in **one `review.html`** in its run folder, the page the person opens. That holds for a tool, for a one-off script and for a check done by hand. squadrant refuses "finished" with a live check that has none.
 
 1. Get the folder: `squadrant workspace new --kind live-check --project <project> --title "<title>"`.
-2. Check, and save the pictures there. In a script, let the helper write the checks: `checks.mjs` beside this file (also at `~/.config/squadrant/plugin/skills/live-check/checks.mjs`; its first lines show how). It records what is behind "Debug details" by itself: console, requests, the server's log lines, the steps, and for a FAIL expected, found, where and the command to repeat it. Do not write such lines by hand.
-3. Have `review.json` there. The helper writes it; by hand it looks like this:
+   That is the folder of the live check: it holds one folder per run (`run-YYYYMMDD-HHMMSS`), and it is the one you report. **A new run never writes over an earlier one**: the card lists them all, newest first. A corrected text in `review.json` and the page made again is the same run; checking again is a new one.
+2. Check, and save the pictures in the folder of the run. By hand, make it first: `squadrant live-check run <folder>` prints it. In a script the helper makes it (`run.folder`); let it write the checks: `checks.mjs` beside this file (also at `~/.config/squadrant/plugin/skills/live-check/checks.mjs`; its first lines show how). It records what is behind "Debug details" by itself: console, requests, the server's log lines, the steps, and for a FAIL expected, found, where and the command to repeat it. Do not write such lines by hand.
+3. Have `review.json` in the folder of the run. The helper writes it; by hand it looks like this:
 
    ```json
    {
@@ -79,8 +80,10 @@ Every live check ends in **one `review.html`** in its run folder, the page the p
    ```
 
    `title`, `build`, `result` and `checks` are needed. `status`: `pass`, `fail`, `unsure`, `ask` (a question only the person can answer), `fixed`, `deferred`. `kind: "judged"` when a model decided and no fixed rule. `defects` of a check counts from 1; a defect is shown as fixed when a check of it is `fixed` and none of them is anything but `fixed` or `pass`. A text may be `["English", "Vietnamese"]`.
-4. `squadrant live-check page <folder>` makes the page, with the pictures and logs inside the file. Every `.md` file of the folder goes in as a log, others when `files` names them; pictures no check names go under "Other pictures". It refuses with a list of what is wrong. Run it again after each change to `review.json`.
-5. Report the folder (`--live-check <folder>`).
+4. `squadrant live-check page <folder>` makes the page of the newest run (or name one run folder), with the pictures and logs inside the file. Every `.md` file of the folder goes in as a log, others when `files` names them; pictures no check names go under "Other pictures". It refuses with a list of what is wrong. Run it again after each change to `review.json`.
+5. Report the folder of the live check (`--live-check <folder>`).
+
+A check script that breaks before it writes leaves a run without a result, listed as "no result"; a step that broke counts as `unsure`. Leave such runs where they are.
 
 `result` is for somebody who was not there: what holds, what does not, in two or three plain sentences.
 
