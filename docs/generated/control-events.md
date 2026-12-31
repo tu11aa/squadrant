@@ -43,7 +43,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/opencode/sse-bridge.ts:302
   - packages/core/src/crew-spawn.ts:1289
   - packages/core/src/daemon/reduce.ts:508
-  - packages/core/src/daemon/reduce.ts:592
+  - packages/core/src/daemon/reduce.ts:595
   - packages/core/src/daemon/start.ts:135
   - packages/core/src/daemon/start.ts:139
   - packages/core/src/events/to-control-event.ts:48
@@ -56,7 +56,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/commands/hooks.ts:62
   - packages/cli/src/squadrantd.ts:586
   - packages/cli/src/squadrantd.ts:617
-  - packages/core/src/daemon/reduce.ts:670
+  - packages/core/src/daemon/reduce.ts:673
   - packages/core/src/daemon/start.ts:304
   - packages/core/src/plugin-control/tools.ts:91
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
@@ -94,7 +94,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-spawn.ts:1116
   - packages/core/src/daemon/interactive-probe.ts:218
   - packages/core/src/daemon/reduce.ts:521
-  - packages/core/src/daemon/reduce.ts:808
+  - packages/core/src/daemon/reduce.ts:811
 - `task.session`
   - packages/agents/src/codex/driver.ts:131
 - `task.turn.started`
@@ -106,7 +106,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/opencode/sse-bridge.ts:246
   - packages/cli/src/squadrantd.ts:584
   - packages/cli/src/squadrantd.ts:615
-  - packages/core/src/daemon/reduce.ts:767
+  - packages/core/src/daemon/reduce.ts:770
   - packages/core/src/daemon/start.ts:534
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
@@ -136,7 +136,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/daemon/interactive-probe.ts:204
   - packages/core/src/daemon/reduce.ts:457
 - `task.timeout`
-  - packages/core/src/daemon/reduce.ts:707
+  - packages/core/src/daemon/reduce.ts:710
 - `task.cancelled`
   - packages/cli/src/commands/shutdown.ts:85
   - packages/cli/src/commands/shutdown.ts:124
