@@ -59,7 +59,7 @@ export * from "./events/conformance.js";
 export * from "./events/source.js";
 export { fallsBackToPane, describeOutcome, isHeldError } from "./control-channel.js";
 export type { ControlChannel, ControlChannelMode, DeliveryOutcome, LateReceipt, ProbeResult, ChannelName } from "./control-channel.js";
-export { deliverFirstTurnViaPeer, screenShowsTrustPanel, trustPanelAcceptKeys, waitPastTrustPanel } from "./peer-first-turn.js";
+export { deliverFirstTurnViaPeer, screenShowsTrustPanel, trustPanelKey, waitPastTrustPanel } from "./peer-first-turn.js";
 export { INIT_PROMPT_INLINE_MAX_BYTES, taskStateDir, briefPath, initPromptPath, buildInitPrompt, writeInitPrompt, readInitPrompt, sideStateDir, writeSideInitPrompt } from "./first-turn-init.js";
 export { TASK_TITLE_MAX_CHARS, taskTitle, readTaskBrief, readTaskBriefSync, firstTurnResendMessage, type TaskBriefSource } from "./task-brief.js";
 export type { PeerFirstTurnDeps, PeerFirstTurnResult, TrustWatchDeps } from "./peer-first-turn.js";
