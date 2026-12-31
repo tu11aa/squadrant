@@ -3,6 +3,7 @@ import type { PlannerGoal, PlannerTask, PlannerWaiting } from "@squadrant/shared
 import { hasEnded, inSetup, phaseOf } from "./board.js";
 import type { TaskView } from "./engine.js";
 import { planInReview, planStep } from "./plan-review.js";
+import { startable } from "./stack.js";
 
 /** How often it answers one card before the operator has to look: a session that goes on asking does not get further. */
 export const MAX_ANSWERS = 3;
@@ -18,6 +19,8 @@ export interface AutoInput {
   tasks: PlannerTask[];
   view(t: PlannerTask): TaskView;
   automatic(project: string): boolean;
+  /** t94: does this project start a phase before the pull requests of the one before it are merged? */
+  stacks?(project: string): boolean;
 }
 export type AutoStep = { project: string; task: string } & ({ do: "review" | "accept" | "answer" | "done" | "start" } | { do: "park"; reason: string });
 export interface AutoPlan {
@@ -42,7 +45,10 @@ export function autoPlan(i: AutoInput): AutoPlan {
     // Done, not finished, lets the next phase start: its worktrees are cut from a base that has the work. An unsure
     // card waits for the operator, so for the unsure cards after it "finished" is enough (t35, D13).
     const ready = (t: PlannerTask) => cards.every((c) => hasEnded(c) || (phaseOf(c) ?? Infinity) >= phaseOf(t)! || (!!t.unsure && waitsForThem(c)));
-    const moves = free.filter((t) => phaseOf(t) && !parks.has(t) && !waitsForThem(t) && ready(t));
+    const can = free.filter((t) => phaseOf(t) && !parks.has(t) && !waitsForThem(t) && ready(t));
+    // t94: one that has no single branch to build on does not move, and its goal does not hold the ones behind it.
+    const { blocked } = startable(can.filter((t) => t.stage === "backlog" && !inSetup(t)), i.tasks, i.stacks ?? (() => false));
+    const moves = can.filter((t) => !blocked.has(t));
     if (!moves.length) continue;
     active = g;
     let starts = moves.filter((t) => t.stage === "backlog" && !inSetup(t) && !t.stopping); // also when nobody judged it in time

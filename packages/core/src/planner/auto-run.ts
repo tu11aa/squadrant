@@ -10,6 +10,7 @@ import { followUpRef, openFollowUps } from "./follow-ups.js";
 import { reviewOf, type PlanReviewResult } from "./plan-review.js";
 import type { Power, PowerState } from "./power.js";
 import { reportData, reportShort, runReportPath, runRow, sinceEnd, writeRunReport, type ReportInput } from "./report.js";
+import { buildsOn, needsAnswer } from "./stack.js";
 import type { PlannerRunRecord, PlannerStore } from "./store.js";
 
 export interface AutoRunDeps {
@@ -24,6 +25,8 @@ export interface AutoRunDeps {
   act(project: string, action: PlannerAction): void;
   /** Does the project's done.yaml still have its review step? */
   reviewed(project: string): boolean;
+  /** t94: does it have the step that stacks pull requests? */
+  stacks(project: string): boolean;
   settings(): Pick<PlannerSettings, "sessions" | "keepAwake" | "waitMinutes">;
   /** Is a healer of Patrol's at work? Trouble with the model API counts then too, also without a run. */
   healing?(): boolean;
@@ -67,7 +70,7 @@ const codeOf = (t: PlannerTask): string => {
 const known = (left: PlannerFollowUp[], project: string, head: string): string[] => (left.length ? [head, ...left.map((f) => `- ${followUpRef(f, project)} (${f.says})`)] : []);
 
 /** The card for the one live check of a goal. `left`: its open follow-ups. */
-export function liveCheckCard(g: PlannerGoal, cards: PlannerTask[], project: string, left: PlannerFollowUp[] = []): { title: string; text: string; doneWhen: string; step: string } {
+export function liveCheckCard(g: PlannerGoal, cards: PlannerTask[], project: string, left: PlannerFollowUp[] = [], stacked = false): { title: string; text: string; doneWhen: string; step: string } {
   const line = (t: PlannerTask) => `- ${t.project === project ? "" : `${t.project}/`}${t.id} "${t.title}": ${codeOf(t)}.${t.doneWhen ? ` Done when: ${t.doneWhen}` : ""}${t.finished?.check?.liveCheck ? ` Its own live check: ${t.finished.check.liveCheck}` : ""}`;
   return {
     title: `Live check of the whole goal ${g.id}`,
@@ -77,7 +80,7 @@ export function liveCheckCard(g: PlannerGoal, cards: PlannerTask[], project: str
       `All cards of the goal "${g.text}" [${g.id}] are done. Each was checked alone; you check them together, on the running product. Automatic mode made this card.`,
       "", ...cards.map(line), "",
       ...known(left, project, "Known and left open, with a card already. File none of these again; say in the report which of them you saw:"), ...(left.length ? [""] : []),
-      `Your worktree was cut from ${basesOf(cards)}. First make sure that the work of every card is in it (git fetch, git log). Merge a branch that is missing into your worktree, locally, and say so in the report.`,
+      `Your worktree was cut from ${basesOf(cards)}${stacked ? ", or from the branch named above" : ""}. First make sure that the work of every card is in it (git fetch, git log). Merge a branch that is missing into your worktree, locally, and say so in the report.`,
       "Then run the product from this worktree, isolated from the one that is in use, the way this project does its live checks (skill squadrant:live-check). Try every \"done when\" line, and what the cards do to each other.",
       "Change no code, push nothing and open no pull request. For each defect you find file a card (look first if there is one) and name it in the report.",
       "Save the evidence outside the worktree: ask 'squadrant workspace new --kind live-check' for the place. Write what you checked to review.json there, one check per \"done when\" line at least, and run 'squadrant live-check page <folder>' (--help shows the format): it makes the review.html the operator opens. Report finished with that folder, also when something does not hold: squadrant crew signal done \"<which lines hold, which do not>\" --live-check <folder>. When nothing can be run here, say why with --live-check-skipped \"<reason>\".",
@@ -261,7 +264,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       if (!project || !work.every((t) => t.stage === "done")) continue;
       const last = Math.max(...work.map((t) => t.endedAt ?? 0));
       if (tasks.some((t) => t.goal === g.id && t.checksGoal && (!hasEnded(t) || t.createdAt >= last))) continue;
-      deps.checkGoalLive(project, g.id, liveCheckCard(g, work, project, openFollowUps(g, tasks)));
+      deps.checkGoalLive(project, g.id, liveCheckCard(g, work, project, openFollowUps(g, tasks), deps.stacks(project)));
       made = true;
     }
     return made;
@@ -273,7 +276,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       if (g.run!.checkAsked) continue;
       const cards = tasks.filter((t) => t.goal === g.id && !t.parent && t.stage !== "dropped");
       if (!cards.some((t) => t.stage === "done" || t.finished)) continue;
-      const own = autoPlan({ now: deps.now(), goals: [g], tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      const own = autoPlan({ now: deps.now(), goals: [g], tasks, view: deps.view, automatic: (p) => on.includes(p), stacks: deps.stacks });
       if (own.active || own.steps.length) continue;
       const project = cards.find((t) => on.includes(t.project))?.project;
       if (!project) continue;
@@ -298,7 +301,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       let { goals, tasks } = read();
       // Before the rules look: the run goes on with the new card.
       if (liveChecks(goals, tasks, on)) ({ goals, tasks } = read());
-      const plan = autoPlan({ now, goals, tasks, view: deps.view, automatic: (p) => on.includes(p) });
+      const plan = autoPlan({ now, goals, tasks, view: deps.view, automatic: (p) => on.includes(p), stacks: deps.stacks });
       // Before the run is recorded as over: its report says that the check is out.
       goalChecks(goals, tasks, on);
       const run = keep(scope, on, was, plan.active, plan.steps.length > 0, now);
@@ -348,12 +351,14 @@ export function createAutoRun(deps: AutoRunDeps) {
     deps.log(`planner: ${what}: ${(error as Error).message}`);
     reportFault({ area: "planner", what, error, first: true });
   };
+  /** t94: why a card in the backlog has no branch to build on. */
+  const heldBy = (tasks: PlannerTask[]) => (t: PlannerTask) => (t.stage === "backlog" && needsAnswer(t) && deps.stacks(t.project) ? buildsOn(t, tasks).blocked : undefined);
   /** What the report of a run is made from; `until`: when the next one began. */
   function inputOf(r: PlannerRunRecord, until?: number): ReportInput {
     const projects = inScope(r.scope);
     return {
       run: viewOf(r), now: deps.now(), goals: store.goals(r.scope), tasks: projects.flatMap((p) => store.list(p)), ...(until === undefined ? {} : { until }),
-      events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })), waiting: (t) => deps.view(t).waiting,
+      events: projects.flatMap((p) => store.events(p, { since: r.startedAt, until })), waiting: (t) => deps.view(t).waiting, held: heldBy(projects.flatMap((p) => store.list(p))),
     };
   }
   /** A run that is over keeps what was saved when it ended (`sinceEnd`); `now`: with what waits at this moment. */

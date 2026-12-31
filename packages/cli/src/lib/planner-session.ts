@@ -52,7 +52,7 @@ export function sideRecordOf(t: PlannerTask): SideRecord {
 
 /** Open the task's session: reopen the recorded conversation, else a new captain or crew with the brief. */
 export async function startTaskSession(project: string, id: string): Promise<void> {
-  const { task: t, brief } = await plannerBrief(project, id);
+  const { task: t, brief, base } = await plannerBrief(project, id);
   if (hasConversation(t.holder)) return resumeTaskSession(project, id);
   const name = sessionName(t.id, t.title);
   if ((t.setup?.as ?? t.holder?.role) !== "captain") {
@@ -67,7 +67,7 @@ export async function startTaskSession(project: string, id: string): Promise<voi
   const stale = readSideRecord(stateRoot(), project, name);
   if (stale?.state === "open") writeSideRecord(stateRoot(), { ...stale, state: "finished", finishedBy: "done" });
   const { config, deps } = sideDeps(project, agent, "captain", brief, name);
-  const pane = await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id }, config, {
+  const pane = await coreRunSideSpawn({ project, topic: brief, role: "captain", name, direction: "tab", agent, plannerTask: t.id, ...(base ? { base } : {}) }, config, {
     ...deps,
     beforeLaunch: async (rec) => {
       const model = config.defaults.roles?.captain?.model ?? config.defaults.models?.captain;
@@ -101,7 +101,7 @@ const reason = (e: unknown): string => {
  * The worktree a task already has: of an earlier captain or crew of it, whatever that was called, brought back when it
  * was tidied away. A branch with work that cannot be checked out is an error: starting anew would hide that work.
  */
-function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string | undefined {
+function worktreeOf(t: PlannerTask, root: string, worktreeDir: string, base: string): string | undefined {
   const named = sessionName(t.id, t.title);
   const made: { at: string; cwd: string; branch: string }[] = [
     ...listSideRecords(stateRoot(), t.project).flatMap((r) => (r.plannerTask === t.id && r.branch ? [{ at: r.createdAt, cwd: r.cwd, branch: r.branch }] : [])),
@@ -112,7 +112,6 @@ function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string |
 
   const here = made.find((w) => isLinkedWorktree(w.cwd));
   if (here) return here.cwd;
-  const base = resolveWorktreeBase(root);
   for (const w of made) {
     let work = "";
     try { work = git(root, "log", "--oneline", "-1", `${base}..${w.branch}`); } catch { /* harmless: there is no such branch */ }
@@ -129,17 +128,17 @@ function worktreeOf(t: PlannerTask, root: string, worktreeDir: string): string |
  * cannot be moved keeps its folder, and is told why.
  */
 export async function placeTaskSession(project: string, id: string): Promise<void> {
-  const { task: t } = await plannerBrief(project, id);
+  const { task: t, base: under } = await plannerBrief(project, id);
   const rec = sideRecordOf(t);
   const cfg = loadConfig();
-  const root = cfg.projects[project].path;
+  const root = cfg.projects[project].path, base = under ?? resolveWorktreeBase(root);
   const worktreeDir = cfg.defaults.worktreeDir ?? ".worktrees";
   try {
     const top = git(rec.cwd, "rev-parse", "--show-toplevel");
-    const known = worktreeOf(t, root, worktreeDir);
+    const known = worktreeOf(t, root, worktreeDir, base);
     if (known && realpathSync(known) === realpathSync(top)) return;
     if (!known && isLinkedWorktree(top) && realpathSync(top) !== realpathSync(root)) return;
-    const cwd = known ?? addWorktree({ repoRoot: root, worktreeDir, project, name: sessionName(t.id, t.title), base: resolveWorktreeBase(root) });
+    const cwd = known ?? addWorktree({ repoRoot: root, worktreeDir, project, name: sessionName(t.id, t.title), base, ...(under ? { stacked: true } : {}) });
     const branch = worktreeBranch(cwd);
     writeSideRecord(stateRoot(), { ...rec, cwd, ...(branch ? { branch } : {}), left: { from: rec.cwd } });
   } catch (e) {

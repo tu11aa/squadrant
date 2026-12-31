@@ -30,7 +30,7 @@ const PHASE = { through: "through", running: "running", ready: "can start", wait
 const inPhase = (c: PlannerPhase["cards"][number], project: string) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${oneLine(c.title, 80)}"`;
 /** #1342: the plan of a goal, a line per phase, as seen from this project. */
 export function phaseLines(g: PlannerGoalView, project: string): string[] {
-  return (g.phases ?? []).map((p) => `phase ${p.n}, ${PHASE[p.state]}: ${p.cards.map((c) => `${inPhase(c, project)}${c.through ? " ✓" : ""}`).join(", ")}`);
+  return (g.phases ?? []).map((p) => `phase ${p.n}, ${PHASE[p.state]}: ${p.cards.map((c) => `${inPhase(c, project)}${c.through ? " ✓" : ""}`).join(", ")}${p.held ? `. ${p.held}` : ""}`);
 }
 /** The phase after a finished one, when it is the operator's turn to start it. */
 const nextPhase = (g: PlannerGoalView) => g.phases?.find((p) => p.state === "ready" && p.n > 1);
@@ -82,6 +82,7 @@ const FIXING = { pre: "before review", done: "of Done", review: "while it waited
 /** "solves what stopped before review: Wait for CI (failure 1 of 3)", or "solves what review 2 of at most 5 found: F1 (blocker, try 2 of 3)" */
 const fixingNow = (t: PlannerCard) => {
   const f = t.fixing!, r = roundsOf(t);
+  if (f.below) return `takes in what changed below it: ${f.step}${t.doneWord ? "; it is done again after this" : ""}`;
   const what = f.review ? `solves what review ${r.loop} of at most ${MAX_ROUNDS} found: ${openOf(r).map((x) => `${x.id} (${x.level}, try ${x.tries} of ${FINDING_TRIES})`).join(", ")}` : `solves what stopped ${FIXING[f.phase]}: ${f.step} (failure ${f.n} of ${FIX_TRIES})`;
   return `${what}${t.doneWord ? "; Done goes on after this" : ""}`;
 };
@@ -180,6 +181,12 @@ export function eventsText(events: PlannerEvent[]): string {
   }).join("\n");
 }
 
+/** t94: the card its branch starts from. */
+function stackLine(t: PlannerCard, b: PlannerBoard): string[] {
+  const c = b.tasks.find((x) => x.project === t.project && x.id === t.stack?.on);
+  return !c ? [] : [`Builds on: ${c.id} "${c.title}"${c.pr ? `, PR ${c.pr.url} (${c.pr.state})` : ""}. ${t.stack!.squash ? "That one was merged as a new commit, which this branch has to take in" : `It goes into ${t.stack!.into ?? "the base branch"} after that one`}`];
+}
+
 /** t87: where it came from, and that it is the operator's to decide while it is in no goal. */
 function followUpLine(t: PlannerCard, b: PlannerBoard): string {
   const { of, goal } = t.followUp!;
@@ -199,7 +206,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.doneWhen ? [`Done when: ${t.doneWhen}`] : []), ...(t.unsure ? [`Not sure: ${t.unsure.why}. Reading: ${t.unsure.reading}`] : []),
     ...(t.tells ? [`Its session is told: ${t.tells}`] : []),
     ...(t.mergedInto ? [`Merged into ${t.mergedInto}; its text, links and files are there`] : []),
-    ...(t.tickets ?? []).map((k) => `Ticket: ${k.url}${k.state ? ` (${k.state})` : ""}${k.title ? ` ${k.title}` : ""}`), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []),
+    ...(t.tickets ?? []).map((k) => `Ticket: ${k.url}${k.state ? ` (${k.state})` : ""}${k.title ? ` ${k.title}` : ""}`), ...(t.pr ? [`PR: ${t.pr.url} (${t.pr.state})`] : []), ...stackLine(t, b),
     ...(t.links?.length ? ["Attached:", ...t.links.map((l) => `  ${l.title ? `${l.title}: ` : ""}${l.url}`)] : []),
     ...(t.relatedCards ?? []).map((r) => `Related: ${r.id} ${r.title} (${r.column})`),
     ...(t.files?.length ? ["Files:", ...t.files.map((f) => `  ${f.title ? `${f.title}: ` : ""}${f.path}`)] : []),

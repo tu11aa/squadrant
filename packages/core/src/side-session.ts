@@ -283,6 +283,8 @@ export interface SideSpawnInput {
   agent?: string;
   /** #1298: role `captain` only: the task record it holds. */
   plannerTask?: string;
+  /** t94: its worktree starts from this branch, of the card below it in a stack; else from the project's base. */
+  base?: string;
   /** #1317: role `captain` only: it holds no task, on purpose. */
   withoutTask?: boolean;
 }
@@ -464,7 +466,8 @@ async function spawnSide(
         worktreeDir: config.defaults.worktreeDir ?? ".worktrees",
         project: input.project,
         name,
-        base: resolveWorktreeBase(proj.path),
+        base: input.base ?? resolveWorktreeBase(proj.path),
+        ...(input.base ? { stacked: true } : {}),
         ...(input.plannerTask ? { reuse: true } : {}),
       })
     : proj.path;

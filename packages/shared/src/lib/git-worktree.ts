@@ -26,6 +26,8 @@ export interface WorktreeSpec {
   base: string;
   /** #1298: a second try of the same task goes on in the worktree the first one made. */
   reuse?: boolean;
+  /** t94: `base` is the branch of another card, in a stack of pull requests. */
+  stacked?: boolean;
 }
 
 /** Deterministic worktree path: <repoRoot>/<worktreeDir>/<project>-<name>. */
@@ -91,13 +93,16 @@ export function resolveWorktreeBase(repoRoot: string, fallback = "develop"): str
  * Where a new branch starts (#1357): `origin/<base>` after a fetch, when the local base is only behind it. The main
  * checkout's own base moves only when its owner pulls, so a worktree cut from it started days old and conflicted with
  * what was merged since. A local base with commits of its own, no remote, or a remote never seen: the local base.
+ * `stacked` (t94): the branch below in a stack. When both have commits of their own, GitHub wrote the remote one anew
+ * after a merge below it, and that is the one the pull request is compared with.
  */
-export function newestBase(repoRoot: string, base: string): string {
+export function newestBase(repoRoot: string, base: string, stacked = false): string {
   const git = (...args: string[]) => spawnSync("git", ["-C", repoRoot, ...args], { stdio: "ignore", timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).status === 0;
   // A fetch that fails (no network) leaves the last commit seen of the remote, which is still not older than the local one.
   git("fetch", "--quiet", "origin", base);
   const remote = `origin/${base}`;
-  return git("rev-parse", "--verify", "--quiet", `refs/remotes/${remote}`) && git("merge-base", "--is-ancestor", base, remote) ? remote : base;
+  if (!git("rev-parse", "--verify", "--quiet", `refs/remotes/${remote}`)) return base;
+  return git("merge-base", "--is-ancestor", base, remote) || (stacked && !git("merge-base", "--is-ancestor", remote, base)) ? remote : base;
 }
 
 /**
@@ -118,7 +123,7 @@ export function addWorktree(spec: WorktreeSpec): string {
     if (fs.existsSync(own) && worktreeBranch(own) === originalBranch) return own;
   }
 
-  const start = newestBase(spec.repoRoot, spec.base);
+  const start = newestBase(spec.repoRoot, spec.base, spec.stacked);
   let targetName = spec.name;
   let targetBranch = originalBranch;
 

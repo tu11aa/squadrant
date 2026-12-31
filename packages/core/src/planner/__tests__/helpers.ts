@@ -17,6 +17,9 @@ export const WED = new Date(2026, 11, 23, 9).getTime();
 /** Steps before review with the review automatic mode asks for. */
 export const REVIEWED = { pre: [{ name: "Review", run: "true", timeoutMs: 1000, review: true as const }], steps: [{ name: "Merge", run: "true", timeoutMs: 1000 }] };
 
+/** The same in a project that stacks the pull requests of a goal (t94). */
+export const STACKED = { pre: [...REVIEWED.pre, { name: "Stack", run: "true", timeoutMs: 1000, stack: true as const }], steps: [{ name: "Ask for a review", run: "true", timeoutMs: 1000 }] };
+
 /** A real store and engine; only the clock and what sessions do are set by the test. */
 export function world() {
   const root = mkdtempSync(join(tmpdir(), "planner-"));
@@ -41,6 +44,7 @@ export function world() {
   const board = (projects = ["alpha"]) => buildBoard({
     now: w.now, projects: projects.map((name) => ({ name, scope: GROUP[name] })), tasks: projects.flatMap((p) => store.list(p)),
     goals: [...new Set(projects.map((p) => GROUP[p]))].flatMap((s) => store.goals(s)), factsOf, loose: w.loose, isWorktree: (dir) => w.worktrees.includes(dir),
+    stacks: () => !!w.workflow?.pre?.some((s) => s.stack),
   });
   const card = (id: string) => board().tasks.find((t) => t.id === id)!;
   /** What the runtime does after a start effect: holder known, session up, task picked up. */

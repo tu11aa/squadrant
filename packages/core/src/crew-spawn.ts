@@ -171,6 +171,8 @@ export interface CrewSpawnInput {
   taskFile?: string;
   /** #1298: go on in this crew name's worktree when a first try left one. */
   reuseWorktree?: boolean;
+  /** t94: its worktree starts from this branch, of the card below it in a stack; else from the project's base. */
+  base?: string;
 }
 
 // ─── CrewSpawnDeps ───────────────────────────────────────────────────────────
@@ -706,7 +708,7 @@ async function spawnCrew(
   // for small/one-off tasks that should run on the root checkout.
   let base = "";
   if (!input.shared) {
-    base = resolveWorktreeBase(proj.path);
+    base = input.base ?? resolveWorktreeBase(proj.path);
     deps.onBaseResolved?.(base);
   }
 
@@ -717,7 +719,7 @@ async function spawnCrew(
         project: input.project,
         name,
         base,
-        ...(input.reuseWorktree ? { reuse: true } : {}),
+        ...(input.reuseWorktree ? { reuse: true } : {}), ...(input.base ? { stacked: true } : {}),
       })
     : proj.path;
 
