@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { planReviewPrompt, planReviewResult } from "../plan-review.js";
+import { planReviewPrompt, planReviewResult, planStep } from "../plan-review.js";
 import { statusText } from "../status-text.js";
 import { setup } from "./run-world.js";
 
@@ -34,6 +34,19 @@ async function planning() {
   const kinds = () => x.events().filter((e) => e.kind.startsWith("plan.")).map((e) => e.kind);
   return { ...x, plan, kinds };
 }
+
+describe("a plan parked for the operator", () => {
+  const by = "claude sonnet, WEAKER than the builder's claude opus";
+  const parked = (r: object) => (planStep({ plan: { note: "x", at: 5 }, planReview: { plan: 5, at: 0, failed: 0, missed: 0, by, findings: ["no limit."], ...r } } as never, 0) as { reason: string }).reason;
+  it("names who reviewed it, and says when that is a weaker model", () => {
+    expect(parked({ state: "operator" })).toBe(`its plan needs your yes (reviewed by ${by}): no limit`);
+    expect(parked({ state: "failed", failed: 3 })).toBe(`the review by ${by} turned its plan down 3 times. Last: no limit`);
+    expect(parked({ state: "missed", missed: 3 })).toBe(`its plan could not be reviewed (3 tries, the last by ${by}). Last: no limit`);
+  });
+  it("names nobody when no reviewer is recorded", () => {
+    expect(parked({ state: "missed", missed: 3, by: undefined })).toBe("its plan could not be reviewed (3 tries). Last: no limit");
+  });
+});
 
 describe("a plan on Automatic", () => {
   it("is accepted only after a fresh agent passed it, and the report names the reviewer", async () => {
@@ -75,7 +88,7 @@ describe("a plan on Automatic", () => {
   it("is parked at once when only the operator may accept it", async () => {
     const x = await planning(); x.s.reviews = [{ state: "operator", by: "claude opus", findings: ["the card says they see it first"] }];
     await x.plan(); await x.until(() => !!x.card("t1").parked, "the parking");
-    expect(x.card("t1").parked!.reason).toContain("needs your yes: the card says they see it first");
+    expect(x.card("t1").parked!.reason).toContain("needs your yes (reviewed by claude opus): the card says they see it first");
     expect(x.card("t1").stage).toBe("planning");
   });
   it("is never accepted for want of a reviewer: tried again after ten minutes, then parked", async () => {
