@@ -1177,6 +1177,9 @@ export function createPlanner(deps: PlannerDeps) {
     })().finally(() => { checkingStacks = undefined; });
     return checkingStacks;
   }
+  /** t94: did this commit start from, or take in, the branch as GitHub wrote it anew, and did that go into the base? */
+  const tookAnew = async (root: string, branch: string, base: string, cwd: string, commit: string): Promise<boolean> =>
+    !!await contains(root, `refs/remotes/origin/${branch}`, `origin/${base}`) && !!await contains(cwd, `refs/remotes/origin/${branch}`, commit);
   async function checkStack(p: string, id: string, root: string): Promise<void> {
     let t = store.get(p, id)!;
     const c = t.finished?.check;
@@ -1193,9 +1196,8 @@ export function createPlanner(deps: PlannerDeps) {
       const base = its?.base ?? t.stack.into ?? await defaultBranch(root);
       if (!base) return;
       await fetchBranches(root, base, its?.branch ?? t.stack.branch);
-      // The branch as GitHub wrote it anew counts too, when this card started from that or took it in.
-      const anew = `refs/remotes/origin/${its?.branch ?? t.stack.branch}`, at = c?.sha ? [root, c.sha] : t.holder?.cwd ? [t.holder.cwd, "HEAD"] : undefined;
-      const same = (!!its?.sha && await contains(root, its.sha, `origin/${base}`)) || (!!at && !!await contains(root, anew, `origin/${base}`) && !!await contains(at[0], anew, at[1]));
+      const at = c?.sha ? [root, c.sha] : t.holder?.cwd ? [t.holder.cwd, "HEAD"] : undefined;
+      const same = (!!its?.sha && await contains(root, its.sha, `origin/${base}`)) || (!!at && await tookAnew(root, its?.branch ?? t.stack.branch, base, at[0], at[1]));
       if (same) internal.stackMerged(p, id);
       else {
         const commit = lower.pr && await mergeCommit(lower.pr.url);
@@ -1229,9 +1231,9 @@ export function createPlanner(deps: PlannerDeps) {
     if (!lower || !sha) return false;
     const lacks: PlannerTask[] = [];
     for (const m of tasks.filter((c) => c.goal === t.goal && !c.parent && !c.checksGoal && (phaseOf(c) ?? Infinity) < phaseOf(t)! && isMerged(c) && c.finished?.check?.code)) {
-      const base = m.finished!.check!.base;
+      const { base, branch } = m.finished!.check!;
       if (base) await fetchBranches(root, base);
-      if (await contains(root, m.finished!.check!.sha!, sha)) continue;
+      if (await contains(root, m.finished!.check!.sha!, sha) || (base && branch && await tookAnew(root, branch, base, root, sha))) continue;
       const commit = m.pr && await mergeCommit(m.pr.url);
       if (commit && (await contains(root, commit, sha)) === false) lacks.push(m);
     }

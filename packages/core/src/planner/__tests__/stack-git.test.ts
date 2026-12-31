@@ -226,6 +226,9 @@ describe("a third card", () => {
     await x.up("t3"); expect(x.has(anew, "crew/t3")).toBe(true); expect(x.has(x.b, "crew/t3")).toBe(false);
     x.commit(x.wt("t3"), "three", "3"); await x.passes("t3"); x.merge("t2", "merge"); await x.poll();
     expect(x.card("t3").fixing).toBeUndefined(); expect(x.card("t3").stack).toBeUndefined(); expect(x.shows("t3")).toEqual(["three"]);
+    // Nor has the branch of t3 to take the base in for the next card: the work of t2 is in it.
+    await x.act({ type: "task.create", title: "Card 4", difficulty: "hard", why: "x" }); await x.act({ type: "goal.order", id: "g1", order: "t1 > t2 > t3 > t4" });
+    expect(await x.up("t4")).toBe("crew/t3"); await x.poll(); expect(x.card("t3").fixing).toBeUndefined(); expect(x.card("t4").stage).toBe("progress");
   });
   it("that needs two side by side waits for one merge, and the one that is left takes that in before it starts", async () => {
     const x = setup(); await x.plan("t1 t2 > t3", 3);
