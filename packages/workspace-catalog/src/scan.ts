@@ -58,8 +58,9 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
     const mine = (i: Item) => i.mode !== "url" && (o.project === undefined || i.project === o.project) && !seen.has(i.location);
     const gone = live.filter((i) => mine(i) && !unreadable.some((u) => i.location === u || i.location.startsWith(u + path.sep)) && (empty.has(i.location) || !fs.existsSync(i.location)));
     const moved = matchMoves(gone, fresh);
+    const within = matchInside(gone.filter((i) => !moved.has(i)), fresh, byLocation, unreadable);
     for (const i of gone) {
-      const to = moved.get(i);
+      const to = moved.get(i) ?? within.get(i);
       if (to) {
         ctx.store.update(i.id, { location: to.location, project: to.project, mode: to.mode, missing: false }, "moved", ctx.by, { from: i.location, to: to.location });
         n.moved++;
@@ -79,7 +80,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
 
     dropLeftOut(ctx, live.filter((i) => mine(i) && !gone.includes(i)));
     n.reclassified = unsortGone(ctx) + sortInbox(ctx, seen);
-    foldIntoFolders(ctx, live.filter((i) => mine(i) && !gone.includes(i)), seen);
+    foldIntoFolders(ctx, [...live.filter((i) => mine(i) && !gone.includes(i)), ...within.keys()], seen);
     // An unsorted folder the current rules opened: what is in it has its own entries now.
     for (const i of live) {
       if (!i.inbox || !mine(i) || gone.includes(i) || !opened.has(i.location)) continue;
@@ -202,6 +203,8 @@ function foldIntoFolders(ctx: Ctx, items: Item[], seen: Map<string, Seen>): void
   }
 }
 
+const sure = (hash: string | null, size: number | null) => (hash && size && !hash.startsWith("meta:") ? hash : null);
+
 /** Pairs a vanished item with a new path of the same content, only when there is exactly one of each. */
 function matchMoves(gone: Item[], fresh: Seen[]): Map<Item, Seen> {
   const group = <T>(list: T[], key: (t: T) => string | null) => {
@@ -209,12 +212,39 @@ function matchMoves(gone: Item[], fresh: Seen[]): Map<Item, Seen> {
     for (const t of list) { const k = key(t); if (k) m.set(k, [...(m.get(k) ?? []), t]); }
     return m;
   };
-  const sure = (hash: string | null, size: number | null) => (hash && size && !hash.startsWith("meta:") ? hash : null);
   const to = group(fresh, (s) => sure(s.fp.hash, s.fp.size));
   const out = new Map<Item, Seen>();
   for (const [hash, items] of group(gone, (i) => sure(i.hash, i.size))) {
     const targets = to.get(hash);
     if (items.length === 1 && targets?.length === 1) out.set(items[0], targets[0]);
+  }
+  return out;
+}
+
+type Target = Pick<Seen, "location" | "project" | "mode">;
+
+/**
+ * A vanished file whose content is now in exactly one place, inside a folder that is new as one document: the folder was
+ * moved by hand. The entry follows its file there, and the folder takes it over as it does any other.
+ */
+function matchInside(gone: Item[], fresh: Seen[], taken: Map<string, Item>, unreadable: string[]): Map<Item, Target> {
+  const wanted = gone.filter((i) => sure(i.hash, i.size));
+  const out = new Map<Item, Target>();
+  if (!wanted.length) return out;
+  const sizes = new Set(wanted.map((i) => i.size));
+  const found = new Map<string, Target[]>();
+  const add = (hash: string, t: Target) => found.set(hash, [...(found.get(hash) ?? []), t]);
+  for (const s of fresh) {
+    if (s.fp.unit === "file") { add(s.fp.hash, s); continue; }
+    for (const rel of attempt(unreadable, s.location, () => listFiles(s.location)) ?? []) {
+      const location = path.join(s.location, rel);
+      const hash = attempt(unreadable, location, () => (sizes.has(fs.statSync(location).size) ? fingerprint(location).hash : undefined));
+      if (hash && !taken.has(location)) add(hash, { location, project: s.project, mode: s.mode });
+    }
+  }
+  for (const i of wanted) {
+    const targets = found.get(i.hash!);
+    if (targets?.length === 1 && wanted.filter((x) => x.hash === i.hash).length === 1) out.set(i, targets[0]);
   }
   return out;
 }

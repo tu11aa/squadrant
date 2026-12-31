@@ -34,6 +34,37 @@ it("a folder moved into the home of its kind is listed once; the files' entries 
   expect(w.ctx.store.events()).toHaveLength(events);
 });
 
+it("a folder moved by hand into the home of its kind keeps its files' titles", () => {
+  const child = addItem(w.ctx, w.put("alpha/artifacts/odd/a.md"), { kind: "spec", title: "Alpha spec", meta: { pr: "12" } });
+  const unsorted = addItem(w.ctx, w.put("alpha/artifacts/odd/b.md"), { title: "Beta spec", proposeKind: "cv" });
+  fs.mkdirSync(path.join(w.ws, "alpha/artifacts/reports"), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/odd"), path.join(w.ws, "alpha/artifacts/reports/odd"));
+  expect(scan(w.ctx)).toMatchObject({ created: 1, moved: 2, missing: 0 });
+  expect(listed()).toEqual(["alpha/artifacts/reports/odd"]);
+  const folder = live()[0];
+  for (const [title, file, id] of [["Alpha spec", "a.md", child.id], ["Beta spec", "b.md", unsorted.id]]) {
+    const r = findItems(w.ctx, [title]);
+    expect(r.items.map((i) => i.id), title).toEqual([folder.id]);
+    expect(r.inner[folder.id]).toEqual([file]);
+    expect(showItem(w.ctx, id).events.at(-1)!.detail).toMatchObject({ into: folder.id });
+  }
+  expect(findItems(w.ctx, ["alpha/artifacts/odd/a.md"]).items.map((i) => i.id)).toEqual([folder.id]);
+  const events = w.ctx.store.events().length;
+  scan(w.ctx);
+  expect(w.ctx.store.events()).toHaveLength(events);
+});
+
+it("a file that stays listed inside a swept folder moves with it, and content found twice moves nowhere", () => {
+  const kept = addItem(w.ctx, w.put("alpha/artifacts/odd/a.md", "one"), { kind: "spec", title: "Kept" });
+  const twice = addItem(w.ctx, w.put("alpha/artifacts/odd/b.md", "two"), { kind: "spec", title: "Twice" });
+  w.put("alpha/artifacts/odd/c.md", "two");
+  fs.mkdirSync(path.join(w.ws, "alpha/artifacts/tmp"), { recursive: true });
+  fs.renameSync(path.join(w.ws, "alpha/artifacts/odd"), path.join(w.ws, "alpha/artifacts/tmp/odd"));
+  expect(scan(w.ctx)).toMatchObject({ moved: 1, missing: 1 });
+  expect(w.ctx.store.get(kept.id)).toMatchObject({ status: "current", missing: false, location: path.join(w.ws, "alpha/artifacts/tmp/odd/a.md") });
+  expect(w.ctx.store.get(twice.id)).toMatchObject({ missing: true });
+});
+
 it("old paths, and the path of a file inside, still find the folder", () => {
   const a = w.put("alpha/artifacts/odd/a.md");
   addItem(w.ctx, a, { kind: "spec" });
