@@ -13,9 +13,18 @@ export interface Ctx { store: Store; kinds: Kinds; roots: Root[]; by: string; no
 export interface Located { root: Root; rel: string; mode: "managed" | "linked"; location: string; }
 
 const inside = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
-/** Resolves symlinks; for a path that does not exist, those of its nearest existing parent. */
+/** Equal for two ways to write one path on a disk that ignores case or the form of an accent. */
+export const loose = (p: string) => p.normalize("NFC").toLowerCase();
+
+/** True for what is inside the folder, however the two paths are spelled: the guard before a folder is removed. */
+export const holds = (folder: string, p: string) => loose(p).startsWith(loose(folder) + path.sep);
+
+/**
+ * Resolves symlinks and gives the spelling on disk, so one file has one path on a disk that ignores case or the form of an accent
+ * (only the native realpath does). For a path that does not exist, the same for its nearest existing parent.
+ */
 const real = (p: string): string => {
-  try { return fs.realpathSync(p); } catch { /* harmless: a path that is not there yet; its parent is resolved */ return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
+  try { return fs.realpathSync.native(p); } catch { /* harmless: a path that is not there yet; its parent is resolved */ return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); }
 };
 
 /** A root of kinds.yaml is linked wherever it is: nothing in it is ever on the delete list. */
@@ -33,6 +42,12 @@ export function locate(ctx: Pick<Ctx, "roots">, abs: string): Located | null {
   const sub = path.relative(best.base, target);
   const rel = sub ? `${best.root.project}/${sub.split(path.sep).join("/")}` : best.root.project;
   return { root: best.root, rel, mode: rootMode(best.root), location: path.join(best.root.path, sub) };
+}
+
+/** The path as the disk spells it, when only the spelling differs; null for a path that is right, or one that leads elsewhere (a symlink). */
+export function diskSpelling(ctx: Pick<Ctx, "roots">, p: string): string | null {
+  const at = locate(ctx, p);
+  return at && at.location !== p && loose(at.location) === loose(p) ? at.location : null;
 }
 
 /** True for what the catalog leaves alone: tool folders anywhere, squadrant's own state directly under a project, and what the root leaves out. */
