@@ -299,10 +299,14 @@ export function createPlannerEngine(deps: EngineDeps) {
 
   // ── messages and setup steps (callers save) ────────────────────────────────
 
+  /** News from outside: its session may be asked for its report again. That its turn was cut off stays said until its next turn (t49). */
+  function unasked(t: PlannerTask): void { if (!t.nudge?.cut) delete t.nudge; }
+  /** The turn that began is over, or its session is: with it goes what was said of its being cut off. */
+  function turnOver(t: PlannerTask): void { delete t.began; if (t.nudge?.cut) delete t.nudge; }
   function message(t: PlannerTask, kind: PlannerMessage["kind"], from: string, text: string, by?: PlannerActor): void {
     const n = Math.max(0, ...t.messages.map((m) => Number(m.id.slice(1)))) + 1;
     t.messages.push({ id: `m${n}`, kind, from, text, at: deps.now(), state: "pending", ...(by ? { by } : {}) });
-    if (kind !== "nudge") delete t.nudge;
+    if (kind !== "nudge") unasked(t);
     const settled = t.messages.filter((m) => m.state !== "pending");
     if (settled.length > KEEP_MESSAGES) t.messages = t.messages.filter((m) => m.state === "pending" || settled.indexOf(m) >= settled.length - KEEP_MESSAGES);
     deps.copy?.(t, "message", { from, text });
@@ -506,7 +510,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     refreshTold(project);
     const task = reply.task && store.get(project, reply.task.id);
     // Someone else changed the record; a session's own changes must not have the daemon ask it again.
-    if (task?.nudge && !((by.role === "captain" || by.role === "crew") && by.task === task.id)) { delete task.nudge; store.put(task); }
+    if (task?.nudge && !((by.role === "captain" || by.role === "crew") && by.task === task.id)) { unasked(task); store.put(task); }
     if (task && TAKES_UP.has(action.type) && (task.stage !== "backlog" || action.type === "task.retry") && (by.role === "operator" || by.role === "commander")) takeUp(task, by);
     if (task && TAKES_OVER.has(action.type) && (by.role === "operator" || by.role === "commander")) theirs(task);
     const waits = effects.find((e) => e.kind !== "chat" && BACKGROUND.has(e.kind));
@@ -2159,7 +2163,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       // unless it is restarted right there.
       const pane = inPlace ? t.holder?.pane : undefined;
       t.holder = { ...h, ...(pane ? { pane } : {}) };
-      delete t.end; delete t.closedAt; delete t.began; delete t.turnTold;
+      delete t.end; delete t.closedAt; turnOver(t); // what its captain was told of its last turn still holds
       t.told = toldFacts(t, goalOf(t), isAuto(t));
       t.messages = t.messages.filter((m) => !(m.kind === "goal" && m.state === "pending"));
       // Not started yet: this is written before the launch.
@@ -2317,9 +2321,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         delete t.finished;
         t.more = more;
         t.stage = "progress";
+        // Its session is asked like after any other turn that ended without a report.
         save(t, "report.taken-back", "The work went on: its finished report does not count any more", DAEMON);
-        // A captain is asked like after any other turn that ended without a report.
-        if (t.holder?.role !== "captain" && live(t)) internal.askForReport(project, id);
       });
     },
     /** Something reached the session: its last turn end says nothing any more, and a turn begins. */
@@ -2327,18 +2330,17 @@ export function createPlannerEngine(deps: EngineDeps) {
       change(project, id, (t) => {
         const asks = t.holder?.role !== "session";
         if (!asks && !t.turn) return;
-        delete t.turn; delete t.turnTold;
-        if (t.nudge?.cut) delete t.nudge;
+        delete t.turn; delete t.turnTold; turnOver(t);
         if (asks) t.began = at;
         store.put(t);
       });
     },
     turnReported(project: string, id: string, at: number, waits: boolean): void {
-      change(project, id, (t) => { t.turn = { at, ...(waits ? { waits } : {}) }; delete t.began; store.put(t); });
+      change(project, id, (t) => { t.turn = { at, ...(waits ? { waits } : {}) }; turnOver(t); store.put(t); });
     },
     /** Its turn died on an API error: that is told already, and nobody cut it off. */
     turnFailed(project: string, id: string): void {
-      change(project, id, (t) => { if (t.began !== undefined) { delete t.began; store.put(t); } });
+      change(project, id, (t) => { if (t.began !== undefined) { turnOver(t); store.put(t); } });
     },
     /** How its turn ended was sent to the captain of this crew. */
     turnTold(project: string, id: string): void {
@@ -2352,12 +2354,12 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "report.asked-for", "Ended its turn without a report; asked for it", DAEMON);
       });
     },
-    /** It was asked and is silent again, or its turn was `cut` off (then nobody asked it). The captain of a crew is told; else the card waits. */
-    silent(project: string, id: string, cut = false): void {
+    /** It was asked and is silent again, or its turn was `cut` off (then nobody asked it). The captain of a crew is told; else the card waits. `asks`: its crew that waits for an answer. */
+    silent(project: string, id: string, cut = false, asks?: string): void {
       change(project, id, (t) => {
         if (t.nudge?.silentAt || (!t.nudge && !cut)) return;
         const now = deps.now();
-        t.nudge = { at: t.nudge?.at ?? now, silentAt: now, ...(cut ? { cut } : {}) };
+        t.nudge = { at: t.nudge?.at ?? now, silentAt: now, ...(cut ? { cut } : {}), ...(asks ? { asks } : {}) };
         save(t, "report.missing", cut ? "Its turn was cut off, and nothing was said since" : "Ended its turn without a report again", DAEMON);
         const captain = captainOf(t);
         if (!captain) return;
@@ -2372,7 +2374,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     notSilent(project: string, id: string): void {
       change(project, id, (t) => {
         if (!t.nudge?.silentAt) return;
-        if (t.nudge.cut) delete t.nudge; else delete t.nudge.silentAt;
+        delete t.nudge.silentAt;
         store.put(t);
       });
     },
@@ -2383,7 +2385,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     sessionGone(project: string, id: string, at: number): void {
       change(project, id, (t) => {
         const over = t.began !== undefined && t.began <= at; // a turn that ended with its session was not cut off
-        if (over) delete t.began;
+        if (over) turnOver(t);
         if (!t.end) t.end = { at }; else if (!over) return;
         store.put(t);
       });
@@ -2463,7 +2465,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (who.role !== "captain" || who.task !== t.parent) return;
         const q = t.question;
         const parent = parentOf(t);
-        if (t.nudge) { delete t.nudge; store.put(t); }
+        if (t.nudge) { unasked(t); store.put(t); }
         deps.copy?.(t, "message", { from: "captain", text });
         // The crew can answer before the send has returned: that report is about this message, and stays.
         const answeredIt = (t.finished?.at ?? t.gaveUp?.at ?? 0) > sentAt;

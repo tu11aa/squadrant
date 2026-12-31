@@ -13,7 +13,7 @@ export interface PatrolDeps {
   everyMs(): number;
   board(projects: string[]): PlannerBoard;
   /** What the daemon alone knows about the open cards of a project; `dialog`: the words of an open one. */
-  look(project: string): { id: string; dialog?: string; background?: boolean; pid?: number }[];
+  look(project: string): { id: string; dialog?: string; background?: boolean; held?: boolean; pid?: number }[];
   /** Through the door, as patrol. */
   park(project: string, id: string, reason: string): void;
   repair(project: string, id: string, cause: PlannerPatrolCause): void;
@@ -71,7 +71,7 @@ export function createPatrol(deps: PatrolDeps) {
     for (const p of projects) for (const c of deps.look(p)) {
       const key = `${p}/${c.id}`;
       const since = dialogs.get(key)?.since;
-      cards[key] = { ...(c.background ? { background: true } : {}), ...(c.pid ? { pid: c.pid } : {}), ...(since !== undefined ? { dialogSince: since } : {}) };
+      cards[key] = { ...(c.background ? { background: true } : {}), ...(c.held ? { held: true } : {}), ...(c.pid ? { pid: c.pid } : {}), ...(since !== undefined ? { dialogSince: since } : {}) };
     }
     return { cards, awakeSince };
   }

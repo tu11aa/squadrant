@@ -28,6 +28,8 @@ export interface Finding {
 export interface CardFacts {
   /** A background task of the session is running. */
   background?: boolean;
+  /** The operator took this crew over and drives its tab. */
+  held?: boolean;
   /** Its agent's process, and whether something under it works. */
   pid?: number;
   working?: boolean;
@@ -83,7 +85,7 @@ export function findings(board: PlannerBoard, facts: PatrolFacts, now: number): 
     if (mode === "automatic" && !healer && !(t.goalId && inRun.has(t.goalId))) continue;
     // A backlog card has no session that could hang; a parked one is left alone, with its crews.
     if ((t.stage !== "planning" && t.stage !== "progress") || t.parked || (parent?.parked && !hasEnded(parent))) continue;
-    const found = look(t, board, healer ? "automatic" : mode, facts.cards[`${t.project}/${t.id}`] ?? {}, facts.awakeSince ?? 0, now);
+    const found = look(t, board, healer ? "automatic" : mode, facts, now);
     if (found) out.push({ project: t.project, task: t.id, ...found });
   }
   return out;
@@ -96,7 +98,8 @@ const OURS_MS = 5 * 60_000;
 /** While the operator decides: a session that was closed through squadrant stays closed. On Automatic, and for a healer, closing one by hand parks the card. */
 const byHand = (t: PlannerCard, mode: PlannerMode) => mode !== "automatic" && t.light === "closed" && t.closedAt !== undefined && (!t.end || Math.abs(t.end.at - t.closedAt) < OURS_MS);
 
-function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFacts, awakeSince: number, now: number): Seen | undefined {
+function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, facts: PatrolFacts, now: number): Seen | undefined {
+  const f = facts.cards[`${t.project}/${t.id}`] ?? {}, awakeSince = facts.awakeSince ?? 0;
   if (t.waiting && WAITS_FOR_OPERATOR.has(t.waiting.kind)) return undefined;
   // Its captain checks it, or it is on its way out.
   // While its session does a step of Done it can stop or open a dialog like at any other work.
@@ -121,19 +124,19 @@ function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFac
     return f.dialogSince !== undefined && now - Math.max(f.dialogSince, awakeSince) >= DIALOG_MS
       ? seen("dialog", `a dialog is open: ${t.waiting?.text ?? "unknown"}`, f.dialogSince) : undefined;
   }
-  if (f.background || t.turn?.waits) return undefined;
+  if (f.held || f.background || t.turn?.waits) return undefined;
   if (busy) {
     const sign = Math.max(t.lastActivityAt ?? 0, f.transcriptAt ?? 0, t.holder.startedAt, awakeSince);
     return !f.working && now - sign >= LIFE_MS ? seen("no-life", "at work, with no sign of life for an hour", sign) : undefined;
   }
   if (t.light !== "idle" || t.messages.some((m) => m.state === "pending")) return undefined;
   const left = leftOpen(t, board, awakeSince, now);
-  if (!left && waitsForCrews(t, board, now)) return undefined;
+  if (!left && waitsForCrews(t, board, facts, now)) return undefined;
   // A session the operator opened and only gave a card: idle means they have not typed.
   if (t.holder.role === "session" || onStep) return undefined; // an idle session with a step is watched by the daemon itself
   // Somebody stopped its turn (Esc, a denied permission). While the operator decides it is not told to go on: planner/runtime.ts tells of it (t49).
   const cut = t.began !== undefined;
-  if (cut && !left && mode !== "automatic") return undefined;
+  if (cut && mode !== "automatic") return undefined;
   if (f.merged || t.pr?.state === "merged") return seen("merged-unreported", `${t.pr?.url ?? "its pull request"} is merged and nothing was reported`, t.pr?.at ?? last);
   const asked = t.nudge && !t.nudge.cut ? t.nudge : undefined;
   if (asked?.silentAt) return seen("silent", "ended its turn without a report, also after it was asked", asked.silentAt);
@@ -146,6 +149,6 @@ function look(t: PlannerCard, board: PlannerBoard, mode: PlannerMode, f: CardFac
 const leftOpen = (t: PlannerCard, b: PlannerBoard, awakeSince: number, now: number) => b.tasks.find((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
   && c.question?.for === "captain" && now - Math.max(c.question.askedAt, awakeSince) >= ANSWER_MS);
 
-/** A child that still works, is being started, has a question out to the operator, or is asked for its own report first. */
-const waitsForCrews = (t: PlannerCard, b: PlannerBoard, now: number) => b.tasks.some((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
-  && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || AT_WORK.has(c.light) || (c.light === "idle" && crewSettles(c, c.lastActivityAt, now))));
+/** A child that still works, is being started, was taken over by the operator, has a question out to them, or is asked for its own report first. */
+const waitsForCrews = (t: PlannerCard, b: PlannerBoard, facts: PatrolFacts, now: number) => b.tasks.some((c) => c.project === t.project && c.parent === t.id && !hasEnded(c)
+  && (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator" || AT_WORK.has(c.light) || (c.light === "idle" && (facts.cards[`${c.project}/${c.id}`]?.held || crewSettles(c, c.lastActivityAt, now)))));

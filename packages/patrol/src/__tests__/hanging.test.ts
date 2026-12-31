@@ -56,6 +56,18 @@ describe("what a patrol finds", () => {
     expect(causes([captain()])).toEqual(["t1 no-report"]);
   });
 
+  it("not a captain whose turn a person cut off, also with a question of its crew open: the planner tells the operator (t49)", () => {
+    const asks = card({ id: "t2", parent: "t1", light: "needs", question: { text: "which?", askedAt: ago(40), for: "captain" } });
+    expect(causes([captain({ began: ago(50) }), asks])).toEqual([]);
+    expect(causes([captain(), asks])).toEqual(["t1 no-report"]);
+  });
+
+  it("not a crew that the operator took over, nor its captain (t49)", () => {
+    const both = [captain(), card({ id: "t2", parent: "t1" })];
+    expect(causes(both)).toEqual(["t1 no-report", "t2 no-report"]);
+    expect(causes(both, "manual", { cards: { "alpha/t2": { held: true } } })).toEqual([]);
+  });
+
   it("not a captain whose crew is asked for its own report first (t49)", () => {
     const crew = (extra: Partial<PlannerCard>) => card({ id: "t2", parent: "t1", lastActivityAt: NOW - 30_000, ...extra });
     expect(causes([captain(), crew({ turn: { at: NOW - 30_000 } })])).toEqual([]);

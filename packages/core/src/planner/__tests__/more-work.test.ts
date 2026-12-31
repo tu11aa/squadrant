@@ -292,11 +292,21 @@ describe("a crew that signalled done", () => {
     const x = await doneCrew();
     x.type("also the footer");
     await x.act({ type: "task.edit", id: "t1", title: "Fix header and footer" }, CREW);
-    x.turnEnds(); await x.wait(20);
+    x.turnEnds(); await x.wait(80);
     expect(x.task().messages.filter((m) => m.kind === "nudge")).toMatchObject([{ state: "delivered", text: expect.stringContaining("crew signal") }]);
     expect(x.task().column).toBe("progress");
     x.be("t1", "busy"); x.turnEnds(); await x.wait(20);
     expect(x.task()).toMatchObject({ column: "waiting", waiting: { kind: "silent" } });
+  });
+
+  it.each([["the operator cut its turn off", false], ["the operator took it over", true]])("is not asked for it when %s (t49)", async (_why, held) => {
+    const x = await doneCrew();
+    x.type("also the footer");
+    await x.act({ type: "task.edit", id: "t1", title: "Fix header and footer" }, CREW);
+    if (held) { x.s.crews["crew-t1"] = { ...x.s.crews["crew-t1"]!, operatorHold: { since: x.s.now } }; x.turnEnds(); } else x.be("t1", "idle");
+    await x.wait(300);
+    expect(x.history()).toContain("report.taken-back");
+    expect(x.task().messages.filter((m) => m.kind === "nudge")).toEqual([]);
   });
 });
 

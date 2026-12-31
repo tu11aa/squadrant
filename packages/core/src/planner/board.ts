@@ -120,7 +120,7 @@ export function waitingOf(t: PlannerTask, light: SessionLight, f: SessionFacts, 
   // The crew's record has the words of the dialog; the session's own status only says that there is one.
   if (light === "needs" && !t.question) return at("dialog", (f.crew?.state === "blocked" && f.crew.question) || f.activity?.waitingFor || "an open dialog", f.activity?.at ?? f.crew?.lastHeartbeat ?? t.updatedAt);
   // A crew that stays silent is its captain's business, who was told.
-  if (t.nudge?.silentAt && light === "idle" && !parent && !t.question && !t.finished && !t.gaveUp) return at("silent", t.nudge.cut ? "its turn was cut off and nothing was said since" : "ended its turn without a report", t.nudge.silentAt);
+  if (t.nudge?.silentAt && light === "idle" && !parent && !t.question && !t.finished && !t.gaveUp) return at("silent", t.nudge.cut ? `its turn was cut off and nothing was said since${t.nudge.asks ? `; its crew on ${t.nudge.asks} waits for an answer` : ""}` : "ended its turn without a report", t.nudge.silentAt);
   // squadrant is reopening it for a step, or to solve one that failed.
   if ((t.finishing || t.fixing) && t.op?.what === "reopen" && !t.op.failed) return undefined;
   // A child's lost session is its captain's business.

@@ -428,8 +428,8 @@ export interface PlannerTask {
   began?: number;
   /** t49: the last words of this crew went to its captain then; it is the captain's turn. */
   turnTold?: number;
-  /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. `cut`: nobody asked it, its turn was cut off (t49). Cleared by any news from outside. */
-  nudge?: { at: number; silentAt?: number; cut?: true };
+  /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. `cut`: nobody asked it, its turn was cut off (t49); `asks`: the crew that waited for its answer then. Cleared by any news from outside, one of a `cut` only with its next turn. */
+  nudge?: { at: number; silentAt?: number; cut?: true; asks?: string };
   /** When squadrant itself last set out to close this task's session, and the last time that session was seen to end. */
   closedAt?: number;
   end?: PlannerSessionEnd;
@@ -869,7 +869,8 @@ export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.
 export const SILENT_CREW_MS = 10 * 60_000;
 /**
  * t49: is this idle crew (since `idleSince`) still being looked after itself? It waits for something it started, or it is
- * asked for its report first. Its captain is not asked meanwhile; the time is limited, so a captain is never held for good.
+ * asked for its report first. Its captain is not asked meanwhile. Being asked has a limit, so that a silent crew does not hold
+ * its captain for good; a background task or a wakeup of its own holds it for as long as it runs.
  */
 export function crewSettles(c: PlannerTask, idleSince: number | undefined, now: number): boolean {
   if (c.finished || c.gaveUp || c.question) return false;

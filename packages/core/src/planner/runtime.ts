@@ -391,7 +391,7 @@ export function createPlanner(deps: PlannerDeps) {
     everyMs: () => patrolEveryMinutes(deps.config()) * 60_000,
     look: (project) => store.list(project).filter((t) => t.stage === "planning" || t.stage === "progress").map((t) => {
       const f = factsOf(t), w = view(t).waiting;
-      return { id: t.id, ...(w?.kind === "dialog" ? { dialog: w.text } : {}), ...(f.activity?.backgroundWork ? { background: true } : {}), ...(f.activity?.pid ? { pid: f.activity.pid } : {}) };
+      return { id: t.id, ...(w?.kind === "dialog" ? { dialog: w.text } : {}), ...(f.activity?.backgroundWork ? { background: true } : {}), ...(f.crew?.operatorHold ? { held: true } : {}), ...(f.activity?.pid ? { pid: f.activity.pid } : {}) };
     }),
     park: (project, id, reason) => { take(project, { type: "task.park", id, reason }, { role: "daemon", via: "patrol" }); },
     repair: (project, id, cause) => { for (const e of internal.repair(project, id, cause)) carryOut(e); },
@@ -745,21 +745,27 @@ export function createPlanner(deps: PlannerDeps) {
     if (!isUp(t) || (a?.activity === "idle" && a.at > stop.settledAt)) internal.turnEnded(t.project, t.id);
   }
 
-  /** A child that still works (also "stalled": minutes in one command), is being started, or has a question out to the operator: its captain waits for it. */
+  /** A child that still works (also "stalled": minutes in one command), is being started, was taken over by the operator, or has a question out to them: its captain waits for it. */
   const childAtWork = (t: PlannerTask, now: number) => store.list(t.project).some((c) => {
     if (c.parent !== t.id || hasEnded(c)) return false;
     if (c.setup?.steps.some((s) => s.state === "running") || c.question?.for === "operator") return true;
-    const light = sessionLight(c);
-    return ["starting", "working", "needs", "stalled"].includes(light) || (light === "idle" && crewSettles(c, factsOf(c).activity?.at, now));
+    const light = sessionLight(c), { activity, crew } = factsOf(c);
+    return ["starting", "working", "needs", "stalled"].includes(light) || (light === "idle" && (!!crew?.operatorHold || crewSettles(c, activity?.at, now)));
   });
-  /** Does Patrol ask its session, whoever cut its turn off? On Automatic, and for a healer. */
-  const patrolAsks = (t: PlannerTask) => store.meta(t.project).mode?.is === "automatic" || !!(parentOf(t) ?? t).fault;
+  /** Is its goal in the run, or that of its captain's card? */
+  const inRun = (t: PlannerTask) => { const id = (parentOf(t) ?? t).goal; return !!id && store.goals(scopeOf(t.project)).some((g) => g.id === id && g.state === "open" && !!g.run?.goAt); };
+  /** Does Patrol ask its session, whoever cut its turn off? On Automatic for the cards of the run, and for a healer. */
+  const patrolAsks = (t: PlannerTask) => (store.meta(t.project).mode?.is === "automatic" && inRun(t)) || !!(parentOf(t) ?? t).fault;
 
   /** A captain or a crew whose turn is over while its record says it is at work, with nothing that explains it (planner phase 1, t49). */
   function watchSilent(t: PlannerTask, now: number): void {
     const { project, id, turn, nudge } = t;
     if (!t.holder || t.holder.role === "session" || (t.stage !== "planning" && t.stage !== "progress")) return;
-    if (turn?.waits || childAtWork(t, now)) { if (nudge?.silentAt) internal.notSilent(project, id); return; }
+    // The operator drives a crew they took over: nothing is asked or told until they hand it back.
+    if (nudge?.cut || factsOf(t).crew?.operatorHold) return;
+    // A captain whose turn was cut off answers no crew: one that asks it is no reason to wait.
+    const asks = t.began === undefined ? undefined : store.list(project).find((c) => c.parent === id && !hasEnded(c) && c.question?.for === "captain")?.id;
+    if (turn?.waits || (!asks && childAtWork(t, now))) { if (nudge?.silentAt) internal.notSilent(project, id); return; }
     // A healer without a cause to fix reported all there is: its card waits for the operator.
     if (t.fault && t.parked) return;
     if (t.trim?.asked || t.question || t.finished || t.gaveUp || (t.stage === "planning" && t.plan && !t.plan.acceptedAt)) return;
@@ -770,7 +776,7 @@ export function createPlanner(deps: PlannerDeps) {
     // Idle in a turn that never ended: a person stopped it. It is not asked to go on; somebody hears of it.
     if (t.began !== undefined) {
       const since = Math.max(a?.at ?? now, ...t.messages.map((m) => m.settledAt ?? 0));
-      if (a && a.at > t.began && now - since >= SILENT_CREW_MS && !patrolAsks(t)) internal.silent(project, id, true);
+      if (a && a.at > t.began && now - since >= SILENT_CREW_MS && !patrolAsks(t)) internal.silent(project, id, true, asks);
       return;
     }
     if (t.turnTold) return; // its captain has its last words
@@ -1597,8 +1603,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** t35: the pull requests whose state the daemon follows itself (merged, closed, in conflict). */
   function quietPrs(project: string): string[] {
     if (!enabled(project) || store.meta(project).mode?.is !== "automatic") return [];
-    const inRun = new Set(store.goals(scopeOf(project)).filter((g) => g.state === "open" && g.run?.goAt).map((g) => g.id));
-    return store.list(project).flatMap((t) => (t.pr && inRun.has((parentOf(t) ?? t).goal ?? "") ? [t.pr.url] : []));
+    return store.list(project).flatMap((t) => (t.pr && inRun(t) ? [t.pr.url] : []));
   }
 
   return {
