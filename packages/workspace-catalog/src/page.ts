@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DRAWER_RESIZE_CSS, PANEL_CSS, workspaceRoot } from "@squadrant/shared";
-import { alsoOf, featuresOf, fromOf, innerDocuments, projectGroups, type Ctx } from "./catalog.js";
+import { alsoOf, featuresOf, foldedFiles, fromOf, innerDocuments, projectGroups, type Ctx } from "./catalog.js";
 import { ruleHits } from "./kinds-change.js";
 import { kindsMark, namedBySquadrant } from "./kinds-edit.js";
 import { behindDefaults, DEFAULT_KINDS_YAML, folderOf, groupOf, keptText, kindsFile, parseKinds, unitOf, type GroupDef, type Kinds, type Retention } from "./kinds.js";
@@ -54,6 +54,7 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
   const events: Record<string, Omit<CatalogEvent, "seq" | "item">[]> = {};
   for (const { item, type, at, by, detail } of ctx?.store.events() ?? []) (events[item] ??= []).push({ type, at, by, detail });
 
+  const folded = ctx ? foldedFiles(ctx) : new Map() as ReturnType<typeof foldedFiles>;
   const href = (i: Item) => (i.mode === "url" ? i.location : i.status === "deleted" || i.missing ? null
     : links === "file" ? pathToFileURL(i.location).href : `item/${i.id}`);
   const tidy = ctx && status(ctx).tidy;
@@ -71,7 +72,10 @@ export function renderPage(ctx: Ctx | null, kinds: Kinds, links: "panel" | "file
     items: items.map(({ hash: _hash, ...i }, n) => {
       const inner = innerDocuments(ctx!, items[n]);
       return {
-        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total, g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
+        ...i, features: featuresOf(kinds, items[n]), also: alsoOf(items[n]), from: fromOf(ctx!.roots, items[n]), inner: inner.files, innerTotal: inner.total,
+        // What the search box also reads for a folder: the entries its files had before it was one document.
+        folded: (folded.get(i.id) ?? []).map((f) => ({ file: f.file, text: [f.item.title, f.item.kind, ...featuresOf(kinds, f.item), ...Object.values(f.item.meta)].join("\n") })),
+        g: groupOf(kinds, i.kind).id, proposed: i.meta.proposed_kind ?? null, href: href(items[n]),
         del: ctx && isDeletable(ctx, items[n]) ? deleteReason(items[n], kinds, now) : null,
         ends: expiresAt(items[n], kinds)?.toISOString() ?? null,
         deletes: deletesAt(items[n], kinds)?.toISOString() ?? null,

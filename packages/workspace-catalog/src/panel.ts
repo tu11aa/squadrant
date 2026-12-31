@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, type DashboardPanel, type DocumentRootsExport, type PanelNeed, type PanelResponse, type PanelSummary } from "@squadrant/shared";
 import { MAX_FILE_BYTES, runAction, type ActResult } from "./actions.js";
-import { innerDocuments, type Ctx } from "./catalog.js";
+import { foldedFiles, innerDocuments, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { allRoots, groupOf, loadKinds, type Kinds, type Root } from "./kinds.js";
 import { renderPage } from "./page.js";
@@ -116,11 +116,11 @@ function serve(i: Pick<Item, "mode" | "status" | "location" | "title">): PanelRe
 }
 
 /**
- * One document inside a folder item. Only a name the catalog lists, and only if, links followed, it is still inside
- * the folder: a file or a directory on the way can have been swapped for a link since the scan.
+ * One document inside a folder item. Only a name the catalog lists or once had an entry for, and only if, links
+ * followed, it is still inside the folder: a file or a directory on the way can have been swapped for a link since.
  */
 function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
-  if (!innerDocuments(ctx, i).files.includes(name)) return null;
+  if (!innerDocuments(ctx, i).files.includes(name) && !foldedFiles(ctx).get(i.id)?.some((f) => f.file === name)) return null;
   let file: string, folder: string;
   try {
     file = fs.realpathSync(path.join(i.location, name));
@@ -129,7 +129,7 @@ function serveInner(ctx: Ctx, i: Item, name: string): PanelResponse | null {
     // harmless: no such file, and the reader gets a 404
     return null;
   }
-  return file.startsWith(folder + path.sep) && fs.statSync(file).isFile() ? serve({ ...i, location: file, title: name }) : null;
+  return file.startsWith(folder + path.sep) ? serve({ ...i, location: file, title: name }) : null;
 }
 
 /** The documents these writers made, newest first (`crew:<task>`, `session:<id>`), for the card of their task (#1269). */

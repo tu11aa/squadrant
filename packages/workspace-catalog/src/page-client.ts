@@ -337,7 +337,8 @@ function compute(){
  for(const i of ITEMS){
   i.in=null;
   if(!words.every(w=>i.hay.includes(w))){
-   i.in=i.inner.filter(n=>{const h=i.hay+"\n"+n.normalize("NFC").toLowerCase();return words.every(w=>h.includes(w))});
+   const hit=more=>{const h=i.hay+"\n"+more.normalize("NFC").toLowerCase();return words.every(w=>h.includes(w))};
+   i.in=[...new Set(i.inner.filter(hit).concat(i.folded.filter(f=>hit(f.file+"\n"+f.text)).map(f=>f.file)))];
    if(!i.in.length)continue}
   const ss=i.missing&&i.status!=="deleted"?["missing",i.status]:[i.status];
   const p=inProjects(i),k=!st.kinds.size||st.kinds.has(i.kind),s=ss.some(x=>st.status.has(x)),w=when(i.age),f=!st.features.size||i.features.some(x=>st.features.has(x));
