@@ -36,6 +36,7 @@ Two cards that are the same work: say so, and which one should stay. Merging the
 Both are written as one line, `t1 t2 > t3`: cards side by side, `>` starts the next phase. A card you propose is named `new1`, `new2`.
 
 - **Plan:** what you would do with the operator there. A later phase for what builds on an earlier one, or would edit the same lines.
+- **When the project stacks its pull requests** (`squadrant task workflow` shows a step that runs `task stack`), a later card starts from the branch of the one before it, without waiting for the merge. A stack is one line: two cards side by side in the first phase hold every later card of the same project until one of them is merged. Put them one after the other, `t1 > t2 > t3`, unless nothing comes after them. The cards of another project do not count.
 - **Safer plan:** what runs when nobody answers, one card at a time. The **same cards**. Sure cards first, unsure ones last. A later phase **only** where a card really needs the earlier one, because a card that stops holds every phase after it. **A card that needs an unsure card is unsure itself.**
 
 ## Your answer

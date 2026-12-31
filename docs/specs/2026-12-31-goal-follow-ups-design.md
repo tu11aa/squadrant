@@ -23,6 +23,6 @@ A goal should be able to finish with known open bugs, also be released with them
 
 ## Not here
 
-- Fixing a follow-up on a pull request that is still open: the new work would have to start from that branch, which is what stacked pull requests need too.
+- Fixing a follow-up on a pull request that is still open. Built since, for projects that stack: [stacked pull requests](2026-12-31-stacked-pull-requests-design.md).
 - The text of a pull request that is open already.
 - A level for what a live check finds. A defect that breaks a "done when" line is a follow-up like any other; the goal check says "partly" or "not met" beside it.

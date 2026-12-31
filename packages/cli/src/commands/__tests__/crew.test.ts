@@ -330,6 +330,20 @@ describe("squadrant crew spawn", () => {
     expect(writePerCrewSettingsLocal).toHaveBeenCalledWith(expect.objectContaining({ projectCwd: wtPath }));
   });
 
+  it("a crew of a stacked card starts from the branch it is given (t94)", async () => {
+    loadConfig.mockReturnValue(baseConfig);
+    status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });
+    listSurfaces.mockResolvedValue([]);
+    newPane.mockResolvedValue({ workspaceId: "workspace:5", surfaceId: "surface:9" });
+    buildCommand.mockReturnValue("claude");
+    buildDispatchRequest.mockImplementation((o) => ({ kind: "dispatch", record: { ...o, id: "task-wt2" } }));
+    squadrantdCall.mockResolvedValue({ id: "task-wt2", project: "brove", provider: "claude", mode: "interactive" });
+    const promise = runCrewSpawn({ project: "brove", task: "do the thing", base: "crew/t1" });
+    await vi.advanceTimersByTimeAsync(3000);
+    await promise;
+    expect(addWorktree).toHaveBeenCalledWith(expect.objectContaining({ base: "crew/t1", stacked: true }));
+  });
+
   it("--shared opt-out skips worktree creation (cwd stays the root checkout)", async () => {
     loadConfig.mockReturnValue(baseConfig);
     status.mockResolvedValue({ id: "workspace:5", name: "brove-captain", status: "running" });

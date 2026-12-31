@@ -104,6 +104,28 @@ done:
     check: test "$(gh pr view --json isDraft --jq .isDraft)" = false
 \`\`\`
 
+### Stacked pull requests, when somebody else merges
+
+A goal need not stand still until the pull requests of a phase are merged. With one more step, marked \`stack: true\`, a card of a later phase starts from the branch of the card before it, and both pull requests stand in one stack ([gh stack](https://github.com/github/gh-stack), a preview feature of GitHub) that goes into the base:
+
+\`\`\`yaml
+pre-done:
+  # review, push and "Open a draft pull request" come first, as above
+  - name: Put it in the stack
+    run: "\"\${SQUADRANT_CLI:-squadrant}\" task stack"
+    stack: true
+  # then the wait for CI: checks that only run for pull requests into the base start for an upper one when it is in the stack
+\`\`\`
+
+It needs \`gh extension install github/gh-stack\` on this machine and stacked pull requests switched on for the repository. The step does nothing for a card that builds on no other one, and marks nothing ready. The mark is the whole switch: without it nothing here applies.
+
+- **A stack is one line.** Cards of the first phase still run side by side; a later card then waits until only one of them is not merged, and says so. \`goal order\` tells you when you write such a plan. Later cards of one phase run one after the other while something below them is not merged.
+- **\`SQUADRANT_BASE\`** is the branch below while that one is not merged, so the review, the conflict check and the pull request see only the card's own changes. \`SQUADRANT_TRUNK\` is always the branch the whole stack goes into.
+- **A fix on a lower one** goes up by itself: when its steps passed, the session of the card above merges it in, verifies and reports again. Never a rebase, never a forced push. A card that is done already comes back for this and is done again after it; the steps of Done do not run a second time.
+- **When the lower one is merged**, the card above goes into the base. After a squash or a rebase its session takes the new commit in first.
+- **A follow-up** that you move into the goal goes onto the pull request it came from while that is not merged.
+- **Merging:** the button on GitHub or \`gh stack merge\`. GitHub refuses \`gh pr merge\` for a pull request in a stack, so a \`done:\` list that merges with it does not go together with this step.
+
 ### The file
 
 \`pre-done:\` and \`done:\` are the two lists. \`steps:\` is the old name of \`done:\` and still works. \`base: <branch>\` beside them names the branch the work goes into; without it squadrant takes the one in \`.squadrant/verify.json\`, else the shared branch (the remote's default, develop, main, master) the work is nearest to. When two are equally near, it asks for \`base:\`.
@@ -122,13 +144,15 @@ The steps before review do not run for work without commits, nor for a crew of a
 | \`check\` | Only with \`session\`: a command that proves the result |
 | \`timeout\` | \`90s\`, \`30m\`, \`2h\`. Without it a command has 10 minutes |
 | \`review\` | \`true\` on the step under \`pre-done:\` that is the review by a fresh agent. Automatic mode says "done" in your place and does not switch on without one |
+| \`stack\` | \`true\` on the step under \`pre-done:\` that puts the pull request in the stack of its goal. A later phase then starts before the merge |
 
 A command can use these variables. Always put them in double quotes.
 
 | Variable | Value |
 |---|---|
 | \`SQUADRANT_PROJECT\`, \`SQUADRANT_TASK\` | The project and the task id |
-| \`SQUADRANT_BRANCH\`, \`SQUADRANT_BASE\` | The task's branch, and the branch it goes into |
+| \`SQUADRANT_BRANCH\`, \`SQUADRANT_BASE\` | The task's branch, and the branch it goes into; in a stack, the branch below |
+| \`SQUADRANT_TRUNK\` | The branch the work goes into in the end; the same as \`SQUADRANT_BASE\` outside a stack |
 | \`SQUADRANT_SHA\` | The commit that was checked when the work was reported finished |
 | \`SQUADRANT_PR\` | The address of the open pull request, or of the one these steps merged; else empty |
 | \`SQUADRANT_PR_TITLE\`, \`SQUADRANT_PR_BODY\` | The title, and a file with the body, as the session wrote them. Empty when it wrote none because a pull request was open already |

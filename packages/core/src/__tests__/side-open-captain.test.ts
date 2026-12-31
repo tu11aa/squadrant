@@ -37,6 +37,16 @@ beforeEach(() => {
 });
 afterEach(() => { delete process.env.SQUADRANT_STATE_DIR; for (const d of [stateDir, repo]) fs.rmSync(d, { recursive: true, force: true }); });
 
+describe("the captain of a task that builds on another card (t94)", () => {
+  it("gets a worktree cut from the branch it is given; without one, from the project's base", async () => {
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", ...a], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git("checkout", "-qb", "crew/t1"); git("commit", "-q", "--allow-empty", "-m", "below"); const below = git("rev-parse", "HEAD"); git("checkout", "-q", "develop");
+    const open = (name: string, more: object) => runSideSpawn({ project: "p", topic: "x", role: "captain", name, agent: "claude", plannerTask: name, ...more }, config(), setup().deps);
+    await open("t2", { base: "crew/t1" }); await open("t3", {});
+    expect(git("rev-parse", "crew/t2")).toBe(below); expect(git("rev-parse", "crew/t3")).toBe(git("rev-parse", "develop"));
+  });
+});
+
 describe("opening one", () => {
   it("runs in the project's folder, with no worktree, as a captain that holds nothing", async () => {
     const x = setup();

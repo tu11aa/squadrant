@@ -12,6 +12,7 @@ import { commanderOn, PLANNER_INTERNAL_ENV, plannerActor, plannerBoard, plannerD
 import { plannerFind } from "../lib/planner-find.js";
 import { closeTaskSession, deliverToTask, dialogOptions, endTaskSession, pickForTask, placeTaskSession, resumeTaskSession, roleLaunchLine, startTaskSession } from "../lib/planner-session.js";
 import { planReview, taskReview } from "../lib/task-review.js";
+import { taskStack } from "../lib/task-stack.js";
 import { squadrantdCall } from "./crew-control.js";
 
 type Opts = Record<string, string | boolean | undefined>;
@@ -182,6 +183,12 @@ taskCommand.command("workflow").description("What runs before review and at Done
 taskCommand.command("review").description("For a step under 'pre-done:' of done.yaml: a fresh agent without a tab reviews the task's diff; exit 1 when it does not pass")
   .action(async () => {
     const r = await taskReview();
+    console.log(r.out);
+    process.exitCode = r.code;
+  });
+taskCommand.command("stack").description("For a step under 'pre-done:' of done.yaml, marked 'stack: true': puts the task's pull request in one gh stack with the one of the card it builds on")
+  .action(async () => {
+    const r = await taskStack();
     console.log(r.out);
     process.exitCode = r.code;
   });

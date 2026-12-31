@@ -1161,6 +1161,30 @@ A branch without commits of its own is work without code: nothing is checked and
 
 **A card that is moving** follows one rule on the board and in the status text, whatever the move: its start (saved, judged, session started, picked up), the steps before review, and Done. It stands dashed in the column it moves to, shows every step with its state and who does it, and is not counted there until the last step is through. The status text says `starting: … (2 of 4)`, `before review: Wait for CI (3 of 3)`, `finishing: Merge (1 of 1)`.
 
+<a id="stacked-pull-requests-t94"></a>
+#### Stacked pull requests of a goal (t94)
+
+Where somebody else merges, a goal goes on while its pull requests wait ([design](specs/2026-12-31-stacked-pull-requests-design.md)). The switch is one step under `pre-done:`, marked `stack: true`, that runs `squadrant task stack`; it stands after the step that opens the pull request and before the wait for CI. Without it nothing here applies. It needs the gh extension `github/gh-stack` and a repository with stacked pull requests.
+
+**What a card starts from** is worked out when it is started (`planner/stack.ts`), from the cards of its goal in the same project that are finished with code and not merged:
+
+| Cards of earlier phases | The new card |
+|---|---|
+| all merged, or none | starts from the base, a pull request as always |
+| one line that is not merged | starts from the branch at the top of that line (`stack: { on, branch, into }` on the card) |
+| the top of the line is at work (two cards of one phase) | cannot start yet: it builds on that one when it is finished |
+| two that stand side by side, or a pull request that was closed | cannot start, and says why |
+
+The reason is a refusal at `task start`, `held` on the phase (board, `task status`, `goal start`), and a line in the report of a run. In Automatic such a card does not hold the goals behind its own. `goal order` names cards side by side that will hold a later one. When the branch of the one card that is left lacks another card that is merged already, the lowest card of the line takes the base in first, and the new one starts after that. The crews of a stacked captain start from the same branch as their captain; the live check of the whole goal starts from one top and takes the others in locally.
+
+- **Base.** `check.base` stays the branch the work goes into. Compared is with the branch below (`below()`): the review, the conflict check, `SQUADRANT_BASE`, and whether there is code at all. `SQUADRANT_TRUNK` is `check.base`.
+- **The gate** also wants what passed last below the card in its branch, and the commits that the remote's own branch has: GitHub rebases a branch without a merge in it, and pushes it by force, when the one below goes in. The session merges both; nothing is rebased or forced.
+- **`squadrant task stack`** links by the addresses of the pull requests, with the number of the stack when there is one. It does nothing for a card that builds on nothing, and never marks one ready.
+- **The lower one changed.** After its steps before review passed, and every five minutes, the daemon looks if the card above has that commit (`checkStacks`). If not, its session is told to merge it in and report again (`fixing.below`, not counted as a failure). One that is done comes back to work: `doneWord.ran` keeps the "done", and the steps of Done do not run again. The card above that one follows when this one passed.
+- **The lower one is merged.** The pull request poll sees it. Its very commits are in the base: `stack` goes, nobody has to do anything. It went in as another commit (squash, rebase): `stack.squash` keeps that commit and the session takes it in with two merges, `<commit>^` and then `-s ours <commit>`. Nothing is asked when GitHub wrote the remote branch anew on top of it.
+- **Dropped or closed without a merge:** the cards above keep the branch and the work; the drop names them.
+- **Merging** is the button on GitHub or `gh stack merge`. GitHub refuses `gh pr merge` in a stack, so the switch does not go together with a `done:` list that merges with it.
+
 **A new worktree starts on the newest base.** `addWorktree` fetches the base and cuts the branch from `origin/<base>` when the local base is only behind it (never following it). With commits of its own on the local base, no remote or no network: the local one, as before. The main checkout is not touched.
 
 #### The mode: who decides
@@ -1375,7 +1399,7 @@ The session of a linked task is told one line: the goal, its last day and days l
 | moves it in | "Move in", "Move all", or drag it on the goal | `task link t9 g1` | it is work of the goal, in a new phase after the last one; the next ones moved in join that phase until it is through. The old goal check is thrown away, and in Automatic it starts and the live check of the whole goal comes again. A **reached** goal opens again, out of the run |
 | drops it | "Drop" | `task drop t9` | as any card, with Undo |
 
-They stand on the goal and in its drawer, on the card ("follow-up of g1"), in `task status`, in `goal list` (also for a reached goal), in the notice that all is done, in the morning message and in the run report. In another goal, or done, one stays in the goal's drawer and is not counted. A card without a goal that a follow-up is merged into takes its place. Fixing one on a pull request that is still open is not possible yet: it always gets its own.
+They stand on the goal and in its drawer, on the card ("follow-up of g1"), in `task status`, in `goal list` (also for a reached goal), in the notice that all is done, in the morning message and in the run report. In another goal, or done, one stays in the goal's drawer and is not counted. A card without a goal that a follow-up is merged into takes its place. In a project that [stacks](#stacked-pull-requests-t94), one that a review left on a card whose pull request is not merged goes onto that pull request: "Move in" merges it into that card, which goes back to work with it, and no new card starts. What the live check of the whole goal found belongs to no single pull request and stays a card of its own.
 
 #### The plan of a goal (#1342)
 
@@ -1388,7 +1412,7 @@ The phase is the task's own `step`, the field that is the step number on a child
 | through | each of its tasks is finished (reported, waits for you) or done; dropped ones do not count |
 | can start | every phase before it is through, and tasks of it are in the backlog |
 | running | every phase before it is through, and nothing of it is left to start |
-| waits | a phase before it is not through |
+| waits | a phase before it is not through, or, in a project that [stacks](#stacked-pull-requests-t94), there is no single branch to build on yet (`held` says why) |
 
 Finished is enough, not done: the next phase builds on the work, also while you still review it. Work that is sent back opens its phase again.
 

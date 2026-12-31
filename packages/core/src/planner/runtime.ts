@@ -936,7 +936,7 @@ export function createPlanner(deps: PlannerDeps) {
     if (!s) {
       const ended = internal.workflowDone(project, id, run.at);
       // t94: what passed here is new for the cards above it.
-      if (ended) forget(checkStacks(project), `looking at the stacks of ${project}`);
+      if (ended) forget(checkStacks(), "looking at what builds on it");
       if (ended === "done" || (ended && store.get(project, id)?.stage === "done")) {
         // What Patrol did by itself is in its report.
         if (run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] is done: ${run.steps.map((x) => x.name).join(", ")}.`);
@@ -1160,21 +1160,21 @@ export function createPlanner(deps: PlannerDeps) {
     } finally { checkingConflicts = false; }
   }
 
-  let checkingStacks = false, stacksAgain = false;
+  let checkingStacks: Promise<void> | undefined, stacksAgain = false;
   /**
    * t94: what changed under the cards that build on others: the one below passed again, or was merged. Asked after the
    * steps before review and Done of any card, and with the pull request poll. What cannot be told now is asked again.
+   * One look at a time; news that comes meanwhile is looked at right after.
    */
-  async function checkStacks(only?: string): Promise<void> {
-    if (checkingStacks) { stacksAgain = true; return; }
-    checkingStacks = true;
-    try {
-      for (const p of only ? [only] : projects()) {
-        const root = deps.config().projects[p].path;
-        for (const { id } of store.list(p)) await checkStack(p, id, root);
-      }
-    } finally { checkingStacks = false; }
-    if (stacksAgain && !leaving) { stacksAgain = false; await checkStacks(); }
+  function checkStacks(): Promise<void> {
+    if (checkingStacks) { stacksAgain = true; return checkingStacks; }
+    checkingStacks = (async () => {
+      do {
+        stacksAgain = false;
+        for (const p of projects()) for (const { id } of store.list(p)) await checkStack(p, id, deps.config().projects[p].path);
+      } while (stacksAgain && !leaving);
+    })().finally(() => { checkingStacks = undefined; });
+    return checkingStacks;
   }
   async function checkStack(p: string, id: string, root: string): Promise<void> {
     let t = store.get(p, id)!;

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Refused, whatHappened } from "../refused.js";
-import { endLeftover, loadWorkflow, markAsked, runCommand, workflowPath } from "../workflow.js";
+import { endLeftover, loadWorkflow, markAsked, parseWorkflow, runCommand, workflowPath } from "../workflow.js";
 
 const docs = (text?: string) => {
   const root = mkdtempSync(join(tmpdir(), "wf-"));
@@ -152,5 +152,11 @@ describe("a command that said no, and one that broke by itself (t81)", () => {
   });
   it("a test of the project that prints an HTTP answer said no", async () => {
     expect(await failed("echo 'expected 200, got HTTP 404'; exit 1")).toBeInstanceOf(Refused);
+  });
+  it("takes one step before review as the one that stacks (t94)", () => {
+    const w = (y: string) => parseWorkflow(y, "done.yaml");
+    expect(w("pre-done:\n  - run: squadrant task stack\n    stack: true\n").pre).toMatchObject([{ stack: true }]);
+    expect(() => w("done:\n  - run: x\n    stack: true\n")).toThrow("'stack' belongs to a step of 'pre-done:'");
+    expect(() => w("pre-done:\n  - run: x\n    stack: yes please\n")).toThrow("'stack' can only be true");
   });
 });
