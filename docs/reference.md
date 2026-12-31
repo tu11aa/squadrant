@@ -724,7 +724,7 @@ Informational events always stay in the task record, so `squadrant crew tasks` s
 
 ##### Who tells that a crew hangs
 
-The daemon's sweep repairs, and tells what a repair did. It sends no alarm: `CREW STALLED`, `CREW QUIET`, `CREW OVERTIME` and `CREW BLOCKED REMINDER` are gone. Finding work that hangs is [Patrol's](#patrol), which looks every 30 minutes, checks the process and the conversation first, and tells once per hang. **With Patrol off nobody tells of a crew that hangs**; the board and `squadrant crew tasks` still show `stalled`.
+The daemon's sweep repairs, and tells what a repair did. It sends no alarm: `CREW STALLED`, `CREW QUIET`, `CREW OVERTIME` and `CREW BLOCKED REMINDER` are gone. Finding work that hangs is [Patrol's](#patrol), which looks every 30 minutes, checks the process and the conversation first, and tells once per hang. **With Patrol off nobody tells of a crew that hangs**, except one that ended its turn without a signal or was cut off and holds a card: [the planner](#a-task) sees to that by itself (t49); the board and `squadrant crew tasks` still show `stalled`.
 
 | What | The sweep | Who hears of it |
 |---|---|---|
