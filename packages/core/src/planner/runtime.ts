@@ -699,6 +699,14 @@ export function createPlanner(deps: PlannerDeps) {
     if (a && ["idle", "busy", "waiting"].includes(a.activity) && a.at > t.op.at) internal.opDone(t.project, t.id, "reopen");
   }
 
+  /** t112: a failed compact is no news once its session works on the message that waited for it. */
+  function watchCompactFailed(t: PlannerTask): void {
+    if (t.op?.what !== "compact" || !t.op.failed) return;
+    const built = t.messages.filter((m) => m.kind === "plan-accepted").at(-1);
+    const a = factsOf(t).activity;
+    if (built?.state === "delivered" && a && (a.activity === "busy" || a.activity === "waiting") && a.at > built.settledAt!) internal.compactPassed(t.project, t.id);
+  }
+
   function watchStop(t: PlannerTask): void {
     if (!t.stopping) return;
     const stop = t.messages.filter((m) => m.kind === "stop").at(-1);
@@ -1313,7 +1321,7 @@ export function createPlanner(deps: PlannerDeps) {
     drain();
     guide();
     for (const p of projects()) internal.syncScope(p);
-    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); watchSize(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
+    for (const p of projects()) for (const t of store.list(p)) { watchUnheard(t); watchEnded(store.get(p, t.id)!, now); watchSetup(t, now); watchResume(t); watchCompactFailed(t); watchStop(t); watchMore(store.get(p, t.id)!, now); watchSilent(store.get(p, t.id)!, now); watchSize(store.get(p, t.id)!, now); pump(store.get(p, t.id)!, now); watchClosing(store.get(p, t.id)!, now); drive(p, t.id, now); }
     stopSteps();
     // Before the notices: what they decide is not asked of the operator. A healer takes a free place before a goal's card.
     healer.tick();

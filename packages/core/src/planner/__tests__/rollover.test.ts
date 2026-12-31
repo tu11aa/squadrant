@@ -231,6 +231,24 @@ describe("the rollover after an accepted plan (#1320)", () => {
     expect(b.task().op).toMatchObject({ what: "compact", failed: expect.stringContaining("daemon stopped") });
     expect(b.delivered()).toHaveLength(1);
     expect(b.delivered()[0]).not.toContain(COMPACTED);
+    // t112: it builds now, so the notice goes; the history keeps the failure.
+    b.s.activity[taskPaneKey("alpha", "t1")] = "busy";
+    await b.tick();
+    expect(b.task().op).toBeUndefined();
+    expect(b.task().facts).not.toContain("action-failed");
+    expect(b.planner.events("alpha", {}).some((e) => /failed: the daemon stopped/.test(e.text))).toBe(true);
+  });
+
+  it("work from before the build message arrived keeps the notice", async () => {
+    const x = setup();
+    await x.planned();
+    x.s.offer = "failed";
+    await x.yesInTab();
+    await x.settle();
+    x.s.activity[taskPaneKey("alpha", "t1")] = "busy";
+    x.s.at = x.s.now - 3_600_000;
+    await x.tick();
+    expect(x.task().op).toMatchObject({ what: "compact", failed: expect.any(String) });
   });
 
   it("a task dropped while it is compacted gets no build message", async () => {
