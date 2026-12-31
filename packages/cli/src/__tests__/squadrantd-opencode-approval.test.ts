@@ -90,4 +90,27 @@ describe("squadrantd opencode approval routing (CP3)", () => {
     expect(codexAnswer).toHaveBeenCalledWith("c1", { text: "approve", decision: "approve" }, undefined);
     expect(ocAnswer).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["codex", vi.fn().mockRejectedValue(new Error("the question this answers is no longer open")), /codex did not take the answer: the question this answers is no longer open/],
+    ["opencode", vi.fn().mockResolvedValue(false), /opencode did not take the answer: no permission request is open/],
+    ["opencode", vi.fn().mockRejectedValue(new Error("opencode answered 404")), /opencode did not take the answer: opencode answered 404/],
+  ] as const)("a refused %s answer is told to the sender and the gate stays pending", async (provider, answer, told) => {
+    dir = mkdtempSync(join(tmpdir(), "cp-t129-"));
+    const sock = join(dir, "c.sock");
+    const handle = startSquadrantd({
+      stateRoot: join(dir, "state"), sockPath: sock, sweepMs: 0,
+      opencodeBridge: { start: vi.fn(), stop: vi.fn(), answer: answer as never },
+      codexDriver: fakeCodexDriver(answer as never),
+    });
+    stop = handle.stop;
+    await sendRequest(sock, { kind: "seed", record: seedRecord({ id: "r1", provider, gateKind: "approval" }) });
+    await expect(sendRequest(sock, {
+      kind: "gate-resolve", project: "p", gateId: "g-r1", resolvedBy: "captain",
+      payload: { text: "approve", decision: "approve" },
+    })).rejects.toThrow(told);
+    const rec = await sendRequest(sock, { kind: "status", project: "p", id: "r1" }) as TaskRecord;
+    expect(rec.gates).toEqual([expect.objectContaining({ gateId: "g-r1", state: "pending" })]);
+    expect(rec.gates![0]).not.toHaveProperty("resolvedBy");
+  });
 });

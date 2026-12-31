@@ -228,6 +228,24 @@ describe("OpencodeSseBridge", () => {
     expect(await bridge.answer("t1", "approve")).toBe(false);
   });
 
+  it.each([
+    ["a status that is not ok", () => Promise.resolve({ ok: false, status: 404, body: null } as unknown as Response), /404/],
+    ["no connection", () => Promise.reject(new TypeError("fetch failed")), /fetch failed/],
+  ])("answer() throws on %s and keeps the permission pending", async (_name, post, told) => {
+    const events: ControlEvent[] = [];
+    const fetchImpl = vi.fn().mockImplementation((url: unknown) =>
+      String(url).endsWith("/event")
+        ? Promise.resolve(sseResponse(['data: {"type":"permission.asked","properties":{"id":"per_3","sessionID":"ses_3","permission":"bash","patterns":[]}}\n']))
+        : post());
+    const bridge = new OpencodeSseBridge({ emit: (e) => events.push(e), fetchImpl });
+    bridge.start({ taskId: "t1", port: 7777 });
+    await flush();
+    await flush();
+    await expect(bridge.answer("t1", "approve")).rejects.toThrow(told);
+    expect(bridge.pendingPermForTest("t1")).toEqual({ permID: "per_3", sessionID: "ses_3" });
+    expect(events.map((e) => e.type)).not.toContain("task.started");
+  });
+
   it("permission.replied clears the pending permission", async () => {
     const fetchImpl = permFetch([
       'data: {"type":"permission.asked","properties":{"id":"per_5","sessionID":"ses_5","permission":"bash","patterns":[]}}\n',

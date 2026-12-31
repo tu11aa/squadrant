@@ -120,7 +120,8 @@ export class OpencodeSseBridge {
    * codex's driver.answer(). Returns true if there WAS a pending permission (so
    * the caller knows the answer was an approval, not a reply to a plain `signal
    * blocked` question); false if nothing was pending (already resolved on the
-   * bus, or no gate).
+   * bus, or no gate). Throws when the server does not take the answer; the
+   * permission then stays pending, so it can be answered again.
    */
   async answer(taskId: string, decision: "approve" | "deny"): Promise<boolean> {
     const pend = this.pendingPermByTask.get(taskId);
@@ -133,13 +134,16 @@ export class OpencodeSseBridge {
     const fetchImpl = this.deps.fetchImpl ?? fetch;
     const response = decision === "approve" ? "once" : "reject";
     try {
-      await fetchImpl(`http://127.0.0.1:${port}/session/${pend.sessionID}/permissions/${pend.permID}`, {
+      const res = await fetchImpl(`http://127.0.0.1:${port}/session/${pend.sessionID}/permissions/${pend.permID}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ response }),
       });
+      if (!res.ok) throw new Error(`opencode answered ${res.status}`);
     } catch (e) {
-      this.deps.log?.(`opencode permission reply failed for ${taskId}: ${(e as Error).message}`);
+      // A newer question may have arrived meanwhile: that one stays.
+      if (!this.pendingPermByTask.has(taskId)) this.pendingPermByTask.set(taskId, pend);
+      throw new Error((e as Error).message);
     }
     // Clear blocked → working; the crew continues (or aborts) the turn, and a
     // later session.idle settles it back to awaiting-input.
