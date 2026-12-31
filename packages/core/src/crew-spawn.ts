@@ -412,7 +412,8 @@ async function runCodexInteractiveSpawn(o: {
     direction: o.direction,
     title,
   });
-  await o.runtime.sendToPane(pane, `squadrant crew attach ${rec.id}`);
+  // Under a dev daemon the tab's shell has neither its config nor its build (t123).
+  await o.runtime.sendToPane(pane, boundedLaunchLine(`${isolatedSessionEnvPrefix()}squadrant crew attach ${rec.id}`));
   // Match the claude UX where the task arg becomes the first turn. The codex
   // dispatch only opens the thread; the task text never reaches the model
   // unless we send it. The renderer in the tab picks up
