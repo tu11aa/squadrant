@@ -375,6 +375,7 @@ describe("a turn that a person cut off (Esc, a denied permission), on Manual (t4
   it.each<[string, (x: Setup) => unknown]>([
     ["an API error ended it", (x) => { cut(x, captainKey); x.planner.turnFailed(captainKey, "529"); }],
     ["the session was closed in it and opened again without a word", (x) => { x.planner.holder("alpha", "t1", { role: "captain", name: "t1", side: "t1", agent: "claude", sessionId: "s-t1" }); cut(x, captainKey); }],
+    ["its tab was closed in it by hand and the session came back without a word", async (x) => { x.s.now += 1000; x.s.activity[captainKey] = "ended"; x.s.activityAt[captainKey] = x.s.now; await x.tick(); cut(x, captainKey); }],
     ["the words began no turn", (x) => { x.s.activity[captainKey] = "idle"; x.s.activityAt[captainKey] = x.s.now - 1; }],
     ["automatic mode decides: Patrol asks", async (x) => {
       mkdirSync(join(x.s.root, "docs", "alpha"), { recursive: true });
