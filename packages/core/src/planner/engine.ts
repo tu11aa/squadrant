@@ -1267,6 +1267,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     delete t.gate; delete t.more;
     endRun(t, "the work was reported finished again");
     t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t), ...(t.checked ? { check: t.checked } : {}) };
+    if (t.fault) t.fault.fix ??= note;
     const c = t.finished.check;
     if (c?.prText) c.prText = deps.keepText?.(t, c.prText) ?? c.prText;
     delete t.checked;
@@ -1874,6 +1875,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     secondAttempt(project: string, id: string, reason: string): PlannerEffect[] {
       const t = need(project, id), effects: PlannerEffect[] = [];
       t.fault!.attempt = 2;
+      delete t.fault!.fix;
       // t86: the session was not told of a blocker that stopped it, and the reason is short.
       const stopped = t.finishing?.steps.find((s) => s.blockers)?.blockers, r = roundsOf(t);
       if (stopped) reason = `a review stopped it (${t.files?.find((f) => f.path.endsWith(`/${t.id}/review-${r.n}.md`))?.path ?? `review ${r.n}`}):\n\n${listSays(openOf(r))}`;
@@ -1887,6 +1889,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       taskAction(t, { type: "task.reopen", id }, PATROL, []);
       t.stage = "progress";
       t.fault!.yours = deps.now();
+      delete t.fault!.fix;
       t.parked = { at: deps.now(), reason: `The fault is back although its fix runs here: ${says}`, by: PATROL };
       save(t, "task.parked", `Parked: ${t.parked.reason}`, PATROL);
     },

@@ -251,6 +251,37 @@ describe("a Done of Patrol's that fails", () => {
   }, 20_000);
 });
 
+describe("what the report says was fixed", () => {
+  const again = (x: ReturnType<typeof world>, id: string, note: string) => x.act({ type: "report.finished", id, note, noLiveCheck: "a test", prText: join(x.dir, "pr.md") }, x.cap(id));
+  const failsUntil = (x: ReturnType<typeof world>) => x.yaml(yaml(SAFE).replace("pre-done:\n", `pre-done:\n  - name: Tests\n    run: test -f ${join(x.dir, "ok")}\n`));
+
+  it("is the note of the first finished report, not of the retry after a step said no", async () => {
+    const x = world();
+    failsUntil(x);
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).fixing?.n === 1 && !x.card(id).finished, "the failure");
+    x.put(x.dir, "ok", "");
+    await again(x, id, "No change since the last report; the review can run now.");
+    await x.until(() => !!x.heals.get(f)!.merged, "the merge");
+    expect(x.heals.get(f)!.merged!.fix).toBe(`built ${id}.`);
+  }, 20_000);
+
+  it("is the note of the second attempt when the first one did not work", async () => {
+    const x = world();
+    failsUntil(x);
+    const f = x.fault(), id = await x.started(f);
+    await x.fix(id);
+    await x.until(() => x.card(id).fixing?.n === 1 && !x.card(id).finished, "the failure");
+    await x.act({ type: "report.gave-up", id, reason: "it cannot be done so" }, x.cap(id));
+    await x.until(() => x.card(id).fault!.attempt === 2, "the second attempt");
+    x.put(x.dir, "ok", "");
+    await again(x, id, "Fixed another way.");
+    await x.until(() => !!x.heals.get(f)!.merged, "the merge");
+    expect(x.heals.get(f)!.merged!.fix).toBe("Fixed another way.");
+  }, 20_000);
+});
+
 describe("what counts as merged", () => {
   it("not a card the operator ended without its workflow: no ticket is closed for it", async () => {
     const x = world();
