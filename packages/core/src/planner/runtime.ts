@@ -529,9 +529,9 @@ export function createPlanner(deps: PlannerDeps) {
     if (crew?.operatorHold || now - (t.operatorPrompt?.at ?? -Infinity) < TALKING_MS) return;
     const idle = a?.activity === "idle";
     if (trim?.asked) {
-      const asked = t.messages.filter((m) => m.kind === "note" && m.state === "delivered").at(-1);
-      // The turn that read it is over. Settled for a moment, so that one that is only between two steps is not taken for that.
-      if (idle && a.at > (asked?.settledAt ?? 0) && now - a.at >= SETTLED_MS && internal.compactAsked(project, id, "work")) carryOut({ kind: "compact", project, task: id });
+      const got = t.messages.filter((m) => m.kind === "note" && m.state === "delivered").at(-1)?.settledAt ?? 0;
+      // The turn that read it is over, and stays over. It can end before the delivery is confirmed: then it is idle since before that.
+      if (idle && (a.at > got ? now - a.at >= SETTLED_MS : now - got >= SILENT_AFTER_MS) && internal.compactAsked(project, id, "work")) carryOut({ kind: "compact", project, task: id });
       return;
     }
     if (now - (measured.get(k) ?? -Infinity) < SIZE_EVERY_MS) return;
@@ -1480,6 +1480,8 @@ export function createPlanner(deps: PlannerDeps) {
       const parent = its && !hasEnded(its) ? its : undefined;
       if (!captainPaneAllows(deps.crewTier(a.project), a.event)) return true;
       const reported = ["task.blocked", "task.done", "task.review", "task.failed"].includes(a.event.type);
+      // t86: it ended its turn because squadrant asked for that, and is told to go on in a moment.
+      if (!reported && t.trim?.asked) return true;
       if (parent) {
         const asks = a.event.type === "task.blocked" && !a.event.permission;
         const how = asks ? `\n\nAnswer it with crew_send if you can. If it is the operator's decision, or you are not sure, pass it up: planner_do with action {"type":"report.pass-up","id":"${t.id}","note":"what you would choose"}, and ask the operator in your tab.` : "";

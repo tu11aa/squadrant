@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { ContextBudget, SquadrantConfig } from "@squadrant/shared";
+import type { ContextBudget, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
 import type { PluginOffer, PluginResult, PluginRoute, PluginTarget } from "../../plugin-control/types.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
@@ -341,6 +341,26 @@ describe("a session that grows over its limit while it builds (t86)", () => {
     expect(x.s.offered.at(-1)!.instructions).toMatch(/what is left, and the next step/);
     expect(x.delivered().slice(1)).toEqual([expect.stringMatching(/Your context was compacted\. Go on with t1/)]);
     expect(x.task().trim).toBeUndefined(); expect(x.task().nudge).toBeUndefined();
+  });
+  it("is compacted too when its turn was over before the delivery was confirmed", async () => {
+    const x = await building(360_000);
+    await x.tick(31_000); await x.tick(11_000);
+    x.s.activity[pane] = "idle"; x.s.at = x.s.now - 12_000;
+    await x.tick(30_000); expect(compacts(x)).toBe(0);
+    x.s.tokens = 30_000;
+    await x.tick(31_000); await x.settle();
+    expect(compacts(x)).toBe(1); expect(x.delivered().at(-1)).toMatch(/Go on with t1/);
+  });
+  it("a crew that ends its turn for this is no news for anybody", async () => {
+    const x = await building(260_000);
+    x.planner.holder("alpha", "t1", { role: "crew", name: "t1-big", side: "t1-big", crewTaskId: "c1", agent: "claude", sessionId: "s1", cwd: "/w/alpha/wt" });
+    x.s.activity["crew:c1"] = "busy";
+    const idle = () => x.planner.routeNotice({ project: "alpha", message: "CREW IDLE", record: { id: "c1", project: "alpha", name: "t1-big" } as TaskRecord, event: { type: "task.turn.completed", id: "c1", turnId: "1" } });
+    await x.tick(31_000); await x.tick(11_000);
+    expect(x.delivered().at(-1)).toContain(ASK); expect(x.task().trim!.asked).toBe(true);
+    expect(idle()).toBe(true); expect(x.s.operator.filter((l) => l.includes("CREW IDLE"))).toEqual([]);
+    x.planner.board(); x.s.activity["crew:c1"] = "idle"; x.s.at = x.s.now + 1; x.s.tokens = 30_000; await x.settle();
+    idle(); expect(x.s.operator.filter((l) => l.includes("CREW IDLE"))).toHaveLength(1);
   });
   it("under the limit, or with the budget switched off, nothing happens", async () => {
     const x = await building(349_000);
