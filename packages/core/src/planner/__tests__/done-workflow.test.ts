@@ -871,7 +871,7 @@ describe("the steps before review", () => {
   });
   it("a daemon that comes back runs the step again, and asks nobody", async () => {
     const x = setup("pre-done:\n  - name: One\n    run: echo x >> ../ran; test -f ../again || sleep 30\n"); await x.work(); await x.report();
-    await x.until(() => !!x.card().finishing?.steps[0].proc);
+    await x.until(() => !!x.card().finishing?.steps[0].proc && existsSync(join(x.dir, "ran")) && read(x, "ran") === "x\n");
     x.w.planner.stop();
     await new Promise((r) => setTimeout(r, 100));
     expect(x.card().finishing!.steps[0].state).toBe("running");
