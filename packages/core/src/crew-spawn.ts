@@ -95,6 +95,7 @@ import {
 } from "./crew-protocol.js";
 import { reapCrewChildren } from "./crew-lifecycle.js";
 import { boundedLaunchLine } from "./launch-line.js";
+import { isDeliveryUnknownError } from "./protocol.js";
 import { frameMessage, frameFirstTurn } from "./squadrant-message.js";
 
 const TEMPLATES_DIR = path.join(runtimeDir(), "templates");
@@ -1205,6 +1206,11 @@ export async function runCrewSend(
     onChannelLog?: (msg: string) => void;
     /** #1246: offer the framed text to the crew's in-session module; true when it took it. Tried for claude tasks before the pane. */
     pluginSubmit?: (target: { role: "crew"; taskId: string }, text: string, label: string) => Promise<boolean>;
+    /**
+     * t120: a codex crew runs in the daemon, and its pane (`crew attach`) only shows it. `say` resolves once codex
+     * accepted the text; `asks`: codex waits for an answer, and would read the text only after it.
+     */
+    codex?: { say(taskId: string, text: string): Promise<void>; asks(taskId: string): Promise<boolean> };
   },
   opts?: { force?: boolean }
 ): Promise<{ reopened: boolean; stateWarning?: string; delivery?: SendDelivery }> {
@@ -1220,9 +1226,6 @@ export async function runCrewSend(
   // #1098: the pane holds no agent (it exited), so nothing was typed; relaunching is the fix.
   const noAgentMessage = () =>
     `Message to crew '${name}' NOT delivered: no agent input box is visible in that pane (nothing was typed). Check 'squadrant crew read ${project} ${name}'; if the agent exited, close and respawn it.`;
-  if (deps.isBlockedByModal && (await deps.isBlockedByModal(crew))) {
-    throw new Error(blockedByModalMessage());
-  }
 
   let task: TaskRecord | undefined;
   let lookupError: string | undefined;
@@ -1233,6 +1236,12 @@ export async function runCrewSend(
     // Crews without a daemon or offline daemon still receive the sent message,
     // but the caller is told (#1124: it used to report a plain success).
     lookupError = (e as Error).message;
+  }
+
+  const codex = task?.provider === "codex" ? deps.codex : undefined;
+  // What a codex crew's pane shows is output, never a dialog.
+  if (!codex && deps.isBlockedByModal && (await deps.isBlockedByModal(crew))) {
+    throw new Error(blockedByModalMessage());
   }
 
   if (task && task.operatorHold && !opts?.force) {
@@ -1261,6 +1270,19 @@ export async function runCrewSend(
       `Crew '${name}' already confirmed receipt of this task — its first turn was delivered and is not being re-sent to avoid running it twice. ` +
         `If you have new instructions, send different text.`,
     );
+  }
+
+  // Before the task's state changes: codex would hold the message, and the record would no longer show the block.
+  if (codex && task) {
+    const asks = await codex.asks(task.id).catch((e: Error) => {
+      throw new Error(`Message to crew '${name}' NOT delivered: the daemon could not be asked about it (${e.message}).`);
+    });
+    if (asks) {
+      throw new Error(
+        `Crew '${name}' waits for an answer (an approval or a question of codex) — message NOT delivered, because codex would read it only after that. ` +
+          `Answer it in the crew's tab first; 'squadrant crew read ${project} ${name}' shows it.`,
+      );
+    }
   }
 
   // Best-effort attention-state handling before delivering the captain's answer.
@@ -1300,6 +1322,19 @@ export async function runCrewSend(
     { from: `captain:${project}`, project, kind: "crew.send", task: task?.id.slice(0, 8) },
     message,
   );
+  if (codex && task) {
+    try {
+      await codex.say(task.id, framed);
+    } catch (e) {
+      const why = (e as Error).message;
+      throw new Error(
+        isDeliveryUnknownError(e)
+          ? `Codex did not confirm the message to crew '${name}' (${why}). It may have arrived: look with 'squadrant crew read ${project} ${name}' before you send it again.`
+          : `Message to crew '${name}' NOT delivered: ${why}`,
+      );
+    }
+    return { reopened, ...(stateWarning ? { stateWarning } : {}) };
+  }
   const deliver: (pane: PaneRef, msg: string) => Promise<{ delivered: boolean; blockedByModal?: boolean; reason?: "no-agent" }> =
     deps.sendToPane ?? ((pane, msg) => runtime.sendToPane(pane, msg).then(() => ({ delivered: true })));
 
@@ -1312,7 +1347,7 @@ export async function runCrewSend(
   //   on      the channel leads; the pane becomes the fallback
   const agent = task?.provider;
   const channel = agent ? deps.controlChannels?.find((c) => c.agent === agent) : undefined;
-  // No channel for this provider (codex, gemini, …) ⇒ off, regardless of config.
+  // No channel for this provider (gemini, …) ⇒ off, regardless of config.
   // The flag cannot opt an agent in that has no implementation.
   const mode: ControlChannelMode =
     channel && agent && deps.controlChannelMode ? deps.controlChannelMode(agent) : "off";

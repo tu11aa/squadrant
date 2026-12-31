@@ -65,6 +65,14 @@ export function createServer(
         await ctx.codexDriver.close(msg.taskId).catch((e: unknown) => log(`codex close err: ${e}`));
         return { ok: true };
       }
+      // t120: `crew send` to a codex crew, for the same reason: its pane has no box to type in.
+      if (msg.kind === "codex-say" || msg.kind === "codex-asks") {
+        if (typeof msg.taskId !== "string" || !msg.taskId) throw new Error(`${msg.kind}: 'taskId' must be a non-empty text`);
+        if (msg.kind === "codex-asks") return { asks: ctx.codexDriver.asks(msg.taskId) };
+        if (typeof msg.text !== "string" || !msg.text) throw new Error("codex-say: 'text' must be a non-empty text");
+        await tabs.say(msg.taskId, msg.text);
+        return { taken: true };
+      }
       // #77 service-health surface: per-component liveness for the queried project (or all).
       if (msg.kind === "health") {
         return buildHealth(msg.project as string | undefined);

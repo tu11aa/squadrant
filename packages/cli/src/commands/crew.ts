@@ -256,6 +256,13 @@ export async function runCrewResume(
 export const crewResumedLine = (r: { title: string; surfaceId: string; task: TaskRecord; state: string }): string =>
   `✔ Crew '${r.title}' resumed (${r.surfaceId}) — task ${r.task.id.slice(0, 8)} reopened to ${r.state}`;
 
+/** t120: a request about a codex crew. An older daemon has none of them: reduce.ts's exact text. */
+async function codexCall(req: { kind: "codex-asks" | "codex-say"; taskId: string; text?: string }, opts?: { timeoutMs: number }): Promise<unknown> {
+  return squadrantdCall(req, opts).catch((e: Error) => {
+    throw e.message === "unhandled request kind" ? new Error("the daemon that runs is older and cannot pass a message to codex; restart it with 'squadrant heal daemon'") : e;
+  });
+}
+
 export async function runCrewSend(project: string, name: string, message: string, opts?: { force?: boolean }): Promise<{ reopened: boolean; stateWarning?: string; delivery?: SendDelivery }> {
   // #1051: a compact queued/running on this crew goes first; the message lands after it.
   await waitForCrewCompact(project, name, { call: squadrantdCall, log: (m) => console.error(chalk.dim(m)) });
@@ -309,6 +316,11 @@ export async function runCrewSend(project: string, name: string, message: string
       controlChannelMode: (agent) => resolveControlChannelMode(cfg.defaults.controlChannel, agent),
       onChannelLog: (m) => console.error(chalk.dim(m)),
       pluginSubmit: (target, text, label) => pluginSubmitOrType(squadrantdCall, target, text, label),
+      codex: {
+        asks: async (taskId) => ((await codexCall({ kind: "codex-asks", taskId })) as { asks: boolean }).asks,
+        // Codex may have to start and attach the crew's thread first.
+        say: async (taskId, text) => { await codexCall({ kind: "codex-say", taskId, text }, { timeoutMs: 30_000 }); },
+      },
     }, opts);
     await noteCaptainSent(project, name, message, sentAt);
     return sent;

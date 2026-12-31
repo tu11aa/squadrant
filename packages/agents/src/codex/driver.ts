@@ -194,6 +194,11 @@ export class CodexInteractiveDriver {
     this.client?.kill();
   }
 
+  /** Codex waits for an answer: it takes a message, but reads it only once that is given. */
+  asks(taskId: string): boolean {
+    return this.serverRequestByTask.has(taskId);
+  }
+
   /** `requestId`: the one of the question that was answered; any other than the open one is refused. */
   async answer(taskId: string, payload: unknown, requestId?: number): Promise<void> {
     const rec = this.serverRequestByTask.get(taskId);
@@ -257,6 +262,8 @@ export class CodexInteractiveDriver {
     const tid = n.params?.threadId ?? n.params?.thread_id;
     const taskId = tid ? this.taskByThread.get(tid) : undefined;
     if (!taskId) return; // status-line only
+    // Answered, or taken back because the turn was interrupted. Codex's own id: a newer question stays open.
+    if (n.method === "serverRequest/resolved" && this.serverRequestByTask.get(taskId)?.id === n.params?.requestId) this.serverRequestByTask.delete(taskId);
     const ev = normalizeAppServerNotification(taskId, n);
     if (ev) this.deps.emit(ev);
   }
