@@ -625,7 +625,7 @@ describe("the steps before review", () => {
     const x = setup(ROUNDS); await x.work();
     await x.act({ type: "goal.create", text: "Be quick", horizon: "week" }); await x.act({ type: "task.link", id: "t1", goal: "g1" });
     await x.act({ type: "task.create", title: "Other work on src/slow.ts" });
-    await round(x, { found: [bug("it is slow\nwith many rows", { where: "src/slow.ts:3", check: "time it" })] });
+    await round(x, { found: [bug("it is slow.\nWith many rows", { where: "src/slow.ts:3", check: "time it" })] });
     for (let i = 0; i < 2; i++) await round(x, { earlier: still("F1") });
     expect(x.card("t3")).toBeUndefined();
     await round(x, { earlier: still("F1") });
@@ -633,7 +633,7 @@ describe("the steps before review", () => {
     const c = x.card("t3");
     expect(c).toMatchObject({ title: "Follow-up of t1: it is slow", stage: "backlog", followUp: { of: "t1", goal: "g1" }, related: ["t1"], createdBy: { role: "daemon" } });
     expect(c.goal).toBeUndefined();
-    for (const s of ["with many rows", "src/slow.ts:3", "How to check: time it", "still there", "tried 3 times", "review-4.md", 'goal g1 "Be quick"', '- t2 "Other work on src/slow.ts"']) expect(c.text).toContain(s);
+    for (const s of ["With many rows", "src/slow.ts:3", "How to check: time it", "still there", "tried 3 times", "review-4.md", 'goal g1 "Be quick"', '- t2 "Other work on src/slow.ts"']) expect(c.text).toContain(s);
     expect(x.card().related).toEqual(["t3"]);
     expect(x.card().rounds!.findings[0]).toMatchObject({ state: "follow-up", card: "t3", tries: 3 });
     expect(x.events()).toContain("workflow.step: Review 4: 1 follow-up (t3)");

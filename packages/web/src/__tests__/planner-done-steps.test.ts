@@ -214,7 +214,7 @@ describe("what a review found (t86)", () => {
     const h = page(card(sent)).column("progress");
     expect(h).toContain("Review 2 of 5 sent it back");
     expect(h).toMatch(/blocker<\/span> <b>F1<\/b>[^]*loses &lt;rows&gt;[^]*try 2 of 3/);
-    expect(h).toContain("and 1 more"); expect(h).not.toContain("slow F4");
+    expect(h).toContain(">a.ts:3 +1</code>"); expect(h).toContain("and 1 more"); expect(h).not.toContain("slow F4");
     expect(h).toContain('href="doc/alpha/t1/file-0"'); expect(h).toContain("was told and works on it");
     expect(h).not.toMatch(/failure \d of 3/);
   });

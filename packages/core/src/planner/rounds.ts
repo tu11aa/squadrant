@@ -165,7 +165,7 @@ export const openSays = (r: Round): string => {
 export const listSays = (l: PlannerFinding[]): string => l.map(findingSays).join("\n\n");
 
 /** A follow-up card for a finding: what the first line says is its title. */
-export const followUpTitle = (of: string, f: PlannerFinding): string => `Follow-up of ${of}: ${cutLine(f.what.split("\n")[0], 90)}`;
+export const followUpTitle = (of: string, f: PlannerFinding): string => `Follow-up of ${of}: ${cutLine(f.what.split("\n")[0], 90).replace(/[.:;,]+$/, "")}`;
 export const followUpText = (r: PlannerRounds, f: PlannerFinding): string => [
   `${f.where ? `Where: ${f.where}\n\n` : ""}${f.what}`,
   ...(f.check ? [`How to check: ${f.check}`] : []), ...(f.says ? [`The last word of the review: ${f.says}`] : []),
