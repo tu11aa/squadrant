@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,7 +10,7 @@ import type { PrFacts } from "../finish-check.js";
 import type { FoundSaid, RoundSaid } from "../rounds.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { statusText, taskText } from "../status-text.js";
-import { applyKeptReports, keepCrewReport } from "../../crew-signal.js";
+import { applyKeptReports, endsAfterKeptReports, keepCrewReport } from "../../crew-signal.js";
 import { crewRecord, OP, WED } from "./helpers.js";
 
 /** A daemon's planner on a real repo with a worktree per task; steps are real commands. Only sessions and GitHub are played. */
@@ -117,7 +117,12 @@ describe("a crew's signal that was kept", () => {
         return x.s.crews.c1;
       }) as never, x.w.planner.checkKept, (m) => log.push(m));
     };
-    return { x, wt, apply, log };
+    /** The pid floor finds the crew's process dead. */
+    const gone = endsAfterKeptReports(root, async () => {
+      x.s.activity["crew:c1"] = "gone";
+      if (x.s.crews.c1.state === "working") x.s.crews.c1 = { ...x.s.crews.c1, state: "cancelled" };
+    }, () => {});
+    return { x, wt, root, apply, log, gone: () => gone({ kind: "event", event: { type: "task.session.ended", id: "c1", source: "pid-floor" } } as { kind: string }) };
   }
   const redo = (x: ReturnType<typeof setup>) => x.card().messages.filter((m) => m.kind === "redo");
 
@@ -163,6 +168,39 @@ describe("a crew's signal that was kept", () => {
     await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("No live check")));
     expect(redo(x)).toMatchObject([{ state: "delivered" }]);
     expect(x.s.calls.filter((c) => c.startsWith("resume"))).toHaveLength(1);
+  });
+  it("counts, or is refused with a message, also when the crew's process is found dead during the look at its work", async () => {
+    const good = join(mkdtempSync(join(tmpdir(), "kept-pr-")), "pr.md");
+    writeFileSync(good, "fix: it\n\nWhy.\n");
+    const ok = await kept("done", { noLiveCheck: "a test", prText: good });
+    await Promise.all([ok.apply(), ok.gone()]);
+    expect(ok.x.card()).toMatchObject({ column: "waiting", finished: { check: { noLiveCheck: "a test" } } });
+
+    const bad = await kept("done", {});
+    await Promise.all([bad.apply(), bad.gone()]);
+    expect(redo(bad.x)).toHaveLength(1);
+    await bad.x.until(() => bad.x.s.calls.some((c) => c.startsWith("resume t1") && c.includes("No live check")));
+  });
+  it("opens nothing while other kept signals are still looked at", async () => {
+    const { x, root, apply } = await kept("done", {});
+    x.s.activity["crew:c1"] = "ended"; x.s.crews.c1 = { ...x.s.crews.c1 };
+    await apply();
+    x.s.crews.c1 = { ...x.s.crews.c1, state: "cancelled" };
+    keepCrewReport(root, { project: "alpha", at: x.s.now, taskId: "other", signal: "done" });
+    await x.tick(); await x.tick();
+    expect(x.s.calls.filter((c) => c.startsWith("resume"))).toEqual([]);
+    rmSync(join(root, "_crew-inbox"), { recursive: true });
+    await x.until(() => x.s.calls.some((c) => c.startsWith("resume t1")));
+  });
+  it("sends no message for a refused signal when the crew signalled again after it", async () => {
+    const good = join(mkdtempSync(join(tmpdir(), "kept-pr-")), "pr.md");
+    writeFileSync(good, "fix: it\n\nWhy.\n");
+    const { x, root, apply, log } = await kept("done", {});
+    keepCrewReport(root, { project: "alpha", at: x.s.now + 1, taskId: "c1", signal: "done", message: "with text", noLiveCheck: "a test", prText: good });
+    await apply();
+    expect(log).toEqual([expect.stringContaining("No live check")]);
+    expect(x.card()).toMatchObject({ column: "waiting", finished: { note: "with text" } });
+    expect(redo(x)).toEqual([]);
   });
   it("does not open the session of a card that was put aside; the message waits on the card", async () => {
     const { x, apply } = await kept("done", {});

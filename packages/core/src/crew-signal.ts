@@ -166,25 +166,29 @@ export function keepCrewReport(root: string, report: KeptReport): void {
   writeFileAtomicSync(join(keptDir(root), `${report.at}-${process.pid}-${String(keptN++).padStart(4, "0")}.json`), JSON.stringify(report));
 }
 
-/** Is a report still waiting to be applied, or being looked at right now? */
-export const keptReportsWait = (root: string): boolean => readKept(root).length > 0;
+/** Is a report, of this crew if one is named, still waiting to be applied, or being looked at right now? */
+export const keptReportsWait = (root: string, taskId?: string): boolean => readKept(root).some((k) => !taskId || k.report.taskId === taskId);
 
+const finishes = (r: KeptReport) => r.signal === "done" || r.signal === "review";
 let applying: Promise<void> | undefined;
+/** Called after each report, and with `true` when the run is over. */
+const onApplied = new Set<(over: boolean) => void>();
 
 /**
  * The daemon applies what was kept, oldest first. A signal goes through the same checks as a live one: `check` looks at
- * the work of a done or review before it counts, and throws what is missing. Its file stays until that is over.
+ * the work of a done or review before it counts, and throws what is missing; `again` when the same crew said it once
+ * more after that. Its file stays until that is over.
  */
-export function applyKeptReports(root: string, handle: (req: never) => Promise<unknown>, check: (report: KeptReport) => Promise<void>, log: (m: string) => void): Promise<void> | undefined {
+export function applyKeptReports(root: string, handle: (req: never) => Promise<unknown>, check: (report: KeptReport, again: boolean) => Promise<void>, log: (m: string) => void): Promise<void> | undefined {
   const call = handle as (req: unknown) => Promise<unknown>;
   if (applying) return applying;
-  const kept = readKept(root);
-  if (!kept.length) return undefined; // nothing to wait for
+  if (!keptReportsWait(root)) return undefined; // nothing to wait for
   return (applying = (async () => {
-    for (const { file, report } of kept) {
+    for (let kept = readKept(root); kept.length; kept = readKept(root)) {
+      const { file, report } = kept[0];
       try {
         const { at, signal, ...o } = report;
-        if (signal === "done" || signal === "review") await check(report);
+        if (finishes(report)) await check(report, kept.slice(1).some((k) => k.report.taskId === report.taskId && finishes(k.report)));
         await runCrewSignal(signal, { ...o, idempotencyKey: o.idempotencyKey ?? basename(file), writeResult: defaultWriteResult }, {
           call: (req) => call((req as { kind: string }).kind === "event" ? { ...(req as object), at } : req),
         });
@@ -192,8 +196,27 @@ export function applyKeptReports(root: string, handle: (req: never) => Promise<u
         log(`kept ${report.signal} of ${report.project} was not applied: ${(e as Error).message}`);
       }
       rmSync(file, { force: true });
+      for (const tell of [...onApplied]) tell(false);
     }
-  })().finally(() => { applying = undefined; }));
+  })().finally(() => { applying = undefined; for (const tell of [...onApplied]) tell(true); }));
+}
+
+/**
+ * What a crew said counts before the end of its session. Looking at its work takes seconds, and meanwhile the pid floor
+ * or a hook may report that end, which would end the crew's record: it waits until that crew's kept reports are applied.
+ */
+export function endsAfterKeptReports<Q extends { kind: string }, R>(root: string, handle: (req: Q) => Promise<R>, apply: () => unknown): (req: Q) => Promise<R> {
+  return async (req) => {
+    const event = req.kind === "event" ? (req as { event?: { type?: string; id?: string } }).event : undefined;
+    if (event?.type === "task.session.ended" && event.id && keptReportsWait(root, event.id)) {
+      await new Promise<void>((go) => {
+        const tell = (over: boolean) => { if (over || !keptReportsWait(root, event.id)) { onApplied.delete(tell); go(); } };
+        onApplied.add(tell);
+        apply();
+      });
+    }
+    return handle(req);
+  };
 }
 
 export async function runCrewSignal(

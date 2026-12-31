@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskRecord } from "@squadrant/shared";
-import { runCrewSignal, performCrewSignal, applyKeptReports, keptReportsWait, type KeptReport } from "../crew-signal.js";
+import { runCrewSignal, performCrewSignal, applyKeptReports, endsAfterKeptReports, keptReportsWait, type KeptReport } from "../crew-signal.js";
 import { createDaemon } from "../daemon/reduce.js";
 import { createStore } from "../store.js";
 import { readUndelivered } from "../mailbox.js";
@@ -23,8 +23,12 @@ function daemon(state?: TaskRecord["state"]) {
   const told: string[] = [];
   const d = createDaemon({ store, now: () => 9_000_000_000_000, notify: ({ message }) => { told.push(message); } });
   const log: string[] = [];
-  return { store, told, log, apply: (check: (r: KeptReport) => Promise<void> = async () => {}) => applyKeptReports(root, (req) => d.handle(req as never), check, (m) => log.push(m)) };
+  const apply = (check: (r: KeptReport, again: boolean) => Promise<void> = async () => {}) => applyKeptReports(root, (req) => d.handle(req as never), check, (m) => log.push(m));
+  /** The pid floor found the process of a crew dead, as the daemon takes it in. */
+  const gone = (id = "t1", start: () => unknown = () => {}) => endsAfterKeptReports(root, d.handle.bind(d), start)({ kind: "event", project: "p", event: { type: "task.session.ended", id, source: "pid-floor" } });
+  return { store, told, log, apply, gone };
 }
+const pause = () => new Promise((r) => setTimeout(r, 5));
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "kept-"));
@@ -95,6 +99,62 @@ describe("a signal without a daemon", () => {
     expect(x.log).toEqual([expect.stringContaining("No live check.")]);
     expect(readdirSync(join(root, "_crew-inbox"))).toEqual([]);
     expect(keptReportsWait(root)).toBe(false);
+  });
+
+  it("the end of the crew's session, found while its work is looked at, counts after what it said", async () => {
+    for (const [passes, state] of [[true, "done"], [false, "cancelled"]] as const) {
+      await runCrewSignal("done", { ...who, message: "built" }, { call: down });
+      const x = daemon();
+      let decide!: () => void;
+      const run = x.apply(() => new Promise((ok, no) => { decide = () => (passes ? ok() : no(new Error("No live check."))); }));
+      const end = x.gone();
+      await pause();
+      expect(x.store.get("p", "t1")!.state).toBe("working");
+      decide();
+      await Promise.all([run, end]);
+      expect(x.store.get("p", "t1")!.state).toBe(state);
+      expect(x.told.filter((m) => m.includes("DONE"))).toHaveLength(passes ? 1 : 0);
+    }
+  });
+
+  it("also of a crew whose report stands behind another one, and it waits no longer than for its own", async () => {
+    const all: Record<string, () => void> = {};
+    for (const taskId of ["t1", "t2", "t3"]) { await runCrewSignal("done", { ...who, taskId, message: "built" }, { call: down }); await pause(); }
+    const x = daemon();
+    for (const id of ["t2", "t3"]) x.store.put({ ...record(), id });
+    const run = x.apply((r) => new Promise((ok) => { all[r.taskId] = ok; }));
+    const ends = [x.gone("t2"), x.gone("t3")];
+    all.t1(); await pause();
+    expect(x.store.get("p", "t2")!.state).toBe("working");
+    all.t2();
+    expect(await ends[0]).toMatchObject({ id: "t2", state: "done" });
+    expect(x.store.get("p", "t3")!.state).toBe("working");
+    all.t3(); await pause();
+    await Promise.all([run, ends[1]]);
+    expect(x.store.get("p", "t3")!.state).toBe("done");
+  });
+
+  it("the end of a session has a kept report applied when nothing else does, and one without a report does not wait", async () => {
+    await runCrewSignal("done", { ...who, message: "built" }, { call: down });
+    const x = daemon();
+    x.store.put({ ...record(), id: "t2" });
+    expect(await x.gone("t2", () => { throw new Error("must not start"); })).toMatchObject({ state: "cancelled" });
+    expect(await x.gone("t1", () => x.apply())).toMatchObject({ state: "done" });
+  });
+
+  it("a report kept while others are applied is taken along, and a done said twice is known as such", async () => {
+    await runCrewSignal("done", { ...who, message: "one" }, { call: down });
+    await pause();
+    await runCrewSignal("done", { ...who, message: "two" }, { call: down });
+    const x = daemon();
+    const seen: unknown[] = [];
+    await x.apply(async (r, again) => {
+      seen.push([r.message, again]);
+      if (r.message === "two") { await pause(); await runCrewSignal("done", { ...who, message: "three" }, { call: down }); }
+      if (r.message !== "three") throw new Error("not yet");
+    });
+    expect(seen).toEqual([["one", true], ["two", false], ["three", false]]);
+    expect(x.store.get("p", "t1")!.state).toBe("done");
   });
 
   it("blocked and failed are not looked at", async () => {

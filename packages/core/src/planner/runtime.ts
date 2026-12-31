@@ -173,9 +173,9 @@ const MODULE_WAIT_MS = 60_000;
 /** #1325: a reopening that fails is tried again after 5, 10 and 20 s. */
 const REOPEN_AGAIN_MS = 5_000;
 const REOPEN_AGAIN = 3;
-/** A message with this reason was dropped only because nobody was there: a start sends it after all. */
 /** How long the daemon may take to note everywhere that a session is gone. */
 const END_NOTED_MS = 60_000;
+/** A message with this reason was dropped only because nobody was there: a start sends it after all. */
 const SESSION_CLOSED = "its session is closed; it gets this when it is resumed";
 const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
 const KEEP_FOR: Record<NonNullable<PlannerOp["for"]>, string> = {
@@ -675,6 +675,8 @@ export function createPlanner(deps: PlannerDeps) {
       if (step?.state === "running") return;
       if (m.opens && !t.op && t.stage !== "backlog" && !hasEnded(t)) {
         // After a restart its tab and its process are found gone one after the other, and either ends the crew's record: also one that was opened again in between.
+        // The look at the tabs comes after the last kept report, so nothing is opened before that.
+        if (keptReportsWait(deps.stateRoot)) return;
         const { crew, activity } = factsOf(t);
         const noted = (!crew || TERMINAL_STATES.has(crew.state)) && (!activity || activity.activity === "ended" || activity.activity === "gone");
         if (!noted && now - m.at < END_NOTED_MS) return;
@@ -1563,9 +1565,10 @@ export function createPlanner(deps: PlannerDeps) {
   }
   /**
    * The same look at a done or review that was kept while the daemon was down. Its crew was told not to signal again and
-   * has ended its turn, so what is missing goes to its session as a message.
+   * has ended its turn, so what is missing goes to its session as a message, unless it signalled `again` after this: then
+   * that one decides.
    */
-  async function checkKept(r: KeptReport): Promise<void> {
+  async function checkKept(r: KeptReport, again = false): Promise<void> {
     // A crew whose own record has ended: its signal is refused for that, and the captain gets the text.
     const rec = deps.crew(r.project, r.taskId);
     if (rec && TERMINAL_STATES.has(rec.state)) return;
@@ -1573,7 +1576,7 @@ export function createPlanner(deps: PlannerDeps) {
     try { await checkCrew(r.project, r.taskId, { liveCheck, noLiveCheck, prText, worktree }); }
     catch (e) {
       const t = heldBy(r.project, { crewTaskId: r.taskId });
-      if (t) {
+      if (t && !again) {
         const missing = e instanceof NotFinished ? e.missing.map((m) => `- ${m}`).join("\n") : (e as Error).message;
         internal.post(t.project, t.id, "redo", "daemon", `You signalled ${r.signal} for ${t.id} while the daemon was down. The local gate has looked at the work now, and the signal does not count yet:\n${missing}\n\nSolve this in your worktree, then signal again.`, { opens: true });
       }
