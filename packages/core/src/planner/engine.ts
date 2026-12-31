@@ -707,7 +707,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     };
     const mustRun = () => { if (t.stage !== "planning" && t.stage !== "progress") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}`); };
 
-    // A compact that failed is on the card until the captain reports again.
+    // A compact that failed is on the card until the captain reports again, or is seen at work (t112).
     if (a.type.startsWith("report.") && a.type !== "report.pass-up" && t.op?.what === "compact" && t.op.failed) delete t.op;
 
     switch (a.type) {
@@ -2099,6 +2099,8 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
     /** t86: it did something else meanwhile (it asked, reported or was closed), so nobody has to tell it to go on; or it is small again. It is measured from the start. */
     trimOff(project: string, id: string): void { change(project, id, (t) => { if (t.trim) { delete t.trim; store.put(t); } }); },
+    /** t112: the session went on working after a compact that failed. The card drops the notice; the history has the line. */
+    compactPassed(project: string, id: string): void { change(project, id, (t) => { if (t.op?.what === "compact" && t.op.failed) { delete t.op; store.put(t); } }); },
     /** #1320: the compact is over. Only now what waited for it may arrive. */
     compactOver(project: string, id: string, failed?: string): void {
       change(project, id, (t) => {
