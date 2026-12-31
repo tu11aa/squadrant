@@ -19,6 +19,7 @@ A goal should be able to finish with known open bugs, also be released with them
 | **Moving one into a reached goal opens the goal,** and takes it out of the run | a refusal, or a run that begins again because of one click |
 | **The live check of the whole goal is made again** by the rule that exists: there is work that ended after it | a rule of its own |
 | **The pull request says what was left,** place and words. The reviewer is told that strangers read it | a card number that nobody outside can open |
+| **The daemon looks at those words itself,** with the check that a fix of Patrol's has to pass, on every card; what names something private is only counted | the sentence to the reviewer alone, or a push that stops for words the session did not write |
 
 ## Not here
 

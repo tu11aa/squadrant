@@ -1386,10 +1386,10 @@ export function createPlannerEngine(deps: EngineDeps) {
     const other = !into.parent && goal && into.goal && into.goal !== goal.id ? ` It keeps its own goal; ${from.id} belonged to "${goal.text}".` : "";
     const joins = !into.parent && !into.goal && goal?.state === "open" ? goal : undefined;
     if (joins) { into.goal = joins.id; if (from.step) into.step = from.step; }
-    // t87: it takes the place of the follow-up; one with a goal of its own is decided.
+    // t87: it takes the place of the follow-up; one with a goal of its own is decided, and the card it came from is none of itself.
     const cards = store.list(from.project);
     const left = !into.goal && !from.goal && !followUpOf(into, cards) ? followUpOf(from, cards) : undefined;
-    if (left) into.followUp = { of: left.of, ...(left.goal ? { goal: left.goal } : {}) };
+    if (left && left.of !== into.id) into.followUp = { of: left.of, ...(left.goal ? { goal: left.goal } : {}) };
 
     let told = "";
     if (atWork(into) && !itself(into, by)) {

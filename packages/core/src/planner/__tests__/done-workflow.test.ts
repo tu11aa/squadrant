@@ -648,6 +648,25 @@ describe("the steps before review", () => {
     expect(read(x, "pushed")).toMatch(/\n\n## Known and left open\n\n[^\n]*\n\n- src\/slow\.ts:3: it is slow\. See ~\/x\n$/);
     expect(read(x, "pushed")).not.toMatch(/t2/);
   });
+  it("what it left open that names something private is counted there and not described (t87)", async () => {
+    const x = setup(ROUNDS.replace("echo push >> ../pushed", "cat $SQUADRANT_PR_BODY >> ../pushed")); await x.work();
+    await round(x, { found: [bug("ada@corp.io gets no mail"), bug("it is slow"), bug("sends ghp_abcdefghijklmnopqrstuvwxyz0123456789")] });
+    for (let i = 0; i < 3; i++) await round(x, { earlier: still("F1", "F2", "F3") });
+    expect(read(x, "pushed")).toMatch(/not fixed here:\n\n- f:1: it is slow\n- 2 more, not described here\n$/);
+  });
+  it("what was solved since is not in it any more: its card is done, or merged back (t87)", async () => {
+    const x = setup(ROUNDS.replace("echo push >> ../pushed", "cat $SQUADRANT_PR_BODY > ../pushed")); await x.work();
+    await round(x, { found: [bug("one"), bug("two"), bug("three")] });
+    for (let i = 0; i < 3; i++) await round(x, { earlier: still("F1", "F2", "F3") });
+    expect(read(x, "pushed")).toMatch(/one\n- f:1: two\n- f:1: three\n$/);
+    const card = (id: string) => x.card().rounds!.findings.find((f) => f.id === id)!.card!;
+    await x.act({ type: "task.done", id: card("F1"), noWorkflow: true });
+    await x.act({ type: "task.merge", id: card("F2"), into: "t1" });
+    expect(x.card().followUp).toBeUndefined(); // not one of itself
+    await x.act({ type: "task.redo", id: "t1" });
+    await round(x, {});
+    expect(read(x, "pushed")).toMatch(/not fixed here:\n\n- f:1: three\n$/);
+  });
   it("other places of one finding share its card while nobody started it (t86)", async () => {
     const x = setup(ROUNDS); await x.work();
     await round(x, { found: [bug("swallowed")] });

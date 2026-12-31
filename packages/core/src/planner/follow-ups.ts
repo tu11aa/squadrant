@@ -1,7 +1,7 @@
 // t87: what the work of a goal left open: a bug that a review could not get fixed, or a defect that the live check of
 // the whole goal filed. It is computed from the card it came from, never kept as a list, and holds nothing up: only the
 // operator leaves it, moves it into the goal or drops it.
-import { hasEnded, type PlannerFollowUp, type PlannerGoal, type PlannerRounds, type PlannerTask } from "@squadrant/shared";
+import { hasEnded, type PlannerFollowUp, type PlannerGoal, type PlannerTask } from "@squadrant/shared";
 
 const find = (tasks: PlannerTask[], t: PlannerTask, id: string | undefined) => (id ? tasks.find((x) => x.project === t.project && x.id === id) : undefined);
 
@@ -31,9 +31,19 @@ export const staysOpen = (list: PlannerFollowUp[] | undefined, project: string):
 export const countOpen = (list: PlannerFollowUp[] | undefined): string => (list?.length ? `${count(list.length)} open` : "");
 export const listed = (list: PlannerFollowUp[], project: string): string => `${count(list.length)}: ${list.map((f) => followUpRef(f, project)).join(", ")}`;
 
-/** For the text of a pull request, which strangers read: place and words of what its reviews left, no card and no home folder. */
-export function knownOpen(r: PlannerRounds | undefined): string {
-  const left = (r?.findings ?? []).filter((f) => f.state === "follow-up");
+/** Solved since: the card of a finding is done, or was merged back into the card the finding is about. */
+function solved(card: string | undefined, t: PlannerTask, tasks: PlannerTask[]): boolean {
+  let c = find(tasks, t, card);
+  for (let i = 0; c?.mergedInto && c.id !== t.id && i < tasks.length; i++) c = find(tasks, t, c.mergedInto);
+  return !!c && (c.id === t.id || c.stage === "done");
+}
+/**
+ * For the text of a pull request, which strangers read: place and words of what its reviews left, no card and no home
+ * folder. Nobody reads this again before it is pushed, so the words of one that names something private stay out.
+ */
+export function knownOpen(t: PlannerTask, tasks: PlannerTask[], isPrivate: (text: string) => boolean): string {
   const plain = (s: string) => s.replace(/\/(?:Users|home)\/[^/\s]+/g, "~").replace(/\s+/g, " ").trim();
-  return left.length ? ["## Known and left open", "", "The review found these, and they are not fixed here:", "", ...left.map((f) => `- ${f.where ? `${plain(f.where)}: ` : ""}${plain(f.what)}`)].join("\n") : "";
+  const left = (t.rounds?.findings ?? []).filter((f) => f.state === "follow-up" && !solved(f.card, t, tasks)).map((f) => `${f.where ? `${plain(f.where)}: ` : ""}${plain(f.what)}`);
+  const said = left.filter((x) => !isPrivate(x)), kept = left.length - said.length;
+  return left.length ? ["## Known and left open", "", "The review found these, and they are not fixed here:", "", ...said.map((x) => `- ${x}`), ...(kept ? [`- ${kept}${said.length ? " more" : ""}, not described here`] : [])].join("\n") : "";
 }
