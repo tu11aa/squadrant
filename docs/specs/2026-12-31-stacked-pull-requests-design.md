@@ -14,8 +14,8 @@ Nine throwaway pull requests with `gh stack` 0.2.1, before anything was built:
 |---|---|
 | Does `gh stack link` keep drafts and set the base? | Yes, and running it twice is safe |
 | Can the lower one go in when its fix was merged up, not rebased? | Yes, with a merge commit and with a squash |
-| What happens to the upper one then? | It points at the base. GitHub rebases and force-pushes a branch that has no merge in it; one with a merge in it stays as it is |
-| After a squash? | The upper one conflicts and shows the lower one's changes again, until it merged the commit before the squash and then the squash with `-s ours` |
+| What happens to the upper one then? | It points at the base. When its rebase has no conflict, GitHub also rebases the branch and pushes it by force; else it stays as it is |
+| After a squash that GitHub could not rebase over? | The upper one conflicts and shows the lower one's changes again, until it merged the commit before the squash and then the squash with `-s ours` |
 | `gh pr merge` in a stack? | Refused; the button or `gh stack merge` |
 
 ## Decisions
