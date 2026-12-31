@@ -41,13 +41,14 @@ function setup() {
   const tick = async (ms = 1000) => { s.now += ms; planner.tick(); await flush(); };
   const act = async (a: object, by: object = OP) => { s.now += 1000; const r = planner.act("alpha", a, by); await flush(); return r; };
   const patrol = () => planner.board().patrol?.alpha;
-  /** A captain that holds a card and ended its turn. */
+  /** A captain that holds a card and whose turn died on an API error: only Patrol asks such a session. */
   const card = async (title = "Login") => {
     const { task } = await act({ type: "task.create", title, start: true, difficulty: "hard" });
     const id = task!.id;
     planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: `s-${id}` });
     s.activity[taskPaneKey("alpha", id)] = "idle";
     planner.prompted("alpha", { task: id, text: "📨 daemon → side.open" });
+    planner.turnFailed(taskPaneKey("alpha", id), "529");
     return id;
   };
   const told = () => s.commander.filter((t) => t.startsWith("Patrol"));

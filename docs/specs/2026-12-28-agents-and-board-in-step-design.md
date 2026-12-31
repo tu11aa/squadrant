@@ -81,7 +81,7 @@ A finished report, or a crew's done signal, is refused while the mark is set and
 |---|---|---|
 | Waiting for you (finished, plan, stopped step) | works on the operator's words | section 1 |
 | Waiting for you | works without the operator (a background task ended, a daemon message) | The card waits. Done checks the commit before each step |
-| In progress | ended its turn without a report | Asked once, then "silent" for a captain. For crews see "Not here" |
+| In progress | ended its turn without a report | Asked once, then "silent" for a captain. For crews the same (built since: t49, [reference](../reference.md#commander-task-records-and-goals-1298)) |
 | In progress | closed or crashed | "Lost", with resume |
 | Backlog | open | section 2 |
 | Done or dropped | open | Closes after its turn. One that was kept open stays; more work there needs a reopen or a new card |
@@ -95,4 +95,4 @@ A finished report, or a crew's done signal, is refused while the mark is set and
 
 ## Not here
 
-Filed as own cards: a crew that ends its first turn without a signal on Manual, the commander's unchecked `word`, work in the main checkout that counts as "no code" (built since: t51, [local gate](../reference.md#what-finished-needs-the-local-gate)), and a crew signal kept while the daemon is down that is not checked.
+Filed as own cards: a crew that ends its first turn without a signal on Manual (built since: t49, [reference](../reference.md#commander-task-records-and-goals-1298)), the commander's unchecked `word`, work in the main checkout that counts as "no code" (built since: t51, [local gate](../reference.md#what-finished-needs-the-local-gate)), and a crew signal kept while the daemon is down that is not checked.

@@ -422,10 +422,14 @@ export interface PlannerTask {
   operatorPrompt?: { at: number; text: string };
   /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
   ownPrompts?: string[];
-  /** The captain's last turn end, until something reaches its session again. `waits`: a background task or a wakeup of its own is running. */
+  /** The last turn end of its captain or crew, until something reaches the session again. `waits`: a background task or a wakeup of its own is running. */
   turn?: { at: number; waits?: boolean };
-  /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. Cleared by any news from outside. */
-  nudge?: { at: number; silentAt?: number };
+  /** t49: a turn of its captain or crew began then and has not reported its end. Idle with this set: somebody cut it off (Esc, a denied permission). */
+  began?: number;
+  /** t49: the last words of this crew went to its captain then; it is the captain's turn. */
+  turnTold?: number;
+  /** It was asked once for its missing report; `silentAt`: it ended a turn without one again. `cut`: nobody asked it, its turn was cut off (t49); `asks`: the crew that waited for its answer then. Cleared by any news from outside, one of a `cut` only with its next turn. */
+  nudge?: { at: number; silentAt?: number; cut?: true; asks?: string };
   /** When squadrant itself last set out to close this task's session, and the last time that session was seen to end. */
   closedAt?: number;
   end?: PlannerSessionEnd;
@@ -861,6 +865,20 @@ export const captainTabTitle = (project: string, name: string): string => `⚓ $
 export const hasEnded = (t: Pick<PlannerTask, "stage">): boolean => t.stage === "done" || t.stage === "dropped";
 /** Is it being set up, with no step failed? */
 export const inSetup = (t: PlannerTask): boolean => !!t.setup && !t.setup.steps.some((s) => s.state === "failed");
+/** t49: how long a session that was cut off, or a crew that has to report, is left before somebody else hears of it. */
+export const SILENT_CREW_MS = 10 * 60_000;
+/**
+ * t49: is this idle crew (since `idleSince`) still being looked after itself? It waits for something it started, or it is
+ * asked for its report first. Its captain is not asked meanwhile. Being asked has a limit, so that a silent crew does not hold
+ * its captain for good; a background task or a wakeup of its own holds it for as long as it runs.
+ */
+export function crewSettles(c: PlannerTask, idleSince: number | undefined, now: number): boolean {
+  if (c.finished || c.gaveUp || c.question) return false;
+  if (c.turn?.waits) return true;
+  if (c.nudge?.silentAt || (c.turnTold && c.began === undefined)) return false;
+  const since = c.began !== undefined ? idleSince : c.nudge?.at ?? c.turn?.at;
+  return since !== undefined && now - since < SILENT_CREW_MS + 60_000;
+}
 /** The step of the Done workflow that its session works on now. */
 export const sessionStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "running" && !!s.session && !s.reported);
 /** The review of the plan that waits now; one of an earlier plan does not count for it. */

@@ -83,8 +83,8 @@ export async function plannerHook(
       if (sub === "stop") {
         const links = madeLinks(p.transcript_path);
         if (links.length) await report({ kind: "made", links });
-        // Only a captain is asked about a turn it ended; a crew has its own signals.
-        if (!(mine.task && env.SQUADRANT_PLANNER_ROLE === "captain")) return "";
+        // A session that only holds a card is not asked about a turn it ended: idle means that the operator has not typed.
+        if (mine.task && env.SQUADRANT_PLANNER_ROLE !== "captain" && env.SQUADRANT_PLANNER_ROLE !== "crew") return "";
         const running = (x: unknown) => Array.isArray(x) && x.length > 0;
         return await report({ kind: "stopped", waits: running(p.background_tasks) || running(p.session_crons) });
       }

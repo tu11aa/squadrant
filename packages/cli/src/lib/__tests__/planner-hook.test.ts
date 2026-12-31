@@ -50,11 +50,14 @@ describe("the planner hook", () => {
     expect(await run("pre-tool-use", { tool_name: "Bash", tool_input: { command: "ls" } }, captain)).toEqual({ out: "", kept: [], calls: [], config: 0 });
     expect(await run("pre-tool-use", { tool_name: "CronCreate", tool_input: { prompt: "x" } }, {})).toEqual({ out: "", kept: [], calls: [], config: 0 });
   });
-  it("reports a captain's turn end, and whether it waits for something it started", async () => {
+  it("reports the turn end of a captain or a crew, and whether it waits for something it started", async () => {
     expect((await run("stop", { background_tasks: [], session_crons: [] }, captain)).kept).toEqual([{ kind: "stopped", project: "alpha", task: "t1", waits: false }]);
     expect((await run("stop", { background_tasks: [{ id: "b" }] }, captain)).kept).toMatchObject([{ waits: true }]);
     expect((await run("stop", { session_crons: [{ id: "c" }] }, captain)).kept).toMatchObject([{ waits: true }]);
-    expect((await run("stop", {}, crew)).kept).toEqual([]);
+    expect((await run("stop", { background_tasks: [{ id: "b" }] }, crew)).kept).toEqual([{ kind: "stopped", project: "alpha", crewTaskId: "c1", waits: true }]);
+    expect((await run("stop", {}, { ...captain, SQUADRANT_PLANNER_ROLE: "crew" })).kept).toMatchObject([{ kind: "stopped", task: "t1", waits: false }]);
+    // The operator's own session that was only given a card: idle means that they have not typed.
+    expect((await run("stop", {}, { ...captain, SQUADRANT_PLANNER_ROLE: "session" })).kept).toEqual([]);
     expect((await run("stop", { agent_id: "a" }, captain)).kept).toEqual([]);
   });
   it("reports at a turn end the tickets and pull requests the session created, and nothing it only mentioned", async () => {
@@ -77,7 +80,7 @@ describe("the planner hook", () => {
       ...ran("mcp__claude_ai_ClickUP_MCP__clickup_create_task_comment", {}, "https://app.clickup.com/t/86zzz"),
     ].map((l) => JSON.stringify(l)).join("\n"));
     const links = [[gh("issues", 1), 1], [gh("pull", 2), 2], ["https://app.clickup.com/t/86abc", 3]].map(([url, s]) => ({ url, at: Date.parse(at(s as number)) }));
-    expect((await run("stop", { transcript_path: file }, crew)).kept).toEqual([{ kind: "made", project: "alpha", crewTaskId: "c1", links }]);
+    expect((await run("stop", { transcript_path: file }, crew)).kept).toEqual([{ kind: "made", project: "alpha", crewTaskId: "c1", links }, expect.objectContaining({ kind: "stopped" })]);
     expect((await run("stop", { transcript_path: file }, captain)).kept).toMatchObject([{ kind: "made", links }, { kind: "stopped" }]);
     expect((await run("stop", { transcript_path: "/not/there" }, captain)).kept).toMatchObject([{ kind: "stopped" }]);
     expect((await run("stop", { transcript_path: file }, crew, false)).kept).toEqual([]);

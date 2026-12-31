@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import type { SessionActivity } from "../../session-activity.js";
 import { keepHookEntry } from "../inbox.js";
 import { createPlanner, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { statusText } from "../status-text.js";
-import { crewRecord, OP, WED } from "./helpers.js";
+import { CMD, crewRecord, OP, WED } from "./helpers.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -171,6 +171,385 @@ describe("a captain that ends its turn without a report", () => {
     x.planner.prompted("alpha", { task: "t1", text: "stop" });
     await wait(x, 3);
     expect(nudges(x)).toEqual([]);
+  });
+});
+
+/** An easy task with its crew up, started by the commander: no captain. */
+async function easy(x: Setup) {
+  await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" });
+  x.crewUp("t1");
+}
+/** A captain's task with a crew of its own at work on t2. */
+async function withCrew(x: Setup) {
+  await hard(x);
+  await x.planner.crewStarting({ project: "alpha", parent: "t1", title: "Kid", text: "kid", step: "2.1", by: CAPTAIN });
+  x.crewUp("t2");
+}
+/** The hooks of a crew's session report that its turn ended. */
+const crewTurnEnds = (x: Setup, id: string, waits = false) => {
+  x.s.activity[`crew:crew-${id}`] = "idle"; x.s.activityAt[`crew:crew-${id}`] = x.s.now;
+  x.planner.stopped("alpha", { crewTaskId: `crew-${id}`, waits, at: x.s.now });
+};
+const crewTakes = (x: Setup, id: string, text = "📨 daemon → task.message") => {
+  x.s.activity[`crew:crew-${id}`] = "busy"; x.s.activityAt[`crew:crew-${id}`] = x.s.now;
+  x.planner.prompted("alpha", { crewTaskId: `crew-${id}`, text });
+};
+const sentTo = (x: Setup, id: string, kind: string) => x.planner.task("alpha", id)!.messages.filter((m) => m.kind === kind);
+
+describe("a crew that ends its turn without a signal, on Manual (t49)", () => {
+  it("without a captain: is asked once, then the card waits for the operator, with one notice", async () => {
+    const x = setup();
+    await easy(x);
+    crewTurnEnds(x, "t1");
+    await x.tick(30_000);
+    expect(nudges(x)).toEqual([]);
+    await x.tick(40_000);
+    await x.tick();
+    expect(nudges(x)).toMatchObject([{ state: "delivered", from: "daemon", text: expect.stringContaining("your crew signal") }]);
+    expect(x.task("t1").waiting).toBeUndefined();
+    crewTakes(x, "t1");
+    await x.tick();
+    crewTurnEnds(x, "t1");
+    await wait(x, 10);
+    expect(nudges(x)).toHaveLength(1);
+    expect(x.task("t1")).toMatchObject({ column: "waiting", waiting: { kind: "silent" } });
+    expect(x.s.operator.filter((t) => t.includes("without a report"))).toHaveLength(1);
+  });
+
+  it("with a captain: the captain is told, not the operator, and is not asked itself before that", async () => {
+    const x = setup();
+    await withCrew(x);
+    turnEnds(x);
+    crewTurnEnds(x, "t2");
+    await wait(x, 2);
+    expect(sentTo(x, "t2", "nudge")).toHaveLength(1);
+    crewTakes(x, "t2");
+    await x.tick();
+    crewTurnEnds(x, "t2");
+    await x.tick(5000);
+    expect(nudges(x)).toEqual([]);
+    await wait(x, 1);
+    expect(sentTo(x, "t1", "crew-report")).toMatchObject([{ state: "delivered", text: expect.stringMatching(/t2 "Kid" \(step 2\.1\).*without a signal.*crew_read.*crew_send/s) }]);
+    expect(x.task("t2").waiting).toBeUndefined();
+    expect(x.s.operator).toEqual([]);
+    // The captain does nothing about it: then it is asked, and after that the operator sees it.
+    x.planner.prompted("alpha", { task: "t1", text: "📨 daemon" });
+    turnEnds(x);
+    await wait(x, 2);
+    expect(nudges(x)).toHaveLength(1);
+    x.planner.prompted("alpha", { task: "t1", text: "📨 daemon" });
+    turnEnds(x);
+    await wait(x, 1);
+    expect(x.task("t1").waiting).toMatchObject({ kind: "silent" });
+  });
+
+  it("with a captain whose card has ended: the operator is told", async () => {
+    const x = setup();
+    await withCrew(x);
+    crewTurnEnds(x, "t2");
+    await wait(x, 2);
+    crewTakes(x, "t2");
+    crewTurnEnds(x, "t2");
+    await x.act({ type: "report.finished", id: "t1", note: "done" }, CAPTAIN);
+    await x.act({ type: "task.done", id: "t1", keepSessions: true });
+    await wait(x, 1);
+    expect(x.task("t2").stage).toBe("progress");
+    expect(x.task("t2").waiting).toMatchObject({ kind: "silent" });
+  });
+
+  it("is told once more when its captain answered it and it stops silently again", async () => {
+    const x = setup();
+    await withCrew(x);
+    for (let round = 1; round <= 2; round++) {
+      crewTurnEnds(x, "t2");
+      await wait(x, 2);
+      crewTakes(x, "t2");
+      crewTurnEnds(x, "t2");
+      await wait(x, 1);
+      expect(sentTo(x, "t1", "crew-report")).toHaveLength(round);
+      x.planner.captainSent("alpha", "crew-t2", "go on with the footer", CAPTAIN);
+      expect(x.planner.task("alpha", "t2")!.nudge).toBeUndefined();
+      crewTakes(x, "t2", "go on with the footer");
+      await x.tick();
+    }
+  });
+
+  it.each<[string, (x: Setup) => unknown]>([
+    ["it waits for a background task or a wakeup", (x) => crewTurnEnds(x, "t2", true)],
+    ["it asked something", (x) => { x.crewSays("t2", "blocked", { type: "task.blocked", id: "crew-t2", question: "which?" } as unknown as ControlEvent, "asks"); crewTurnEnds(x, "t2"); }],
+    ["it signalled done", (x) => { x.crewSays("t2", "done", { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, "done"); crewTurnEnds(x, "t2"); }],
+    ["its captain got its last words", (x) => { crewTurnEnds(x, "t2"); x.crewSays("t2", "awaiting-input", { type: "task.turn.completed", id: "crew-t2", turnId: "1", lastMessage: "Built it.", reply: true }, "CREW IDLE: Built it."); }],
+    ["its turn died on an API error, which its captain was told", (x) => { x.s.activity["crew:crew-t2"] = "idle"; x.s.activityAt["crew:crew-t2"] = x.s.now + 1; x.crewSays("t2", "awaiting-input", { type: "task.turn.failed", id: "crew-t2", turnId: "1", error: "529" }, "CREW TURN FAILED"); }],
+  ])("is left alone while %s", async (_why, ends) => {
+    const x = setup();
+    await withCrew(x);
+    ends(x);
+    const told = sentTo(x, "t1", "crew-report").length;
+    await wait(x, 20);
+    expect(sentTo(x, "t2", "nudge")).toEqual([]);
+    expect(sentTo(x, "t1", "crew-report")).toHaveLength(told);
+  });
+
+  it("plain words that nobody got do not count as told", async () => {
+    const x = setup();
+    await withCrew(x);
+    crewTurnEnds(x, "t2");
+    x.crewSays("t2", "awaiting-input", { type: "task.turn.completed", id: "crew-t2", turnId: "1", lastMessage: "Built it." }, "CREW IDLE: Built it.");
+    await wait(x, 2);
+    expect(sentTo(x, "t2", "nudge")).toHaveLength(1);
+  });
+
+  it("a crew without Claude's hooks is followed by its own events", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "Kid", start: true, difficulty: "easy" });
+    x.planner.holder("alpha", "t1", { role: "crew", name: "t1", crewTaskId: "crew-t1", agent: "codex", sessionId: "s-t1" });
+    x.s.crews["crew-t1"] = crewRecord("crew-t1", "working", { name: "t1", provider: "codex" });
+    const says = (state: TaskRecord["state"], ev: ControlEvent) => { const rec = x.s.crews["crew-t1"] = { ...x.s.crews["crew-t1"]!, state }; x.planner.onCrewEvent(rec, ev); };
+    says("working", { type: "task.first-turn.confirmed", id: "crew-t1" } as unknown as ControlEvent);
+    says("awaiting-input", { type: "task.turn.completed", id: "crew-t1", turnId: "1" });
+    await wait(x, 2);
+    expect(nudges(x)).toHaveLength(1);
+    says("working", { type: "task.turn.started", id: "crew-t1", turnId: "2" });
+    await wait(x, 2);
+    says("awaiting-input", { type: "task.turn.completed", id: "crew-t1", turnId: "2" });
+    await wait(x, 1);
+    expect(x.task("t1").waiting).toMatchObject({ kind: "silent" });
+  });
+});
+
+describe("a turn that a person cut off (Esc, a denied permission), on Manual (t49)", () => {
+  /** Idle, and no hook said that the turn ended. */
+  const cut = (x: Setup, key: string) => { x.s.now += 1000; x.s.activity[key] = "idle"; x.s.activityAt[key] = x.s.now; };
+  const captainKey = taskPaneKey("alpha", "t1");
+  const CUT = "its turn was cut off and nothing was said since";
+
+  it.each(["captain", "crew without a captain"])("of a %s: one notice after 10 minutes, and the session is not asked", async (who) => {
+    const x = setup();
+    if (who === "captain") await hard(x); else await easy(x);
+    cut(x, who === "captain" ? captainKey : "crew:crew-t1");
+    await wait(x, 9);
+    expect(x.task("t1").waiting).toBeUndefined();
+    await wait(x, 20);
+    expect(x.task("t1")).toMatchObject({ column: "waiting", waiting: { kind: "silent", text: CUT } });
+    expect(x.s.operator.filter((t) => t.includes(CUT))).toHaveLength(1);
+    expect(nudges(x)).toEqual([]);
+  });
+
+  it("of a crew with a captain: the captain is told, with what to look at first", async () => {
+    const x = setup();
+    await withCrew(x);
+    turnEnds(x);
+    cut(x, "crew:crew-t2");
+    await wait(x, 9);
+    expect(nudges(x)).toEqual([]);
+    await wait(x, 2);
+    expect(sentTo(x, "t1", "crew-report")).toMatchObject([{ text: expect.stringMatching(/cut off by a person.*only when you know why.*report\.ask/s) }]);
+    expect(x.task("t2").waiting).toBeUndefined();
+    expect(sentTo(x, "t2", "nudge")).toEqual([]);
+    expect(x.s.operator).toEqual([]);
+  });
+
+  it("is over with the next word, and a turn that ends after it counts like any other", async () => {
+    const x = setup();
+    await hard(x);
+    cut(x, captainKey);
+    await wait(x, 11);
+    x.planner.prompted("alpha", { task: "t1", text: "go on" });
+    expect(x.task("t1").waiting).toBeUndefined();
+    expect(x.planner.task("alpha", "t1")!.nudge).toBeUndefined();
+    turnEnds(x);
+    await wait(x, 2);
+    expect(nudges(x)).toHaveLength(1);
+  });
+
+  it("a message to it after the notice gives no second one, and ends it when its turn begins", async () => {
+    const x = setup();
+    await easy(x);
+    cut(x, "crew:crew-t1");
+    await wait(x, 11);
+    await x.act({ type: "task.tell", id: "t1", text: "go on" }, CMD);
+    await wait(x, 20);
+    expect(x.s.operator.filter((t) => t.includes(CUT))).toHaveLength(1);
+    crewTakes(x, "t1", "📨 commander → task.message");
+    expect(x.task("t1").waiting).toBeUndefined();
+    expect(x.planner.task("alpha", "t1")!.nudge).toBeUndefined();
+  });
+
+  it("is one notice, however often the operator changes the card", async () => {
+    const x = setup();
+    await hard(x);
+    cut(x, captainKey);
+    await wait(x, 11);
+    for (const title of ["Returns 2", "Returns 3"]) {
+      await x.act({ type: "task.edit", id: "t1", title });
+      await wait(x, 12);
+      expect(x.task("t1").waiting).toMatchObject({ kind: "silent", text: CUT });
+    }
+    expect(x.s.operator.filter((t) => t.includes(CUT))).toHaveLength(1);
+  });
+
+  it("is one message to its captain, also when that edits the card or sends words that begin no turn", async () => {
+    const x = setup();
+    await withCrew(x);
+    cut(x, "crew:crew-t2");
+    await wait(x, 11);
+    await x.act({ type: "task.edit", id: "t2", text: "clearer" }, CAPTAIN);
+    await wait(x, 12);
+    x.planner.captainSent("alpha", "crew-t2", "go on", CAPTAIN);
+    await wait(x, 12);
+    expect(sentTo(x, "t1", "crew-report")).toHaveLength(1);
+  });
+
+  it("is one notice, also when a crew of that captain works and stops meanwhile", async () => {
+    const x = setup();
+    await withCrew(x);
+    crewTurnEnds(x, "t2");
+    x.crewSays("t2", "awaiting-input", { type: "task.turn.completed", id: "crew-t2", turnId: "1", lastMessage: "Built it.", reply: true }, "CREW IDLE: Built it.");
+    await x.tick();
+    cut(x, captainKey);
+    await wait(x, 11);
+    crewTakes(x, "t2", "and the footer");
+    await wait(x, 2);
+    crewTurnEnds(x, "t2", true);
+    await wait(x, 2);
+    x.s.activity["crew:crew-t2"] = "ended";
+    await wait(x, 12);
+    expect(x.s.operator.filter((t) => t.includes(CUT))).toHaveLength(1);
+  });
+
+  it("does not outlive its turn: a turn end that is reported after all is asked about like any other", async () => {
+    const x = setup();
+    await hard(x);
+    cut(x, captainKey);
+    await wait(x, 11);
+    turnEnds(x);
+    expect(x.task("t1").waiting).toBeUndefined();
+    await wait(x, 2);
+    expect(nudges(x)).toHaveLength(1);
+  });
+
+  it("of a captain whose crew waits for its answer: the operator is told, with the crew", async () => {
+    const x = setup();
+    await withCrew(x);
+    x.crewSays("t2", "blocked", { type: "task.blocked", id: "crew-t2", question: "which?" } as unknown as ControlEvent, "asks");
+    await x.tick();
+    cut(x, captainKey);
+    await wait(x, 11);
+    expect(x.task("t1").waiting).toMatchObject({ kind: "silent", text: `${CUT}; its crew on t2 waits for an answer` });
+    expect(x.s.operator.filter((t) => t.includes("t2 waits for an answer"))).toHaveLength(1);
+    expect(nudges(x)).toEqual([]);
+  });
+
+  it("a captain that ended its turn itself while its crew asks is not asked by the daemon: that is Patrol's after 30 minutes", async () => {
+    const x = setup();
+    await withCrew(x);
+    x.crewSays("t2", "blocked", { type: "task.blocked", id: "crew-t2", question: "which?" } as unknown as ControlEvent, "asks");
+    await x.tick();
+    x.planner.prompted("alpha", { task: "t1", text: "📨 crew → asks" });
+    turnEnds(x);
+    await wait(x, 20);
+    expect(nudges(x)).toEqual([]);
+    expect(x.s.operator).toEqual([]);
+  });
+
+  it("of a captain whose crew works: nobody is told", async () => {
+    const x = setup();
+    await withCrew(x);
+    cut(x, captainKey);
+    await wait(x, 20);
+    expect(x.s.operator).toEqual([]);
+  });
+
+  const automatic = async (x: Setup, inRun: boolean) => {
+    mkdirSync(join(x.s.root, "docs", "alpha"), { recursive: true });
+    writeFileSync(join(x.s.root, "docs", "alpha", "done.yaml"), "pre-done:\n  - run: 'true'\n    review: true\n");
+    await x.act({ type: "goal.create", text: "Ship", horizon: "week" });
+    await x.act({ type: "task.link", id: "t1", goal: "g1" });
+    if (inRun) await x.act({ type: "goal.order", id: "g1", order: "t1" });
+    if (inRun) await x.act({ type: "goal.include", id: "g1", go: true });
+    await x.act({ type: "mode.set", mode: "automatic" });
+  };
+  it("is told on Automatic too for a card outside the run, which Patrol leaves alone", async () => {
+    const x = setup();
+    await hard(x);
+    await automatic(x, false);
+    cut(x, captainKey);
+    await wait(x, 11);
+    expect(x.task("t1").waiting).toMatchObject({ kind: "silent", text: CUT });
+  });
+
+  it.each<[string, (x: Setup) => unknown]>([
+    ["an API error ended it", (x) => { cut(x, captainKey); x.planner.turnFailed(captainKey, "529"); }],
+    ["the session was closed in it and opened again without a word", (x) => { x.planner.holder("alpha", "t1", { role: "captain", name: "t1", side: "t1", agent: "claude", sessionId: "s-t1" }); cut(x, captainKey); }],
+    ["its tab was closed in it by hand and the session came back without a word", async (x) => { x.s.now += 1000; x.s.activity[captainKey] = "ended"; x.s.activityAt[captainKey] = x.s.now; await x.tick(); cut(x, captainKey); }],
+    ["the words began no turn", (x) => { x.s.activity[captainKey] = "idle"; x.s.activityAt[captainKey] = x.s.now - 1; }],
+    ["automatic mode decides for its goal: Patrol asks", async (x) => { await automatic(x, true); cut(x, captainKey); }],
+  ])("is not told when %s", async (_why, ends) => {
+    const x = setup();
+    await hard(x);
+    await ends(x);
+    await wait(x, 20);
+    expect(x.task("t1").waiting).toBeUndefined();
+    expect(nudges(x)).toEqual([]);
+  });
+});
+
+describe("a crew that the operator took over (t49)", () => {
+  const hold = (x: Setup, id: string, on: boolean) => {
+    const { operatorHold: _was, ...rec } = x.s.crews[`crew-${id}`]!;
+    x.s.crews[`crew-${id}`] = on ? { ...rec, operatorHold: { since: x.s.now } } : rec;
+  };
+  const cut = (x: Setup, id: string) => { x.s.now += 1000; x.s.activity[`crew:crew-${id}`] = "idle"; x.s.activityAt[`crew:crew-${id}`] = x.s.now; };
+
+  it.each([["ended", crewTurnEnds], ["was cut off", cut]] as const)("nobody is asked or told while its turn %s, until it is handed back", async (how, stops) => {
+    const x = setup();
+    await withCrew(x);
+    turnEnds(x);
+    hold(x, "t2", true);
+    stops(x, "t2");
+    await wait(x, 30);
+    expect([...sentTo(x, "t2", "nudge"), ...sentTo(x, "t1", "crew-report"), ...nudges(x)]).toEqual([]);
+    expect(x.s.operator).toEqual([]);
+    hold(x, "t2", false);
+    await wait(x, 1);
+    expect(sentTo(x, "t2", "nudge")).toHaveLength(how === "ended" ? 1 : 0);
+    expect(sentTo(x, "t1", "crew-report")).toHaveLength(how === "ended" ? 0 : 1);
+  });
+
+  it.each([["ended", crewTurnEnds], ["was cut off", cut]] as const)("without a captain: no notice while its turn %s", async (_how, stops) => {
+    const x = setup();
+    await easy(x);
+    hold(x, "t1", true);
+    stops(x, "t1");
+    await wait(x, 30);
+    expect(nudges(x)).toEqual([]);
+    expect(x.task("t1").waiting).toBeUndefined();
+    expect(x.s.operator).toEqual([]);
+  });
+
+  it("Patrol does not ask it either, until it is handed back", async () => {
+    const x = setup();
+    await easy(x);
+    hold(x, "t1", true);
+    x.s.activity["crew:crew-t1"] = "idle"; x.s.activityAt["crew:crew-t1"] = x.s.now;
+    x.crewSays("t1", "awaiting-input", { type: "task.turn.failed", id: "crew-t1", turnId: "1", error: "529" }, "CREW TURN FAILED"); // only Patrol asks after that
+    await wait(x, 10);
+    const found = [{ project: "alpha", task: "t1", cause: "no-report", says: "seen", since: 0 }];
+    await x.planner.patrolFindings(found as never);
+    expect(nudges(x)).toEqual([]);
+    hold(x, "t1", false);
+    await x.planner.patrolFindings(found as never);
+    expect(nudges(x)).toHaveLength(1);
+  });
+
+  it("reopened without a word after its captain got its last words, it is not asked", async () => {
+    const x = setup();
+    await withCrew(x);
+    crewTurnEnds(x, "t2");
+    x.crewSays("t2", "awaiting-input", { type: "task.turn.completed", id: "crew-t2", turnId: "1", lastMessage: "Built it.", reply: true }, "CREW IDLE: Built it.");
+    x.planner.holder("alpha", "t2", { role: "crew", name: "t2", crewTaskId: "crew-t2", agent: "claude", sessionId: "s-t2" });
+    await wait(x, 5);
+    expect(sentTo(x, "t2", "nudge")).toEqual([]);
   });
 });
 

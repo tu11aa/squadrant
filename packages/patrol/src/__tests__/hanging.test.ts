@@ -42,6 +42,41 @@ describe("what a patrol finds", () => {
     expect(causes([captain({ nudge: { at: ago(9), silentAt: ago(5) }, waiting: { kind: "silent", text: "", since: ago(5) } })])).toEqual(["t1 silent"]);
   });
 
+  it("not a session whose turn a person cut off, while the operator decides; on Automatic and for a healer it is asked (t49)", () => {
+    const cut = { began: ago(20) }, told = { began: ago(20), nudge: { at: ago(1), silentAt: ago(1), cut: true as const } };
+    const inRun = { goals: [{ id: "g1", state: "open", run: { goAt: 1 } } as unknown as PlannerGoalView] };
+    const fault = { key: "f-1" } as unknown as PlannerCard["fault"];
+    for (const c of [cut, told]) {
+      expect(causes([captain(c)])).toEqual([]);
+      expect(causes([card(c)])).toEqual([]);
+      expect(causes([captain({ ...c, goalId: "g1" })], "automatic", undefined, inRun)).toEqual(["t1 no-report"]);
+      expect(causes([captain({ ...c, fault })])).toEqual(["t1 no-report"]);
+    }
+    // An API error clears `began`: nobody chose that stop.
+    expect(causes([captain()])).toEqual(["t1 no-report"]);
+  });
+
+  it("not a captain whose turn a person cut off, also with a question of its crew open: the planner tells the operator (t49)", () => {
+    const asks = card({ id: "t2", parent: "t1", light: "needs", question: { text: "which?", askedAt: ago(40), for: "captain" } });
+    expect(causes([captain({ began: ago(50) }), asks])).toEqual([]);
+    expect(causes([captain(), asks])).toEqual(["t1 no-report"]);
+  });
+
+  it("not a crew that the operator took over, nor its captain (t49)", () => {
+    const both = [captain(), card({ id: "t2", parent: "t1" })];
+    expect(causes(both)).toEqual(["t1 no-report", "t2 no-report"]);
+    expect(causes(both, "manual", { cards: { "alpha/t2": { held: true } } })).toEqual([]);
+  });
+
+  it("not a captain whose crew is asked for its own report first (t49)", () => {
+    const crew = (extra: Partial<PlannerCard>) => card({ id: "t2", parent: "t1", lastActivityAt: NOW - 30_000, ...extra });
+    expect(causes([captain(), crew({ turn: { at: NOW - 30_000 } })])).toEqual([]);
+    expect(causes([captain(), crew({ nudge: { at: ago(2) } })])).toEqual([]);
+    expect(causes([captain(), crew({ turn: { at: ago(90), waits: true } })])).toEqual([]);
+    expect(causes([captain(), crew({ turn: { at: NOW - 30_000 }, turnTold: NOW - 30_000 })])).toEqual(["t1 no-report"]);
+    expect(causes([captain(), crew({ nudge: { at: ago(12) } })])).toContain("t1 no-report");
+  });
+
   it("a session that is closed, failed or stalled", () => {
     for (const light of ["closed", "failed", "stalled"] as const) expect(causes([card({ light })])).toEqual(["t1 session-gone"]);
     expect(causes([card({ light: "closed", op: { what: "reopen", at: ago(1), by: { role: "daemon", via: "patrol" } } })])).toEqual([]);
