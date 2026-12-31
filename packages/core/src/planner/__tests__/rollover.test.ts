@@ -402,6 +402,27 @@ describe("a session that grows over its limit while it builds (t86)", () => {
     expect(x.delivered().filter((c) => c.includes(ASK))).toHaveLength(1);
     await x.act({ type: "report.ask", id: "t1", question: "A or B?" }, TAB);
     turnOver(x); await x.settle();
-    expect(compacts(x)).toBe(0); expect(x.task().trim!.asked).toBeUndefined();
+    expect(compacts(x)).toBe(0); expect(x.task().trim).toBeUndefined();
+  });
+  it("one that reports a plan instead is done with it: asked for a report like any other, and not compacted by surprise after the yes", async () => {
+    const x = await building(360_000);
+    await x.tick(31_000); await x.tick(11_000);
+    expect(x.task().trim!.asked).toBe(true);
+    await x.act({ type: "report.plan-ready", id: "t1", note: "another way" }, TAB);
+    await x.tick(); expect(x.task().trim).toBeUndefined();
+    x.s.tokens = 50_000;
+    await x.act({ type: "task.accept-plan", id: "t1" });
+    turnOver(x); await x.settle(); await x.settle();
+    expect(compacts(x)).toBe(0);
+  });
+  it("one that got small by hand is measured from the start", async () => {
+    const x = await building(360_000);
+    x.s.offer = "failed"; x.s.reason = "no";
+    await x.tick(31_000); await x.tick(11_000); turnOver(x); await x.settle();
+    expect(x.task().trim).toEqual({ tokens: 360_000 });
+    x.s.tokens = 50_000; await x.tick(31_000); expect(x.task().trim).toBeUndefined();
+    x.s.activity[pane] = "busy"; x.s.tokens = 352_000; const n = x.delivered().length;
+    await x.settle(); await x.settle();
+    expect(x.delivered()).toHaveLength(n + 1);
   });
 });

@@ -26,8 +26,9 @@ export interface Round {
   looked: PlannerFinding[];
 }
 
-export const openOf = (r: PlannerRounds): PlannerFinding[] => r.findings.filter((f) => f.state === "open");
 const byLevel = (a: PlannerFinding, b: PlannerFinding) => FINDING_LEVELS.indexOf(a.level) - FINDING_LEVELS.indexOf(b.level);
+/** The most serious first. */
+export const openOf = (r: PlannerRounds): PlannerFinding[] => r.findings.filter((f) => f.state === "open").sort(byLevel);
 /** The finding a chain of "case of" begins with: they have one cause. */
 export function rootOf(r: PlannerRounds, f: PlannerFinding): PlannerFinding {
   const up = f.caseOf ? r.findings.find((x) => x.id === f.caseOf) : undefined;
@@ -89,11 +90,11 @@ export function playRound(was: PlannerRounds | undefined, said: RoundSaid, o: { 
   }
   const rounds: PlannerRounds = { n, loop, findings: all };
   const over = loop >= MAX_ROUNDS;
-  const open = openOf(rounds).sort(byLevel);
+  const open = openOf(rounds);
   const follow = open.filter((f) => f.level === "bug" && (over || f.tries >= FINDING_TRIES || (f.caseOf && f.round === n)));
   for (const f of follow) f.state = "follow-up";
   const blockers = open.filter((f) => f.level === "blocker" && (over || f.tries >= FINDING_TRIES));
-  const back = blockers.length ? [] : openOf(rounds).sort(byLevel);
+  const back = blockers.length ? [] : openOf(rounds);
   for (const f of back) f.tries++;
   return { rounds, end: blockers.length ? "stop" : back.length ? "back" : "ok", back, blockers, follow, looked };
 }

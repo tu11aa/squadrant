@@ -521,8 +521,8 @@ export function createPlanner(deps: PlannerDeps) {
    */
   function watchSize(t: PlannerTask, now: number): void {
     const { project, id, holder: h, trim } = t, k = key(project, id);
-    if (!h || t.stage !== "progress" || !canCompact(t)) return;
-    const busyWith = t.finished || t.finishing || t.question || t.gaveUp || t.more || t.parked || t.setup || t.stopping || t.closing || !isUp(t);
+    if (!h || !canCompact(t)) return;
+    const busyWith = t.stage !== "progress" || t.finished || t.finishing || t.question || t.gaveUp || t.more || t.parked || t.setup || t.stopping || t.closing || !isUp(t);
     if (busyWith) { if (trim?.asked) internal.trimOff(project, id); return; }
     if ((t.op && !t.op.failed) || busy.has(k) || t.messages.some((m) => m.state === "pending")) return;
     const { activity: a, crew } = factsOf(t);
@@ -539,6 +539,7 @@ export function createPlanner(deps: PlannerDeps) {
     const budget = deps.budget?.(project);
     if (!budget?.enabled) return;
     const tokens = sizeOf(t), limit = h.role === "captain" ? budget.captainHard : budget.crewGate;
+    if (tokens !== undefined && tokens < limit && trim) internal.trimOff(project, id); // compacted by hand, or a new session
     if (tokens === undefined || tokens < Math.max(limit, trim ? trim.tokens + TRIM_AGAIN_TOKENS : 0)) return;
     if (a?.activity === "busy") internal.trimAsked(project, id, tokens);
     else if (idle && now - a.at >= SETTLED_MS && internal.compactAsked(project, id, "work", tokens)) carryOut({ kind: "compact", project, task: id });

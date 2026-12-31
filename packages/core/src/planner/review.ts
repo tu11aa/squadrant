@@ -203,7 +203,7 @@ export function verdictOf(answer: string, words: string[]): { word: string; foun
 
 /** `- [bug, case of F2] src/a.ts:3: what is wrong. CHECK: how`. One without a level is a bug, so that nothing is lost by a slip of form. */
 function foundIn(point: string): FoundSaid {
-  const tag = /^\W{0,3}\[([^\]]*)\]\W{0,3}\s*/.exec(point);
+  const tag = /^\W{0,3}\[([^\]]*)\](?:\*\*)?:?(?:\*\*)?\s*/.exec(point);
   const level = tag && FINDING_LEVELS.find((l) => new RegExp(`\\b${l}\\b`, "i").test(tag[1])), caseOf = tag && /\bcase of (F\d+)\b/i.exec(tag[1])?.[1].toUpperCase();
   return { level: level || "bug", ...(caseOf ? { caseOf } : {}), ...findingParts(level || caseOf ? point.slice(tag![0].length) : point) };
 }
@@ -231,7 +231,8 @@ export const REVIEW_LINE = '{"taskReview":';
 const isFound = (f: unknown): boolean => { const x = f as Partial<FoundSaid>; return !!x && FINDING_LEVELS.includes(x.level as PlannerFindingLevel) && typeof x.where === "string" && typeof x.what === "string"; };
 /** What a review step left in its output; undefined when it left nothing that can be used. */
 export function keptOf(output: string): RoundSaid | undefined {
-  const line = output.split("\n").reverse().find((l) => l.startsWith(REVIEW_LINE));
+  // The first one: a finding below it can quote such a line.
+  const line = output.split("\n").find((l) => l.startsWith(REVIEW_LINE));
   if (!line) return undefined;
   try {
     const k = (JSON.parse(line) as { taskReview: RoundSaid }).taskReview;

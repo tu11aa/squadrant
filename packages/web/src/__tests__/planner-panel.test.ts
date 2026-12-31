@@ -51,8 +51,9 @@ describe("reading", () => {
     const x = setup({ tasks: [{ ...TASK }] });
     const dir = join(x.docsRoot, "alpha/tasks/t1"); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "review-2.md"), "# Review 2\n\nall of it");
+    mkdirSync(join(x.docsRoot, "alpha/tasks/t9")); writeFileSync(join(x.docsRoot, "alpha/tasks/t9/review-2.md"), "of a card that was merged in");
     const f = { level: "bug", where: "a.ts:1", round: 1, at: 1, tries: 1 };
-    Object.assign(x.tasks[0], { files: [{ path: "/gone/review-1.md", at: 1 }, { path: join(dir, "review-2.md"), title: "Review 2", at: 1 }], rounds: { n: 2, loop: 2, findings: [
+    Object.assign(x.tasks[0], { files: [{ path: join(x.docsRoot, "alpha/tasks/t9/review-2.md"), at: 1 }, { path: join(dir, "review-2.md"), title: "Review 2", at: 1 }], rounds: { n: 2, loop: 2, findings: [
       { ...f, id: "F1", what: "x".repeat(3000), state: "open" }, { ...f, id: "F2", what: "y", state: "follow-up", card: "t9" }, { ...f, id: "F3", what: "z", state: "noted" }] } });
     const { data } = await x.get("data"), c = data.board.tasks[0];
     expect(c).not.toHaveProperty("rounds");

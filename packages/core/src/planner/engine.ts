@@ -18,7 +18,7 @@ import { planLines, unsureSays } from "./brief.js";
 import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import type { Happened } from "./refused.js";
-import { againFrom, afterSays, FINDING_TRIES, filesOf, followUpText, followUpTitle, listSays, MAX_ROUNDS, openSays, playRound, rootOf, roundSays, roundsOf, roundText, type Round, type RoundSaid } from "./rounds.js";
+import { againFrom, afterSays, FINDING_TRIES, filesOf, followUpText, followUpTitle, listSays, MAX_ROUNDS, openOf, openSays, playRound, rootOf, roundSays, roundsOf, roundText, type Round, type RoundSaid } from "./rounds.js";
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
@@ -1874,6 +1874,9 @@ export function createPlannerEngine(deps: EngineDeps) {
     secondAttempt(project: string, id: string, reason: string): PlannerEffect[] {
       const t = need(project, id), effects: PlannerEffect[] = [];
       t.fault!.attempt = 2;
+      // t86: the session was not told of a blocker that stopped it, and the reason is short.
+      const stopped = t.finishing?.steps.find((s) => s.blockers)?.blockers, r = roundsOf(t);
+      if (stopped) reason = `a review stopped it (${t.files?.find((f) => f.path.endsWith(`/${t.id}/review-${r.n}.md`))?.path ?? `review ${r.n}`}):\n\n${listSays(openOf(r))}`;
       taskAction(t, { type: "task.redo", id, comment: `The first attempt did not work: ${reason.replace(/\.+$/, "")}.\n\nThis is the second and last attempt. Take another way. When that changes the plan, report the new plan ready first, with its verdict.` }, PATROL, effects);
       return effects;
     },
@@ -2091,8 +2094,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         save(t, "session.asked", `At ${Math.round(tokens / 1000)}k tokens: asked ${holderSays(t)} to end its turn at a safe point, to be compacted`, DAEMON);
       });
     },
-    /** t86: it did something else meanwhile (it asked, reported or was closed), so nobody has to tell it to go on. */
-    trimOff(project: string, id: string): void { change(project, id, (t) => { if (t.trim?.asked) { delete t.trim.asked; store.put(t); } }); },
+    /** t86: it did something else meanwhile (it asked, reported or was closed), so nobody has to tell it to go on; or it is small again. It is measured from the start. */
+    trimOff(project: string, id: string): void { change(project, id, (t) => { if (t.trim) { delete t.trim; store.put(t); } }); },
     /** #1320: the compact is over. Only now what waited for it may arrive. */
     compactOver(project: string, id: string, failed?: string): void {
       change(project, id, (t) => {
@@ -2116,6 +2119,7 @@ export function createPlannerEngine(deps: EngineDeps) {
           if (failed === undefined && m.kind === "plan-accepted") m.text = buildNow(t, true);
         }
         store.put(t);
+        if (failed === undefined && t.trim) { delete t.trim; store.put(t); }
         if (failed === undefined) internal.opDone(project, id, "compact");
         else internal.opFailed(project, id, "compact", failed);
       });

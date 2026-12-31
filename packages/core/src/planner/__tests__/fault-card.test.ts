@@ -23,7 +23,8 @@ function healer() {
     const run = x.get(id).finishing;
     if (!run) return;
     x.engine.internal.workflowStep("alpha", id, run.at, "Review", "running");
-    x.engine.internal.reviewed("alpha", id, run.at, "Review", o.sha ?? "aaaa1111", { by: "x", card: "c", earlier: [], found: [], notes: "", ...o.review, ...(o.safe === undefined ? {} : { safe: o.safe }), ...(o.unsafe ? { unsafe: o.unsafe } : {}) });
+    const end = x.engine.internal.reviewed("alpha", id, run.at, "Review", o.sha ?? "aaaa1111", { by: "x", card: "c", earlier: [], found: [], notes: "", ...o.review, ...(o.safe === undefined ? {} : { safe: o.safe }), ...(o.unsafe ? { unsafe: o.unsafe } : {}) });
+    if (end !== "ok") return;
     x.engine.internal.workflowStep("alpha", id, run.at, "Review", "ok");
     x.engine.internal.workflowDone("alpha", id, run.at);
   };
@@ -215,6 +216,15 @@ describe("when it does not go on", () => {
     expect(h.t()).toMatchObject({ stage: "progress", fault: { attempt: 2 } });
     expect(h.t().gaveUp).toBeUndefined();
     expect(h.t().messages.at(-1)!.text).toMatch(/second and last attempt[\s\S]*another way/);
+  });
+  it("a blocker that stopped the first attempt is whole in the message of the second (t86)", () => {
+    const h = healer(), what = `loses rows ${"x".repeat(1000)} END`;
+    h.built(); h.finished({ review: { found: [{ level: "blocker", where: "a.ts:1", what }] } });
+    for (let i = 0; i < 3; i++) h.finished({ review: { earlier: [{ id: "F1", state: "open", says: "still" }] } });
+    expect(h.t().finishing!.steps[0]).toMatchObject({ state: "failed", blockers: ["F1"] });
+    h.engine.internal.secondAttempt("alpha", h.id, "short");
+    expect(h.t().messages.at(-1)!.text).toContain(what);
+    expect(h.t().rounds).toMatchObject({ loop: 0, findings: [{ state: "open", tries: 0 }] });
   });
   it("a step that failed for the fourth time is not explained to the operator while Patrol sends it back", () => {
     const h = healer();

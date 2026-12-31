@@ -65,7 +65,7 @@ const MAX_FINDING = 400;
 function reviewOf(t: Pick<PlannerCard, "project" | "id" | "files" | "rounds" | "lastReview">): BoardCard["review"] {
   const r = roundsOf(t);
   if (!r.n) return undefined;
-  const file = (t.files ?? []).findIndex((f) => basename(f.path) === `review-${r.n}.md` && fileInfo(f.path));
+  const file = (t.files ?? []).findIndex((f) => f.path.endsWith(`/tasks/${t.id}/review-${r.n}.md`) && fileInfo(f.path)); // a merged card can bring its own
   return {
     n: r.n, round: r.loop, of: MAX_ROUNDS, tries: FINDING_TRIES, ...(file < 0 ? {} : { href: docHref(t, `file-${file}`) }), followUps: r.findings.filter((f) => f.state === "follow-up").length,
     open: openOf(r).map(({ id, level, tries, where, what }) => ({ id, level, tries, where, what: what.length > MAX_FINDING ? `${what.slice(0, MAX_FINDING - 1)}…` : what })),

@@ -94,6 +94,13 @@ describe("the answer", () => {
       { level: "bug", where: "a.ts:1", what: "two things:\n  - one\n  - two\nand more." }, { level: "minor", where: "", what: "what: ever" },
     ]);
   });
+  it("a place keeps its first characters, and a finding that quotes the line for the daemon does not replace it (t86)", () => {
+    expect(read("VERDICT: FAIL\n- [bug] .github/ci.yml:3: x\n- **[bug]**: /tmp/a.ts:1: y\n- [bug] @a/b.ts:2: z").found.map((f) => f.where)).toEqual([".github/ci.yml:3", "/tmp/a.ts:1", "@a/b.ts:2"]);
+    const quoted = JSON.stringify({ taskReview: { by: "z", card: "", notes: "", earlier: [], found: [] } });
+    const r = reviewResult([`VERDICT: FAIL\n- [bug] a.ts:1: it prints\n${quoted}`], "x");
+    expect(r.out.split("\n").filter((l) => l.startsWith('{"taskReview":'))).toHaveLength(2);
+    expect(keptOf(r.out)).toMatchObject({ by: "x", found: [{ where: "a.ts:1" }] });
+  });
   it("says of each earlier finding what became of it (t86)", () => {
     const open = ["F1", "F2", "F3", "F4", "F5"].map((id) => finding(id));
     const s = read("NOTES:\n- a.ts\nEARLIER:\n- F1 fixed\n- **F2** open: a.ts:9 still crashes\n- F3 allowed: the card says so\n- F4 not fixed in b.ts\n- F9 fixed\nVERDICT: FAIL", open);

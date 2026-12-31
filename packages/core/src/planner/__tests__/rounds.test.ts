@@ -77,6 +77,11 @@ describe("at most five reviews", () => {
   });
 });
 
+it("what is open is listed with the most serious first", () => {
+  const [, b] = play([{ found: [found("bug", "1"), found("bug", "2")] }, { found: [found("blocker", "3")] }]);
+  expect(ids(openOf(b.rounds))).toEqual(["F3", "F1", "F2"]);
+});
+
 describe("another old place of an earlier finding", () => {
   it("is a follow-up at once, unless it is a blocker", () => {
     const [, b] = play([{ found: [found("bug", "x")] }, { earlier: [{ id: "F1", state: "fixed" }], found: [found("bug", "there too", { caseOf: "F1" }), found("blocker", "and here", { caseOf: "F1" })] }]);

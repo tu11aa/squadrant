@@ -9,7 +9,7 @@ import { taskPaneKey } from "../runtime.js";
 import { setup } from "./run-world.js";
 
 const HOUR = 3_600_000;
-const SAFE = '{"taskReview":{"card":"c","findings":[],"notes":"n","safe":true}}';
+const SAFE = '{"taskReview":{"by":"x","card":"c","notes":"n","earlier":[],"found":[],"safe":true}}';
 const yaml = (review: string) => `base: develop\npre-done:\n  - name: Review\n    run: ${JSON.stringify(`echo '${review}'`)}\n    review: true\ndone:\n  - name: Merge\n    run: git -C ../p merge -q --no-ff -m merge "$SQUADRANT_BRANCH"\n`;
 
 function world(o: { review?: string; sessions?: number } = {}) {
@@ -327,7 +327,7 @@ describe("what waits for the operator", () => {
     expect(x.s.operator.join()).toContain("dangerous, rule 2: who may approve");
   });
   it("a fix the reviewer does not call safe", async () => {
-    const x = world({ review: '{"taskReview":{"card":"c","findings":[],"notes":"n","safe":false,"unsafe":"rule 5: it changes a default"}}' });
+    const x = world({ review: '{"taskReview":{"by":"x","card":"c","notes":"n","earlier":[],"found":[],"safe":false,"unsafe":"rule 5: it changes a default"}}' });
     const id = await x.started(x.fault());
     await x.fix(id);
     await x.until(() => x.card(id).waiting?.kind === "finished", "the wait");
@@ -501,6 +501,17 @@ describe("the limits", () => {
     expect(x.card(id)).toMatchObject({ column: "waiting", waiting: { kind: "gave-up" } });
     expect(x.s.operator).toHaveLength(1);
     expect(x.heals.get(f)).toMatchObject({ attempts: 2, waits: { kind: "failed", text: "nor like this" } });
+  });
+  it("a blocker of a review that names the network is about the work: the second attempt, not a wait (t86)", async () => {
+    const said = (o: object) => JSON.stringify({ taskReview: { by: "x", card: "c", notes: "", earlier: [], found: [], ...o } });
+    const x = world({ review: said({ found: [{ level: "blocker", where: "a.ts:1", what: "API Error: 529 Overloaded is not handled" }] }) });
+    const id = await x.started(x.fault());
+    await x.fix(id);
+    // Not mentioned again, so it stays open: three tries, then the stop, which Patrol sends back once.
+    x.yaml(yaml(said({})));
+    for (let n = 2; n <= 4; n++) { await x.until(() => x.card(id).rounds?.n === n - 1 && !x.card(id).finishing, `round ${n - 1}`); await x.report(id); }
+    await x.until(() => x.card(id).fault?.attempt === 2, "the second attempt");
+    expect(x.card(id).messages.at(-1)!.text).toMatch(/529 Overloaded is not handled/);
   });
   it("the network away is no attempt: it goes on ten minutes later", async () => {
     const x = world();

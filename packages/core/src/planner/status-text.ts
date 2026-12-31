@@ -90,7 +90,7 @@ function roundLines(t: PlannerCard): string[] {
   if (!t.lastReview) return [];
   const more = (["fixed", "noted", "allowed", "disproved"] as const).flatMap((s) => { const n = r.findings.filter((f) => f.state === s).length; return n ? [`${n} ${s === "noted" ? "minor" : s === "allowed" ? "let stand" : s}`] : []; });
   return [
-    `Reviewed up to commit ${t.lastReview.sha.slice(0, 8)}, ${r.n === 1 ? "1 review" : `${r.n} reviews`}${r.findings.length ? `: ${[`${openOf(r).length} open`, ...more].join(", ")}` : ", nothing found"}`,
+    `Reviewed up to commit ${t.lastReview.sha.slice(0, 8)}, ${r.n > 1 ? `${r.n} reviews` : "1 review"}${r.findings.length ? `: ${[`${openOf(r).length} open`, ...more].join(", ")}` : ", nothing found"}`,
     ...r.findings.filter((f) => f.state === "open" || f.state === "follow-up").map((f) => `  ${f.id} ${f.level}, ${f.state === "open" ? `open after ${f.tries} of ${FINDING_TRIES} tries` : `follow-up ${f.card ?? ""}`}: ${f.where ? `${f.where}: ` : ""}${oneLine(f.what)}`),
   ];
 }
