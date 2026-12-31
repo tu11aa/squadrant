@@ -71,6 +71,7 @@ const STANDS: ReadonlySet<string> = new Set(["question", "plan", "finished", "ga
 const doneStopped = (t: PlannerTask): boolean => !!t.finishing && t.finishing.phase !== "pre";
 /** A card that nobody works on goes on with no fault: it would be closed and nobody asked. */
 const nobodyOnIt = (t: PlannerTask): boolean => t.stage === "backlog" && !inSetup(t);
+const ASIDE = "its card is in the backlog and nobody works on it: start it again, or drop it";
 const HEALED_MS = 24 * 3_600_000;
 const MAX_TITLE = 120;
 
@@ -175,10 +176,13 @@ export function createHealer(deps: HealerDeps) {
       return;
     }
     h.attempts = t.fault!.attempt;
-    h.step = !h.cause ? "cause" : !h.ticket ? "ticket" : t.stage === "planning" ? "plan" : "fix";
+    // In the backlog no session works on it and it asks nothing: the step stays where it stopped, and the operator is asked.
+    const aside = nobodyOnIt(t);
+    if (!aside) h.step = !h.cause ? "cause" : !h.ticket ? "ticket" : t.stage === "planning" ? "plan" : "fix";
     if (t.plan && (t.plan.safe || t.plan.danger)) h.verdict = { ...(t.plan.safe ? { safe: t.plan.safe } : {}), ...(t.plan.danger ? { danger: t.plan.danger } : {}) };
     const w = deps.view(t).waiting;
-    if (!w || !STANDS.has(w.kind) || goesOn(t)) delete h.waits;
+    if (aside) { if (h.waits?.text !== ASIDE) h.waits = { at: now, kind: "other", text: ASIDE }; }
+    else if (!w || !STANDS.has(w.kind) || goesOn(t)) delete h.waits;
     else {
       const failed = w.kind === "gave-up" || w.kind === "workflow";
       const kind = failed && (t.fault!.attempt < 2 || t.fault!.yours || doneStopped(t)) ? "other" : w.kind === "parked" ? h.back ? "back" : (t.fault!.cause === "not-found" ? "no-cause" : t.fault!.cause === "not-ours" ? "not-ours" : "other") : KIND[w.kind] ?? "other";
