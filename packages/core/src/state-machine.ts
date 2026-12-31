@@ -163,6 +163,9 @@ export function reduce(rec: TaskRecord, ev: ControlEvent, now: number): TaskReco
         if (rec.state !== "blocked" || !rec.blockedOnPermission) return rec;
         return { ...stampAttempt(base, {}, now), state: "working", question: undefined, blockedOnPermission: undefined };
       }
+      // t114: Claude Code runs side agents of its own after a turn, and their SubagentStop arrives after the
+      // Stop. It is no sign of a new turn; a real one is told by its tool calls and its own Stop.
+      if (ev.note === "subagentstop" && rec.state === "awaiting-input") return rec;
       const pendingTool = nextPendingTool(rec.pendingTool, ev, now);
       const pendingMonitor = nextPendingMonitor(rec.pendingMonitor, ev, now);
       if (isStickyAttention(rec.state)) return { ...rec, lastHeartbeat: now, lastEvent: ev.type, pendingTool, pendingMonitor };

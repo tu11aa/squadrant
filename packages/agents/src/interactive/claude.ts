@@ -11,8 +11,8 @@ import { PERMISSION_ECHO_REASON } from "@squadrant/core";
 // Stop fires at turn completion and maps to task.turn.completed so the task
 // transitions to awaiting-input (immune to stall detection) — without this,
 // a captain AFK for >heartbeatBudgetMs would get a false stall.
-// SubagentStop fires only at a turn boundary but is liveness-only — it fires
-// while the parent agent still owns the turn. SessionEnd is NOT liveness: it
+// SubagentStop is liveness-only and can also arrive after the turn's end (the
+// reducer then ignores it, t114). SessionEnd is NOT liveness: it
 // signals the session is gone (crash / Ctrl-C / /exit), so it terminalizes the
 // record (→ task.session.ended) rather than resuming 'working' (#139).
 // UserPromptSubmit fires before Claude processes each prompt submission, including
@@ -627,7 +627,7 @@ export function redactApiError(error: unknown): string {
 /**
  * Map a Claude hook event name to a squadrant ControlEvent. Codifies the anti-#2576
  * invariant: NO Claude hook ever maps to `task.done`/`task.failed`.
- * PostToolUse/SubagentStop = resume-liveness only (task.progress). SessionEnd is
+ * PostToolUse/SubagentStop = liveness only (task.progress). SessionEnd is
  * the lone terminalizing hook: the session is gone, so it maps to
  * task.session.ended → cancelled (#139) — silent, never done/failed.
  * Terminal `done`/`failed` come exclusively from explicit `squadrant crew signal`.
@@ -776,8 +776,8 @@ export function mapClaudeHookToEvent(
     case "SubagentStop":
     case "PostToolUse":
     case "PostToolUseFailure": // #1157: a failed tool call closes the tool window like a successful one
-      // The only resume-liveness hooks: PostToolUse fires after every tool call
-      // mid-turn; SubagentStop fires while the parent still owns the turn.
+      // Liveness hooks: PostToolUse fires after every tool call mid-turn. SubagentStop can also follow the
+      // turn's Stop, so the reducer does not let it resume an awaiting-input crew (t114).
       return { type: "task.progress", id: taskId, note: event.toLowerCase() };
     case "UserPromptSubmit":
       // #470: fires before Claude processes each prompt, including the first.

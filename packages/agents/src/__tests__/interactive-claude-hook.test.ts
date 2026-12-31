@@ -21,7 +21,7 @@ describe("mapClaudeHookToEvent", () => {
   // mapping it to task.progress resumed a dead crew to 'working', which the
   // watchdog then false-stalled ~budget later. It maps to task.session.ended,
   // which the reducer terminalizes (→ cancelled). Only PostToolUse and
-  // SubagentStop count as resume-liveness.
+  // SubagentStop count as liveness.
   it("maps SessionEnd → task.session.ended (terminal, NOT liveness) (#139)", () => {
     const ev = mapClaudeHookToEvent("SessionEnd", { reason: "exit" }, TID);
     expect(ev).toEqual({ type: "task.session.ended", id: TID });
