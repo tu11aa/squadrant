@@ -1192,8 +1192,10 @@ export function createPlanner(deps: PlannerDeps) {
     if (!t.stack.squash && isMerged(lower)) {
       const base = its?.base ?? t.stack.into ?? await defaultBranch(root);
       if (!base) return;
-      await fetchBranches(root, base);
-      const same = its?.sha ? await contains(root, its.sha, `origin/${base}`) : undefined;
+      await fetchBranches(root, base, its?.branch ?? t.stack.branch);
+      // The branch as GitHub wrote it anew counts too, when this card started from that or took it in.
+      const anew = `refs/remotes/origin/${its?.branch ?? t.stack.branch}`, at = c?.sha ? [root, c.sha] : t.holder?.cwd ? [t.holder.cwd, "HEAD"] : undefined;
+      const same = (!!its?.sha && await contains(root, its.sha, `origin/${base}`)) || (!!at && !!await contains(root, anew, `origin/${base}`) && !!await contains(at[0], anew, at[1]));
       if (same) internal.stackMerged(p, id);
       else {
         const commit = lower.pr && await mergeCommit(lower.pr.url);

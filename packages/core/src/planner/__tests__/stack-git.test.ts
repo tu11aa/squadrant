@@ -220,6 +220,13 @@ describe("a third card", () => {
     x.git(x.wt("t3"), "merge", "-q", "--no-edit", "crew/t2"); await x.passes("t3");
     expect(x.shows("t3", "crew/t2")).toEqual(["three"]); expect(x.has(fix, "origin/crew/t3")).toBe(true);
   });
+  it("that started from a branch GitHub wrote anew has its commits: nothing to take in when that one is merged", async () => {
+    const x = await two(); x.merge("t1", "merge"); const anew = x.rewrite("t2", x.a); await x.poll();
+    await x.act({ type: "task.create", title: "Card 3", difficulty: "hard", why: "x" }); await x.act({ type: "goal.order", id: "g1", order: "t1 > t2 > t3" });
+    await x.up("t3"); expect(x.has(anew, "crew/t3")).toBe(true); expect(x.has(x.b, "crew/t3")).toBe(false);
+    x.commit(x.wt("t3"), "three", "3"); await x.passes("t3"); x.merge("t2", "merge"); await x.poll();
+    expect(x.card("t3").fixing).toBeUndefined(); expect(x.card("t3").stack).toBeUndefined(); expect(x.shows("t3")).toEqual(["three"]);
+  });
   it("that needs two side by side waits for one merge, and the one that is left takes that in before it starts", async () => {
     const x = setup(); await x.plan("t1 t2 > t3", 3);
     for (const id of ["t1", "t2"]) await x.up(id);
