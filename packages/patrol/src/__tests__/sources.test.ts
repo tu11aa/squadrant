@@ -132,6 +132,12 @@ describe("collect", () => {
       lines: ["card t63: Review by a fresh agent failed: exit 1: Review failed, 1 finding. Most serious: a.ts:1: wrong"],
     }]);
   });
+  it("a blocker of a review that waits for the operator is their decision, no fault, and findings that went back are no refusal (t86)", () => {
+    const first = run();
+    add(events(), event("workflow.sent-back", 'Review 3: 1 blocker sent back. captain "x" was told', { step: "Review" }), event("workflow.failed", "Review 4: 1 blocker still open after 3 tries. It waits for the operator", { step: "Review", decision: true }));
+    const r = run(first.cursors);
+    expect(r.seen).toEqual([]); expect(r.refusals).toEqual([]);
+  });
   it("a card automatic mode parks is a fault; one a person parks, one listed as stuck or as hanging is not", () => {
     const first = run();
     const automatic = { by: { role: "daemon", via: "automatic" } };

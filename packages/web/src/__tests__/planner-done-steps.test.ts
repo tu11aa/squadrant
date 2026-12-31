@@ -206,6 +206,32 @@ describe("a step that failed and went back to the session", () => {
   });
 });
 
+describe("what a review found (t86)", () => {
+  const open = [{ id: "F1", level: "blocker", tries: 2, where: "src/deep/a.ts:3, also src/b.ts:8", what: "loses <rows>" }, ...["F2", "F3", "F4"].map((id) => ({ id, level: "bug", tries: 1, where: "", what: `slow ${id}` }))];
+  const review = { n: 7, round: 2, of: 5, tries: 3, href: "doc/alpha/t1/file-0", followUps: 1, open };
+  const sent = { column: "progress", waiting: undefined, finished: undefined, light: "working", review, fixing: { phase: "pre", step: "Review", reason: "short", at: 1, n: 0, review: true } };
+  it("shows the open findings with level and try instead of a count of failures, and opens the whole review", () => {
+    const h = page(card(sent)).column("progress");
+    expect(h).toContain("Review 2 of 5 sent it back");
+    expect(h).toMatch(/blocker<\/span> <b>F1<\/b>[^]*loses &lt;rows&gt;[^]*try 2 of 3/);
+    expect(h).toContain(">a.ts:3 +1</code>"); expect(h).toContain("and 1 more"); expect(h).not.toContain("slow F4");
+    expect(h).toContain('href="doc/alpha/t1/file-0"'); expect(h).toContain("was told and works on it");
+    expect(h).not.toMatch(/failure \d of 3/);
+  });
+  it("says which blocker stopped the card and what the operator can say", () => {
+    const steps = [{ ...step("Review", "failed"), reason: "1 blocker open", blockers: ["F1"] }, step("Push", "waiting")];
+    const h = page(card({ column: "waiting", waiting: { kind: "workflow", text: "Review: x", since: 1 }, finished: { note: "ok", at: 1, for: "operator", check }, review, fixing: { ...sent.fixing }, finishing: { at: 1, by: {}, phase: "pre", steps } })).column("waiting");
+    expect(h).toContain("A blocker is still open"); expect(h).toContain("fix it, let this finding pass, or stop");
+  });
+  it("a review that was not made is a step that failed like any other, whatever is still open", () => {
+    const steps = [{ ...step("Review", "failed"), reason: "not made" }];
+    expect(page(card({ column: "waiting", waiting: { kind: "workflow", text: "Review: x", since: 1 }, review, finishing: { at: 1, by: {}, phase: "pre", steps } })).column("waiting")).not.toContain("A blocker is still open");
+  });
+  it("afterwards a badge opens the last one, with the follow-ups it left", () => {
+    expect(page(card({ review: { ...review, open: [] } })).column("waiting")).toMatch(/href="doc\/alpha\/t1\/file-0"[^]*review 7 · 1 follow-up/);
+  });
+});
+
 describe("the local gate and the pull request on a card", () => {
   it("a report the gate refused says on the card what is missing", () => {
     const h = page(card({ column: "progress", waiting: undefined, finished: undefined, light: "working", gate: { text: "1 file is not committed. No live check.", at: 1 } })).column("progress");

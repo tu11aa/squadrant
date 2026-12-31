@@ -115,6 +115,8 @@ export function createHealer(deps: HealerDeps) {
     return true;
   }
 
+  /** The network or the other side was away. A blocker of a review is about the work, whatever its words name. */
+  const wasAway = (t: PlannerTask, why: string) => !t.finishing?.steps.some((s) => s.blockers) && isAway(why);
   const KIND: Record<string, HealWait> = { question: "question", plan: "danger", finished: "danger", "gave-up": "failed", workflow: "failed" };
   /** Go on with a card that waits, when that is Patrol's to do. */
   function goOn(h: Heal, t: PlannerTask, now: number): void {
@@ -124,7 +126,7 @@ export function createHealer(deps: HealerDeps) {
     else if (w.kind === "finished" && !whyNotDone(t)) tryIt(h, `done:${w.since}`, () => deps.act(t.project, { type: "task.done", id: t.id }), "finished and safe: Patrol said done");
     else if ((w.kind === "gave-up" || w.kind === "workflow") && !doneStopped(t)) {
       const why = t.gaveUp?.reason ?? t.finishing?.steps.find((s) => s.state === "failed")?.reason ?? w.text;
-      if (isAway(why) && (h.away ?? 0) < AWAY_TRIES) {
+      if (wasAway(t, why) && (h.away ?? 0) < AWAY_TRIES) {
         if (now - w.since < AWAY_AGAIN_MS || deps.held(h.project)) return;
         h.away = (h.away ?? 0) + 1;
         tryIt(h, `again:${w.since}`, () => deps.act(t.project, t.gaveUp ? { type: "task.redo", id: t.id, comment: "The network or the other side was away. That counts as no attempt: go on." } : { type: "task.retry", id: t.id }), "tried again: the network or the other side was away");
@@ -136,7 +138,7 @@ export function createHealer(deps: HealerDeps) {
     if (!t.fault || t.fault.yours || !deps.on() || doneStopped(t)) return false;
     const w = deps.view(t).waiting;
     // Its words can say "offline" about the cause too: after some tries it is a failure like any other.
-    return (w?.kind === "gave-up" || w?.kind === "workflow") && isAway(t.gaveUp?.reason ?? w.text) && (known.get(t.fault.id)?.away ?? 0) < AWAY_TRIES;
+    return (w?.kind === "gave-up" || w?.kind === "workflow") && wasAway(t, t.gaveUp?.reason ?? w.text) && (known.get(t.fault.id)?.away ?? 0) < AWAY_TRIES;
   }
 
   const looksUp = new Set<string>();

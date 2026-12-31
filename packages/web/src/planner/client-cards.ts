@@ -54,6 +54,7 @@ function badges(c){var o=faultB(c)+'<span class="b p" style="--c:'+colour(c.proj
  if(c.pr){var u=safeUrl(c.pr.url);o+=(u?'<a target="_blank" rel="noreferrer" href="'+esc(u)+'"':'<span')+' class="b k pr '+esc(c.pr.state)+(c.pr.draft?' draft':'')+'">'+ic('pr',12)+(c.pr.number?'#'+c.pr.number:'PR')+' '+(c.pr.draft?'draft':esc(c.pr.state))+(u?'</a>':'</span>');}
  else if(c.worktree){var dir=c.worktree.split('/').pop();o+='<span class="b k wt" title="Worktree: '+esc(c.worktree)+'">'+ic('folder',12)+esc(dir.length>28?dir.slice(0,27)+'…':dir)+'</span>';}
  if(!finBox(c))o+=liveB(c);
+ if(!c.fixing)o+=reviewB(c);
  if(c.column==='backlog'&&!c.parent&&/^(captain|crew|session)$/.test(c.createdBy.role)){var by=c.createdBy.task&&M.by[c.project+'/'+c.createdBy.task];o+='<span class="b soft" title="Filed by '+esc(by?holderName(by):'a '+c.createdBy.role)+'">agent idea</span>';}
  if(c.difficulty)o+='<span class="b k '+c.difficulty+'"'+(c.difficultyWhy?' title="'+esc(c.difficultyWhy)+'"':'')+'>'+ic(c.difficulty,12)+c.difficulty+'</span>';
  (c.relatedCards||[]).forEach(function(r){var L=lamp(r);o+='<a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(c.project+'/'+r.id)+'" title="Related card '+esc(r.id+' '+r.title)+': '+L[0]+'">'+esc(r.id+' '+(r.title.length>19?r.title.slice(0,18)+'…':r.title))+' · '+L[0]+'</a>';});
@@ -81,6 +82,14 @@ function lateForm(c,where){return formHere('answer',c,where)&&(!c.question||c.qu
 function planBtns(c){var d=c.planDocs,o='';if(!d)return '';
  [['plan','Plan'],['proto','Prototype']].forEach(function(x){if(d[x[0]])o+='<a class="btn sm" target="_blank" href="'+esc(d[x[0]])+'">'+x[1]+'</a>';});
  return '<div class="acts">'+o+'</div>';}
+/** Opens the file of its last review, which has every finding in full. */
+function reviewA(c,t,cls){var r=c.review;return r.href?'<a target="_blank" rel="noreferrer" class="'+cls+'" title="Open review '+r.n+' in full" href="'+esc(r.href)+'">'+t+'</a>':'<span class="'+cls+'">'+t+'</span>';}
+function reviewB(c){var r=c.review,u=r?r.followUps:0;return r?reviewA(c,ic('doc',12)+'review '+r.n+(u?' · '+u+(u===1?' follow-up':' follow-ups'):''),'b k'+(u?' warn':'')):'';}
+/** The first place by its file name; how many more there are. */
+function shortPlace(w){var p=w.split(/,\s*(?:also\s+)?/);return p[0].split('/').pop()+(p.length>1?' +'+(p.length-1):'');}
+/** The findings that its session works on, or that stopped the card. */
+function reviewBox(c,where){var r=c.review,L=where==='board'?r.open.slice(0,3):r.open,rest=r.open.length-L.length,stop=!!c.finishing,told=c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':stop?' was told to explain it and to change nothing':' was told and works on it';
+ return '<div class="q bad"><div class="who">'+ic('hand',13)+(stop?'A blocker is still open':'Review '+r.round+' of '+r.of+' sent it back')+'</div><ul class="fnd">'+L.map(function(f){return '<li><span class="b '+(f.level==='blocker'?'crit':'warn')+'">'+f.level+'</span> <b>'+esc(f.id)+'</b> <code title="'+esc(f.where)+'">'+esc(shortPlace(f.where))+'</code><span class="w">'+esc(f.what)+'</span><em>'+(stop?f.tries+(f.tries===1?' try':' tries'):'try '+f.tries+' of '+r.tries)+'</em></li>';}).join('')+(rest?'<li><em>and '+rest+' more</em></li>':'')+'</ul><p class="told">'+esc(holderName(c))+told+' · '+reviewA(c,'review '+r.n+' in full','ln')+'</p>'+(stop?'<p class="keep">Say in its tab: fix it, let this finding pass, or stop.</p>':'')+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';}
 /** What the session wants, or says. */
 function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(q){var mine=q.for==='operator';
@@ -97,7 +106,8 @@ function askHtml(c,where){var w=c.waiting,q=c.question,o='';
  if(finBox(c))o+='<div class="q fin"><div class="who">'+ic('check',13)+(c.finished.for==='operator'?'Finished, waits for your tick':'Finished, its captain looks at it')+'</div><p style="margin:0">'+esc(c.fault&&w&&w.kind==='finished'?w.text:c.finished.note)+'</p>'+checkHtml(c)+'</div>';
  if(c.gate&&!c.finished&&!ended(c))o+='<div class="q soft"><div class="who">'+ic('hand',13)+'Local gate: not yet</div><p>'+esc(c.gate.text)+'</p><p class="told">'+esc(holderName(c))+' was told. The card stays here.</p></div>';
  var fx=c.fixing;
- if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
+ if(!c.more&&!ended(c)&&c.review&&(fx&&!c.finished&&fx.review||w&&w.kind==='workflow'&&(c.finishing||{steps:[]}).steps.some(function(s){return s.blockers;})))o+=reviewBox(c,where);
+ else if(fx&&!c.finished&&!going(c)&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+esc({pre:'Before review stopped',done:'Done stopped',review:'While it waited for you'}[fx.phase]+': '+fx.step)+'</div><p>'+esc(fx.reason)+'</p><p class="told">'+esc(holderName(c))+(c.last&&c.last.state==='not-delivered'?' could not be told yet':c.last&&c.last.state==='pending'?' is being told':' was told and works on it')+' · failure '+fx.n+' of 3</p>'+(c.doneWord?'<p class="keep">'+ic('check',13)+' You said done. Done goes on when this is fixed.</p>':'')+'</div>';
  if(c.gaveUp&&!ended(c))o+='<div class="q bad"><div class="who">'+ic('hand',13)+'Gave up</div><p style="margin:0">'+esc(c.gaveUp.reason)+'</p></div>';
  var op=c.op&&c.op.failed?c.op:null,closing=c.closing&&c.closing.failed;
  if(op||closing)o+='<div class="q bad"><div class="who">'+ic('hand',13)+(op?{reopen:'Resuming',close:'Closing',answer:'Picking',message:'Sending a message',compact:'Compacting'}[op.what]:'Closing')+' failed</div><p style="margin:0">'+esc(op?op.failed:closing)+'</p></div>';

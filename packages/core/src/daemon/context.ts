@@ -213,6 +213,8 @@ export interface DaemonContext {
   requestCrewCompact?: (project: string, crew: string, keep?: string) => Promise<{ queued: true; agent: string; joined: boolean }>;
   /** #1051: true while a crew compact is queued or running — `crew send` waits for it to clear. */
   crewCompactHolds?: (project: string, crew: string) => boolean;
+  /** t86: compact an idle crew through its module, without a notice; resolves with the reason when it did not happen. */
+  compactCrewNow?: (project: string, taskId: string, keep: string) => Promise<string | undefined>;
   /** #1089: PreCompact(manual) fired in this crew's session. */
   crewCompactBegin?: (project: string, taskId: string) => void;
   /** #1051: SessionStart(source=compact) reached this crew's session — end the hold. */

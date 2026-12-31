@@ -1,5 +1,5 @@
 // #1298: the operator's documents made from task records: a task's own copies and the daily log.
-//   <plannerRoot>/<project>/tasks/<id>/{brief,result,messages}.md
+//   <plannerRoot>/<project>/tasks/<id>/{brief,result,messages,review-<n>}.md
 //   <plannerRoot>/<project>/daily/<day>.md
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,10 +13,10 @@ const MAX_REPORT = 512 * 1024;
 export const taskDocsDir = (docsRoot: string, t: Pick<PlannerTask, "project" | "id">) => join(docsRoot, t.project, "tasks", t.id);
 export const dailyLogPath = (docsRoot: string, project: string, day: Day) => join(docsRoot, project, "daily", `${day}.md`);
 
-/** What of these documents the workspace catalog shows (#1336): results, daily logs and the reports of automatic mode, not briefs or messages. */
+/** What of these documents the workspace catalog shows (#1336): results, reviews, daily logs and the reports of automatic mode, not briefs or messages. */
 export const plannerDocumentRoots: DocumentRootsExport = (projects) => projects.map((project) => ({
   path: join(plannerRoot(), project), project, from: "planner",
-  files: [{ match: "tasks/*/result.md", kind: "report" }, { match: "daily/*.md", kind: "log" }, { match: "runs/*.md", kind: "report" }],
+  files: [{ match: "tasks/*/result.md", kind: "report" }, { match: "tasks/*/review-*.md", kind: "review" }, { match: "daily/*.md", kind: "log" }, { match: "runs/*.md", kind: "report" }],
 }));
 
 function write(file: string, text: string): void {
@@ -39,6 +39,13 @@ export function copyResult(docsRoot: string, t: PlannerTask): void {
     `# ${t.id} ${t.title}: result`, "", `${dayOf(f.at)} ${clock(f.at)}`, "", f.note,
     ...(t.pr ? ["", `PR: ${t.pr.url}`] : []), ...(f.report ? ["", `Report: ${f.report}`] : []),
   ].join("\n") + report);
+}
+
+/** One round of the review of its work, whole (t86); gives the path. */
+export function writeRound(docsRoot: string, t: PlannerTask, n: number, text: string): string {
+  const file = join(taskDocsDir(docsRoot, t), `review-${n}.md`);
+  write(file, text);
+  return file;
 }
 
 export function copyMessage(docsRoot: string, t: PlannerTask, e: { from: string; text: string }, at: number): void {

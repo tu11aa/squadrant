@@ -54,7 +54,7 @@ const FILES: [number, RegExp][] = [
     src("workspace-catalog", "store|retention"), src("cli", "commands/(?:migrate|projects)|lib/migrate-kb|lib/ref-sweep"), `${P}workspaces/src/native-hooks/`)],
   [2, any(
     src("core", "gate|auto-gate|permission-gate|evidence-gate|daemon/gates|crew-answer|crew-spawn|captain-router|state-machine|crew-signal|daemon/(?:reduce|attach)|knowledge/(?:review|sources|write|extract|reconcile|fullpass|profile|profile-write|profile-bridge)|telegram/(?:auth|bridge|control|commands|bot-commands)"),
-    src("core", "planner/(?:engine|action|requests|runtime|automatic|auto-run|plan-review|review|review-step|finish-check|refused|workflow|settings|fault-card|fault-gate)"),
+    src("core", "planner/(?:engine|action|requests|runtime|automatic|auto-run|plan-review|review|rounds|review-step|finish-check|refused|workflow|settings|fault-card|fault-gate)"),
     // Each agent has its own way to be started with or without asking, and to be told yes or no.
     src("agents", "drivers/.*|headless/.*|headless-launcher|interactive/claude|claude/(?:api-key-approval|peer-wire)|codex/(?:driver|app-server-client)|opencode/(?:sse-bridge|fact-adapter)"), src("patrol", "hanging"), src("cli", "commands/(?:gate|gate-opencode-run|hooks|launch|launch-interactive|side|thread|crew|crew-chat|crew-control|crew-attach|codex-chat-smoke|knowledge)|lib/captain-mcp-tools|lib/patrol-panel|lib/per-crew-settings|lib/planner-client|lib/claude-trust|lib/task-review|lib/verify/.*"),
     // What a click in the dashboard does counts as the operator's.

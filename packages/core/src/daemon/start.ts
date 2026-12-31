@@ -529,6 +529,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
     crewHasPane = crewCompact.hasPane;
     ctx.requestCrewCompact = crewCompact.request;
     ctx.cancelCrewCompact = crewCompact.cancel;
+    ctx.compactCrewNow = crewCompact.compactNow;
     ctx.crewCompactHolds = crewCompact.holdsCrew;
     ctx.crewCompactBegin = crewCompact.compactBegin;
     ctx.crewCompactDone = crewCompact.compactDone;
