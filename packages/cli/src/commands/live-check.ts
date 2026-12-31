@@ -32,6 +32,8 @@ liveCheckCommand
   .command("page <folder>")
   .description("Make review.html from review.json in the folder of a run, with its pictures and logs inside; given the folder that holds the runs, the newest one")
   .addHelpText("after", `
+By hand, run 'squadrant live-check run <folder>' first and write review.json in the folder it prints, so that an earlier run stays.
+
 review.json:
 ${JSON.stringify(EXAMPLE, null, 2)}
 

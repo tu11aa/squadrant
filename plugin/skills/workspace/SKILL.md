@@ -75,10 +75,11 @@ squadrant workspace add <path> --also demo-core
 
 `find --project demo-core` then finds it too.
 
-**A tool and its runs.** A script or tool worth keeping is one document: a folder of its own, kind `tool` (`new --kind tool --no-date`). Each run is one document too: one folder per run, outside the tool's folder, in the kind named after the tool. A live check has the kind `live-check`:
+**A tool and its runs.** A script or tool worth keeping is one document: a folder of its own, kind `tool` (`new --kind tool --no-date`). Each run is one document too: one folder per run, outside the tool's folder, in the kind named after the tool. A live check has the kind `live-check`: one folder per card or change, and inside it one folder per run, so that no run writes over another:
 
 ```bash
-squadrant workspace new --kind live-check --project demo --title "Import fix"   # prints the folder for this run
+squadrant workspace new --kind live-check --project demo --title "Import fix"   # prints the folder of the live check
+squadrant live-check run <that folder>                                     # prints the folder for this run
 ```
 
 If the tool has no kind for its runs yet, propose one with the tool's name (section 3).

@@ -51,9 +51,9 @@ describe("the check on finished work", () => {
     for (const more of [{}, { checksGoal: true }]) {
       const says = (path: string) => r.check({ liveCheck: path, prText: r.text }, more).then(() => "taken", (e: Error) => e.message);
       const bare = join(r.dir, "bare");
-      expect(await says(bare)).toContain(`No review page: ${bare} has no review.html. Write what was checked to ${bare}/review.json`);
+      expect(await says(bare)).toContain(`No review page: ${bare} has no review.html. Run 'squadrant live-check run ${bare}', write what was checked to review.json in the folder it prints`);
       expect(await says(bare)).toContain(`squadrant live-check page ${bare}'`);
-      expect(await says(join(bare, "log.md"))).toContain(`log.md is no page. Write what was checked to ${bare}/review.json`);
+      expect(await says(join(bare, "log.md"))).toContain(`log.md is no page. Run 'squadrant live-check run ${bare}'`);
       expect(await says(join(r.dir, "sample"))).toContain("The review page is the unfilled sample");
       expect(await says(template)).toContain("The review page is the unfilled sample");
       expect(await says(join(r.dir, "stale"))).toContain("The review page is older than what was checked");
