@@ -81,7 +81,7 @@ function setup(yaml = YAML) {
     git(hub, "push", "-q", "origin", "develop");
     Object.assign(s.prs[`crew/${id}`], { state: "merged", commit: git(hub, "rev-parse", "HEAD") });
   };
-  /** GitHub writes a branch anew on top of develop, as it does with one that has no merge in it. */
+  /** GitHub writes a branch anew on top of develop, as it does when that has no conflict. */
   const rewrite = (id: string, drop: string) => { git(hub, "fetch", "-q"); git(hub, "checkout", "-q", "-B", `crew/${id}`, `origin/crew/${id}`); git(hub, "rebase", "-q", "--onto", "origin/develop", drop); git(hub, "push", "-qf", "origin", `crew/${id}`); return git(hub, "rev-parse", "HEAD"); };
   /** What the pull request of a card shows. */
   const shows = (id: string, on = "develop") => { git(root, "fetch", "-q", "origin"); return git(root, "diff", "--name-only", `origin/${on}...origin/crew/${id}`).split("\n"); };
