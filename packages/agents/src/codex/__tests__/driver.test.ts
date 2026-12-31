@@ -390,7 +390,8 @@ describe("CodexInteractiveDriver.say after a restart of the daemon (t115)", () =
     const client = fakeClient();
     const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
     await drv.say("t1", "one more thing");
-    expect(client.resumeThread).toHaveBeenCalledWith({ threadId: "TH-9", cwd: "/tmp/work" });
+    // The same access it was started with, whatever the user's codex config says by now.
+    expect(client.resumeThread).toHaveBeenCalledWith({ threadId: "TH-9", cwd: "/tmp/work", sandbox: "danger-full-access", approvalPolicy: "never" });
     expect(client.sendTurn).toHaveBeenCalledWith("TH-9", "one more thing");
   });
 

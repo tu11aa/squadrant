@@ -224,7 +224,8 @@ export class CodexInteractiveDriver {
     const c = this.client!;
     const resumeRef = rec.attempts.at(-1)?.resumeRef;
     if (!resumeRef) throw new Error(`reattach: no resumeRef on task ${rec.id}`);
-    await c.resumeThread({ threadId: resumeRef, cwd: rec.cwd });
+    // As at its start: without these it is up to codex whether the thread keeps them or takes the user's config.
+    await c.resumeThread({ threadId: resumeRef, cwd: rec.cwd, sandbox: "danger-full-access", approvalPolicy: rec.approvalPolicy ?? "never" });
     this.threadByTask.set(rec.id, resumeRef);
     this.taskByThread.set(resumeRef, rec.id);
     this.deps.emit({ type: "task.reattached", id: rec.id });

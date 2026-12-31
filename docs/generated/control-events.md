@@ -116,16 +116,16 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/agents/src/codex/normalize.ts:56
   - packages/agents/src/codex/normalize.ts:67
 - `task.input.requested`
-  - packages/agents/src/codex/driver.ts:269
+  - packages/agents/src/codex/driver.ts:270
   - packages/agents/src/interactive/claude.ts:707
   - packages/agents/src/interactive/claude.ts:751
   - packages/core/src/events/to-control-event.ts:37
 - `task.approval.requested`
-  - packages/agents/src/codex/driver.ts:261
+  - packages/agents/src/codex/driver.ts:262
   - packages/agents/src/opencode/sse-bridge.ts:264
   - packages/core/src/events/to-control-event.ts:28
 - `task.reattached`
-  - packages/agents/src/codex/driver.ts:230
+  - packages/agents/src/codex/driver.ts:231
 - `task.reopened`
   - packages/core/src/crew-spawn.ts:1107
   - packages/core/src/crew-spawn.ts:1279

@@ -75,7 +75,7 @@ export class AppServerClient extends EventEmitter {
     return { threadId: id };
   }
 
-  resumeThread(params: { threadId: string; cwd?: string }): Promise<unknown> {
+  resumeThread(params: { threadId: string; cwd?: string; sandbox?: string; approvalPolicy?: string }): Promise<unknown> {
     return this._sendRequest("thread/resume", params);
   }
 
