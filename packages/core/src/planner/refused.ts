@@ -11,7 +11,7 @@ export class Refused extends Error {
 /** The thing itself, up to its first full stop or colon: "No live check", "It conflicts with develop". */
 export const headline = (text: string): string => /^(.*?)(?: in)?(?:[.:](?:\s|$)|$)/s.exec(text)![1];
 
-export type Happened = Pick<PlannerEvent, "step" | "broke" | "said">;
+export type Happened = Pick<PlannerEvent, "step" | "broke" | "said" | "decision">;
 /** For the event of a failure. Two steps can say the same words, so a step's name goes with them. */
 export function whatHappened(e: Error, step?: string): Happened {
   const is = step ? { step } : {};

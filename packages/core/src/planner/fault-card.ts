@@ -31,5 +31,8 @@ export function whyNotDone(t: PlannerTask): string | undefined {
   if (c.dangers.length) return `dangerous, ${c.dangers.join("; ")}`;
   if (!t.finished.reviewed) return "no fresh agent reviewed it";
   if (r?.sha !== c.sha) return "the review was of another commit";
+  // t86: the work went on without these.
+  const left = (t.rounds?.findings ?? []).filter((f) => f.state === "follow-up");
+  if (left.length) return `its reviews left ${left.length === 1 ? "a bug" : `${left.length} bugs`} open: ${[...new Set(left.map((f) => f.card ?? f.id))].join(", ")}`;
   return r?.safe ? undefined : `the reviewer does not call it safe: ${r?.unsafe ?? "it did not say"}`;
 }

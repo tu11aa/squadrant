@@ -41,7 +41,7 @@ const PLANNER_FAILURES: Partial<Record<PlannerEvent["kind"], { area: FaultArea; 
  */
 function stands(e: PlannerEvent): { area: FaultArea; what: string; lines?: string[]; asked?: true } | undefined {
   switch (e.kind) {
-    case "workflow.failed": return { area: "done-steps", what: `a card is stuck: ${e.step ?? "a step"} did not pass`, lines: [`card ${e.task}: ${e.text}`], asked: true };
+    case "workflow.failed": return e.decision ? undefined : { area: "done-steps", what: `a card is stuck: ${e.step ?? "a step"} did not pass`, lines: [`card ${e.task}: ${e.text}`], asked: true };
     case "workflow.sent-back": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `${e.step ? `${e.step} failed` : "A step failed"}: ${e.broke}` } : undefined;
     case "report.refused": return e.broke && !isAway(e.broke) ? { area: "done-steps", what: `The local gate could not check the work: ${e.broke}` } : undefined;
     // What a patrol parks is in the list as hanging.

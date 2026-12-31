@@ -20,6 +20,7 @@ export * from "./report.js";
 export * from "./auto-run.js";
 export * from "./patrol-run.js";
 export * from "./review-step.js";
+export * from "./rounds.js";
 export * from "./review.js";
 export * from "./plan-review.js";
 export * from "./where.js";

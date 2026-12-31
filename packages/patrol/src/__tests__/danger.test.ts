@@ -60,7 +60,7 @@ describe("the dangerous list", () => {
   it("knows the files that decide for Patrol, by names they really have", () => {
     const root = join(import.meta.dirname, "../../../..");
     const own: [number, string][] = [
-      ...["fault-card", "fault-gate", "engine", "runtime", "requests", "review", "finish-check", "workflow"].map((n): [number, string] => [2, `packages/core/src/planner/${n}.ts`]),
+      ...["fault-card", "fault-gate", "engine", "runtime", "requests", "review", "rounds", "finish-check", "workflow"].map((n): [number, string] => [2, `packages/core/src/planner/${n}.ts`]),
       ...["core/src/planner/heal", "core/src/planner/patrol-run", "core/src/daemon/start", "core/src/daemon/server", "core/src/daemon/planner", "shared/src/patrol", "cli/src/squadrantd", "cli/src/lib/planner-host", "cli/src/lib/patrol-actions",
         "patrol/src/danger", "patrol/src/clean", "patrol/src/queue", "patrol/src/heals", "patrol/src/heal-brief", "patrol/src/heal-command", "cli/src/commands/heal", "patrol/src/rules", "patrol/src/faults", "patrol/src/run", "patrol/src/keep"].map((n): [number, string] => [3, `packages/${n}.ts`]),
     ];

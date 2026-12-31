@@ -129,6 +129,8 @@ export interface PlannerOp {
   before?: PlannerHolder;
   /** answer: the picked row of the dialog. */
   option?: string;
+  /** compact (t86): before it works on what a review found, or in the middle of its work. Absent: before it builds its accepted plan. */
+  for?: "findings" | "work";
 }
 
 /** What squadrant itself found in the task's worktree when its session reported finished. */
@@ -175,6 +177,8 @@ export interface PlannerRunStep extends PlannerWorkflowStep {
   reported?: true;
   /** The command that runs now: its process group and when that started, so that a daemon that comes back can end it. */
   proc?: { pid: number; start: string };
+  /** t86: a review that stopped the card: the blockers that are still open after their tries. */
+  blockers?: string[];
 }
 /**
  * Steps of the project's own that are being carried out for a task. `phase: "pre"`: the work passed the local gate,
@@ -232,10 +236,44 @@ export interface PlannerPlanReview {
  * `sha`. `card`: digest of the card's text it was held against; `notes`: what it read and found in order.
  */
 export interface PlannerLastReview {
-  sha: string; at: number; card: string; findings: string[]; notes: string;
+  sha: string; at: number; card: string; notes: string;
+  /** Only on cards reviewed before t86; since then the findings are in `PlannerTask.rounds`. */
+  findings?: string[];
   /** Only for a card that Patrol made: does the reviewer call the fix safe? `unsafe`: why not. Absent: it did not say. */
   safe?: boolean; unsafe?: string;
 }
+
+/** t86: `blocker` keeps the card from merging, `bug` can wait for a card of its own, `minor` is only written down. */
+export const FINDING_LEVELS = ["blocker", "bug", "minor"] as const;
+export type PlannerFindingLevel = (typeof FINDING_LEVELS)[number];
+/**
+ * One finding of a review, from the round it was made in until it is settled. `open`: the next review looks at it again.
+ * `follow-up`: it has a card of its own (`card`). `disproved`: a second agent showed that it is wrong. `noted`: minor.
+ */
+export interface PlannerFinding {
+  /** `F<n>`, over all rounds of the card. */
+  id: string;
+  level: PlannerFindingLevel;
+  /** Every place of it that the review named; empty when it named none. */
+  where: string;
+  what: string;
+  /** How to see that it is solved. */
+  check?: string;
+  /** The round that found it, and when. */
+  round: number;
+  at: number;
+  /** How many times its session was told to solve it. */
+  tries: number;
+  state: "open" | "fixed" | "follow-up" | "allowed" | "disproved" | "noted";
+  /** Another old place of this earlier finding. */
+  caseOf?: string;
+  /** The card that takes it over. */
+  card?: string;
+  /** The last word on it: what is still wrong, or why it is settled. */
+  says?: string;
+}
+/** t86: the reviews of a card. `n`: rounds so far, as their files are numbered; `loop`: rounds since the count began again. */
+export interface PlannerRounds { n: number; loop: number; findings: PlannerFinding[] }
 
 /**
  * Patrol made this card for a fault of squadrant and started a healer for it. Patrol accepts a safe plan and says done
@@ -291,10 +329,14 @@ export interface PlannerTask {
   /**
    * A step failed (`pre`: before review, `done`: of Done), or the base moved under work that waited for the operator
    * (`review`): the task's session was told and solves it. `n`: failures in a row; after 3 the operator decides, and the failed step stays in `finishing`. Gone
-   * when the steps are through.
+   * when the steps are through. `review`: the findings of a review were sent, which count for themselves (`rounds`)
+   * and leave `n` as it was.
    */
-  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[] };
+  fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[]; review?: true };
   lastReview?: PlannerLastReview;
+  rounds?: PlannerRounds;
+  /** t86: the daemon made this card for what the reviews of `of` could not get solved, while that card belonged to `goal`. */
+  followUp?: { of: string; goal?: string };
   /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
   doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
   gaveUp?: { reason: string; at: number; for: "captain" | "operator" };
@@ -337,6 +379,8 @@ export interface PlannerTask {
   /** #1327: this card was dropped because its work went into that one. */
   mergedInto?: string;
   messages: PlannerMessage[];
+  /** t86: how large its context was when squadrant last set out to compact it at work; `asked`: it was told to end its turn for that. */
+  trim?: { tokens: number; asked?: true };
   /** The last thing the operator typed in this task's session (cut to a sane length). */
   operatorPrompt?: { at: number; text: string };
   /** Prompts the session scheduled for itself (a wakeup, a loop): nobody typed them when they arrive. */
@@ -425,6 +469,8 @@ export interface PlannerEvent {
   broke?: string;
   /** What said no to the work, one entry per thing, without details. */
   said?: string[];
+  /** t86: the step did what it is for and the operator decides now, as at a blocker of a review: no fault of squadrant. */
+  decision?: true;
 }
 
 export type PlannerEventKind =
