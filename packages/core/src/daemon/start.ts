@@ -31,7 +31,7 @@ import { rotateIfNeeded, mailboxStats, readCursor, readUndelivered, appendCaptai
 import { createContextAdvisor, boundaryOf } from "../context-suggest.js";
 import { readClaudeContext, contextTokens, meterTask } from "../context-meter.js";
 import { createWarmNudger } from "../crew-warm-nudge.js";
-import { applyKeptReports } from "../crew-signal.js";
+import { applyKeptReports, endsAfterKeptReports, keptReportsWait } from "../crew-signal.js";
 import { PERMISSION_ANSWERED_NOTE } from "../state-machine.js";
 import {
   projectHealth, deriveCaptainState, type ComponentHealth, SUSPENSION_TICK_MS, createStatusRuntime, feedEvent,
@@ -76,7 +76,9 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
   const probes = createProbes(ctx);
   // #595: built before createDelivery so reapOrphanedCrews can be gated on the
   // crew's own surface liveness instead of the captain's alone.
-  const surfaceProbe = buildSurfaceProbe(ctx, probes, daemonCmux);
+  const probeSurface = buildSurfaceProbe(ctx, probes, daemonCmux);
+  // t52: a tab that is gone ends no crew whose kept report is still to be applied; the next look decides.
+  const surfaceProbe: typeof probeSurface = async (rec) => (keptReportsWait(stateRoot, rec.id) ? "unknown" : probeSurface(rec));
   const { defaultNotify, deliveryTick: initialDeliveryTick, deliveryStats, inFlightDelivery } = createDelivery(ctx, daemonCmux, surfaceProbe);
   // Compose the Telegram outbound push onto the notify fan-out: a captain
   // notification also pushes to the project's Telegram topic. When no bridge is
@@ -149,7 +151,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   ctx.d = d;
   // #1298: a crew that works on a task record is its holder from the moment it is dispatched.
-  const dispatchAndHandle = d.handle.bind(d);
+  const dispatchAndHandle = endsAfterKeptReports(stateRoot, d.handle.bind(d), () => applyKept());
   d.handle = async (req) => {
     if (req.kind === "dispatch" && req.record.plannerTask && planner.enabled(req.record.project)) {
       const r = req.record;
@@ -296,7 +298,7 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
 
   // ── Boot recovery ─────────────────────────────────────────────────────────
 
-  const applyKept = () => applyKeptReports(stateRoot, (req) => d.handle(req), log)
+  const applyKept = () => applyKeptReports(stateRoot, (req) => d.handle(req), planner.checkKept, log)
     ?.catch((e: unknown) => log(`applying kept reports failed: ${(e as Error).message}`));
   // #1312: no hook fires when a permission prompt is answered; the session's status does.
   ctx.activity.onAnswered = (s) => {
@@ -575,9 +577,9 @@ export function startDaemon(ctx: DaemonContext, opts: SquadrantdOpts, pkgVersion
       sweeping = true;
       ctx.lastSweepAt.value = Date.now();
       tickClock(); // detect a wake BEFORE the sweep reads awake time
-      void applyKept(); // one kept just after boot
+      const kept = applyKept(); // one kept just after boot; as at boot, it counts before what its tab looks like now
       observer?.syncSessions(store.listAll().filter((r) => !TERMINAL_STATES.has(r.state)).map((r) => ({ project: r.project, id: r.id })));
-      void d.sweep()
+      void (kept ? kept.then(() => d.sweep()) : d.sweep())
         .catch((e: unknown) => log(`sweep failed: ${(e as Error).message}`))
         .finally(() => { sweeping = false; });
     }, opts.sweepMs);

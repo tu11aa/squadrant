@@ -111,6 +111,8 @@ export interface PlannerMessage {
   by?: PlannerActor;
   /** A stop taken back by "Undo": it is not what the card says about the session. */
   takenBack?: true;
+  /** A session that is closed is opened for it. */
+  opens?: true;
 }
 
 /** `draft`: open, and not yet marked ready for review. */

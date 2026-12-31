@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlEvent, PlannerActor, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
-import { buildSignalRequest } from "../../crew-signal.js";
+import { buildSignalRequest, keepCrewReport } from "../../crew-signal.js";
 import { createDaemon } from "../../daemon/reduce.js";
 import { createStore } from "../../store.js";
 import { createPlanner, isRelayedPrompt, taskPaneKey, type PlannerHost } from "../runtime.js";
@@ -868,10 +868,17 @@ describe("small gaps (#1313, #1314)", () => {
     const reported = x.s.now + 10;
     keepHookEntry(join(x.s.root, "state"), { project: "alpha", crewTaskId: "crew-t2", kind: "sent", text: "Once more", by: KID as PlannerActor, at: reported + 10 });
     x.s.now += 1000;
+    const report = { project: "alpha", at: reported, taskId: "crew-t2", signal: "done", message: "built" } as const;
+    keepCrewReport(join(x.s.root, "state"), report);
     x.planner.boot();
+    // The look at the work takes seconds; ticks and the look itself take in the hooks' files meanwhile.
+    await x.tick();
+    await x.planner.checkKept(report);
+    expect(x.s.calls).not.toContain("reopen crew-t2");
     x.s.crews["crew-t2"] = { ...x.s.crews["crew-t2"], state: "done", lastHeartbeat: reported };
     x.planner.onCrewEvent(x.s.crews["crew-t2"], { type: "task.done", id: "crew-t2", message: "built" } as unknown as ControlEvent, reported);
     expect(x.task("t2").finished).toBeDefined();
+    rmSync(join(x.s.root, "state", "_crew-inbox"), { recursive: true });
     await x.tick();
     expect(x.task("t2").finished).toBeUndefined();
     expect(x.s.calls).toContain("reopen crew-t2");

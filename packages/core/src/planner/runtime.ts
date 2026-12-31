@@ -12,6 +12,7 @@ import {
 import { isOverloaded, privateIn, readRunState, type CleanNames } from "@squadrant/patrol";
 import { meterTask, type ContextMeter, type MeterableTask } from "../context-meter.js";
 import { isHeldError } from "../control-channel.js";
+import { keptReportsWait, type KeptReport } from "../crew-signal.js";
 import { captainPaneAllows } from "../daemon/captain-noise.js";
 import { REGISTRY_CLOSED, type PluginRoute, type PluginTarget } from "../plugin-control/types.js";
 import type { SessionActivity } from "../session-activity.js";
@@ -172,6 +173,8 @@ const MODULE_WAIT_MS = 60_000;
 /** #1325: a reopening that fails is tried again after 5, 10 and 20 s. */
 const REOPEN_AGAIN_MS = 5_000;
 const REOPEN_AGAIN = 3;
+/** How long the daemon may take to note everywhere that a session is gone. */
+const END_NOTED_MS = 60_000;
 /** A message with this reason was dropped only because nobody was there: a start sends it after all. */
 const SESSION_CLOSED = "its session is closed; it gets this when it is resumed";
 const KEEP = "Keep the task, the accepted plan and its file, the decisions made, the dead ends and the first step to build.";
@@ -669,7 +672,19 @@ export function createPlanner(deps: PlannerDeps) {
     if (sessionLight(t) === "starting") return;
     if (!isUp(t)) {
       // #1325: just started, it reads as closed until its hook reports. The pickup step has the time limit.
-      if (step?.state !== "running") internal.settle(t.project, t.id, m.id, "not-delivered", SESSION_CLOSED);
+      if (step?.state === "running") return;
+      if (m.opens && !t.op && t.stage !== "backlog" && !hasEnded(t)) {
+        // After a restart its tab and its process are found gone one after the other, and either ends the crew's record: also one that was opened again in between.
+        // The look at the tabs comes after the last kept report, so nothing is opened before that.
+        if (keptReportsWait(deps.stateRoot)) return;
+        const { crew, activity } = factsOf(t);
+        const noted = (!crew || TERMINAL_STATES.has(crew.state)) && (!activity || activity.activity === "ended" || activity.activity === "gone");
+        if (!noted && now - m.at < END_NOTED_MS) return;
+        internal.reopenFor(t.project, t.id);
+        carryOut({ kind: "resume", project: t.project, task: t.id });
+        return;
+      }
+      internal.settle(t.project, t.id, m.id, "not-delivered", SESSION_CLOSED);
       return;
     }
     const k = `${key(t.project, t.id)}/${m.id}`;
@@ -1439,8 +1454,10 @@ export function createPlanner(deps: PlannerDeps) {
     for (const t of all) if (t) internal.closingByUs(project, t.id, o.at);
   }
 
-  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied; one of the kind `later` stays for the next time. */
-  function drain(later?: PlannerHookEntry["kind"]): void {
+  /** Apply what the hooks kept on disk, oldest first. Each entry is removed once it is applied. */
+  function drain(): void {
+    // What a captain sent its crew comes after the report the crew kept before it, and looking at that work takes seconds.
+    const reportsWait = keptReportsWait(deps.stateRoot);
     const apply: Record<PlannerHookEntry["kind"], (e: never) => void> = {
       prompted: (e: PlannerHookEntry & { kind: "prompted" }) => prompted(e.project, e),
       answered: (e: PlannerHookEntry & { kind: "answered" }) => answered(e.project, e),
@@ -1453,7 +1470,7 @@ export function createPlanner(deps: PlannerDeps) {
       closing: (e: PlannerHookEntry & { kind: "closing" }) => closing(e.project, e),
     };
     for (const { file, entry } of readHookEntries(deps.stateRoot)) {
-      if (entry.kind === later) continue;
+      if (entry.kind === "sent" && reportsWait) continue;
       // One that cannot be applied is dropped with a line in the log; it must not hold the ones behind it.
       try { apply[entry.kind](entry as never); } catch (e) { deps.log(`planner: a ${entry.kind} report of ${entry.project} was not applied: ${(e as Error).message}`); }
       rmSync(file, { force: true });
@@ -1546,6 +1563,26 @@ export function createPlanner(deps: PlannerDeps) {
     internal.checked(t.project, t.id, await gate(t, claim));
     return { checked: true };
   }
+  /**
+   * The same look at a done or review that was kept while the daemon was down. Its crew was told not to signal again and
+   * has ended its turn, so what is missing goes to its session as a message, unless it signalled `again` after this: then
+   * that one decides.
+   */
+  async function checkKept(r: KeptReport, again = false): Promise<void> {
+    // A crew whose own record has ended: its signal is refused for that, and the captain gets the text.
+    const rec = deps.crew(r.project, r.taskId);
+    if (rec && TERMINAL_STATES.has(rec.state)) return;
+    const { liveCheck, noLiveCheck, prText, worktree } = r;
+    try { await checkCrew(r.project, r.taskId, { liveCheck, noLiveCheck, prText, worktree }); }
+    catch (e) {
+      const t = heldBy(r.project, { crewTaskId: r.taskId });
+      if (t && !again) {
+        const missing = e instanceof NotFinished ? e.missing.map((m) => `- ${m}`).join("\n") : (e as Error).message;
+        internal.post(t.project, t.id, "redo", "daemon", `You signalled ${r.signal} for ${t.id} while the daemon was down. The local gate has looked at the work now, and the signal does not count yet:\n${missing}\n\nSolve this in your worktree, then signal again.`, { opens: true });
+      }
+      throw e;
+    }
+  }
 
   /** t35: the pull requests whose state the daemon follows itself (merged, closed, in conflict). */
   function quietPrs(project: string): string[] {
@@ -1555,7 +1592,7 @@ export function createPlanner(deps: PlannerDeps) {
   }
 
   return {
-    enabled, act, door, checkCrew, board, tick, checkPrs, checkConflicts, checkStacks, lookWhere, writeLog, quietPrs,
+    enabled, act, door, checkCrew, checkKept, board, tick, checkPrs, checkConflicts, checkStacks, lookWhere, writeLog, quietPrs,
     events: (project: unknown, q: EventQuery = {}): PlannerEvent[] => store.events(need(project), q),
     /** t35: what the Settings tab shows of a project besides the board. */
     async settings(project: unknown): Promise<PlannerSettingsView> {
@@ -1684,8 +1721,7 @@ export function createPlanner(deps: PlannerDeps) {
         internal.recover(p);
         for (const t of store.list(p)) if (t.holder?.role === "session") deps.bind(taskPaneKey(p, t.id), p, t.holder);
       }
-      // What a captain sent its crew waits for the next tick: a report the crew kept before it is applied right after this.
-      drain("sent");
+      drain();
       // What waits now is old news; a report kept while the daemon was down is applied after this and is told.
       announce(deps.now());
     },

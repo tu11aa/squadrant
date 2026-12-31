@@ -44,8 +44,8 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/crew-spawn.ts:1311
   - packages/core/src/daemon/reduce.ts:508
   - packages/core/src/daemon/reduce.ts:595
-  - packages/core/src/daemon/start.ts:135
-  - packages/core/src/daemon/start.ts:139
+  - packages/core/src/daemon/start.ts:137
+  - packages/core/src/daemon/start.ts:141
   - packages/core/src/events/to-control-event.ts:48
 - `task.progress`
   - packages/agents/src/headless-launcher.ts:58
@@ -57,7 +57,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:586
   - packages/cli/src/squadrantd.ts:617
   - packages/core/src/daemon/reduce.ts:673
-  - packages/core/src/daemon/start.ts:304
+  - packages/core/src/daemon/start.ts:306
   - packages/core/src/plugin-control/tools.ts:91
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:225
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:260
@@ -81,7 +81,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/core/src/planner/engine.ts:1627
   - packages/core/src/planner/heal.ts:127
   - packages/core/src/telegram/bridge.test.ts:201
-  - packages/shared/src/planner.ts:557
+  - packages/shared/src/planner.ts:559
   - packages/web/src/planner/client.ts:160
 - `task.failed`
   - packages/agents/src/codex/driver.ts:135
@@ -107,7 +107,7 @@ Every `ControlEvent` variant (`packages/shared/src/types/control.ts`) against it
   - packages/cli/src/squadrantd.ts:584
   - packages/cli/src/squadrantd.ts:615
   - packages/core/src/daemon/reduce.ts:770
-  - packages/core/src/daemon/start.ts:534
+  - packages/core/src/daemon/start.ts:536
   - packages/core/src/events/to-control-event.ts:24
   - packages/workspaces/src/cmux-daemon/events-bridge.ts:246
 - `task.turn.failed`

@@ -2713,8 +2713,8 @@ export function createPlannerEngine(deps: EngineDeps) {
       });
     },
     /** A message from the daemon to a task's session (a crew's report to its captain). */
-    post(project: string, id: string, kind: PlannerMessage["kind"], from: string, text: string): void {
-      change(project, id, (t) => { message(t, kind, from, text); store.put(t); });
+    post(project: string, id: string, kind: PlannerMessage["kind"], from: string, text: string, o: Pick<PlannerMessage, "opens"> = {}): void {
+      change(project, id, (t) => { message(t, kind, from, text); Object.assign(t.messages.at(-1)!, o); store.put(t); });
     },
     /** Boot: a start that was running when the daemon stopped cannot be trusted; it is offered again. */
     recover(project: string): void {
