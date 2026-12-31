@@ -446,6 +446,22 @@ describe("crew compact via the plugin module", () => {
     expect(notices.some((n) => n.startsWith("CREW COMPACT DONE"))).toBe(true);
   });
 
+  // A crew that asked its captain something and ended its turn: `blocked` on the record, idle at its prompt.
+  it("compacts a crew that waits for an answer at its prompt, and leaves it blocked", async () => {
+    const p = picked();
+    const r = route(p.offer);
+    r.plugin.moduleState = () => ({ input: "empty", session: { status: "idle" } });
+    const h = harness({ task: { state: "blocked", question: "Which one?" }, plugin: r.plugin });
+    await h.c.request("demo", "crew-1");
+    await h.c.tick(); await h.c.tick();
+    expect(r.offer).toHaveBeenCalledTimes(1);
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(true);
+    p.settle({ status: "done" });
+    await flush();
+    expect(h.c.holdsCrew("demo", "crew-1")).toBe(false);
+    expect(h.task).toMatchObject({ state: "blocked", question: "Which one?" });
+  });
+
   it("long keep goes to the module verbatim", async () => {
     const keep = "k".repeat(1600);
     const r = route(picked().offer);
