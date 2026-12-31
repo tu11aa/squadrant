@@ -87,7 +87,7 @@ describe("squadrantd opencode approval routing (CP3)", () => {
       kind: "gate-resolve", project: "p", gateId: "g-c1", resolvedBy: "captain",
       payload: { text: "approve", decision: "approve" },
     });
-    expect(codexAnswer).toHaveBeenCalledWith("c1", { text: "approve", decision: "approve" });
+    expect(codexAnswer).toHaveBeenCalledWith("c1", { text: "approve", decision: "approve" }, undefined);
     expect(ocAnswer).not.toHaveBeenCalled();
   });
 });

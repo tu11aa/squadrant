@@ -44,7 +44,7 @@ export function createTabInput(ctx: DaemonContext): TabInput {
     const taken = () => answer({ type: "taken", taskId, n: n! });
     try {
       if (f.op === "say") await ctx.codexDriver.say(taskId, f.text, taken);
-      else await ctx.codexDriver.answer(taskId, f.payload);
+      else await ctx.codexDriver.answer(taskId, f.payload, f.requestId);
       taken();
     } catch (error) {
       log(`${f.op} err: ${error}`);

@@ -83,8 +83,10 @@ const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
 require("node:readline").createInterface({ input: process.stdin }).on("line", async (l) => {
   const { id, method, params } = JSON.parse(l);
   if (id === undefined) return;
+  if (method === undefined) return;
   if (method === "turn/start") {
     const text = params.input[0].text;
+    if (text.startsWith("ask")) send({ id: 0, method: "item/commandExecution/requestApproval", params: { threadId: "TH-1", question: "run it?" } });
     appendFileSync(dir + "/turns", text + "\\n");
     if (text.startsWith("refuse")) return send({ id, error: { code: -1, message: "codex says no" } });
   }
@@ -134,4 +136,33 @@ it("the real driver resuming the thread under a connected tab sends no line twic
   boot();
   await vi.waitFor(() => expect(turns().slice(3)).toEqual(["never accepted", "typed during the stop"]), 15_000);
   expect(turns()).toHaveLength(5);
+}, 60_000);
+
+it("after a restart with a question open, the next line is said to codex and not sent as its answer (t127)", async () => {
+  mkdirSync(join(dir, "bin"));
+  writeFileSync(join(dir, "bin", "codex"), FAKE_CODEX, { mode: 0o755 });
+  vi.stubEnv("PATH", join(dir, "bin") + delimiter + process.env.PATH);
+  const turns = () => (existsSync(join(dir, "turns")) ? readFileSync(join(dir, "turns"), "utf8").trim().split("\n") : []);
+  const boot = () => { daemon = startSquadrantd({ stateRoot: join(dir, "state"), sockPath: sock, sweepMs: 0 } as never); };
+
+  boot();
+  const now = Date.now();
+  await sendRequest(sock, { kind: "seed", record: {
+    id: "t1", project: "p", provider: "codex", mode: "interactive", state: "working", task: "x", createdAt: now,
+    lastHeartbeat: now, lastEvent: "task.started", heartbeatBudgetMs: 999_999,
+    attempts: [{ attemptId: "a0", startedAt: now, lastHeartbeatAt: now, resumeRef: "TH-1" }],
+  } } as never);
+  await daemon!.stop("SIGTERM");
+  boot();
+  openTab();
+  await shows("(attached)");
+  type("ask me first");
+  await shows("run it?");
+  await daemon!.stop("SIGTERM");
+  await shows("connection lost");
+  boot();
+  await shows("(reattached)");
+  type("an ordinary line");
+  await vi.waitFor(() => expect(turns()).toEqual(["ask me first", "an ordinary line"]), 15_000);
+  expect(screen).not.toContain("not sent");
 }, 60_000);

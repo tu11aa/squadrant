@@ -4,6 +4,7 @@ import type { Gate } from "@squadrant/shared";
 
 export function makeGate(opts: {
   taskId: string;
+  requestId?: number;
   kind: "input" | "approval";
   question: string;
   now: number;
@@ -12,6 +13,7 @@ export function makeGate(opts: {
   return {
     gateId: opts.mkId(),
     taskId: opts.taskId,
+    requestId: opts.requestId,
     kind: opts.kind,
     question: opts.question,
     state: "pending",

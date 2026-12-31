@@ -750,7 +750,7 @@ describe("daemon handler", () => {
       state: "blocked", task: "x", createdAt: 1, lastHeartbeat: 1, lastEvent: "",
       heartbeatBudgetMs: 1000,
       attempts: [{ attemptId: "a", startedAt: 1, lastHeartbeatAt: 1 }],
-      gates: [{ gateId: "g1", taskId: "t1", kind: "input", question: "?", state: "pending", createdAt: 1 }],
+      gates: [{ gateId: "g1", taskId: "t1", kind: "input", question: "?", state: "pending", createdAt: 1, requestId: 7 }],
     };
     const store: any = {
       put: vi.fn(),
@@ -762,14 +762,14 @@ describe("daemon handler", () => {
     const d = createDaemon({
       store,
       now: () => 100,
-      resolveInteractiveGate: (taskId: string, payload: unknown) => { calls.push(["answer", taskId, payload]); },
+      resolveInteractiveGate: (taskId: string, payload: unknown, requestId?: number) => { calls.push(["answer", taskId, payload, requestId]); },
     });
     const res: any = await d.handle({ kind: "gate-resolve", project: "p", gateId: "g1", resolvedBy: "captain", payload: { text: "ok" } });
     expect(store.put).toHaveBeenCalled();
     const written = (store.put as any).mock.calls[0][0];
     expect(written.gates[0].state).toBe("resolved");
     expect(written.gates[0].resolvedBy).toBe("captain");
-    expect(calls).toEqual([["answer", "t1", { text: "ok" }]]);
+    expect(calls).toEqual([["answer", "t1", { text: "ok" }, 7]]);
   });
 
   // Regression: daemon must route provider=codex interactive dispatch to the

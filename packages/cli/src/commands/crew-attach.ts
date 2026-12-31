@@ -184,6 +184,8 @@ export const crewAttachCommand = new Command("attach")
       disconnecting = true;
       send = () => {}; // noop until next connect()
       outbox.disconnected();
+      // The question was the daemon's: after a restart it is gone, and the next line is for codex (t127).
+      pendingRequestId = undefined;
 
       if (errorMsg) {
         process.stderr.write(`\n${chalk.red(`(socket error: ${errorMsg})`)}\n`);

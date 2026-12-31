@@ -44,7 +44,7 @@ export interface DaemonDeps {
    * Wired in squadrantd to codexDriver.answer(). Delivers the captain's gate
    * resolution payload back to the interactive session (spec §4.9).
    */
-  resolveInteractiveGate?: (taskId: string, payload: unknown) => Promise<void> | void;
+  resolveInteractiveGate?: (taskId: string, payload: unknown, requestId?: number) => Promise<void> | void;
   /**
    * Push notification hook (#109, refactored under mailbox-injector spec).
    * Called on every state transition into {done, blocked, review, failed, awaiting-input}.
@@ -604,8 +604,9 @@ export function createDaemon(deps: DaemonDeps) {
               : g,
           );
           deps.store.put({ ...owning, gates: updatedGates });
-          // Driver answers via the saved requestId (it tracks it per-task internally).
-          if (deps.resolveInteractiveGate) await deps.resolveInteractiveGate(owning.id, req.payload);
+          // The gate names its request: codex is answered only while that one is still open (t127).
+          const requestId = owning.gates.find((g) => g.gateId === req.gateId)?.requestId;
+          if (deps.resolveInteractiveGate) await deps.resolveInteractiveGate(owning.id, req.payload, requestId);
           return { ...owning, gates: updatedGates };
         }
         case "purge": {
