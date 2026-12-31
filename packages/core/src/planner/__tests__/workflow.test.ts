@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { README } from "../readme.js";
 import { Refused, whatHappened } from "../refused.js";
 import { endLeftover, loadWorkflow, markAsked, parseWorkflow, runCommand, workflowPath } from "../workflow.js";
 
@@ -19,6 +20,12 @@ describe("done.yaml", () => {
       { name: "Ask a reviewer.", session: "Ask a reviewer.", check: "test 1 = 1", timeoutMs: 7_200_000 },
     ] });
     expect(load("base: trunk\nsteps:\n  - run: ls\n")?.base).toBe("trunk");
+  });
+  it("can be copied from the README that squadrant writes: every example there loads", () => {
+    const blocks = [...README.matchAll(/```yaml\n([^]*?)```/g)].map((m) => m[1]);
+    const steps = blocks.filter((b) => /^(pre-done|done):/m.test(b)).flatMap((b) => { const w = parseWorkflow(b, "done.yaml"); return [...(w.pre ?? []), ...w.steps]; });
+    expect(steps.find((s) => s.stack)?.run).toBe('"${SQUADRANT_CLI:-squadrant}" task stack');
+    expect(steps.find((s) => s.review)?.run).toBe('"${SQUADRANT_CLI:-squadrant}" task review');
   });
   it("is undefined without a file, and has no steps when it says ignore", () => {
     expect(load()).toBeUndefined();

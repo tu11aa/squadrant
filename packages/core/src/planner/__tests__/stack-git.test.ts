@@ -37,20 +37,20 @@ function setup(yaml = YAML) {
   git(root, "remote", "add", "origin", remote); git(root, "push", "-q", "origin", "develop");
   execFileSync("git", ["clone", "-q", remote, hub]); // where GitHub merges
   mkdirSync(join(dir, "docs/alpha"), { recursive: true }); writeFileSync(join(dir, "docs/alpha/done.yaml"), yaml);
-  const s = { now: WED, activity: {} as Record<string, SessionActivity["activity"]>, told: [] as string[], prs: {} as Record<string, { url: string; state: "open" | "merged" | "closed"; commit?: string }>, operator: [] as string[] };
+  const s = { now: WED, activity: {} as Record<string, SessionActivity["activity"]>, told: [] as string[], prs: {} as Record<string, { url: string; state: "open" | "merged" | "closed"; commit?: string; head?: string }>, operator: [] as string[], sessions: [] as { sessionId: string; cwd: string }[] };
   const of = (cwd: string) => s.prs[git(cwd, "rev-parse", "--abbrev-ref", "HEAD")];
   const host = {
-    start: async () => {}, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => [],
+    start: async () => {}, close: async () => {}, pick: async () => {}, notice: async () => {}, showTab: async () => {}, options: async () => [], sessions: () => s.sessions,
     resume: async (p: string, t: string, m?: string) => { s.told.push(`${t}: ${m ?? ""}`); s.activity[taskPaneKey(p, t)] = "idle"; }, deliver: async (_p: string, t: string, _f: string, m: string) => { s.told.push(`${t}: ${m}`); },
     end: async (p: string, t: string) => { s.activity[taskPaneKey(p, t)] = "ended"; return "Closed"; },
     prState: async (url: string) => Object.values(s.prs).find((p) => p.url === url)?.state, prOf: async (cwd: string) => of(cwd), prFacts: async (cwd: string) => { const p = of(cwd); return p && { ...p, head: git(cwd, "ls-remote", "origin", git(cwd, "rev-parse", "--abbrev-ref", "HEAD")).split(/\s/)[0], ci: "none" as const }; },
-    mergeCommit: async (url: string) => Object.values(s.prs).find((p) => p.url === url)?.commit,
+    mergeCommit: async (url: string) => Object.values(s.prs).find((p) => p.url === url)?.commit, prHead: async (url: string) => Object.values(s.prs).find((p) => p.url === url)?.head,
   } as unknown as PlannerHost;
   const config = { projects: { alpha: { path: root, captainName: "c", commander: true } }, defaults: {} } as unknown as SquadrantConfig;
   const planner = createPlanner({
     stateRoot: join(dir, "state"), docsRoot: join(dir, "docs"), config: () => config, now: () => s.now, log: () => {}, crew: () => undefined,
     activity: (k) => (s.activity[k] ? { paneKey: k, agent: "claude", project: "alpha", role: "task", sessionId: "x", pid: 1, procStart: null, activity: s.activity[k], source: "hook", at: s.now } : undefined),
-    bind: () => {}, host: () => host, intoRole: () => {}, toCommander: async () => {}, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: () => {}, crewTier: () => "alert_only", verifyGate: () => "off",
+    bind: () => {}, host: () => host, intoRole: (_p, id) => { s.told.push(`into role ${id}`); }, toCommander: async () => {}, toOperator: (_p, _i, t) => { s.operator.push(t); }, morning: () => {}, crewTier: () => "alert_only", verifyGate: () => "off",
   });
   const act = (a: object, by: object = OP) => { s.now += 1000; return planner.door("alpha", a, by); };
   const card = (id: string) => planner.board().tasks.find((t) => t.id === id)!;
@@ -78,8 +78,8 @@ function setup(yaml = YAML) {
   const merge = (id: string, how: "merge" | "squash") => {
     git(hub, "fetch", "-q"); git(hub, "checkout", "-q", "develop"); git(hub, "reset", "-q", "--hard", "origin/develop");
     if (how === "merge") git(hub, "merge", "-q", "--no-ff", "-m", `Merge ${id}`, `origin/crew/${id}`); else { git(hub, "merge", "-q", "--squash", `origin/crew/${id}`); git(hub, "commit", "-qm", `${id} squashed`); }
-    git(hub, "push", "-q", "origin", "develop");
-    Object.assign(s.prs[`crew/${id}`], { state: "merged", commit: git(hub, "rev-parse", "HEAD") });
+    git(hub, "push", "-q", "origin", "develop", `origin/crew/${id}:refs/pull/${id.slice(1)}/head`);
+    Object.assign(s.prs[`crew/${id}`], { state: "merged", commit: git(hub, "rev-parse", "HEAD"), head: git(hub, "rev-parse", `origin/crew/${id}`) });
   };
   /** GitHub writes a branch anew on top of develop, as it does when that has no conflict. */
   const rewrite = (id: string, drop: string) => { git(hub, "fetch", "-q"); git(hub, "checkout", "-q", "-B", `crew/${id}`, `origin/crew/${id}`); git(hub, "rebase", "-q", "--onto", "origin/develop", drop); git(hub, "push", "-qf", "origin", `crew/${id}`); return git(hub, "rev-parse", "HEAD"); };
@@ -160,6 +160,16 @@ describe("a fix on the lower one", () => {
   });
 });
 
+describe("a conflict with the branch below", () => {
+  it("is no news while the steps of the lower one run: it is told when that passed, and counts as no failure", async () => {
+    const x = await two(); x.commit(x.wt("t2"), "one", "2 changed it"); await x.act({ type: "task.redo", id: "t2" }); await x.passes("t2");
+    await x.act({ type: "task.redo", id: "t1" }); x.commit(x.wt("t1"), "one", "1 fixed"); x.git(x.wt("t1"), "push", "-q", "origin", "HEAD");
+    await x.planner.checkConflicts(); expect(x.card("t2").fixing).toBeUndefined();
+    await x.passes("t1"); await x.planner.checkConflicts();
+    await x.until(() => !!x.card("t2").fixing); expect(x.card("t2").fixing).toMatchObject({ below: true, n: 0 });
+  });
+});
+
 describe("the lower one is merged", () => {
   it("with a merge commit: the upper one goes into develop, and nobody has to do anything", async () => {
     const x = await two(); x.merge("t1", "merge"); await x.poll();
@@ -194,6 +204,43 @@ describe("the lower one is merged", () => {
   it("both at once: nothing is left to take in", async () => {
     const x = await two(); x.merge("t1", "squash"); x.merge("t2", "squash"); await x.poll();
     expect(x.card("t2").stack).toBeUndefined(); expect(x.card("t2").fixing).toBeUndefined();
+  });
+  /** The words to the session, done as they are written. */
+  const follow = (x: Awaited<ReturnType<typeof two>>, id: string, said: string) => {
+    for (const l of said.split("\n").filter((l) => /^git (fetch|merge)/.test(l))) x.git(x.wt(id), ...l.replace(/\s+#.*/, "").split(" ").slice(1), ...(l.startsWith("git merge") ? ["--no-edit"] : []));
+  };
+  const file = (x: Awaited<ReturnType<typeof two>>, f: string) => readFileSync(join(x.wt("t2"), f), "utf-8");
+  it("with a squash that has a fix the upper one never saw: that comes in first, or it would be taken out of develop again", async () => {
+    const x = await two();
+    await x.act({ type: "task.redo", id: "t2" }); // at work, so nobody tells it of a change below
+    await x.act({ type: "task.redo", id: "t1" }); const fix = x.commit(x.wt("t1"), "one", "1 fixed"); await x.passes("t1");
+    expect(x.card("t2").fixing).toBeUndefined();
+    x.merge("t1", "squash"); await x.poll();
+    const c = x.s.prs["crew/t1"].commit!, said = x.card("t2").messages.at(-1)!.text;
+    expect(said).toMatch(new RegExp(`git merge ${fix.slice(0, 12)}[^]*git merge ${c.slice(0, 12)}\\^[^]*git merge -s ours ${c.slice(0, 12)}`));
+    // Without it the gate says so, also when the new commit is in already.
+    x.git(x.wt("t2"), "fetch", "-q"); x.git(x.wt("t2"), "merge", "-q", "--no-edit", "-s", "ours", c); expect(file(x, "one")).toBe("1");
+    await expect(x.report("t2")).rejects.toThrow(new RegExp(`git merge ${fix.slice(0, 12)}`));
+    x.git(x.wt("t2"), "reset", "-q", "--hard", x.b); await expect(x.report("t2")).rejects.toThrow(new RegExp(`git merge ${fix.slice(0, 12)}`));
+    follow(x, "t2", said); await x.passes("t2"); await x.poll();
+    expect(x.shows("t2")).toEqual(["two"]); expect(file(x, "one")).toBe("1 fixed"); expect(x.card("t2").stack).toBeUndefined();
+  });
+  it("with commits that the one who merged put on it: the upper one that waits takes them in too", async () => {
+    for (const how of ["squash", "merge"] as const) {
+      const x = await two(), hub = join(x.dir, "hub");
+      x.git(hub, "fetch", "-q"); x.git(hub, "checkout", "-q", "crew/t1"); const more = x.commit(hub, "one", "1 by the lead"); x.git(hub, "push", "-q", "origin", "crew/t1");
+      await x.act({ type: "task.redo", id: "t1" }); // at work again when it is merged: no commit of it passed last
+      x.merge("t1", how); x.git(hub, "push", "-q", "origin", "--delete", "crew/t1"); x.git(x.root, "fetch", "-q", "--prune"); await x.poll();
+      // A merge commit brings it as it is: nothing to do.
+      if (how === "merge") { expect(x.card("t2").fixing).toBeUndefined(); expect(x.card("t2").stack).toBeUndefined(); continue; }
+      const said = x.card("t2").messages.at(-1)!.text; expect(said).toContain(`git merge ${more.slice(0, 12)} `);
+      follow(x, "t2", said); await x.passes("t2"); expect(x.shows("t2")).toEqual(["two"]); expect(file(x, "one")).toBe("1 by the lead");
+    }
+  });
+  it("waits with its words until it is known what was merged", async () => {
+    const x = await two(); x.merge("t1", "squash"); const { head } = x.s.prs["crew/t1"]; delete x.s.prs["crew/t1"].head; await x.poll();
+    expect(x.card("t2").stack!.squash).toBeUndefined(); expect(x.card("t2").fixing).toBeUndefined();
+    x.s.prs["crew/t1"].head = head; await x.poll(); expect(x.card("t2").fixing).toBeTruthy();
   });
   it("a pull request that was closed holds the next card until it is open again", async () => {
     const x = setup(); await x.plan("t1 > t2", 2);
@@ -230,6 +277,17 @@ describe("a third card", () => {
     await x.act({ type: "task.create", title: "Card 4", difficulty: "hard", why: "x" }); await x.act({ type: "goal.order", id: "g1", order: "t1 > t2 > t3 > t4" });
     expect(await x.up("t4")).toBe("crew/t3"); await x.poll(); expect(x.card("t3").fixing).toBeUndefined(); expect(x.card("t4").stage).toBe("progress");
   });
+  it("whose card below was squashed after GitHub wrote it anew has that work already: only the new commit is taken in", async () => {
+    const x = await two();
+    await x.act({ type: "task.create", title: "Card 3", difficulty: "hard", why: "x" }); await x.act({ type: "goal.order", id: "g1", order: "t1 > t2 > t3" });
+    await x.up("t3"); x.commit(x.wt("t3"), "three", "3"); await x.passes("t3");
+    x.merge("t1", "squash"); const anew = x.rewrite("t2", x.a); x.merge("t2", "squash"); await x.poll();
+    const { stack, messages } = x.card("t3"), c = x.s.prs["crew/t2"].commit!;
+    expect(stack).toMatchObject({ squash: c }); expect(stack!.tip).toBeUndefined();
+    expect(messages.at(-1)!.text).toContain(`git merge -s ours ${c.slice(0, 12)}`); expect(messages.at(-1)!.text).not.toContain(anew.slice(0, 12));
+    x.git(x.wt("t3"), "fetch", "-q"); x.git(x.wt("t3"), "merge", "-q", "--no-edit", `${c}^`); x.git(x.wt("t3"), "merge", "-q", "--no-edit", "-s", "ours", c); await x.passes("t3");
+    expect(x.shows("t3")).toEqual(["three"]);
+  });
   it("that needs two side by side waits for one merge, and the one that is left takes that in before it starts", async () => {
     const x = setup(); await x.plan("t1 t2 > t3", 3);
     for (const id of ["t1", "t2"]) await x.up(id);
@@ -241,5 +299,31 @@ describe("a third card", () => {
     expect(x.card("t2").messages.at(-1)!.text).toMatch(/t3 "Card 3" builds on it and needs t1 "Card 1" too, which is merged into develop[^]*git merge origin\/develop/);
     x.git(x.wt("t2"), "fetch", "-q", "origin"); x.git(x.wt("t2"), "merge", "-q", "--no-edit", "origin/develop"); await x.passes("t2");
     expect(await x.up("t3")).toBe("crew/t2"); expect(x.has(a, "crew/t3")).toBe(true);
+  });
+  it("is not taken by a running session, nor started as a crew by hand, before that is in", async () => {
+    const x = setup(); await x.plan("t1 t2 > t3", 3);
+    for (const id of ["t1", "t2"]) await x.up(id);
+    const a = x.commit(x.wt("t1"), "one", "1"); x.commit(x.wt("t2"), "two", "2"); await x.passes("t1"); await x.passes("t2"); x.merge("t1", "merge"); await x.poll();
+    x.s.sessions = [{ sessionId: "mine", cwd: x.root }];
+    const take = () => x.act({ type: "session.take", id: "t3", as: "captain", sessionId: "mine", agent: "claude", cwd: x.root }, { role: "captain", via: "mcp", sessionId: "mine" });
+    const crew = async (by: object = OP) => x.planner.crewStarting({ project: "alpha", task: "t3", title: "Card 3", text: "x", by });
+    // Who may not start it sends nobody to work.
+    await expect(crew({ role: "crew", via: "cli" })).rejects.toThrow("not a child task of yours"); expect(x.card("t2").fixing).toBeUndefined();
+    const why = /t3 "Card 3" cannot start yet[^]*t2 "Card 2" takes in develop first, which has t1 "Card 1"/;
+    await expect(take()).rejects.toThrow(why);
+    expect(x.card("t2").messages.at(-1)!.text).toContain("git merge origin/develop"); expect(x.planner.task("alpha", "t3")).toMatchObject({ stage: "backlog" }); expect(x.planner.task("alpha", "t3")!.holder).toBeUndefined();
+    await expect(crew()).rejects.toThrow("cannot start yet");
+    x.git(x.wt("t2"), "fetch", "-q", "origin"); x.git(x.wt("t2"), "merge", "-q", "--no-edit", "origin/develop"); await x.passes("t2");
+    expect(x.has(a, "crew/t2")).toBe(true);
+    await take(); expect(x.planner.task("alpha", "t3")).toMatchObject({ stack: { on: "t2" }, holder: { sessionId: "mine" } });
+  });
+  it("started as a crew by hand first: the same", async () => {
+    const x = setup(); await x.plan("t1 t2 > t3", 3);
+    for (const id of ["t1", "t2"]) await x.up(id);
+    x.commit(x.wt("t1"), "one", "1"); x.commit(x.wt("t2"), "two", "2"); await x.passes("t1"); await x.passes("t2"); x.merge("t1", "merge"); await x.poll();
+    const crew = async () => x.planner.crewStarting({ project: "alpha", task: "t3", title: "Card 3", text: "x", by: OP });
+    await expect(crew()).rejects.toThrow(/takes in develop first/); expect(x.card("t2").fixing).toMatchObject({ below: true });
+    x.git(x.wt("t2"), "fetch", "-q", "origin"); x.git(x.wt("t2"), "merge", "-q", "--no-edit", "origin/develop"); await x.passes("t2");
+    expect((await crew()).stack).toMatchObject({ on: "t2" });
   });
 });

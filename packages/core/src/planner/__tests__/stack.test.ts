@@ -77,6 +77,62 @@ describe("what a card starts from", () => {
   });
 });
 
+describe("a card that went back to the backlog", () => {
+  /** t1 is built and not merged, t2 stood on it, and the plan now has t3 first. */
+  const replanned = (back: (x: ReturnType<typeof planned>) => void, order = "t1 > t3 > t2") => {
+    const x = planned("t1 > t2 > t3"); x.up("t1"); x.built("t1"); back(x);
+    return { ...x, says: x.act({ type: "goal.order", id: "g1", order }).message };
+  };
+  const pulled = (x: ReturnType<typeof planned>) => { x.up("t2"); x.act({ type: "task.move", id: "t2", to: "backlog" }); };
+  it.each<[string, (x: ReturnType<typeof planned>) => void]>([
+    ["pulled back", pulled],
+    ["whose session never opened", (x) => { x.act({ type: "task.start", id: "t2" }); x.engine.internal.stepFailed("alpha", "t2", "start", "no room"); }],
+    ["nobody could judge", (x) => { x.patch("t2", (t) => { delete t.difficulty; }); x.act({ type: "task.start", id: "t2" }); x.engine.internal.stepFailed("alpha", "t2", "judge", "no answer"); }],
+  ])("%s holds nobody: another one starts from the branch below", (_n, back) => {
+    for (const order of ["t1 > t3 > t2", "t1 > t3 t2"]) {
+      const x = replanned(back, order);
+      expect(JSON.stringify(x.goal().phases)).not.toContain("at work");
+      x.up("t3"); expect(x.get("t3").stack).toMatchObject({ on: "t1", branch: "crew/t1" });
+    }
+  });
+  it("starts in automatic mode too", () => {
+    const x = planned("t1 > t2 > t3", { auto: true }); x.up("t1"); x.built("t1"); x.done("t1"); pulled(x);
+    x.act({ type: "goal.order", id: "g1", order: "t1 > t3 > t2" });
+    expect(x.steps()).toEqual(["g1", "start t3"]);
+  });
+  it("is one of the line again when a whole phase is started: the other one waits for it", () => {
+    const x = replanned(pulled, "t1 > t2 t3"); x.w.lights.t2 = "closed";
+    expect(x.act({ type: "goal.start", id: "g1" }).message).toContain('is being started: t2 "Card 2". Not yet: t3: t2 "Card 2" comes first in the same stack.');
+  });
+  it("goes on top of the one that took its place, and is told to take that in", () => {
+    const x = replanned(pulled); x.up("t3");
+    // Not beside it: the stack is one line.
+    for (const type of ["task.start", "task.resume"] as const) { x.w.lights.t2 = "closed"; expect(() => x.act({ type, id: "t2" })).toThrow('t3 "Card 3" is at work on top of the same stack'); }
+    x.built("t3"); x.act({ type: "task.start", id: "t2" });
+    expect(x.get("t2").stack).toMatchObject({ on: "t3", branch: "crew/t3", into: "develop" });
+    expect(x.get("t2").messages.map((m) => m.text).join()).toMatch(/builds on t3 "Card 3" now[^]*git merge sha-t3/);
+  });
+  it("whose start failed is held as well when it is tried again after another one took its place", () => {
+    const x = replanned((y) => { y.act({ type: "task.start", id: "t2" }); y.engine.internal.stepFailed("alpha", "t2", "start", "no room"); }); x.up("t3");
+    expect(() => x.act({ type: "task.retry", id: "t2" })).toThrow('t3 "Card 3" is at work on top of the same stack');
+    x.built("t3"); x.act({ type: "task.retry", id: "t2" }); expect(x.get("t2").stack).toMatchObject({ on: "t3" });
+  });
+  it("still holds the next one when its pull request stands in the stack, and says that", () => {
+    const x = planned("t1 > t2 > t3"); x.up("t1"); x.built("t1"); x.up("t2"); x.built("t2");
+    x.act({ type: "task.move", id: "t2", to: "backlog" }); x.act({ type: "goal.order", id: "g1", order: "t1 > t3 > t2" });
+    expect(x.goal().phases![1].held).toBe('t3: t2 "Card 2" is in the backlog, and its pull request stands in the same stack. Start it first, or drop it.');
+  });
+  it("holds the next one while the only card below is at work again", () => {
+    const x = planned("t1 > t2"); x.up("t1"); x.built("t1"); x.act({ type: "task.redo", id: "t1" });
+    expect(() => x.act({ type: "task.start", id: "t2" })).toThrow('t1 "Card 1" is at work again. This card builds on it when it is finished');
+  });
+  it("in the middle of the line is stepped over: the next one stands on the top", () => {
+    const x = planned("t1 > t2 > t3 > t4"); x.up("t1"); x.built("t1"); x.up("t2"); x.built("t2"); x.up("t3"); x.built("t3");
+    x.act({ type: "task.move", id: "t2", to: "backlog" }); x.patch("t2", (t) => { delete t.pr; });
+    x.up("t4"); expect(x.get("t4").stack).toMatchObject({ on: "t3" });
+  });
+});
+
 describe("a stack is one line", () => {
   it("two cards of one phase run one after the other", () => {
     const x = planned("t1 > t2 t3 > t4");
@@ -84,7 +140,7 @@ describe("a stack is one line", () => {
     // Only one of them is offered: the other one would have to stand on it.
     expect(x.goal().phases![1].cards.map((c) => c.startable)).toEqual([true, false]);
     const r = x.act({ type: "goal.start", id: "g1" }).message;
-    expect(r).toContain('Phase 2 of "Ship" is being started: t2 "Card 2". Not yet: t3: t2 "Card 2" is at work on top of the same stack.');
+    expect(r).toContain('Phase 2 of "Ship" is being started: t2 "Card 2". Not yet: t3: t2 "Card 2" comes first in the same stack.');
     x.run("t2");
     expect(x.goal().phases![1]).toMatchObject({ state: "running", held: expect.stringContaining("t3: t2") });
     expect(() => x.act({ type: "task.start", id: "t3" })).toThrow('t3 "Card 3" cannot start yet. t2 "Card 2" is at work on top of the same stack. This card builds on it when it is finished');
@@ -111,6 +167,15 @@ describe("a stack is one line", () => {
     expect(x.engine.internal.phasesReady("alpha")).toMatchObject([{ phase: { n: 2 } }]);
     x.up("t3");
     expect(x.get("t3").stack).toMatchObject({ on: "t2" });
+  });
+  it("tells once when a card that was held can start, also in a phase that runs already", () => {
+    const ready = (x: ReturnType<typeof planned>) => x.engine.internal.phasesReady("alpha").map((r) => r.phase.cards.filter((c) => c.startable).map((c) => c.id).join());
+    const x = planned("t1 > t2 t3"); x.up("t1"); x.built("t1"); expect(ready(x)).toEqual(["t2"]);
+    x.up("t2"); expect(ready(x)).toEqual([]); x.built("t2"); expect(ready(x)).toEqual(["t3"]); expect(ready(x)).toEqual([]);
+    // The plan was written while the phase was held.
+    const y = planned("t1 t2"); for (const id of ["t1", "t2"]) { y.up(id); y.built(id); }
+    y.act({ type: "task.create", title: "Card 3", difficulty: "hard", why: "x" }); y.act({ type: "goal.order", id: "g1", order: "t1 t2 > t3" });
+    expect(ready(y)).toEqual([]); y.merged("t1"); expect(ready(y)).toEqual(["t3"]); expect(ready(y)).toEqual([]);
   });
   it("a pull request that was closed holds the next card", () => {
     const x = planned("t1 > t2"); x.up("t1"); x.built("t1");
@@ -201,6 +266,15 @@ describe("a change below a card that is done", () => {
     expect(x.get("t2")).toMatchObject({ stage: "done", finished: { check: { sha: "new" } } });
     expect(x.get("t2").finishing).toBeUndefined(); expect(x.get("t2").fixing).toBeUndefined();
   });
+  it("a done said again while its steps run does not run the steps of Done a second time", () => {
+    const x = twoDone(); x.engine.internal.takesIn("alpha", "t2", "x", "y"); x.w.lights.t2 = "working";
+    expect(taskText(x.card("t2"), x.board(), [])).toContain("said done: it is done again when the steps before review are through. The steps of Done do not run a second time.");
+    x.engine.internal.checked("alpha", "t2", { at: 1, code: true, cwd: "/w", branch: "crew/t2", sha: "new", base: "develop" });
+    x.act({ type: "report.finished", id: "t2", note: "took it in" }, captain("t2")); x.act({ type: "task.done", id: "t2" });
+    expect(x.get("t2").doneWord).toMatchObject({ ran: true });
+    x.engine.internal.workflowDone("alpha", "t2", x.get("t2").finishing!.at);
+    expect(x.get("t2").stage).toBe("done"); expect(x.get("t2").finishing).toBeUndefined();
+  });
   it("waits while its session is being closed", () => {
     const x = twoDone(); x.patch("t2", (t) => { t.closing = { at: 1 }; });
     expect(x.engine.internal.takesIn("alpha", "t2", "x", "y")).toBe(false);
@@ -236,6 +310,20 @@ describe("a follow-up of a card whose pull request is open", () => {
     const x = left("waits"); x.patch("t1", (t) => { t.finishing = { at: 1, by: OP, phase: "pre", steps: [{ name: "Push", run: "x", timeoutMs: 1, state: "running" }] }; });
     expect(() => x.act({ type: "task.link", id: x.f, goal: "g1" })).toThrow(/steps before review of t1 run/);
     expect(x.get(x.f).stage).toBe("backlog");
+  });
+  it("that cannot be merged changes nothing: not its card, not the goal", () => {
+    const kid = left(); kid.engine.internal.crewStarting({ project: "alpha", parent: kid.f, title: "Kid", text: "kid", by: OP });
+    const setup = left("waits"); setup.patch("t1", (t) => { t.setup = { by: OP, steps: [{ key: "start", who: "daemon", state: "running" }] }; });
+    for (const [x, why] of [[kid, "has open child tasks"], [setup, "t1 is being started"]] as const) {
+      const was = [x.get("t1"), x.store.goals("group:shop"), x.get(x.f)];
+      expect(() => x.act({ type: "task.link", id: x.f, goal: "g1" })).toThrow(why);
+      expect([x.get("t1"), x.store.goals("group:shop"), x.get(x.f)]).toEqual(was);
+    }
+  });
+  it("leaves a plan that waits for the operator where it is", () => {
+    const x = left("waits"); x.patch("t1", (t) => { t.stage = "planning"; delete t.finished; t.plan = { note: "a plan", at: 1 }; });
+    expect(x.act({ type: "task.link", id: x.f, goal: "g1" }).message).toContain("which is in Planning");
+    expect(x.get("t1")).toMatchObject({ stage: "planning", plan: { note: "a plan" }, text: expect.stringContaining("The list takes 3 s") });
   });
   it("is a new phase when that one is merged, was found by the live check, or the project does not stack", () => {
     const m = left(); m.merged("t1");

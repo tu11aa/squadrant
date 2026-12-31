@@ -352,7 +352,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     reportFault({ area: "planner", what, error, first: true });
   };
   /** t94: why a card in the backlog has no branch to build on. */
-  const heldBy = (tasks: PlannerTask[]) => (t: PlannerTask) => (t.stage === "backlog" && needsAnswer(t) && deps.stacks(t.project) ? buildsOn(t, tasks).blocked : undefined);
+  const heldBy = (tasks: PlannerTask[]) => (t: PlannerTask) => (t.stage === "backlog" && deps.stacks(t.project) && needsAnswer(t, tasks) ? buildsOn(t, tasks).blocked : undefined);
   /** What the report of a run is made from; `until`: when the next one began. */
   function inputOf(r: PlannerRunRecord, until?: number): ReportInput {
     const projects = inScope(r.scope);

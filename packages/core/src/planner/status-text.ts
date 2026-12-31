@@ -223,7 +223,7 @@ export function taskText(t: PlannerCard, b: PlannerBoard, events: PlannerEvent[]
     ...(t.fixing && !t.finished ? [`Its session ${fixingNow(t)}. ${oneLine(t.fixing.reason)}`] : []),
     ...(t.parked ? [`Parked: ${t.parked.reason}. Automatic mode leaves it alone until the operator does something with it`] : []),
     ...(t.decided?.length ? ["Decided for the operator:", ...t.decided.map((d) => `  ${oneLine(d.choice)} Picked: ${oneLine(d.picked)}. Why: ${oneLine(d.why)}${d.undo ? ` To undo: ${oneLine(d.undo)}` : ""}`)] : []),
-    ...(t.doneWord ? [`${t.doneWord.by.via === "automatic" ? "Automatic mode" : "The operator"} said done: Done goes on by itself when the steps before review are through.`] : []),
+    ...(t.doneWord ? [`${t.doneWord.by.via === "automatic" ? "Automatic mode" : "The operator"} said done: ${t.doneWord.ran ? "it is done again when the steps before review are through. The steps of Done do not run a second time" : "Done goes on by itself when the steps before review are through"}.`] : []),
     ...(kids.length ? ["Child tasks:", ...kids.map((k) => `  ${head(k, b)}: ${k.stage === "planning" || k.stage === "progress" ? notes(k) : k.stage}`)] : []),
     ...(t.messages.at(-1) ? [`Last message to the session: ${t.messages.at(-1)!.kind}, ${t.messages.at(-1)!.state}${t.messages.at(-1)!.reason ? ` (${t.messages.at(-1)!.reason})` : ""}`] : []),
     "", t.text, "", "History:", eventsText(events),

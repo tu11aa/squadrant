@@ -30,7 +30,7 @@ import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
 import { createHealer, type Issues } from "./heal.js";
 import { lookAtFix, ownWords } from "./fault-gate.js";
-import { checkFinished, conflictOf, conflictSays, contains, defaultBranch, fetchBranches, hasBelow, howToMerge, movedSince, NotFinished, takeInBelow, UNREAD, wentInAnew, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
+import { checkFinished, commitAt, conflictOf, conflictSays, contains, defaultBranch, fetchBranches, hasBelow, hasWork, howToMerge, movedSince, NotFinished, takeInBelow, UNREAD, wentInAnew, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
 import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog, writeRound } from "./records.js";
@@ -94,6 +94,8 @@ export interface PlannerHost {
   planReviewCommand?(project: string, task: string): string;
   /** The commit a merged pull request became in its base. */
   mergeCommit?(url: string): Promise<string | undefined>;
+  /** t94: the newest commit of a pull request; of a merged one: the last that went in. */
+  prHead?(url: string): Promise<string | undefined>;
   /** The tickets of the repository in `root`. */
   issues?(root: string): Issues;
   /** Is the project's workspace open, so that a session can be started in it? */
@@ -599,7 +601,8 @@ export function createPlanner(deps: PlannerDeps) {
         if (host.place) await placeThenRole(project, id); else intoRole(project, id);
         return;
       }
-      if (t.stack && await lacksMerged(t)) return;
+      const lower = t.stack && !t.holder && !t.checksGoal ? below(t, store.list(project))?.card : undefined, why = lower && await lacksMerged(t, lower);
+      if (why) { internal.startsLater(project, id, `${why}. It can start after that`); return; }
       if (!(t.holder && isUp(t))) await open(host, t);
       internal.stepOk(project, id, "start");
       const now = store.get(project, id)?.holder;
@@ -1058,7 +1061,7 @@ export function createPlanner(deps: PlannerDeps) {
     const parent = parentOf(t), under = below(t, store.list(t.project));
     return checkFinished({
       ...(under ? { below: { card: `${under.card.id} "${under.card.title}"`, branch: under.branch, ...(isThrough(under.card) && under.card.finished?.check?.sha ? { sha: under.card.finished.check.sha } : {}) } } : {}),
-      ...(t.stack?.squash ? { squash: t.stack.squash } : {}), stacks: stacks(t.project),
+      ...(t.stack?.squash ? { squash: t.stack.squash, ...(t.stack.tip ? { tip: t.stack.tip } : {}) } : {}), stacks: stacks(t.project),
       root, claim, workflow, pre, ...(t.checksGoal ? { checksGoal: true } : {}), ...(base ? { base } : {}), child: !!parent && !hasEnded(parent), policy: deps.verifyGate?.(t.project) ?? "warn", now: deps.now(),
       ...(t.holder?.cwd ? { cwd: t.holder.cwd } : {}),
       prOf: async (cwd) => deps.host()?.prFacts?.(cwd),
@@ -1154,6 +1157,9 @@ export function createPlanner(deps: PlannerDeps) {
           if (hasEnded(t) || t.finishing || t.more || t.finished?.for !== "operator" || !c?.code || !c.base) continue;
           // t94: the card below was merged and that is not taken in yet: checkStacks has the better words for it.
           if (t.stack && !below(t, store.list(p))) continue;
+          // Nor is a change of the card below one while its steps run: checkStacks tells it when that passed.
+          const u = below(t, store.list(p)), sha = u?.card.finished?.check?.sha;
+          if (u && (!isThrough(u.card) || (sha && c.sha && (await hasBelow(c.cwd, { card: u.card.id, branch: u.branch, sha }, c.sha)) === false))) continue;
           const base = baseOf(t, c)!, conflict = await conflictOf(c.cwd, base);
           if (conflict && internal.conflicted(p, t.id, base, `${conflictSays(base, conflict)} ${howToMerge(conflict)}`, conflict.files, { said: [headline(conflictSays(base, conflict))] })) wake(p, t.id);
         }
@@ -1203,7 +1209,10 @@ export function createPlanner(deps: PlannerDeps) {
         const commit = lower.pr && await mergeCommit(lower.pr.url);
         // The commits are not there as they were, or not known: only the merge commit says how it went in.
         if (!commit || (await contains(root, commit, `origin/${base}`)) !== true) return;
-        internal.stackMerged(p, id, commit);
+        const tip = await mergedTip(root, lower, its?.branch ?? t.stack.branch);
+        if (!tip) return;
+        if (await contains(root, tip, `origin/${base}`)) internal.stackMerged(p, id); // merged as it was, after its last report
+        else internal.stackMerged(p, id, commit, at && await hasWork(at[0], tip, commit, at[1]) ? undefined : tip);
       }
     }
     t = store.get(p, id)!;
@@ -1214,21 +1223,33 @@ export function createPlanner(deps: PlannerDeps) {
       if (await contains(root, t.stack.squash, mine.sha)) { internal.stackOver(p, id); return; }
       // GitHub may have written the branch anew on top of it: the pull request is right then, and the local branch follows with the next report.
       if (await contains(root, t.stack.squash, `origin/${mine.branch}`)) return;
-      if (internal.takesIn(p, id, `the card below it, ${lower.id} "${lower.title}", was merged as a new commit`, takeInSquash(t.stack.squash))) wake(p, id);
+      if (internal.takesIn(p, id, `the card below it, ${lower.id} "${lower.title}", was merged as a new commit`, takeInSquash(t.stack.squash, t.stack.tip))) wake(p, id);
       return;
     }
     if (!isThrough(lower) || !its?.sha) return;
     const b = { card: lower.id, branch: its.branch ?? t.stack.branch, sha: its.sha };
     if ((await hasBelow(root, b, mine.sha)) === false && internal.takesIn(p, id, `${lower.id} "${lower.title}", which it builds on, has changed`, await takeInBelow(root, b))) wake(p, id);
   }
+  /** t94: the last commit of a merged card as it went in: also what others put on its pull request after its last report. Undefined: not known now. */
+  async function mergedTip(root: string, lower: PlannerTask, branch: string): Promise<string | undefined> {
+    const sha = lower.finished?.check?.sha, host = deps.host();
+    if (lower.pr && host?.prHead) {
+      const head = await host.prHead(lower.pr.url).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
+      // The branch may be deleted by now; GitHub keeps what the pull request had.
+      if (head && !(await commitAt(root, head)) && lower.pr.number) await fetchBranches(root, `refs/pull/${lower.pr.number}/head`);
+      return head && commitAt(root, head);
+    }
+    const remote = `refs/remotes/origin/${branch}`;
+    return sha && !(await contains(root, sha, remote)) ? sha : commitAt(root, remote);
+  }
   /**
-   * t94: a card is about to start on the branch of `lower`. A card of an earlier phase that is merged already, but not in
-   * that branch, has to come in first: from the bottom of the stack, as only that one takes the base in. True: it waits.
+   * t94: `t` is about to start on the branch of `lower`. A card of an earlier phase that is merged already, but not in that
+   * branch, has to come in first: from the bottom of the stack, as only that one takes the base in, and it is sent for it
+   * here. Returns why `t` waits; undefined: it need not.
    */
-  async function lacksMerged(t: PlannerTask): Promise<boolean> {
-    const { project: p, id } = t, tasks = store.list(p), root = deps.config().projects[p].path;
-    const lower = !t.holder && t.stack && !t.checksGoal ? below(t, tasks)?.card : undefined, sha = lower?.finished?.check?.sha;
-    if (!lower || !sha) return false;
+  async function lacksMerged(t: PlannerTask, lower: PlannerTask): Promise<string | undefined> {
+    const { project: p, id } = t, tasks = store.list(p), root = deps.config().projects[p].path, sha = lower.finished?.check?.sha;
+    if (!sha) return undefined;
     const lacks: PlannerTask[] = [];
     for (const m of tasks.filter((c) => c.goal === t.goal && !c.parent && !c.checksGoal && (phaseOf(c) ?? Infinity) < phaseOf(t)! && isMerged(c) && c.finished?.check?.code)) {
       const { base, branch } = m.finished!.check!;
@@ -1237,13 +1258,18 @@ export function createPlanner(deps: PlannerDeps) {
       const commit = m.pr && await mergeCommit(m.pr.url);
       if (commit && (await contains(root, commit, sha)) === false) lacks.push(m);
     }
-    if (!lacks.length) return false;
+    if (!lacks.length) return undefined;
     const bottom = bottomOf(lower, tasks), base = bottom.finished?.check?.base;
     const what = `${id} "${t.title}" builds on it and needs ${lacks.map((m) => `${m.id} "${m.title}"`).join(", ")} too, which is merged into ${base} and not in this branch`;
     if (!base || !internal.takesIn(p, bottom.id, what, `Take the base in: git fetch origin && git merge origin/${base}. Solve the conflicts if there are any, and commit.`)) throw new Error(`${lower.id} has to take in ${base ?? "its base"} first, which has ${lacks.map((m) => m.id).join(", ")}; send ${bottom.id} back with that, then start this card again`);
     wake(p, bottom.id);
-    internal.startsLater(p, id, `${bottom.id} takes in ${base} first, which has ${lacks.map((m) => m.id).join(", ")}; it can start after that`);
-    return true;
+    return `${bottom.id} "${bottom.title}" takes in ${base} first, which has ${lacks.map((m) => `${m.id} "${m.title}"`).join(", ")}`;
+  }
+  /** The same for a session that is there already, or a crew started by hand: refused before anything is on the card. */
+  async function mayStart(project: string, id: string, how: { take: "captain" | "crew" } | "crew", by: PlannerActor): Promise<void> {
+    if (!stacks(project)) return;
+    const lower = engine.startsFrom(project, id, how, by), t = store.get(project, id)!, why = lower && await lacksMerged(t, lower);
+    if (why) throw new Error(`${id} "${t.title}" cannot start yet: ${why}. Try again after that`);
   }
 
   /** t57: what the project itself says runs on this machine. */
@@ -1449,7 +1475,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
       deps.toOperator(project, undefined, `${says} Start it on the board, or tell the commander.`);
-      forget(deps.toCommander(project, `${says} The phase before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
+      forget(deps.toCommander(project, `${says} What comes before it is finished. Nothing starts by itself: the operator says when. After their word send goal.start with id ${goal.id}.`), `telling the commander about ${goal.id}`);
     }
     if (now - dailyAt >= 60_000) { dailyAt = now; daily(now); for (const p of projects()) askAboutDone(p); }
     if (now - prAt >= PR_EVERY_MS) { prAt = now; forget(checkPrs().then(() => checkStacks()).then(lookWhere), "checking pull requests"); forget(checkConflicts(), "looking for conflicts"); }
@@ -1457,6 +1483,14 @@ export function createPlanner(deps: PlannerDeps) {
 
   // ── requests ───────────────────────────────────────────────────────────────
 
+  /** A session says who it is; what it says is checked against what runs, and the folder and socket come from there. */
+  function runningIn(project: string, id: string): RunningSession {
+    const s = (deps.host()?.sessions() ?? []).find((x) => x.sessionId === id);
+    if (!s) throw new Error(`no running session ${id} was found`);
+    const root = deps.config().projects[project].path;
+    if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${project}`);
+    return s;
+  }
   function act(project: unknown, action: unknown, by: unknown, check?: PlannerCheck): PlannerReply {
     const p = need(project);
     internal.syncScope(p);
@@ -1465,12 +1499,7 @@ export function createPlanner(deps: PlannerDeps) {
     // Known at once, so refused at once. A start records its failed step instead: the task is saved first.
     if (["task.resume", "task.close-session", "task.pick"].includes(a.type) && !deps.host()) throw new Error("the daemon has no way to reach sessions");
     if (a.type === "session.take") {
-      // A session says who it is; what it says is checked against what runs, and the folder and socket come from there.
-      const id = a.sessionId;
-      const s = (deps.host()?.sessions() ?? []).find((x) => x.sessionId === id);
-      if (!s) throw new Error(`no running session ${id} was found`);
-      const root = deps.config().projects[p].path;
-      if (s.cwd !== root && !s.cwd.startsWith(`${root}/`)) throw new Error(`that session runs in ${s.cwd}, outside ${p}`);
+      const s = runningIn(p, a.sessionId);
       a = { ...a, cwd: s.cwd, ...(s.socket ? { socket: s.socket } : {}) };
     }
     if (a.type === "task.pick" && picking.has(key(p, a.id))) throw new Error(`a pick for ${a.id} is on its way`);
@@ -1488,6 +1517,7 @@ export function createPlanner(deps: PlannerDeps) {
   /** The door as the outside uses it: finished work is looked at before the report counts. */
   async function door(project: unknown, action: unknown, by: unknown): Promise<PlannerReply> {
     const a = parseAction(action);
+    if (a.type === "session.take" && a.id) { const p = need(project); drain(); runningIn(p, a.sessionId); await mayStart(p, a.id, { take: a.as }, parseActor(by)); }
     if (a.type !== "report.finished") return act(project, action, by);
     const p = need(project);
     drain();
@@ -1550,8 +1580,11 @@ export function createPlanner(deps: PlannerDeps) {
       const base = below(t, store.list(t.project))?.branch, stack = engine.stackLines(t);
       return { task: t, ...(base ? { base } : {}), brief: taskBrief(t, { ...(stack.length ? { stack } : {}), ...(alone ? { alone: { prText } } : {}), local: engine.localOnly(t), ...(tells ? { tells } : {}), ...(parent ? { parent } : {}), related: engine.relatedLines(t) }) };
     },
-    crewStarting: (o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }) =>
-      internal.crewStarting({ ...o, project: need(o.project), by: parseActor(o.by) }),
+    async crewStarting(o: { project: string; task?: string; parent?: string; title: string; text: string; step?: string; by: unknown; internal?: boolean }): Promise<PlannerTask> {
+      const project = need(o.project), by = parseActor(o.by);
+      if (o.task && !o.internal && stacks(project)) await mayStart(project, o.task, "crew", by);
+      return internal.crewStarting({ ...o, project, by });
+    },
     /** A crew that could not be spawned: its step says why. */
     startFailed: (project: string, id: string, reason: string) => internal.stepFailed(need(project), id, "start", reason, { quiet: true }),
     startOk: (project: string, id: string) => internal.stepOk(need(project), id, "start"),

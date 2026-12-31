@@ -1,6 +1,6 @@
 // t94: what a card of a goal builds on while the pull requests of the cards before it wait for a merge. Only in a project
 // whose done.yaml has the step marked `stack: true`. Rules on records, without a side effect: a stack is one line.
-import { hasEnded, type PlannerTask } from "@squadrant/shared";
+import { hasEnded, inSetup, type PlannerTask } from "@squadrant/shared";
 
 /** The phase of a goal's own card: the first number of its step. */
 export const phaseOf = (t: PlannerTask): number | undefined => (t.goal && !t.parent && parseInt(t.step ?? "", 10)) || undefined;
@@ -12,6 +12,20 @@ export const isMerged = (t: PlannerTask) => t.pr?.state === "merged" || !!t.fini
 const named = (t: PlannerTask) => `${t.id} "${t.title}"`;
 const list = (cards: PlannerTask[]) => (cards.length < 2 ? cards.map(named).join("") : `${cards.slice(0, -1).map(named).join(", ")} and ${named(cards.at(-1)!)}`);
 
+/** Does it hold a place in the stack while it is not through? One that waits in the backlog, or whose session never opened, holds none, unless its pull request stands there. */
+const holdsPlace = (c: PlannerTask) => inSetup(c) || c.pr?.state === "open" || (c.stage !== "backlog" && !!c.holder);
+const code = (c: PlannerTask) => !!c.finished?.check?.code && !!c.finished.check.branch;
+/** The cards of its goal that are not merged. */
+const beside = (t: PlannerTask, tasks: PlannerTask[]) => tasks.filter((c) => c.project === t.project && c.goal === t.goal && c.id !== t.id && !c.parent && !c.checksGoal && c.stage !== "dropped" && !isMerged(c) && phaseOf(c));
+/** In the stack: on top of another one, and built or at work. */
+const inStack = (c: PlannerTask) => !!c.stack && (isThrough(c) ? code(c) : holdsPlace(c));
+/** Everything below it in its line. */
+function under(c: PlannerTask, tasks: PlannerTask[]): Set<string> {
+  const ids = new Set<string>();
+  for (let on = c.stack?.on; on && !ids.has(on);) { ids.add(on); const id = on; on = tasks.find((x) => x.project === c.project && x.id === id)?.stack?.on; }
+  return ids;
+}
+
 /** `on`: the card whose branch it starts from; none: the base. `also`: only for the live check of a goal, which takes these in itself. `blocked`: why it cannot start now. */
 export interface BuildsOn { on?: PlannerTask; also?: PlannerTask[]; blocked?: string }
 
@@ -19,18 +33,19 @@ export interface BuildsOn { on?: PlannerTask; also?: PlannerTask[]; blocked?: st
 export function buildsOn(t: PlannerTask, tasks: PlannerTask[]): BuildsOn {
   const phase = phaseOf(t);
   if (!phase) return {};
-  const others = tasks.filter((c) => c.project === t.project && c.goal === t.goal && c.id !== t.id && !c.parent && !c.checksGoal && c.stage !== "dropped" && !isMerged(c) && phaseOf(c));
-  const code = (c: PlannerTask) => !!c.finished?.check?.code && !!c.finished.check.branch;
-  // In the stack: built and not merged, or at work on top of one that is.
-  const before = others.filter((c) => phaseOf(c)! < phase && isThrough(c) && code(c));
-  const stacked = others.filter((c) => c.stack && (!isThrough(c) || code(c)));
+  const others = beside(t, tasks);
+  // One that was built before and is at work again counts: this card needs what it had.
+  const before = others.filter((c) => phaseOf(c)! < phase && (isThrough(c) ? code(c) : c.pr?.state === "open"));
+  const stacked = others.filter(inStack);
   if (!before.length && !stacked.some((c) => phaseOf(c)! <= phase)) return {};
   const all = [...new Set([...before, ...stacked])];
-  const tops = all.filter((c) => !all.some((x) => x.stack?.on === c.id));
+  const tops = all.filter((c) => !all.some((x) => under(x, tasks).has(c.id)));
   const closed = tops.find((c) => c.pr?.state === "closed");
   if (closed) return { blocked: `The pull request of ${named(closed)} was closed and not merged. Open it again, or take that card out of the plan` };
   const busy = tops.find((c) => !isThrough(c));
-  if (busy) return { blocked: `${named(busy)} is at work on top of the same stack. This card builds on it when it is finished` };
+  if (busy?.stage === "backlog" && !inSetup(busy)) return { blocked: `${named(busy)} is in the backlog, and its pull request stands in the same stack. Start it first, or drop it` };
+  if (busy?.stage === "backlog") return { blocked: `${named(busy)} comes first in the same stack. This card builds on it when that is finished` };
+  if (busy) return { blocked: `${named(busy)} is at work ${busy.stack ? "on top of the same stack" : "again"}. This card builds on it when it is finished` };
   if (t.checksGoal) return { on: tops[0], ...(tops.length > 1 ? { also: tops.slice(1) } : {}) };
   if (tops.length > 1) return { blocked: `It needs ${list(tops)}, which are not merged and stand side by side. It can start when ${tops.length > 2 ? "all but one of them are" : "one of them is"} merged` };
   return { on: tops[0] };
@@ -41,16 +56,17 @@ export function startable(cards: PlannerTask[], tasks: PlannerTask[], stacks: (p
   const go: PlannerTask[] = [], blocked = new Map<PlannerTask, string>();
   let now = tasks;
   for (const t of cards) {
-    const b = needsAnswer(t) && stacks(t.project) ? buildsOn(t, now) : {};
+    const mine = stacks(t.project), asks = mine && needsAnswer(t, now), b = asks ? buildsOn(t, now) : {};
     if (b.blocked) { blocked.set(t, b.blocked); continue; }
     go.push(t);
-    const { on } = b;
-    if (on && !t.checksGoal) now = now.map((c) => (c === t ? { ...t, stage: "progress" as const, stack: { on: on.id, branch: "" } } : c));
+    const stack = asks ? b.on && { on: b.on.id, branch: "" } : mine ? t.stack : undefined;
+    if (stack && !t.checksGoal) now = now.map((c) => (c === t ? { ...t, setup: { by: { role: "daemon" as const, via: "daemon" as const }, steps: [] }, stack } : c));
   }
   return { go, blocked };
 }
-/** One that was started before goes on in its own branch. */
-export const needsAnswer = (t: PlannerTask) => !t.holder;
+/** One that was started before goes on in its own branch where it stood, unless another one took that place while it was in the backlog. */
+export const needsAnswer = (t: PlannerTask, tasks: PlannerTask[]) => !t.holder
+  || (t.stage === "backlog" && !!below(t, tasks) && beside(t, tasks).some((c) => inStack(c) && !c.stack!.squash && c.stack!.on === t.stack!.on));
 
 /** The card below it while that is not merged; a crew stands where its captain does. */
 export function below(t: PlannerTask, tasks: PlannerTask[]): { card: PlannerTask; branch: string } | undefined {
@@ -59,7 +75,7 @@ export function below(t: PlannerTask, tasks: PlannerTask[]): { card: PlannerTask
   return card && !own.stack!.squash && !isMerged(card) ? { card, branch: card.finished?.check?.branch ?? own.stack!.branch } : undefined;
 }
 /** The cards that stand directly on it and are not merged. */
-export const above = (t: PlannerTask, tasks: PlannerTask[]) => tasks.filter((c) => c.project === t.project && c.stack?.on === t.id && !c.stack.squash && c.stage !== "dropped" && !isMerged(c));
+export const above = (t: PlannerTask, tasks: PlannerTask[]) => tasks.filter((c) => c.project === t.project && c.stack?.on === t.id && !c.stack.squash && (!!c.holder || inSetup(c)) && c.stage !== "dropped" && !isMerged(c));
 /** The lowest card of its line that is not merged: only that one takes the base in. */
 export function bottomOf(t: PlannerTask, tasks: PlannerTask[]): PlannerTask {
   let c = t;
@@ -82,7 +98,7 @@ export function sideBySide(plan: PlannerTask[][], stacks: (project: string) => b
 /** What the session of a stacked card, and the crews of a captain, are told about it. */
 export function stackSays(t: PlannerTask, tasks: PlannerTask[]): string[] {
   const s = t.stack, b = below(t, tasks);
-  if (!b) return s?.squash ? [takeInSquash(s.squash)] : [];
+  if (!b) return s?.squash ? [takeInSquash(s.squash, s.tip)] : [];
   const { card, branch } = b, pr = card.pr ? ` (${card.pr.url})` : "";
   const into = s?.into ?? card.finished?.check?.base ?? "the base branch";
   if (t.checksGoal) {
@@ -93,9 +109,13 @@ export function stackSays(t: PlannerTask, tasks: PlannerTask[]): string[] {
   return [`Your branch starts from ${branch}, the branch of ${named(card)}${pr}, which is not merged yet. Your pull request stands on that one, in one stack, and goes into ${into} after it. While that one is open, do not merge ${into} into your branch: it comes through ${branch}. Never rebase and never force a push. When ${card.id} changes, you are told to merge it in.`];
 }
 
-/** The way to take in a card below that was merged as another commit than the ones this branch has. No commit is written anew. */
-export const takeInSquash = (commit: string): string => {
+/**
+ * The way to take in a card below that was merged as another commit than the ones this branch has. No commit is written anew.
+ * `tip`: the last commit of the card below as it was merged, when it has work that this branch had not: the last merge
+ * keeps this branch's side, so without that work it would be taken out of the base again.
+ */
+export const takeInSquash = (commit: string, tip?: string): string => {
   const c = commit.slice(0, 12);
-  return `The card below was merged as a new commit (${c}: a squash or a rebase), and your branch has its commits as they were. Take it in with two merges, then your pull request shows only your own changes again:\ngit fetch origin\ngit merge ${c}^        # the base just before it; solve conflicts here\ngit merge -s ours ${c}  # its content is in your branch already`;
+  return `The card below was merged as a new commit (${c}: a squash or a rebase), and your branch has its commits as they were. ${tip ? "It was merged with work that yours did not have, so that comes first. " : ""}Take it in with these merges, in this order, then your pull request shows only your own changes again:\ngit fetch origin${tip ? `\ngit merge ${tip.slice(0, 12)}  # the card below as it was merged; solve conflicts here` : ""}\ngit merge ${c}^        # the base just before it; solve conflicts here\ngit merge -s ours ${c}  # its content is in your branch already`;
 };
 

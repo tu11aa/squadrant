@@ -242,15 +242,20 @@ export function createPlannerEngine(deps: EngineDeps) {
     try { return !!deps.workflow?.(project)?.pre?.some((s) => s.stack); } catch { /* harmless: the board says that done.yaml cannot be read */ return false; }
   };
   const phases = (g: PlannerGoal) => phasesOf(g, scopeTasks(g.scope), stacks);
-  /** Before a card gets its first session: what its branch starts from. Throws when there is no single branch for it yet. */
+  /**
+   * Before a card gets its first session: what its branch starts from. Also before one goes on from the backlog, when another
+   * card took its place in the stack: it goes on top of that. Throws when there is no single branch for it yet.
+   */
   function standOn(t: PlannerTask): void {
-    if (!needsAnswer(t)) return;
-    delete t.stack;
+    const cards = store.list(t.project), again = !!t.holder;
+    if (!needsAnswer(t, cards) || (again && !stacks(t.project))) return;
+    if (!again) delete t.stack;
     if (!stacks(t.project)) return;
-    const { on, also, blocked } = buildsOn(t, store.list(t.project));
+    const { on, also, blocked } = buildsOn(t, cards);
     if (blocked) throw new Error(`${t.id} "${t.title}" cannot start yet. ${blocked}`);
     const c = on?.finished?.check;
     if (on) t.stack = { on: on.id, branch: c!.branch!, ...(c!.base ? { into: c!.base } : {}), ...(also ? { also: also.map((x) => x.id) } : {}) };
+    if (on && again) message(t, "note", "daemon", `While ${t.id} was in the backlog, ${on.id} "${on.title}" took its place in the stack. Your card builds on ${on.id} "${on.title}" now: merge that into your branch before you go on (git merge ${c!.sha?.slice(0, 12) ?? c!.branch}, which is ${c!.branch} as it passed). Never rebase and never force a push.`);
   }
   const modeOf = (project: string): PlannerMode => store.meta(project).mode?.is ?? "manual";
   /** Does automatic mode decide for the cards of this goal, as far as their projects say so? */
@@ -479,6 +484,15 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (t.stage !== "planning" && t.stage !== "progress") throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}`);
     if (busyRun(t)) runs(t);
   }
+  /**
+   * t94: the card that a first session would start on, for one who may start it: a running session that takes the card, or a
+   * crew by hand. Undefined: no branch to look at. Throws like the request itself would.
+   */
+  function startsFrom(project: string, id: string, how: { take: "captain" | "crew" } | "crew", asked: PlannerActor): PlannerTask | undefined {
+    if (how !== "crew") authorize({ type: "session.take", id, as: how.take } as PlannerAction, asked, project);
+    const t = how === "crew" ? crewable(project, id, asked) : takeable(project, id, how.take);
+    return t.holder || t.checksGoal || !stacks(project) ? undefined : buildsOn(t, store.list(project)).on;
+  }
   /** The project's steps run, and nothing the operator said meanwhile makes the report they are for an old one. */
   const busyRun = (t: PlannerTask) => !!t.finishing && !failedStep(t) && !t.more;
   const runs = (t: PlannerTask): never => { throw new Error(`the ${t.finishing?.phase === "pre" ? "steps before review" : "Done workflow"} of ${t.id} run${t.finishing?.phase === "pre" ? "" : "s"}. ${sessionStep(t) ? "Report the step you were given with report.step-done or report.step-failed" : "There is nothing to report now"}`); };
@@ -689,14 +703,31 @@ export function createPlannerEngine(deps: EngineDeps) {
     return { message: `${t.id} is saved. The daemon starts a ${role} for it, in the tab ${tabFor(t, role)}.`, task: t };
   }
 
+  /** The card a running session asks for. Throws why it cannot have it. */
+  function takeable(project: string, id: string, as: "captain" | "crew"): PlannerTask {
+    const t = need(project, id);
+    if (t.stage === "done" || t.stage === "dropped") throw new Error(`${t.id} is ${t.stage}; reopen it first`);
+    if (inSetup(t)) throw new Error(`${t.id} is being started`);
+    if (live(t)) throw new Error(`${t.id} is held by ${holderSays(t)}`);
+    if (as === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
+    return t;
+  }
+  /** The card a crew is started on by hand. Throws why it cannot be. */
+  function crewable(project: string, id: string, asked: PlannerActor): PlannerTask {
+    const { who } = identify(project, asked), t = need(project, id);
+    // Starting a crew on a task that exists is starting that task: the same people, the same state.
+    if (who.role !== "operator" && who.role !== "commander" && !(who.role === "captain" && t.parent === who.task)) throw new Error(`refused: ${t.id} is not a child task of yours`);
+    const failed = t.setup?.steps.some((s) => s.state === "failed");
+    if (t.setup && !failed) throw new Error(`${t.id} is being started`);
+    if (t.stage !== "backlog" && !failed) throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in the backlog`);
+    if (live({ ...t, setup: undefined })) throw new Error(`${t.id} is held by ${holderSays(t)}; start it with 'squadrant task start ${t.id}'`);
+    return t;
+  }
+
   function take(project: string, a: Extract<PlannerAction, { type: "session.take" }>, by: PlannerActor, effects: PlannerEffect[]): PlannerReply {
     let t: PlannerTask;
     if (a.id) {
-      t = need(project, a.id);
-      if (t.stage === "done" || t.stage === "dropped") throw new Error(`${t.id} is ${t.stage}; reopen it first`);
-      if (inSetup(t)) throw new Error(`${t.id} is being started`);
-      if (live(t)) throw new Error(`${t.id} is held by ${holderSays(t)}`);
-      if (a.as === "captain" && t.parent) throw new Error("a child task runs on a crew; two levels only");
+      t = takeable(project, a.id, a.as);
       standOn(t);
       delete t.holder;
     } else {
@@ -813,6 +844,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         }
         if (!failed) throw new Error(`no step of ${t.id} failed`);
         // A session that never picked the task up is started again; the host reuses one that is there.
+        // t94: another card may have taken its place in the stack since.
+        if (!t.holder) standOn(t);
         const key: SetupStepKey = failed.key === "pickup" ? "start" : failed.key;
         for (const s of t.setup!.steps) if (s.state === "failed" || s.key === key) { s.state = s.key === key ? "running" : "waiting"; s.at = deps.now(); delete s.reason; }
         t.setup!.by = by;
@@ -899,8 +932,8 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.finishing?.phase === "pre" && !a.noWorkflow) {
           const stuck = failedStep(t);
           if (stuck) throw new Error(`the steps before review of ${t.id} did not pass ("${stuck.name}"). Try them again (task.retry), send it back, or mark it done without the workflow (noWorkflow: true; in the terminal --no-workflow)`);
-          // Said early: it is kept, and Done starts when these steps are through.
-          t.doneWord = { at: deps.now(), by, ...(a.keepSessions ? { keepSessions: true } : {}) };
+          // Said early: it is kept, and Done starts when these steps are through. Not a second time (t94).
+          t.doneWord = { at: deps.now(), by, ...(t.doneWord?.ran ? { ran: true as const } : {}), ...(a.keepSessions ? { keepSessions: true } : {}) };
           save(t, "workflow.step", "Marked done; Done runs when the steps before review are through", by);
           return { message: `Not done yet: the steps before review of ${t.id} still run. Done goes on by itself when they are through.`, task: t };
         }
@@ -977,6 +1010,7 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (step(t, "start")?.state === "running") throw new Error(`${t.id} is being started; wait for it`);
         const v = deps.view(t).light;
         if (!["closed", "failed", "stalled"].includes(v)) throw new Error(`the session of ${t.id} is ${v === "none" ? "not started" : "open"}${v === "none" ? "" : ` (${v})`}`);
+        if (t.stage === "backlog") standOn(t);
         if (a.message && !itself(t, by)) {
           const began = (by.role === "operator" || by.role === "commander") && givenMore(t, a.message, deps.now(), by);
           message(t, "note", by.role, began ? `${a.message}\n\n${moreSays(t)}` : a.message);
@@ -1379,10 +1413,15 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (of.finishing && !failedStep(of)) throw new Error(`the ${of.finishing.phase === "pre" ? "steps before review" : "Done workflow"} of ${of.id} run, and the fix goes on its pull request; try again when they are through`);
     if (inSetup(t) || t.stage !== "backlog") throw new Error(`${t.id} was started already; put it back in the backlog first`);
     if ((of.closing && !of.closing.failed) || (of.op?.what === "close" && !of.op.failed)) throw new Error(`the session of ${of.id} is being closed; try again in a moment`);
+    // A plan that waits for the operator goes on waiting, with the follow-up in the text.
+    const plans = of.stage === "planning" && !of.finished && !of.gaveUp;
+    // Every refusal comes before the first change.
+    const { finished: _f, finishing: _r, ...work } = of;
+    mergeable(t, { ...work, stage: hasEnded(of) ? "progress" : of.stage }, by);
     if (g.state === "reached") openAgain(t.project, g, `the follow-up ${t.id} "${t.title}" was moved into it`, by);
     checkAgain(g);
     store.putGoal(g);
-    if (of.stage !== "backlog") {
+    if (of.stage !== "backlog" && !plans) {
       const was = hasEnded(of) ? "done" : "finished";
       endRun(of, "it got a follow-up");
       settled(of);
@@ -1401,13 +1440,13 @@ export function createPlannerEngine(deps: EngineDeps) {
       store.put(now);
     }
     const on = above(now, store.list(now.project));
-    return { message: `${t.id} goes onto the pull request it belongs to: it is merged into ${of.id} "${of.title}", which is ${now.stage === "backlog" ? "in the backlog" : "at work again"}.${on.length ? ` ${on.map((c) => c.id).join(", ")} above it take${on.length === 1 ? "s" : ""} the fix in after that.` : ""}`, task: now };
+    return { message: `${t.id} goes onto the pull request it belongs to: it is merged into ${of.id} "${of.title}", which is ${now.stage === "backlog" ? "in the backlog" : plans ? "in Planning" : "at work again"}.${on.length ? ` ${on.map((c) => c.id).join(", ")} above it take${on.length === 1 ? "s" : ""} the fix in after that.` : ""}`, task: now };
   }
 
   /** A card that comes back from a merge leaves what it gave. */
   const keepsIt = (t: PlannerTask) => (t.mergedInto ? ` ${t.mergedInto} keeps what it got from it.` : "");
-  /** #1327: two cards about the same work become one. `from` is dropped as it is; everything it had is on `into` after this. */
-  function merge(from: PlannerTask, into: PlannerTask, by: PlannerActor, o: { /** The caller tells the session. */ quiet?: boolean } = {}): PlannerReply {
+  /** Throws why two cards cannot become one now. */
+  function mergeable(from: PlannerTask, into: PlannerTask, by: PlannerActor): void {
     const no = (why: string): never => { throw new Error(`task.merge: ${why}`); };
     if (from.id === into.id) no(`${from.id} cannot be merged with itself`);
     if (from.parent !== into.parent) no(`${from.id} and ${into.id} are not on the same level: both have to be cards without a parent, or children of the same one`);
@@ -1420,6 +1459,10 @@ export function createPlannerEngine(deps: EngineDeps) {
     if (kids.length) no(`${from.id} has open child tasks: ${kids.map((c) => `${c.id} "${c.title}"`).join(", ")}. Merge the other way round, or end them first`);
     if (into.finishing && !failedStep(into)) no(`the ${into.finishing.phase === "pre" ? "steps before review" : "Done workflow"} of ${into.id} run; try again when they are through, or send it back first`);
     if (into.finished && by.role === "captain") no(`${into.id} is finished; send it back first (task.redo)`);
+  }
+  /** #1327: two cards about the same work become one. `from` is dropped as it is; everything it had is on `into` after this. */
+  function merge(from: PlannerTask, into: PlannerTask, by: PlannerActor, o: { /** The caller tells the session. */ quiet?: boolean } = {}): PlannerReply {
+    mergeable(from, into, by);
 
     const at = deps.now();
     const joined = (a: string | undefined, b: string | undefined) => (a && b && a.trim() !== b.trim() ? `${a}\n\nFrom ${from.id}: ${b}` : a ?? b);
@@ -1643,6 +1686,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     endRun(t, "the task went back to the backlog");
     settled(t);
     delete t.setup; delete t.question; delete t.finished; delete t.gaveUp;
+    if (!t.holder) delete t.stack; // it has no branch yet
     // #1320: a build message that still waits for its compact must not follow the card here.
     withdraw(t, "the task was pulled back", "plan-accepted");
     t.stage = "backlog";
@@ -1844,6 +1888,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const now = phases(g);
     // Whoever wrote the plan reads here where it stands: only what changes later is news.
     if (now.length) g.phaseAt = phaseNow(now); else delete g.phaseAt;
+    delete g.phaseHeld;
     const ref = refIn(project);
     saveGoal(project, g, "goal.edited", cards.length ? `Plan: ${cards.map((c) => c.map(ref).join(" ")).join(" > ")}` : "Plan removed", by);
     if (!now.length) return { message: `The plan of ${g.id} is removed; its tasks stay linked.`, goal: g };
@@ -2077,12 +2122,7 @@ export function createPlannerEngine(deps: EngineDeps) {
           if (step(t, "start")?.state !== "running") throw new Error(`${t.id} is not being started`);
           return t;
         }
-        // Starting a crew on a task that exists is starting that task: the same people, the same state.
-        if (who.role !== "operator" && who.role !== "commander" && !(who.role === "captain" && t.parent === who.task)) throw new Error(`refused: ${t.id} is not a child task of yours`);
-        const failed = t.setup?.steps.some((s) => s.state === "failed");
-        if (t.setup && !failed) throw new Error(`${t.id} is being started`);
-        if (t.stage !== "backlog" && !failed) throw new Error(`${t.id} is in ${COLUMN_NAME[t.stage]}, not in the backlog`);
-        if (live({ ...t, setup: undefined })) throw new Error(`${t.id} is held by ${holderSays(t)}; start it with 'squadrant task start ${t.id}'`);
+        t = crewable(o.project, o.task, o.by);
         standOn(t);
         delete t.holder;
         if (o.step) t.step = o.step;
@@ -2594,16 +2634,16 @@ export function createPlannerEngine(deps: EngineDeps) {
     },
     /**
      * t94: the card below was merged. Its branch has those very commits: it stands on the base from now on. `squash`: they
-     * went in as this other commit, which has to be taken in first.
+     * went in as this other commit, which has to be taken in first; `tip`: after what the card below had more than this one.
      */
-    stackMerged(project: string, id: string, squash?: string): void {
+    stackMerged(project: string, id: string, squash?: string, tip?: string): void {
       change(project, id, (t) => {
         if (!t.stack) return;
         const { on, into = "its base" } = t.stack, lower = store.get(project, on);
-        if (squash) t.stack.squash = squash; else delete t.stack;
+        if (squash) Object.assign(t.stack, { squash, ...(tip ? { tip } : {}) }); else delete t.stack;
         const says = `${on}${lower ? ` "${lower.title}"` : ""} is merged`;
         // One at work hears it now; the others only when there is something to do.
-        if (atWork(t) && !t.finished) message(t, "note", "daemon", squash ? `${says}, so your pull request goes into ${into} next. ${takeInSquash(squash)}` : `${says}, so your branch stands on ${into} now and your pull request goes there. From here on ${into} is the branch you compare with and merge in.`);
+        if (atWork(t) && !t.finished) message(t, "note", "daemon", squash ? `${says}, so your pull request goes into ${into} next. ${takeInSquash(squash, tip)}` : `${says}, so your branch stands on ${into} now and your pull request goes there. From here on ${into} is the branch you compare with and merge in.`);
         save(t, "task.stacked", squash ? `${says} as a new commit; this branch has to take it in` : `${says}: this one goes into ${into} now`, DAEMON);
       });
     },
@@ -2749,12 +2789,16 @@ export function createPlannerEngine(deps: EngineDeps) {
         const phases = phasesOf(g, tasks, stacks);
         const at = phases.length ? phaseNow(phases) : undefined;
         const was = g.phaseAt ?? 1;
-        if ((at ?? 1) === was) continue;
+        // t94: a card of the phase it is in had no branch to build on, and now one can start.
+        const cur = phases.find((p) => p.n === at), held = cur?.held && cur.state !== "ready" ? at : undefined;
+        const freed = !!at && g.phaseHeld === at && cur?.state === "ready";
+        if (g.phaseHeld !== held) { if (held) g.phaseHeld = held; else delete g.phaseHeld; store.putGoal(g); }
+        if ((at ?? 1) === was && !freed) continue;
         // t94: its turn has come, and it cannot start yet: it is told when it can.
-        if (at && at > was && phases.find((p) => p.n === at)?.state === "waits") continue;
+        if (at && at > was && cur?.state === "waits") continue;
         if (at) g.phaseAt = at; else delete g.phaseAt;
         store.putGoal(g);
-        const phase = phases.find((p) => p.n === at);
+        const phase = cur;
         if (!at || at < was || phase?.state !== "ready") continue;
         const { project: of } = phase.cards.find((c) => c.startable)!;
         store.append({ at: deps.now(), project: of, goal: g.id, kind: "goal.phase-ready", text: `Phase ${at} can start: ${g.text}`, by: DAEMON });
@@ -2785,7 +2829,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** t94: what its session is told about the branch it starts from. */
   const stackLines = (t: PlannerTask): string[] => stackSays(t, store.list(t.project));
 
-  return { apply, mayReport, heldBy, notEdited, tells, relatedLines, stackLines, localOnly, internal };
+  return { apply, mayReport, startsFrom, heldBy, notEdited, tells, relatedLines, stackLines, localOnly, internal };
 }
 
 const STEP_NAME: Record<SetupStepKey, string> = { saved: "saving", judge: "judging how hard it is", start: "starting the session", pickup: "picking the task up" };

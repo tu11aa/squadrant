@@ -31,6 +31,8 @@ Nine throwaway pull requests with `gh stack` 0.2.1, before anything was built:
 | **An upper card never merges the base** while the one below is open; it gets it through that one | the base in every branch of the stack: the review would show other people's changes |
 | **Merges only.** Also when GitHub wrote the branch anew, the session merges that in | a reset: the commit that was reviewed last would be gone and the whole diff read again |
 | **A change below is no failure:** it does not count toward the three tries | the count of a failed step, after which the operator is called |
+| **Before a squash is taken in as "ours", the card below as it was merged is in the branch** | trusting that it is: a fix that the upper card never saw would be taken out of the base again |
+| **A card in the backlog holds no place in the stack,** and goes on top of whoever took it | the goal standing still for a card whose turn has not come |
 | **A follow-up goes onto its own pull request** while that is open | a card on top of the stack for a bug at its bottom |
 
 ## Not here

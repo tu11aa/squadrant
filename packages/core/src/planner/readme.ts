@@ -77,7 +77,7 @@ pre-done:
 \`\`\`yaml
 pre-done:
   - name: Review by a fresh agent
-    run: "\"\${SQUADRANT_CLI:-squadrant}\" task review"
+    run: "\\"\${SQUADRANT_CLI:-squadrant}\\" task review"
     timeout: 20m
     review: true
 \`\`\`
@@ -112,17 +112,17 @@ A goal need not stand still until the pull requests of a phase are merged. With 
 pre-done:
   # review, push and "Open a draft pull request" come first, as above
   - name: Put it in the stack
-    run: "\"\${SQUADRANT_CLI:-squadrant}\" task stack"
+    run: "\\"\${SQUADRANT_CLI:-squadrant}\\" task stack"
     stack: true
   # then the wait for CI: checks that only run for pull requests into the base start for an upper one when it is in the stack
 \`\`\`
 
 It needs \`gh extension install github/gh-stack\` on this machine and stacked pull requests switched on for the repository. The step does nothing for a card that builds on no other one, and marks nothing ready. The mark is the whole switch: without it nothing here applies.
 
-- **A stack is one line.** Cards of the first phase still run side by side; a later card then waits until only one of them is not merged, and says so. \`goal order\` tells you when you write such a plan. Later cards of one phase run one after the other while something below them is not merged.
+- **A stack is one line.** Cards of the first phase still run side by side; a later card then waits until only one of them is not merged, and says so. \`goal order\` tells you when you write such a plan. Later cards of one phase run one after the other while something below them is not merged. A card that you pull back to the backlog holds nobody; started again, it goes on top of the line.
 - **\`SQUADRANT_BASE\`** is the branch below while that one is not merged, so the review, the conflict check and the pull request see only the card's own changes. \`SQUADRANT_TRUNK\` is always the branch the whole stack goes into.
 - **A fix on a lower one** goes up by itself: when its steps passed, the session of the card above merges it in, verifies and reports again. Never a rebase, never a forced push. A card that is done already comes back for this and is done again after it; the steps of Done do not run a second time.
-- **When the lower one is merged**, the card above goes into the base. After a squash or a rebase its session takes the new commit in first.
+- **When the lower one is merged**, the card above goes into the base. After a squash or a rebase its session takes the new commit in first, and before that what the lower one had more than it when it was merged.
 - **A follow-up** that you move into the goal goes onto the pull request it came from while that is not merged.
 - **Merging:** the button on GitHub or \`gh stack merge\`. GitHub refuses \`gh pr merge\` for a pull request in a stack, so a \`done:\` list that merges with it does not go together with this step.
 

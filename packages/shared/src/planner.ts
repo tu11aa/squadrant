@@ -174,6 +174,8 @@ export interface PlannerStack {
   also?: string[];
   /** The card below was merged as this commit, which is not made of the commits this branch has: it has to be taken in. */
   squash?: string;
+  /** With `squash`: the last commit of the card below as it was merged, when it has work that this branch did not have then. */
+  tip?: string;
 }
 
 /** One step of a project's Done workflow: a command the daemon runs, or an instruction for the task's session. */
@@ -476,6 +478,8 @@ export interface PlannerGoal {
   run?: PlannerGoalRun;
   /** #1342: the phase its plan had come to at the last look; kept so that the operator is told once when the next one can start. */
   phaseAt?: number;
+  /** t94: the phase it is in, while no card of that can start for want of a branch to build on; kept so that the operator is told once when one can. */
+  phaseHeld?: number;
   history: { at: number; by: PlannerActor; text: string }[];
 }
 

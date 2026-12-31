@@ -31,6 +31,8 @@ export interface FinishInput {
   below?: Below;
   /** t94: the card below was merged as this other commit. */
   squash?: string;
+  /** t94: with `squash`: the card below as it was merged, which has work that this branch did not have. */
+  tip?: string;
   /** t94: the project stacks: GitHub may write a branch of a stack anew when the one below is merged. */
   stacks?: boolean;
   /** Undefined: there is none. Throws when GitHub could not say. */
@@ -77,6 +79,8 @@ const refOf = async (cwd: string, branch: string) => ((await git(cwd, "rev-parse
 export const contains = (cwd: string, commit: string, inside: string): Promise<boolean | undefined> => new Promise((done) => {
   execFile("git", ["-C", cwd, "merge-base", "--is-ancestor", commit, inside], { timeout: 20_000 }, (err) => done(!err ? true : err.code === 1 ? false : undefined));
 });
+/** The commit this names, when this repository has it. */
+export const commitAt = (cwd: string, ref: string) => git(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
 /** Look at the remote for these branches. Without a network they stay as they were last seen. */
 export async function fetchBranches(cwd: string, ...branches: string[]): Promise<void> {
   for (const b of branches) await new Promise<void>((done) => { execFile("git", ["-C", cwd, "fetch", "--quiet", "origin", b], { timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, () => done()); });
@@ -99,6 +103,18 @@ export async function wentInAnew(cwd: string, sha: string, base: string): Promis
   return left !== undefined && !left.split("\n").some((l) => l.startsWith("+"));
 }
 
+/**
+ * t94: is all the work of `tip` in that commit? `squash`: what it became in the base; what the base had before that is no
+ * work of it. As the same commits, or as others with the same changes (GitHub wrote them anew). Not known counts as no.
+ */
+export async function hasWork(cwd: string, tip: string, squash: string, inside: string): Promise<boolean> {
+  if (await contains(cwd, tip, inside)) return true;
+  // What a merge changed by itself does not show in the list of changes.
+  if ((await git(cwd, "rev-list", "--merges", "--count", tip, `^${inside}`, `^${squash}^`)) !== "0") return false;
+  const list = await git(cwd, "cherry", inside, tip, `${squash}^`);
+  return list !== undefined && !list.split("\n").some((l) => l.startsWith("+"));
+}
+
 /** t94: what a branch of a stack has to have in it before its work counts. */
 async function notTakenIn(top: string, branch: string, i: FinishInput): Promise<string[]> {
   const out: string[] = [];
@@ -108,7 +124,12 @@ async function notTakenIn(top: string, branch: string, i: FinishInput): Promise<
     if (await git(top, "rev-parse", "--verify", "--quiet", mine) && (await contains(top, mine, "HEAD")) === false) out.push(`Your branch on the remote has commits that yours does not have: GitHub writes a branch of a stack anew when the one below it is merged. Take them in: git fetch origin && git merge origin/${branch}. Never force a push.`);
   }
   if (i.below && (await hasBelow(top, i.below, "HEAD")) === false) out.push(`${i.below.card}, which this card builds on, has changed. ${await takeInBelow(top, i.below)}`);
-  if (i.squash && !out.length && (await contains(top, i.squash, "HEAD")) === false) out.push(takeInSquash(i.squash));
+  if (i.squash && !out.length) {
+    const has = await contains(top, i.squash, "HEAD"), tip = i.tip && (await contains(top, i.tip, "HEAD")) === false ? i.tip : undefined;
+    if (has === false) out.push(takeInSquash(i.squash, tip));
+    // With the new commit in and that work not, it was taken in as "ours". On a branch that GitHub wrote anew it is in as the new commit.
+    else if (has && tip && !(await contains(top, i.squash, `refs/remotes/origin/${branch}`))) out.push(`The card below was merged with work that your branch does not have, and your pull request would take that out again. Merge it in (git merge ${tip.slice(0, 12)}), keep that work where it conflicts, and commit.`);
+  }
   return out;
 }
 
