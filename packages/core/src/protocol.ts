@@ -270,7 +270,10 @@ export type AttachFrame =
   | { type: "input-requested"; taskId: string; requestId: number; question: string }
   | { type: "approval-requested"; taskId: string; requestId: number; question: string; kind: string }
   | { type: "gate-promoted"; taskId: string; gateId: string }
-  /** `receipts`: this daemon answers a numbered line with `taken` or `refused`; an older one says nothing. */
+  /**
+   * The first one on a connection answers the attach; a later one says that the agent resumed its thread.
+   * `receipts`: this daemon answers a numbered line with `taken` or `refused`; an older one says nothing.
+   */
   | { type: "reattached"; taskId: string; receipts?: true }
   /** The agent accepted line `n` of this tab. */
   | { type: "taken"; taskId: string; n: number }

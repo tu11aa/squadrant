@@ -17,8 +17,12 @@ export class TabOutbox {
     return true;
   }
 
-  /** The daemon answered the attach. One without receipts (older) never confirms, so what it got counts as sent. */
+  /**
+   * The daemon answered the attach. One without receipts (older) never confirms, so what it got counts as sent.
+   * Until `disconnected()` only the first call counts: the daemon says it again when codex resumed the thread.
+   */
   connected(write: (line: TypedLine) => void, receipts: boolean): void {
+    if (this.link) return;
     this.link = { write, receipts };
     this.flush();
   }

@@ -247,7 +247,7 @@ export function startSquadrantd(opts: import("@squadrant/core").SquadrantdOpts =
         ctx.broadcast(ev.id, { type: "approval-requested", taskId: ev.id, requestId: ev.requestId, question: ev.question, kind: ev.kind } as AttachFrame);
         ctx.schedulePromotion(ev.id, ev.requestId, "approval", ev.question);
       } else if (ev.type === "task.reattached")
-        ctx.broadcast(ev.id, { type: "reattached", taskId: ev.id } as AttachFrame);
+        ctx.broadcast(ev.id, { type: "reattached", taskId: ev.id, receipts: true } as AttachFrame);
       codexAppServerSource.observe(ev);
     },
   });

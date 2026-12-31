@@ -47,6 +47,16 @@ describe("TabOutbox", () => {
     expect(wire).toHaveLength(2);
   });
 
+  it("sends nothing again, and keeps lines as before, when the daemon says once more that it is attached", () => {
+    const { box, wire, write, left } = setup();
+    box.connected(write, true);
+    box.add(say("a"));
+    box.connected(write, false);
+    box.add(say("b"));
+    expect(wire).toEqual(["1:a", "2:b"]);
+    expect(left()).toEqual(["a", "b"]);
+  });
+
   it("keeps an answer with the text that was typed", () => {
     const { box, left } = setup();
     box.add({ op: "answer", taskId: "t1", requestId: 3, payload: { text: "approve", decision: "approve" } });
