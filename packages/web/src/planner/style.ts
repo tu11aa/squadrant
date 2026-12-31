@@ -78,6 +78,7 @@ a.btn,.drawer a.btn{color:inherit;text-decoration:none}
 .steps .fail em.who{border-color:var(--crit);color:var(--crit)}
 .runh{margin:9px 0 -3px;font-size:11.5px;font-weight:650;color:var(--ink2)}
 .b.k.pr.draft{border-style:dashed}
+.fnd{list-style:none;margin:4px 0 7px;padding:0;display:grid;gap:7px}.fnd li{overflow-wrap:anywhere}.fnd code{font-size:11.5px}.fnd .w{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.fnd em{font-style:normal;font-size:11.5px;color:var(--ink2)}.q .ln{color:inherit}
 .q .told{font-size:11.5px;color:var(--ink2);margin:0}
 .keep{font-size:12px;font-weight:650;margin:6px 0 0;color:var(--good-text)}
 .kbar i.review{background:var(--f-records)}
