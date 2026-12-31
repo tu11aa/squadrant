@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ControlEvent, PlannerActor, SquadrantConfig, TaskRecord } from "@squadrant/shared";
 import type { SessionActivity } from "../../session-activity.js";
+import { buildSignalRequest } from "../../crew-signal.js";
+import { createDaemon } from "../../daemon/reduce.js";
+import { createStore } from "../../store.js";
 import { createPlanner, isRelayedPrompt, taskPaneKey, type PlannerHost } from "../runtime.js";
 import { statusText, taskText } from "../status-text.js";
 import { keepHookEntry } from "../inbox.js";
@@ -923,5 +926,20 @@ describe("a report that waited for the daemon", () => {
     y.crewSays("t1", "done", { type: "task.done", id: "crew-t1", message: "built" } as unknown as ControlEvent, "CREW DONE: built");
     await y.tick(); await y.tick();
     expect(y.s.operator.filter((m) => m.includes("finished: built"))).toHaveLength(1);
+  });
+});
+
+describe("two done signals of a crew that overlap", () => {
+  it("write one Finished line", async () => {
+    const x = setup();
+    await x.act({ type: "task.create", title: "A line", start: true, difficulty: "easy" });
+    x.crewUp("t1");
+    const store = createStore(join(x.s.root, "tasks"));
+    store.put(x.s.crews["crew-t1"]!);
+    const d = createDaemon({ store, now: () => x.s.now, onEvent: (rec, ev) => { x.s.crews[rec.id] = rec; x.planner.onCrewEvent(rec, ev); } });
+    // Both were checked against a working record before either was applied, and neither has a key.
+    const done = () => d.handle(buildSignalRequest("done", { taskId: "crew-t1", project: "alpha", message: "built" }) as never);
+    await Promise.all([done(), done()]);
+    expect(x.planner.events("alpha", { task: "t1" }).filter((e) => e.kind === "report.finished").map((e) => e.text)).toEqual(["Finished: built"]);
   });
 });
