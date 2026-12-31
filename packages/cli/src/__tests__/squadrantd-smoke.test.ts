@@ -16,9 +16,9 @@ describe("defaultIsPidAlive", () => {
 });
 
 describe("squadrantd smoke", () => {
-  let stop: (() => void) | undefined;
+  let stop: (() => Promise<void>) | undefined;
   let dir: string;
-  afterEach(() => { stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
   it("starts, accepts an event for a pre-seeded task, persists state", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-cd-"));
@@ -48,19 +48,19 @@ describe("squadrantd smoke", () => {
     // Seed a working headless task via a first daemon instance, then stop it.
     const seeder = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0 });
     await sendRequest(sock, { kind: "seed", record: working });
-    seeder.stop();
+    await seeder.stop();
 
     // Restart with injected dead-pid checker: boot reconcile must fail it.
     const dead = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, isPidAlive: () => false });
     stop = dead.stop;
     const failed: any = await sendRequest(sock, { kind: "status", project: "p", id: "h1" });
     expect(failed.state).toBe("failed");
-    dead.stop();
+    await dead.stop();
 
     // Restart with alive checker on a fresh seed: boot reconcile must keep it working.
     const seeder2 = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0 });
     await sendRequest(sock, { kind: "seed", record: working });
-    seeder2.stop();
+    await seeder2.stop();
     const aliveD = startSquadrantd({ stateRoot, sockPath: sock, sweepMs: 0, isPidAlive: () => true });
     stop = aliveD.stop;
     const stillWorking: any = await sendRequest(sock, { kind: "status", project: "p", id: "h1" });

@@ -60,9 +60,9 @@ async function endCaptain(sock: string): Promise<void> {
 }
 
 describe("squadrantd daemon-direct (#332)", () => {
-  let stop: (() => void) | undefined;
+  let stop: (() => Promise<void>) | undefined;
   let dir: string;
-  afterEach(() => { stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await stop?.(); if (dir) rmSync(dir, { recursive: true, force: true }); });
 
   it("daemon delivers queued captain messages via DaemonCmux + CaptainDelivery", async () => {
     dir = mkdtempSync(join(tmpdir(), "cp-dd-"));
