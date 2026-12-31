@@ -89,12 +89,14 @@ export class AppServerClient extends EventEmitter {
     return this._sendRequest("thread/read", params);
   }
 
-  async sendTurn(threadId: string, text: string): Promise<{ turnId: string }> {
+  /** Resolves when the turn is over; `onStarted` runs when codex accepted it. */
+  async sendTurn(threadId: string, text: string, onStarted?: () => void): Promise<{ turnId: string }> {
     const ack = await this._sendRequest("turn/start", {
       threadId, input: [{ type: "text", text }],
     }) as { turn?: { id?: string } };
     const turnId = ack?.turn?.id;
     if (typeof turnId !== "string") throw new Error(`turn/start: unexpected ack shape (no turn.id): ${JSON.stringify(ack).slice(0, 200)}`);
+    onStarted?.();
     return new Promise((resolve, reject) => {
       const onNote = (n: { method: string; params?: any }) => {
         if (n.params?.turn?.id !== turnId) return;

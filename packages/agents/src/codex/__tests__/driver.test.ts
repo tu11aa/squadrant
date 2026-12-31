@@ -343,7 +343,7 @@ describe("CodexInteractiveDriver.dispatch", () => {
     release();                               // startThread resolves → thread mapped
 
     await expect(Promise.all([dispatchP, sayP])).resolves.toBeDefined();
-    expect(client.sendTurn).toHaveBeenCalledWith("TH-1", "hello");
+    expect(client.sendTurn).toHaveBeenCalledWith("TH-1", "hello", undefined);
   });
 
   it("say() still rejects with 'no thread' when its dispatch failed (no thread ever mapped)", async () => {
@@ -392,7 +392,41 @@ describe("CodexInteractiveDriver.say after a restart of the daemon (t115)", () =
     await drv.say("t1", "one more thing");
     // The same access it was started with, whatever the user's codex config says by now.
     expect(client.resumeThread).toHaveBeenCalledWith({ threadId: "TH-9", cwd: "/tmp/work", sandbox: "danger-full-access", approvalPolicy: "never" });
-    expect(client.sendTurn).toHaveBeenCalledWith("TH-9", "one more thing");
+    expect(client.sendTurn).toHaveBeenCalledWith("TH-9", "one more thing", undefined);
+  });
+
+  it("attaches the thread once when the daemon and the tab want it at the same time (t121)", async () => {
+    const client = fakeClient();
+    let resumed!: () => void;
+    client.resumeThread = vi.fn(() => new Promise<void>((done) => { resumed = done; }));
+    const events: any[] = [];
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: (e) => events.push(e), record: () => waiting("review") });
+    const boot = drv.reattach(waiting("review"));
+    const said = [drv.say("t1", "one"), drv.say("t1", "two")];
+    await vi.waitFor(() => expect(client.resumeThread).toHaveBeenCalled());
+    resumed();
+    await Promise.all([boot, ...said]);
+    await drv.reattach(waiting("review"));
+    expect(client.resumeThread).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([{ type: "task.reattached", id: "t1" }]);
+    expect(client.sendTurn.mock.calls.map((c: unknown[]) => c[1])).toEqual(["one", "two"]);
+  });
+
+  it("tries again after an attach that failed", async () => {
+    const client = fakeClient();
+    client.resumeThread = vi.fn().mockRejectedValueOnce(new Error("no such thread")).mockResolvedValue({});
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+    await expect(drv.say("t1", "one")).rejects.toThrow("no such thread");
+    await drv.say("t1", "one");
+    expect(client.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that codex is not running instead of failing on the missing client (t121)", async () => {
+    const client = fakeClient();
+    const drv = new CodexInteractiveDriver({ makeClient: () => client, emit: () => {}, record: () => waiting("review") });
+    await drv.say("t1", "one");
+    client.emit("closed");
+    await expect(drv.say("t1", "two")).rejects.toThrow("codex is not running");
   });
 
   it("leaves the thread of a finished task alone", async () => {
