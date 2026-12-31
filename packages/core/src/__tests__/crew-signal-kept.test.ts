@@ -77,7 +77,7 @@ describe("a signal without a daemon", () => {
 
   it("a done or review is looked at before it counts, with what the crew said about its work", async () => {
     for (const signal of ["done", "review"] as const) {
-      const claim = { liveCheck: "/runs/1", prText: "/drafts/pr.md", worktree: "/wt" };
+      const claim = { liveCheck: "/runs/1", liveResult: "partly", prText: "/drafts/pr.md", worktree: "/wt" };
       expect(await performCrewSignal(signal, { ...who, message: signal, ...claim }, { call: down })).toContain("you are told if something is missing");
       const x = daemon();
       const seen: unknown[] = [];

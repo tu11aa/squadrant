@@ -22,8 +22,9 @@ import { planLines, taskBrief } from "./brief.js";
 import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
 import { knownOpen, staysOpen } from "./follow-ups.js";
+import { saysLive } from "./goal-live.js";
 import { createPatrol } from "./patrol-run.js";
-import type { PlanReviewResult } from "./plan-review.js";
+import { PLAN_REVIEW_MS, type PlanReviewResult } from "./plan-review.js";
 import { asksForWork, keptOf } from "./review.js";
 import { openOf, roundsOf } from "./rounds.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
@@ -161,8 +162,6 @@ const DELIVER_EVERY_MS = 10_000;
 const PR_EVERY_MS = 5 * 60_000;
 const SOURCE_EVERY_MS = 60_000;
 const WORKSPACE_EVERY_MS = 30_000;
-/** t57: a little over what the reviewer itself has, so that it says why it stopped. */
-const PLAN_REVIEW_MS = 20 * 60_000;
 /** The base and the branch changed the same files: no step may run on that. */
 class Conflicted extends Refused {
   constructor(base: string, readonly conflict: Conflict) { const says = conflictSays(base, conflict); super(says, [headline(says)]); }
@@ -1500,7 +1499,7 @@ export function createPlanner(deps: PlannerDeps) {
     patrol.tick();
     announce(now);
     // Not on the tab of the task done last: that one closes in a moment and takes the notice with it.
-    for (const p of projects()) for (const { goal, task, followUps } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?${followUps ? ` ${staysOpen(followUps, task.project)}.` : ""}`);
+    for (const p of projects()) for (const { goal, task, followUps, live } of internal.goalsAllDone(p)) deps.toOperator(task.project, undefined, `Goal "${goal.text}" [${goal.id}]: all its tasks are done. Mark it reached?${live ? ` Live check: ${saysLive(live)}.` : ""}${followUps ? ` ${staysOpen(followUps, task.project)}.` : ""}`);
     for (const p of projects()) for (const { goal, phase, project } of internal.phasesReady(p)) {
       if (auto.startsItself(project, goal)) continue;
       const says = `Goal "${goal.text}" [${goal.id}]: phase ${phase.n} can start: ${phase.cards.filter((c) => c.startable).map((c) => `${c.project === project ? "" : `${c.project}/`}${c.id} "${c.title}"`).join(", ")}.`;
@@ -1572,8 +1571,8 @@ export function createPlanner(deps: PlannerDeps) {
     // A crew whose own record has ended: its signal is refused for that, and the captain gets the text.
     const rec = deps.crew(r.project, r.taskId);
     if (rec && TERMINAL_STATES.has(rec.state)) return;
-    const { liveCheck, noLiveCheck, prText, worktree } = r;
-    try { await checkCrew(r.project, r.taskId, { liveCheck, noLiveCheck, prText, worktree }); }
+    const { liveCheck, noLiveCheck, liveResult, prText, worktree } = r;
+    try { await checkCrew(r.project, r.taskId, { liveCheck, noLiveCheck, liveResult, prText, worktree }); }
     catch (e) {
       const t = heldBy(r.project, { crewTaskId: r.taskId });
       if (t && !again) {

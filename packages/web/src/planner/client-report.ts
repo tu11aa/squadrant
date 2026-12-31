@@ -27,15 +27,15 @@ function cardRows(g){var has=function(k,x){return (g[k]||[]).filter(function(y){
  return g.done.map(function(x){return line(x,'g','check',bdg('good','done'),x.at?whenAt(x.at):'');}).concat(
   g.waits.map(function(x){return line(x,'w','hand',bdg('warn','waits for you'),'');}),
   g.rest.map(function(x){return line(x,'bl',/^at work|its steps/.test(x.says)?'play':'clock','<span class="b">'+esc(x.says)+'</span>','');}),
-  g.live&&g.live.id&&!has('waits',g.live).length?[line(g.live,'g','live',bdg('','live check of the whole goal'),'')]:[],
+  g.live&&g.live.id&&!has('waits',g.live).length?[line(g.live,{holds:'g',partly:'w','does not hold':'c'}[g.live.result]||'o','live',bdg('','live check of the whole goal')+liveFound(g.live),'')]:[],
   (g.followUps||[]).map(function(x){return line(x,'w','flag',bdg('warn','follow-up')+'<span class="b">'+esc(x.says)+'</span>','');}),
   (g.filed||[]).filter(function(x){return !['done','waits','rest','followUps'].some(function(k){return has(k,x).length;});}).map(function(x){return rowHtml('o','plus',M.by[x.project+'/'+x.id]?' data-showc="'+esc(x.project+'/'+x.id)+'"':' disabled','<small>'+esc(x.id)+'</small>'+esc(x.title),bdg('','new card, '+esc(x.says)),'');})).join('')||'<p class="hint">Nothing happened in it.</p>';}
-function goalHead(g){return '<div class="rgoal"><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+(g.state==='open'?'':bdg(g.state==='reached'?'good':'',esc(g.state)))+(g.check&&g.check.verdict?bdg('','goal check: '+esc(g.check.verdict)):'')+'</div>';}
+function goalHead(g){return '<div class="rgoal"><span class="num">'+esc(g.id)+'</span>'+esc(g.text)+(g.state==='open'?'':bdg(g.state==='reached'?'good':'',esc(g.state)))+(g.live&&g.live.result?foundB(g.live.result,'live check: '):'')+(g.check&&g.check.verdict?bdg('','goal check: '+esc(g.check.verdict)):'')+'</div>';}
 
 /** An earlier run as one line. */
 function runRow(x){var r=x.run,n=x.n,on=!r.endedAt;
  return rowHtml(on?'bl':n.waits?'w':n.done?'g':'o',on?'play':n.waits?'hand':n.done?'check':'clock',' data-run="'+r.startedAt+'"',x.goals.map(function(g){return '<small>'+esc(g.id)+'</small>'+esc(g.text);}).join('<br>')||'No goal had anything to do',
-  (on?bdg('k run','it goes on'):'')+(n.done?bdg('good',plural(n.done,'card')+' done'):'')+(n.decided?bdg('k auto',plural(n.decided,'choice')+' made for you'):'')+(n.waits?bdg('warn',n.waits+(on?' wait':' waited')+' for you'):'')+(n.redone?bdg('','sent back'):'')+(n.unchecked?bdg('soft',n.unchecked+' not fully checked'):'')+(x.goals.some(function(g){return g.live;})?bdg('','live check of the whole goal'):'')+x.goals.filter(function(g){return g.check;}).map(function(g){return bdg('','goal check: '+esc(g.check));}).join(''),esc(whenAt(r.startedAt))+'<br>'+lasted(r));}
+  (on?bdg('k run','it goes on'):'')+(n.done?bdg('good',plural(n.done,'card')+' done'):'')+(n.decided?bdg('k auto',plural(n.decided,'choice')+' made for you'):'')+(n.waits?bdg('warn',n.waits+(on?' wait':' waited')+' for you'):'')+(n.redone?bdg('','sent back'):'')+(n.unchecked?bdg('soft',n.unchecked+' not fully checked'):'')+x.goals.filter(function(g){return g.live;}).map(function(g){return g.found?foundB(g.found,'live check: '):bdg('','live check of the whole goal');}).join('')+x.goals.filter(function(g){return g.check;}).map(function(g){return bdg('','goal check: '+esc(g.check));}).join(''),esc(whenAt(r.startedAt))+'<br>'+lasted(r));}
 
 function rday(n){return addDay(dayOf(S.now),n);}
 /** The chosen range; until one is chosen it is all that is kept, and it moves with the day. */
@@ -83,7 +83,7 @@ function runHtml(){var R=S.runs[V.group+'/'+S.run];
    part(r.endedAt?'Not started, or still at work':'At work, or still to come','var(--f-plans)',g.rest.map(function(x){return row(x,p(x.says));}))+
    part('Not checked','var(--f-unsorted)',g.unchecked.map(function(x){return row(x,p(x.says));}))+
    part('Patrol','var(--f-short)',(g.patrol||[]).map(function(x){return row(x,p(x.says));}))+
-   part('Live check of the whole goal','var(--good)',g.live?[(g.live.id?row:function(_,h){return '<div class="ri">'+h+'</div>';})(g.live,p(g.live.says)+(g.live.evidence?'<p>Evidence: '+(lc&&lc.live?liveB(lc,'open the report'):'<span class="mono">'+esc(g.live.evidence)+'</span>')+'</p>':''))]:[])+
+   part('Live check of the whole goal',{holds:'var(--good)',partly:'var(--warn)','does not hold':'var(--crit)'}[g.live&&g.live.result]||'var(--f-unsorted)',g.live?[(g.live.id?row:function(_,h){return '<div class="ri">'+h+'</div>';})(g.live,(liveFound(g.live)?'<div class="bd">'+liveFound(g.live)+'</div>':'')+p(g.live.says)+(g.live.evidence?'<p>Evidence: '+(lc&&lc.live?liveB(lc,'open the report'):'<span class="mono">'+esc(g.live.evidence)+'</span>')+'</p>':''))]:[])+
    (g.where?part('Where the work is, looked up '+whenAt(g.where.at),'var(--f-records)',g.where.rows.map(function(w){return '<div class="ri"><div class="hd"><b>'+esc(w.what)+'</b>'+WHERE[w.state](w)+'</div>'+p(w.says)+'</div>';})):'')+
    part('Goal check, read by an agent','var(--f-plans)',g.check?['<div class="ri">'+(g.check.verdict?'<div class="hd"><b>'+esc(g.check.verdict)+'</b></div>':'')+p(g.check.text)+'</div>']:[])+
    (g.state==='open'?'<p class="yours">The goal is not marked reached: that is yours.</p>':'')+'</div>';}).join(''),'run:'+S.run);}

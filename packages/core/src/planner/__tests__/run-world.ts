@@ -57,7 +57,7 @@ export function setup(o: { sessions?: number; keepAwake?: boolean; waitMinutes?:
     for (const id of s.playLive ? s.live.filter((l) => !card(l).holder) : []) {
       const evidence = join(dir, `live-${id}`); mkdirSync(evidence); writeFileSync(join(evidence, "review.html"), "<p>seen</p>");
       w.planner.holder("alpha", id, { role: "captain", name: id, side: id, agent: "claude", sessionId: `s-${id}`, cwd: root });
-      await w.planner.door("alpha", { type: "report.finished", id, note: "every line holds", liveCheck: evidence }, cap(id));
+      await w.planner.door("alpha", { type: "report.finished", id, note: "every line holds", liveCheck: evidence, liveResult: "holds" }, cap(id));
     }
   };
   const until = async (ok: () => boolean, what = "it") => { for (let i = 0; i < 400; i++) { if (ok()) return; await tick(); } throw new Error(`${what} did not happen: ${JSON.stringify(w.planner.board().tasks.map((t) => [t.id, t.column, t.waiting, t.parked, t.setup]))}`); };

@@ -24,6 +24,10 @@ export function dayArg(v: string, now = Date.now()): string {
   return v === "today" ? today : v === "tomorrow" ? addDays(today, 1) : v;
 }
 
+const FOUND: Record<string, (s: string) => string> = { holds: chalk.green, partly: chalk.yellow, "does not hold": chalk.red };
+/** t67: what a goal's live check found, in its colour. Only in a terminal; the commander reads the plain text. */
+export const tinted = (text: string) => text.replace(/(live check: )(holds|partly|does not hold)/gi, (_m, head: string, word: string) => head + FOUND[word](word));
+
 async function send(o: Opts, action: PlannerAction): Promise<PlannerReply> {
   const by: PlannerActor = plannerActor("cli", s(o, "word"));
   const r = await plannerDo(plannerProject(s(o, "project")), action, by);
@@ -108,8 +112,9 @@ verb(taskCommand, "park <id> <reason>", "Automatic mode leaves this card alone u
 verb(taskCommand, "tell <id> <text>", "A message to the card's live session, from the commander or you (a closed one: resume it with the message)", (a) => ({ type: "task.tell", id: a[0], text: a[1] }));
 verb(taskCommand, "patrol", "Run Patrol now: hanging work is looked for and repaired", () => ({ type: "patrol.run" }));
 verb(taskCommand, "pass-up <id> [note]", "(captain) Pass a crew's question to the operator", (a) => given({ type: "report.pass-up" as const, id: a[0], note: a[1] }));
-verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
+verb(taskCommand, "finished <id> <note>", "(captain, crew) The work is finished; the operator decides if it is done", (a, o) => given({ type: "report.finished" as const, id: a[0], note: a[1], report: s(o, "report"), pr: s(o, "pr"), liveCheck: here(s(o, "liveCheck")), noLiveCheck: s(o, "liveCheckSkipped"), liveResult: s(o, "liveResult"), prText: here(s(o, "prText")), worktree: here(s(o, "worktree")) }), [
   ["--report <file>", "the full report"], ["--pr <url>", "the pull request"], ["--live-check <path>", "folder of the live check, with its review.html (squadrant live-check page <folder>)"], ["--live-check-skipped <reason>", "why there was none; the operator sees it"],
+  ["--live-result <result>", "only for the live check of a whole goal: holds, partly or \"does not hold\""],
   ["--pr-text <file>", "title (first line) and body for the pull request, when there is none yet"], ["--worktree <dir>", "where the work is, when this session runs elsewhere"],
 ]);
 verb(taskCommand, "step-done <id> <note>", "(captain, crew) The step of the Done workflow you were given is done", (a) => ({ type: "report.step-done", id: a[0], note: a[1] }));
@@ -135,7 +140,7 @@ taskCommand.command("status").alias("list").description("Where am I: what waits 
   .option(...PROJECT).option("--all", "every project that runs the commander").option("--json", "the whole board as data")
   .action(async (o: Opts) => {
     const b = await plannerBoard(o.all ? undefined : [plannerProject(s(o, "project"))]);
-    console.log(o.json ? JSON.stringify(b, null, 2) : statusText(b));
+    console.log(o.json ? JSON.stringify(b, null, 2) : tinted(statusText(b)));
   });
 taskCommand.command("show <id>").description("One task in full, with its history").option(...PROJECT).option("--json", "as data")
   .action(async (id: string, o: Opts) => {

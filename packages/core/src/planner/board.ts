@@ -12,6 +12,7 @@ import type { SessionActivity } from "../session-activity.js";
 import { dayOf, daysBetween } from "./days.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import { followUpOf, openFollowUps } from "./follow-ups.js";
+import { goalLive } from "./goal-live.js";
 import { planInReview } from "./plan-review.js";
 import { isThrough, phaseOf, startable } from "./stack.js";
 import { ticketsOf } from "./tickets.js";
@@ -178,8 +179,8 @@ export function phasesOf(g: PlannerGoal, tasks: PlannerTask[], stacks: (project:
 export function goalView(g: PlannerGoal, tasks: PlannerTask[], today: Day, stacks?: (project: string) => boolean): PlannerGoalView {
   const linked = linkedTo(g, tasks);
   const daysLeft = daysBetween(today, g.deadline);
-  const phases = phasesOf(g, tasks, stacks), followUps = openFollowUps(g, tasks);
-  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}), ...(followUps.length ? { followUps } : {}) };
+  const phases = phasesOf(g, tasks, stacks), followUps = openFollowUps(g, tasks), live = goalLive(g, tasks);
+  return { ...g, allDone: linked.length > 0 && !openWork(g, tasks).length, linked: linked.length, done: linked.filter((t) => t.stage === "done").length, daysLeft, leftOver: g.state === "open" && daysLeft < 0, ...(phases.length ? { phases } : {}), ...(followUps.length ? { followUps } : {}), ...(live ? { live } : {}) };
 }
 
 export function buildBoard(i: BoardInput): PlannerBoard {

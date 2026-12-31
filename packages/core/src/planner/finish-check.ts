@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { liveFolder, runDir, SQUADRANT_GENERATED_PATHS, type PlannerCheck, type PlannerClaim, type VerifyGatePolicy } from "@squadrant/shared";
 import { evidenceVerdict } from "../evidence-gate.js";
+import { isLiveResult, LIVE_RESULTS } from "./goal-live.js";
 import { headline, Refused } from "./refused.js";
 import { takeInSquash } from "./stack.js";
 
@@ -203,6 +204,7 @@ export class NotFinished extends Refused {
 }
 
 const NO_LIVE_CHECK = "No live check. Run the changed product and pass the folder of the live check, the one that holds its runs, as liveCheck (by hand: squadrant live-check run <folder> first, then review.json in the folder it prints). If one makes no sense here, pass the reason as noLiveCheck; the operator sees it.";
+const NO_RESULT = `No result of the live check. Pass as liveResult (crew signal: live_result, by hand: --live-result) what it found about the "done when" lines of the goal's cards: ${Object.entries(LIVE_RESULTS).map(([k, v]) => `"${k}" (${v})`).join(", ")}.`;
 /** The template as it ships: its data block starts with this. */
 const SAMPLE = /id="data">\s*\{\s*"sample":\s*true/;
 /**
@@ -233,7 +235,9 @@ export async function checkFinished(i: FinishInput): Promise<PlannerCheck> {
     const missing = path && pageMissing(path);
     if (missing) throw new NotFinished([missing]);
     if (!path && !claim.noLiveCheck) throw new NotFinished([NO_LIVE_CHECK]);
-    return { at: i.now, code: false, cwd, ...(path ? { liveCheck: path } : { noLiveCheck: claim.noLiveCheck }) };
+    if (!path) return { at: i.now, code: false, cwd, noLiveCheck: claim.noLiveCheck };
+    if (!isLiveResult(claim.liveResult)) throw new NotFinished([NO_RESULT]);
+    return { at: i.now, code: false, cwd, liveCheck: path, liveResult: claim.liveResult };
   }
   if (claim.worktree) {
     const [mine, its] = await Promise.all([i.root, cwd].map((d) => git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")));

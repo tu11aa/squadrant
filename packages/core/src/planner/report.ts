@@ -5,6 +5,7 @@ import { writeFileAtomicSync, type PlannerEvent, type PlannerGoal, type PlannerR
 import { hasEnded, phaseOf } from "./board.js";
 import { dayOf } from "./days.js";
 import { countOpen, openFollowUps } from "./follow-ups.js";
+import { foundBy, isLiveResult } from "./goal-live.js";
 import { reviewOf } from "./plan-review.js";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -88,7 +89,10 @@ function waitRow(t: PlannerTask, waiting: ReportInput["waiting"]): GoalReport["w
   return { ...row(t), says: line(t.parked && t.parked.reason !== w.text ? `${t.parked.reason}. ${w.text}` : w.text), ...(w.where ? { where: w.where } : {}) };
 }
 const uncheckedRow = (t: PlannerTask): GoalReport["unchecked"] => { const says = unchecked(t); return says ? [{ ...row(t), says }] : []; };
-const liveRow = (l: NonNullable<ReturnType<typeof liveOf>>): GoalReport["live"] => ({ ...(l.t ? row(l.t) : {}), says: line(l.says), ...(l.evidence ? { evidence: l.evidence } : {}) });
+function liveRow(l: NonNullable<ReturnType<typeof liveOf>>): GoalReport["live"] {
+  const result = l.t && foundBy(l.t);
+  return { ...(l.t ? row(l.t) : {}), says: line(l.says), ...(l.evidence ? { evidence: l.evidence } : {}), ...(result ? { result } : {}) };
+}
 function checkOf(goal: PlannerGoal | undefined, { run, until = Infinity }: ReportInput): GoalReport["check"] {
   const inRun = (at: number | undefined) => at !== undefined && at >= run.startedAt && at < until;
   const { check, checkAsked } = goal?.run ?? {};
@@ -111,7 +115,8 @@ export function reportData(input: ReportInput): PlannerRunReport {
       const open = rebuilt ? [] : cards.filter((t) => !hasEnded(t));
       const held = new Map(open.flatMap((t) => { const w = waitRow(t, i.waiting); return w ? [[t, w] as const] : []; }));
       const rest = open.filter((t) => !held.has(t) && !t.checksGoal);
-      const live = liveOf(work, cards.filter((t) => t.checksGoal).at(-1), (t) => held.get(t)?.says), check = checkOf(goal, i);
+      const checker = cards.filter((t) => t.checksGoal).at(-1), live = liveOf(work, checker, (t) => held.get(t)?.says);
+      const check = checkOf(goal, i) ?? (checker && held.has(checker) && !checker.finished ? { text: "Not made: it comes when the live check of the whole goal has a result." } : undefined);
       const { where, noPlanAt, saferSince, goAt } = goal.run ?? {};
       const followUps = rebuilt ? [] : openFollowUps(goal, i.tasks);
       return {
@@ -179,7 +184,7 @@ export function sinceEnd(saved: PlannerRunReport, i: ReportInput, now = false): 
         waits: now ? open.flatMap((t) => held.get(t) ?? []) : g.waits.filter((x) => !doneNow(x)),
         rest: now ? open.filter((t) => !held.get(t) && !t.checksGoal).map((t) => ({ ...row(t), says: left(t, i.held?.(t)) })) : g.rest.filter((x) => !doneNow(x)),
         unchecked: [...g.unchecked, ...more.filter((t) => !g.unchecked.some((x) => x.project === t.project && x.id === t.id)).flatMap(uncheckedRow)],
-        ...(live ? { live: liveRow(live) } : {}), ...(where && where.at < until ? { where } : {}), ...(check?.verdict ? { check } : {}),
+        ...(live ? { live: liveRow(live) } : {}), ...(where && where.at < until ? { where } : {}), ...(check && (check.verdict || !g.check?.verdict) ? { check } : {}),
       };
     }),
   };
@@ -191,7 +196,7 @@ export function runRow({ run, goals }: PlannerRunReport): PlannerRunRow {
   const cards = new Map(shown.flatMap(({ project, id, title }) => (project && id && title ? [[`${project}/${id}`, { project, id, title }] as const] : [])));
   const n = (k: keyof PlannerRunRow["n"]) => goals.reduce((s, g) => s + (g[k]?.length ?? 0), 0);
   return {
-    run, goals: goals.map((g) => ({ id: g.id, text: g.text, state: g.state, ...(g.live?.id ? { live: true as const } : {}), ...(g.check?.verdict ? { check: g.check.verdict } : {}) })),
+    run, goals: goals.map((g) => ({ id: g.id, text: g.text, state: g.state, ...(g.live?.id ? { live: true as const } : {}), ...(g.live?.result ? { found: g.live.result } : {}), ...(g.check?.verdict ? { check: g.check.verdict } : {}) })),
     cards: [...cards.values()],
     n: { done: n("done"), decided: n("decided"), waits: n("waits"), rest: n("rest"), unchecked: n("unchecked"), redone: n("redone"), followUps: n("followUps") },
   };
@@ -251,7 +256,7 @@ export function reportText({ run, at, goals, pauses }: PlannerRunReport): string
     out.push(...section(run.endedAt ? "Not started, or still at work" : "At work, or still to come", g.rest.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Not checked", g.unchecked.map((x) => `${ref(x)}: ${x.says}`)));
     out.push(...section("Patrol", g.patrol.map((x) => `${ref(x)}: ${stop(x.says)}`)));
-    if (g.live) out.push(...section("Live check of the whole goal", [`${g.live.id ? `${ref(g.live as Row)}: ` : ""}${stop(g.live.says)}${g.live.evidence ? ` Evidence: ${g.live.evidence}` : ""}`]));
+    if (g.live) out.push(...section("Live check of the whole goal", [`${g.live.id ? `${ref(g.live as Row)}: ` : ""}${isLiveResult(g.live.result) ? `${g.live.result}: ` : ""}${stop(g.live.says)}${g.live.evidence ? ` Evidence: ${g.live.evidence}` : ""}`]));
     if (g.where) out.push(...section(`Where the work is, looked up ${when(g.where.at)}`, g.where.rows.map((w) => `${w.what}: ${w.state === "unknown" ? "not known" : `${w.has} of ${w.of}`}. ${w.says}`)));
     out.push(...section("Goal check, read by an agent", g.check ? [`${g.check.verdict ? `${g.check.verdict}: ` : ""}${g.check.text}`] : []));
     out.push(g.state === "open" ? "The goal is not marked reached: that is yours to say." : `The goal is ${g.state}.`, "");
@@ -264,9 +269,11 @@ export function reportShort({ run, goals }: PlannerRunReport, path: string): str
   const n = (k: "done" | "decided") => goals.reduce((s, g) => s + g[k].length, 0);
   const waits = goals.flatMap((g) => g.waits.map((x) => `- ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}": ${x.says.slice(0, 200)}`));
   const left = goals.flatMap((g) => (g.followUps ?? []).map((x) => ({ ...x, goal: g.id })));
+  // "Not made" says so itself.
+  const live = goals.flatMap((g) => (g.live?.result ? [`- live check of the whole goal ${g.id}: ${isLiveResult(g.live.result) ? `${g.live.result}. ` : ""}${g.live.says.slice(0, 200)}`] : []));
   return [
     `Automatic mode, ${when(run.startedAt)} to ${run.endedAt ? clock(run.endedAt) : "now"}: ${n("done")} done, ${n("decided")} decided for you, ${waits.length} waiting for you${left.length ? `, ${countOpen(left)}` : ""}.`,
-    ...waits, ...left.map((x) => `- follow-up of ${x.goal}: ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}", ${x.says}`), `Report: ${path}`,
+    ...waits, ...live, ...left.map((x) => `- follow-up of ${x.goal}: ${x.project === run.project ? "" : `${x.project}/`}${x.id} "${x.title}", ${x.says}`), `Report: ${path}`,
   ].join("\n");
 }
 

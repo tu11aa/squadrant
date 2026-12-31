@@ -20,6 +20,7 @@ const IDS = {
 const CLAIM = {
   live_check: "The folder of the live check you ran on the changed product, the one that holds its runs (by hand: squadrant live-check run <folder> first, then review.json in the folder it prints). It must have a review.html (squadrant live-check page <folder>; format: squadrant live-check page --help); an .html file is taken too.",
   no_live_check: "Instead of live_check: the reason why there was none. The operator sees it.",
+  live_result: "Only when your task is the live check of a whole goal: what it found about the \"done when\" lines of its cards, one of \"holds\", \"partly\", \"does not hold\".",
   pr_text: "File with the pull request's title (first line) and body, when there is no pull request yet.",
 };
 
@@ -71,6 +72,7 @@ export async function callCrewSignalTool(
     ...(str("error") !== undefined ? { error: str("error")! } : {}),
     ...(str("live_check") !== undefined ? { liveCheck: str("live_check")! } : {}),
     ...(str("no_live_check") !== undefined ? { noLiveCheck: str("no_live_check")! } : {}),
+    ...(str("live_result") !== undefined ? { liveResult: str("live_result")! } : {}),
     ...(str("pr_text") !== undefined ? { prText: str("pr_text")! } : {}),
     ...(str("task_id") !== undefined ? { taskId: str("task_id")! } : {}),
     ...(str("project") !== undefined ? { project: str("project")! } : {}),

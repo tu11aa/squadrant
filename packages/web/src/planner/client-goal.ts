@@ -45,7 +45,7 @@ function addHtml(g){if(S.gadd===null)return '<div class="ga"><button type="butto
 
 /** The live check of the whole goal in words: its card, its report, what it says. */
 function goalLive(g){var c=liveCardOf(g),f=c&&c.finished,no=f&&f.check&&f.check.noLiveCheck,L=c&&lamp(c);
- return '<div class="glive" data-k="glive"><b>Live check of the whole goal</b>'+(c?'<div class="bd"><a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(keyOf(c))+'">'+esc(c.id)+' · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>'+(c.live?liveB(c,'open the report'):'')+'</div>'+
+ return '<div class="glive" data-k="glive"><b>Live check of the whole goal</b>'+(c?'<div class="bd"><a href="#" class="b k rel" style="--c:'+L[1]+'" data-openc="'+esc(keyOf(c))+'">'+esc(c.id)+' · '+(c.column==='backlog'&&!c.setup?'Backlog':L[0])+'</a>'+goalFoundB(g)+(c.live?liveB(c,'open the report'):'')+'</div>'+
   (f?'<p>'+esc(no?'No live check was made: '+no:f.note)+'</p>':''):'<p>None yet. Automatic mode makes one when the other cards of a goal in its run are done.</p>')+'</div>';}
 
 /** What its work left open. A follow-up holds nothing up and never starts by itself: the operator leaves it, moves it in or drops it. */

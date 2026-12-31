@@ -256,8 +256,8 @@ export async function runCrewSignal(
   // Fall through to the normal emit, which surfaces its own clear error if the
   // id truly doesn't exist.
   const keep = (): "kept" => {
-    const { message, question, error, idempotencyKey, liveCheck, noLiveCheck, prText, worktree } = o;
-    keepCrewReport(stateRoot(), { project, at: Date.now(), taskId, signal, message, question, error, idempotencyKey, liveCheck, noLiveCheck, prText, worktree });
+    const { message, question, error, idempotencyKey, liveCheck, noLiveCheck, liveResult, prText, worktree } = o;
+    keepCrewReport(stateRoot(), { project, at: Date.now(), taskId, signal, message, question, error, idempotencyKey, liveCheck, noLiveCheck, liveResult, prText, worktree });
     return "kept";
   };
   let current: TaskRecord | null | undefined;
@@ -373,8 +373,8 @@ export async function performCrewSignal(
 ): Promise<string> {
   // #1136: done/review need green verify evidence for HEAD (policy off|warn|refuse). Refusal happens before any
   // event is emitted; the crew keeps working and re-signals once `squadrant verify` is green at HEAD.
-  const { liveCheck, noLiveCheck, prText, worktree } = o;
-  const checked = await checkedByPlanner(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT, o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID, { liveCheck, noLiveCheck, prText, worktree }, deps.call);
+  const { liveCheck, noLiveCheck, liveResult, prText, worktree } = o;
+  const checked = await checkedByPlanner(signal, o.project ?? process.env.SQUADRANT_CREW_PROJECT, o.taskId ?? process.env.SQUADRANT_CREW_TASK_ID, { liveCheck, noLiveCheck, liveResult, prText, worktree }, deps.call);
   const gate = checked ? {} as ReturnType<typeof applyEvidenceGate> : applyEvidenceGate(signal, { project: o.project ?? process.env.SQUADRANT_CREW_PROJECT });
   if (gate.refuse) throw new Error(gate.refuse);
   const kept = await runCrewSignal(signal, { ...o, writeResult: defaultWriteResult }, deps);

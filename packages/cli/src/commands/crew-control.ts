@@ -498,11 +498,12 @@ export function addControlPlaneCrewCommands(crew: Command): void {
     .option("--error <e>", "Error message (failed)")
     .option("--live-check <path>", "Folder of the live check of this work, with its review.html (squadrant live-check page <folder>) (done, review)")
     .option("--live-check-skipped <reason>", "Why there was no live check; the operator sees it (done, review)")
+    .option("--live-result <result>", "Only for the live check of a whole goal: holds, partly or \"does not hold\" (done, review)")
     .option("--pr-text <file>", "Title (first line) and body for the pull request, when there is none yet (done, review)")
     .option("--task-id <id>", "Explicit task id (codex; overrides SQUADRANT_CREW_TASK_ID env)")
     .option("--project <p>", "Explicit project (codex; overrides SQUADRANT_CREW_PROJECT env)")
     .option("--idempotency-key <k>", "A retry of this signal with the same key is applied once (#1177)")
-    .action(async (state: string, opts: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string; liveCheck?: string; liveCheckSkipped?: string; prText?: string }) => {
+    .action(async (state: string, opts: { message?: string; question?: string; error?: string; taskId?: string; project?: string; idempotencyKey?: string; liveCheck?: string; liveCheckSkipped?: string; liveResult?: string; prText?: string }) => {
       if (state !== "done" && state !== "blocked" && state !== "failed" && state !== "review") {
         process.stderr.write(`unknown signal '${state}' (expected: done|blocked|failed|review)\n`);
         process.exit(2);
@@ -514,6 +515,7 @@ export function addControlPlaneCrewCommands(crew: Command): void {
           ...(opts.error !== undefined ? { error: opts.error } : {}),
           ...(opts.liveCheck !== undefined ? { liveCheck: opts.liveCheck } : {}),
           ...(opts.liveCheckSkipped !== undefined ? { noLiveCheck: opts.liveCheckSkipped } : {}),
+          ...(opts.liveResult !== undefined ? { liveResult: opts.liveResult } : {}),
           ...(opts.prText !== undefined ? { prText: opts.prText } : {}),
           ...(opts.taskId !== undefined ? { taskId: opts.taskId } : {}),
           ...(opts.project !== undefined ? { project: opts.project } : {}),
