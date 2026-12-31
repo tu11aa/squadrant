@@ -444,6 +444,8 @@ describe("a turn that a person cut off (Esc, a denied permission), on Manual (t4
     const x = setup();
     await withCrew(x);
     x.crewSays("t2", "blocked", { type: "task.blocked", id: "crew-t2", question: "which?" } as unknown as ControlEvent, "asks");
+    await x.tick();
+    x.planner.prompted("alpha", { task: "t1", text: "📨 crew → asks" });
     turnEnds(x);
     await wait(x, 20);
     expect(nudges(x)).toEqual([]);
@@ -530,7 +532,7 @@ describe("a crew that the operator took over (t49)", () => {
     await easy(x);
     hold(x, "t1", true);
     x.s.activity["crew:crew-t1"] = "idle"; x.s.activityAt["crew:crew-t1"] = x.s.now;
-    x.planner.turnFailed("crew:crew-t1", "529"); // only Patrol asks after that
+    x.crewSays("t1", "awaiting-input", { type: "task.turn.failed", id: "crew-t1", turnId: "1", error: "529" }, "CREW TURN FAILED"); // only Patrol asks after that
     await wait(x, 10);
     const found = [{ project: "alpha", task: "t1", cause: "no-report", says: "seen", since: 0 }];
     await x.planner.patrolFindings(found as never);
