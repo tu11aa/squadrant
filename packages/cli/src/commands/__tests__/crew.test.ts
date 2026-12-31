@@ -1005,6 +1005,36 @@ describe("squadrant crew send/read/close/list", () => {
     );
   });
 
+  describe("send to a codex crew (t120)", () => {
+    /** The daemon's answers to the requests about codex; the rest is a crew that waits for its next message. */
+    function daemon(codex: (req: { kind: string }) => unknown) {
+      listSurfaces.mockResolvedValue([{ workspaceId: "workspace:5", surfaceId: "surface:10", title: "🔧 brove:crew-1" }]);
+      readPaneScreen.mockResolvedValue("what codex wrote");
+      squadrantdCall.mockImplementation(async (req: { kind: string }) => {
+        if (req.kind === "list") return [{ id: "task-cx", name: "crew-1", project: "brove", state: "awaiting-input", provider: "codex", mode: "interactive", task: "old", createdAt: 1, lastHeartbeat: 1, lastEvent: "", heartbeatBudgetMs: 1, attempts: [] }];
+        return req.kind.startsWith("codex-") ? codex(req) : undefined;
+      });
+    }
+
+    it("goes through the daemon, which gets time for a codex that has to start first", async () => {
+      daemon((r) => r.kind === "codex-asks" ? { asks: false } : { taken: true });
+      await runCrewSend("brove", "crew-1", "follow up");
+      expect(squadrantdCall).toHaveBeenCalledWith({ kind: "codex-say", taskId: "task-cx", text: expect.stringMatching(/\nfollow up$/) }, { timeoutMs: 30_000 });
+      expect(sendToPane).not.toHaveBeenCalled();
+    });
+
+    it("says what to do when an older daemon runs, which does not know the request", async () => {
+      daemon(() => { throw new Error("unhandled request kind"); });
+      await expect(runCrewSend("brove", "crew-1", "follow up")).rejects.toThrow(/NOT delivered.*older.*squadrant heal daemon/s);
+      expect(squadrantdCall).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "event" }));
+    });
+
+    it("says that the message may have arrived when no answer came", async () => {
+      daemon((r) => { if (r.kind === "codex-asks") return { asks: false }; throw new Error("control plane unavailable: request timed out"); });
+      await expect(runCrewSend("brove", "crew-1", "follow up")).rejects.toThrow(/may have arrived.*crew read brove crew-1/s);
+    });
+  });
+
   it("read returns the crew's screen content", async () => {
     listSurfaces.mockResolvedValue([
       { workspaceId: "workspace:5", surfaceId: "surface:10", title: "🔧 brove:crew-1" },

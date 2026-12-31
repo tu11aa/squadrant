@@ -14,6 +14,8 @@ export interface AgentDriver {
   interrupt: (taskId: string) => Promise<void>;
   /** `requestId`: the request this answers; refused when it is no longer the open one. */
   answer: (taskId: string, payload: unknown, requestId?: number) => Promise<void>;
+  /** The agent waits for an answer (an approval, a question): until then it reads nothing that is said to it. */
+  asks: (taskId: string) => boolean;
   close: (taskId: string) => Promise<void>;
   /** Tear down any long-lived child process (e.g. codex app-server) on daemon stop. */
   stop?: () => void;

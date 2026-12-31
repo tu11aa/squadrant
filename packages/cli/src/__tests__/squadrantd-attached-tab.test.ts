@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sendRequest } from "@squadrant/core";
 import { startSquadrantd } from "../squadrantd.js";
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -19,6 +20,7 @@ function fakeDriver() {
     say: vi.fn((_task: string, text: string, onTaken?: () => void) => new Promise<void>((resolve, reject) => {
       lines.push({ text, accept: () => onTaken?.(), done: resolve, fail: (why) => reject(new Error(why)) });
     })),
+    asks: vi.fn((_task: string) => false),
     stop: vi.fn(),
   };
 }
@@ -148,5 +150,60 @@ describe("a daemon with a crew's tab connected", () => {
     expect(late.frames).toEqual([]);
     driver.lines[0]!.accept();
     await ended;
+  });
+
+  describe("crew send to a codex crew (t120)", () => {
+    const say = (text: string) => {
+      const out: { reply?: unknown; error?: string } = {};
+      const settled = sendRequest(sock, { kind: "codex-say", taskId: "t1", text }).then((r) => { out.reply = r; }, (e: Error) => { out.error = e.message; });
+      return { out, settled };
+    };
+
+    it("answers when codex took the message, not when its turn is over", async () => {
+      const sent = say("go on");
+      await vi.waitFor(() => expect(driver.lines.map((l) => l.text)).toEqual(["go on"]));
+      await wait(30);
+      expect(sent.out).toEqual({});
+      driver.lines[0]!.accept();
+      await sent.settled;
+      expect(sent.out).toEqual({ reply: { taken: true } });
+      driver.lines[0]!.fail("the turn failed later");
+    });
+
+    it("answers with the reason when codex did not take it", async () => {
+      const sent = say("go on");
+      await vi.waitFor(() => expect(driver.lines).toHaveLength(1));
+      driver.lines[0]!.fail("no thread for task t1");
+      await sent.settled;
+      expect(sent.out).toEqual({ error: "no thread for task t1" });
+    });
+
+    it("refuses a message without a text or a task", async () => {
+      await expect(sendRequest(sock, { kind: "codex-say", taskId: "t1" })).rejects.toThrow("codex-say");
+      await expect(sendRequest(sock, { kind: "codex-say", text: "go on" })).rejects.toThrow("codex-say");
+      expect(driver.lines).toHaveLength(0);
+    });
+
+    it("on stop waits for a message on its way, answers it, and takes no new one", async () => {
+      const sent = say("on its way");
+      await vi.waitFor(() => expect(driver.lines).toHaveLength(1));
+      const late = await connect();
+      const ended = stop();
+      late.send({ kind: "codex-say", taskId: "t1", text: "too late" });
+      await vi.waitFor(() => expect(late.frames).toEqual([expect.objectContaining({ ok: false, error: expect.stringContaining("stopping") })]));
+      late.conn.destroy();
+      expect(driver.stop).not.toHaveBeenCalled();
+      driver.lines[0]!.accept();
+      await sent.settled;
+      expect(sent.out).toEqual({ reply: { taken: true } });
+      expect(await ends(ended, 1_000)).toBe("ended");
+      expect(driver.lines).toHaveLength(1);
+    });
+
+    it("says whether codex waits for an answer of this crew", async () => {
+      driver.asks.mockImplementation((task) => task === "t1");
+      expect(await sendRequest(sock, { kind: "codex-asks", taskId: "t1" })).toEqual({ asks: true });
+      expect(await sendRequest(sock, { kind: "codex-asks", taskId: "t2" })).toEqual({ asks: false });
+    });
   });
 });

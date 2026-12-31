@@ -279,6 +279,26 @@ describe("CodexInteractiveDriver.dispatch", () => {
       await expect(drv.answer("t1", { decision: "approve" }, asked(events))).rejects.toThrow("no longer open");
     });
 
+    it("knows whether codex waits for an answer (t120)", async () => {
+      const { client, drv, task, events } = dispatchedDriver();
+      const ask = (id: number) => client.emit("serverRequest", { id, method: "item/commandExecution/requestApproval", params: { threadId: "TH-1" } });
+      const resolved = (requestId: number) => client.emit("notification", { method: "serverRequest/resolved", params: { threadId: "TH-1", requestId } });
+      await drv.dispatch(task);
+      expect(drv.asks("t1")).toBe(false);
+      ask(0);
+      expect(drv.asks("t1")).toBe(true);
+      expect(drv.asks("t2")).toBe(false);
+      await drv.answer("t1", { decision: "approve" }, asked(events));
+      expect(drv.asks("t1")).toBe(false);
+      // Codex confirms the answer late: the next question stays open.
+      ask(1);
+      resolved(0);
+      expect(drv.asks("t1")).toBe(true);
+      // The turn was interrupted: codex takes its question back.
+      resolved(1);
+      expect(drv.asks("t1")).toBe(false);
+    });
+
     it("old protocol execCommandApproval: approve → approved, deny → denied", async () => {
       const { client, drv, task, events } = dispatchedDriver();
       await drv.dispatch(task);

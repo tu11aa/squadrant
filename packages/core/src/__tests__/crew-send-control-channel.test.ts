@@ -340,3 +340,62 @@ describe("runCrewSend — in-session module (#1246)", () => {
     expect(pluginSubmit).not.toHaveBeenCalled();
   });
 });
+
+describe("runCrewSend — a codex crew (t120)", () => {
+  // Its pane is `squadrant crew attach`, which only shows a thread of the daemon: there is no box to type in.
+  function codexCrew(opts: { state?: string; asks?: boolean; say?: () => Promise<void>; asksFails?: string } = {}) {
+    const order: string[] = [];
+    const sendToPane = vi.fn(async () => ({ delivered: false, reason: "no-agent" as const }));
+    const isBlockedByModal = vi.fn(async () => true);
+    const say = vi.fn(async (_taskId: string, _text: string) => { order.push("say"); await opts.say?.(); });
+    const emitEvent = vi.fn(async (_p: string, e: { type: string }) => { order.push(e.type); });
+    const { runtime } = harness();
+    const deps = {
+      listTasks: async () => [{ id: "t1", name: NAME, project: PROJECT, state: opts.state ?? "awaiting-input", provider: "codex", createdAt: 1 }],
+      emitEvent, sendToPane, isBlockedByModal,
+      codex: { say, asks: async () => { if (opts.asksFails) throw new Error(opts.asksFails); return opts.asks ?? false; } },
+      controlChannels: [makeChannel()], controlChannelMode: () => "on",
+    } as never;
+    return { send: () => runCrewSend(PROJECT, NAME, "go on", runtime, "ws", deps), order, say, emitEvent, sendToPane, isBlockedByModal };
+  }
+
+  it("hands the message to the daemon and never looks at the pane", async () => {
+    const c = codexCrew();
+    expect(await c.send()).toEqual({ reopened: false });
+    expect(c.say).toHaveBeenCalledExactlyOnceWith("t1", expect.stringMatching(/^📨 captain:proj → crew\.send[^\n]*\ngo on$/));
+    expect(c.sendToPane).not.toHaveBeenCalled();
+    expect(c.isBlockedByModal).not.toHaveBeenCalled();
+  });
+
+  it("reopens a crew that was done before it speaks to it: the daemon attaches no thread of a finished task", async () => {
+    const c = codexCrew({ state: "done" });
+    expect(await c.send()).toEqual({ reopened: true });
+    expect(c.order).toEqual(["task.reopened", "say"]);
+  });
+
+  it("refuses while codex waits for an answer, and leaves the task as it is", async () => {
+    const c = codexCrew({ state: "blocked", asks: true });
+    await expect(c.send()).rejects.toThrow(/waits for an answer.*NOT delivered.*crew's tab/s);
+    expect(c.emitEvent).not.toHaveBeenCalled();
+    expect(c.say).not.toHaveBeenCalled();
+  });
+
+  it("reaches a crew that is blocked by its own signal: codex itself asks nothing", async () => {
+    const c = codexCrew({ state: "blocked" });
+    await c.send();
+    expect(c.order).toEqual(["task.started", "say"]);
+  });
+
+  it("says why when codex did not take the message, and types nothing instead", async () => {
+    const c = codexCrew({ say: async () => { throw new Error("no thread for task t1"); } });
+    await expect(c.send()).rejects.toThrow(/crew-1.*no thread for task t1/s);
+    expect(c.sendToPane).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when the daemon cannot be asked", async () => {
+    const c = codexCrew({ asksFails: "request timed out" });
+    await expect(c.send()).rejects.toThrow(/NOT delivered.*request timed out/s);
+    expect(c.emitEvent).not.toHaveBeenCalled();
+    expect(c.say).not.toHaveBeenCalled();
+  });
+});
