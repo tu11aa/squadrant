@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +26,25 @@ describe("project override file", () => {
     saveProjectOverride("squadrant", { telegram: { notify: { cap: false } } }, root);
     saveProjectOverride("squadrant", { telegram: { notify: { crew: "none" } } }, root);
     expect(loadProjectOverride("squadrant", root)).toEqual({ telegram: { notify: { cap: false, crew: "none" } } });
+  });
+});
+
+describe("isolated SQUADRANT_CONFIG", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reads and writes project settings beside the config, not in ~/.config/squadrant", () => {
+    const home = path.join(root, "home");
+    const dev = path.join(root, "dev");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("SQUADRANT_CONFIG", path.join(dev, "config.json"));
+    const operators = path.join(home, ".config", "squadrant");
+    saveProjectOverride("squadrant", { effort: "max" }, operators);
+
+    expect(loadProjectOverride("squadrant")).toEqual({});
+    saveProjectOverride("squadrant", { effort: "low" });
+
+    expect(loadProjectOverride("squadrant", dev)).toEqual({ effort: "low" });
+    expect(loadProjectOverride("squadrant", operators)).toEqual({ effort: "max" });
   });
 });
 

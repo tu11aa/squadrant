@@ -824,7 +824,7 @@ Notifications resolve through a **layered config**: built-in defaults → global
 
 **`cap`** (default `on`) gates explicit captain pushes via `squadrant telegram send` — set `cap off` for a project to stop the captain DM-ing you there (independent of idle-mute; an explicit push is not dropped just because the topic is idle-muted).
 
-Config (deliberate prefs) and state (live toggles) are kept separate by design: `/unmute` flips your session, it does **not** rewrite your config file. An absent `projects/<name>.json` behaves exactly as the global defaults — the layer is fully additive, no migration. See `docs/superpowers/specs/2026-06-23-per-project-layered-config-design.md`.
+Config (deliberate prefs) and state (live toggles) are kept separate by design: `/unmute` flips your session, it does **not** rewrite your config file. An absent `projects/<name>.json` behaves exactly as the global defaults — the layer is fully additive, no migration. Under an isolated `SQUADRANT_CONFIG` (a dev daemon) these files are read and written in `projects/` beside that config, never in `~/.config/squadrant`. See `docs/superpowers/specs/2026-06-23-per-project-layered-config-design.md`.
 
 #### Remote wake (#403) — operator-side
 
