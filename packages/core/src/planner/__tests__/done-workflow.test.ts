@@ -641,6 +641,13 @@ describe("the steps before review", () => {
     expect(taskText(x.card(), x.w.planner.board(), [])).toContain("F1 bug, follow-up t3: src/slow.ts:3: it is slow");
     expect(x.s.calls.some((q) => q.includes("t3"))).toBe(false); // nobody has to do anything about it now
   });
+  it("the text of the pull request names what the review left open, without the card (t87)", async () => {
+    const x = setup(ROUNDS.replace("echo push >> ../pushed", "cat $SQUADRANT_PR_BODY >> ../pushed")); await x.work();
+    await round(x, { found: [bug("it is slow.\nSee /Users/somebody/x", { where: "src/slow.ts:3" })] });
+    for (let i = 0; i < 3; i++) await round(x, { earlier: still("F1") });
+    expect(read(x, "pushed")).toMatch(/\n\n## Known and left open\n\n[^\n]*\n\n- src\/slow\.ts:3: it is slow\. See ~\/x\n$/);
+    expect(read(x, "pushed")).not.toMatch(/t2/);
+  });
   it("other places of one finding share its card while nobody started it (t86)", async () => {
     const x = setup(ROUNDS); await x.work();
     await round(x, { found: [bug("swallowed")] });

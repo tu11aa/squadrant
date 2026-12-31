@@ -252,6 +252,7 @@ var ACTS={
   copy:function(c){copyText(c.holder.sessionId,'Session id');},
   unlink:function(c){linkCard(c,null).then(function(){var d=document.querySelector('.drawer');if(d&&S.gop&&!d.contains(document.activeElement))d.focus({preventScroll:true});});},
   linkto:function(c){linkCard(c,goalAt(S.gop).id).then(function(){if(S.gadd!==null&&document.activeElement===document.body)focus('gq');});},
+  takein:function(c){linkCard(c,goalAt(S.gop).id);},
   copywt:function(c){copyText(c.worktree,'Worktree path');},
   // Each one starts programs in the daemon: more clicks on the card wait for the first.
   tab:function(c){var id='tab '+keyOf(c);if(running[id])return;running[id]=1;post('tab',{project:c.project,id:c.id}).then(function(r){delete running[id];toast(r.message,!r.ok);});},
@@ -268,6 +269,8 @@ var GACTS={
   undraft:function(g,k){delete S.gd[k];render();},
   plan:function(g){newCard({t:g.text,p:grp().projects.filter(function(p){return !V.off[p];})[0]||anyProject(),d:g.horizon==='day'?'today':g.horizon,h:'hard',s:true,goal:g.id,g:goalKey(g)});},
   del:function(g){doGoal({type:'goal.delete',id:g.id}).then(function(r){if(r.ok&&S.gop===goalKey(g))closeOne();});},
+  // One after the other: the first opens a new phase, the others join it.
+  takeall:function(g){openFollowUps(M,g).reduce(function(p,c){return p.then(function(){return linkCard(c,g.id);});},Promise.resolve());},
   start:function(g){doGoal({type:'goal.start',id:g.id});},
   carry:function(g){doGoal({type:'goal.carry',id:g.id});},
   letgo:function(g){doGoal({type:'goal.let-go',id:g.id});},

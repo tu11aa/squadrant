@@ -133,6 +133,7 @@ export function reviewPrompt(i: { card: ReviewCard; diff: string; base: string; 
     "Under the verdict, also under a PASS, the new findings, the most serious first. One line each, as long as it needs to be; nothing is cut:",
     "- [<blocker|bug|minor>] <file>:<line>, also <file>:<line>: <what is wrong or which requirement is not met>. CHECK: <how to see that it is solved>",
     ...(before ? ["- [<blocker|bug>, case of F2] <file>:<line>: <what is wrong there>. CHECK: <how to see that it is solved>"] : []),
+    "One that stays open goes into the text of the pull request, which strangers read: name no person, no card and nothing private in it.",
     "",
     `<data-${i.tag}>`,
     ...cardLines(card),

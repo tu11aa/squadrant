@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
   captainTabTitle, PLANNER_MOVES,
-  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerFinding,
+  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerFinding, type PlannerFollowUp,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere, type FaultCause,
@@ -18,6 +18,7 @@ import { planLines, unsureSays } from "./brief.js";
 import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import type { Happened } from "./refused.js";
+import { followUpOf, listed, openFollowUps } from "./follow-ups.js";
 import { againFrom, afterSays, FINDING_TRIES, filesOf, followUpText, followUpTitle, listSays, MAX_ROUNDS, openOf, openSays, playRound, rootOf, roundSays, roundsOf, roundText, type Round, type RoundSaid } from "./rounds.js";
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
@@ -216,11 +217,24 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** #1307: a reached goal is open again as soon as one of its tasks is. Let-go and deleted ones stay closed. */
   function goalBack(t: PlannerTask, by: PlannerActor): void {
     const g = goalOf(t);
-    if (g?.state !== "reached") return;
+    if (g?.state === "reached") openAgain(t.project, g, `${t.id} "${t.title}" was reopened`, by);
+  }
+  function openAgain(project: string, g: PlannerGoal, why: string, by: PlannerActor): void {
     g.state = "open";
     delete g.run;
     delete g.allDoneAt; // the task done again is news
-    saveGoal(t.project, g, "goal.reopened", `Goal reopened, as ${t.id} "${t.title}" was reopened`, by);
+    saveGoal(project, g, "goal.reopened", `Goal reopened, as ${why}`, by);
+  }
+  /** t87: is this card what the work of that goal left open? */
+  const isFollowUp = (t: PlannerTask, g: PlannerGoal): boolean => followUpOf(t, store.list(t.project))?.goal === g.id;
+  /** A follow-up becomes work of its goal: what was found out about the goal before does not hold any more. */
+  const checkAgain = (g: PlannerGoal): void => { delete g.run?.check; delete g.run?.checkAsked; };
+  /** Its phase: the last one while that is open and has only follow-ups, else a new one after it. */
+  function phaseForFollowUp(g: PlannerGoal): number {
+    const last = phasesOf(g, scopeTasks(g.scope)).at(-1);
+    if (!last) return 1;
+    const joins = last.state !== "through" && last.cards.every((c) => isFollowUp(need(c.project, c.id), g));
+    return joins ? last.n : last.n + 1;
   }
   const modeOf = (project: string): PlannerMode => store.meta(project).mode?.is ?? "manual";
   /** Does automatic mode decide for the cards of this goal, as far as their projects say so? */
@@ -977,14 +991,19 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (t.parent) throw new Error(`${t.id} is a child task; link its parent ${t.parent}`);
         const was = goalOf(t);
         if (a.goal === (t.goal ?? null)) return { message: was ? `${t.id} already belongs to the goal "${was.text}".` : `${t.id} has no goal.`, task: t };
+        const own = a.goal === null ? undefined : goalsFor(t.project).find((x) => x.id === a.goal && isFollowUp(t, x));
+        const again = own?.state === "reached";
+        if (again) openAgain(t.project, own!, `the follow-up ${t.id} "${t.title}" was moved into it`, by);
         const g = a.goal === null ? undefined : openGoal(t.project, a.goal);
+        const phase = own && phaseForFollowUp(own);
         const line = (goal: PlannerGoal, what: string) => saveGoal(t.project, goal, "goal.edited", `Task ${what} (${t.id} ${t.title})`, by);
         if (g) t.goal = g.id; else delete t.goal;
         delete t.step; // its phase was one of the goal before
+        if (phase) { t.step = String(phase); checkAgain(g!); }
         save(t, "task.linked", g ? `Linked to the goal: ${g.text}` : "Taken off its goal", by);
         if (was) line(was, g ? `moved to ${g.id}` : "taken off");
         if (g) line(g, was ? `moved here from ${was.id}` : "linked");
-        return { message: g ? `${t.id} belongs to the goal "${g.text}".` : `${t.id} has no goal now.`, task: t };
+        return { message: g ? `${t.id} belongs to the goal "${g.text}"${phase ? `, in phase ${phase}` : ""}.${again ? " The goal is open again." : ""}` : `${t.id} has no goal now.`, task: t };
       }
       case "task.due": {
         if (a.due === null) { delete t.due; save(t, "task.due", "Due date removed", by); return { message: `${t.id} has no due date now.`, task: t }; }
@@ -1202,7 +1221,7 @@ export function createPlannerEngine(deps: EngineDeps) {
       const like = store.list(t.project).filter((c) => c.id !== t.id && !hasEnded(c) && files.some((p) => `${c.title}\n${c.text}`.includes(p))).slice(0, 5);
       const c = blank(t.project, followUpTitle(t.id, f), [
         `The reviews of ${t.id} "${t.title}" left this open, and that work went on without it.`, text,
-        ...(goal ? [`${t.id} belonged to the goal ${goal.id} "${goal.text}" then. This card is not linked to it.`] : []),
+        ...(goal ? [`${t.id} belonged to the goal ${goal.id} "${goal.text}" then. This card is a follow-up of it: it holds nothing up and never starts by itself. The operator leaves it, moves it into the goal or drops it.`] : []),
         ...(like.length ? [`Look first: these open cards name the same file and could be the same work.\n${like.map((x) => `- ${x.id} "${x.title}"`).join("\n")}`] : []),
       ].join("\n\n"), DAEMON);
       f.card = c.id;
@@ -1367,6 +1386,10 @@ export function createPlannerEngine(deps: EngineDeps) {
     const other = !into.parent && goal && into.goal && into.goal !== goal.id ? ` It keeps its own goal; ${from.id} belonged to "${goal.text}".` : "";
     const joins = !into.parent && !into.goal && goal?.state === "open" ? goal : undefined;
     if (joins) { into.goal = joins.id; if (from.step) into.step = from.step; }
+    // t87: it takes the place of the follow-up; one with a goal of its own is decided.
+    const cards = store.list(from.project);
+    const left = !into.goal && !from.goal && !followUpOf(into, cards) ? followUpOf(from, cards) : undefined;
+    if (left) into.followUp = { of: left.of, ...(left.goal ? { goal: left.goal } : {}) };
 
     let told = "";
     if (atWork(into) && !itself(into, by)) {
@@ -1629,8 +1652,9 @@ export function createPlannerEngine(deps: EngineDeps) {
         const open = openWork(g, scopeTasks(g.scope)).map((t) => `${t.project === project ? "" : `${t.project} `}${t.id} "${t.title}"`);
         // The commander passes on the operator's word; the yes to this list has to be theirs too.
         const anyway = by.via === "commander" ? "Name them to the operator and ask; only after their yes to that, send goal.reach with withOpen: true." : "To mark it reached anyway, send goal.reach with withOpen: true (in the terminal: --with-open).";
-        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}. ${anyway}`, goal: g, open };
-        return close("reached", "goal.reached", open.length ? `Goal reached with work still open: ${open.join(", ")}` : "Goal reached");
+        const left = openFollowUps(g, scopeTasks(g.scope)), names = left.length ? listed(left, project) : "";
+        if (open.length && !a.withOpen) return { message: `Not marked reached, still open: ${open.join(", ")}.${names ? ` Its work also left open: ${names}.` : ""} ${anyway}`, goal: g, open };
+        return close("reached", "goal.reached", `Goal reached${open.length ? ` with work still open: ${open.join(", ")}` : ""}${names ? `. Left open: ${names}` : ""}`);
       }
       case "goal.delete": return close("deleted", "goal.deleted", "Goal deleted");
       case "goal.include": {
@@ -1737,6 +1761,7 @@ export function createPlannerEngine(deps: EngineDeps) {
     const to = new Map(cards.flatMap((phase, i) => phase.map((t) => [`${t.project}/${t.id}`, i + 1] as const)));
     for (const t of cards.flat()) {
       if (t.goal === g.id) continue;
+      if (isFollowUp(t, g)) checkAgain(g);
       t.goal = g.id;
       save(t, "task.linked", `Linked to the goal: ${g.text}`, by);
     }
@@ -2585,20 +2610,20 @@ export function createPlannerEngine(deps: EngineDeps) {
       refreshTold(project);
     },
     /** The open goals whose tasks have all become done since the last look, each with the task done last. */
-    goalsAllDone(project: string): { goal: PlannerGoal; task: PlannerTask }[] {
+    goalsAllDone(project: string): { goal: PlannerGoal; task: PlannerTask; followUps?: PlannerFollowUp[] }[] {
       const scope = deps.scopeOf(project);
       const tasks = deps.projectsOf(scope).flatMap((p) => store.list(p));
-      const news: { goal: PlannerGoal; task: PlannerTask }[] = [];
+      const news: { goal: PlannerGoal; task: PlannerTask; followUps?: PlannerFollowUp[] }[] = [];
       for (const g of store.goals(scope)) {
         if (g.state !== "open") continue;
-        const { allDone } = goalView(g, tasks, dayOf(deps.now()));
+        const { allDone, followUps } = goalView(g, tasks, dayOf(deps.now()));
         if (allDone === !!g.allDoneAt) continue;
         if (!allDone) { delete g.allDoneAt; store.putGoal(g); continue; }
         g.allDoneAt = deps.now();
         store.putGoal(g);
         const task = tasks.filter((t) => t.goal === g.id && t.stage === "done").sort((a, b) => b.endedAt! - a.endedAt!)[0];
         store.append({ at: deps.now(), project: task.project, goal: g.id, kind: "goal.all-done", text: `All tasks are done: ${g.text}`, by: DAEMON });
-        news.push({ goal: g, task });
+        news.push({ goal: g, task, ...(followUps ? { followUps } : {}) });
       }
       return news;
     },

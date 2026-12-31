@@ -83,6 +83,18 @@ describe("the report", () => {
     for (const id of ["t1", "t2"]) { await x.click("data-showc", `alpha/${id}`); expect(x.P.S.open).toBe(`alpha/${id}`); expect(x.layer()).toContain(`card ${id}`); x.P.closeOne(); expect(x.P.S.open).toBeNull(); }
   });
 
+  it("has what the goal left open: in the numbers, as a line, and in full in the run (t87)", async () => {
+    const left = { ...t("t2", "it <jumps>"), says: "found by the live check t9" };
+    const x = page([report(run(NOW - HOUR), goalOf("g7", { done: [{ ...t("t1"), at: NOW }], followUps: [left], filed: [{ ...t("t2"), says: "filed by t9" }] })), G7]); await x.open();
+    expect(x.html()).toMatch(/<b>1<\/b> follow-up open/);
+    expect(x.html()).toMatch(/data-showc="alpha\/t2"[^]*it &lt;jumps&gt;[^]*follow-up<\/span>[^]*found by the live check t9/);
+    expect(x.html().match(/<small>t2<\/small>/g)).toHaveLength(1);
+    x.P.openRun(NOW - HOUR); await x.rest();
+    expect(x.layer()).toMatch(/Follow-ups, left open[^]*it &lt;jumps&gt;[^]*found by the live check t9/);
+    // A run from before has none, and says nothing about it.
+    const y = page([G7]); await y.open(); expect(y.html()).not.toContain("follow-up");
+  });
+
   it("lists the runs of 7 days, of today, or of a range that never leaves the 30 days", async () => {
     const x = page([G7, G3, OLD]); await x.open(); const [, g3, old] = [G7, G3, OLD].map((r) => r.run.startedAt);
     expect(x.runs()).toEqual([g3]);

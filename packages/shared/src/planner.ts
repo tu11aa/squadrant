@@ -337,7 +337,11 @@ export interface PlannerTask {
   fixing?: { phase: "pre" | "done" | "review"; step: string; reason: string; at: number; n: number; files?: string[]; review?: true };
   lastReview?: PlannerLastReview;
   rounds?: PlannerRounds;
-  /** t86: the daemon made this card for what the reviews of `of` could not get solved, while that card belonged to `goal`. */
+  /**
+   * t86: the daemon made this card for what the reviews of `of` could not get solved, while that card belonged to `goal`,
+   * or such a card was merged into it. On a `PlannerCard` it is computed (t87): also for what the live check `of` a goal
+   * found, and `goal` is the one that `of` belongs to now.
+   */
   followUp?: { of: string; goal?: string };
   /** The operator said "done" and it could not be carried out yet: Done goes on by itself when the steps before review are through. Taken back by a redo, a drop or a move. */
   doneWord?: { at: number; by: PlannerActor; keepSessions?: boolean };
@@ -671,6 +675,8 @@ export interface PlannerGoalView extends PlannerGoal {
   daysLeft: number;
   /** Open and past its deadline: offer "carry over" or "let go". */
   leftOver: boolean;
+  /** t87: what its work left open and the operator has not decided about, also when it is reached. Not among `linked`; absent when there is none. */
+  followUps?: PlannerFollowUp[];
 }
 
 /** A running session of a project that holds no task. */
@@ -716,6 +722,8 @@ export interface PlannerBoard {
   patrolOff?: true;
 }
 export interface PlannerReportRow { project: string; id: string; title: string }
+/** `says`: which review or live check it came from. */
+export type PlannerFollowUp = PlannerReportRow & { says: string };
 type Says = PlannerReportRow & { says: string };
 /** t35: what one run did, decided and left, goal by goal: the report file and the Report view are made from it. */
 export interface PlannerRunReport {
@@ -735,6 +743,8 @@ export interface PlannerRunReport {
     redone: (PlannerReportRow & { sentBack: number; what: string[] })[];
     /** Cards that a session of one of the goal's cards created (crews' own cards are not among them). */
     filed: Says[];
+    /** t87: what its work left open; absent in reports from before, and when there is none. */
+    followUps?: PlannerFollowUp[];
     /** t57: the live check of the whole goal. `evidence`: the folder or report of the run. */
     live?: Partial<PlannerReportRow> & { says: string; evidence?: string };
     where?: PlannerWhere;
@@ -748,7 +758,7 @@ export interface PlannerRunRow {
   run: PlannerRunView;
   goals: { id: string; text: string; state: PlannerGoalState; live?: true; check?: PlannerVerdict }[];
   cards: PlannerReportRow[];
-  n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone", number>;
+  n: Record<"done" | "decided" | "waits" | "rest" | "unchecked" | "redone" | "followUps", number>;
 }
 /** The last run as it stands now, and every run of the last 30 days, the last one too, newest first. */
 export interface PlannerRunHistory { last: PlannerRunReport | null; runs: PlannerRunRow[] }

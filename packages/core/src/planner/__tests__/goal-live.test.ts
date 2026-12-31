@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { PlannerActor } from "@squadrant/shared";
+import type { PlannerActor, PlannerRunHistory } from "@squadrant/shared";
 import { statusText } from "../status-text.js";
 import { REVIEWED, world } from "./helpers.js";
 import { setup } from "./run-world.js";
@@ -57,6 +57,51 @@ describe("the live check of the whole goal", () => {
     await x.act({ type: "task.drop", id: "t5" }).catch(() => {});
     for (let i = 0; i < 5; i++) await x.tick();
     expect(x.s.live).toEqual(["t3", "t5"]);
+  });
+});
+
+describe("what the work of a goal left open, in a run (t87)", () => {
+  const history = (x: Pick<ReturnType<typeof setup>, "w">) => x.w.planner.runReport(x.w.planner.board().goals[0].scope) as PlannerRunHistory;
+  /** g1 with t1 done, its live check t2 under way, and the defect t3 that it filed. */
+  const withDefect = async () => {
+    const x = setup(); x.s.playLive = false;
+    await x.goals("t1"); await x.on(); await done(x, "t1"); await x.up("t2", false);
+    await x.act({ type: "task.create", title: "The list jumps", ticket: null }, x.cap("t2"));
+    return { ...x, look: async (id: string, note: string) => {
+      const evidence = join(x.dir, `seen-${id}`); mkdirSync(evidence); writeFileSync(join(evidence, "review.html"), "<p>seen</p>");
+      await x.act({ type: "report.finished", id, note, liveCheck: evidence }, x.cap(id)); await x.until(() => !!x.run()?.endedAt, "the end of the run");
+    } };
+  };
+  it("starts nothing by itself, and stands in the notice, the goal check and the report", async () => {
+    const x = await withDefect(); await x.look("t2", "all holds, one defect");
+    for (let i = 0; i < 5; i++) await x.tick(60_000);
+    expect(x.card("t3")).toMatchObject({ stage: "backlog", followUp: { of: "t2", goal: "g1" } });
+    expect([...x.s.starts, ...x.s.live]).toEqual(["t1", "t2"]);
+    expect(x.w.planner.board().goals[0]).toMatchObject({ allDone: true, followUps: [{ id: "t3" }] });
+    expect(x.s.operator.join("\n")).toContain('all its tasks are done. Mark it reached? 1 follow-up stays open: t3 "The list jumps".');
+    expect(x.s.commander.at(-1)).toMatch(/^Goal check[^]*left these follow-ups open[^\n]*\n- t3 "The list jumps" \(found by the live check t2\)/);
+    expect(report(x)).toContain('### Follow-ups, left open\n\n- t3 "The list jumps": found by the live check t2');
+    expect(report(x)).not.toContain("Cards the sessions filed");
+    const { last, runs } = history(x);
+    expect(last!.goals[0].followUps).toHaveLength(1); expect(runs[0].n.followUps).toBe(1);
+    const short = x.s.operator.find((t) => t.startsWith("Automatic mode,"))!;
+    expect(short).toContain("0 waiting for you, 1 follow-up open."); expect(short).toContain('- follow-up of g1: t3 "The list jumps", found by the live check t2');
+  });
+  it("moved in it is work: it starts, and the goal is checked live again with what is still open", async () => {
+    const x = await withDefect();
+    await x.act({ type: "task.create", title: "The menu blinks", ticket: null }, x.cap("t2")); await x.look("t2", "two defects");
+    await x.act({ type: "task.link", id: "t3", goal: "g1" });
+    await done(x, "t3"); await x.until(() => x.s.live.length === 2, "the second live check");
+    expect(x.s.starts).toEqual(["t1", "t3"]);
+    expect(x.card("t5")).toMatchObject({ checksGoal: true, step: "4" });
+    expect(x.card("t5").text).toMatch(/Known and left open[^\n]*\n- t4 "The menu blinks" \(found by the live check t2\)/);
+    expect(x.card("t5").text).not.toContain("- t3 \"The list jumps\" (found");
+    // One that is decided leaves the report of the last run too, one that was left stays on the reached goal.
+    await x.up("t5", false); await x.look("t5", "holds");
+    await x.act({ type: "goal.reach", id: "g1" });
+    expect(history(x).last!.goals[0].followUps).toMatchObject([{ id: "t4" }]);
+    await x.act({ type: "task.drop", id: "t4" });
+    expect(history(x).last!.goals[0].followUps).toBeUndefined();
   });
 });
 
