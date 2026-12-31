@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
   captainTabTitle, PLANNER_MOVES,
-  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerLastReview,
+  type Day, type PlannerAction, type PlannerActor, type PlannerColumn, type PlannerEventKind, type PlannerGoal, type PlannerHolder, type PlannerFinding,
   type PlannerLooseSession, type PlannerMessage, type PlannerReply, type PlannerTask, type PlannerWaiting,
   type SessionLight, type SetupStepKey, type TaskRecord, type ControlEvent, type PlannerOp, type PlannerCheck, type PlannerPhase, type PlannerRun, type PlannerRunStep, type PlannerWorkflowStep, type PlannerMode, type PlannerSettings,
   PLANNER_MODES, type PlannerPatrolCause, type PlannerWhere, type FaultCause,
@@ -18,6 +18,7 @@ import { planLines, unsureSays } from "./brief.js";
 import { MAX_PLAN_REVIEWS, reviewOf, type PlanReviewResult } from "./plan-review.js";
 import { whyNotAccept, whyNotDone } from "./fault-card.js";
 import type { Happened } from "./refused.js";
+import { againFrom, afterSays, FINDING_TRIES, filesOf, followUpText, followUpTitle, listSays, MAX_ROUNDS, openSays, playRound, rootOf, roundSays, roundsOf, roundText, type Round, type RoundSaid } from "./rounds.js";
 import type { PlannerStore } from "./store.js";
 import { ticketsIn, ticketsOf, whoHas } from "./tickets.js";
 import { goalNews, phaseSays, relatedDone, relatedLine, standing, toldFacts, toldLine } from "./told.js";
@@ -65,6 +66,8 @@ export interface EngineDeps {
   keepText?(t: PlannerTask, path: string): string;
   /** Keep the task's own copy of what concerns it. Best effort. */
   copy?(t: PlannerTask, what: "brief" | "result" | "message", entry?: { from: string; text: string }): void;
+  /** t86: write a round of the review into a file of the card; gives its path. */
+  keepRound?(t: PlannerTask, n: number, text: string): string | undefined;
   /** Something squadrant was doing failed and is on the record: tell whoever asked. Once per failure. */
   failed?(t: PlannerTask, what: string, reason: string, by?: PlannerActor): void;
 }
@@ -283,7 +286,9 @@ export function createPlannerEngine(deps: EngineDeps) {
   }
   const failedStep = (t: PlannerTask) => t.finishing?.steps.find((s) => s.state === "failed");
   /** The operator decides anew: nothing is being fixed for them, and no "done" of theirs waits. */
-  function settled(t: PlannerTask): void { delete t.fixing; delete t.doneWord; delete t.gate; delete t.preLeft; delete t.more; }
+  function settled(t: PlannerTask): void { delete t.fixing; roundsAgain(t); delete t.doneWord; delete t.gate; delete t.preLeft; delete t.more; }
+  /** t86: the findings stay; their tries and the reviews are counted from the start. */
+  function roundsAgain(t: PlannerTask): void { if (t.rounds) t.rounds = againFrom(t.rounds); }
   /** #1318: the operator gave its session something at `at`. A card that waited for them is at work again; true when this began it. */
   function givenMore(t: PlannerTask, words: string, at: number, by: PlannerActor, says = "the operator wrote: "): boolean {
     const failed = failedStep(t);
@@ -1116,40 +1121,94 @@ export function createPlannerEngine(deps: EngineDeps) {
     Object.assign(s, { state: "failed", reason, at: deps.now() });
     delete s.proc;
     if (t.fixing && !o.stay) t.fixing.n = n;
+    stops(t, s, reason, o);
+    save(t, "workflow.failed", `${s.name} failed: ${reason}`, by, undefined, { step: s.name, ...o.happened });
+  }
+  /** The step stays failed. Past the limit its session explains it to the operator. `whole`: the reason as it gets it. */
+  function stops(t: PlannerTask, s: PlannerRunStep, whole: string, o: { stay?: boolean; log?: string } = {}): void {
     stepOff(t, "the step failed");
     // Patrol sends the first attempt at a fault back itself.
     const over = o.stay || (t.fault && !t.fault.yours && t.fault.attempt < 2 && t.finishing?.phase === "pre") ? undefined : overLimit(t);
     if (over && t.holder) message(t, "redo", "daemon", [
-      `A step for ${t.id} failed: "${s.name}". This is the ${over.failure}. It needs the operator's check.`,
-      reason,
+      `A step for ${t.id} failed: "${s.name}". ${s.blockers ? over.failure : `This is the ${over.failure}`}. It needs the operator's check.`,
+      whole,
       ...(o.log ? [`All it printed: ${o.log}`] : []),
       `Change no code now. Explain to the operator in this tab what failed and why it keeps failing, say what you recommend, and name the choices: ${over.choices}. Then end your turn and wait for the answer.`,
       `When they have answered here, write their decision on the card (task.edit: title and text${s.review ? "; for \"let this finding pass\" write which finding stays and that they decided it, as the next review follows the card" : ""}), do what they said and report finished again. The count then starts again.`,
     ].join("\n\n"));
-    save(t, "workflow.failed", `${s.name} failed: ${reason}`, by, undefined, { step: s.name, ...o.happened });
   }
   const PHASE_SAYS = { pre: "Before review", done: "Done", review: "While it waited for you" } as const;
-  function sendBack(t: PlannerTask, phase: NonNullable<PlannerTask["fixing"]>["phase"], step: string, reason: string, o: { files?: string[]; log?: string; happened?: Happened } = {}): void {
+  function sendBack(t: PlannerTask, phase: NonNullable<PlannerTask["fixing"]>["phase"], step: string, reason: string, o: { files?: string[]; log?: string; happened?: Happened; /** What a review found: it counts for itself. */ round?: { r: Round; file?: string; also?: string } } = {}): void {
     const run = t.finishing;
-    const n = (t.fixing?.n ?? 0) + 1;
+    const n = (t.fixing?.n ?? 0) + (o.round ? 0 : 1);
     // The operator's word stays: they are not asked again for what they already said.
     // Patrol's does not: it looks at the changed work again.
     if (run && !run.phase && run.by.via !== "patrol") t.doneWord = { at: run.at, by: run.by, ...(run.keepSessions ? { keepSessions: true } : {}) };
-    t.fixing = { phase, step, reason, at: deps.now(), n, ...(o.files?.length ? { files: o.files } : {}) };
+    t.fixing = { phase, step, reason, at: deps.now(), n, ...(o.files?.length ? { files: o.files } : {}), ...(o.round ? { review: true as const } : {}) };
     endRun(t, "a step failed");
     delete t.finished;
     t.stage = "progress";
+    const goesOn = t.doneWord ? ` The ${byMode(t.doneWord.by) ? "" : "operator's "}"done" stands: when the steps passed, Done goes on by itself. Do not ask for it again.` : "";
+    if (o.round) {
+      const { r, file, also } = o.round;
+      message(t, "redo", "daemon", [
+        `Your work on ${t.id} passed the local gate. Then the review that runs before the operator is asked found something to solve ("${step}").`,
+        listSays(r.back),
+        ...(also ? [also] : []),
+        ...(file ? [`All that this review said, also what needs nothing from you: ${file}`] : []),
+        `Solve these in your worktree, in every place they name, then report finished again: the work is checked again and the steps run from the start. The next review checks each of them. One that is wrong or should stay: change nothing for it and write the reason on the card (task.edit); the next review reads it. A blocker passes that way only when the operator said something on this card. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${goesOn}`,
+        `This was review ${r.rounds.loop} of at most ${MAX_ROUNDS}. You get ${FINDING_TRIES} tries for each finding; after that a bug becomes a card of its own, and a blocker waits for the operator.`,
+      ].join("\n\n"));
+      save(t, "workflow.sent-back", `${roundSays(r)}. ${holderSays(t)} was told`, DAEMON, undefined, o.happened);
+      return;
+    }
     message(t, "redo", "daemon", [
       { pre: `Your work on ${t.id} passed the local gate. Then a step that runs before the operator is asked failed: "${step}".`,
         done: `${whoDid(t.doneWord?.by ?? run?.by ?? DAEMON)} marked ${t.id} done, and a step of its Done workflow failed: "${step}".`,
         review: `${t.id} was waiting for the operator, and then: ${step}.` }[phase],
       reason,
       ...(o.log ? [`All it printed: ${o.log}`] : []),
-      `Solve it in your worktree, then report finished again: the work is checked again and the steps run from the start. If nothing has to change on your side (an outage, for example), just report again. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${t.doneWord ? ` The ${byMode(t.doneWord.by) ? "" : "operator's "}"done" stands: when the steps passed, Done goes on by itself. Do not ask for it again.` : ""}`,
+      `Solve it in your worktree, then report finished again: the work is checked again and the steps run from the start. If nothing has to change on your side (an outage, for example), just report again. If you cannot solve it, ask (report.ask) or give up (report.gave-up) with the reason.${goesOn}`,
       `This is failure ${n} in a row. You solve up to ${FIX_TRIES}; after that the operator decides.`,
     ].join("\n\n"));
     save(t, "workflow.sent-back", `${PHASE_SAYS[phase]}: ${step} failed: ${reason.replace(/\.+$/, "")}. ${holderSays(t)} was told (failure ${n} of ${FIX_TRIES})`, DAEMON, undefined, o.happened);
   }
+  /**
+   * t86: what the work went on without gets a card in the backlog, for the operator to judge. A finding and its other
+   * places have one cause, so they share one, as long as nobody started it. It is not linked to the goal: that would
+   * keep the goal open.
+   */
+  function fileFollowUps(t: PlannerTask, r: Round, file?: string): void {
+    const { findings } = r.rounds;
+    for (const f of r.follow) {
+      const cause = rootOf(r.rounds, f).id;
+      const had = findings.filter((x) => x !== f && x.card && rootOf(r.rounds, x).id === cause).map((x) => store.get(t.project, x.card!)).filter((c) => c?.stage === "backlog" && !c.setup).at(-1);
+      const text = `${followUpText(r.rounds, f)}${file ? `\n\nThe whole review: ${file}` : ""}`;
+      if (had) {
+        f.card = had.id;
+        had.text += `\n\n---\n\n${text}`;
+        save(had, "task.edited", `One more place, from review ${r.rounds.n} of ${t.id}`, DAEMON);
+        deps.copy?.(had, "brief");
+        continue;
+      }
+      const goal = goalOf(t), files = filesOf(f);
+      // Whether two cards mean the same is for a person: named, never merged.
+      const like = store.list(t.project).filter((c) => c.id !== t.id && !hasEnded(c) && files.some((p) => `${c.title}\n${c.text}`.includes(p))).slice(0, 5);
+      const c = blank(t.project, followUpTitle(t.id, f), [
+        `The reviews of ${t.id} "${t.title}" left this open, and that work went on without it.`, text,
+        ...(goal ? [`${t.id} belonged to the goal ${goal.id} "${goal.text}" then. This card is not linked to it.`] : []),
+        ...(like.length ? [`Look first: these open cards name the same file and could be the same work.\n${like.map((x) => `- ${x.id} "${x.title}"`).join("\n")}`] : []),
+      ].join("\n\n"), DAEMON);
+      f.card = c.id;
+      c.followUp = { of: t.id, ...(goal ? { goal: goal.id } : {}) };
+      c.related = [t.id];
+      (t.related ??= []).push(c.id);
+      save(c, "task.created", `Created: ${c.title} (left open by review ${r.rounds.n} of ${t.id})`, DAEMON);
+      deps.copy?.(c, "brief");
+    }
+  }
+  /** When the operator last said or did something on this card. */
+  const operatorAt = (t: PlannerTask): number => Math.max(t.operatorPrompt?.at ?? 0, ...store.events(t.project, { task: t.id }).filter((e) => e.by.role === "operator").map((e) => e.at));
   const waitingSteps = (steps: PlannerWorkflowStep[]) => steps.map((s) => ({ ...s, state: "waiting" as const }));
   /** t35: all steps before review; for an unsure card only the review, and later the ones that were left out. */
   const preSteps = (project: string, only?: PlannerRun["only"]) => deps.workflow?.(project)?.pre?.filter((s) => !only || !!s.review === (only === "review"));
@@ -1182,6 +1241,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   /** Nothing is left to run before review: the operator is asked now, or the "done" they already said goes on. */
   function through(t: PlannerTask): void {
     const word = t.doneWord;
+    roundsAgain(t);
     if (word && t.preLeft && startLeft(t)) return;
     delete t.doneWord;
     // Patrol says done again after each time its Done failed: those failures are in a row, or it would go round for ever.
@@ -1197,7 +1257,7 @@ export function createPlannerEngine(deps: EngineDeps) {
   function finished(t: PlannerTask, note: string, by: PlannerActor, report?: string, pr?: string, at = deps.now()): void {
     delete t.setup; // it is clearly up, whatever a step said
     // t65: the operator answered at the stop, so its session gets its tries again.
-    if (t.more && overLimit(t)) delete t.fixing;
+    if (t.more && overLimit(t)) { delete t.fixing; roundsAgain(t); }
     delete t.gate; delete t.more;
     endRun(t, "the work was reported finished again");
     t.finished = { note, ...(report ? { report } : {}), at, for: reportsTo(t), ...(t.checked ? { check: t.checked } : {}) };
@@ -2262,9 +2322,37 @@ export function createPlannerEngine(deps: EngineDeps) {
         if (state === "ok") save(t, "workflow.step", `${t.finishing!.phase === "pre" ? "Before review" : "Done workflow"}: ${name}, ok`, DAEMON); else store.put(t);
       });
     },
-    /** t65: a review was completed, whatever it said: the next one starts from here. */
-    reviewed(project: string, id: string, run: number, left: Omit<PlannerLastReview, "at">): void {
-      change(project, id, (t) => { if (t.finishing?.at === run) { t.lastReview = { ...left, at: deps.now() }; store.put(t); } });
+    /**
+     * A review was completed: the next one starts from here (t65), and what it found is counted and decided (t86).
+     * `ok`: nothing has to go back, and the step passed whatever its command said. Undefined: that run is over.
+     * `conflict`: the work conflicts with its base besides.
+     */
+    reviewed(project: string, id: string, run: number, name: string, sha: string, said: RoundSaid, conflict?: { says: string; files: string[] }): Round["end"] | undefined {
+      const t = store.get(project, id);
+      const s = t?.finishing?.at === run ? t.finishing.steps.find((x) => x.name === name && x.state === "running") : undefined;
+      if (!t || !s) return undefined;
+      const at = deps.now(), was = roundsOf(t);
+      t.lastReview = { sha, at, card: said.card, notes: said.notes, ...(said.safe === undefined ? {} : { safe: said.safe }), ...(said.unsafe ? { unsafe: said.unsafe } : {}) };
+      if (said.same) { store.put(t); return "ok"; }
+      const r = playRound(was, said, { at, ...(said.earlier.some((e) => e.state === "allowed") ? { operatorAt: operatorAt(t) } : {}) });
+      const write = () => deps.keepRound?.(t, r.rounds.n, roundText({ task: t, round: r, said, sha, at }));
+      const file = r.follow.length ? write() : undefined; // the new cards name it
+      fileFollowUps(t, r, file);
+      t.rounds = r.rounds;
+      const path = write(); // now it can name the cards too
+      if (path && !t.files?.some((f) => f.path === path)) (t.files ??= []).push({ path, title: `Review ${r.rounds.n}`, at });
+      const happened: Happened = { step: name, said: [`${name}: ${roundSays(r).replace(/^Review \d+: /, "")}`, ...(conflict ? [conflict.says.split(/[.\n]/)[0]] : [])] };
+      if (r.end === "back" && t.holder) {
+        sendBack(t, t.finishing!.phase ?? "done", name, openSays(r), { happened, round: { r, ...(path ? { file: path } : {}), ...(conflict ? { also: conflict.says } : {}) }, ...(conflict ? { files: conflict.files } : {}) });
+      } else if (r.end !== "ok") {
+        const reason = openSays(r);
+        Object.assign(s, { state: "failed", reason, at, ...(r.end === "stop" ? { blockers: r.blockers.map((f: PlannerFinding) => f.id) } : {}) });
+        delete s.proc;
+        const others = t.rounds.findings.filter((f) => f.state === "open" && !r.blockers.includes(f));
+        stops(t, s, [`Still open ${afterSays(r)}:`, listSays(r.blockers), ...(others.length ? ["Open besides, to be solved after that:", listSays(others)] : []), ...(path ? [`All that this review said: ${path}`] : [])].join("\n\n"));
+        save(t, "workflow.failed", `${roundSays(r)}. It waits for the operator`, DAEMON, undefined, happened);
+      } else save(t, "workflow.step", roundSays(r), DAEMON);
+      return r.end;
     },
     workflowProc(project: string, id: string, run: number, name: string, proc: { pid: number; start: string }): void {
       change(project, id, (t) => {

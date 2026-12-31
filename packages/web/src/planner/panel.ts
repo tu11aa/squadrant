@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
-import { addDays, isDeliveryUnknownError, isSocketUnreachableError, parseAction, periodEnd, taskDocsDir } from "@squadrant/core";
+import { addDays, FINDING_TRIES, isDeliveryUnknownError, isSocketUnreachableError, MAX_ROUNDS, openOf, parseAction, periodEnd, roundsOf, taskDocsDir } from "@squadrant/core";
 import {
   plannerRoot, worktreeUnsaved,
   type DashboardPanel, type Day, type PanelActResult, type PanelResponse, type PanelSummary,
@@ -36,12 +36,14 @@ const MAX_SERVED = 64 * 1024 * 1024;
 const PAGE = createHash("sha1").update(renderPlannerPage("")).digest("base64url");
 
 /** A card as the board draws it. The drawer reads the whole record of one task. */
-export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt" | "lastReview"> & {
+export type BoardCard = Omit<PlannerCard, "messages" | "text" | "told" | "ownPrompts" | "operatorPrompt" | "lastReview" | "rounds"> & {
   last?: { from: string; state: string; at: number; reason?: string };
   /** A plan that waits: where its Plan and Prototype buttons open. Each only when the file is there. */
   planDocs?: { plan?: string; proto?: string };
   /** Its live check: where the report opens, or the folder to show in Finder. Only when it is there. */
   live?: { href: string; folder?: true };
+  /** t86: its last review (number `n`; `round` of at most `of` since the count began), where that opens, and what is open after it. */
+  review?: { n: number; round: number; of: number; tries: number; href?: string; followUps: number; open: { id: string; level: string; tries: number; where: string; what: string }[] };
 };
 export interface PlannerPageData {
   board: Omit<PlannerBoard, "tasks"> & { tasks: BoardCard[] };
@@ -51,10 +53,23 @@ export interface PlannerPageData {
   starts: { week: Day; month: Day };
 }
 
-function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, ...t }: PlannerCard, live: BoardCard["live"]): BoardCard {
+function slim({ messages, text: _t, told: _o, ownPrompts: _p, operatorPrompt: _w, lastReview: _r, rounds: _d, ...t }: PlannerCard, live: BoardCard["live"]): BoardCard {
   const m = messages.filter((x) => !x.takenBack).at(-1);
   const docs = planDocs({ ...t, messages, text: _t });
-  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(live ? { live } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
+  const review = reviewOf({ ...t, lastReview: _r, rounds: _d });
+  return { ...t, ...(docs ? { planDocs: docs } : {}), ...(live ? { live } : {}), ...(review ? { review } : {}), ...(m ? { last: { from: m.from, state: m.state, at: m.settledAt ?? m.at, ...(m.reason ? { reason: m.reason } : {}) } } : {}) };
+}
+
+/** How much of a finding the page gets; the file has all of it. */
+const MAX_FINDING = 400;
+function reviewOf(t: Pick<PlannerCard, "project" | "id" | "files" | "rounds" | "lastReview">): BoardCard["review"] {
+  const r = roundsOf(t);
+  if (!r.n) return undefined;
+  const file = (t.files ?? []).findIndex((f) => basename(f.path) === `review-${r.n}.md` && fileInfo(f.path));
+  return {
+    n: r.n, round: r.loop, of: MAX_ROUNDS, tries: FINDING_TRIES, ...(file < 0 ? {} : { href: docHref(t, `file-${file}`) }), followUps: r.findings.filter((f) => f.state === "follow-up").length,
+    open: openOf(r).map(({ id, level, tries, where, what }) => ({ id, level, tries, where, what: what.length > MAX_FINDING ? `${what.slice(0, MAX_FINDING - 1)}…` : what })),
+  };
 }
 
 /** A folder is shown in Finder; anything else with an href opens in the browser. */

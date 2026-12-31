@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  isLinkedWorktree, plannerScope, TERMINAL_STATES,
+  isLinkedWorktree, plannerScope, reportFault, TERMINAL_STATES,
   type ControlEvent, type CrewTier, type Day, type PlannerAction, type PlannerActor, type PlannerBoard, type PlannerEvent, type PlannerHolder,
   type PlannerLooseSession, type PlannerReply, type PlannerTask, type PlannerWaiting, type SessionLight, type SquadrantConfig, type TaskRecord,
   type PlannerCheck, type PlannerClaim, type VerifyGatePolicy, type PlannerSettingsView, type PlannerRunHistory, type PlannerRunReport, patrolOn, patrolEveryMinutes, patrolHealers, patrolHealsPerDay } from "@squadrant/shared";
@@ -22,7 +22,8 @@ import { addDays, dayOf } from "./days.js";
 import { createAutoRun } from "./auto-run.js";
 import { createPatrol } from "./patrol-run.js";
 import type { PlanReviewResult } from "./plan-review.js";
-import { keptOf } from "./review.js";
+import { asksForWork, keptOf } from "./review.js";
+import { openOf, roundsOf } from "./rounds.js";
 import { whereCards, whereRows, type WhereCard } from "./where.js";
 import { createPlannerEngine, moreSays, type PlannerEffect } from "./engine.js";
 import { addReviewStep } from "./review-step.js";
@@ -31,7 +32,7 @@ import { lookAtFix, ownWords } from "./fault-gate.js";
 import { checkFinished, conflictOf, conflictSays, defaultBranch, howToMerge, movedSince, NotFinished, UNREAD, workChanged, type Conflict, type PrFacts } from "./finish-check.js";
 import { readHookEntries, type PlannerHookEntry } from "./inbox.js";
 import { ASK_ABOUT_DONE, writeReadme } from "./readme.js";
-import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog } from "./records.js";
+import { copyBrief, copyMessage, copyResult, taskDocsDir, writeDailyLog, writeRound } from "./records.js";
 import type { Power } from "./power.js";
 import { checkWorkflowText, plannerSettings, saveWorkflowText, saysWorkflow, withSettings, workflowView } from "./settings.js";
 import { statusText } from "./status-text.js";
@@ -257,6 +258,12 @@ export function createPlanner(deps: PlannerDeps) {
         else if (what === "result") copyResult(deps.docsRoot, t);
         else if (entry) copyMessage(deps.docsRoot, t, entry, deps.now());
       } catch (e) { deps.log(`planner: copy of ${t.project}/${t.id} failed: ${(e as Error).message}`); }
+    },
+    keepRound(t, n, text) {
+      try { return writeRound(deps.docsRoot, t, n, text); } catch (e) {
+        reportFault({ area: "planner", what: "the file of a review was not written", error: e, project: t.project, first: true });
+        return undefined;
+      }
     },
     failed: (t, what, reason, by) => tellFailure(t, what, reason, by),
     cap: () => plannerSettings(deps.config()).sessions,
@@ -868,35 +875,53 @@ export function createPlanner(deps: PlannerDeps) {
       const mergedNow = (url: string) => { const p = store.get(project, id)?.pr; return p?.url === url && p.state === "merged" && p.at >= run.at; };
       const before = command ? await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined) : undefined;
       if (stop.signal.aborted) return;
-      if (command) await runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal });
-      keepReview();
+      const ran = command ? runCommand(command, { onStart: (p) => internal.workflowProc(project, id, run.at, s.name, p), cwd: c.cwd, env: stepEnv(t, c, before && (before.state === "open" || mergedNow(before.url)) ? before.url : undefined), timeoutMs: s.timeoutMs, logFile, signal: stop.signal }) : Promise.resolve();
+      if (!await reviewed(await ran.then(() => undefined, (e: Error) => e))) return;
       const pr = await host?.prOf(c.cwd).catch(() => /* harmless: not known now; it is asked again at the next look */ undefined);
       if (pr) internal.workflowPr(project, id, pr.url, pr.state, pr.draft);
       internal.workflowStep(project, id, run.at, s.name, "ok");
     };
     const logFile = newLog(t, `${run.phase === "pre" ? "pre" : "step"}-${i + 1}`);
-    /** A review that passed or found something leaves what it learned; one that was not made leaves nothing. */
-    const keepReview = () => {
-      const sha = t.finished?.check?.sha;
-      const left = s.review && sha && existsSync(logFile) ? keptOf(readFileSync(logFile, "utf-8")) : undefined;
-      if (left) internal.reviewed(project, id, run.at, { sha: sha!, ...left });
+    const conflictNow = async (c: PlannerCheck | undefined) => (c?.base ? await conflictOf(c.cwd, c.base).catch(() => /* harmless: the step itself did not pass, and that is told */ undefined) : undefined);
+    /**
+     * t86: is the step through, once its command is? Throws what broke it. A review that was completed says what it found,
+     * and what follows from that is counted on the card, not told by the exit code. One that was not made, and a command of
+     * the operator's own, pass or fail like any step.
+     */
+    const reviewed = async (broke: Error | undefined): Promise<boolean> => {
+      if (stop.signal.aborted) { if (broke) throw broke; return false; }
+      const c = t.finished!.check!;
+      const said = s.review && c.sha && existsSync(logFile) ? keptOf(readFileSync(logFile, "utf-8")) : undefined;
+      if (!said) { if (broke) throw broke; return true; }
+      const asks = asksForWork(said, openOf(roundsOf(t)));
+      // Why there is more to solve than the findings: the base moved meanwhile.
+      const conflict = asks ? await conflictNow(c) : undefined;
+      if (stop.signal.aborted) return false;
+      const end = internal.reviewed(project, id, run.at, s.name, c.sha!, said, conflict && { says: `${conflictSays(c.base!, conflict)} ${howToMerge(conflict)}`, files: conflict.files });
+      // The review left nothing to solve, so something else in the command failed.
+      if (end === "ok" && broke && !asks) throw broke;
+      if (end === "back" || end === "stop") sentBack(`the review found something to solve`);
+      return end === "ok";
+    };
+    /** The step did not pass, and the card says what follows: its session hears it, and the operator when it was their "done". */
+    const sentBack = (why: string) => {
+      const now = store.get(project, id);
+      if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
+      if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
+      // Their "done" did not go through: they hear it once, and that nothing is asked of them.
+      if (!run.phase && run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${why}. Its session was told and solves it; Done goes on by itself after that.`);
     };
     const failed = async (e: Error) => {
       if (stop.signal.aborted) return;
-      keepReview();
       const c = t.finished?.check;
       // Why a push, a check or a merge failed is often this: the base moved meanwhile.
-      const conflict = e instanceof Conflicted ? e.conflict : c?.base ? await conflictOf(c.cwd, c.base).catch(() => /* harmless: the step itself failed, and that is told */ undefined) : undefined;
+      const conflict = e instanceof Conflicted ? e.conflict : await conflictNow(c);
       if (stop.signal.aborted) return;
       const reason = conflict && !(e instanceof Conflicted) ? `${e.message}. ${conflictSays(c!.base!, conflict)}` : e.message;
       // A step that broke, broke; a conflict found then is what stands in the way besides.
       const happened = { ...whatHappened(e, s.name), ...(conflict ? { said: [headline(conflictSays(c!.base!, conflict))] } : {}) };
       internal.workflowFailed(project, id, run.at, s.name, conflict ? `${reason} ${howToMerge(conflict)}` : reason, { happened, ...(conflict ? { files: conflict.files } : {}), ...(existsSync(logFile) ? { log: logFile } : {}) });
-      const now = store.get(project, id);
-      if (now?.messages.some((m) => m.state === "pending")) wake(project, id);
-      if (!now?.fixing || now.finishing) return; // it stays on the card, for the operator
-      // Their "done" did not go through: they hear it once, and that nothing is asked of them.
-      if (!run.phase && run.by.via !== "patrol") deps.toOperator(project, id, `"${t.title}" [${id}] Done stopped at "${s.name}": ${e.message}. Its session was told and solves it; Done goes on by itself after that.`);
+      sentBack(e.message);
     };
     forget(carry().catch(failed).finally(() => { steps.delete(k); drive(project, id, deps.now()); }), `${run.phase === "pre" ? "the steps before review" : "Done"} of ${k}`);
   }

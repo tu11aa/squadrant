@@ -73,9 +73,10 @@ export const oldStep = (t: PlannerTask, m: PlannerMessage): boolean => m.kind ==
 /** A step that failed goes back to the task's session; after this many failures in a row the operator decides (t65). */
 export const FIX_TRIES = 3;
 const nth = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
-/** The step that stopped because its session has had its tries: which failure it is, and what the operator can say. */
+/** The step that stopped because its session has had its tries, or a review that a blocker stopped: why, and what the operator can say. */
 export function overLimit(t: Pick<PlannerTask, "finishing" | "fixing">): { failure: string; choices: string } | undefined {
   const s = t.finishing?.steps.find((x) => x.state === "failed");
+  if (s?.blockers) return { failure: `${s.blockers.join(", ")} ${s.blockers.length > 1 ? "are blockers" : "is a blocker"} that the work must not be merged with`, choices: `fix it, let ${s.blockers.length > 1 ? "these findings" : "this finding"} pass, or stop` };
   if (!s || !t.fixing || t.fixing.n <= FIX_TRIES) return undefined;
   return { failure: `${nth(t.fixing.n)} failure in a row`, choices: `fix it, ${s.review ? "let this finding pass" : "try the step again"}, or stop` };
 }

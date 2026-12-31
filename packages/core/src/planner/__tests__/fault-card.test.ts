@@ -1,6 +1,7 @@
 // Patrol's own cards: what it may accept and end by itself, and that nothing else can be ended this way.
 import { describe, expect, it } from "vitest";
 import type { PlannerAction, PlannerActor, PlannerCheck, PlannerTask } from "@squadrant/shared";
+import type { RoundSaid } from "../rounds.js";
 import { captain, CMD, OP, REVIEWED, world } from "./helpers.js";
 
 const PATROL: PlannerActor = { role: "daemon", via: "patrol" };
@@ -16,13 +17,13 @@ function healer() {
   const cause = (is: Parameters<typeof x.engine.internal.causeKnown>[2] = "found") => x.engine.internal.causeKnown("alpha", id, is, "words");
   const plan = (o: object = { safe: "one line and a test" }) => x.act({ type: "report.plan-ready", id, note: "the plan", ...o }, captain(id));
   /** Reported finished, with what the gate and the reviewer found. */
-  const finished = (o: { check?: Partial<PlannerCheck>; safe?: boolean; unsafe?: string; sha?: string } = {}) => {
+  const finished = (o: { check?: Partial<PlannerCheck>; safe?: boolean; unsafe?: string; sha?: string; review?: Partial<RoundSaid> } = {}) => {
     const check = { at: x.w.now, code: true, cwd: "/w", branch: "crew/x", sha: "aaaa1111", base: "develop", evidence: "green" as const, dangers: [], ...o.check };
     x.engine.apply("alpha", { type: "report.finished", id, note: "fixed" }, captain(id), check);
     const run = x.get(id).finishing;
     if (!run) return;
     x.engine.internal.workflowStep("alpha", id, run.at, "Review", "running");
-    x.engine.internal.reviewed("alpha", id, run.at, { sha: o.sha ?? "aaaa1111", card: "c", findings: [], notes: "", ...(o.safe === undefined ? {} : { safe: o.safe }), ...(o.unsafe ? { unsafe: o.unsafe } : {}) });
+    x.engine.internal.reviewed("alpha", id, run.at, "Review", o.sha ?? "aaaa1111", { by: "x", card: "c", earlier: [], found: [], notes: "", ...o.review, ...(o.safe === undefined ? {} : { safe: o.safe }), ...(o.unsafe ? { unsafe: o.unsafe } : {}) });
     x.engine.internal.workflowStep("alpha", id, run.at, "Review", "ok");
     x.engine.internal.workflowDone("alpha", id, run.at);
   };
@@ -127,6 +128,16 @@ describe("when Patrol says done", () => {
     // The operator's own done works as on any card.
     h.act({ type: "task.done", id: h.id });
     expect(h.t().finishing?.by.role ?? h.t().stage).toMatch(/operator|done/);
+  });
+  it("not with a bug that its reviews left as a follow-up (t86)", () => {
+    const h = healer();
+    const bug = { level: "bug" as const, where: "a.ts:1", what: "slow" };
+    h.built(); h.finished({ safe: true, review: { found: [bug] } });
+    expect(h.t()).toMatchObject({ stage: "progress", fixing: { review: true } });
+    h.finished({ safe: true, review: { found: [{ ...bug, caseOf: "F1" }], earlier: [{ id: "F1", state: "fixed" }] } });
+    expect(() => h.patrol({ type: "task.done", id: h.id })).toThrow(/its reviews left a bug open: t2/);
+    expect(h.card(h.id).waiting).toMatchObject({ kind: "finished", text: expect.stringContaining("Waits for you: its reviews left a bug open") });
+    h.act({ type: "task.done", id: h.id });
   });
   it("not without a review step or a Done that merges", () => {
     const h = healer();
