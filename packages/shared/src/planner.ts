@@ -289,6 +289,8 @@ export interface PlannerFault {
   called?: string;
   /** The operator decided something about this fix: from then on it is theirs, and Patrol accepts and ends nothing here. */
   yours?: number;
+  /** The note of the first finished report of this attempt: a later one may only say why it is sent again. */
+  fix?: string;
 }
 
 export interface PlannerTask {

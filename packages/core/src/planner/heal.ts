@@ -145,7 +145,7 @@ export function createHealer(deps: HealerDeps) {
   const looksUp = new Set<string>();
   function merged(h: Heal, t: PlannerTask, now: number): void {
     h.step = "merged";
-    h.merged = { at: now, sha: t.finished!.check!.sha!, ...(t.pr?.state === "merged" ? { pr: t.pr.url } : {}), fix: t.finished!.note };
+    h.merged = { at: now, sha: t.finished!.check!.sha!, ...(t.pr?.state === "merged" ? { pr: t.pr.url } : {}), fix: t.fault!.fix ?? t.finished!.note };
     const by = h.merged.pr ?? `commit ${h.merged.sha!.slice(0, 8)}`;
     if (h.ticket) (h.owed ??= []).push({ do: h.ticket.made ? "close" : "comment", text: `Fixed and merged: ${by}`, at: now });
     put(h, `merged: ${by}`);
