@@ -1229,6 +1229,8 @@ Turning it up is the operator's word; the commander may turn it down. Switching 
 | `OPERATOR`: the card says that they must see it first, or the plan does something that cannot be undone or lies outside the card | the card is parked: only the operator accepts this one |
 | nothing usable | asked again after 10 minutes, at most three times, then the card is parked. A plan is never accepted for want of a reviewer |
 
+A card parked by any of these names the last reviewer in its reason, and says when it is weaker than the builder's model.
+
 What the operator does with the card starts the count anew. The door refuses `task.accept-plan` by automatic mode for a plan whose own review did not pass. When automatic mode stops deciding for the card, the plan waits for the operator like any other.
 
 **The live check of the whole goal** (t57). When every card of a goal in the run is done, and at least one had code, the daemon makes one more card, "Live check of the whole goal g…" (`checksGoal`), in the phase after the last. It runs like any other card, on a crew, in a worktree cut from the merged base: it tries every "done when" line and what the cards do to each other on the running product, changes no code, and files a card per defect, which is then a [follow-up](#follow-ups-of-a-goal-t87) of the goal. It is told which follow-ups are open, so that it files none of them twice. It cannot be reported finished without `--live-check <folder>`, with the `review.html` in it, or `--live-check-skipped <reason>`. More work in the goal after that gets a new one; dropping the card is a no to it.
