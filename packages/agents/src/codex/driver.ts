@@ -38,6 +38,8 @@ export interface DriverDeps {
   makeClient?: () => AppServerClient;
   /** Ingress into the daemon's event pipeline. */
   emit: (ev: ControlEvent) => void;
+  /** The task's record, to find the thread of a crew that an earlier daemon started. */
+  record?: (taskId: string) => (TaskRecord & { cwd?: string }) | undefined;
 }
 
 export class CodexInteractiveDriver {
@@ -129,6 +131,12 @@ export class CodexInteractiveDriver {
     // the startThread window (#212). The gate never rejects; a failed dispatch
     // simply leaves threadByTask empty → the existing "no thread" throw stands.
     await this.dispatchByTask.get(taskId);
+    if (!this.threadByTask.has(taskId)) {
+      // A restart of the daemon ends the app-server. The one at boot attaches only crews that just showed life;
+      // one that waited longer is attached here, when somebody speaks to it.
+      const rec = this.deps.record?.(taskId);
+      if (rec && !TERMINAL_STATES.has(rec.state) && rec.attempts.at(-1)?.resumeRef) await this.reattach(rec);
+    }
     const c = this.client!;
     const tid = this.threadByTask.get(taskId);
     if (!tid) throw new Error(`no thread for task ${taskId}`);
