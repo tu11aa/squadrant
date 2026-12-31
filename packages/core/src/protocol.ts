@@ -270,16 +270,23 @@ export type AttachFrame =
   | { type: "input-requested"; taskId: string; requestId: number; question: string }
   | { type: "approval-requested"; taskId: string; requestId: number; question: string; kind: string }
   | { type: "gate-promoted"; taskId: string; gateId: string }
-  | { type: "reattached"; taskId: string }
+  /**
+   * The first one on a connection answers the attach; a later one says that the agent resumed its thread.
+   * `receipts`: this daemon answers a numbered line with `taken` or `refused`; an older one says nothing.
+   */
+  | { type: "reattached"; taskId: string; receipts?: true }
+  /** The agent accepted line `n` of this tab. */
+  | { type: "taken"; taskId: string; n: number }
+  | { type: "refused"; taskId: string; n: number; reason: string }
   | { type: "closed"; taskId: string; reason: string }
   | { type: "_keepalive" };
 
 export type AttachInbound =
   | { op: "attach"; taskId: string }
-  | { op: "say"; taskId: string; text: string }
+  | { op: "say"; taskId: string; text: string; n?: number }
   | { op: "steer"; taskId: string; text: string }
   | { op: "interrupt"; taskId: string }
-  | { op: "answer"; taskId: string; requestId: number; payload: unknown };
+  | { op: "answer"; taskId: string; requestId: number; payload: unknown; n?: number };
 
 export function encodeFrame(f: AttachFrame): string {
   return JSON.stringify(f) + "\n";

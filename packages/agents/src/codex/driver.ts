@@ -54,6 +54,8 @@ export class CodexInteractiveDriver {
    * with "no thread for task" (issue #212).
    */
   private dispatchByTask = new Map<string, Promise<void>>();
+  /** taskId → in-flight reattach: after a restart the daemon and the tab's kept lines want it at the same moment. */
+  private reattachByTask = new Map<string, Promise<void>>();
   /** taskId → last pending server-request {id, method} (for answer()) */
   private serverRequestByTask = new Map<string, { id: number; method: string }>();
   private deps: DriverDeps;
@@ -126,7 +128,8 @@ export class CodexInteractiveDriver {
     }
   }
 
-  async say(taskId: string, text: string): Promise<void> {
+  /** Resolves when the whole turn is over; `onTaken` runs when codex accepted the text. */
+  async say(taskId: string, text: string, onTaken?: () => void): Promise<void> {
     // Wait out any in-flight dispatch so the first turn isn't dropped during
     // the startThread window (#212). The gate never rejects; a failed dispatch
     // simply leaves threadByTask empty → the existing "no thread" throw stands.
@@ -137,10 +140,10 @@ export class CodexInteractiveDriver {
       const rec = this.deps.record?.(taskId);
       if (rec && !TERMINAL_STATES.has(rec.state) && rec.attempts.at(-1)?.resumeRef) await this.reattach(rec);
     }
-    const c = this.client!;
     const tid = this.threadByTask.get(taskId);
     if (!tid) throw new Error(`no thread for task ${taskId}`);
-    await c.sendTurn(tid, text);
+    if (!this.client) throw new Error("codex is not running");
+    await this.client.sendTurn(tid, text, onTaken);
   }
 
   async steer(taskId: string, text: string): Promise<void> {
@@ -220,6 +223,16 @@ export class CodexInteractiveDriver {
   }
 
   async reattach(rec: TaskRecord & { cwd?: string }): Promise<void> {
+    if (this.threadByTask.has(rec.id)) return;
+    let p = this.reattachByTask.get(rec.id);
+    if (!p) {
+      p = this.runReattach(rec).finally(() => this.reattachByTask.delete(rec.id));
+      this.reattachByTask.set(rec.id, p);
+    }
+    return p;
+  }
+
+  private async runReattach(rec: TaskRecord & { cwd?: string }): Promise<void> {
     await this.ensureHandshake();
     const c = this.client!;
     const resumeRef = rec.attempts.at(-1)?.resumeRef;
