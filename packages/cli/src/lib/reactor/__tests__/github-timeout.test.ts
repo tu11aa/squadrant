@@ -5,12 +5,13 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collect } from "@squadrant/patrol";
 
-// The real child process with the real error of Node; only our 30 s are cut short.
+// The real child process with the real error of Node. A test may cut our 30 s short.
+const limit = vi.hoisted(() => ({ ms: undefined as number | undefined }));
 vi.mock("node:child_process", async (original) => {
   const real = await original<typeof import("node:child_process")>();
   const run = promisify(real.execFile);
   const execFile = Object.assign(() => { throw new Error("only the promise form is used here"); }, {
-    [promisify.custom]: (file: string, args: string[], o: object) => run(file, args, { ...o, timeout: 300 }),
+    [promisify.custom]: (file: string, args: string[], o: object) => run(file, args, limit.ms ? { ...o, timeout: limit.ms } : o),
   });
   return { ...real, execFile };
 });
@@ -22,7 +23,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "gh-timeout-"));
   vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
 });
-afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { limit.ms = undefined; vi.unstubAllEnvs(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 /** One poll, its log lines as the daemon writes them, and what Patrol takes from them. */
 async function faults(): Promise<string[]> {
@@ -37,6 +38,7 @@ async function faults(): Promise<string[]> {
 
 describe("gh that gives no answer", () => {
   it("is ended by our time limit, says so, and is no fault of squadrant", async () => {
+    limit.ms = 300;
     fakeGh("exec sleep 5");
     await expect(realGh.viewer()).rejects.toThrow(/^Command failed: gh api user --jq \.login\noperation timed out after 30 s/);
     expect(await faults()).toEqual([]);
