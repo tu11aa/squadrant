@@ -1,7 +1,7 @@
 // How long items are kept: expiry, the daily reconcile, the delete list, and the numbers for status.
 import fs from "node:fs";
 import path from "node:path";
-import { locate, type Ctx } from "./catalog.js";
+import { holds, locate, type Ctx } from "./catalog.js";
 import { fingerprint } from "./fingerprint.js";
 import type { Kinds } from "./kinds.js";
 import { writePage } from "./page.js";
@@ -127,7 +127,7 @@ export function reconcile(ctx: Ctx): { scan: ScanReport; expired: number; restor
 export function sweep(ctx: Ctx, o: { apply: boolean; isTTY: boolean; only?: ReadonlySet<string> }): { items: Item[]; bytes: number; deleted: number } {
   if (o.apply && !o.isTTY) throw new Error("sweep --apply must be run by the operator in a terminal");
   const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
-  const holdsAnother = (i: Item) => i.unit === "folder" && live.some((x) => x.id !== i.id && x.location.startsWith(i.location + path.sep));
+  const holdsAnother = (i: Item) => i.unit === "folder" && live.some((x) => x.id !== i.id && holds(i.location, x.location));
   const items = live.filter((i) => (!o.only || o.only.has(i.id)) && isDeletable(ctx, i) && !holdsAnother(i) && untouchedOnDisk(ctx, i));
   let deleted = 0;
   if (o.apply) {
@@ -151,7 +151,7 @@ export function deleteItem(ctx: Ctx, i: Item): void {
     if (at?.location !== i.location || at.rel === at.root.project) throw new Error(`${i.location} is not a document inside a known folder; delete it by hand`);
     if (at.root.files) throw new Error("A squadrant module keeps this file; it can only be read here");
     const inside = ctx.store.list({ status: ["current", "superseded", "expired"] })
-      .filter((x) => x.id !== i.id && x.location.startsWith(i.location + path.sep)).length;
+      .filter((x) => x.id !== i.id && holds(i.location, x.location)).length;
     if (inside) throw new Error(`This folder holds ${inside} other document${inside === 1 ? "" : "s"}; delete ${inside === 1 ? "it" : "them"} first`);
     fs.rmSync(i.location, { recursive: true });
   }

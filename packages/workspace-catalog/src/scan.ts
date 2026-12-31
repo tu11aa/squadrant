@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { changedAt, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, type Ctx } from "./catalog.js";
+import { changedAt, diskSpelling, freshItem, isSkipped, isWhole, locate, rememberInner, rootMode, type Ctx } from "./catalog.js";
 import { fingerprint, listFiles, type Fingerprint } from "./fingerprint.js";
 import { classify, SKIP_NAMES, type Root } from "./kinds.js";
 import { deletesAt } from "./retention.js";
@@ -40,7 +40,7 @@ export function scan(ctx: Ctx, o: { dryRun?: boolean; project?: string } = {}): 
   const { seen, unreadable, opened, empty } = look(ctx, roots);
   const n = { created: 0, updated: 0, moved: 0, missing: 0, found: 0, reclassified: 0 };
   return ctx.store.transaction(() => {
-    n.moved += respell(ctx, seen);
+    n.moved += respell(ctx);
     const live = ctx.store.list({ status: ["current", "superseded", "expired"] });
     const byLocation = new Map(live.map((i) => [i.location, i]));
     const fresh = [...seen.values()].filter((s) => !byLocation.has(s.location));
@@ -105,7 +105,7 @@ export function eachPlace(ctx: Ctx, roots: Root[], visit: (p: Place) => void): {
   const unreadable: string[] = [];
   // Also under the spelling on disk, so a folder renamed only in case is still one document.
   const whole = new Map(ctx.store.list({ status: ["current", "superseded", "expired"] }).filter(isWhole)
-    .flatMap((i) => [[i.location, i], [locate(ctx, i.location)?.location ?? i.location, i]]));
+    .flatMap((i) => [[i.location, i], [diskSpelling(ctx, i.location) ?? i.location, i]]));
   const rootSet = new Set(ctx.roots.map((r) => r.path));
   for (const root of roots) {
     const mode = rootMode(root);
@@ -153,16 +153,16 @@ function look(ctx: Ctx, roots: Root[]): { seen: Map<string, Seen>; opened: Set<s
 /**
  * An entry whose path is spelled otherwise than the disk has it (case, form of an accent) is for the same file: it takes the
  * disk's spelling. Where the file has an entry under that spelling too, that one stays, with what was set only on the other.
+ * Every entry, also one the walk does not visit: a file listed inside a folder that is one document.
  */
-function respell(ctx: Ctx, seen: Map<string, Seen>): number {
+function respell(ctx: Ctx): number {
   let moved = 0;
   for (const i of ctx.store.list({ status: ["current", "superseded", "expired"] })) {
-    if (i.mode === "url" || seen.has(i.location)) continue;
-    const at = locate(ctx, i.location), to = at && seen.get(at.location);
+    const to = i.mode === "url" ? null : diskSpelling(ctx, i.location);
     if (!to) continue;
-    const kept = ctx.store.byLocation(to.location);
+    const kept = ctx.store.byLocation(to);
     if (!kept) {
-      ctx.store.update(i.id, { location: to.location, project: to.project, mode: to.mode }, "moved", ctx.by, { from: i.location, to: to.location });
+      ctx.store.update(i.id, { location: to }, "moved", ctx.by, { from: i.location, to });
       moved++;
       continue;
     }

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { workspaceRoot } from "@squadrant/shared";
-import { isSkipped, locate, type Ctx } from "./catalog.js";
+import { diskSpelling, isSkipped, locate, type Ctx } from "./catalog.js";
 import { listFiles } from "./fingerprint.js";
 import { classify } from "./kinds.js";
 import { catalogDir } from "./store.js";
@@ -52,8 +52,8 @@ function problemWith(ctx: Ctx, m: Move, recent: boolean): string | null {
   if (under(m.from, m.to)) return "the new place is inside the old one";
   for (const p of [m.from, m.to]) {
     const at = locate(ctx, p), segs = at?.rel.split("/") ?? [];
-    const loose = (s: string) => s.normalize("NFC").toLowerCase();
-    if (at && at.location !== p && loose(at.location) === loose(p)) return `write it as it is spelled on disk: ${at.location}`;
+    const spelled = diskSpelling(ctx, p);
+    if (spelled) return `write it as it is spelled on disk: ${spelled}`;
     if (!at || at.mode !== "managed" || at.location !== p) return `${p} is not in a project of the workspace`;
     if (segs.length < 2 || (segs.length === 2 && segs[1] === "artifacts") || isSkipped(at.rel, at.mode, at.root)) return `${p} is not a document; squadrant or a tool owns it`;
   }
