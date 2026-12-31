@@ -280,7 +280,8 @@ export function findItems(ctx: Ctx, words: string[], o: { kind?: string; project
   };
   // A path from before a move, in full or from the workspace root on, still finds the document.
   const asPath = words.length === 1 && words[0].includes("/") ? path.resolve(workspaceRoot(), words[0]) : null;
-  const now = asPath && movedTo(ctx, asPath), cameFrom = asPath ? movedOutOf(ctx, asPath) : new Set<string>();
+  // A file that is there and has no entry of its own is found by the folder that holds it.
+  const now = asPath && (movedTo(ctx, asPath) ?? (fs.existsSync(asPath) ? asPath : null)), cameFrom = asPath ? movedOutOf(ctx, asPath) : new Set<string>();
   const movedHere = (i: Item) => i.mode !== "url" && (cameFrom.has(i.id) || (now !== null && inside(i.location, now)));
   const items: Item[] = [];
   const hidden = { superseded: 0, expired: 0, missing: 0 };
