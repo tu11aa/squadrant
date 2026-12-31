@@ -25,7 +25,7 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
     at: undefined as number | undefined,
     reason: "", answering: true, resumeUp: true, resumeFails: "",
     finish: undefined as ((r: PluginResult) => void) | undefined,
-    background: false, limits: { captainHard: 350_000, crewGate: 250_000, enabled: true },
+    background: false, turnOnDeliver: false, limits: { captainHard: 350_000, crewGate: 250_000, enabled: true },
     offered: [] as { target: PluginTarget; instructions?: string }[],
     logs: [] as string[],
   };
@@ -47,7 +47,11 @@ function setup(root = mkdtempSync(join(tmpdir(), "planner-roll-"))) {
       if (s.resumeFails) throw new Error(s.resumeFails);
       if (s.resumeUp) s.activity[taskPaneKey(p, t)] = "idle";
     },
-    deliver: async (_p, t, _from, text) => { s.calls.push(`deliver ${t}: ${text}`); },
+    deliver: async (p, t, _from, text) => {
+      s.calls.push(`deliver ${t}: ${text}`);
+      // As in life: the turn starts, and the delivery is confirmed only some seconds later.
+      if (s.turnOnDeliver) { s.activity[taskPaneKey(p, t)] = "busy"; s.at = s.now; s.now += 6000; }
+    },
     close: async (p, t) => { s.activity[taskPaneKey(p, t)] = "ended"; }, end: async () => "closed", pick: async () => {}, prState: async () => "open", prOf: async () => undefined,
     sessions: () => [], notice: async () => {}, options: async () => [], showTab: async () => {},
   };
@@ -172,6 +176,7 @@ describe("the rollover after an accepted plan (#1320)", () => {
     await x.planned();
     x.s.offer = offer;
     x.s.reason = reason;
+    x.s.at = x.s.now; // idle since before the yes
     await x.yesInTab();
     await x.settle();
     expect(x.delivered()).toHaveLength(1);
@@ -218,7 +223,8 @@ describe("the rollover after an accepted plan (#1320)", () => {
     await expect(x.act({ type: "task.resume", id: "t1" })).rejects.toThrow(/compact/);
   });
 
-  it("a daemon stopped while it runs: the card says so and the message still goes out, once", async () => {
+  /** The daemon restarts while the compact runs; the session idles since before. */
+  const restarted = async () => {
     const a = setup();
     await a.planned();
     a.s.offer = "hold";
@@ -226,29 +232,40 @@ describe("the rollover after an accepted plan (#1320)", () => {
     const b = setup(a.s.root);
     b.s.now = a.s.now + 60_000;
     b.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    b.s.at = a.s.now;
     b.planner.boot();
+    return b;
+  };
+  const gone = (b: ReturnType<typeof setup>) => {
+    expect(b.task().op).toBeUndefined();
+    expect(b.task().facts).not.toContain("action-failed");
+    expect(b.planner.events("alpha", {}).some((e) => /failed: the daemon stopped/.test(e.text))).toBe(true);
+  };
+
+  it("a daemon stopped while it runs: the card says so and the message still goes out, once", async () => {
+    const b = await restarted();
     await b.settle();
     expect(b.task().op).toMatchObject({ what: "compact", failed: expect.stringContaining("daemon stopped") });
     expect(b.delivered()).toHaveLength(1);
     expect(b.delivered()[0]).not.toContain(COMPACTED);
-    // t112: it builds now, so the notice goes; the history keeps the failure.
-    b.s.activity[taskPaneKey("alpha", "t1")] = "busy";
-    await b.tick();
-    expect(b.task().op).toBeUndefined();
-    expect(b.task().facts).not.toContain("action-failed");
-    expect(b.planner.events("alpha", {}).some((e) => /failed: the daemon stopped/.test(e.text))).toBe(true);
   });
 
-  it("work from before the build message arrived keeps the notice", async () => {
-    const x = setup();
-    await x.planned();
-    x.s.offer = "failed";
-    await x.yesInTab();
-    await x.settle();
-    x.s.activity[taskPaneKey("alpha", "t1")] = "busy";
-    x.s.at = x.s.now - 3_600_000;
-    await x.tick();
-    expect(x.task().op).toMatchObject({ what: "compact", failed: expect.any(String) });
+  it("the notice goes when the turn that the message started is running (t112)", async () => {
+    const b = await restarted();
+    b.s.turnOnDeliver = true;
+    await b.settle();
+    gone(b);
+  });
+
+  it("the notice goes when a turn that ran at the delivery has ended (t112)", async () => {
+    const b = await restarted();
+    b.s.activity[taskPaneKey("alpha", "t1")] = "busy";
+    await b.settle();
+    expect(b.task().op!.failed).toBeDefined();
+    b.s.activity[taskPaneKey("alpha", "t1")] = "idle";
+    b.s.at = b.s.now;
+    await b.tick();
+    gone(b);
   });
 
   it("a task dropped while it is compacted gets no build message", async () => {

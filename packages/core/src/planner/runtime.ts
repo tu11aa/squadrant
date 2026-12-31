@@ -704,7 +704,11 @@ export function createPlanner(deps: PlannerDeps) {
     if (t.op?.what !== "compact" || !t.op.failed) return;
     const built = t.messages.filter((m) => m.kind === "plan-accepted").at(-1);
     const a = factsOf(t).activity;
-    if (built?.state === "delivered" && a && (a.activity === "busy" || a.activity === "waiting") && a.at > built.settledAt!) internal.compactPassed(t.project, t.id);
+    if (built?.state !== "delivered" || !a) return;
+    // `a.at` is when the turn started or ended. The turn of the message starts before its delivery is confirmed, so a
+    // running one counts from when the message was let go; an ended one only when it ended after the confirmation.
+    const worked = a.activity === "busy" || a.activity === "waiting" ? a.at >= built.at : a.activity === "idle" && a.at > built.settledAt!;
+    if (worked) internal.compactPassed(t.project, t.id);
   }
 
   function watchStop(t: PlannerTask): void {
